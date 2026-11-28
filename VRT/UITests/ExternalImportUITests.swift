@@ -52,8 +52,9 @@ final class ExternalImportUITests: XCTestCase {
         add(capture)
         submit.tap()
         let outcome = app.staticTexts["importFixtureOutcome"]
-        XCTAssertTrue(outcome.waitForExistence(timeout: 10))
-        XCTAssertEqual(outcome.label, "submitted:immich:1:2")
+        let submitted = NSPredicate(format: "label == %@", "submitted:immich:1:2")
+        expectation(for: submitted, evaluatedWith: outcome)
+        waitForExpectations(timeout: 10)
         XCTAssertEqual(app.staticTexts["importFixtureStaging"].label, "retained")
     }
 
