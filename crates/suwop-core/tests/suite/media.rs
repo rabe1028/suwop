@@ -346,7 +346,10 @@ fn playback_keeps_verified_originals_until_the_native_player_closes() -> Result<
         assert!(!core.view().busy);
         assert!(core.view().error.is_none());
         assert_eq!(core.view().photos.len(), 1);
-        assert!(core.view().state.receipts.is_empty());
+        assert_eq!(
+            core.view().state.receipts,
+            [] as [suwop_core::domain::TransferReceipt; 0]
+        );
     }
     Ok(())
 }
@@ -498,7 +501,10 @@ fn remote_playback_reads_the_authenticated_original_and_never_mutates_the_server
     assert!(played && cleaned);
     assert!(core.view().error.is_none());
     assert_eq!(core.view().photos.len(), 1);
-    assert!(core.view().state.receipts.is_empty());
+    assert_eq!(
+        core.view().state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     Ok(())
 }
 

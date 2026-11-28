@@ -301,11 +301,11 @@ fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Resu
             .map(str::len),
         Some(18 * 1024 * 1024)
     );
-    assert!(
-        !saved["immichLiveOperations"][0]["latestObservations"]
+    assert_ne!(
+        saved["immichLiveOperations"][0]["latestObservations"]
             .as_array()
-            .ok_or("observations")?
-            .is_empty()
+            .ok_or("observations")?,
+        &Vec::<serde_json::Value>::new()
     );
     Ok(())
 }

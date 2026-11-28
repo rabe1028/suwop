@@ -5,6 +5,20 @@ import SuwopShell
 import XCTest
 
 final class PrivateMediaCleanupRecoveryTests: XCTestCase {
+    func testFixtureUnlinkFaultRequiresTheAcquiredOwner() {
+        var fault = CleanupUnlinkFault()
+        let aborted = URL(fileURLWithPath: "/aborted", isDirectory: true)
+        let acquired = URL(fileURLWithPath: "/acquired", isDirectory: true)
+        XCTAssertFalse(fault.unlink(aborted))
+        XCTAssertEqual(fault.attempts, 0)
+
+        fault.arm(acquired)
+        XCTAssertFalse(fault.unlink(aborted))
+        XCTAssertTrue(fault.unlink(acquired))
+        XCTAssertFalse(fault.unlink(acquired))
+        XCTAssertEqual(fault.attempts, 2)
+    }
+
     @MainActor func testRetiredVideoCancelBeforeCaptureJoinsHeldWorkerAndLateCapturePreservesReplacement() async throws {
         let resources = try await VideoRecoveryResources.make(failFirst: false)
         let gate = RecoveryGate()

@@ -23,7 +23,7 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         let trigger = kind == "capture"
             ? app.buttons["showImmichTimeline-66666666-6666-4666-8666-666666666666"]
             : app.buttons[kind == "video" ? "stopImmichLockedVideo" : "stopImmichLockedLive"]
-        guard reveal(trigger, in: app) else { return }
+        guard reveal(trigger, in: app, towardTop: kind != "capture") else { return }
         XCTAssertTrue(trigger.isEnabled)
         trigger.tap()
         let originals = kind == "video" ? "1" : "2"
@@ -34,11 +34,11 @@ final class PrivateMediaCleanupUITests: XCTestCase {
             "writes": "0", "mutations": "0",
         ], in: app) else { return }
         let retry = app.buttons["retryPrivateMediaCleanup-0"]
-        guard reveal(retry, in: app) else { return }
+        guard reveal(retry, in: app, towardTop: true) else { return }
         XCTAssertEqual(retry.label, "解放を再確認")
         XCTAssertFalse(app.descendants(matching: .any)["immichLockedLivePlayer"].firstMatch.exists)
         guard probeNoAutomaticRetry(app, originals: originals, files: files, locked: retryLocked) else { return }
-        guard reveal(retry, in: app) else { return }
+        guard reveal(retry, in: app, towardTop: true) else { return }
         attach(app, name: "cleanup-" + kind + (retryLocked ? "-locked-before-retry" : "-opened-before-retry"))
         retry.tap() // Exactly one actual product recovery tap; no retry loops or fixture cleanup shortcut.
         guard expectEvidence([
@@ -200,10 +200,13 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         add(image)
     }
 
-    @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+    @MainActor private func reveal(
+        _ element: XCUIElement, in app: XCUIApplication, towardTop: Bool = false
+    ) -> Bool {
         var attempts: [String] = []
-        for direction in [true, false] {
-            for _ in 0 ..< 8 {
+        // Offscreen rows can have no accessibility frame until List brings them into view.
+        for towardBottom in [!towardTop, towardTop] {
+            for step in 0 ... 8 {
                 let authentication = app.collectionViews["immichLockedAuthenticationForm"]
                 let content = app.collectionViews["immichLockedContentList"]
                 let list = authentication.exists ? authentication : content
@@ -224,7 +227,8 @@ final class PrivateMediaCleanupUITests: XCTestCase {
                 if exists, !frame.isEmpty, viewport.contains(frame), element.isHittable {
                     return true
                 }
-                let displacement = scrollDistance(to: frame, within: viewport, fallback: direction)
+                guard step < 8 else { break }
+                let displacement = scrollDistance(to: frame, within: viewport, fallback: towardBottom)
                 let startY = viewport.midY + displacement / 2
                 let endY = viewport.midY - displacement / 2
                 attempts.append("attempt=\(attempts.count + 1) target=\(frame) exists=\(exists)"
@@ -237,7 +241,12 @@ final class PrivateMediaCleanupUITests: XCTestCase {
                 let end = origin.withOffset(CGVector(
                     dx: viewport.minX + 8 - list.frame.minX, dy: endY - list.frame.minY
                 ))
-                start.press(forDuration: 0.05, thenDragTo: end)
+                start.press(
+                    forDuration: 0.1,
+                    thenDragTo: end,
+                    withVelocity: .slow,
+                    thenHoldForDuration: 0.2
+                )
             }
         }
         attachText(attempts.joined(separator: "\n"), name: "private-live-reveal-attempts")

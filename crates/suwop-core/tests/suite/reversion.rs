@@ -315,7 +315,10 @@ fn explicit_reversion_discards_foreign_edits_but_preserves_raw_jpeg_and_metadata
         serde_json::to_value(&view.state.snapshots[1]).map_err(|e| e.to_string())?,
         serde_json::to_value(remote).map_err(|e| e.to_string())?
     );
-    assert!(view.state.receipts.is_empty());
+    assert_eq!(
+        view.state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     assert_eq!(view.preview_sources.values().next(), Some(&asset().key));
     Ok(())
 }
@@ -439,7 +442,7 @@ fn stale_scopes_limited_access_duplicate_inventories_and_video_never_request_nat
         let mut native = Native::new(Fault::None);
         native.run(&core)?;
         assert!(core.view().error.is_some());
-        assert!(native.operations.is_empty());
+        assert_eq!(native.operations, [] as [&str; 0]);
     }
     Ok(())
 }

@@ -5,7 +5,9 @@ make setup-vrt
 make vrt
 ```
 
-Apple Silicon Mac / Xcode 26.4.1 / iOS 26.4.1（23E254a）/ iPhone 17 Pro を固定する。
+ローカルの `make vrt` は Apple Silicon Mac / Xcode 27.2（27B52）/ iOS 26.4.1（23E254a）/ iPhone 17 Pro を固定する。
+ローカルの Xcode は `VRT/local-xcode.json`、共通の Simulator と CI の Xcode は `VRT/environment.json` で管理する。
+CI の VRT と PhotoKit 検証は Xcode 26.4.1 の環境を使う。
 環境が一致しなければ比較を開始しない。`DEVELOPER_DIR` で Xcode を選べる。
 Simulator runtime は Xcode の Settings → Components から追加する。
 

@@ -159,7 +159,7 @@ impl Native {
                 }
                 ShellOperation::ConfirmAppleTrash { prompt } => {
                     assert_eq!(prompt.scope, "apple");
-                    assert!(!prompt.names.is_empty());
+                    assert_ne!(prompt.names, [] as [String; 0]);
                     Ok(json!(!matches!(self.fault, Fault::Cancel)))
                 }
                 ShellOperation::Workspace { .. } => Ok(json!("/tmp/trash-test")),
@@ -262,7 +262,10 @@ fn normal_delete_is_independent_of_move_preserves_counterpart_and_other_records(
     assert_eq!(native.persists, 3);
     assert!(view.state.pending_apple_trash.is_empty());
     let canonical = native.saved.as_ref().ok_or("no canonical journal")?;
-    assert!(view.state.snapshots[0].assets.is_empty());
+    assert_eq!(
+        view.state.snapshots[0].assets,
+        [] as [suwop_core::domain::StoredAsset; 0]
+    );
     assert_eq!(
         serde_json::to_value(&canonical.receipts).map_err(|e| e.to_string())?,
         original["receipts"]
@@ -302,7 +305,10 @@ fn preflight_failures_and_native_rejection_do_not_leave_unknown_record() -> Resu
         let canonical = native.saved.clone().unwrap_or_else(state);
         assert_eq!(canonical.snapshots[0].assets.len(), 2);
         if canonical.snapshots[0].access == ScanAccess::Unavailable {
-            assert!(core.view().state.snapshots[0].assets.is_empty());
+            assert_eq!(
+                core.view().state.snapshots[0].assets,
+                [] as [suwop_core::domain::StoredAsset; 0]
+            );
         }
     }
     Ok(())

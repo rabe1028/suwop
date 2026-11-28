@@ -243,7 +243,10 @@ fn lost_initial_ack_closes_only_confirmed_owned_intent_without_provider_calls() 
                 .map(|r| r.outcome),
             Some(expected)
         );
-        assert!(native.disk.metadata_intent_holds.is_empty());
+        assert_eq!(
+            native.disk.metadata_intent_holds,
+            [] as [suwop_core::domain::AssetKey; 0]
+        );
         assert_eq!(native.provider_requests, 0);
     }
     Ok(())
@@ -255,7 +258,10 @@ fn unreadable_initial_save_keeps_nonpersistent_holds_across_refresh_and_mutators
         let (core, mut native) = fixture(fault);
         let key = native.disk.snapshots[0].assets[0].key.clone();
         attempt(&core, &mut native)?;
-        assert!(core.view().ordinary_content_keys.is_empty());
+        assert_eq!(
+            core.view().ordinary_content_keys,
+            [] as [suwop_core::domain::AssetKey; 0]
+        );
         native.drive(
             &core,
             Event::Refresh {
@@ -263,7 +269,10 @@ fn unreadable_initial_save_keeps_nonpersistent_holds_across_refresh_and_mutators
                 now: 11.0,
             },
         )?;
-        assert!(core.view().ordinary_content_keys.is_empty());
+        assert_eq!(
+            core.view().ordinary_content_keys,
+            [] as [suwop_core::domain::AssetKey; 0]
+        );
         let saved = native.saves;
         for event in [
             Event::SetFavorite {

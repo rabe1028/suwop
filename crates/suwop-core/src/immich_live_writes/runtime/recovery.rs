@@ -443,7 +443,10 @@ fn finish_saved(
                 .as_ref()
                 .is_some_and(|failure| failure.uncertain);
             (
-                failure.durable.and_then(|failure| failure.state),
+                failure
+                    .durable
+                    .and_then(|failure| failure.state)
+                    .map(|state| *state),
                 uncertain,
                 false,
             )

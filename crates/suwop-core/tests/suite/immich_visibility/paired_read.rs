@@ -451,7 +451,10 @@ fn stopped_preinspect_callback_cannot_start_original_or_resurrect_projection() -
     let held = c.process_event(request(plan, NEXT));
     s.drain(&c, c.process_event(stop(NEXT)))?;
     s.drain(&c, held)?;
-    assert!(s.original_roles.is_empty());
+    assert_eq!(
+        s.original_roles,
+        [] as [suwop_core::immich_locked::live::ImmichLockedLiveRole; 0]
+    );
     assert!(c.view().immich_locked_view.live.is_none());
     s.assert_read_only();
     Ok(())
@@ -587,7 +590,10 @@ fn changed_forward_or_malformed_present_size_is_refused_before_native_storage() 
         s.bad_forward = !malformed;
         s.drain(&c, c.process_event(request(plan, NEXT)))?;
         assert_eq!(s.inspections, 0);
-        assert!(s.original_roles.is_empty());
+        assert_eq!(
+            s.original_roles,
+            [] as [suwop_core::immich_locked::live::ImmichLockedLiveRole; 0]
+        );
         assert!(c.view().immich_locked_view.live.is_none());
         assert_eq!(s.releases, 1);
         s.assert_read_only();
@@ -718,7 +724,10 @@ fn prepare_consumer_state(
             let (held, rest) = s.hold(c, c.process_event(request(plan, NEXT)), |op| {
                 matches!(op, ShellOperation::InspectImmichLockedLiveStorage { .. })
             })?;
-            assert!(s.original_roles.is_empty());
+            assert_eq!(
+                s.original_roles,
+                [] as [suwop_core::immich_locked::live::ImmichLockedLiveRole; 0]
+            );
             let mut deferred = vec![held];
             deferred.extend(rest);
             Ok(deferred)

@@ -113,7 +113,7 @@ import SwiftUI
     private func close(draft: ImageEditDraft? = nil, error: Error? = nil) {
         guard waiting != nil, !closing else { return }
         closing = true
-        Task {
+        Task { [self] in
             // Join rendering before returning. Rust may clean its workspace as
             // soon as the native presentation resolves, even after cancellation.
             await model?.stop()

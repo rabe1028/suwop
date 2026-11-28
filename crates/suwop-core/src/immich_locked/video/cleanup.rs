@@ -79,7 +79,7 @@ pub(super) fn completed(
     let Some(index) = records.iter().position(|r| r.recovery.matches(&attempt)) else {
         return Command::done();
     };
-    let success = result.map_or_else(|_| false, |()| true);
+    let success = result.is_ok();
     records[index].recovery.finish(&attempt, success);
     if success {
         records.remove(index);

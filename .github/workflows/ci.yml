@@ -39,7 +39,7 @@ jobs:
         run: |
           suwop_rustup_dir="$RUNNER_TEMP/suwop-rustup"
           echo "RUSTUP_HOME=$suwop_rustup_dir" >> "$GITHUB_ENV"
-          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.95.0 --profile minimal --component clippy --component rustfmt
+          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt
       - name: Cache Rust dependencies and target builds
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -118,7 +118,7 @@ jobs:
         run: |
           suwop_rustup_dir="$RUNNER_TEMP/suwop-rustup"
           echo "RUSTUP_HOME=$suwop_rustup_dir" >> "$GITHUB_ENV"
-          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.95.0 --profile minimal
+          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 --profile minimal
       - name: Cache Rust dependencies and target builds
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -164,7 +164,7 @@ jobs:
         run: |
           suwop_rustup_dir="$RUNNER_TEMP/suwop-rustup"
           echo "RUSTUP_HOME=$suwop_rustup_dir" >> "$GITHUB_ENV"
-          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.95.0 --profile minimal
+          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 --profile minimal
       - name: Cache Rust dependencies and target builds
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -246,7 +246,7 @@ jobs:
         run: |
           suwop_rustup_dir="$RUNNER_TEMP/suwop-rustup"
           echo "RUSTUP_HOME=$suwop_rustup_dir" >> "$GITHUB_ENV"
-          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.95.0 --profile minimal
+          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 --profile minimal
       - name: Cache this target's Rust build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -298,7 +298,7 @@ jobs:
         run: |
           suwop_rustup_dir="$RUNNER_TEMP/suwop-rustup"
           echo "RUSTUP_HOME=$suwop_rustup_dir" >> "$GITHUB_ENV"
-          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.95.0 --profile minimal
+          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 --profile minimal
       - name: Cache the Rust host build for Swift tests
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -370,7 +370,7 @@ jobs:
         run: |
           suwop_rustup_dir="$RUNNER_TEMP/suwop-rustup"
           echo "RUSTUP_HOME=$suwop_rustup_dir" >> "$GITHUB_ENV"
-          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.95.0 --profile minimal
+          RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 --profile minimal
       - name: Cache the Rust simulator build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:

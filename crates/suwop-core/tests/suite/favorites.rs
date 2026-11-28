@@ -258,7 +258,10 @@ fn favorite_and_normal_refresh_keep_unified_originals_and_the_fresh_revision() -
     assert_eq!(fresh.modified_at, Some(20.0));
     assert_eq!(fresh.captured_at, Some(10.0));
     assert_eq!((fresh.latitude, fresh.longitude), (Some(1.0), Some(2.0)));
-    assert!(changed.state.receipts.is_empty());
+    assert_eq!(
+        changed.state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     native.run(
         &core,
         Event::Refresh {
@@ -439,7 +442,10 @@ fn uncertain_remote_favorite_preserves_the_verified_apple_result() -> Result<(),
     assert_eq!(view.state.snapshots[0].access, ScanAccess::Full);
     assert_eq!(view.state.snapshots[1].access, ScanAccess::Unavailable);
     assert!(native.remote_favorite);
-    assert!(view.state.receipts.is_empty());
+    assert_eq!(
+        view.state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     native.run(&core, favorite_event(&[Provider::Apple, Provider::Immich]))?;
     assert_eq!(native.apple_writes, 1);
     assert_eq!(native.remote_writes, 1);

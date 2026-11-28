@@ -13,7 +13,7 @@ fi
 # during this command; read all output so a closed pipe never stops it.
 actual="$(cargo --version)"
 actual="${actual%%$'\n'*}"
-if [[ "$actual" != *1.95.0* ]]; then
-  echo "Expected cargo 1.95.0; got $actual." >&2
+if [[ "$actual" != *1.100.1* ]]; then
+  echo "Expected cargo 1.100.1; got $actual." >&2
   exit 1
 fi

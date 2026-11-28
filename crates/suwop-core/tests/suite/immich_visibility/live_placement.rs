@@ -275,7 +275,7 @@ fn rejected_pair_confirmation_never_captures_persists_or_submits() -> Result<(),
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
     assert_eq!(shell.captures, 0);
     assert_eq!(shell.revision, 0);
-    assert!(shell.puts.is_empty());
+    assert_eq!(shell.puts, [] as [String; 0]);
     Ok(())
 }
 #[test]
@@ -538,7 +538,7 @@ fn explicit_map_rejects_missing_duplicate_conflicting_and_parent_hidden_targets(
         let (core, base) = opened(false)?;
         let mut shell = BatchShell::new(base)?;
         shell.run(&core, explicit(vec![key()], targets(&values), None, vec![]))?;
-        assert!(shell.puts.is_empty());
+        assert_eq!(shell.puts, [] as [String; 0]);
         assert_eq!(shell.confirmations, 0);
         assert_eq!(shell.revision, 0);
     }
@@ -678,7 +678,7 @@ fn partial_keep_allows_fresh_remaining_intent_but_never_reuses_closed_reference(
         ),
     )?;
     assert_eq!(shell.base.disk, before);
-    assert!(shell.puts.is_empty());
+    assert_eq!(shell.puts, [] as [String; 0]);
     shell.run(
         &core,
         explicit(
@@ -729,7 +729,7 @@ fn partial_keep_allows_second_explicit_keep_and_rejects_duplicate_target() -> Re
         core.view().error
     );
     assert_eq!(after.immich_live_operations[0].steps, steps);
-    assert!(shell.puts.is_empty());
+    assert_eq!(shell.puts, [] as [String; 0]);
     let before = shell.base.disk.clone();
     shell.run(&core, keep_batch(steps[1].id.clone()))?;
     assert_eq!(shell.base.disk, before);
@@ -792,7 +792,7 @@ fn failed_capture_cleanup_is_reachable_after_scene_loss_and_never_resumes_writes
         .ok_or("retained termination token")?;
     assert!(cleanup.can_retry);
     assert!(!core.view().busy);
-    assert!(shell.puts.is_empty());
+    assert_eq!(shell.puts, [] as [String; 0]);
     let initial = (
         shell.confirmations,
         shell.captures,
@@ -854,7 +854,7 @@ fn failed_capture_cleanup_is_reachable_after_scene_loss_and_never_resumes_writes
     assert_eq!(shell.drains, 3);
     assert_eq!(shell.http_count, http);
     assert_eq!(shell.revision, 0);
-    assert!(shell.puts.is_empty());
+    assert_eq!(shell.puts, [] as [String; 0]);
     let settled = shell.drains;
     shell.run(
         &core,
@@ -863,6 +863,6 @@ fn failed_capture_cleanup_is_reachable_after_scene_loss_and_never_resumes_writes
         },
     )?;
     assert_eq!(shell.drains, settled);
-    assert!(shell.puts.is_empty());
+    assert_eq!(shell.puts, [] as [String; 0]);
     Ok(())
 }

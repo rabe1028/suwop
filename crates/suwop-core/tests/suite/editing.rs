@@ -200,7 +200,7 @@ fn invalid_or_overflowing_geometry_is_rejected_before_rendering() -> Result<(), 
 fn canonical_remote_actions_crop_first_and_do_not_repeat_rotations_or_mirrors() -> Result<(), String>
 {
     let original = ImageTransform::original(SIZE)?;
-    assert!(original.immich_actions(SIZE)?.is_empty());
+    assert_eq!(original.immich_actions(SIZE)?, [] as [serde_json::Value; 0]);
     let changed = original
         .crop_output(SIZE, crop(1, 1, 4, 2))?
         .mirror_vertical(SIZE)?

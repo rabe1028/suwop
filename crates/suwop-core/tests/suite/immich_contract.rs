@@ -27,7 +27,7 @@ fn capture_dates_keep_subseconds_in_both_directions() -> Result<(), String> {
             .ok_or("missing capture date")?;
         assert!((captured - date).abs() < 0.000_001);
     }
-    assert!(date_string(f64::NAN).is_empty());
+    assert_eq!(date_string(f64::NAN), "");
     Ok(())
 }
 fn scan(
@@ -264,26 +264,20 @@ fn missing_or_repeated_page_tokens_never_prove_complete_inventory() -> Result<()
 fn external_unknown_sidecar_and_missing_live_companion_are_copy_only()
 -> Result<(), Box<dyn std::error::Error>> {
     let asset: Asset = serde_json::from_value(asset_json())?;
-    assert!(
-        !asset
-            .record("scope", None, None)
-            .deletion_blockers
-            .is_empty()
+    assert_ne!(
+        asset.record("scope", None, None).deletion_blockers,
+        [] as [String; 0]
     );
-    assert!(
-        asset
-            .record("scope", None, Some(&[]))
-            .deletion_blockers
-            .is_empty()
+    assert_eq!(
+        asset.record("scope", None, Some(&[])).deletion_blockers,
+        [] as [String; 0]
     );
     let mut native = asset_json();
     native["libraryId"] = json!(ID);
     let asset: Asset = serde_json::from_value(native)?;
-    assert!(
-        !asset
-            .record("scope", None, Some(&[]))
-            .deletion_blockers
-            .is_empty()
+    assert_ne!(
+        asset.record("scope", None, Some(&[])).deletion_blockers,
+        [] as [String; 0]
     );
     let mut native = asset_json();
     native["livePhotoVideoId"] = json!(ID);

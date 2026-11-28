@@ -77,8 +77,9 @@ pub fn specification(dimensions: u32) -> Result<InferenceSpec, String> {
         image_tokens: 70,
         text_tokens: 128,
         canary_embedding: CANARY_EMBEDDING
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>().0.iter()
+            .copied()
+            .map(f32::from_le_bytes)
             .collect(),
         canary_min_cosine: CANARY_MIN_COSINE,
     })

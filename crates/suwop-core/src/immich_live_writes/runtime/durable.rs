@@ -5,7 +5,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone)]
 pub(super) struct SaveFailure {
-    pub(super) state: Option<SavedLibrary>,
+    pub(super) state: Option<Box<SavedLibrary>>,
     pub(super) uncertain: bool,
 }
 #[derive(Deserialize)]
@@ -40,7 +40,7 @@ async fn recover(
         Ok((_, state)) => {
             let uncertain = !same_journal(&state, before);
             Err(SaveFailure {
-                state: Some(state),
+                state: Some(Box::new(state)),
                 uncertain,
             })
         }
@@ -65,7 +65,7 @@ pub(super) async fn save(
         }
         if !same_journal(&current, before) {
             return Err(SaveFailure {
-                state: Some(current),
+                state: Some(Box::new(current)),
                 uncertain: true,
             });
         }
@@ -81,7 +81,7 @@ pub(super) async fn save(
             .clone_from(&desired.immich_live_legacy_reconciliations);
         if super::super::validate_transition(&current, &composed).is_err() {
             return Err(SaveFailure {
-                state: Some(current),
+                state: Some(Box::new(current)),
                 uncertain: false,
             });
         }

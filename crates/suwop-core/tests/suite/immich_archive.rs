@@ -326,9 +326,9 @@ fn ordinary_roundtrip_is_pin_free_durable_and_fenced_until_fresh_scan() -> Resul
         ImmichVisibilityOperationKind::OrdinaryArchive
     );
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
-    assert!(
-        c.view().immich_archive_view.history.ok_or("history")?[0].outcome
-            == suwop_core::apple_visibility::VisibilityOutcome::Applied
+    assert_eq!(
+        c.view().immich_archive_view.history.ok_or("history")?[0].outcome,
+        suwop_core::apple_visibility::VisibilityOutcome::Applied
     );
     Ok(())
 }

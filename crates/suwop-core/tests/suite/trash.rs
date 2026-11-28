@@ -309,7 +309,10 @@ fn explicit_trash_keeps_apple_copy_and_does_not_use_move_receipts() -> Result<()
         serde_json::to_value(&view.state.receipts).map_err(|error| error.to_string())?,
         receipts
     );
-    assert!(view.state.snapshots[1].assets.is_empty());
+    assert_eq!(
+        view.state.snapshots[1].assets,
+        [] as [suwop_core::domain::StoredAsset; 0]
+    );
     assert_eq!(
         serde_json::to_value(&view.state.snapshots[0]).map_err(|e| e.to_string())?,
         original_apple

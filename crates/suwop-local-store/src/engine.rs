@@ -99,10 +99,8 @@ impl Store {
                 if bytes.len() != usize::try_from(config.dimensions).map_err(error)? * 4 {
                     return Err("Invalid queued vector".into());
                 }
-                let vector = bytes
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                    .collect();
+                let (values, _) = bytes.as_chunks::<4>();
+                let vector = values.iter().copied().map(f32::from_le_bytes).collect();
                 Ok((id, vector))
             })
             .collect::<Result<Vec<_>>>()

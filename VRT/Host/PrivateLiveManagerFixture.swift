@@ -32,14 +32,15 @@ import SuwopShell
         sharing: PrivateLiveManagerFixture? = nil,
         motionVisibility: String = "hidden",
         unlink: (@Sendable (URL) throws -> Void)? = nil,
-        videoUnlink: (@Sendable (URL) throws -> Void)? = nil
+        videoUnlink: (@Sendable (URL) throws -> Void)? = nil,
+        availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64 = { $0.availableBytes }
     ) throws {
         runtime = try RustRuntime()
         shell = try AppleShell()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("live-manager-\(UUID().uuidString)")
         if let unlink {
             shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
-                testingRoot: root, ledger: .shared, availableBytes: { $0.availableBytes }, unlink: unlink
+                testingRoot: root, ledger: .shared, availableBytes: availableBytes, unlink: unlink
             )
         } else {
             shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(root: root)
@@ -48,7 +49,7 @@ import SuwopShell
             try PrivateVideoFiles(
                 testingRoot: root.appendingPathExtension("video"),
                 ledger: .shared,
-                availableBytes: { $0.availableBytes },
+                availableBytes: availableBytes,
                 unlink: videoUnlink
             )
         } else {

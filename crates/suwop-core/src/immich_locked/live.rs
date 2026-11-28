@@ -370,10 +370,9 @@ pub(super) fn has_work(model: &Model) -> bool {
 }
 
 fn next_request_epoch(state: &mut LiveModel) -> u64 {
-    if let Ok(previous) =
-        state
-            .request_epoch
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+    if let Ok(previous) = state
+        .request_epoch
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
     {
         previous + 1
     } else {

@@ -109,10 +109,10 @@ fn search_and_filters_combine_without_changing_collection_counts() {
     assert_eq!(view.favorites, 1);
     assert_eq!(view.videos, 1);
     options.presence = Some(Presence::ImmichOnly);
-    assert!(browse(&photos, &options).photo_ids.is_empty());
+    assert_eq!(browse(&photos, &options).photo_ids, [] as [String; 0]);
     options.presence = None;
     options.query = "summer absent".into();
-    assert!(browse(&photos, &options).photo_ids.is_empty());
+    assert_eq!(browse(&photos, &options).photo_ids, [] as [String; 0]);
 }
 #[test]
 fn media_collections_distinguish_live_companions_from_regular_videos() {

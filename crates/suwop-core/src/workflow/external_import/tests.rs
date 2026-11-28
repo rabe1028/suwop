@@ -102,7 +102,7 @@ fn failed_prepared_or_submitting_save_never_calls_provider_and_restores_memory()
         assert!(result.is_err());
         assert_eq!(submissions, 0);
         if fail_at == 1 {
-            assert!(records.is_empty());
+            assert_eq!(records, [] as [crate::external_import::ImportJournal; 0]);
         } else {
             assert_eq!(records[0].phase, ImportPhase::Cancelled);
         }
