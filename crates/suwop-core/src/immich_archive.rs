@@ -750,11 +750,9 @@ impl RecoveryProof {
         [&self.before, &self.desired]
             .into_iter()
             .find(|candidate| {
-                serde_json::to_value(candidate)
-                    .ok()
-                    .is_some_and(|expected| {
-                        crate::immich_visibility::workflow::readback::matches(&expected, raw)
-                    })
+                serde_json::to_value(candidate).is_ok_and(|expected| {
+                    crate::immich_visibility::workflow::readback::matches(&expected, raw)
+                })
             })
             .cloned()
     }

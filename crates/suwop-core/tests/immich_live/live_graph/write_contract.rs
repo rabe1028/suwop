@@ -360,11 +360,11 @@ fn verify_selected_only(root: &Path, control: &Value) -> Result<(), String> {
         let after = read(&format!("{stage}/observations.json"))?;
         assert_eq!(after[0]["fresh"]["visibility"], "locked");
         assert_eq!(after[0]["fresh"]["livePhotoVideoId"], Value::Null);
-        assert!(
+        assert_eq!(
             after[0]["accessibleAlbums"]
                 .as_array()
-                .ok_or("selected albums")?
-                .is_empty()
+                .ok_or("selected albums")?,
+            &Vec::<serde_json::Value>::new()
         );
         assert_eq!(after[0]["ordinaryDetailStatus"], 400);
         assert_eq!(after[0]["ordinaryOriginalStatus"], 404);

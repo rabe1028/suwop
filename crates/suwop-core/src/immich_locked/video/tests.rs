@@ -267,8 +267,11 @@ fn complete_known_and_absent_size_video_requires_hidden_prepare_and_final_rust_a
         assert_eq!(approved.staged_id, LEASE);
         assert_eq!(shell.reads, 1);
         assert_eq!(shell.prepares, 1);
-        assert!(shell.releases.is_empty());
-        assert!(view.ordinary_content_keys.is_empty());
+        assert_eq!(shell.releases, Vec::<String>::new());
+        assert_eq!(
+            view.ordinary_content_keys,
+            Vec::<crate::domain::AssetKey>::new()
+        );
         assert!(view.immich_locked_view.video_pending.is_some());
         shell.run(
             &c,
@@ -295,7 +298,7 @@ fn failed_hash_preparation_or_post_read_identity_always_releases_exact_lease() -
         shell.post_read_drift = fault == 2;
         shell.run(&c, request())?;
         assert!(c.view().immich_locked_view.video.is_none());
-        assert!(!shell.releases.is_empty());
+        assert_ne!(shell.releases, Vec::<String>::new());
         assert!(shell.releases.iter().all(|id| id == LEASE));
     }
     Ok(())
@@ -308,7 +311,7 @@ fn invalid_size_and_insufficient_space_never_read_and_quote_is_released() -> Res
     let mut shell = Shell::new(malformed);
     shell.run(&c, request())?;
     assert_eq!(shell.reads, 0);
-    assert!(shell.releases.is_empty());
+    assert_eq!(shell.releases, Vec::<String>::new());
     let raw = raw();
     let c = core(&raw)?;
     let mut shell = Shell::new(raw);

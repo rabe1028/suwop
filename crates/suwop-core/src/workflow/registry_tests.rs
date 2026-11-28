@@ -267,7 +267,7 @@ fn a_copy_only_fake_service_runs_the_common_copy_and_cannot_be_moved() -> Result
         .take()
         .ok_or("move did not finish")?;
     assert!(result.is_err());
-    assert!(phases.is_empty());
+    assert_eq!(phases, [] as [crate::domain::TransferPhase; 0]);
     assert_eq!(effects, 0);
     assert_eq!(destination.imports.load(Ordering::SeqCst), 1);
     Ok(())

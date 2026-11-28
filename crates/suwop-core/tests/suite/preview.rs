@@ -149,7 +149,10 @@ fn choosing_one_copy_is_a_pure_read_and_cannot_target_another_photo() {
         core.view().state.snapshots[1].assets,
         saved.snapshots[1].assets
     );
-    assert!(core.view().state.receipts.is_empty());
+    assert_eq!(
+        core.view().state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     choose(&core, asset(Provider::Apple, "unrelated", 'b').key);
     assert!(core.view().error.is_some());
     assert_eq!(source(&core, &apple), Some(remote));
@@ -380,7 +383,7 @@ fn date_search_and_order_follow_the_selected_copy_including_unknown_and_unavaila
         );
     };
     browse("2024-01-01", PhotoSort::Newest);
-    assert!(core.view().browser.photo_ids.is_empty());
+    assert_eq!(core.view().browser.photo_ids, [] as [String; 0]);
     browse("2025-01-01", PhotoSort::Newest);
     assert_eq!(core.view().browser.photo_ids, vec![paired_id.clone()]);
     saved.snapshots[1].access = ScanAccess::Unavailable;
@@ -396,9 +399,9 @@ fn date_search_and_order_follow_the_selected_copy_including_unknown_and_unavaila
     finish(&core, saved);
     assert_eq!(core.view().browser.photo_ids, vec![unrelated_id, paired_id]);
     browse("2025-01-01", PhotoSort::Newest);
-    assert!(core.view().browser.photo_ids.is_empty());
+    assert_eq!(core.view().browser.photo_ids, [] as [String; 0]);
     browse("2024-01-01", PhotoSort::Newest);
-    assert!(core.view().browser.photo_ids.is_empty());
+    assert_eq!(core.view().browser.photo_ids, [] as [String; 0]);
     Ok(())
 }
 
@@ -422,5 +425,8 @@ fn unverified_display_pair_can_switch_sources_without_establishing_identity() {
         after.preview_sources.get(&photo_id(&after.photos[0])),
         Some(&remote)
     );
-    assert!(after.state.receipts.is_empty());
+    assert_eq!(
+        after.state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
 }

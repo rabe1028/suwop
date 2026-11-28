@@ -7,7 +7,7 @@ export SUWOP_TOOL_PROBE="$TEMP/cargo-completed"
 cat > "$TEMP/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-echo 'cargo 1.95.0'
+echo 'cargo 1.100.1'
 # Simulate first-use setup output larger than a pipe buffer. A head consumer
 # kills this producer before its setup work can finish.
 printf '%0128d\n' {1..2048}

@@ -254,16 +254,22 @@ import UIKit
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            for _ in 0 ..< 100 {
-                let view = try await runtime.snapshot().view
-                let coreApproved = view.ordinaryLiveImages.contains {
-                    $0.ownerID == access.ownerID && $0.stagedID == access.stagedID
+            do {
+                for _ in 0 ..< 100 {
+                    let view = try await runtime.snapshot().view
+                    let coreApproved = view.ordinaryLiveImages.contains {
+                        $0.ownerID == access.ownerID && $0.stagedID == access.stagedID
+                    }
+                    if coreApproved, shell.ordinaryLivePairImages.currentImage(access) != nil {
+                        decoded.insert(access.kind.rawValue)
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(10))
                 }
-                if coreApproved, shell.ordinaryLivePairImages.currentImage(access) != nil {
-                    decoded.insert(access.kind.rawValue)
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(10))
+                throw SuwopError("Rust did not approve the staged image before the deadline")
+            } catch {
+                failures += 1
+                failedOperations.append("stageOrdinaryLivePairImage \(access.kind.rawValue): \(error)")
             }
         }
     }

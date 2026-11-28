@@ -469,7 +469,7 @@ fn inactive_scene_rejects_queued_open_without_credentials_or_server_side_session
         )?;
         s.drain(&c, c.process_event(open(GRANT)))?;
         assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Locked);
-        assert!(s.paths.is_empty());
+        assert_eq!(s.paths, [] as [String; 0]);
         assert!(c.view().immich_locked_view.entries.is_none());
     }
     Ok(())

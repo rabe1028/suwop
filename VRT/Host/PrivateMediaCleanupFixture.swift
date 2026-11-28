@@ -34,7 +34,9 @@ import SuwopShell
         source = try PrivateLiveManagerFixture(
             motionVisibility: kind == .capture ? "locked" : "hidden",
             unlink: kind == .video ? nil : unlink,
-            videoUnlink: kind == .video ? unlink : nil
+            videoUnlink: kind == .video ? unlink : nil,
+            // Exercise unlink recovery with a stable storage budget for the tiny fixtures.
+            availableBytes: { _ in 1 << 30 }
         )
     }
 
@@ -76,6 +78,7 @@ import SuwopShell
                     + ";released=\(released);rows=\(rows.count);cleanup=\(state);active=\(active);fresh=\(fresh)"
                     + ";originals=\(source.transport.requests);writes=\(writes);mutations=\(source.server.mutationAttempts)"
                     + ";stale=\(staleDelivered)"
+                    + ";lastEffect=\(source.effects.last ?? "none");failedEffect=\(source.failures.last ?? "none")"
                 try await Task.sleep(for: .milliseconds(60))
             } catch {
                 if !Task.isCancelled {
@@ -107,6 +110,9 @@ import SuwopShell
             liveOwner = owner
             files = owner.originals.values.map(\.url)
             key = access.pending.parentKey
+        }
+        if let directory = files.first?.deletingLastPathComponent() {
+            fault.withLock { $0.arm(directory) }
         }
         initialWrites = source.persistedWrites
         claims = PrivateMediaAllocationLedger.shared.owners(containing: key).filter { owner in
@@ -153,15 +159,16 @@ import SuwopShell
     }
 }
 
-private struct CleanupUnlinkFault: Sendable {
-    private var directory: URL?
+struct CleanupUnlinkFault: Sendable {
+    private var directoryPath: String?
     private(set) var attempts = 0
     init() {}
+    mutating func arm(_ directory: URL) {
+        directoryPath = directory.path
+    }
+
     mutating func unlink(_ value: URL) -> Bool {
-        if directory == nil {
-            directory = value
-        }
-        guard directory == value else { return false } // Count only the captured original owner, never its replacement.
+        guard directoryPath == value.path else { return false }
         attempts += 1
         return attempts == 1 // The obstacle has already gone away; automatic retry would be observable immediately.
     }

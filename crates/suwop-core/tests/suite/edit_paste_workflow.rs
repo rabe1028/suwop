@@ -350,14 +350,17 @@ fn batch_preflight_confirm_journal_save_and_verify_every_original() -> Result<()
             .count(),
         3
     );
-    assert!(native.operations.last() == Some(&"cleanup"));
+    assert_eq!(native.operations.last(), Some(&"cleanup"));
     assert!(
         view.state.snapshots[0]
             .assets
             .iter()
             .all(|a| a.revision == "edited" && a.captured_at == Some(10.0))
     );
-    assert!(view.state.receipts.is_empty());
+    assert_eq!(
+        view.state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     Ok(())
 }
 
@@ -372,7 +375,7 @@ fn cancelled_unsupported_or_changed_selection_never_writes() -> Result<(), Strin
         let core = core(state()?);
         let mut native = Native::new(fault);
         native.paste(&core)?;
-        assert!(native.writes.is_empty());
+        assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
         assert!(core.view().state.pending_edit_pastes.is_empty());
         if matches!(fault, Fault::Close) {
             assert!(!native.operations.contains(&"cleanup"));
@@ -495,7 +498,7 @@ fn failed_pre_submit_save_can_be_resolved_in_memory_after_a_fresh_scan() -> Resu
     )?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert!(core.view().state.pending_edit_pastes.is_empty());
-    assert!(native.writes.is_empty());
+    assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
     assert!(!native.operations.contains(&"inspect"));
     Ok(())
 }
@@ -535,7 +538,7 @@ fn copy_saved_edit_is_read_only_and_persisted_across_restart() -> Result<(), Str
         120
     );
     assert_eq!(core.view().state.snapshots[0].assets[0].revision, "before");
-    assert!(native.writes.is_empty());
+    assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
     let reloaded: SavedLibrary =
         serde_json::from_value(serde_json::to_value(core.view().state).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
@@ -605,7 +608,7 @@ fn selection_never_ignores_remote_only_photos_and_noop_batch_never_confirms() ->
         },
     )?;
     assert!(core.view().error.is_some());
-    assert!(native.operations.is_empty());
+    assert_eq!(native.operations, [] as [&str; 0]);
     let copied = clipboard()?;
     for index in 0..3 {
         native.adjustments.insert(
@@ -620,7 +623,7 @@ fn selection_never_ignores_remote_only_photos_and_noop_batch_never_confirms() ->
     }
     native.paste(&core)?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
-    assert!(native.writes.is_empty());
+    assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
     assert!(!native.operations.contains(&"confirm"));
     assert!(core.view().state.pending_edit_pastes.is_empty());
     Ok(())
@@ -662,7 +665,7 @@ fn hidden_or_legacy_clipboard_keeps_the_recipe_but_redacts_confirmation_source_n
             native.confirmed,
             "Recipe must still reach the visible targets' confirmation"
         );
-        assert!(native.writes.is_empty());
+        assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
         assert_eq!(
             core.view()
                 .state

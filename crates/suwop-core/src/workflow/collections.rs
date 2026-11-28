@@ -128,8 +128,7 @@ fn siblings(
                 .collections
                 .iter()
                 .find(|n| &n.key == key)
-                .map(|n| n.children.clone())
-                .unwrap_or_default()
+                .map_or_default(|n| n.children.clone())
         },
     )
 }

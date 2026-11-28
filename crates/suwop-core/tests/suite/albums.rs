@@ -231,11 +231,14 @@ fn create_rename_add_remove_and_delete_only_change_the_collection() -> Result<()
     native.run(&core, edit(AlbumAction::Add, vec![photo_key()], None))?;
     assert_eq!(core.view().albums[0].photo_ids.len(), 1);
     native.run(&core, edit(AlbumAction::Remove, vec![photo_key()], None))?;
-    assert!(core.view().albums[0].photo_ids.is_empty());
+    assert_eq!(core.view().albums[0].photo_ids, [] as [String; 0]);
     native.run(&core, edit(AlbumAction::Delete, vec![], None))?;
     assert!(core.view().error.is_none());
     assert_eq!(core.view().photos.len(), 1);
-    assert!(core.view().state.receipts.is_empty());
+    assert_eq!(
+        core.view().state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     assert_eq!(native.writes, 5);
     assert_eq!(native.persists, 5);
     Ok(())

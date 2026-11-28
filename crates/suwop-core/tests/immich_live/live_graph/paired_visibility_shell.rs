@@ -268,14 +268,14 @@ impl<'a> PairShell<'a> {
             .get_mut(scope_id)
             .ok_or("exact read owner")?;
         assert!(!scope.ended && !retry_cleanup);
-        assert!(
-            scope.workspace.parent()
-                == Some(
-                    self.directory
-                        .canonicalize()
-                        .map_err(|_| "fixture directory")?
-                        .as_path()
-                )
+        assert_eq!(
+            scope.workspace.parent(),
+            Some(
+                self.directory
+                    .canonicalize()
+                    .map_err(|_| "fixture directory")?
+                    .as_path()
+            )
         );
         std::fs::remove_dir_all(&scope.workspace).map_err(|_| "exact read workspace cleanup")?;
         scope.ended = true;
@@ -305,7 +305,7 @@ impl<'a> PairShell<'a> {
             authorization.purpose,
             suwop_core::immich::OrdinaryContentPurpose::Read
         ));
-        assert!(!authorization.expected_revision.is_empty());
+        assert_ne!(authorization.expected_revision, "");
         assert_eq!(
             request.url,
             format!(

@@ -184,7 +184,7 @@ impl<'a> Shell<'a> {
                     .as_ref()
                     .ok_or("selected metadata authority missing")?;
                 assert_eq!(authorization.source_keys, vec![self.fixture.key()]);
-                assert!(!authorization.expected_revision.is_empty());
+                assert_ne!(authorization.expected_revision, "");
                 assert!(matches!(
                     authorization.purpose,
                     suwop_core::immich::OrdinaryContentPurpose::SelectedPresentationMetadata

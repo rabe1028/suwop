@@ -347,7 +347,10 @@ fn reload(host: &mut Shell<'_>, session: &Session, locked: &Value) -> Result<(),
     )?;
     assert_journals(locked, &host.raw()?);
     assert!(core.view().ordinary_selected_presentation.is_empty());
-    assert!(core.view().ordinary_selected_images.is_empty());
+    assert_eq!(
+        core.view().ordinary_selected_images,
+        [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+    );
     assert!(core.view().ordinary_selected_pending.is_empty());
     Ok(())
 }

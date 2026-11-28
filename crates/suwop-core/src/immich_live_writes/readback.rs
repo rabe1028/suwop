@@ -29,8 +29,7 @@ pub fn classify(
     }
     let matches = |state: &SavedLibrary| {
         serde_json::to_value(state)
-            .ok()
-            .is_some_and(|value| crate::immich_visibility::workflow::readback::matches(&value, raw))
+            .is_ok_and(|value| crate::immich_visibility::workflow::readback::matches(&value, raw))
     };
     if matches(desired) {
         DurableReadback::Desired

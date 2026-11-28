@@ -198,7 +198,7 @@ fn copy_receipts_can_never_authorize_deletion() {
     let source = bundle(vec![asset(Provider::Apple, "a", &[JPEG])]);
     let target = bundle(vec![asset(Provider::Immich, "b", &[JPEG])]);
     let receipt = receipt(TransferIntent::Copy, &source, &target);
-    assert!(!receipt.move_blockers().is_empty());
+    assert_ne!(receipt.move_blockers(), [] as [String; 0]);
     assert!(verify_source(&receipt, &mut source.clone()).is_err());
 }
 #[test]

@@ -516,7 +516,10 @@ fn created_ids_survive_failed_cancelled_and_expired_reads_and_resume_after_resta
             pending[0].phase,
             suwop_core::immich::UploadPhase::MetadataPending
         );
-        assert!(!first.view().state.receipts[0].move_blockers().is_empty());
+        assert_ne!(
+            first.view().state.receipts[0].move_blockers(),
+            [] as [String; 0]
+        );
         let restored = restored_upload(&shell)?;
         shell.upload_fault = UploadFault::None;
         shell.run(&restored, retry_copy_event(&shell))?;
@@ -1511,7 +1514,10 @@ fn pending_same_original_fences_new_apple_copy_and_move_before_any_journal_or_up
                 (0, 0, 0, 0)
             );
             assert!(shell.journal.is_none());
-            assert!(view.state.receipts.is_empty());
+            assert_eq!(
+                view.state.receipts,
+                [] as [suwop_core::domain::TransferReceipt; 0]
+            );
             assert!(view.state.upload_intents.is_empty());
             assert!(view.state.pending_uploads.is_empty());
             assert_eq!(view.state.pending_trash.len(), 1);
@@ -2146,7 +2152,7 @@ fn identical_independent_originals_copy_but_never_authorize_a_move() -> Result<(
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     let receipt = core.view().state.receipts[0].clone();
     assert_eq!(receipt.phase, TransferPhase::Copied);
-    assert!(!receipt.move_blockers().is_empty());
+    assert_ne!(receipt.move_blockers(), [] as [String; 0]);
     shell.run(&core, move_event())?;
     assert!(core.view().error.is_some());
     assert_eq!(shell.deleted, 0);

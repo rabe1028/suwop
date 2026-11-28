@@ -307,7 +307,10 @@ fn verified_edit_keeps_unified_originals_metadata_and_fresh_revision() -> Result
     assert!(fresh.fingerprints_complete());
     assert_eq!((fresh.captured_at, fresh.is_favorite), (Some(10.0), true));
     assert_eq!((fresh.latitude, fresh.longitude), (Some(1.0), Some(2.0)));
-    assert!(view.state.receipts.is_empty());
+    assert_eq!(
+        view.state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     assert_eq!(native.writes, 1);
     assert_eq!(
         native.operations,
@@ -381,7 +384,7 @@ fn stale_scope_access_or_revision_prevents_editing() -> Result<(), String> {
         let mut native = Native::new(Fault::None);
         native.run(&core)?;
         assert!(core.view().error.is_some());
-        assert!(native.operations.is_empty());
+        assert_eq!(native.operations, [] as [&str; 0]);
     }
     let core = core(ScanAccess::Full, "apple");
     let mut native = Native::new(Fault::Stale);
@@ -407,7 +410,10 @@ fn unknown_or_failed_edits_disable_writes_and_never_retry() -> Result<(), String
             core.view().state.snapshots[0].access,
             ScanAccess::Unavailable
         );
-        assert!(core.view().state.receipts.is_empty());
+        assert_eq!(
+            core.view().state.receipts,
+            [] as [suwop_core::domain::TransferReceipt; 0]
+        );
         assert_eq!(
             &native.operations[native.operations.len() - 2..],
             ["close", "cleanup"]

@@ -114,17 +114,19 @@ fn prepare_fixture(agent: &ureq::Agent, fixture: &Fixture, root: &Path) -> Resul
     // the paired motion hidden. assert_transition restores exactly this shape.
     assert_eq!(before[0]["identity"]["visibility"], "timeline");
     assert_eq!(before[1]["identity"]["visibility"], "hidden");
-    assert!(
-        !before[0]["albumIDs"]
+    assert_ne!(
+        before[0]["albumIDs"]
             .as_array()
             .ok_or("parent albums")?
-            .is_empty()
+            .as_slice(),
+        &[] as &[Value]
     );
-    assert!(
-        !before[1]["albumIDs"]
+    assert_ne!(
+        before[1]["albumIDs"]
             .as_array()
             .ok_or("motion albums")?
-            .is_empty()
+            .as_slice(),
+        &[] as &[Value]
     );
     write(root, "observer-before.json", &before)?;
     Ok(before)
@@ -187,9 +189,9 @@ fn old_server_read(
         "actual scoped provider originals must both be hashed"
     );
     assert_eq!((read.plays, read.ends), (1, 1));
-    assert!(!read.read_workspaces.is_empty());
+    assert_ne!(read.read_workspaces, [] as [std::path::PathBuf; 0]);
     assert!(read.read_workspaces.iter().all(|path| !path.exists()));
-    assert!(read.puts.is_empty());
+    assert_eq!(read.puts, [] as [String; 0]);
     assert_eq!(read.confirmations, 0);
     assert_eq!(
         serde_json::to_value(&read.raw()?.immich_live_operations)

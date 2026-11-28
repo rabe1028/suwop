@@ -201,7 +201,10 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
         ..Model::default()
     };
     let view = Suwop.view(&model);
-    assert!(view.external_imports.is_empty());
+    assert_eq!(
+        view.external_imports,
+        [] as [crate::external_import::ImportJournal; 0]
+    );
     assert_eq!(view.import_notices.len(), 1);
     assert!(view.import_notices[0].can_inspect);
     let notice = serde_json::to_value(&view.import_notices[0]).map_err(|e| e.to_string())?;

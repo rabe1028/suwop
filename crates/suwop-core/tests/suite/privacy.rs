@@ -278,7 +278,7 @@ fn private_upload_and_receipt_fingerprints_and_move_facts_do_not_escape_the_whol
             assert!(!published.contains(&secret), "leaked {secret}: {published}");
         }
         assert_eq!(serde_json::to_value(&model.state)?, saved);
-        assert!(!canonical.receipts[0].move_blockers().is_empty());
+        assert_ne!(canonical.receipts[0].move_blockers(), [] as [String; 0]);
         for receipt in &view.state.receipts[..2] {
             assert!(receipt.signatures.is_empty());
             assert_eq!(receipt.phase, TransferPhase::Copied);
@@ -293,7 +293,7 @@ fn private_upload_and_receipt_fingerprints_and_move_facts_do_not_escape_the_whol
             view.state.pending_uploads[0].resource.role,
             ResourceRole::Image
         );
-        assert!(view.state.pending_uploads[0].signature.sha256.is_empty());
+        assert_eq!(view.state.pending_uploads[0].signature.sha256, "");
         assert_eq!(view.state.pending_uploads[0].signature.bytes, 0);
         assert_eq!(
             view.state.pending_uploads[0].key,
@@ -347,7 +347,10 @@ fn visible_immich_same_hash_evidence_is_preserved_independently_of_private_apple
     assert_eq!(view.photos.len(), 1);
     assert_eq!(view.photos[0].assets, vec![public.clone()]);
     assert_eq!(view.state.receipts[0].destination, vec![public]);
-    assert!(view.state.receipts[0].source[0].resources.is_empty());
+    assert_eq!(
+        view.state.receipts[0].source[0].resources,
+        [] as [suwop_core::domain::PhotoResource; 0]
+    );
 }
 #[test]
 fn private_projection_retains_counterpart_and_pending_recovery_without_mutating_canonical()

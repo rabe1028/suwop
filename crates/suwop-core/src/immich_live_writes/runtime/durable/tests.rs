@@ -277,7 +277,10 @@ fn perpetual_cas_mismatch_is_bounded_and_readback_is_not_speculative() -> Result
     assert!(!result.uncertain);
     let state = result.state.ok_or("missing confirmed state")?;
     assert_eq!(state.apple_scope, "writer-3");
-    assert!(state.immich_live_operations.is_empty());
+    assert_eq!(
+        state.immich_live_operations,
+        [] as [crate::immich_live_writes::Batch; 0]
+    );
     Ok(())
 }
 #[test]

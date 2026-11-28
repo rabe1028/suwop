@@ -535,7 +535,10 @@ fn unexpected_upload_service_stops_before_intent_or_post() -> Result<(), String>
     };
     shell.run(&core, copy_event()?)?;
     assert_eq!(shell.posts, 0);
-    assert!(core.view().state.amazon_uploads.is_empty());
+    assert_eq!(
+        core.view().state.amazon_uploads,
+        [] as [suwop_core::amazon::UploadRecord; 0]
+    );
     assert!(
         core.view()
             .error
@@ -611,7 +614,10 @@ fn failed_journal_prevents_remote_write() -> Result<(), String> {
     assert_eq!(shell.attempts, 0);
     assert!(core.view().error.is_some());
     // The unsaved intent is not kept in memory, so it cannot become a phantom fence.
-    assert!(core.view().state.amazon_uploads.is_empty());
+    assert_eq!(
+        core.view().state.amazon_uploads,
+        [] as [suwop_core::amazon::UploadRecord; 0]
+    );
     shell.fault = Fault::None;
     shell.run(&core, copy_event_id("next")?)?;
     assert_eq!(shell.posts, 1);
@@ -635,7 +641,10 @@ fn explicit_rejection_releases_only_its_fence_and_the_next_copy_can_upload() -> 
                 .is_some_and(|e| e.contains("Apple PhotosまたはImmich"))
         );
         let saved = shell.saved.as_ref().ok_or("missing saved state")?;
-        assert!(saved.amazon_uploads.is_empty());
+        assert_eq!(
+            saved.amazon_uploads,
+            [] as [suwop_core::amazon::UploadRecord; 0]
+        );
         assert!(
             saved
                 .receipts
@@ -664,7 +673,10 @@ fn refused_native_submission_is_not_a_post_and_leaves_no_fence() -> Result<(), S
     assert_eq!((shell.attempts, shell.posts), (1, 0));
     assert!(core.view().error.is_some_and(|e| e.contains("送信する前")));
     let saved = shell.saved.as_ref().ok_or("missing saved state")?;
-    assert!(saved.amazon_uploads.is_empty());
+    assert_eq!(
+        saved.amazon_uploads,
+        [] as [suwop_core::amazon::UploadRecord; 0]
+    );
     shell.fault = Fault::None;
     shell.run(&core, copy_event_id("next")?)?;
     assert_eq!((shell.attempts, shell.posts), (2, 1));
@@ -765,7 +777,7 @@ fn failed_reconnection_never_removes_the_current_credential() -> Result<(), Stri
     };
     shell.run(&core, configure_event("credential"))?;
     assert!(core.view().error.is_some());
-    assert!(shell.removed.is_empty());
+    assert_eq!(shell.removed, [] as [String; 0]);
     Ok(())
 }
 
@@ -1085,7 +1097,10 @@ fn reconciliation_reads_only_the_destination_when_the_source_is_gone() -> Result
         assert!(saved.amazon_uploads[0].verified);
         // Never completes the copy or creates Move/deletion authority.
         assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
-        assert!(saved.receipts[0].destination.is_empty());
+        assert_eq!(
+            saved.receipts[0].destination,
+            [] as [suwop_core::domain::StoredAsset; 0]
+        );
     }
     Ok(())
 }
@@ -1217,7 +1232,10 @@ fn identical_originals_in_one_amazon_copy_stop_before_any_post() -> Result<(), S
     assert_eq!((shell.attempts, shell.posts), (0, 0));
     assert!(core.view().error.is_some());
     let saved = shell.saved.as_ref().ok_or("missing saved state")?;
-    assert!(saved.amazon_uploads.is_empty());
+    assert_eq!(
+        saved.amazon_uploads,
+        [] as [suwop_core::amazon::UploadRecord; 0]
+    );
     assert!(
         saved
             .receipts
@@ -1314,7 +1332,10 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
     let mut shell = Shell::default();
     shell.run(&core, copy_event()?)?;
     let copied = shell.saved.ok_or("missing saved state")?;
-    assert!(!copied.amazon_uploads.is_empty());
+    assert_ne!(
+        copied.amazon_uploads,
+        [] as [suwop_core::amazon::UploadRecord; 0]
+    );
     let raw = amazon_v9_from(&copied)?;
     let expected_connection = raw["amazonConnection"].clone();
     let expected_uploads = raw["amazonUploads"].clone();
@@ -1332,9 +1353,18 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
         serde_json::to_value(&migrated.amazon_uploads).map_err(|e| e.to_string())?,
         expected_uploads
     );
-    assert!(migrated.immich_live_operations.is_empty());
-    assert!(migrated.immich_live_unstarted_closures.is_empty());
-    assert!(migrated.immich_live_legacy_reconciliations.is_empty());
+    assert_eq!(
+        migrated.immich_live_operations,
+        [] as [suwop_core::immich_live_writes::Batch; 0]
+    );
+    assert_eq!(
+        migrated.immich_live_unstarted_closures,
+        [] as [suwop_core::immich_live_writes::UnstartedClosure; 0]
+    );
+    assert_eq!(
+        migrated.immich_live_legacy_reconciliations,
+        [] as [suwop_core::immich_live_writes::LegacyReconciliation; 0]
+    );
     Ok(())
 }
 
@@ -1435,7 +1465,7 @@ fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> 
     shell.run(&core, copy())?;
     assert_eq!(core.view().error.as_deref(), Some(refusal));
     assert_eq!((shell.attempts, shell.posts), (0, 0));
-    assert!(shell.methods.is_empty());
+    assert_eq!(shell.methods, [] as [String; 0]);
     assert!(shell.saved.is_none());
     // Control: without the Live journal the same key passes the content check.
     let control = held_core(false)?;

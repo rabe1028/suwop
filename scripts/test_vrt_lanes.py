@@ -17,6 +17,18 @@ import vrt_test_inventory as inventory
 FIXTURES = Path(__file__).parent / "fixtures/vrt26"
 
 
+class LocalEnvironmentTests(unittest.TestCase):
+    def test_local_report_records_local_xcode_with_the_shared_simulator_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory)
+            (artifacts / "stages.tsv").touch()
+            with patch.object(vrt, "hashes", return_value={}):
+                vrt.finish(artifacts, "0", "1", "simulator")
+            environment = json.loads((artifacts / "report.json").read_text())["environment"]
+        self.assertEqual(environment, vrt.CONFIG | {"xcode": "27.2", "xcode_build": "27B52"})
+        self.assertEqual((vrt.CONFIG["xcode"], vrt.CONFIG["xcode_build"]), ("26.4.1", "17E202"))
+
+
 class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.tests = json.loads((FIXTURES / "tests.json").read_text())

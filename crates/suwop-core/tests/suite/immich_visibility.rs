@@ -688,10 +688,9 @@ fn explicit_unlocked_observation_requires_matching_fresh_full_scan() -> Result<(
             ..Model::default()
         },
     );
-    assert!(
-        projection.view().state.albums[0].albums[0]
-            .members
-            .is_empty()
+    assert_eq!(
+        projection.view().state.albums[0].albums[0].members,
+        [] as [suwop_core::domain::AssetKey; 0]
     );
     state.snapshots[0].assets[0].resources[0].sha1 = Some("b".repeat(40));
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
@@ -1630,7 +1629,7 @@ fn ordinary_inspect_preserves_authenticated_locked_roster_and_selected_image() -
     assert_eq!(shell.writes, 0);
     assert_eq!(shell.ordinary_writes, 0);
     assert_eq!(shell.stages, 1);
-    assert!(shell.releases.is_empty());
+    assert_eq!(shell.releases, [] as [String; 0]);
     assert!(shell.disk.is_none());
     Ok(())
 }

@@ -212,7 +212,10 @@ fn run_event(native: &mut Native, core: &Core<Suwop>, event: Event) -> Result<()
     }
     assert!(!core.view().busy);
     assert_eq!(core.view().photos.len(), 1);
-    assert!(core.view().state.receipts.is_empty());
+    assert_eq!(
+        core.view().state.receipts,
+        [] as [suwop_core::domain::TransferReceipt; 0]
+    );
     Ok(())
 }
 
@@ -255,7 +258,10 @@ fn native_share_retains_files_until_completion_and_does_not_mutate_the_library()
         assert!(!core.view().busy);
         assert!(core.view().error.is_none());
         assert_eq!(core.view().photos.len(), 1);
-        assert!(core.view().state.receipts.is_empty());
+        assert_eq!(
+            core.view().state.receipts,
+            [] as [suwop_core::domain::TransferReceipt; 0]
+        );
         assert!(core.view().status.contains(if completed {
             "共有しました"
         } else {

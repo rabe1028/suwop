@@ -172,10 +172,9 @@ mod tests {
             .into_iter()
             .collect();
         assert!(selected.is_empty());
-        assert!(
-            reconcile(&[photo(&["A"]), photo(&["B"])], &authorized, &selected)
-                .keys
-                .is_empty()
+        assert_eq!(
+            reconcile(&[photo(&["A"]), photo(&["B"])], &authorized, &selected).keys,
+            [] as [crate::domain::AssetKey; 0]
         );
     }
 
@@ -196,20 +195,18 @@ mod tests {
             .keys,
             vec![key("A"), key("B")]
         );
-        assert!(
-            reconcile(&[photo(&["A", "new"])], &authorized, &selected)
-                .keys
-                .is_empty()
+        assert_eq!(
+            reconcile(&[photo(&["A", "new"])], &authorized, &selected).keys,
+            [] as [crate::domain::AssetKey; 0]
         );
     }
 
     #[test]
     fn revoked_member_retires_whole_group_and_disappeared_members_are_removed() {
         let selected = BTreeSet::from([key("A"), key("B"), key("gone")]);
-        assert!(
-            reconcile(&[photo(&["A", "B"])], &[key("A")], &selected)
-                .keys
-                .is_empty()
+        assert_eq!(
+            reconcile(&[photo(&["A", "B"])], &[key("A")], &selected).keys,
+            [] as [crate::domain::AssetKey; 0]
         );
         assert_eq!(
             reconcile(&[photo(&["A"])], &[key("A")], &selected).keys,
@@ -293,7 +290,10 @@ mod tests {
             "Retirement must persist during the merge event itself"
         );
         publish_catalog(&mut model, false);
-        assert!(Suwop.view(&model).gallery_selection.keys.is_empty());
+        assert_eq!(
+            Suwop.view(&model).gallery_selection.keys,
+            [] as [crate::domain::AssetKey; 0]
+        );
         let ids = Suwop.view(&model).photos.iter().map(photo_id).collect();
         let _ = Suwop.update(
             Event::SelectGalleryPhotos {
@@ -340,7 +340,7 @@ mod tests {
             &mut model,
         );
         let hidden = Suwop.view(&model);
-        assert!(hidden.browser.photo_ids.is_empty());
+        assert_eq!(hidden.browser.photo_ids, [] as [String; 0]);
         assert_eq!(
             hidden
                 .gallery_selection

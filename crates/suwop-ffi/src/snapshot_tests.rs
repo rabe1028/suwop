@@ -502,7 +502,7 @@ fn compact_table_never_carries_denied_or_unpublished_assets() -> Result<(), Stri
         .map(|s| s.as_array().map_or(0, Vec::len))
         .sum();
     assert_eq!(table.len(), snapshot_copies);
-    assert!(!photos.is_empty());
+    assert_ne!(photos, &Vec::<Value>::new());
     suwop_drop(handle);
     Ok(())
 }

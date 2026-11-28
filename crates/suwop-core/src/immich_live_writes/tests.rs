@@ -484,9 +484,18 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
         let input = json!({"schemaVersion":version,"appleScope":"apple","connection":null,"snapshots":[],"receipts":[],"immichVisibilityOperations":[]});
         let migrated = crate::workflow::migrate(input)?;
         assert_eq!(migrated.schema_version, super::CURRENT_SCHEMA_VERSION);
-        assert!(migrated.immich_live_operations.is_empty());
-        assert!(migrated.immich_live_unstarted_closures.is_empty());
-        assert!(migrated.immich_live_legacy_reconciliations.is_empty());
+        assert_eq!(
+            migrated.immich_live_operations,
+            [] as [crate::immich_live_writes::Batch; 0]
+        );
+        assert_eq!(
+            migrated.immich_live_unstarted_closures,
+            [] as [crate::immich_live_writes::UnstartedClosure; 0]
+        );
+        assert_eq!(
+            migrated.immich_live_legacy_reconciliations,
+            [] as [crate::immich_live_writes::LegacyReconciliation; 0]
+        );
     }
     Ok(())
 }
@@ -1128,9 +1137,18 @@ fn schema_eight_migration_preserves_nonempty_legacy_visibility_journal() -> Resu
         serde_json::to_value(&migrated.immich_visibility_operations).map_err(|e| e.to_string())?,
         old
     );
-    assert!(migrated.immich_live_operations.is_empty());
-    assert!(migrated.immich_live_unstarted_closures.is_empty());
-    assert!(migrated.immich_live_legacy_reconciliations.is_empty());
+    assert_eq!(
+        migrated.immich_live_operations,
+        [] as [crate::immich_live_writes::Batch; 0]
+    );
+    assert_eq!(
+        migrated.immich_live_unstarted_closures,
+        [] as [crate::immich_live_writes::UnstartedClosure; 0]
+    );
+    assert_eq!(
+        migrated.immich_live_legacy_reconciliations,
+        [] as [crate::immich_live_writes::LegacyReconciliation; 0]
+    );
     Ok(())
 }
 

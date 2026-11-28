@@ -122,7 +122,7 @@ impl ReadShell {
             let mut expected = key();
             expected.asset_id = id.into();
             assert_eq!(auth.source_keys, vec![expected]);
-            assert!(!auth.expected_revision.is_empty());
+            assert_ne!(auth.expected_revision, "");
             assert!(matches!(
                 auth.purpose,
                 suwop_core::immich::OrdinaryContentPurpose::SelectedPresentationMetadata
@@ -358,7 +358,10 @@ fn staged_read_and_final_publish_drift_release_exact_raster() -> Result<(), Stri
             shell.drift_read = Some(changed);
         }
         shell.run(&c, image(NEXT, Kind::Preview))?;
-        assert!(c.view().ordinary_selected_images.is_empty());
+        assert_eq!(
+            c.view().ordinary_selected_images,
+            [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+        );
         assert!(c.view().ordinary_selected_presentation.is_empty());
         assert_eq!(shell.released, vec!["raster1"]);
     }
@@ -488,7 +491,10 @@ fn repeated_refresh_has_fresh_nonce_and_rejects_old_stage_aba() -> Result<(), St
         )
         .map_err(|_| "old")?;
     shell.drain(&c, effects)?;
-    assert!(c.view().ordinary_selected_images.is_empty());
+    assert_eq!(
+        c.view().ordinary_selected_images,
+        [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+    );
     assert!(shell.released.iter().any(|s| s == "oldRaster"));
     Ok(())
 }
@@ -542,7 +548,10 @@ fn native_publish_failure_releases_stage_without_publishing_access() -> Result<(
     shell.refresh(&c)?;
     shell.fail_publish = true;
     shell.run(&c, image(NEXT, Kind::Preview))?;
-    assert!(c.view().ordinary_selected_images.is_empty());
+    assert_eq!(
+        c.view().ordinary_selected_images,
+        [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+    );
     assert_eq!(shell.released, vec!["raster1"]);
     Ok(())
 }
@@ -896,7 +905,10 @@ fn precheck_denial_and_reused_request_never_reach_native_read() -> Result<(), St
     shell.failure = Some(403);
     shell.run(&c, image(&uuid(4000), Kind::Preview))?;
     assert_eq!(shell.staged, 1);
-    assert!(c.view().ordinary_selected_images.is_empty());
+    assert_eq!(
+        c.view().ordinary_selected_images,
+        [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+    );
     assert!(shell.released.iter().any(|s| s == "raster1"));
     Ok(())
 }
@@ -1150,7 +1162,10 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
             },
         )?;
         assert!(c.view().ordinary_selected_presentation.is_empty());
-        assert!(c.view().ordinary_selected_images.is_empty());
+        assert_eq!(
+            c.view().ordinary_selected_images,
+            [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+        );
         assert_eq!(shell.released, vec!["raster1"]);
     }
     Ok(())
@@ -1277,11 +1292,11 @@ fn already_issued_refresh_persist_conflict_is_not_published_as_current_or_claime
     )?;
     let value = shell.respond(&c, &held.operation)?;
     assert_eq!(shell.persists, 1);
-    assert!(
+    assert_eq!(
         shell.disk.as_ref().ok_or("acknowledged disk")?["protectedEntries"]
             .as_array()
-            .ok_or("members")?
-            .is_empty()
+            .ok_or("members")?,
+        &Vec::<serde_json::Value>::new()
     );
     let effects = c
         .resolve(

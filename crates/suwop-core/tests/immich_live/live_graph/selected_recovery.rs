@@ -195,7 +195,7 @@ fn exercise(
             scene_id: SCENE.into(),
         },
     )?;
-    assert!(host.trace.is_empty());
+    assert_eq!(host.trace, [] as [String; 0]);
     assert_eq!(host.operation()?, observed);
     host.inspect_only = None;
     host.run(&core, Event::CloseImmichLocked)?;
@@ -294,7 +294,7 @@ fn reload(
     assert!(view.immich_visibility_view.history.is_none());
     host.reset_trace();
     host.run(&core, inspect(GRANT))?;
-    assert!(host.trace.is_empty());
+    assert_eq!(host.trace, [] as [String; 0]);
     if outcome == "unknown" {
         let next = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
         host.authenticate(&core, &fixture.email, next)?;

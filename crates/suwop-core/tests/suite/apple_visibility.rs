@@ -264,7 +264,10 @@ fn lost_response_and_final_persist_failure_keep_restart_fence_without_replay() -
         let restarted = core(saved);
         s.run(&restarted, hide())?;
         assert_eq!(s.writes, 1);
-        assert!(restarted.view().state.snapshots[0].assets.is_empty());
+        assert_eq!(
+            restarted.view().state.snapshots[0].assets,
+            [] as [suwop_core::domain::StoredAsset; 0]
+        );
     }
     Ok(())
 }
@@ -411,7 +414,10 @@ fn normal_fresh_scan_does_not_clear_unknown_fence_or_hide_immich_copy() -> Resul
         scanned_at: Some(2.0),
     });
     let view = core(restarted).view();
-    assert!(view.state.snapshots[0].assets.is_empty());
+    assert_eq!(
+        view.state.snapshots[0].assets,
+        [] as [suwop_core::domain::StoredAsset; 0]
+    );
     assert_eq!(view.state.snapshots[1].assets.len(), 1);
     assert_eq!(
         view.state.apple_visibility_operations[0].outcome,
@@ -710,7 +716,10 @@ fn observation_persist_failure_restores_all_unresolved_fences() -> Result<(), St
             .all(|t| t.observation.is_none())
     );
     let restart = core(saved);
-    assert!(restart.view().state.snapshots[0].assets.is_empty());
+    assert_eq!(
+        restart.view().state.snapshots[0].assets,
+        [] as [suwop_core::domain::StoredAsset; 0]
+    );
     assert!(c.view().error.is_some());
     Ok(())
 }
@@ -772,7 +781,10 @@ fn hide_eligibility_requires_current_full_snapshot_and_unknown_fences_block_exac
     let mut state = state();
     assert_eq!(suwop_core::apple_visibility::hide_keys(&state).len(), 2);
     state.snapshots[0].access = ScanAccess::Limited;
-    assert!(suwop_core::apple_visibility::hide_keys(&state).is_empty());
+    assert_eq!(
+        suwop_core::apple_visibility::hide_keys(&state),
+        [] as [suwop_core::domain::AssetKey; 0]
+    );
     state.snapshots[0].access = ScanAccess::Full;
     state
         .apple_visibility_operations

@@ -210,7 +210,10 @@ async fn reconcile_freshness_refusal(host: &mut Host<'_>, session: &Session) -> 
         .clone();
     assert_eq!(record.phase, ImportPhase::Uncertain);
     assert_eq!(record.created, Some(true));
-    assert!(!record.destination_keys.is_empty());
+    assert_ne!(
+        record.destination_keys,
+        [] as [suwop_core::domain::AssetKey; 0]
+    );
     let writes = host.mutations.clone();
     let disk: SavedLibrary = serde_json::from_slice(
         &std::fs::read(host.root.join("journal.json")).map_err(|e| e.to_string())?,
@@ -291,7 +294,10 @@ async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<
         .ok_or("lost response journal")?
         .clone();
     assert_eq!(saved.phase, ImportPhase::Uncertain);
-    assert!(saved.destination_keys.is_empty());
+    assert_eq!(
+        saved.destination_keys,
+        [] as [suwop_core::domain::AssetKey; 0]
+    );
     assert_eq!(saved.created, None);
     // A process restart reads the durable journal. No destination ID can be
     // guessed from a checksum, and inspecting must never upload again.
@@ -304,7 +310,7 @@ async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<
     host.drive(&restarted, Event::InspectImport { id: saved.id })
         .await?;
     assert!(restarted.view().error.is_some());
-    assert!(host.mutations.is_empty());
+    assert_eq!(host.mutations, [] as [(String, String); 0]);
     assert_eq!(
         host.state
             .external_imports

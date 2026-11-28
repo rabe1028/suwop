@@ -51,7 +51,7 @@ impl Recovery {
                 .map(|()| crate::domain::hex(&bytes))
         });
         let sequence = NEXT
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
             .ok();
         let id = nonce
             .as_ref()

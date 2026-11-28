@@ -1226,12 +1226,9 @@ fn independent_writers_cas_and_stale_plain_persist_never_erase_live_history_or_o
                 serde_json::to_value(second.pending(&model_key, 32)?)?,
                 before
             );
-            assert!(
-                second
-                    .read()?
-                    .ok_or("state")?
-                    .immich_live_operations
-                    .is_empty()
+            assert_eq!(
+                second.read()?.ok_or("state")?.immich_live_operations,
+                [] as [suwop_core::immich_live_writes::Batch; 0]
             );
             assert_eq!(second.read()?.ok_or("state")?.snapshots[0].assets.len(), 3);
         }
@@ -1406,9 +1403,15 @@ fn amazon_schema_nine_row_reads_as_current_schema_and_cas_upgrades_it() -> Resul
         serde_json::to_value(&migrated.amazon_connection)?,
         serde_json::to_value(&amazon.amazon_connection)?
     );
-    assert!(migrated.immich_live_operations.is_empty());
+    assert_eq!(
+        migrated.immich_live_operations,
+        [] as [suwop_core::immich_live_writes::Batch; 0]
+    );
     assert!(migrated.metadata_operations.is_empty());
-    assert!(migrated.external_imports.is_empty());
+    assert_eq!(
+        migrated.external_imports,
+        [] as [suwop_core::external_import::ImportJournal; 0]
+    );
     let row = |db: &rusqlite::Connection| -> rusqlite::Result<String> {
         db.query_row("SELECT json FROM library_state WHERE id=1", [], |r| {
             r.get(0)
@@ -1427,11 +1430,9 @@ fn amazon_schema_nine_row_reads_as_current_schema_and_cas_upgrades_it() -> Resul
         stored["amazonConnection"],
         serde_json::to_value(&amazon.amazon_connection)?
     );
-    assert!(
-        !stored["immichLiveOperations"]
-            .as_array()
-            .ok_or("ops")?
-            .is_empty()
+    assert_ne!(
+        stored["immichLiveOperations"].as_array().ok_or("ops")?,
+        &Vec::<serde_json::Value>::new()
     );
     // The schema-9 token is stale now; it cannot overwrite the Live journal.
     assert!(!second.persist_if_current(&versioned.revision, &with_amazon(state(2))?)?);

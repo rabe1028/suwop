@@ -27,13 +27,15 @@ mkdir -p DerivedData
 # Atomic, per-checkout lock prevents simultaneous builds/profile changes. A stale lock fails visibly.
 mkdir DerivedData/VRT.lock || { echo 'Another VRT run owns DerivedData/VRT.lock.' >&2; exit 1; }
 trap 'rmdir DerivedData/VRT.lock' EXIT
-config() { uv run --no-project python scripts/vrt.py config "$1"; }
+CONFIG_COMMAND=config
+if [[ -z "$LANE" ]]; then CONFIG_COMMAND=local-config; fi
+config() { uv run --no-project python scripts/vrt.py "$CONFIG_COMMAND" "$1"; }
 XCODE_VERSION="$(config xcode)"
 XCODE_BUILD="$(config xcode_build)"
 SIMSLIM_VERSION="$(config simslim)"
 EXPECTED_XCODE="$(printf 'Xcode %s\nBuild version %s' "$XCODE_VERSION" "$XCODE_BUILD")"
 if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
-    echo 'Select the Xcode pinned in VRT/environment.json with DEVELOPER_DIR.' >&2
+    printf 'Select Xcode %s (%s) with DEVELOPER_DIR.\n' "$XCODE_VERSION" "$XCODE_BUILD" >&2
     exit 1
 fi
 if [[ "$(simslim --version)" != "simslim $SIMSLIM_VERSION" ]]; then

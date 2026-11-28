@@ -103,7 +103,7 @@ fn live_plan_reads_exact_pair_and_keeps_shared_unavailable_parents_informational
     assert_eq!(plan.additional_parents.parents.len(), 1);
     assert_eq!(plan.additional_parents.parents[0].has_stack, Some(true));
     assert_eq!(plan.additional_parents.parents[0].is_offline, Some(true));
-    assert!(s.base.persist_calls == 0);
+    assert_eq!(s.base.persist_calls, 0);
     Ok(())
 }
 #[test]
@@ -404,7 +404,10 @@ fn protected_discovery_candidate_is_omitted_without_calling_server_data_malforme
         .ok_or("view")?
         .plan
         .ok_or("plan")?;
-    assert!(plan.additional_parents.parents.is_empty());
+    assert_eq!(
+        plan.additional_parents.parents,
+        [] as [suwop_core::immich_live_resources::LiveAdditionalParent; 0]
+    );
     assert_eq!(plan.additional_parents.protected_candidates, 1);
     assert_eq!(plan.additional_parents.malformed_candidates, 0);
     assert!(!plan.additional_parents.graph_complete);

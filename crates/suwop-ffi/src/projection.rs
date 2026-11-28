@@ -252,7 +252,7 @@ mod tests {
         let Projection::Ordinary { keys, .. } = app.view(&model) else {
             return Err("missing authority".into());
         };
-        assert!(keys.is_empty());
+        assert_eq!(keys, [] as [suwop_core::domain::AssetKey; 0]);
         Ok(())
     }
 

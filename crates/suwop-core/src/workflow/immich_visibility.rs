@@ -102,16 +102,10 @@ async fn persist(
     let read: Result<serde_json::Value, _> =
         crate::app::io(ctx, crate::app::ShellOperation::ReadState).await;
     if let Ok(raw) = read {
-        if serde_json::to_value(desired)
-            .ok()
-            .is_some_and(|expected| readback::matches(&expected, &raw))
-        {
+        if serde_json::to_value(desired).is_ok_and(|expected| readback::matches(&expected, &raw)) {
             return (desired.clone(), false, true, None);
         }
-        if serde_json::to_value(before)
-            .ok()
-            .is_some_and(|expected| readback::matches(&expected, &raw))
-        {
+        if serde_json::to_value(before).is_ok_and(|expected| readback::matches(&expected, &raw)) {
             return (before.clone(), false, false, None);
         }
     }

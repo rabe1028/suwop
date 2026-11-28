@@ -11,7 +11,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub(super) struct Finished {
-    pub(super) state: Option<SavedLibrary>,
+    pub(super) state: Option<Box<SavedLibrary>>,
     pub(super) uncertain: bool,
     pub(super) status: String,
 }
@@ -54,7 +54,7 @@ pub(crate) enum SubmissionResult {
 }
 fn finish(state: Option<SavedLibrary>, uncertain: bool, status: &str) -> Finished {
     Finished {
-        state,
+        state: state.map(Box::new),
         uncertain,
         status: status.into(),
     }
@@ -68,12 +68,10 @@ async fn saved(
     durable::save(ctx, before, desired)
         .await
         .inspect(|state| super::publish_durable(ctx, authority, state))
-        .map_err(|failure| {
-            finish(
-                failure.state,
-                failure.uncertain,
-                "変更記録の保存を確認できません。書込みは再送しません。",
-            )
+        .map_err(|failure| Finished {
+            state: failure.state,
+            uncertain: failure.uncertain,
+            status: "変更記録の保存を確認できません。書込みは再送しません。".into(),
         })
 }
 pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
