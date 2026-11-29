@@ -49,14 +49,26 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func exerciseSelectedVideoLock(largeText: Bool) {
-        let app = launch(video: true, largeText: largeText)
-        startLockFromViewer(app)
-        authenticate(app)
+        let app = launch(video: true, largeText: largeText, startAtVideoLockConfirmation: largeText)
+        if !largeText {
+            startLockFromViewer(app)
+            authenticate(app)
+        }
         let action = app.buttons["confirmImmichVisibility"]
         XCTAssertTrue(action.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["immichVisibilityDisclosure"].label.contains("すべてのアルバム"))
         XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label.contains("既存の共有リンクからこの原本"))
         let cancel = app.buttons["cancelImmichVisibility"]
+        if largeText {
+            let ready = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in action.isHittable && cancel.isHittable },
+                object: nil
+            )
+            guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+                XCTFail("Both native confirmation buttons must become hittable")
+                return
+            }
+        }
         assertReachable(action, in: app)
         assertReachable(cancel, in: app)
         revealSelectedVideoGuidance(app, action: action)
@@ -65,8 +77,11 @@ extension ImmichVisibilityUITests {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
-        app.buttons["写真を閉じる"].tap()
+        if !largeText {
+            app.buttons["写真を閉じる"].tap()
+        }
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("kind=VIDEO", element: app.staticTexts["visibilityFixtureKind"])
