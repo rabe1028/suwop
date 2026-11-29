@@ -5,12 +5,14 @@ use crate::{
     immich_live_writes::{Media, ObservedState, Outcome, Placement, original_continuation_open},
 };
 use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlacementHistory {
     pub batches: Vec<LivePlacementHistoryBatch>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlacementHistoryBatch {
     #[serde(rename = "batchID")]
@@ -23,7 +25,8 @@ pub struct LivePlacementHistoryBatch {
     #[serde(rename = "supersedesStepIDs")]
     pub supersedes_step_ids: Vec<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlacementHistoryResource {
     pub key: AssetKey,

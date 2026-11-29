@@ -10,7 +10,8 @@ pub const ORIGIN_KEY: &str = "suwop.upload-origin.v1";
 
 /// Durable before POST. The remote marker is attached only by asset creation,
 /// never by a later metadata write or a duplicate upload.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UploadIntent {
     pub scope: String,
@@ -21,7 +22,8 @@ pub struct UploadIntent {
     pub live_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UploadIntentForgetPrompt {
     pub scope: String,

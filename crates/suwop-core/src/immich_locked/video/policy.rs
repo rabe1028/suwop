@@ -1,14 +1,16 @@
 /// App headroom, not an OS requirement or a maximum movie size.
 pub(super) use super::super::resource_policy::PRIVATE_MEDIA_HEADROOM_BYTES as PRIVATE_VIDEO_HEADROOM_BYTES;
 use super::{Deserialize, ERROR, Serialize, Value};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichLockedVideoCapacityClass {
     ImportantUsage,
     Available,
 }
 /// Capacity commitment is distinct from the immutable total received-byte ceiling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichLockedVideoCommitmentMode {
     FullUpfront,
@@ -21,7 +23,8 @@ pub(super) fn commitment_mode(expected: Option<u64>) -> ImmichLockedVideoCommitm
         ImmichLockedVideoCommitmentMode::Incremental
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoStorageFacts {
     #[serde(rename = "leaseID")]

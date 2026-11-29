@@ -17,7 +17,8 @@ use std::{
 };
 const ERROR: &str = "Live Photo の現在の通常表示を確認できません。更新してください。";
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PairPresentation {
     pub parent_key: AssetKey,

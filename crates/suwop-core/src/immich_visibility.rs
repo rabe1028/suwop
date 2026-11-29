@@ -9,14 +9,16 @@ pub use selected_observation::{
 pub(crate) use selected_observation::{
     SelectedObservationFacts, VerifiedSelectedProjection, selected_facts,
 };
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichVisibility {
     Timeline,
     Archive,
     Locked,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichVisibilityUnsupportedReason {
     Live,
@@ -25,7 +27,8 @@ pub enum ImmichVisibilityUnsupportedReason {
     Unknown,
     Unavailable,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichVisibilityWriteAvailability {
     VerificationRequired,
@@ -47,7 +50,8 @@ pub(crate) fn gate_write_hint(
         hint.can_show_archive = false;
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityActionHint {
     pub write_availability: ImmichVisibilityWriteAvailability,
@@ -58,9 +62,8 @@ pub struct ImmichVisibilityActionHint {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<ImmichVisibilityUnsupportedReason>,
 }
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum AlbumMembershipObservation {
     #[default]
@@ -68,16 +71,16 @@ pub enum AlbumMembershipObservation {
     NoAccessibleMemberships,
     AccessibleMembershipsRemain,
 }
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichVisibilityOperationKind {
     #[default]
     LockedTransition,
     OrdinaryArchive,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityOperation {
     #[serde(default)]
@@ -96,7 +99,8 @@ pub struct ImmichVisibilityOperation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_observation: Option<SelectedVisibilityObservation>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilitySummary {
     #[serde(rename = "recordID")]
@@ -110,7 +114,8 @@ pub struct ImmichVisibilitySummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_observation: Option<SelectedVisibilitySummary>,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityView {
     pub persistence_uncertain: bool,
@@ -122,7 +127,8 @@ pub struct ImmichVisibilityView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityPrompt {
     #[serde(rename = "operationID")]
@@ -137,7 +143,8 @@ pub struct ImmichVisibilityPrompt {
     pub removes_all_album_membership: bool,
     pub no_automatic_album_restore: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityAuthorization {
     pub deadline_unix_milliseconds: u64,

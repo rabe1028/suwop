@@ -6,7 +6,8 @@ use super::{
 use crate::{domain::StoredAsset, immich::Asset};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum SelectedConfiguration {
     Unlinked,
@@ -14,7 +15,8 @@ pub enum SelectedConfiguration {
     Stacked,
     Unverified,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SelectedVisibilityObservation {
     pub selected_identity_digest: String,
@@ -23,7 +25,8 @@ pub struct SelectedVisibilityObservation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub configuration_digest: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SelectedVisibilitySummary {
     pub visibility: ImmichVisibility,

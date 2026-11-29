@@ -77,14 +77,12 @@ final class PrivateLiveUITests: XCTestCase {
         XCTAssertEqual(check.label, "Live Photoを確認して再生")
         check.tap()
         let surface = app.descendants(matching: .any)["immichLockedLivePlayer"].firstMatch
-        // The lazy List inserts playback above the selected asset. Materialize
-        // that row before asserting its native surface, especially at AX3.
-        guard reveal(surface, in: app) else { return }
+        // The playback row is above the selected asset. Start toward the top while
+        // the lazy List has yet to expose the native view's accessibility frame.
+        guard reveal(surface, in: app, scrollDownFirst: false) else { return }
         XCTAssertTrue(surface.exists)
-        let stop = app.buttons["stopImmichLockedLive"]
-        guard reveal(stop, in: app) else { return }
-        XCTAssertTrue(stop.isHittable)
-        XCTAssertTrue(app.frame.contains(stop.frame))
+        // Keep the playback row attached until Replay has been verified. The separate
+        // Stop row can scroll the lazy List far enough to replace the native surface.
         let replay = app.buttons["replayImmichLockedLive"]
         guard reveal(replay, in: app) else { return }
         let motion = app.staticTexts["privateLiveUIMotion"]
@@ -113,7 +111,10 @@ final class PrivateLiveUITests: XCTestCase {
         expect("originals=2", in: app.staticTexts["privateLiveUIOriginals"])
         expect("mutations=0", in: app.staticTexts["privateLiveUIMutations"])
         capture(app, name: large ? "private-live-moving-AX3" : "private-live-moving-normal")
+        let stop = app.buttons["stopImmichLockedLive"]
         guard reveal(stop, in: app) else { return }
+        XCTAssertTrue(stop.isHittable)
+        XCTAssertTrue(app.frame.contains(stop.frame))
         stop.tap()
         expect("live=stopped", in: app.staticTexts["privateLiveUIState"])
         XCTAssertFalse(surface.exists)
@@ -198,11 +199,11 @@ final class PrivateLiveUITests: XCTestCase {
         return false
     }
 
-    @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+    @MainActor private func reveal(
+        _ element: XCUIElement, in app: XCUIApplication, scrollDownFirst: Bool = true
+    ) -> Bool {
         var attempts: [String] = []
-        // The locked List also hosts the Live Photo read/history sections below the
-        // entries, so a full downward pass must still leave budget to return upward.
-        for direction in [true, false] {
+        for direction in [scrollDownFirst, !scrollDownFirst] {
             for _ in 0 ..< 12 {
                 let authentication = app.collectionViews["immichLockedAuthenticationForm"]
                 let content = app.collectionViews["immichLockedContentList"]

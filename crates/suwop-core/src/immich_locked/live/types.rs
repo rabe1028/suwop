@@ -9,7 +9,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichLockedLivePhase {
     Checking,
@@ -17,7 +18,8 @@ pub enum ImmichLockedLivePhase {
     Preparing,
     Publishing,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 /// Authority identity is the FULL tuple request/plan/scene/grant/generation/P/M.
 /// `phase` is presentation only: it can change after an effect was dispatched.
@@ -37,25 +39,29 @@ pub struct ImmichLockedLivePending {
     pub motion_key: AssetKey,
     pub phase: ImmichLockedLivePhase,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichLockedLiveRole {
     Parent,
     Motion,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveRepresentation {
     pub name: String,
     pub maximum_bytes: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveStorageFacts {
     pub storage: ImmichLockedVideoStorageFacts,
     pub representations: Vec<ImmichLockedLiveRepresentation>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveMember {
     pub role: ImmichLockedLiveRole,
@@ -67,7 +73,8 @@ pub struct ImmichLockedLiveMember {
     pub max_received_bytes: u64,
     pub initial_claim_bytes: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveTicket {
     pub pending: ImmichLockedLivePending,
@@ -83,7 +90,8 @@ pub struct ImmichLockedLiveTicket {
     pub total_max_received_bytes: u64,
     pub minimum_remaining_bytes: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveOriginal {
     #[serde(rename = "requestID")]
@@ -96,7 +104,8 @@ pub struct ImmichLockedLiveOriginal {
     pub sha1: String,
     pub signature: FileSignature,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLivePrepared {
     #[serde(rename = "requestID")]
@@ -108,7 +117,8 @@ pub struct ImmichLockedLivePrepared {
     #[serde(rename = "preparedID")]
     pub prepared_id: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 /// Request/receipt for native atomic object handoff. This authorizes no pixels
 /// until it appears in the current C1 view after the post-publication pair proof.
@@ -123,7 +133,8 @@ pub struct ImmichLockedLivePublication {
     #[serde(rename = "expectedAcquisitionLeaseID")]
     pub expected_acquisition_lease_id: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveRenewed {
     #[serde(rename = "requestID")]
@@ -135,14 +146,16 @@ pub struct ImmichLockedLiveRenewed {
     #[serde(rename = "leaseID")]
     pub lease_id: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveReleased {
     pub pending: ImmichLockedLivePending,
     #[serde(rename = "pairLeaseID")]
     pub pair_lease_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveAcquisitionState {
     pub pending: ImmichLockedLivePending,
@@ -154,7 +167,8 @@ pub struct ImmichLockedLiveAcquisitionState {
     pub acknowledged_lease_id: u64,
 }
 // The HTTP route is only an effect input, never a view field.
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedLiveRead {
     pub ticket: ImmichLockedLiveTicket,

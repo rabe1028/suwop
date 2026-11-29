@@ -10,7 +10,8 @@ use crate::{
     transport::HttpRequest,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionSettings {
     pub address: String,
@@ -19,13 +20,14 @@ pub struct ConnectionSettings {
     #[serde(rename = "credentialID")]
     pub credential_id: String,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SavedLibrary {
     /// An intent save and its readback both failed. This is a process-local
     /// admission fence, never a journal record or data to persist/export.
     #[serde(skip)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "swift-schema", schemars(skip))]
     pub metadata_intent_holds: Vec<crate::domain::AssetKey>,
     #[serde(default)]
     pub external_imports: Vec<crate::external_import::ImportJournal>,
@@ -72,7 +74,8 @@ pub struct SavedLibrary {
     pub pending_apple_trash: Vec<crate::trash::AppleTrashOperation>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum ShellOperation {
     ReadOrdinaryLivePairImage {
@@ -559,7 +562,8 @@ pub enum ShellOperation {
         path: String,
     },
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct ShellResponse {
     pub value: Option<Value>,
     pub error: Option<String>,
@@ -573,7 +577,8 @@ pub enum Effect {
 }
 pub type Context = CommandContext<Effect, Event>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {
     RequestOrdinaryLivePairImage {
@@ -1344,7 +1349,8 @@ impl Model {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ViewModel {
     pub import_notices: Vec<crate::external_import::ImportNotice>,

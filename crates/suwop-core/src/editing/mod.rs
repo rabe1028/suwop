@@ -26,19 +26,22 @@ pub use reversion::{AppleReversionFacts, ReversionPrompt, verify_reversion_input
 pub use targets::{EditingAccess, EditingTarget, targets};
 pub use verification::verify_edited_originals;
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditDraftRequest {
     pub draft: ImageEditDraft,
     pub command: Option<EditCommand>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditingSourceCheck {
     pub expected: crate::domain::StoredAsset,
     pub fresh: crate::domain::StoredAsset,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppleEditResult {
     pub asset: crate::domain::StoredAsset,
@@ -46,7 +49,8 @@ pub struct AppleEditResult {
     pub image: ImageEncodingFacts,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PixelSize {
     pub width: u32,
@@ -66,7 +70,8 @@ impl PixelSize {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PixelCrop {
     pub x: u32,
@@ -106,7 +111,8 @@ impl PixelCrop {
 /// Apply `crop`, then clockwise quarter turns, then a horizontal mirror.
 /// These eight orientations also represent arbitrary ordered quarter turns
 /// and horizontal/vertical mirrors without repeated remote edit actions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageTransform {
     pub crop: PixelCrop,

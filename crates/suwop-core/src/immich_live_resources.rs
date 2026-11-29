@@ -13,7 +13,8 @@ use std::sync::{
 };
 mod inspect;
 const ERROR: &str = "Live Photo の関連原本を確認できません。";
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum LiveObservedVisibility {
     Timeline,
@@ -21,13 +22,15 @@ pub enum LiveObservedVisibility {
     Hidden,
     Locked,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum LiveResourceRole {
     Parent,
     Motion,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LiveResourceReadFact {
     pub key: AssetKey,
@@ -36,14 +39,16 @@ pub struct LiveResourceReadFact {
     pub revision: String,
     pub visibility: LiveObservedVisibility,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum LiveDiscoveryTermination {
     ExhaustedPages,
     PageBudget,
     Unavailable,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LiveAdditionalParent {
     pub key: AssetKey,
@@ -53,7 +58,8 @@ pub struct LiveAdditionalParent {
     pub is_trashed: Option<bool>,
     pub has_stack: Option<bool>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LiveParentObservation {
     pub parents: Vec<LiveAdditionalParent>,
@@ -65,7 +71,8 @@ pub struct LiveParentObservation {
     /// Offset traversal cannot establish a complete reverse graph.
     pub graph_complete: bool,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLiveResourcePlan {
     #[serde(rename = "planID")]
@@ -73,7 +80,8 @@ pub struct ImmichLiveResourcePlan {
     pub read_targets: Vec<LiveResourceReadFact>,
     pub additional_parents: LiveParentObservation,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLiveResourcesView {
     #[serde(rename = "requestID")]

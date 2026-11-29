@@ -1,21 +1,22 @@
 //! Ephemeral selected-original still presentation; never operation authority.
 use crate::{domain::AssetKey, immich::HttpRequest};
 use serde::{Deserialize, Serialize};
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum OrdinarySelectedImageKind {
     Thumbnail,
     Preview,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum OrdinarySelectedVisibility {
     Timeline,
     Archive,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinarySelectedPresentation {
     pub key: AssetKey,
@@ -24,7 +25,8 @@ pub struct OrdinarySelectedPresentation {
     pub generation: u64,
     pub current_visibility: OrdinarySelectedVisibility,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinarySelectedImageAccess {
     #[serde(rename = "requestID")]
@@ -39,7 +41,8 @@ pub struct OrdinarySelectedImageAccess {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinarySelectedImageTicket {
     #[serde(rename = "requestID")]
@@ -59,7 +62,8 @@ impl std::fmt::Debug for OrdinarySelectedImageTicket {
         f.write_str("OrdinarySelectedImageTicket([redacted])")
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinarySelectedImageResult {
     #[serde(rename = "requestID")]
@@ -67,7 +71,8 @@ pub struct OrdinarySelectedImageResult {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinarySelectedImageRequest {
     #[serde(rename = "requestID")]

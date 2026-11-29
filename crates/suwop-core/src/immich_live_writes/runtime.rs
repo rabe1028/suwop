@@ -23,7 +23,8 @@ mod prepare;
 pub(crate) mod recovery;
 const ERROR: &str = "Live Photo の変更条件を確認できません。原本の書込みは再送しません。";
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlacementCleanup {
     #[serde(rename = "captureID")]

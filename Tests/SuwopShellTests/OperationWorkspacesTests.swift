@@ -8,13 +8,19 @@ import Testing
 @Test @MainActor func abandonedWorkspacesAreReapedButLiveLeasesSurvive() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
-    var first: OperationWorkspaces? = try OperationWorkspaces(root: root)
-    let path = try #require(first).create(id: UUID().uuidString)
-    let bytes = URL(fileURLWithPath: path).appendingPathComponent("private.jpg")
-    try Data([1, 2, 3]).write(to: bytes)
-    let second = try OperationWorkspaces(root: root)
-    #expect(FileManager.default.fileExists(atPath: bytes.path))
-    first = nil // equivalent lease release on process death, without explicit cleanup
+    let path: String
+    let second: OperationWorkspaces
+    do {
+        let first = try OperationWorkspaces(root: root)
+        path = try first.create(id: UUID().uuidString)
+        let bytes = URL(fileURLWithPath: path).appendingPathComponent("private.jpg")
+        try Data([1, 2, 3]).write(to: bytes)
+        second = try withExtendedLifetime(first) {
+            let second = try OperationWorkspaces(root: root)
+            #expect(FileManager.default.fileExists(atPath: bytes.path))
+            return second
+        }
+    } // The first owner's lease closes before reaping, without explicit cleanup.
     try second.reapAbandoned()
     #expect(!FileManager.default.fileExists(atPath: path))
 }

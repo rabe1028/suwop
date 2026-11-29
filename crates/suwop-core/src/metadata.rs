@@ -17,9 +17,8 @@ use crate::domain::{
     normalize_sha1, same_location,
 };
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum MetadataAction {
     SetCapturedAt,
@@ -27,7 +26,8 @@ pub enum MetadataAction {
     RemoveLocation,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MetadataInput {
     pub action: MetadataAction,
@@ -37,7 +37,8 @@ pub struct MetadataInput {
     pub longitude: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct Coordinates {
     pub latitude: f64,
     pub longitude: f64,
@@ -45,7 +46,8 @@ pub struct Coordinates {
 
 /// A validated, single-field change. Absence of location means removal only
 /// for `RemoveLocation`; absent fields never erase unrelated metadata.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataChange {
     pub action: MetadataAction,
@@ -54,7 +56,8 @@ pub struct MetadataChange {
     pub location: Option<Coordinates>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataTarget {
     pub id: String,

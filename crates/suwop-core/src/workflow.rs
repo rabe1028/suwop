@@ -1529,7 +1529,8 @@ fn deletion_event(outcome: DeletionOutcome) -> (LifecycleEvent, Option<String>) 
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct HashResult {
     pub sha1: String,
     pub signature: crate::domain::FileSignature,

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::domain::{Presence, Provider, ResourceRole, UnifiedPhoto};
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PhotoFilter {
     #[default]
@@ -15,7 +16,8 @@ pub enum PhotoFilter {
     Live,
     Raw,
 }
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PhotoSort {
     #[default]
@@ -23,7 +25,8 @@ pub enum PhotoSort {
     Oldest,
     Name,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserOptions {
     pub query: String,
@@ -34,7 +37,8 @@ pub struct BrowserOptions {
     pub provider: Option<Provider>,
     pub time_zone: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserView {
     #[serde(rename = "photoIDs")]

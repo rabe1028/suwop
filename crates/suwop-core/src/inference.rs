@@ -20,7 +20,8 @@ const IMAGE_START: u32 = 255_999;
 const IMAGE_SOFT_TOKEN: u32 = 258_880;
 const IMAGE_END: u32 = 258_882;
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceSelection {
     pub model: AnalysisModel,
@@ -28,7 +29,8 @@ pub struct InferenceSelection {
     pub inference: Option<InferenceStatus>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceStatus {
     pub model_key: String,
@@ -38,7 +40,8 @@ pub struct InferenceStatus {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InferenceSpec {
     pub model: AnalysisModel,

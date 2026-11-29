@@ -6,7 +6,8 @@ use super::{
 };
 use crate::domain::{AssetKey, TransferBundle};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditCopyOptions {
     pub adjustments: bool,
@@ -22,7 +23,8 @@ impl EditCopyOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditClipboard {
     #[serde(default)]
@@ -114,7 +116,8 @@ fn scaled_crop(crop: PixelCrop, source: PixelSize, target: PixelSize) -> Result<
     Ok(result)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PasteEditsPrompt {
     pub source_name: String,
@@ -125,7 +128,8 @@ pub struct PasteEditsPrompt {
 
 /// Persisted before each `PhotoKit` write. File paths are cleared; only immutable
 /// original signatures and metadata are used for read-only reconciliation.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingEditPaste {
     pub key: AssetKey,

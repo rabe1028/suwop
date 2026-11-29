@@ -7,7 +7,8 @@ use super::{
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoAcquisitionLease {
     #[serde(rename = "leaseID")]
@@ -16,7 +17,8 @@ pub struct ImmichLockedVideoAcquisitionLease {
     pub remaining_milliseconds: u64,
     pub extension_milliseconds: u64,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoAcquisitionState {
     pub pending: ImmichLockedVideoPending,
@@ -27,7 +29,8 @@ pub struct ImmichLockedVideoAcquisitionState {
     #[serde(rename = "acknowledgedLeaseID")]
     pub acknowledged_lease_id: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoAcquisitionRenewed {
     #[serde(rename = "requestID")]

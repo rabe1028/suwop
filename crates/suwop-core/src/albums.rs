@@ -5,9 +5,8 @@ use crate::domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, UnifiedPhot
 mod collections;
 pub use collections::*;
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumKey {
     pub provider: Provider,
@@ -16,7 +15,8 @@ pub struct AlbumKey {
     pub album_id: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 // Native collections expose these independent capabilities, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
@@ -27,7 +27,8 @@ pub struct AlbumPermissions {
     pub delete: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StoredAlbum {
     pub key: AlbumKey,
@@ -36,7 +37,8 @@ pub struct StoredAlbum {
     pub permissions: AlbumPermissions,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumSnapshot {
     pub provider: Provider,
@@ -47,7 +49,8 @@ pub struct AlbumSnapshot {
     pub collections: Vec<StoredCollection>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum AlbumAction {
     Rename,
@@ -56,7 +59,8 @@ pub enum AlbumAction {
     Delete,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumEdit {
     pub action: AlbumAction,
@@ -65,7 +69,8 @@ pub struct AlbumEdit {
     pub keys: Vec<AssetKey>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumCandidate {
     #[serde(rename = "photoID")]
@@ -73,7 +78,8 @@ pub struct AlbumCandidate {
     pub key: AssetKey,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumView {
     pub album: StoredAlbum,
