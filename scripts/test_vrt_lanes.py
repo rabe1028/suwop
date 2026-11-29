@@ -289,12 +289,12 @@ class LaneTests(unittest.TestCase):
                 self.aggregate(list(reports.values()))
 
     def test_partial_rerun_resolves_only_the_latest_successful_jobs_and_live_artifacts(self):
-        ui_2 = "Test iOS UI flows (shard 2/3)"
+        ui_2 = "iOS UI 2"
         suites_and_names = [
-            ("vrt-ci-host", "Compare iOS screenshots and test PhotoKit"),
-            ("vrt-ci-ui-1", "Test iOS UI flows (shard 1/3)"),
+            ("vrt-ci-host", "VRT + PhotoKit"),
+            ("vrt-ci-ui-1", "iOS UI 1"),
             ("vrt-ci-ui-2", ui_2),
-            ("vrt-ci-ui-3", "Test iOS UI flows (shard 3/3)"),
+            ("vrt-ci-ui-3", "iOS UI 3"),
             ("vrt-ci-ui-2", ui_2),
         ]
         jobs, artifacts = [], []

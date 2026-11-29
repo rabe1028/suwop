@@ -29,11 +29,8 @@ SCOPES = {
 }
 # The Actions jobs API exposes the expanded names from ci.yml.
 LANE_JOB_NAMES = {
-    "host-snapshots": "Compare iOS screenshots and test PhotoKit",
-    **{
-        f"ui-{index}": f"Test iOS UI flows (shard {index}/{UI_SHARDS})"
-        for index in range(1, UI_SHARDS + 1)
-    },
+    "host-snapshots": "VRT + PhotoKit",
+    **{f"ui-{index}": f"iOS UI {index}" for index in range(1, UI_SHARDS + 1)},
 }
 DURATIONS = vrt.ROOT / "VRT/ui-test-durations.json"
 STAGES = {
