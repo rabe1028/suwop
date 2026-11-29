@@ -32,14 +32,24 @@ or change cost, refresh the durations from every UI shard's `compare.log`:
 `uv run --no-project python scripts/vrt_lanes.py durations ui-*/compare.log`.
 Stale durations only affect balance, never coverage.
 
-The aggregate requires every raw lane result and report from the exact same
-HEAD, source, environment, baseline hashes, workflow run and attempt. It also
-recomputes each shard from the same registered inventory and durations, and
-requires the UI shards to form an exact partition of the registered UI bundle.
-It also requires the simulator matrix to succeed, including the unchanged PhotoKit
-script and its existing phase/outcome gate. Missing, cancelled, duplicate,
-failed or stale lanes cannot become a complete pass. Failed-only reruns can
-therefore require rerunning all jobs; older successful attempts are not selected.
+Each simulator job downloads the artifact ID published by its `apple-products`
+dependency. GitHub retains that output when only a downstream job is rerun.
+The test products are retained for one day. If they expire, rerun
+`apple-products` and its dependents.
+
+The aggregate selects the latest GitHub job for each lane before looking up its
+result artifact. Each selected job must have succeeded. On a partial rerun,
+lanes that did not rerun can contribute their earlier successful result from
+the same run and build. The receipt records each lane's original attempt. A
+failed rerun or a missing or expired result cannot fall back to an earlier
+pass. Lane artifacts are retained for 14 days.
+
+All raw lane results must match the aggregate checkout, workflow run,
+producer artifact ID, environment, and baseline hashes. The aggregate
+recomputes every shard from its registered inventory and durations and
+requires the shards to cover the full UI bundle exactly once. It also requires
+the simulator matrix to succeed, including the PhotoKit phase and outcome
+checks.
 
 ## Validation boundary
 

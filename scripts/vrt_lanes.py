@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import verify
@@ -60,6 +61,7 @@ def identity(root):
         "source": verify.fingerprint(root),
         "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
         "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "local"),
+        "products_artifact_id": os.environ.get("SUWOP_SIMULATOR_ARTIFACT_ID", "local"),
         "environment": vrt.CONFIG,
         "profile_sha256": hashlib.sha256((root / "VRT/simslim.json").read_bytes()).hexdigest(),
         "comparator_sha256": hashlib.sha256(
@@ -211,9 +213,55 @@ def complete(root, artifacts, scope, status, passed):
     return 0 if result["lane_passed"] else 1
 
 
-def aggregate(reports, head, run_id, attempt, matrix_result):
+def carried_job(job):
+    """GitHub can copy old executions into a new attempt with a new job ID."""
+    if job["status"] != "completed" or not job["started_at"] or not job["completed_at"]:
+        return False
+    created, started, finished = (
+        datetime.fromisoformat(job[field]) for field in ("created_at", "started_at", "completed_at")
+    )
+    return started < created and finished <= created
+
+
+def lane_sources(jobs, artifacts, head, run_id, attempt):
+    """Select evidence using GitHub job attempts before looking at any artifacts."""
+    attempts = {}
+    artifact_ids = []
+    for scope in SCOPES:
+        suite = "vrt-ci-host" if scope == "host-snapshots" else f"vrt-ci-{scope}"
+        matches = [
+            job for job in jobs if job["name"] == f"simulator ({suite})" and not carried_job(job)
+        ]
+        require(matches, f"Missing simulator job for {suite}")
+        latest = max(job["run_attempt"] for job in matches)
+        current = [job for job in matches if job["run_attempt"] == latest]
+        require(len(current) == 1, f"Duplicate simulator job for {suite} attempt {latest}")
+        job = current[0]
+        require(
+            str(job["run_id"]) == run_id
+            and 1 <= latest <= int(attempt)
+            and job["status"] == "completed"
+            and job["conclusion"] == "success",
+            f"Latest simulator job for {suite} attempt {latest} did not succeed",
+        )
+        name = f"{suite}-{head}-{run_id}-{latest}"
+        results = [artifact for artifact in artifacts if artifact["name"] == name]
+        require(
+            len(results) == 1 and results[0]["expired"] is False,
+            f"Missing, duplicate or expired lane artifact: {name}. Re-run that simulator job.",
+        )
+        artifact_id = results[0]["id"]
+        require(type(artifact_id) is int and artifact_id > 0, f"Invalid artifact ID for {name}")
+        artifact_ids.append(str(artifact_id))
+        attempts[scope] = str(latest)
+    require(len(set(artifact_ids)) == len(SCOPES), "Duplicate lane artifact IDs")
+    return attempts, artifact_ids
+
+
+def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
     require(matrix_result == "success", "Screenshot/UI/PhotoKit matrix did not succeed")
     require(len(reports) == len(SCOPES), "Missing/duplicate VRT lanes")
+    require(set(lane_attempts) == set(SCOPES), "Missing/unknown simulator job attempts")
     by_scope = {}
     for report in reports:
         scope = report.get("scope")
@@ -228,7 +276,8 @@ def aggregate(reports, head, run_id, attempt, matrix_result):
         validate_stages(report.get("stages", []), final=True)
         bound = report["identity"]
         require(
-            (bound["head"], bound["run_id"], bound["attempt"]) == (head, run_id, attempt),
+            (bound["head"], bound["run_id"], bound["attempt"])
+            == (head, run_id, lane_attempts[scope]),
             "Stale head/run/attempt",
         )
         require(
@@ -249,7 +298,7 @@ def aggregate(reports, head, run_id, attempt, matrix_result):
     executed_ui = []
     for scope, report in by_scope.items():
         require(
-            host["identity"] == report["identity"],
+            {**host["identity"], "attempt": attempt} == {**report["identity"], "attempt": attempt},
             "Lane source/environment/baseline identity differs",
         )
         require(
@@ -267,7 +316,8 @@ def aggregate(reports, head, run_id, attempt, matrix_result):
         "scope": "complete-ci-vrt",
         "passed": True,
         "record": False,
-        "identity": host["identity"],
+        "identity": {**host["identity"], "attempt": attempt},
+        "lane_attempts": lane_attempts,
         "registered": host["evidence"]["registered"],
         "screens": host["evidence"]["screens"],
         "photokit": "Required separately by successful simulator matrix; native gate unchanged",
@@ -313,15 +363,32 @@ def main():
         )
     elif operation == "report":
         return complete(root, Path(args[0]), *args[1:])
+    elif operation == "resolve":
+        jobs, artifacts, output = map(Path, args)
+        attempts, artifact_ids = lane_sources(
+            [job for page in read(jobs) for job in page["jobs"]],
+            [artifact for page in read(artifacts) for artifact in page["artifacts"]],
+            os.environ["GITHUB_SHA"],
+            os.environ["GITHUB_RUN_ID"],
+            os.environ["GITHUB_RUN_ATTEMPT"],
+        )
+        write(output, attempts)
+        print(",".join(artifact_ids))
     elif operation == "aggregate":
-        directory, head, run_id, attempt, matrix_result = args
+        directory, head, run_id, attempt, matrix_result, attempts_file = args
         (Path(directory) / "aggregate.json").unlink(missing_ok=True)
+        attempts = read(Path(attempts_file))
+        expected = identity(root)
+        require(
+            expected["products_artifact_id"].isdigit(), "Missing simulator producer artifact ID"
+        )
         reports = []
         for path in Path(directory).rglob("lane-report.json"):
             report = read(path)
             artifacts = path.parent
             require(
-                report.get("identity") == identity(root), "Artifact differs from aggregate checkout"
+                report.get("identity") == {**expected, "attempt": attempts[report["scope"]]},
+                "Artifact differs from aggregate checkout or producer",
             )
             evidence = validate_lane(
                 artifacts, report["scope"], read(artifacts / "before.json"), report["identity"]
@@ -332,7 +399,7 @@ def main():
             reports.append(report)
         write(
             Path(directory) / "aggregate.json",
-            aggregate(reports, head, run_id, attempt, matrix_result),
+            aggregate(reports, head, run_id, attempt, matrix_result, attempts),
         )
     else:
         raise ValueError("Unknown VRT lane operation")
