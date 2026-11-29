@@ -1,4 +1,4 @@
-use crate::{Result, Store, error};
+use crate::{InferenceAdmission, Result, Store, error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -59,6 +59,8 @@ pub enum Command {
         loaded: bool,
         pressure: bool,
         query: bool,
+        #[serde(default)]
+        preview: bool,
     },
     ProjectEmbedding {
         vector: Vec<f32>,
@@ -164,9 +166,19 @@ fn execute(store: &mut Store, command: Command) -> Result<Value> {
             loaded,
             pressure,
             query,
-        } => Value::Bool(
-            store.admit_inference(&model_key, resident, available, loaded, pressure, query)?,
-        ),
+            preview,
+        } => {
+            let mode = if preview {
+                InferenceAdmission::Preview
+            } else if query {
+                InferenceAdmission::Query
+            } else {
+                InferenceAdmission::Analysis
+            };
+            Value::Bool(
+                store.admit_inference(&model_key, resident, available, loaded, pressure, mode)?,
+            )
+        }
         Command::ProjectEmbedding { vector, dimensions } => {
             json(suwop_core::inference::project(&vector, dimensions)?)?
         }

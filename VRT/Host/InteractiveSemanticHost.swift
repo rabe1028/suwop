@@ -34,23 +34,34 @@ import SwiftUI
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 let store = try LocalStore(root: root)
                 let failedPhoto = CommandLine.arguments.contains("--semantic-failure")
-                if failedPhoto {
+                let slowWarmup = CommandLine.arguments.contains("--semantic-warmup")
+                if failedPhoto || slowWarmup {
                     try await store.persist(Wire.decoder().decode(JSONValue.self, from: Data(Self.failedPhoto.utf8)))
                 }
                 let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
-                if failedPhoto, let job = try await store.pending(modelKey: configured.modelKey).first {
+                if failedPhoto || slowWarmup, let job = try await store.pending(modelKey: configured.modelKey).first {
                     _ = try await store.failInferenceJob(
                         key: configured.modelKey,
                         jobID: job.id,
                         reason: "この画像を読み込めません。"
                     )
-                } else {
+                    if slowWarmup {
+                        _ = try await store.skipFailedInference(
+                            key: configured.modelKey, jobID: job.id, budget: 1536 << 20
+                        )
+                    }
+                }
+                if !failedPhoto {
                     try await store.pauseInference(key: configured.modelKey)
                 }
                 try await store.setPaused(true, modelKey: configured.modelKey)
                 let search = SemanticSearchModel(
                     store: store,
-                    prepareModel: {},
+                    prepareModel: {
+                        if slowWarmup {
+                            try await Task.sleep(for: .seconds(60))
+                        }
+                    },
                     image: { _ in throw SuwopError("Fixture must not perform image inference") }
                 )
                 await search.restore()

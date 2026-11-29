@@ -7,6 +7,13 @@ use suwop_core::{
     inference::{self, InferenceSelection, InferenceStatus},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InferenceAdmission {
+    Analysis,
+    Query,
+    Preview,
+}
+
 impl Store {
     /// Only this native provider's complete, current model identities are restorable.
     pub fn compatible_inference_statuses(&self) -> Result<Vec<AnalysisStatus>> {
@@ -179,7 +186,7 @@ impl Store {
         available: u64,
         loaded: bool,
         pressure: bool,
-        query: bool,
+        mode: InferenceAdmission,
     ) -> Result<bool> {
         let model = self.model(key)?;
         if inference::specification(model.dimensions)?.model != model {
@@ -188,13 +195,15 @@ impl Store {
         let status = self
             .inference_status(key)?
             .ok_or("Inference is not configured")?;
-        if status.state != "running" && !query {
+        if status.state != "running" && mode == InferenceAdmission::Analysis {
             return Ok(false);
         }
         if let Err(reason) =
             inference::admit(status.budget_bytes, resident, available, loaded, pressure)
         {
-            self.pause_inference(key, Some(&reason))?;
+            if mode != InferenceAdmission::Preview {
+                self.pause_inference(key, Some(&reason))?;
+            }
             return Ok(false);
         }
         Ok(true)

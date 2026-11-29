@@ -20,15 +20,27 @@ import SwiftUI
     @Published private(set) var status: AnalysisStatus?
     @Published private(set) var inference: InferenceStatus?
     @Published private(set) var busy = false
+    @Published private(set) var preparingSearch = false
+    @Published private(set) var analyzing = false
     @Published private(set) var message = "写真の内容から検索できます。解析は端末内で行います。"
     /// Set when this device or build cannot run the bundled models; journals stay untouched.
     @Published private(set) var unavailable: String?
     private let store: LocalStore
-    private let runtime = EmbeddingRuntime()
+    private lazy var runtime = EmbeddingRuntime { [weak self] in
+        Task { @MainActor in self?.memoryPressure() }
+    }
+
     private let image: @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
     private let prepareModel: (@MainActor () async throws -> Void)?
+    private let embedQuery: (@MainActor ([Int32]) async throws -> [Float])?
     private var task: Task<Void, Never>?
     private var loaded = false
+    private var closeTask: Task<Void, Never>?
+    private var idleRelease: Task<Void, Never>?
+    private var searchScenes: Set<String> = []
+    private var warmupRequested = false
+    private enum Operation { case analysis, query, warmup }
+    private var operation: Operation?
     private var suspended = false
     private var activeScenes: Set<String> = []
     private var needsWork = false
@@ -43,29 +55,13 @@ import SwiftUI
     init(
         store: LocalStore,
         prepareModel: (@MainActor () async throws -> Void)? = nil,
+        embedQuery: (@MainActor ([Int32]) async throws -> [Float])? = nil,
         image: @escaping @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
     ) {
         self.store = store
         self.prepareModel = prepareModel
+        self.embedQuery = embedQuery
         self.image = image
-    }
-
-    static func connected(
-        to shell: AppleShell,
-        library: LibraryModel
-    ) -> SemanticSearchModel {
-        let search = SemanticSearchModel(store: shell.localStore) { [weak library] job in
-            // Immich photos need the stored connection and the session refresh establishes.
-            await library?.untilSettled()
-            try Task.checkCancellation()
-            return try await shell.embeddingImage(job, connection: library?.connection, version: library?.remoteVersion)
-        }
-        shell.catalogChanged = { [weak search] in search?.wake() }
-        #if os(iOS)
-            search.requestBackgroundTime = { BackgroundAnalysis.schedule() }
-        #endif
-        Task { await search.restore() }
-        return search
     }
 
     func restore() async {
@@ -88,6 +84,7 @@ import SwiftUI
                 ? "停止中。未処理の写真から再開できます。" : "未処理の写真を確認しています。")
         }
         wake()
+        prepareSearchIfNeeded()
     }
 
     private enum StartIntent {
@@ -106,10 +103,9 @@ import SwiftUI
     private func begin(_ intent: StartIntent) {
         guard task == nil, !pausing else { return }
         selectionRevision += 1
-        busy = true
+        startOperation(.analysis)
         task = Task { [weak self] in
             guard let self else { return }
-            busy = true
             defer { finishOperation() }
             do {
                 selectionTask?.cancel()
@@ -140,7 +136,7 @@ import SwiftUI
                 await refresh()
                 try await runPending()
             } catch { await failed(error) }
-            await unload()
+            await releaseUnlessRetained()
         }
     }
 
@@ -148,21 +144,21 @@ import SwiftUI
         needsWork = true
         guard !suspended, !pausing, task == nil, inference?.state == "running" else { return }
         needsWork = false
-        busy = true
+        startOperation(.analysis)
         task = Task { [weak self] in
             guard let self else { return }
-            busy = true
             defer { finishOperation() }
             do {
                 try await runPending()
             } catch { await failed(error) }
-            await unload()
+            await releaseUnlessRetained()
         }
     }
 
     func pause() async {
         guard !pausing else { return }
         pausing = true
+        warmupRequested = false
         busy = true
         selectionRevision += 1
         defer {
@@ -193,6 +189,7 @@ import SwiftUI
             activeScenes.insert(id)
         } else {
             activeScenes.remove(id)
+            presentContentSearch(sceneID: id, presented: false)
         }
         if activeScenes.isEmpty, inference?.state == "running" {
             requestBackgroundTime?()
@@ -202,6 +199,7 @@ import SwiftUI
             task?.cancel()
         } else {
             wake()
+            prepareSearchIfNeeded()
         }
     }
 
@@ -238,16 +236,17 @@ import SwiftUI
     }
 
     func search() {
-        guard task == nil, !pausing, status?.model.dimensions == Int64(dimensions),
+        guard task == nil, selectionTask == nil, !pausing, !suspended, status?.model.dimensions == Int64(dimensions),
               let key = status?.modelKey else { return }
         hits = []
-        busy = true
+        let submittedQuery = query
+        let submittedDimensions = dimensions
+        startOperation(.query)
         task = Task { [weak self] in
             guard let self else { return }
-            busy = true
             defer { finishOperation() }
             let tokens: [Int32]
-            do { tokens = try await store.queryTokens(query) } catch {
+            do { tokens = try await store.queryTokens(submittedQuery) } catch {
                 if !Task.isCancelled {
                     message = error.localizedDescription
                 }
@@ -256,13 +255,20 @@ import SwiftUI
             do {
                 try await store.setInferenceBudget(key: key, budget: UInt64(budgetMiB) << 20)
                 try await loadIfAdmitted(key: key, query: true)
-                let vector = try await runtime.embedding(tokens: tokens)
+                let vector = if let embedQuery {
+                    try await embedQuery(tokens)
+                } else {
+                    try await runtime.embedding(tokens: tokens)
+                }
                 try Task.checkCancellation()
                 guard try await store.admitInference(key: key, runtime: runtime, loaded: true, query: true) else {
+                    await unload()
                     throw SuwopError("メモリ予算に達しました。")
                 }
-                let projected = try await store.projectEmbedding(vector, dimensions: dimensions)
-                hits = try await store.search(modelKey: key, vector: projected)
+                let projected = try await store.projectEmbedding(vector, dimensions: submittedDimensions)
+                let results = try await store.search(modelKey: key, vector: projected)
+                try Task.checkCancellation()
+                hits = results
                 message = hits.isEmpty ? "該当する写真がありません。索引の進捗を確認してください。" : "\(hits.count) 件の候補"
             } catch {
                 // Query failures do not change the photo journal. Rust admission
@@ -271,7 +277,7 @@ import SwiftUI
                     message = error.localizedDescription
                 }
             }
-            await unload()
+            await releaseUnlessRetained()
             await refresh()
         }
     }
@@ -310,6 +316,7 @@ import SwiftUI
             if let inference {
                 budgetMiB = Int(inference.budgetBytes >> 20)
             }
+            prepareSearchIfNeeded()
         } catch {
             guard revision == selectionRevision, task == nil, !pausing else { return }
             selectionTask = nil
@@ -318,12 +325,100 @@ import SwiftUI
             }
         }
     }
+}
+
+/// The foreground search panel owns a bounded native model lease.
+extension SemanticSearchModel {
+    private func startOperation(_ kind: Operation) {
+        idleRelease?.cancel()
+        idleRelease = nil
+        operation = kind
+        busy = true
+        analyzing = kind == .analysis
+    }
 
     private func finishOperation() {
         busy = pausing
+        analyzing = false
+        preparingSearch = false
         task = nil
+        operation = nil
         if needsWork, !suspended {
             wake()
+        }
+        prepareSearchIfNeeded()
+        if task == nil, loaded {
+            if canRetainModels {
+                scheduleIdleRelease()
+            } else {
+                closeModels()
+            }
+        }
+    }
+
+    private var canRetainModels: Bool {
+        loaded && !searchScenes.isEmpty && !suspended && !pausing && !runtime.memory().pressure
+    }
+
+    /// Tabs can stay mounted when not selected. Only explicitly visible content-search panels own a lease.
+    func presentContentSearch(sceneID: String, presented: Bool) {
+        let wasEmpty = searchScenes.isEmpty
+        if presented {
+            searchScenes.insert(sceneID)
+        } else {
+            searchScenes.remove(sceneID)
+        }
+        guard wasEmpty != searchScenes.isEmpty else { return }
+        if presented {
+            warmupRequested = true
+            prepareSearchIfNeeded()
+        } else {
+            warmupRequested = false
+            if operation == .query || operation == .warmup {
+                task?.cancel()
+            }
+            if task == nil {
+                closeModels()
+            }
+        }
+    }
+
+    private func prepareSearchIfNeeded() {
+        guard warmupRequested, task == nil, selectionTask == nil, !pausing, !suspended, unavailable == nil,
+              let status, status.activeGeneration != nil, status.model.dimensions == Int64(dimensions) else { return }
+        warmupRequested = false
+        guard !loaded else { return }
+        startOperation(.warmup)
+        preparingSearch = true
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { finishOperation() }
+            do {
+                try await loadIfAdmitted(key: status.modelKey, query: true, preview: true)
+            } catch {
+                // An opportunistic warm-up must neither pause the photo journal nor hide a usable index.
+                await unload()
+            }
+            await releaseUnlessRetained()
+        }
+    }
+
+    private func scheduleIdleRelease() {
+        // Bound the retained buffers and the native inference lock even if the tab is left open.
+        idleRelease = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self, task == nil else { return }
+            closeModels()
+        }
+    }
+
+    private func memoryPressure() {
+        warmupRequested = false
+        if operation == .warmup {
+            task?.cancel()
+        }
+        if task == nil {
+            closeModels()
         }
     }
 }
@@ -348,21 +443,43 @@ extension SemanticSearchModel {
         return (directory, canary)
     }
 
-    private func loadIfAdmitted(key: String, query: Bool = false) async throws {
+    private func loadIfAdmitted(key: String, query: Bool = false, preview: Bool = false) async throws {
+        await closeTask?.value
+        try Task.checkCancellation()
         if !loaded {
+            if query {
+                preparingSearch = true
+            }
+            defer {
+                if query {
+                    preparingSearch = false
+                }
+            }
             let model = try await ensureModel()
             try Task.checkCancellation()
             // Reserve native working memory immediately before loading.
-            guard try await store.admitInference(key: key, runtime: runtime, loaded: false, query: query) else {
+            guard try await store.admitInference(
+                key: key,
+                runtime: runtime,
+                loaded: false,
+                query: query,
+                preview: preview
+            ) else {
                 throw SuwopError("メモリ予算またはメモリ不足のため停止しました。")
             }
-            guard let (directory, canary) = model else { throw SuwopError("モデルを読み込めません。") }
-            try await runtime.load(models: directory, lockDirectory: store.inferenceLockDirectory, canary: canary)
+            try Task.checkCancellation()
+            if let (directory, canary) = model {
+                try await runtime.load(models: directory, lockDirectory: store.inferenceLockDirectory, canary: canary)
+            }
             loaded = true
+            try Task.checkCancellation()
         }
-        guard try await store.admitInference(key: key, runtime: runtime, loaded: true, query: query) else {
+        guard try await store.admitInference(key: key, runtime: runtime, loaded: true, query: query, preview: preview)
+        else {
+            await unload()
             throw SuwopError("メモリ予算またはメモリ不足のため停止しました。")
         }
+        try Task.checkCancellation()
     }
 
     private func runPending() async throws {
@@ -381,7 +498,10 @@ extension SemanticSearchModel {
                 let tokens = try await self.store.imageTokens(softTokens: patches.softTokens)
                 let vector = try await self.runtime.embedding(patches: patches, tokens: tokens)
                 try Task.checkCancellation()
-                guard try await self.store.admitInference(key: key, runtime: self.runtime, loaded: true) else { return }
+                guard try await self.store.admitInference(key: key, runtime: self.runtime, loaded: true) else {
+                    await self.unload()
+                    return
+                }
                 let projected = try await self.store.projectEmbedding(vector, dimensions: self.dimensions)
                 try await self.store.submit(
                     modelKey: key,
@@ -393,9 +513,9 @@ extension SemanticSearchModel {
                 break
             }
         }
-        await unload()
+        await releaseUnlessRetained()
         await refresh()
-        // Wait for durable vector publication without retaining the model buffers.
+        // Wait for durable vector publication without keeping buffers solely for indexing.
         try await Self.waitForPublication(snapshot: {
             await self.refresh()
             return self.status
@@ -423,29 +543,30 @@ extension SemanticSearchModel {
         }
     }
 
-    /// A committed final shard can have zero queued vectors before the next worker
-    /// transaction publishes it. Follow the durable generation state through that gap.
-    static func waitForPublication(
-        snapshot: @MainActor () async -> AnalysisStatus?,
-        suspended: @MainActor () -> Bool
-    ) async throws {
-        while !suspended() {
-            try Task.checkCancellation()
-            guard let status = await snapshot(), status.state == "building",
-                  status.awaitingEmbeddings == 0 else { return }
-            try await Task.sleep(for: .milliseconds(250))
-        }
-    }
-
     private func refresh() async {
         guard let key = inference?.modelKey else { return }
         status = try? await store.status().first { $0.modelKey == key }
         inference = try? await store.inferenceStatus(key: key)
     }
 
-    private func unload() async {
-        await runtime.close()
+    private func releaseUnlessRetained() async {
+        if Task.isCancelled || !canRetainModels {
+            await unload()
+        }
+    }
+
+    private func closeModels() {
+        idleRelease?.cancel()
+        idleRelease = nil
+        guard loaded else { return }
         loaded = false
+        let runtime = runtime
+        closeTask = Task { await runtime.close() }
+    }
+
+    private func unload() async {
+        closeModels()
+        await closeTask?.value
     }
 
     private func failed(_ error: Error) async {

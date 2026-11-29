@@ -25,7 +25,7 @@ public final class EmbeddingRuntime: @unchecked Sendable {
     private let pressure = OSAllocatedUnfairLock(initialState: false)
     private var monitor: DispatchSourceMemoryPressure?
 
-    public init() {
+    public init(onPressure: @escaping @Sendable () -> Void = {}) {
         let source = DispatchSource.makeMemoryPressureSource(
             eventMask: [.normal, .warning, .critical],
             queue: DispatchQueue.global(qos: .utility)
@@ -35,6 +35,9 @@ public final class EmbeddingRuntime: @unchecked Sendable {
             let flags = monitor?.data ?? [.critical]
             let pressured = !flags.isDisjoint(with: [.warning, .critical])
             pressure.withLock { $0 = pressured }
+            if pressured {
+                onPressure()
+            }
         }
         monitor = source
         source.resume()
@@ -104,7 +107,27 @@ public final class EmbeddingRuntime: @unchecked Sendable {
     /// Loads the models once and embeds `canary`; a mismatch means Core ML did not run the
     /// models as converted, so they are released. `lockDirectory` holds the inference lease.
     public func load(models directory: URL, lockDirectory: URL, canary: EmbeddingCanary) async throws {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await loadModels(directory, lockDirectory: lockDirectory, canary: canary) {
+                if cancelled.withLock({ $0 }) {
+                    throw CancellationError()
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+
+    private func loadModels(
+        _ directory: URL,
+        lockDirectory: URL,
+        canary: EmbeddingCanary,
+        checkpoint: @escaping @Sendable () throws -> Void
+    ) async throws {
         try await perform {
+            try checkpoint()
             guard self.models == nil else { return }
             guard Self.hasNeuralEngine else { throw SuwopError("この端末では写真の内容検索を利用できません。") }
             try FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
@@ -126,6 +149,7 @@ public final class EmbeddingRuntime: @unchecked Sendable {
                 }
             }
             func model(_ name: String, _ units: MLComputeUnits) throws -> MLModel {
+                try checkpoint()
                 let configuration = MLModelConfiguration()
                 configuration.computeUnits = units
                 return try MLModel(
@@ -133,23 +157,25 @@ public final class EmbeddingRuntime: @unchecked Sendable {
                     configuration: configuration
                 )
             }
+            let models: Models
             do {
                 // The token table and the fp32 head stay on the CPU; fp16 graphs need the Neural Engine.
-                self.models = try Models(
+                models = try Models(
                     visionEncoder: model("VisionEncoder", .cpuAndNeuralEngine),
                     visionHead: model("VisionHead", .cpuOnly),
                     tokens: model("Tokens", .cpuOnly),
                     encoder: model("Encoder", .cpuAndNeuralEngine)
                 )
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 throw SuwopError("モデルを読み込めません。")
             }
-            guard let models = self.models else { return }
+            try checkpoint()
             let vector = try? Self.image(models, patches: canary.patches, tokens: canary.tokens)
-            guard let vector, canary.accepts(vector) else {
-                self.models = nil
-                throw CanaryMismatch()
-            }
+            try checkpoint()
+            guard let vector, canary.accepts(vector) else { throw CanaryMismatch() }
+            self.models = models
         }
     }
 

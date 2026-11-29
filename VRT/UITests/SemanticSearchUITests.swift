@@ -22,6 +22,33 @@ final class SemanticSearchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["pauseInference"].exists)
     }
 
+    @MainActor func testSlowModelPreparationDoesNotBlockNameSearchOrGallery() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--semantic-fixture", "--semantic-warmup"]
+        app.launch()
+        defer { app.terminate() }
+        let searchTab = app.tabBars.buttons["検索"]
+        XCTAssertTrue(searchTab.waitForExistence(timeout: 10))
+        searchTab.tap()
+        app.segmentedControls.buttons["写真の内容"].tap()
+        let preparing = app.descendants(matching: .any)["semanticModelPreparing"].firstMatch
+        XCTAssertTrue(preparing.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["pauseInference"].exists)
+        XCTAssertTrue(app.textFields["semanticQuery"].isEnabled)
+
+        app.segmentedControls.buttons["名前・日付"].tap()
+        let nameSearch = app.textFields["photoSearch"]
+        XCTAssertTrue(nameSearch.waitForExistence(timeout: 5))
+        nameSearch.tap()
+        nameSearch.typeText("one")
+        XCTAssertEqual(nameSearch.value as? String, "one")
+
+        let library = app.tabBars.buttons["ライブラリ"]
+        XCTAssertTrue(library.isHittable)
+        library.tap()
+        XCTAssertTrue(app.navigationBars["ライブラリ"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testUnreadablePhotoCanBeExcludedAndAnalysisContinues() {
         let app = XCUIApplication()
         app.launchArguments = ["--semantic-fixture", "--semantic-failure"]

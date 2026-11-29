@@ -63,13 +63,14 @@ public extension LocalStore {
         key: String,
         runtime: EmbeddingRuntime,
         loaded: Bool,
-        query: Bool = false
+        query: Bool = false,
+        preview: Bool = false
     ) async throws -> Bool {
         let memory = runtime.memory()
         return try await call(.object([
             "type": .string("admitInference"), "modelKey": .string(key), "loaded": .bool(loaded),
             "resident": .number(Double(memory.resident)), "available": .number(Double(memory.available)),
-            "pressure": .bool(memory.pressure), "query": .bool(query),
+            "pressure": .bool(memory.pressure), "query": .bool(query), "preview": .bool(preview),
         ])).decode(Bool.self)
     }
 
