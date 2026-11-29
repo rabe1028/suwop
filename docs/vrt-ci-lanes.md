@@ -5,7 +5,7 @@ requires explicit reviewed approval; CI never records baselines.
 
 CI runs `make vrt-ci-host` (all host tests and 50 comparisons) and
 `make vrt-ci-ui-1` … `make vrt-ci-ui-3` (UI test shards). Lanes never build.
-The `apple-products` job runs `make simulator-products` once: the Rust
+The **Build iOS Simulator test bundles** job runs `make simulator-products` once: the Rust
 simulator library plus `build-for-testing` for the VRT and PhotoKit schemes.
 It keeps only runtime bundles and xctestrun files, without static archives,
 objects or modules. Its manifest binds the products to the HEAD, source fingerprint and
@@ -32,13 +32,15 @@ or change cost, refresh the durations from every UI shard's `compare.log`:
 `uv run --no-project python scripts/vrt_lanes.py durations ui-*/compare.log`.
 Stale durations only affect balance, never coverage.
 
-Each simulator job downloads the artifact ID published by its `apple-products`
+Each simulator job downloads the artifact ID published by its build
 dependency. GitHub retains that output when only a downstream job is rerun.
-The test products are retained for one day. If they expire, rerun
-`apple-products` and its dependents.
+The test products are retained for one day. If they expire, rerun the build job
+and its dependents.
 
-The aggregate selects the latest GitHub job for each lane before looking up its
-result artifact. Each selected job must have succeeded. On a partial rerun,
+**Verify complete VRT and PhotoKit coverage** selects the latest GitHub job for
+each lane by its displayed name before looking up its result artifact. Update
+the names in both `ci.yml` and `scripts/vrt_lanes.py` when renaming a lane.
+Each selected job must have succeeded. On a partial rerun,
 lanes that did not rerun can contribute their earlier successful result from
 the same run and build. The receipt records each lane's original attempt. A
 failed rerun or a missing or expired result cannot fall back to an earlier

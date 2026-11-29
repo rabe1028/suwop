@@ -20,6 +20,7 @@ jobs:
   # Lint, debug tests and release tests run on separate runners with separate
   # caches, so no job compiles the workspace twice or discards its build.
   lint:
+    name: Check Rust, repository rules and transfer model
     runs-on: ubuntu-latest
     env:
       CARGO_BUILD_JOBS: '4'
@@ -61,6 +62,7 @@ jobs:
 
   # The pinned Swift image provides the SourceKit that SwiftLint's custom rules need.
   swift-lint:
+    name: Check Swift formatting and lint
     runs-on: ubuntu-latest
     container: swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     steps:
@@ -88,16 +90,18 @@ jobs:
           name: swift-lint
 
   core:
-    name: core (${{ matrix.profile }})
+    name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - profile: debug
+            check: Test Rust and CI tooling (debug)
             target: test
             args: ''
           - profile: release
+            check: Test Rust (release)
             target: test-rust
             args: --release
     env:
@@ -142,6 +146,7 @@ jobs:
           name: core-${{ matrix.profile }}
 
   immich-integration:
+    name: Test Immich API integration
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -214,16 +219,19 @@ jobs:
   # Release slices stay parallel: a cold slice takes about 40 minutes on
   # macos-15, so three in one job exceeded the timeout and no cache was saved.
   apple-rust:
-    name: apple-rust (${{ matrix.target }})
+    name: Build Rust release library (${{ matrix.platform }})
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - aarch64-apple-darwin
-          - aarch64-apple-ios
-          - aarch64-apple-ios-sim
+        include:
+          - target: aarch64-apple-darwin
+            platform: macOS arm64
+          - target: aarch64-apple-ios
+            platform: iOS device arm64
+          - target: aarch64-apple-ios-sim
+            platform: iOS Simulator arm64
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Start CI resource metrics
@@ -273,6 +281,7 @@ jobs:
           name: apple-rust-${{ matrix.target }}
 
   apple:
+    name: Build Apple apps and test native behavior
     needs: apple-rust
     runs-on: macos-15
     timeout-minutes: 60
@@ -342,6 +351,7 @@ jobs:
 
   # Builds the VRT and PhotoKit test products once for every simulator lane.
   apple-products:
+    name: Build iOS Simulator test bundles
     runs-on: macos-26
     timeout-minutes: 60
     outputs:
@@ -405,13 +415,22 @@ jobs:
   simulator:
     needs: apple-products
     runs-on: macos-26
-    name: simulator (${{ matrix.suite }})
+    name: ${{ matrix.check }}
     # Lanes only run prebuilt products. The host lane runs PhotoKit acceptance after
     # its screenshots, so PhotoKit service changes never precede a comparison.
     strategy:
       fail-fast: false
       matrix:
-        suite: [vrt-ci-ui-1, vrt-ci-ui-2, vrt-ci-ui-3, vrt-ci-host]
+        # The aggregate matches these names against the Actions jobs API.
+        include:
+          - suite: vrt-ci-ui-1
+            check: Test iOS UI flows (shard 1/3)
+          - suite: vrt-ci-ui-2
+            check: Test iOS UI flows (shard 2/3)
+          - suite: vrt-ci-ui-3
+            check: Test iOS UI flows (shard 3/3)
+          - suite: vrt-ci-host
+            check: Compare iOS screenshots and test PhotoKit
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
@@ -440,7 +459,7 @@ jobs:
       - name: Require the producer's simulator artifact ID
         run: |
           if [[ ! "$SUWOP_SIMULATOR_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
-            echo '::error::Missing simulator artifact ID. Re-run apple-products and its dependent jobs.'
+            echo '::error::Missing simulator artifact ID. Re-run Build iOS Simulator test bundles and its dependent jobs.'
             exit 1
           fi
       - name: Download the producer's simulator test products
@@ -477,8 +496,9 @@ jobs:
           mode: stop
           name: simulator-${{ matrix.suite }}
 
-  # Preserve the required check name; skipped/cancelled/failed suites never pass.
+  # Report a final result even when an upstream suite skips, cancels or fails.
   vrt:
+    name: Verify complete VRT and PhotoKit coverage
     runs-on: ubuntu-latest
     needs: [apple-products, simulator]
     permissions:

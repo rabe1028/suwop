@@ -289,14 +289,21 @@ class LaneTests(unittest.TestCase):
                 self.aggregate(list(reports.values()))
 
     def test_partial_rerun_resolves_only_the_latest_successful_jobs_and_live_artifacts(self):
-        suites = ["vrt-ci-host", "vrt-ci-ui-1", "vrt-ci-ui-2", "vrt-ci-ui-3", "vrt-ci-ui-2"]
+        ui_2 = "Test iOS UI flows (shard 2/3)"
+        suites_and_names = [
+            ("vrt-ci-host", "Compare iOS screenshots and test PhotoKit"),
+            ("vrt-ci-ui-1", "Test iOS UI flows (shard 1/3)"),
+            ("vrt-ci-ui-2", ui_2),
+            ("vrt-ci-ui-3", "Test iOS UI flows (shard 3/3)"),
+            ("vrt-ci-ui-2", ui_2),
+        ]
         jobs, artifacts = [], []
-        for index, suite in enumerate(suites, start=1):
-            attempt = 2 if index == len(suites) else 1
+        for index, (suite, job_name) in enumerate(suites_and_names, start=1):
+            attempt = 2 if index == len(suites_and_names) else 1
             timestamp = f"2026-11-29T0{attempt}:00:"
             jobs.append(
                 {
-                    "name": f"simulator ({suite})",
+                    "name": job_name,
                     "run_id": 123,
                     "run_attempt": attempt,
                     "status": "completed",
@@ -318,7 +325,7 @@ class LaneTests(unittest.TestCase):
         inherited = [
             {**job, "run_attempt": 2, "created_at": "2026-11-29T02:00:00Z"}
             for job in jobs
-            if job["run_attempt"] == 1 and job["name"] != "simulator (vrt-ci-ui-2)"
+            if job["run_attempt"] == 1 and job["name"] != ui_2
         ]
         attempts, selected = lanes.lane_sources(
             [*inherited, *jobs], artifacts, "a" * 40, "123", "2"

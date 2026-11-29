@@ -27,6 +27,14 @@ SCOPES = {
     "host-snapshots": "SuwopVRT",
     **{f"ui-{index}": "SuwopVRTUI" for index in range(1, UI_SHARDS + 1)},
 }
+# The Actions jobs API exposes the expanded names from ci.yml.
+LANE_JOB_NAMES = {
+    "host-snapshots": "Compare iOS screenshots and test PhotoKit",
+    **{
+        f"ui-{index}": f"Test iOS UI flows (shard {index}/{UI_SHARDS})"
+        for index in range(1, UI_SHARDS + 1)
+    },
+}
 DURATIONS = vrt.ROOT / "VRT/ui-test-durations.json"
 STAGES = {
     "begin",
@@ -227,11 +235,9 @@ def lane_sources(jobs, artifacts, head, run_id, attempt):
     """Select evidence using GitHub job attempts before looking at any artifacts."""
     attempts = {}
     artifact_ids = []
-    for scope in SCOPES:
+    for scope, job_name in LANE_JOB_NAMES.items():
         suite = "vrt-ci-host" if scope == "host-snapshots" else f"vrt-ci-{scope}"
-        matches = [
-            job for job in jobs if job["name"] == f"simulator ({suite})" and not carried_job(job)
-        ]
+        matches = [job for job in jobs if job["name"] == job_name and not carried_job(job)]
         require(matches, f"Missing simulator job for {suite}")
         latest = max(job["run_attempt"] for job in matches)
         current = [job for job in matches if job["run_attempt"] == latest]
