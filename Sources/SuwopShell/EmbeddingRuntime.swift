@@ -311,4 +311,10 @@ public struct InferenceMemory: Sendable {
     public let resident: UInt64
     public let available: UInt64
     public let pressure: Bool
+
+    public init(resident: UInt64, available: UInt64, pressure: Bool) {
+        self.resident = resident
+        self.available = available
+        self.pressure = pressure
+    }
 }

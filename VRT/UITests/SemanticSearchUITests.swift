@@ -36,17 +36,19 @@ final class SemanticSearchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["pauseInference"].exists)
         XCTAssertTrue(app.textFields["semanticQuery"].isEnabled)
 
+        let library = app.tabBars.buttons["ライブラリ"]
+        XCTAssertTrue(library.isHittable)
+        library.tap()
+        XCTAssertTrue(app.navigationBars["ライブラリ"].waitForExistence(timeout: 5))
+
+        searchTab.tap()
+        XCTAssertTrue(preparing.waitForExistence(timeout: 10))
         app.segmentedControls.buttons["名前・日付"].tap()
         let nameSearch = app.textFields["photoSearch"]
         XCTAssertTrue(nameSearch.waitForExistence(timeout: 5))
         nameSearch.tap()
         nameSearch.typeText("one")
         XCTAssertEqual(nameSearch.value as? String, "one")
-
-        let library = app.tabBars.buttons["ライブラリ"]
-        XCTAssertTrue(library.isHittable)
-        library.tap()
-        XCTAssertTrue(app.navigationBars["ライブラリ"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testUnreadablePhotoCanBeExcludedAndAnalysisContinues() {

@@ -11,7 +11,8 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         let search = SemanticSearchModel(
             store: store,
             prepareModel: { preparations += 1 },
-            embedQuery: { _ in Self.testEmbedding },
+            embedQuery: { _ in InteractiveSemanticHost.sampleEmbedding },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.restore()
@@ -40,26 +41,30 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         var preparations = 0
         var cancelled = false
+        var finishFirst: CheckedContinuation<Void, Never>?
         let search = SemanticSearchModel(
             store: store,
             prepareModel: {
                 preparations += 1
                 if preparations == 1 {
-                    do {
-                        try await Task.sleep(for: .seconds(60))
-                    } catch {
-                        cancelled = true
-                        throw error
-                    }
+                    // A native compilation can finish after cancellation. Simulate that late return.
+                    await withCheckedContinuation { finishFirst = $0 }
+                    cancelled = Task.isCancelled
                 }
             },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
+        defer { finishFirst?.resume() }
         await search.restore()
         search.presentContentSearch(sceneID: "test", presented: true)
-        try await settle { preparations == 1 && search.preparingSearch }
+        try await settle { finishFirst != nil && search.preparingSearch }
         search.presentContentSearch(sceneID: "test", presented: false)
         search.presentContentSearch(sceneID: "test", presented: true)
+        XCTAssertTrue(search.preparingSearch)
+        XCTAssertEqual(preparations, 1)
+        finishFirst?.resume()
+        finishFirst = nil
         try await settle { preparations == 2 && !search.busy }
         XCTAssertTrue(cancelled)
         XCTAssertFalse(search.preparingSearch)
@@ -68,8 +73,6 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         XCTAssertEqual(state?.state, "paused")
         XCTAssertNil(state?.error)
     }
-
-    private static let testEmbedding: [Float] = [1] + Array(repeating: 0, count: 767)
 
     private struct PublishedPhoto {
         let root: URL
@@ -85,18 +88,7 @@ final class SemanticSearchLifecycleTests: XCTestCase {
             from: Data(InteractiveSemanticHost.failedPhoto.utf8)
         ))
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
-        let jobs = try await store.pending(modelKey: configured.modelKey)
-        let job = try XCTUnwrap(jobs.first)
-        let vector = try await store.projectEmbedding(Self.testEmbedding, dimensions: 256)
-        try await store.submit(
-            modelKey: configured.modelKey,
-            embeddings: [.init(jobId: job.id, vector: vector.map(Double.init))]
-        )
-        try await SemanticSearchModel.waitForPublication(snapshot: {
-            try? await store.status().first
-        }, suspended: { false })
-        let ready = try await store.status().first
-        XCTAssertNotNil(ready?.activeGeneration)
+        try await InteractiveSemanticHost.publishSampleVector(store: store, key: configured.modelKey)
         try await store.pauseInference(key: configured.modelKey)
         return PublishedPhoto(root: root, store: store, key: configured.modelKey)
     }

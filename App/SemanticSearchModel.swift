@@ -33,6 +33,11 @@ import SwiftUI
     private let image: @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
     private let prepareModel: (@MainActor () async throws -> Void)?
     private let embedQuery: (@MainActor ([Int32]) async throws -> [Float])?
+    private let measureMemory: (@MainActor () -> InferenceMemory)?
+    private var memory: InferenceMemory {
+        measureMemory?() ?? runtime.memory()
+    }
+
     private var task: Task<Void, Never>?
     private var loaded = false
     private var closeTask: Task<Void, Never>?
@@ -56,11 +61,13 @@ import SwiftUI
         store: LocalStore,
         prepareModel: (@MainActor () async throws -> Void)? = nil,
         embedQuery: (@MainActor ([Int32]) async throws -> [Float])? = nil,
+        measureMemory: (@MainActor () -> InferenceMemory)? = nil,
         image: @escaping @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
     ) {
         self.store = store
         self.prepareModel = prepareModel
         self.embedQuery = embedQuery
+        self.measureMemory = measureMemory
         self.image = image
     }
 
@@ -261,7 +268,7 @@ import SwiftUI
                     try await runtime.embedding(tokens: tokens)
                 }
                 try Task.checkCancellation()
-                guard try await store.admitInference(key: key, runtime: runtime, loaded: true, query: true) else {
+                guard try await store.admitInference(key: key, memory: memory, loaded: true, query: true) else {
                     await unload()
                     throw SuwopError("メモリ予算に達しました。")
                 }
@@ -357,7 +364,7 @@ extension SemanticSearchModel {
     }
 
     private var canRetainModels: Bool {
-        loaded && !searchScenes.isEmpty && !suspended && !pausing && !runtime.memory().pressure
+        loaded && !searchScenes.isEmpty && !suspended && !pausing && !memory.pressure
     }
 
     /// Tabs can stay mounted when not selected. Only explicitly visible content-search panels own a lease.
@@ -460,7 +467,7 @@ extension SemanticSearchModel {
             // Reserve native working memory immediately before loading.
             guard try await store.admitInference(
                 key: key,
-                runtime: runtime,
+                memory: memory,
                 loaded: false,
                 query: query,
                 preview: preview
@@ -474,7 +481,7 @@ extension SemanticSearchModel {
             loaded = true
             try Task.checkCancellation()
         }
-        guard try await store.admitInference(key: key, runtime: runtime, loaded: true, query: query, preview: preview)
+        guard try await store.admitInference(key: key, memory: memory, loaded: true, query: query, preview: preview)
         else {
             await unload()
             throw SuwopError("メモリ予算またはメモリ不足のため停止しました。")
@@ -498,7 +505,7 @@ extension SemanticSearchModel {
                 let tokens = try await self.store.imageTokens(softTokens: patches.softTokens)
                 let vector = try await self.runtime.embedding(patches: patches, tokens: tokens)
                 try Task.checkCancellation()
-                guard try await self.store.admitInference(key: key, runtime: self.runtime, loaded: true) else {
+                guard try await self.store.admitInference(key: key, memory: self.memory, loaded: true) else {
                     await self.unload()
                     return
                 }
