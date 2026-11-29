@@ -344,6 +344,8 @@ jobs:
   apple-products:
     runs-on: macos-26
     timeout-minutes: 60
+    outputs:
+      simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
@@ -385,6 +387,7 @@ jobs:
       - name: Pack simulator test products
         run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C DerivedData/SimulatorProducts/current .
       - name: Retain this attempt's simulator test products
+        id: retain-products
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: simulator-products-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -413,6 +416,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
+      SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.apple-products.outputs.simulator-artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Start CI resource metrics
@@ -431,10 +435,18 @@ jobs:
           version: 2026.7.5
           # Only main saves, like the Rust caches; PRs restore main's tools.
           cache_save: ${{ github.ref == 'refs/heads/main' }}
-      - name: Download this attempt's simulator test products
+      # A lane-only rerun inherits the successful producer's output. Its
+      # test results still belong to the current attempt.
+      - name: Require the producer's simulator artifact ID
+        run: |
+          if [[ ! "$SUWOP_SIMULATOR_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Missing simulator artifact ID. Re-run apple-products and its dependent jobs.'
+            exit 1
+          fi
+      - name: Download the producer's simulator test products
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: simulator-products-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ env.SUWOP_SIMULATOR_ARTIFACT_ID }}
           path: ${{ runner.temp }}
       - name: Unpack simulator test products
         run: |
@@ -468,8 +480,13 @@ jobs:
   # Preserve the required check name; skipped/cancelled/failed suites never pass.
   vrt:
     runs-on: ubuntu-latest
-    needs: simulator
+    needs: [apple-products, simulator]
+    permissions:
+      actions: read
+      contents: read
     if: always()
+    env:
+      SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.apple-products.outputs.simulator-artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install pinned tools from mise.lock
@@ -482,17 +499,29 @@ jobs:
         env:
           SIMULATOR_RESULT: ${{ needs.simulator.result }}
         run: test "$SIMULATOR_RESULT" = success
-      - name: Read only this run attempt's host and UI shard VRT lane artifacts
+      - name: Resolve the latest successful job for each simulator lane
+        id: lane-evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api_path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api --paginate --slurp "$api_path/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/vrt-jobs.json"
+          gh api --paginate --slurp "$api_path/artifacts?per_page=100" > "$RUNNER_TEMP/vrt-artifacts.json"
+          artifact_ids="$(uv run --no-project python scripts/vrt_lanes.py resolve \
+            "$RUNNER_TEMP/vrt-jobs.json" "$RUNNER_TEMP/vrt-artifacts.json" "$RUNNER_TEMP/vrt-attempts.json")"
+          echo "artifact-ids=$artifact_ids" >> "$GITHUB_OUTPUT"
+      - name: Read the selected host and UI shard VRT lane artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: vrt-ci-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ steps.lane-evidence.outputs.artifact-ids }}
           path: DerivedData/VRTLanes
       - name: Validate the complete exact-head VRT union
         env:
           SIMULATOR_RESULT: ${{ needs.simulator.result }}
         run: |
           uv run --no-project python scripts/vrt_lanes.py aggregate \
-            DerivedData/VRTLanes "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SIMULATOR_RESULT"
+            DerivedData/VRTLanes "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SIMULATOR_RESULT" \
+            "$RUNNER_TEMP/vrt-attempts.json"
       - name: Preserve complete VRT union receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

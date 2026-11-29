@@ -146,6 +146,7 @@ class LaneTests(unittest.TestCase):
             "source": "b" * 64,
             "run_id": "123",
             "attempt": "1",
+            "products_artifact_id": "456",
             "environment": vrt.CONFIG,
             "profile_sha256": "c" * 64,
             "comparator_sha256": "d" * 64,
@@ -249,7 +250,9 @@ class LaneTests(unittest.TestCase):
             self.aggregate(list(reports.values()))
 
     def aggregate(self, reports, matrix="success"):
-        return lanes.aggregate(reports, "a" * 40, "123", "1", matrix)
+        return lanes.aggregate(
+            reports, "a" * 40, "123", "1", matrix, dict.fromkeys(lanes.SCOPES, "1")
+        )
 
     def reports(self):
         return {scope: self.report(scope) for scope in lanes.SCOPES}
@@ -285,6 +288,55 @@ class LaneTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises((ValueError, TypeError)):
                 self.aggregate(list(reports.values()))
 
+    def test_partial_rerun_resolves_only_the_latest_successful_jobs_and_live_artifacts(self):
+        suites = ["vrt-ci-host", "vrt-ci-ui-1", "vrt-ci-ui-2", "vrt-ci-ui-3", "vrt-ci-ui-2"]
+        jobs, artifacts = [], []
+        for index, suite in enumerate(suites, start=1):
+            attempt = 2 if index == len(suites) else 1
+            timestamp = f"2026-11-29T0{attempt}:00:"
+            jobs.append(
+                {
+                    "name": f"simulator ({suite})",
+                    "run_id": 123,
+                    "run_attempt": attempt,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "created_at": timestamp + "00Z",
+                    "started_at": timestamp + "02Z",
+                    "completed_at": timestamp + "59Z",
+                }
+            )
+            artifacts.append(
+                {
+                    "name": f"{suite}-{'a' * 40}-123-{attempt}",
+                    "id": index,
+                    "expired": False,
+                }
+            )
+        # GitHub carries completed jobs into a new attempt with new IDs,
+        # but keeps the original start/end timestamps for that old execution.
+        inherited = [
+            {**job, "run_attempt": 2, "created_at": "2026-11-29T02:00:00Z"}
+            for job in jobs
+            if job["run_attempt"] == 1 and job["name"] != "simulator (vrt-ci-ui-2)"
+        ]
+        attempts, selected = lanes.lane_sources(
+            [*inherited, *jobs], artifacts, "a" * 40, "123", "2"
+        )
+        self.assertEqual(attempts, {"host-snapshots": "1", "ui-1": "1", "ui-2": "2", "ui-3": "1"})
+        self.assertEqual(selected, ["1", "2", "5", "4"])
+
+        for outcome in ("failure", "cancelled", "skipped"):
+            failed = [*inherited, *jobs[:-1], {**jobs[-1], "conclusion": outcome}]
+            with (
+                self.subTest(outcome=outcome),
+                self.assertRaisesRegex(ValueError, "did not succeed"),
+            ):
+                lanes.lane_sources(failed, artifacts, "a" * 40, "123", "2")
+        for unavailable in (artifacts[:-1], [*artifacts[:-1], {**artifacts[-1], "expired": True}]):
+            with self.assertRaisesRegex(ValueError, "expired lane artifact"):
+                lanes.lane_sources(jobs, unavailable, "a" * 40, "123", "2")
+
     def test_wrong_ids_with_equal_counts_dropped_new_tests_and_ui_screen_claim_fail(self):
         for mutation in ("id", "registered", "screens", "record", "partial", "status", "stage"):
             reports = self.reports()
@@ -315,10 +367,17 @@ class LaneTests(unittest.TestCase):
     def test_actual_cli_revalidates_raw_artifact_layout_and_current_checkout(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            environment = {**os.environ, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}
+            environment = {
+                **os.environ,
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_RUN_ATTEMPT": "2",
+                "SUWOP_SIMULATOR_ARTIFACT_ID": "456",
+            }
             environment["GITHUB_SHA"] = lanes.verify.capture(["git", "rev-parse", "HEAD"], vrt.ROOT)
             with patch.dict(os.environ, environment, clear=True):
                 self.bound = lanes.identity(vrt.ROOT)
+            attempts = dict.fromkeys(lanes.SCOPES, "1") | {"ui-2": "2"}
+            lanes.write(folder / "attempts.json", attempts)
             for scope, bundle in lanes.SCOPES.items():
                 artifacts = folder / scope / "DerivedData/VRTArtifacts/completed"
                 artifacts.mkdir(parents=True)
@@ -327,11 +386,12 @@ class LaneTests(unittest.TestCase):
                 summary.update(passedTests=count, totalTestCount=count)
                 summary["devicesAndConfigurations"][0]["passedTests"] = count
                 report = self.report(scope)
+                report["identity"]["attempt"] = attempts[scope]
                 for name in report["evidence"]["screens"]:
                     (artifacts / (name + "-actual.png")).touch()
                 for name, value in {
                     "lane-report.json": report,
-                    "before.json": self.bound,
+                    "before.json": report["identity"],
                     "registered-tests.json": {"schema_version": 1, "bundles": self.registered},
                     "test-inventory.log": tests,
                     "test-summary.log": summary,
@@ -349,14 +409,16 @@ class LaneTests(unittest.TestCase):
                 str(folder),
                 self.bound["head"],
                 "123",
-                "1",
+                "2",
                 "success",
+                str(folder / "attempts.json"),
             ]
             result = subprocess.run(  # noqa: S603 - fixed local Python/helper, temporary fixture paths
                 command, cwd=vrt.ROOT, env=environment, capture_output=True
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertTrue(lanes.read(folder / "aggregate.json")["passed"])
+            self.assertEqual(lanes.read(folder / "aggregate.json")["lane_attempts"], attempts)
             # A plausible report cannot conceal stale raw result identity or a missing lane.
             raw = folder / "ui-1/DerivedData/VRTArtifacts/completed/before.json"
             lanes.write(raw, {**self.bound, "attempt": "previous"})
