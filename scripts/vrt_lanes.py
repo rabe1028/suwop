@@ -18,7 +18,7 @@ from vrt_test_inventory import (
     require,
 )
 
-UI_SHARDS = 3
+UI_SHARDS = 4
 # Keep each organization/selection acceptance class together in one owned lane.
 # Other tests continue to balance against their estimated load; no runner changes.
 PINNED_UI_CLASSES = {"OrganizationUITests": 0, "GallerySelectionUITests": 1}

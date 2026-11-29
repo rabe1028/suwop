@@ -408,7 +408,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [vrt-ci-ui-1, vrt-ci-ui-2, vrt-ci-ui-3, vrt-ci-host]
+        suite: [vrt-ci-ui-1, vrt-ci-ui-2, vrt-ci-ui-3, vrt-ci-ui-4, vrt-ci-host]
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
