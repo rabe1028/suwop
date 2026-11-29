@@ -86,14 +86,16 @@ fn complete_sources(
         .ok_or_else(|| "共有する写真の全原本にアクセスできません。一覧を更新してください。".into())
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct ShareFile {
     pub path: String,
     pub name: String,
 }
 
 /// Native presentation identity contains only the physical sources actually read.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SharePresentation {
     pub files: Vec<ShareFile>,

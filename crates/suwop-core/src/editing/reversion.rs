@@ -4,7 +4,8 @@ use crate::domain::{AssetKey, Provider, StoredAsset};
 
 /// Native facts only: no pixel decoding, render plan or adjustment parser is
 /// needed to explicitly discard all edits, including edits made by other apps.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppleReversionFacts {
     pub asset: StoredAsset,
@@ -12,7 +13,8 @@ pub struct AppleReversionFacts {
     pub has_adjustments: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReversionPrompt {
     pub key: AssetKey,

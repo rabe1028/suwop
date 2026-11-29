@@ -18,7 +18,8 @@ use std::{
 };
 
 static OWNERS: AtomicU64 = AtomicU64::new(1);
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PairImageTicket {
     #[serde(rename = "ownerID")]
@@ -37,7 +38,8 @@ impl std::fmt::Debug for PairImageTicket {
         f.write_str("PairImageTicket([redacted])")
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PairImagePending {
     #[serde(rename = "ownerID")]
@@ -49,7 +51,8 @@ pub struct PairImagePending {
     pub presentation: PairPresentation,
     pub kind: OrdinarySelectedImageKind,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PairImageAccess {
     #[serde(rename = "ownerID")]
@@ -63,7 +66,8 @@ pub struct PairImageAccess {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PairImageResult {
     #[serde(rename = "requestID")]

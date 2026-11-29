@@ -9,14 +9,16 @@ use std::sync::{
 
 // JSONValue carries numbers as IEEE-754; every accepted counter must roundtrip exactly.
 const MAX_ATTEMPT: u64 = 9_007_199_254_740_991;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PrivateMediaCleanupState {
     Joining,
     NeedsAttention,
     Quarantined,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PrivateMediaCleanupView {
     #[serde(rename = "recoveryID")]

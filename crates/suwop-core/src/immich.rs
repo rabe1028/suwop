@@ -19,7 +19,8 @@ mod trash;
 mod upload_intents;
 pub use upload_intents::{UploadIntent, UploadIntentForgetPrompt};
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct Version {
     pub major: u32,
     pub minor: u32,
@@ -516,7 +517,8 @@ pub fn safe_name(name: &str) -> String {
         base
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
     #[serde(default, skip_serializing_if = "stack::StackInventory::is_unknown")]
@@ -541,7 +543,8 @@ pub struct Asset {
     pub live_photo_video_id: Option<String>,
     pub exif_info: Option<Exif>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Exif {
     pub file_size_in_byte: Option<u64>,
@@ -550,7 +553,8 @@ pub struct Exif {
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AssetFile {
     pub id: String,
@@ -726,7 +730,8 @@ fn inventory_sidecars(
 }
 
 /// Missing storage evidence must remain distinct from an explicit internal-library null.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub enum LibraryStorage {
     #[default]
     Unknown,

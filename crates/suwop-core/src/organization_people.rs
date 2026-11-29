@@ -22,7 +22,8 @@ const BATCH_SIZE: usize = 100;
 const ERROR: &str =
     "人物の情報を確認できませんでした。写真一覧を更新してから再度読み込んでください。";
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 // Loading state and independent presentation/coverage bounds are separate axes.
 #[allow(clippy::struct_excessive_bools)]
@@ -34,7 +35,8 @@ pub struct OrganizationPeopleView {
     pub partial_coverage: bool,
     pub error: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrganizationPersonGroup {
     pub id: String,

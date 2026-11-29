@@ -20,7 +20,8 @@ use std::{
     },
 };
 
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct Secret(pub String);
 impl std::fmt::Debug for Secret {
@@ -28,9 +29,8 @@ impl std::fmt::Debug for Secret {
         f.write_str("[redacted]")
     }
 }
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichLockedState {
     #[default]
@@ -38,7 +38,8 @@ pub enum ImmichLockedState {
     Connecting,
     Open,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedEntry {
     #[serde(default)]
@@ -50,7 +51,8 @@ pub struct ImmichLockedEntry {
     pub id: String,
     pub asset: StoredAsset,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedImageAccess {
     #[serde(rename = "requestID")]
@@ -65,7 +67,8 @@ pub struct ImmichLockedImageAccess {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedImageTicket {
     #[serde(rename = "requestID")]
@@ -86,7 +89,8 @@ impl std::fmt::Debug for ImmichLockedImageTicket {
         f.write_str("ImmichLockedImageTicket([redacted])")
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedImageResult {
     #[serde(rename = "requestID")]
@@ -94,7 +98,8 @@ pub struct ImmichLockedImageResult {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedView {
     pub state: ImmichLockedState,

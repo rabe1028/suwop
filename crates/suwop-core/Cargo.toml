@@ -16,7 +16,7 @@ url.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 
-schemars = "1"
+schemars = { version = "1", optional = true }
 
 [lints]
 workspace = true
@@ -27,3 +27,8 @@ ureq = { version = "3", features = ["json"] }
 
 [features]
 typegen = ["crux_core/typegen"]
+swift-schema = ["dep:schemars"]
+
+[[bin]]
+name = "schema"
+required-features = ["swift-schema"]

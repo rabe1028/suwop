@@ -82,7 +82,8 @@ struct Original {
     hash: HashResult,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinaryLivePairAction {
     pub parent_key: AssetKey,
@@ -92,7 +93,8 @@ pub struct OrdinaryLivePairAction {
     pub cleanup_request_id: Option<String>,
 }
 /// Read/play/cleanup affordances only; none unlock operation admission.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrdinaryLiveReadProgress {
     #[serde(rename = "requestID")]

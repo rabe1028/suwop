@@ -8,7 +8,8 @@ use crate::{
     domain::{AssetKey, UnifiedPhoto},
 };
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GallerySelection {
     pub keys: Vec<AssetKey>,

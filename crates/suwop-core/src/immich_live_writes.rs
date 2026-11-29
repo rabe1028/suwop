@@ -50,7 +50,8 @@ pub const LIVE_JOURNAL_SCHEMA_VERSION: u32 = 10;
 const INVALID: &str = "Live Photo の変更記録が不正です。既存ファイルは変更しません。";
 type Validation = Result<(), String>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum Placement {
     Timeline,
@@ -58,27 +59,31 @@ pub enum Placement {
     Hidden,
     Locked,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum Direction {
     Lock,
     Restore,
     Reposition,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
     Parent,
     Motion,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum Media {
     Image,
     Video,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     content = "data",
@@ -90,7 +95,8 @@ pub enum Forward {
     Linked(AssetKey),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Fact {
     pub key: AssetKey,
@@ -105,7 +111,8 @@ pub struct Fact {
     pub trashed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Resource {
     pub id: String,
@@ -114,16 +121,18 @@ pub struct Resource {
     pub initial_albums: Vec<String>,
     pub destination: Placement,
     /// None iff unchanged. An unchanged member remains confirmed and held.
-    #[schemars(extend("x-suwop-explicit-null" = true))]
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
     pub step_id: Option<String>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Selection {
     pub id: String,
     pub parent: AssetKey,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Edge {
     pub id: String,
@@ -131,7 +140,8 @@ pub struct Edge {
     pub parent_resource: String,
     pub motion_resource: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Alias {
     pub id: String,
@@ -140,13 +150,15 @@ pub struct Alias {
     pub resource_id: String,
     pub destination: Placement,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Dependency {
     pub before: String,
     pub after: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StepRef {
     pub batch_id: String,
@@ -157,7 +169,8 @@ pub struct StepRef {
     /// Mutable read-only observations are deliberately excluded.
     pub retired_outcomes_digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Intent {
     pub encoding_version: u32,
@@ -176,13 +189,15 @@ pub struct Intent {
     pub supersedes: Vec<StepRef>,
     pub digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResourceObservation {
     pub fact: Fact,
     pub albums: Vec<String>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ObservationFailure {
     Denied,
@@ -191,7 +206,8 @@ pub enum ObservationFailure {
     Unsupported,
     Malformed,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     content = "data",
@@ -205,13 +221,15 @@ pub enum ObservedState {
     Own(Box<Fact>),
     Unavailable(ObservationFailure),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemberObservation {
     pub key: AssetKey,
     pub state: ObservedState,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PostFacts {
     pub encoding_version: u32,
@@ -223,7 +241,8 @@ pub struct PostFacts {
     pub resources: Vec<ResourceObservation>,
     pub digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Accepted204 {
     pub batch_id: String,
@@ -232,7 +251,8 @@ pub struct Accepted204 {
     pub key: AssetKey,
     pub intent_digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NoSubmissionRecord {
     pub batch_id: String,
@@ -241,7 +261,8 @@ pub struct NoSubmissionRecord {
     pub key: AssetKey,
     pub intent_digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     content = "data",
@@ -252,7 +273,7 @@ pub enum Outcome {
     NotStarted,
     Unknown {
         attempt_id: String,
-        #[schemars(extend("x-suwop-explicit-null" = true))]
+        #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
         accepted: Option<Accepted204>,
     },
     Applied {
@@ -265,14 +286,16 @@ pub enum Outcome {
         no_submission: NoSubmissionRecord,
     },
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Step {
     pub id: String,
     pub resource_id: String,
     pub outcome: Outcome,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Batch {
     pub format_version: u32,
@@ -282,7 +305,8 @@ pub struct Batch {
     /// Current read-only observations. Never a replacement for step outcomes.
     pub latest_observations: Vec<MemberObservation>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnstartedClosure {
     pub format_version: u32,
@@ -293,20 +317,22 @@ pub struct UnstartedClosure {
     pub current_graph: Vec<ResourceObservation>,
     pub digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LegacyRef {
     pub operation_id: String,
     /// Binds the entire legacy record as it was acknowledged. Mutable later
     /// Inspect results do not retroactively corrupt this historical evidence.
     pub record_digest: String,
-    #[schemars(extend("x-suwop-explicit-null" = true))]
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
     pub acknowledged_observation: Option<crate::immich_visibility::ImmichVisibility>,
     pub acknowledged_albums: crate::immich_visibility::AlbumMembershipObservation,
-    #[schemars(extend("x-suwop-explicit-null" = true))]
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
     pub acknowledged_selected: Option<crate::immich_visibility::SelectedVisibilityObservation>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LegacyReconciliation {
     pub format_version: u32,

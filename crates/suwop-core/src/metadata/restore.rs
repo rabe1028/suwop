@@ -3,7 +3,8 @@ use crate::domain::Provider;
 use serde::{Deserialize, Serialize};
 
 /// View-only availability. Persistence retains the operation evidence unchanged.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataRestoreAvailability {
     pub id: String,

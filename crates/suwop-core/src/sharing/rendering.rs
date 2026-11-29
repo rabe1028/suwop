@@ -6,7 +6,8 @@ use crate::{
     editing::{ImageEncodingFacts, ImageTransform, PixelSize, read_immich_transform},
 };
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CurrentImageMetadata {
     pub date_time_original: Option<String>,
@@ -15,7 +16,8 @@ pub struct CurrentImageMetadata {
     pub longitude: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CurrentImageRenderPlan {
     pub dimensions: PixelSize,
@@ -24,7 +26,8 @@ pub struct CurrentImageRenderPlan {
     pub metadata: CurrentImageMetadata,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CurrentImageRenderResult {
     pub image: super::CurrentImageFacts,

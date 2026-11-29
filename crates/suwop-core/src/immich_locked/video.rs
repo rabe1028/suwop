@@ -19,14 +19,16 @@ pub use renewal::{
     ImmichLockedVideoAcquisitionState,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichLockedVideoPhase {
     Checking,
     Acquiring,
     Preparing,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoPending {
     #[serde(rename = "requestID")]
@@ -41,7 +43,8 @@ pub struct ImmichLockedVideoPending {
     pub key: AssetKey,
     pub phase: ImmichLockedVideoPhase,
 }
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoTicket {
     pub pending: ImmichLockedVideoPending,
@@ -64,7 +67,8 @@ impl std::fmt::Debug for ImmichLockedVideoTicket {
         f.write_str("ImmichLockedVideoTicket([redacted])")
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoResult {
     #[serde(rename = "acquisitionLeaseID")]
@@ -76,7 +80,8 @@ pub struct ImmichLockedVideoResult {
     pub sha1: String,
     pub signature: FileSignature,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoPrepared {
     #[serde(rename = "acquisitionLeaseID")]
@@ -86,7 +91,8 @@ pub struct ImmichLockedVideoPrepared {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoAccess {
     pub pending: ImmichLockedVideoPending,

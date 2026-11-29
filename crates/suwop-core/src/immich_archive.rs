@@ -13,7 +13,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 const ERROR: &str = "写真の状態を確認できません。変更は再送せず状態を確認してください。";
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ImmichArchiveDestination {
     Timeline,
@@ -37,7 +38,8 @@ impl TryFrom<ImmichVisibility> for ImmichArchiveDestination {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichArchiveAuthorization {
     #[serde(rename = "operationID")]
@@ -50,7 +52,8 @@ pub struct ImmichArchiveAuthorization {
     pub to: ImmichArchiveDestination,
     pub url: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichArchivePrompt {
     #[serde(rename = "operationID")]
@@ -61,7 +64,8 @@ pub struct ImmichArchivePrompt {
     pub from: ImmichArchiveDestination,
     pub to: ImmichArchiveDestination,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichArchiveActionHint {
     pub key: AssetKey,
@@ -70,7 +74,8 @@ pub struct ImmichArchiveActionHint {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<crate::immich_visibility::ImmichVisibilityUnsupportedReason>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichArchiveSummary {
     #[serde(rename = "recordID")]
@@ -81,7 +86,8 @@ pub struct ImmichArchiveSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation: Option<ImmichArchiveDestination>,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichArchiveView {
     #[serde(rename = "sceneID", skip_serializing_if = "Option::is_none")]

@@ -19,15 +19,16 @@ pub mod formats;
 const BASE: &str = "https://www.amazon.co.jp/drive/v1";
 pub const PAGE_SIZE: usize = 200;
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "AmazonConnection")]
+#[cfg_attr(feature = "swift-schema", schemars(rename = "AmazonConnection"))]
 pub struct Connection {
     #[serde(skip)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "swift-schema", schemars(skip))]
     pub(crate) content_authorization: Option<OrdinaryContentAuthorization>,
     #[serde(skip)]
-    #[schemars(skip)]
+    #[cfg_attr(feature = "swift-schema", schemars(skip))]
     pub(crate) ordinary_guard: Option<OrdinarySessionGuard>,
     #[serde(rename = "credentialID")]
     pub credential_id: String,
@@ -36,9 +37,10 @@ pub struct Connection {
     pub root_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "AmazonUploadRecord")]
+#[cfg_attr(feature = "swift-schema", schemars(rename = "AmazonUploadRecord"))]
 pub struct UploadRecord {
     pub receipt_id: String,
     pub scope: String,
@@ -72,9 +74,10 @@ impl UploadRecord {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "AmazonRequest")]
+#[cfg_attr(feature = "swift-schema", schemars(rename = "AmazonRequest"))]
 pub struct Request {
     #[serde(rename = "credentialID")]
     pub credential_id: String,
@@ -82,9 +85,10 @@ pub struct Request {
     pub byte_limit: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "AmazonResponse")]
+#[cfg_attr(feature = "swift-schema", schemars(rename = "AmazonResponse"))]
 pub struct Response {
     pub status: u16,
     pub body: Value,
@@ -94,9 +98,10 @@ pub struct Response {
 
 /// Native upload evidence. `submitted` is false only when the native adapter
 /// never invoked `URLSession` task resume; every later failure is an error.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "AmazonUploadSubmission")]
+#[cfg_attr(feature = "swift-schema", schemars(rename = "AmazonUploadSubmission"))]
 pub struct UploadSubmission {
     pub submitted: bool,
     pub response: Option<Response>,
@@ -112,9 +117,10 @@ pub enum UploadOutcome {
     Accepted(Response),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(rename = "AmazonHash")]
+#[cfg_attr(feature = "swift-schema", schemars(rename = "AmazonHash"))]
 pub struct Hash {
     pub sha1: String,
     pub md5: String,

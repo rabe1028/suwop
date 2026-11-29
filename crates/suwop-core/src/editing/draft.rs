@@ -4,7 +4,8 @@ use super::{ColorAdjustments, ImageTransform, PixelCrop, PixelSize};
 
 const HISTORY_LIMIT: usize = 512;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum EditCommandKind {
     RotateClockwise,
@@ -16,14 +17,16 @@ pub enum EditCommandKind {
     Redo,
     ResetDraft,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EditCommand {
     pub kind: EditCommandKind,
     pub crop: Option<PixelCrop>,
     pub color: Option<ColorAdjustments>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageEditDraft {
     pub dimensions: PixelSize,
@@ -31,7 +34,8 @@ pub struct ImageEditDraft {
     pub history: Vec<ImageTransform>,
     pub cursor: usize,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageEditState {
     pub draft: ImageEditDraft,
