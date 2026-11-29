@@ -264,7 +264,9 @@ final class OrganizationUITests: XCTestCase {
             }
             let movingUp = target.isEmpty || target.maxY > lowerEdge
             let missing = movingUp ? target.minY - lowerEdge + 32 : upperEdge - target.maxY + 32
-            let distance = min(max(24, missing), 120)
+            // Search farther while the lazy row has no frame. Once it has a frame,
+            // use its distance from the visible area to position it precisely.
+            let distance = target.isEmpty ? 120 : min(max(24, missing), 120)
             let startY = movingUp ? lowerEdge - 24 : upperEdge + 24
             let origin = app.coordinate(withNormalizedOffset: .zero)
             origin.withOffset(CGVector(dx: app.frame.width / 2, dy: startY - app.frame.minY)).press(
