@@ -1,0 +1,65 @@
+[
+  {
+    "keyword": "Given",
+    "phrase": "a gallery with a generated timeline video",
+    "kind": "launch",
+    "action": "launchGallery",
+    "state": "gallery"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I open the selected video",
+    "kind": "tap",
+    "action": "openVideo",
+    "state": "viewer"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I open its edit menu",
+    "kind": "tap",
+    "action": "openMenu",
+    "state": "menu"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I request PIN verification",
+    "kind": "tap",
+    "action": "requestVerification",
+    "state": "credentials"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I authenticate with fixture credentials",
+    "kind": "tap",
+    "action": "authenticate",
+    "state": "confirmation"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I cancel the destination change",
+    "kind": "tap",
+    "action": "cancelChange",
+    "state": "cancelledSheet"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I close the lock sheet",
+    "kind": "tap",
+    "action": "closeSheet",
+    "state": "returnedViewer"
+  },
+  {
+    "keyword": "When",
+    "phrase": "I close the viewer",
+    "kind": "tap",
+    "action": "closeViewer",
+    "state": "returnedGallery"
+  },
+  {
+    "keyword": "Then",
+    "phrase": "the fixture reports zero writes and zero attempts",
+    "kind": "verify",
+    "action": "verifyCounters",
+    "state": "zeroWrites"
+  }
+]
