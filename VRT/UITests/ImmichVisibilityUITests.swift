@@ -276,7 +276,8 @@ final class ImmichVisibilityUITests: XCTestCase {
         largeText: Bool = false,
         selectedLinked: Bool = false,
         unsupportedServer: Bool = false,
-        initiallyLocked: Bool = false
+        initiallyLocked: Bool = false,
+        startAtVideoLockConfirmation: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--immich-visibility-fixture"]
@@ -285,6 +286,7 @@ final class ImmichVisibilityUITests: XCTestCase {
             + (selectedLinked ? ["--selected-linked-after-mutation"] : [])
             + (unsupportedServer ? ["--unsupported-write-server"] : [])
             + (initiallyLocked ? ["--initially-locked"] : [])
+            + (startAtVideoLockConfirmation ? ["--start-at-video-lock-confirmation"] : [])
             + (largeText ? ["--large-text"] : [])
         app.launch()
         return app

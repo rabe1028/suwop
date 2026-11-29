@@ -4,12 +4,20 @@ import SwiftUI
 /// Actual Gallery/viewer/session navigation backed by one disposable C2 server.
 @MainActor struct InteractiveImmichVisibilityHost: View {
     @State private var fixture: ImmichVisibilityPhotoFixture?
+    @State private var showVideoLockConfirmation = CommandLine.arguments.contains("--start-at-video-lock-confirmation")
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
             if let fixture, let model = fixture.model {
                 VisibilityFixtureContent(fixture: fixture, model: model, server: fixture.server)
+                    .sheet(isPresented: $showVideoLockConfirmation) {
+                        ImmichLockedPhotosView(
+                            session: model.immichLocked,
+                            sceneID: ImmichLockedFixtureData.sceneID,
+                            lockingSource: ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)
+                        ).task { await openVideoLockConfirmation(fixture) }
+                    }
             } else {
                 ProgressView("Fixture loading")
             }
@@ -54,6 +62,18 @@ import SwiftUI
                     fixture = created
                 } catch { print("IMMICH_VISIBILITY_FIXTURE_FAILED") }
             }
+    }
+
+    private func openVideoLockConfirmation(_ fixture: ImmichVisibilityPhotoFixture) async {
+        do {
+            try await fixture.settle {
+                guard let window = NativeScenePresentationAnchors.shared.window(for: ImmichLockedFixtureData.sceneID),
+                      let sheet = window.rootViewController?.presentedViewController else { return false }
+                return sheet.viewIfLoaded?.window === window && !sheet.isBeingPresented
+                    && sheet.transitionCoordinator == nil
+            }
+            try await fixture.open()
+        } catch { print("IMMICH_VIDEO_LOCK_CONFIRMATION_FIXTURE_FAILED") }
     }
 
     private func sourceKind() -> ImmichVisibilityFixtureServer.SourceKind {
