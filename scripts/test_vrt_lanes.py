@@ -293,6 +293,7 @@ class LaneTests(unittest.TestCase):
         jobs, artifacts = [], []
         for index, suite in enumerate(suites, start=1):
             attempt = 2 if index == len(suites) else 1
+            timestamp = f"2026-11-29T0{attempt}:00:"
             jobs.append(
                 {
                     "name": f"simulator ({suite})",
@@ -300,6 +301,9 @@ class LaneTests(unittest.TestCase):
                     "run_attempt": attempt,
                     "status": "completed",
                     "conclusion": "success",
+                    "created_at": timestamp + "00Z",
+                    "started_at": timestamp + "02Z",
+                    "completed_at": timestamp + "59Z",
                 }
             )
             artifacts.append(
@@ -309,12 +313,21 @@ class LaneTests(unittest.TestCase):
                     "expired": False,
                 }
             )
-        attempts, selected = lanes.lane_sources(jobs, artifacts, "a" * 40, "123", "2")
+        # GitHub carries completed jobs into a new attempt with new IDs,
+        # but keeps the original start/end timestamps for that old execution.
+        inherited = [
+            {**job, "run_attempt": 2, "created_at": "2026-11-29T02:00:00Z"}
+            for job in jobs
+            if job["run_attempt"] == 1 and job["name"] != "simulator (vrt-ci-ui-2)"
+        ]
+        attempts, selected = lanes.lane_sources(
+            [*inherited, *jobs], artifacts, "a" * 40, "123", "2"
+        )
         self.assertEqual(attempts, {"host-snapshots": "1", "ui-1": "1", "ui-2": "2", "ui-3": "1"})
         self.assertEqual(selected, ["1", "2", "5", "4"])
 
         for outcome in ("failure", "cancelled", "skipped"):
-            failed = [*jobs[:-1], {**jobs[-1], "conclusion": outcome}]
+            failed = [*inherited, *jobs[:-1], {**jobs[-1], "conclusion": outcome}]
             with (
                 self.subTest(outcome=outcome),
                 self.assertRaisesRegex(ValueError, "did not succeed"),

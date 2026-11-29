@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import verify
@@ -212,13 +213,25 @@ def complete(root, artifacts, scope, status, passed):
     return 0 if result["lane_passed"] else 1
 
 
+def carried_job(job):
+    """GitHub can copy old executions into a new attempt with a new job ID."""
+    if job["status"] != "completed" or not job["started_at"] or not job["completed_at"]:
+        return False
+    created, started, finished = (
+        datetime.fromisoformat(job[field]) for field in ("created_at", "started_at", "completed_at")
+    )
+    return started < created and finished <= created
+
+
 def lane_sources(jobs, artifacts, head, run_id, attempt):
     """Select evidence using GitHub job attempts before looking at any artifacts."""
     attempts = {}
     artifact_ids = []
     for scope in SCOPES:
         suite = "vrt-ci-host" if scope == "host-snapshots" else f"vrt-ci-{scope}"
-        matches = [job for job in jobs if job["name"] == f"simulator ({suite})"]
+        matches = [
+            job for job in jobs if job["name"] == f"simulator ({suite})" and not carried_job(job)
+        ]
         require(matches, f"Missing simulator job for {suite}")
         latest = max(job["run_attempt"] for job in matches)
         current = [job for job in matches if job["run_attempt"] == latest]
