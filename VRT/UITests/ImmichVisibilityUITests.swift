@@ -277,7 +277,8 @@ final class ImmichVisibilityUITests: XCTestCase {
         selectedLinked: Bool = false,
         unsupportedServer: Bool = false,
         initiallyLocked: Bool = false,
-        startAtVideoLockConfirmation: Bool = false
+        startAtVideoLockConfirmation: Bool = false,
+        startAtLockedHistory: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--immich-visibility-fixture"]
@@ -287,6 +288,7 @@ final class ImmichVisibilityUITests: XCTestCase {
             + (unsupportedServer ? ["--unsupported-write-server"] : [])
             + (initiallyLocked ? ["--initially-locked"] : [])
             + (startAtVideoLockConfirmation ? ["--start-at-video-lock-confirmation"] : [])
+            + (startAtLockedHistory ? ["--start-at-locked-history"] : [])
             + (largeText ? ["--large-text"] : [])
         app.launch()
         return app
@@ -372,8 +374,12 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func exerciseUnsupportedServerReading(largeText: Bool) {
-        let app = launch(largeText: largeText, unsupportedServer: true, initiallyLocked: true)
-        openHistory(app)
+        let app = launch(
+            largeText: largeText, unsupportedServer: true, initiallyLocked: true, startAtLockedHistory: largeText
+        )
+        if !largeText {
+            openHistory(app)
+        }
         authenticate(app)
         let archive = app.buttons["showImmichArchive-\(sourceID)"]
         XCTAssertTrue(archive.waitForExistence(timeout: 10))
