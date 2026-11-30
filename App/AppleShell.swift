@@ -140,25 +140,7 @@ import SuwopShell
     ) async throws -> JSONValue {
         try context.requireOwner(presentationEpoch)
         let data = operation.data ?? .null
-        let completionEffects = [
-            "persist", "persistIfCurrent", "readStateVersioned", "endOrdinaryLivePairRead",
-            "releaseOrdinaryLivePairImage",
-            "cleanup",
-            "releaseImportStaging",
-            "removeCredential",
-            "removeAmazonCredential",
-            "appleEditClose",
-            "appleTrashApply",
-            "appleVisibilityApply",
-            "releaseProtectedImages", "releaseProtectedImage",
-            "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages",
-            "releaseImmichLockedImages", "releaseImmichLockedImage",
-            "releaseImmichLockedLive", "releaseImmichLockedLives", "drainCapturedPrivateMedia",
-            "drainCapturedPrivateMediaBatch",
-        ]
-        if !completionEffects.contains(operation.type), !ImmichLockedVideoEffects.isCleanup(operation.type) {
-            try Task.checkCancellation()
-        }
+        try operation.checkCancellation()
         if operation.type == "randomId" {
             return .string(UUID().uuidString)
         }

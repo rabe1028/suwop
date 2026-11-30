@@ -243,4 +243,10 @@ public struct EffectRequest: Decodable, Sendable {
 public struct ShellOperation: Decodable, Sendable {
     public var type: String
     public var data: JSONValue?
+
+    public func checkCancellation() throws {
+        if !Self.completionEffects.contains(type) {
+            try Task.checkCancellation()
+        }
+    }
 }

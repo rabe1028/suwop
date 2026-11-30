@@ -53,7 +53,7 @@ final class ExternalImportStagingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: input.path))
     }
 
-    @MainActor func testCancelledReleaseDispatchRemovesImportStaging() async throws {
+    @MainActor func testCancelledDispatchRunsCleanupButSkipsOrdinaryOperations() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let shell = try AppleShell(root: root)
@@ -63,17 +63,29 @@ final class ExternalImportStagingTests: XCTestCase {
         try Data([0]).write(to: staged.appendingPathComponent("staged.bin"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
 
-        let operation = try JSONValue.object([
+        let cleanupFile = root.appendingPathComponent("cleanup.bin")
+        try Data([0]).write(to: cleanupFile)
+        let release = try JSONValue.object([
             "type": .string("releaseImportStaging"), "data": .object(["operation": .string(id)]),
         ]).decode(ShellOperation.self)
+        let cleanup = try JSONValue.object([
+            "type": .string("cleanup"), "data": .object(["path": .string(cleanupFile.path)]),
+        ]).decode(ShellOperation.self)
+        let ordinary = try JSONValue.object(["type": .string("randomId")]).decode(ShellOperation.self)
         let context = shell.beginWorkflow()
         let task = Task { @MainActor in
             XCTAssertTrue(Task.isCancelled)
-            return try await shell.execute(operation, context: context)
+            _ = try await shell.execute(release, context: context)
+            _ = try await shell.execute(cleanup, context: context)
+            do {
+                _ = try await shell.execute(ordinary, context: context)
+                XCTFail("Cancelled ordinary operation must not execute")
+            } catch is CancellationError {}
         }
         task.cancel()
-        _ = try await task.value
+        try await task.value
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cleanupFile.path))
     }
 
     func testSymlinkInputAndEmptyFileAreNotAdmitted() async throws {
