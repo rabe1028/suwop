@@ -150,6 +150,10 @@ class VerificationTests(unittest.TestCase):
             wrapper = subprocess.Popen(  # noqa: S603
                 [
                     sys.executable,
+                    "-c",
+                    # Exercise a normal child even when the test suite was started under nohup.
+                    "import os, signal, sys; signal.signal(signal.SIGHUP, signal.SIG_DFL); "
+                    "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])",
                     verify.__file__,
                     "run",
                     "--label",
@@ -243,6 +247,16 @@ class VerificationTests(unittest.TestCase):
 
     def test_sigint_stops_the_check_group_and_finalizes_report(self):
         self.assert_cancelled(signal.SIGINT)
+
+    def test_sighup_stops_the_check_group_and_finalizes_report(self):
+        self.assert_cancelled(signal.SIGHUP)
+
+    def test_nohup_survives_a_hangup(self):
+        previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGHUP, previous)
+        with verify.termination_signals() as requested:
+            signal.raise_signal(signal.SIGHUP)
+            self.assertEqual(requested, [])
 
     def test_sigterm_kills_stubborn_child_and_descendant_after_grace(self):
         self.assert_cancelled(signal.SIGTERM, ignore_child=True, ignore_descendant=True)

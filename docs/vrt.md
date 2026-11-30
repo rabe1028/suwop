@@ -17,6 +17,13 @@ Simulator runtime は Xcode の Settings → Components から追加する。
 Rust は arm64 Simulator 一種類だけをビルドする。Cargo と Xcode の成果物は再利用する。
 通常の `make check` は Simulator を起動せず、VRT は別の必須 CI ジョブで実行する。
 
+手動実行の CI で `parallel_ui` を有効にすると、各 iOS UI ジョブが同じ Runner 上の専用 Simulator
+2 台でテストを分担する。クラス単位で同じレーンのケースを分け、各端末のプロファイル、実行したテスト ID、
+終了時の shutdown を検証する。PR・main の通常実行、ホストの画像比較、PhotoKit は一台ずつで実行する。
+ローカルで同じ経路を確認する場合は、CI 用 Xcode を選んで `SUWOP_VRT_UI_WORKERS=2 make vrt-ci-ui-2` を使う。
+並列実行のログと xcresult はレーン成果物の `workers/worker-1` と `workers/worker-2` に保存される。
+使用した台数は `lane-report.json` の `evidence.simulator_count` で確認できる。
+
 専用のテストホストに製品の SwiftUI 画面をそのままコンパイルする。
 固定された保存状態を実際の Rust ABI に渡して ViewModel を作り、テスト用の幾何画像を表示する。
 実写真・PhotoKit・Keychain・ネットワークは使用しない。テスト専用のモデル初期化は

@@ -33,6 +33,7 @@ LANE_JOB_NAMES = {
     **{f"ui-{index}": f"iOS UI {index}" for index in range(1, UI_SHARDS + 1)},
 }
 DURATIONS = vrt.ROOT / "VRT/ui-test-durations.json"
+WORKER_NAMES = ("worker-1", "worker-2")
 STAGES = {
     "begin",
     "slim",
@@ -124,18 +125,47 @@ def only_testing(registered, scope):
     return selection(registered, scope)
 
 
-def report_compare_failure(artifacts, scope):
+def ui_workers(registered, scope):
+    require(scope in SCOPES and SCOPES[scope] == "SuwopVRTUI", "Two simulators require a UI lane")
+    seconds = durations()
+    default = sorted(seconds.values())[len(seconds) // 2]
+    by_class = {}
+    for identifier in selection(registered, scope):
+        by_class.setdefault(identifier.split("/")[1], []).append(identifier)
+    require(len(by_class) >= 2, "The lane has fewer than two UI test classes")
+    groups = [[], []]
+    loads = [0, 0]
+    for cases in sorted(
+        by_class.values(),
+        key=lambda values: (-sum(seconds.get(v, default) for v in values), values),
+    ):
+        index = min(range(2), key=loads.__getitem__)
+        groups[index].extend(cases)
+        loads[index] += sum(seconds.get(value, default) for value in cases)
+    return [sorted(group) for group in groups]
+
+
+def worker_directories(artifacts):
+    return [artifacts / "workers" / name for name in WORKER_NAMES]
+
+
+def result_file(artifacts, kind):
+    require(kind in {"tests", "summary"}, "Unknown XCTest result type")
+    return artifacts / ("test-inventory.log" if kind == "tests" else "test-summary.log")
+
+
+def export_result(artifacts, kind, timeout):
     result = artifacts / "Tests.xcresult"
     require(result.is_dir(), "Missing XCTest result bundle")
-    raw = artifacts / "test-inventory.log"
-    with raw.open("wb") as output, (artifacts / "test-inventory.stderr.log").open("wb") as errors:
+    raw = result_file(artifacts, kind)
+    with raw.open("wb") as output, raw.with_suffix(".stderr.log").open("wb") as errors:
         subprocess.run(  # noqa: S603 - pinned Xcode and fixed tool arguments
             [  # noqa: S607 - Xcode selected by vrt.sh
                 "xcrun",
                 "xcresulttool",
                 "get",
                 "test-results",
-                "tests",
+                kind,
                 "--path",
                 str(result),
                 "--compact",
@@ -143,21 +173,64 @@ def report_compare_failure(artifacts, scope):
             stdout=output,
             stderr=errors,
             check=True,
-            timeout=15,
+            timeout=timeout,
         )
-    identifiers = failed_identifiers(read(raw))
-    require(identifiers, "No failed XCTest case identifiers")
+    return raw
+
+
+def report_compare_failure(artifacts, scope):
+    parallel = (artifacts / "workers").exists()
+    roots = worker_directories(artifacts) if parallel else [artifacts]
     if scope:
         registered = registered_inventory(read(artifacts / "registered-tests.json"))
-        require(
-            set(identifiers) <= set(selection(registered, scope)), "Unexpected failed case in lane"
-        )
+        assignments = ui_workers(registered, scope) if parallel else [selection(registered, scope)]
+    else:
+        assignments = [None] * len(roots)
+    identifiers = set()
+    errors = []
+    for root, assigned in zip(roots, assignments, strict=True):
+        try:
+            failed = failed_identifiers(read(export_result(root, "tests", 15)))
+            if assigned is not None:
+                require(set(failed) <= set(assigned), "Unexpected failed case for this selection")
+            identifiers.update(failed)
+        except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            errors.append((root.name, error))
+    if not identifiers and errors:
+        raise errors[0][1]
+    require(identifiers, "No failed XCTest case identifiers")
     limit = 8
     print("VRT: Failed XCTest cases:")
-    for identifier in identifiers[:limit]:
+    for identifier in sorted(identifiers)[:limit]:
         print(identifier)
     if len(identifiers) > limit:
         print("VRT: Additional failed XCTest identifiers omitted.")
+    for worker, error in errors:
+        print(f"VRT: Failed XCTest evidence unavailable for {worker}.")
+        print(f"{worker}: {error}", file=sys.stderr)
+
+
+def logged_durations(logs):
+    seconds = {}
+    for path in logs:
+        path = Path(path)
+        sources = [path]
+        if path.name == "compare.log" and (path.parent / "workers").is_dir():
+            require(
+                read(path.parent / "lane-report.json").get("lane_passed") is True,
+                "Parallel duration refresh requires a passing lane",
+            )
+            sources = [
+                directory / "xcodebuild.log" for directory in worker_directories(path.parent)
+            ]
+        for source in sources:
+            for match in re.finditer(
+                r"Test Case '-\[SuwopVRTUI\.(\w+) (\w+)\]' passed \(([0-9.]+) seconds\)",
+                source.read_text(),
+            ):
+                seconds[f"SuwopVRTUI/{match[1]}/{match[2]}"] = max(1, round(float(match[3])))
+    require(seconds, "No passed UI test durations")
+    return dict(sorted(seconds.items()))
 
 
 def validate_stages(values, *, final):
@@ -173,6 +246,37 @@ def stages(artifacts, *, final):
     return validate_stages(values, final=final)
 
 
+def executed_ui_workers(artifacts, registered, scope):
+    roots = worker_directories(artifacts)
+    require(
+        {path.name for path in (artifacts / "workers").iterdir()} == set(WORKER_NAMES),
+        "Missing or unexpected UI workers",
+    )
+    executed, devices = [], set()
+    for root, group in zip(roots, ui_workers(registered, scope), strict=True):
+        tests = read(result_file(root, "tests"))
+        actual = executed_inventory(tests, read(result_file(root, "summary")), vrt.CONFIG)
+        require(actual == {"SuwopVRTUI": group}, "Executed IDs differ from the UI worker selection")
+        device = tests["devices"][0]["deviceId"]
+        require(
+            isinstance(device, str)
+            and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", device, re.IGNORECASE),
+            "Invalid UI worker simulator identifier",
+        )
+        profile = read(root / "verify-profile.log")
+        profile_device = profile.get("udid")
+        require(
+            profile.get("ok") is True
+            and isinstance(profile_device, str)
+            and profile_device.lower() == device.lower(),
+            "Wrong UI worker simulator profile",
+        )
+        devices.add(device.lower())
+        executed.extend(group)
+    require(len(devices) == len(roots), "UI workers did not use distinct simulators")
+    return {"SuwopVRTUI": sorted(executed)}
+
+
 def validate_lane(artifacts, scope, before, after):
     require(scope in SCOPES, "Unknown lane")
     require(before == after, "Source/environment/baselines changed during lane")
@@ -180,9 +284,24 @@ def validate_lane(artifacts, scope, before, after):
         set(before["baselines"]) == {name + ".png" for name in vrt.SCREENS}, "Baseline set changed"
     )
     registered = registered_inventory(read(artifacts / "registered-tests.json"))
-    actual = executed_inventory(
-        read(artifacts / "test-inventory.log"), read(artifacts / "test-summary.log"), vrt.CONFIG
-    )
+    simulator_count = 1
+    if (artifacts / "workers").exists():
+        actual = executed_ui_workers(artifacts, registered, scope)
+        simulator_count = len(WORKER_NAMES)
+        require(
+            not list((artifacts / "workers").rglob("*-actual.png")),
+            "Unexpected UI worker screen captures",
+        )
+        require(
+            not list((artifacts / "workers").rglob("*-diff.png")),
+            "Unexpected UI worker screen differences",
+        )
+    else:
+        actual = executed_inventory(
+            read(result_file(artifacts, "tests")),
+            read(result_file(artifacts, "summary")),
+            vrt.CONFIG,
+        )
     require(
         actual == {SCOPES[scope]: selection(registered, scope)},
         "Executed IDs differ from the complete lane selection",
@@ -192,7 +311,21 @@ def validate_lane(artifacts, scope, before, after):
         captures == (vrt.SCREENS if scope == "host-snapshots" else set()), "Wrong screen coverage"
     )
     require(not list(artifacts.glob("*-diff.png")), "Snapshot differences exist")
-    return {"registered": registered, "executed": actual, "screens": sorted(captures)}
+    return {
+        "registered": registered,
+        "executed": actual,
+        "screens": sorted(captures),
+        "simulator_count": simulator_count,
+    }
+
+
+def validate_shutdown(artifacts):
+    require((artifacts / "shutdown.log").is_file(), "Missing owned shutdown evidence")
+    if (artifacts / "workers").exists():
+        require(
+            (artifacts / "worker-2-shutdown.log").is_file(),
+            "Missing second simulator shutdown evidence",
+        )
 
 
 def complete(root, artifacts, scope, status, passed):
@@ -210,7 +343,7 @@ def complete(root, artifacts, scope, status, passed):
         result["evidence"] = validate_lane(artifacts, scope, before, identity(root))
         result["stages"] = stages(artifacts, final=True)
         # Shell includes owned-device shutdown in status before calling this function.
-        require((artifacts / "shutdown.log").exists(), "Missing owned shutdown evidence")
+        validate_shutdown(artifacts)
         result["lane_passed"] = True
     except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         result["error"] = str(error)
@@ -261,8 +394,9 @@ def lane_sources(jobs, artifacts, head, run_id, attempt):
     return attempts, artifact_ids
 
 
-def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
+def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts, expected_ui_workers):
     require(matrix_result == "success", "Screenshot/UI/PhotoKit matrix did not succeed")
+    require(expected_ui_workers in (1, 2), "Invalid workflow UI simulator count")
     require(len(reports) == len(SCOPES), "Missing/duplicate VRT lanes")
     require(set(lane_attempts) == set(SCOPES), "Missing/unknown simulator job attempts")
     by_scope = {}
@@ -288,6 +422,12 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             "Baseline set differs",
         )
         evidence = report["evidence"]
+        expected_count = 1 if scope == "host-snapshots" else expected_ui_workers
+        count = evidence.get("simulator_count")
+        require(
+            type(count) is int and count == expected_count,
+            f"{scope} used {count} simulator(s); workflow requires {expected_count}",
+        )
         registered = registered_inventory({"schema_version": 1, "bundles": evidence["registered"]})
         require(
             evidence["executed"] == {SCOPES[scope]: selection(registered, scope)}, "Wrong lane IDs"
@@ -321,6 +461,9 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
         "record": False,
         "identity": {**host["identity"], "attempt": attempt},
         "lane_attempts": lane_attempts,
+        "lane_simulator_counts": {
+            scope: report["evidence"]["simulator_count"] for scope, report in by_scope.items()
+        },
         "registered": host["evidence"]["registered"],
         "screens": host["evidence"]["screens"],
         "photokit": "Required separately by successful simulator matrix; native gate unchanged",
@@ -339,16 +482,7 @@ def main():
             {"schema_version": 1, "bundles": enumerate_inventory(read(Path(args[0])))},
         )
     elif operation == "durations":
-        # Refresh shard balance from completed lanes' compare.log files.
-        seconds = {}
-        for log in args:
-            for match in re.finditer(
-                r"Test Case '-\[SuwopVRTUI\.(\w+) (\w+)\]' passed \(([0-9.]+) seconds\)",
-                Path(log).read_text(),
-            ):
-                seconds[f"SuwopVRTUI/{match[1]}/{match[2]}"] = max(1, round(float(match[3])))
-        require(seconds, "No passed UI test durations")
-        write(DURATIONS, {"schema_version": 1, "seconds": dict(sorted(seconds.items()))})
+        write(DURATIONS, {"schema_version": 1, "seconds": logged_durations(args)})
     elif operation == "select":
         artifacts, scope = Path(args[0]), args[1]
         registered = registered_inventory(read(artifacts / "registered-tests.json"))
@@ -357,6 +491,10 @@ def main():
         )
     elif operation == "compare-failure":
         report_compare_failure(Path(args[0]), args[1])
+    elif operation == "export-workers":
+        artifacts, kind = args
+        for directory in worker_directories(Path(artifacts)):
+            export_result(directory, kind, timeout=120)
     elif operation == "validate":
         artifacts, scope = Path(args[0]), args[1]
         stages(artifacts, final=False)
@@ -378,7 +516,7 @@ def main():
         write(output, attempts)
         print(",".join(artifact_ids))
     elif operation == "aggregate":
-        directory, head, run_id, attempt, matrix_result, attempts_file = args
+        directory, head, run_id, attempt, matrix_result, attempts_file, expected_count = args
         (Path(directory) / "aggregate.json").unlink(missing_ok=True)
         attempts = read(Path(attempts_file))
         expected = identity(root)
@@ -398,11 +536,11 @@ def main():
             )
             require(evidence == report.get("evidence"), "Report differs from raw completed result")
             require(stages(artifacts, final=True) == report.get("stages"), "Reported stages differ")
-            require((artifacts / "shutdown.log").exists(), "Missing shutdown evidence")
+            validate_shutdown(artifacts)
             reports.append(report)
         write(
             Path(directory) / "aggregate.json",
-            aggregate(reports, head, run_id, attempt, matrix_result, attempts),
+            aggregate(reports, head, run_id, attempt, matrix_result, attempts, int(expected_count)),
         )
     else:
         raise ValueError("Unknown VRT lane operation")

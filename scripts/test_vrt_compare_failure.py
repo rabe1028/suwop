@@ -1,5 +1,7 @@
 """Exercise the compare failure and EXIT paths without building or using a simulator."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -7,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import vrt
 import vrt_lanes as lanes
@@ -90,6 +93,74 @@ def failure_tree(identifiers):
 
 
 class CompareFailureTests(unittest.TestCase):
+    def test_parallel_failure_keeps_known_identifiers_if_the_other_bundle_is_invalid(self):
+        registered = enumerate_inventory(lanes.read(ENUMERATION))
+        expected, _ = lanes.ui_workers(registered, SCOPE)
+        identifier, wrong_worker = expected[:2]
+        wrong_lane = lanes.selection(registered, "ui-1")[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for worker in lanes.worker_directories(root):
+                (worker / "Tests.xcresult").mkdir(parents=True)
+            raw = root / "test-inventory.log"
+            lanes.write(raw, failure_tree([identifier]))
+            misattributed = root / "misattributed.json"
+            lanes.write(misattributed, failure_tree([wrong_worker, wrong_lane]))
+            malformed = root / "malformed.json"
+            lanes.write(malformed, {"testNodes": [{"nodeType": "Test Plan", "children": [None]}]})
+            invalid_url = root / "invalid-url.json"
+            tree = failure_tree([wrong_worker])
+            case = tree["testNodes"][0]["children"][0]["children"][0]["children"][0]
+            case["nodeIdentifierURL"] = 1
+            lanes.write(invalid_url, tree)
+            lanes.write(
+                root / "registered-tests.json", {"schema_version": 1, "bundles": registered}
+            )
+            for peer, message in (
+                (ValueError("Unreadable XCTest bundle"), "Unreadable XCTest bundle"),
+                (misattributed, "Unexpected failed case for this selection"),
+                (malformed, "Invalid XCTest failure result node"),
+                (invalid_url, "Invalid test identifier URL"),
+            ):
+                output = io.StringIO()
+                diagnostics = io.StringIO()
+                with (
+                    self.subTest(message=message),
+                    patch.object(lanes, "export_result", side_effect=[raw, peer]),
+                    contextlib.redirect_stdout(output),
+                    contextlib.redirect_stderr(diagnostics),
+                ):
+                    lanes.report_compare_failure(root, SCOPE)
+                    self.assertIn(identifier, output.getvalue())
+                    self.assertNotIn(wrong_worker, output.getvalue())
+                    self.assertNotIn(wrong_lane, output.getvalue())
+                    self.assertIn(
+                        "Failed XCTest evidence unavailable for worker-2", output.getvalue()
+                    )
+                    self.assertIn(f"worker-2: {message}", diagnostics.getvalue())
+
+    def test_parallel_duration_refresh_requires_passing_lane_and_reads_both_workers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            compare = root / "compare.log"
+            compare.touch()
+            for index, worker in enumerate(lanes.worker_directories(root), 1):
+                worker.mkdir(parents=True)
+                case = f"Test Case '-[SuwopVRTUI.Cases testExample{index}]'"
+                (worker / "xcodebuild.log").write_text(f"{case} passed ({index}.2 seconds).\n")
+            report = root / "lane-report.json"
+            lanes.write(report, {"lane_passed": False})
+            with self.assertRaisesRegex(ValueError, "requires a passing lane"):
+                lanes.logged_durations([compare])
+            lanes.write(report, {"lane_passed": True})
+            self.assertEqual(
+                lanes.logged_durations([compare]),
+                {
+                    "SuwopVRTUI/Cases/testExample1": 1,
+                    "SuwopVRTUI/Cases/testExample2": 2,
+                },
+            )
+
     def run_failure(self, root, scenario, payload):
         commands = root / "bin"
         commands.mkdir()
@@ -113,6 +184,7 @@ class CompareFailureTests(unittest.TestCase):
                 "MOCK_INVENTORY": str(root / "tests.json"),
                 "MOCK_RESULT": scenario,
                 "SUWOP_SIMULATOR_PRODUCTS": str(root / "prebuilt"),
+                "SUWOP_VRT_UI_WORKERS": "1",
             },
             capture_output=True,
             text=True,

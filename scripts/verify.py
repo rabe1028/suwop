@@ -97,7 +97,10 @@ def termination_signals():
         if not requested:
             requested.append(signum)
 
-    previous = {sig: signal.signal(sig, request) for sig in (signal.SIGINT, signal.SIGTERM)}
+    signals = (signal.SIGINT, signal.SIGTERM)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signals += (signal.SIGHUP,)
+    previous = {sig: signal.signal(sig, request) for sig in signals}
     try:
         yield requested
     finally:
@@ -130,7 +133,7 @@ def signal_group(process, signum):
     return True
 
 
-def wait_check(process, requested):
+def wait_check(process, requested, *, grace_seconds=5):
     while not requested:
         try:
             code = process.wait(timeout=0.1)
@@ -139,7 +142,7 @@ def wait_check(process, requested):
         if not requested:
             return code
     signal_group(process, requested[0])
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + grace_seconds
     # Reap the leader, but also give its descendants time to finish cleanup.
     while time.monotonic() < deadline:
         process.poll()

@@ -167,6 +167,7 @@ class LaneTests(unittest.TestCase):
                 "registered": copy.deepcopy(self.registered),
                 "executed": {bundle: lanes.selection(self.registered, scope)},
                 "screens": sorted(vrt.SCREENS if scope == "host-snapshots" else []),
+                "simulator_count": 1,
             },
         }
 
@@ -184,7 +185,18 @@ class LaneTests(unittest.TestCase):
         tests["testNodes"][0]["children"] = [
             n for n in tests["testNodes"][0]["children"] if n["name"] == bundle and keep(n)
         ]
+        summary.update(passedTests=len(selected), totalTestCount=len(selected))
+        summary["devicesAndConfigurations"][0]["passedTests"] = len(selected)
         return tests, summary
+
+    def write_ui_worker(self, directory, group, device):
+        tests, summary = self.restricted("SuwopVRTUI", group)
+        tests["devices"][0]["deviceId"] = device
+        summary["devicesAndConfigurations"][0]["device"]["deviceId"] = device
+        directory.mkdir(parents=True, exist_ok=True)
+        lanes.write(directory / "test-inventory.log", tests)
+        lanes.write(directory / "test-summary.log", summary)
+        lanes.write(directory / "verify-profile.log", {"udid": device, "ok": True})
 
     def test_ui_shards_are_a_deterministic_balanced_exact_partition(self):
         registered = self.registered
@@ -249,9 +261,15 @@ class LaneTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Wrong lane IDs"):
             self.aggregate(list(reports.values()))
 
-    def aggregate(self, reports, matrix="success"):
+    def aggregate(self, reports, matrix="success", expected_ui_workers=1):
         return lanes.aggregate(
-            reports, "a" * 40, "123", "1", matrix, dict.fromkeys(lanes.SCOPES, "1")
+            reports,
+            "a" * 40,
+            "123",
+            "1",
+            matrix,
+            dict.fromkeys(lanes.SCOPES, "1"),
+            expected_ui_workers,
         )
 
     def reports(self):
@@ -264,6 +282,11 @@ class LaneTests(unittest.TestCase):
         for status in ("failure", "cancelled", "skipped", ""):
             with self.assertRaises(ValueError):
                 self.aggregate(reports, status)
+
+    def test_parallel_workflow_rejects_serial_ui_evidence(self):
+        reports = list(self.reports().values())
+        with self.assertRaisesRegex(ValueError, "used 1 simulator.*workflow requires 2"):
+            self.aggregate(reports, expected_ui_workers=2)
 
     def test_missing_duplicate_unknown_and_legacy_full_pass_are_rejected(self):
         lanes_ = self.reports()
@@ -388,22 +411,33 @@ class LaneTests(unittest.TestCase):
             for scope, bundle in lanes.SCOPES.items():
                 artifacts = folder / scope / "DerivedData/VRTArtifacts/completed"
                 artifacts.mkdir(parents=True)
-                tests, summary = self.restricted(bundle, lanes.selection(self.registered, scope))
-                count = len(lanes.selection(self.registered, scope))
-                summary.update(passedTests=count, totalTestCount=count)
-                summary["devicesAndConfigurations"][0]["passedTests"] = count
                 report = self.report(scope)
                 report["identity"]["attempt"] = attempts[scope]
+                if scope != "host-snapshots":
+                    report["evidence"]["simulator_count"] = 2
                 for name in report["evidence"]["screens"]:
                     (artifacts / (name + "-actual.png")).touch()
                 for name, value in {
                     "lane-report.json": report,
                     "before.json": report["identity"],
                     "registered-tests.json": {"schema_version": 1, "bundles": self.registered},
-                    "test-inventory.log": tests,
-                    "test-summary.log": summary,
                 }.items():
                     lanes.write(artifacts / name, value)
+                if scope != "host-snapshots":
+                    workers = lanes.worker_directories(artifacts)
+                    for index, (directory, group) in enumerate(
+                        zip(workers, lanes.ui_workers(self.registered, scope), strict=True), 1
+                    ):
+                        self.write_ui_worker(
+                            directory, group, f"A0000000-0000-4000-A000-{index:012d}"
+                        )
+                    (artifacts / "worker-2-shutdown.log").touch()
+                else:
+                    tests, summary = self.restricted(
+                        bundle, lanes.selection(self.registered, scope)
+                    )
+                    lanes.write(artifacts / "test-inventory.log", tests)
+                    lanes.write(artifacts / "test-summary.log", summary)
                 (artifacts / "shutdown.log").write_text("owned shutdown completed\n")
                 (artifacts / "stages.tsv").write_text(
                     "".join("\t".join(row) + "\n" for row in report["stages"])
@@ -419,13 +453,25 @@ class LaneTests(unittest.TestCase):
                 "2",
                 "success",
                 str(folder / "attempts.json"),
+                "2",
             ]
             result = subprocess.run(  # noqa: S603 - fixed local Python/helper, temporary fixture paths
                 command, cwd=vrt.ROOT, env=environment, capture_output=True
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode())
-            self.assertTrue(lanes.read(folder / "aggregate.json")["passed"])
-            self.assertEqual(lanes.read(folder / "aggregate.json")["lane_attempts"], attempts)
+            union = lanes.read(folder / "aggregate.json")
+            self.assertTrue(union["passed"])
+            self.assertEqual(union["lane_attempts"], attempts)
+            self.assertEqual(
+                union["lane_simulator_counts"],
+                {"host-snapshots": 1, "ui-1": 2, "ui-2": 2, "ui-3": 2},
+            )
+            result = subprocess.run(  # noqa: S603 - fixed local Python/helper, temporary fixture paths
+                [*command[:-1], "1"], cwd=vrt.ROOT, env=environment, capture_output=True
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"workflow requires 1", result.stderr)
+            self.assertFalse((folder / "aggregate.json").exists())
             # A plausible report cannot conceal stale raw result identity or a missing lane.
             raw = folder / "ui-1/DerivedData/VRTArtifacts/completed/before.json"
             lanes.write(raw, {**self.bound, "attempt": "previous"})
@@ -463,6 +509,42 @@ class LaneTests(unittest.TestCase):
             lanes.write(folder / "test-inventory.log", tests)
             with self.assertRaises(ValueError):
                 lanes.validate_lane(folder, "host-snapshots", self.bound, self.bound)
+
+    def test_parallel_lane_requires_two_exact_pass_sets_on_distinct_verified_devices(self):
+        scope = "ui-2"
+        groups = lanes.ui_workers(self.registered, scope)
+        self.assertEqual(sorted(groups[0] + groups[1]), lanes.selection(self.registered, scope))
+        self.assertFalse(
+            {case.split("/")[1] for case in groups[0]} & {case.split("/")[1] for case in groups[1]}
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            lanes.write(
+                folder / "registered-tests.json", {"schema_version": 1, "bundles": self.registered}
+            )
+            directories = lanes.worker_directories(folder)
+            devices = [
+                "A0000000-0000-4000-A000-000000000001",
+                "B0000000-0000-4000-A000-000000000002",
+            ]
+
+            for directory, group, device in zip(directories, groups, devices, strict=True):
+                self.write_ui_worker(directory, group, device)
+            self.assertEqual(
+                lanes.validate_lane(folder, scope, self.bound, self.bound)["executed"],
+                {"SuwopVRTUI": lanes.selection(self.registered, scope)},
+            )
+
+            self.write_ui_worker(directories[1], groups[1], devices[0])
+            with self.assertRaisesRegex(ValueError, "distinct simulators"):
+                lanes.validate_lane(folder, scope, self.bound, self.bound)
+            self.write_ui_worker(directories[1], [*groups[1][1:], groups[0][0]], devices[1])
+            with self.assertRaisesRegex(ValueError, "worker selection"):
+                lanes.validate_lane(folder, scope, self.bound, self.bound)
+            self.write_ui_worker(directories[1], groups[1], devices[1])
+            (directories[1] / "test-summary.log").unlink()
+            with self.assertRaises(FileNotFoundError):
+                lanes.validate_lane(folder, scope, self.bound, self.bound)
 
 
 if __name__ == "__main__":

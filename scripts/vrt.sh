@@ -23,10 +23,16 @@ if [[ ( "$RECORD" == 1 || "$CAPTURE" == 1 ) && -n "${CI:-}" ]]; then
     echo 'Baseline recording and incomplete-baseline capture are forbidden in CI.' >&2
     exit 1
 fi
+UI_WORKERS="${SUWOP_VRT_UI_WORKERS:-1}"
+if [[ "$UI_WORKERS" != 1 && ( "$UI_WORKERS" != 2 || "$LANE" != ui-* ) ]]; then
+    echo 'SUWOP_VRT_UI_WORKERS must be 1, or 2 for a CI UI lane.' >&2
+    exit 1
+fi
 mkdir -p DerivedData
 # Atomic, per-checkout lock prevents simultaneous builds/profile changes. A stale lock fails visibly.
 mkdir DerivedData/VRT.lock || { echo 'Another VRT run owns DerivedData/VRT.lock.' >&2; exit 1; }
 trap 'rmdir DerivedData/VRT.lock' EXIT
+trap 'exit 129' HUP
 CONFIG_COMMAND=config
 if [[ -z "$LANE" ]]; then CONFIG_COMMAND=local-config; fi
 config() { uv run --no-project python scripts/vrt.py "$CONFIG_COMMAND" "$1"; }
@@ -52,9 +58,53 @@ mkdir -p "$ARTIFACTS" VRT/Baselines
 touch "$ARTIFACTS/stages.tsv"
 BEFORE="$(uv run --no-project python scripts/vrt.py hashes)"
 PASSED=0
+SECONDARY_UDID=""
+shutdown_device() {
+    # This helper observes the cancellation file after issuing its shutdown request.
+    trap '' HUP INT TERM
+    exec uv run --no-project python scripts/vrt_parallel_ui.py shutdown-device "$1" "$shutdown_cancellation"
+}
+interrupt_cleanup() {
+    status=$1
+    PASSED=0
+    shutdown_wait_interrupted=1
+    : > "$shutdown_cancellation"
+}
+wait_for_shutdown() {
+    while :; do
+        shutdown_wait_interrupted=0
+        if wait "$1"; then return 0; fi
+        # A trapped signal interrupts wait even when its child is still active.
+        if [[ "$shutdown_wait_interrupted" == 0 ]]; then return 1; fi
+    done
+}
 cleanup() {
     local status=$?
-    if ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
+    local primary_shutdown="" secondary_shutdown="" shutdown_wait_interrupted=0
+    local shutdown_cancellation="$ARTIFACTS/shutdown-cancelled"
+    if [[ "$UI_WORKERS" == 2 ]]; then
+        trap 'interrupt_cleanup 129' HUP
+        trap 'interrupt_cleanup 130' INT
+        trap 'interrupt_cleanup 143' TERM
+        if (( status >= 128 )); then : > "$shutdown_cancellation"; fi
+        # Start both shutdowns before waiting on either of them.
+        shutdown_device "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1 &
+        primary_shutdown=$!
+        if [[ -n "$SECONDARY_UDID" ]]; then
+            shutdown_device "$SECONDARY_UDID" > "$ARTIFACTS/worker-2-shutdown.log" 2>&1 &
+            secondary_shutdown=$!
+        fi
+        if ! wait_for_shutdown "$primary_shutdown"; then
+            echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
+            if (( status < 128 )); then status=1; fi
+            PASSED=0
+        fi
+        if [[ -n "$secondary_shutdown" ]] && ! wait_for_shutdown "$secondary_shutdown"; then
+            echo 'Second VRT simulator shutdown failed; inspect worker-2-shutdown.log.' >&2
+            if (( status < 128 )); then status=1; fi
+            PASSED=0
+        fi
+    elif ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
         echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
         status=1
         PASSED=0
@@ -86,6 +136,21 @@ stage() {
         fi
         return "$status"
     fi
+}
+parallel_compare() {
+    SECONDARY_UDID="$(xcrun simctl list --json | uv run --no-project python scripts/vrt.py device 2)" ||
+        return 1
+    if [[ -z "$SECONDARY_UDID" ]]; then
+        SECONDARY_UDID="$(xcrun simctl create "$(uv run --no-project python scripts/vrt.py name 2)" \
+            "$(config device)" "$(config runtime)")" || return 1
+    fi
+    if [[ "$SECONDARY_UDID" == "$UDID" ]]; then
+        SECONDARY_UDID=""
+        echo 'Both UI workers resolved to the same simulator.' >&2
+        return 1
+    fi
+    uv run --no-project python scripts/vrt_parallel_ui.py \
+        "$ARTIFACTS" "$LANE" "$SUWOP_SIMULATOR_PRODUCTS" "$UDID" "$SECONDARY_UDID"
 }
 if [[ -n "$LANE" ]]; then stage begin uv run --no-project python scripts/vrt_lanes.py begin "$ARTIFACTS"; fi
 stage slim simslim on "$UDID" --profile VRT/simslim.json
@@ -132,14 +197,23 @@ if [[ -n "$LANE" ]]; then
     stage select uv run --no-project python scripts/vrt_lanes.py select "$ARTIFACTS" "$LANE"
     ONLY=()
     while IFS= read -r selected; do ONLY+=("-only-testing:$selected"); done < "$ARTIFACTS/only-testing.txt"
-    stage compare xcodebuild "${ARGS[@]}" "${ONLY[@]}" \
-        -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
+    if [[ "$UI_WORKERS" == 2 ]]; then
+        stage compare parallel_compare
+    else
+        stage compare xcodebuild "${ARGS[@]}" "${ONLY[@]}" \
+            -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
+    fi
 else
     stage compare xcodebuild "${ARGS[@]}" -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
 fi
 if [[ -n "$LANE" ]]; then
-    stage test-inventory xcrun xcresulttool get test-results tests --path "$ARTIFACTS/Tests.xcresult" --compact
-    stage test-summary xcrun xcresulttool get test-results summary --path "$ARTIFACTS/Tests.xcresult" --compact
+    if [[ "$UI_WORKERS" == 2 ]]; then
+        stage test-inventory uv run --no-project python scripts/vrt_lanes.py export-workers "$ARTIFACTS" tests
+        stage test-summary uv run --no-project python scripts/vrt_lanes.py export-workers "$ARTIFACTS" summary
+    else
+        stage test-inventory xcrun xcresulttool get test-results tests --path "$ARTIFACTS/Tests.xcresult" --compact
+        stage test-summary xcrun xcresulttool get test-results summary --path "$ARTIFACTS/Tests.xcresult" --compact
+    fi
     stage lane-validation uv run --no-project python scripts/vrt_lanes.py validate "$ARTIFACTS" "$LANE"
 else
     uv run --no-project python scripts/vrt.py coverage "$ARTIFACTS"

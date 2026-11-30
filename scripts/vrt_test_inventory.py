@@ -55,7 +55,9 @@ def enumerate_inventory(raw):
 
 
 def case_identifier(node, bundle):
-    url = urlparse(node.get("nodeIdentifierURL", ""))
+    value = node.get("nodeIdentifierURL")
+    require(isinstance(value, str), "Invalid test identifier URL")
+    url = urlparse(value)
     parts = url.path.strip("/").split("/")
     require(
         url.scheme == "test"
@@ -73,9 +75,11 @@ def case_identifier(node, bundle):
 
 def failed_identifiers(data):
     """Read failed case IDs without inspecting assertion or warning children."""
+    require(isinstance(data, dict), "Invalid XCTest failure result")
     failed = set()
 
     def visit(node, bundle=None):
+        require(isinstance(node, dict), "Invalid XCTest failure result node")
         kind = node.get("nodeType")
         if kind == "Test Case":
             if node.get("result") == "Failed":
@@ -94,7 +98,13 @@ def failed_identifiers(data):
             visit(child, bundle)
 
     nodes = data.get("testNodes", [])
-    require(len(nodes) == 1 and nodes[0].get("nodeType") == "Test Plan", "Incomplete test plan")
+    require(
+        isinstance(nodes, list)
+        and len(nodes) == 1
+        and isinstance(nodes[0], dict)
+        and nodes[0].get("nodeType") == "Test Plan",
+        "Incomplete test plan",
+    )
     visit(nodes[0])
     return sorted(failed)
 

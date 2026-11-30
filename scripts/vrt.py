@@ -71,7 +71,14 @@ def hashes():
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in BASELINES.glob("*.png")}
 
 
-def device():
+def simulator_name(worker="1"):
+    if worker not in {"1", "2"}:
+        raise SystemExit("Unknown VRT simulator worker.")
+    name = "Suwop VRT " + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
+    return name if worker == "1" else name + " worker 2"
+
+
+def device(worker="1"):
     inventory = json.load(sys.stdin)
     runtime = next((r for r in inventory["runtimes"] if r["identifier"] == CONFIG["runtime"]), None)
     if (
@@ -81,7 +88,7 @@ def device():
         or runtime["buildversion"] != CONFIG["runtime_build"]
     ):
         raise SystemExit("Pinned iOS runtime missing or changed. No comparison was run.")
-    name = "Suwop VRT " + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
+    name = simulator_name(worker)
     owned = [d for d in inventory["devices"].get(CONFIG["runtime"], []) if d["name"] == name]
     if len(owned) > 1:
         raise SystemExit("Duplicate VRT simulators; resolve before running.")
@@ -116,9 +123,9 @@ if __name__ == "__main__":
     elif operation == "local-config":
         print(LOCAL_CONFIG[args[1]])
     elif operation == "name":
-        print("Suwop VRT " + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12])
+        print(simulator_name(*args[1:]))
     elif operation == "device":
-        device()
+        device(*args[1:])
     elif operation == "baseline-check":
         if set(hashes()) != {name + ".png" for name in SCREENS}:
             raise SystemExit("Missing or unexpected baselines. Review and record explicitly.")
