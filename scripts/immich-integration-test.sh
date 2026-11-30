@@ -12,6 +12,8 @@ esac
 export IMMICH_TEST_PORT="${IMMICH_TEST_PORT:-2289}"
 export SUWOP_IMMICH_URL="${SUWOP_IMMICH_URL:-http://127.0.0.1:${IMMICH_TEST_PORT}}"
 
+"${COMPOSE[@]}" --profile '*' config --format json | uv run --no-project python "$ROOT/scripts/check-immich-test-compose.py"
+
 cleanup() {
   if [[ "${KEEP_IMMICH_TEST_ENV:-0}" != "1" ]]; then
     "${COMPOSE[@]}" down -v --remove-orphans
