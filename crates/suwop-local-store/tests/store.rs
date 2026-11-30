@@ -518,15 +518,47 @@ fn inference_pauses_durably_and_restarts_only_unfinished_photos() -> Result {
     store.pause_inference(&key, None)?;
     drop(store);
     let mut store = Store::open(root.path())?;
-    assert!(!store.admit_inference(&key, 0, 2048 << 20, false, false, false)?);
-    assert!(store.admit_inference(&key, 0, 2048 << 20, false, false, true)?);
+    assert!(!store.admit_inference(
+        &key,
+        0,
+        2048 << 20,
+        false,
+        false,
+        suwop_local_store::InferenceAdmission::Analysis
+    )?);
+    assert!(store.admit_inference(
+        &key,
+        0,
+        2048 << 20,
+        false,
+        false,
+        suwop_local_store::InferenceAdmission::Query
+    )?);
     assert_eq!(store.pending(&key, 32)?.len(), 1);
     store.set_inference_budget(&key, 1536 << 20)?;
     let paused = store.inference_status(&key)?.ok_or("missing inference")?;
     assert_eq!(paused.state, "paused");
     assert_eq!(paused.budget_bytes, 1536 << 20);
     store.configure_inference(256, 1024 << 20)?;
-    assert!(!store.admit_inference(&key, 100 << 20, 2048 << 20, false, true, false)?);
+    assert!(!store.admit_inference(
+        &key,
+        100 << 20,
+        2048 << 20,
+        false,
+        true,
+        suwop_local_store::InferenceAdmission::Preview
+    )?);
+    let after_preview = store.inference_status(&key)?.ok_or("missing inference")?;
+    assert_eq!(after_preview.state, "running");
+    assert!(after_preview.error.is_none());
+    assert!(!store.admit_inference(
+        &key,
+        100 << 20,
+        2048 << 20,
+        false,
+        true,
+        suwop_local_store::InferenceAdmission::Analysis
+    )?);
     assert_eq!(
         store
             .inference_status(&key)?

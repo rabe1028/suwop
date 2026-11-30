@@ -92,7 +92,7 @@ final class VisualRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try LocalStore(root: root)
         // Snapshot an inference-capable device; the simulator has no Neural Engine.
-        let search = SemanticSearchModel(store: store, prepareModel: {}, image: { _ in
+        let search = SemanticSearchModel(store: store, prepareModel: { _ in }, image: { _ in
             throw SuwopError("This fixture must never request image inference")
         })
         let library = try SnapshotFixtures.model()

@@ -10,6 +10,7 @@ mod worker;
 
 pub use api::{Command, Request, dispatch};
 pub use catalog::Store;
+pub use inference::InferenceAdmission;
 pub use worker::wake;
 
 use sha2::{Digest, Sha256};

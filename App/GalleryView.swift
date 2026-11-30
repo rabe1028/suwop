@@ -17,6 +17,7 @@ struct GalleryView: View {
     @State private var sort: PhotoSort = .newest
     @State private var query = ""
     @State private var contentSearch = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selecting = false
     @State private var viewer: AssetKey?
     @State private var confirmIndex = false
@@ -35,6 +36,21 @@ struct GalleryView: View {
     }
 
     var body: some View {
+        presentedGallery
+            .onChange(of: contentSearchVisible, initial: true) { _, visible in
+                model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: visible)
+            }
+            .onAppear {
+                model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: contentSearchVisible)
+            }
+            .onDisappear { model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: false) }
+    }
+
+    private var contentSearchVisible: Bool {
+        scenePhase == .active && tab == 2 && contentSearch && model.semanticSearch != nil
+    }
+
+    private var presentedGallery: some View {
         #if os(iOS)
             content.fullScreenCover(item: $viewer) { PhotoViewer(model: model, key: $0, sceneID: sceneID) }
         #else

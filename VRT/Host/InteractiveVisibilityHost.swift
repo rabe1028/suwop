@@ -1,3 +1,4 @@
+import notify
 import SuwopShell
 import SwiftUI
 
@@ -33,6 +34,8 @@ import SwiftUI
     @State private var reference: UnifiedPhoto?
     @State private var effects = InfoVisibilityEffects()
 
+    @State private var hideNotificationToken: Int32?
+
     var body: some View {
         Group {
             if let model, let reference {
@@ -42,15 +45,23 @@ import SwiftUI
             }
         }
         .safeAreaInset(edge: .bottom) {
-            HStack {
-                Button("Hide fixture") { hide() }.accessibilityIdentifier("visibilityHideFixture")
-                Button("Hide in 5 seconds") {
-                    Task {
-                        try? await Task.sleep(for: .seconds(5))
-                        hide()
-                    }
-                }.accessibilityIdentifier("visibilityScheduleHide")
-            }.buttonStyle(.bordered)
+            Button("Hide fixture") { hide() }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("visibilityHideFixture")
+        }
+        .onAppear {
+            guard hideNotificationToken == nil,
+                  let name = ProcessInfo.processInfo.environment["SUWOP_TEST_HIDE_NOTIFICATION"] else { return }
+            var token: Int32 = 0
+            if notify_register_dispatch(name, &token, .main, { _ in hide() }) == 0 {
+                hideNotificationToken = token
+            }
+        }
+        .onDisappear {
+            if let token = hideNotificationToken {
+                notify_cancel(token)
+                hideNotificationToken = nil
+            }
         }
         .task {
             do {

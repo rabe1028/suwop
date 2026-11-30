@@ -18,3 +18,11 @@ the bundled Core ML models (`COREML_MODEL_SHA256`) on an M1 Max Neural Engine. I
 must be recorded again whenever the models change:
 `SUWOP_RECORD_CANARY=<path> swift test --filter bundledModelsReproduceTheCanary`
 with the models from `make coreml-models`.
+
+`embeddinggemma2-coreml-text-canary.f32` contains three 768-component little-endian
+f32 vectors, in `TEXT_CANARY_QUERIES` order, before projection. They were
+captured on an iPhone 14 Pro (A16) using the full runtime after validating the
+existing image canary, with the same model fingerprint and Rust query tokenizer.
+The text check validates output compatibility, not which compute unit ran the
+models. Regenerate from a known-good reference, not the text-only loader it
+is meant to validate, if the model or tokenizer changes.

@@ -2,17 +2,14 @@ name: Video cancellation review (pilot)
 on:
   pull_request:
     types: [opened, reopened, synchronize]
-    paths:
-      - 'experiments/video-flow/**'
-      - '.github/workflows/video-flow-review.yml'
 
 permissions:
   contents: read
 
 jobs:
   capture:
-    # Opt in via this dedicated in-repository pilot branch. Never execute fork code.
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/video-flow-review-manual'
+    # Opt in via the reserved in-repository pilot branch prefix. Never execute fork code.
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'codex/video-flow-review-')
     runs-on: macos-26
     timeout-minutes: 60
     strategy:
@@ -50,7 +47,7 @@ jobs:
 
   review:
     needs: capture
-    if: always() && !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/video-flow-review-manual'
+    if: always() && !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'codex/video-flow-review-')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
