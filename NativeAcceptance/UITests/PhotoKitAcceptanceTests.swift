@@ -51,16 +51,12 @@ final class PhotoKitAcceptanceTests: XCTestCase {
                 }
             }
             let result = app.staticTexts["nativeAcceptanceResult"]
-            XCTAssertTrue(result.waitForExistence(timeout: 15))
-            let finished = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label != 'RUNNING'"),
-                object: result
-            )
+            XCTAssertTrue(wait(timeout: 15) { result.exists }, phase)
             guard answerNativeConfirmation(phase, app: app, result: result) else {
                 app.terminate()
                 return
             }
-            XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 120), .completed, phase)
+            XCTAssertTrue(wait(timeout: 120) { result.exists && result.label != "RUNNING" }, phase)
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "photokit-\(phase)"
             screenshot.lifetime = .keepAlways
@@ -195,16 +191,34 @@ final class PhotoKitAcceptanceTests: XCTestCase {
         let labels = cancel ? ["Don’t Allow", "Don't Allow", "許可しない"] : ["Delete", "削除"]
         let predicate = NSPredicate(format: "label IN %@", labels)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for surface in [app, springboard] {
-            let button = surface.buttons.matching(predicate).firstMatch
-            if button.waitForExistence(timeout: 5) {
-                button.tap()
-                return true
-            }
+        let buttons = [app, springboard].map { $0.buttons.matching(predicate).firstMatch }
+        var ready: XCUIElement?
+        // PhotoKit can ask from either surface. Give them the existing combined
+        // budget and check both before waiting again.
+        if wait(timeout: 10, until: {
+            ready = buttons.first { $0.exists && $0.isHittable }
+            return ready != nil
+        }), let ready {
+            ready.tap()
+            return true
         }
         XCTFail("Missing native deletion confirmation: \(labels)")
         print(app.debugDescription)
         print(springboard.debugDescription)
         return false
+    }
+
+    @MainActor private func wait(timeout: TimeInterval, until condition: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            if condition() {
+                return true
+            }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 {
+                return false
+            }
+            Thread.sleep(forTimeInterval: min(0.1, remaining))
+        } while true
     }
 }
