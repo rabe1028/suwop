@@ -331,6 +331,33 @@ fn unsupported_legacy_version_never_becomes_canonical() -> Result {
 }
 
 #[test]
+fn sqlite_catalog_rejects_future_version_without_modification() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    store.persist(&state(1))?;
+    drop(store);
+    let catalog = root.path().join("catalog.sqlite3");
+    let db = rusqlite::Connection::open(&catalog)?;
+    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=6;")?;
+    let before = std::fs::read(&catalog)?;
+
+    assert_eq!(
+        Store::open(root.path()).err().as_deref(),
+        Some("Unsupported local catalog version")
+    );
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        6
+    );
+    assert_eq!(
+        db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))?,
+        "delete"
+    );
+    assert!(std::fs::read(&catalog)? == before, "catalog bytes changed");
+    Ok(())
+}
+
+#[test]
 fn full_width_vectors_are_sharded_under_the_admission_limit() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
@@ -1224,6 +1251,50 @@ fn v4_migration_requests_vectors_again_and_reclaims_lance_files() -> Result {
     while store.step()? {}
     assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 3)?.len(), 3);
     assert_eq!(store.prune()?, 0);
+    Ok(())
+}
+
+#[test]
+fn sqlite_catalog_rolls_back_failed_v5_migration() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    store.persist(&state(1))?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    drop(store);
+    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    db.execute_batch(
+        "DROP TABLE index_vectors;
+         DROP TABLE pending_cleanup;
+         PRAGMA user_version=4;
+         CREATE TRIGGER fail_v5 BEFORE UPDATE OF active ON models BEGIN
+             SELECT RAISE(ABORT, 'injected v5 migration failure');
+         END;",
+    )?;
+
+    assert_eq!(
+        Store::open(root.path()).err().as_deref(),
+        Some("injected v5 migration failure")
+    );
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+        4
+    );
+    let published_jobs: i64 = db.query_row(
+        "SELECT count(*) FROM jobs j JOIN shards s ON s.id=j.shard
+         JOIN generations g ON g.id=j.generation JOIN models m ON m.id=g.model
+         WHERE j.state='done' AND s.state='ready' AND g.state='ready' AND m.active=g.id",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(published_jobs, 1);
+    let has_index_vectors: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='index_vectors')",
+        [],
+        |r| r.get(0),
+    )?;
+    assert!(!has_index_vectors);
     Ok(())
 }
 
