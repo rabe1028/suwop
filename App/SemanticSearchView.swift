@@ -16,6 +16,10 @@ struct SemanticSearchView: View {
                     Button("写真の内容から検索") { search.search() }
                         .disabled(search.busy || search.query.isEmpty || search.status?.activeGeneration == nil)
                         .accessibilityIdentifier("semanticSearch")
+                    if search.preparingSearch {
+                        ProgressView("写真の内容検索を準備中…")
+                            .accessibilityIdentifier("semanticModelPreparing")
+                    }
                 }
                 Section("検索データ") {
                     Picker("精度と容量", selection: $search.dimensions) {
@@ -42,10 +46,10 @@ struct SemanticSearchView: View {
                         }
                     }
                     Text(search.message).font(.caption).foregroundStyle(.secondary)
-                    if search.busy {
+                    if search.analyzing {
                         Button("解析を中断") { Task { await search.pause() } }
                             .accessibilityIdentifier("pauseInference")
-                    } else {
+                    } else if !search.busy {
                         if search.inference?.failedJob != nil {
                             Button("読み込めない写真を解析から除外して続ける") { search.excludeFailed() }
                                 .accessibilityIdentifier("excludeFailedInference")

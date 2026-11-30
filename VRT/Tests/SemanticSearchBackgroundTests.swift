@@ -12,7 +12,7 @@ final class SemanticSearchBackgroundTests: XCTestCase {
     }
 
     @MainActor private func failedPhotoSearch(
-        prepareModel: @escaping @MainActor () async throws -> Void
+        prepareModel: @escaping @MainActor (SemanticSearchModel.ModelReadiness) async throws -> Void
     ) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try LocalStore(root: root)
@@ -24,6 +24,7 @@ final class SemanticSearchBackgroundTests: XCTestCase {
         let search = SemanticSearchModel(
             store: store,
             prepareModel: prepareModel,
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
         // The last scene has left: analysis is suspended until a scene or a background task returns.
@@ -34,7 +35,7 @@ final class SemanticSearchBackgroundTests: XCTestCase {
 
     @MainActor func testBackgroundTaskAnalyzesWithoutSceneAndIsRequestedOnLeaving() async throws {
         var preparations = 0
-        let fixture = try await failedPhotoSearch {
+        let fixture = try await failedPhotoSearch { _ in
             preparations += 1
             throw CancellationError()
         }
@@ -59,7 +60,7 @@ final class SemanticSearchBackgroundTests: XCTestCase {
 
     @MainActor func testExpiredBackgroundTaskStopsAndRequestsMoreTime() async throws {
         var preparations = 0
-        let fixture = try await failedPhotoSearch {
+        let fixture = try await failedPhotoSearch { _ in
             preparations += 1
             do { try await Task.sleep(for: .seconds(60)) } catch { throw CancellationError() }
         }
@@ -80,7 +81,7 @@ final class SemanticSearchBackgroundTests: XCTestCase {
 
     @MainActor func testCanaryMismatchStopsBackgroundWithoutPausingButPausesForeground() async throws {
         var preparations = 0
-        let fixture = try await failedPhotoSearch {
+        let fixture = try await failedPhotoSearch { _ in
             preparations += 1
             throw EmbeddingRuntime.CanaryMismatch()
         }

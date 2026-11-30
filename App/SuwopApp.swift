@@ -48,6 +48,11 @@ private struct LibrarySceneRoot: View {
                 model.ordinarySelected.sceneChanged(sceneID: sceneID, phase: value)
                 model.ordinaryLivePairImages.sceneChanged(sceneID: sceneID, phase: value)
             }
+            .onChange(of: model.semanticSearch != nil) { _, ready in
+                if ready {
+                    model.semanticSearch?.scene(id: sceneID, active: phase == .active)
+                }
+            }
             .onDisappear {
                 model.semanticSearch?.scene(id: sceneID, active: false)
                 model.protection.close(sceneID: sceneID)
