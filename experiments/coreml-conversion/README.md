@@ -59,7 +59,7 @@ Blocking issues before integration:
 ## Reproduce
 
 ```bash
-uv venv .venv --python 3.12
+uv venv .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python convert.py out /path/to/coco.jpg int8 pal6
 .venv/bin/python evaluate.py parity out int8 ../embedding-evaluation/results/manifest-smoke.json

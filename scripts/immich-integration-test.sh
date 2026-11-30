@@ -2,13 +2,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
 export IMMICH_TEST_PROJECT="${IMMICH_TEST_PROJECT:-suwop-rust-test}"
 COMPOSE=(docker compose -p "$IMMICH_TEST_PROJECT" -f "$ROOT/docker/immich-test/docker-compose.yml")
 export IMMICH_VERSION="${IMMICH_VERSION:-v3.2.4}"
 case "$IMMICH_VERSION" in
-  v3.2.4|v3.3.3) ;;
+  v3.2.4) IMMICH_DIGEST=sha256:d317916b28090c33eb36b308464ea391f8b7df1d850fcfea227a39ec879718c2 ;;
+  v3.3.3) IMMICH_DIGEST=sha256:bae7664ff3aa4c2c1fcbdcdd86b40b105643c5f861f3e6a770fc760089f25862 ;;
   *) printf 'Integration acceptance supports explicit v3.2.4 or v3.3.3 only\n' >&2; exit 1 ;;
 esac
+export IMMICH_DIGEST
 export IMMICH_TEST_PORT="${IMMICH_TEST_PORT:-2289}"
 export SUWOP_IMMICH_URL="${SUWOP_IMMICH_URL:-http://127.0.0.1:${IMMICH_TEST_PORT}}"
 
@@ -34,7 +37,6 @@ export SUWOP_IMMICH_API_KEY
 
 export SUWOP_NATIVE_LIVE_EVIDENCE_DIR="${SUWOP_NATIVE_LIVE_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/suwop-native-live-evidence.XXXXXX")}"
 printf 'Synthetic native Live evidence: %s\n' "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR"
-cd "$ROOT"
 # Verify the actual raw release, not merely the requested container tag. No credentials saved.
 uv run --no-project python - <<'VERSION'
 import json
