@@ -31,7 +31,7 @@ lint-common:
 
 lint-swift:
 	env swiftformat App Sources Tests VRT NativeAcceptance --lint --config .swiftformat
-	env swiftlint lint --strict --quiet
+	env TOOLCHAIN_DIR="$${TOOLCHAIN_DIR:-$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain}" swiftlint lint --strict --quiet
 
 lint: lint-common
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) lint-swift; fi
