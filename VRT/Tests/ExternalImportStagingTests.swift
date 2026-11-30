@@ -53,6 +53,29 @@ final class ExternalImportStagingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: input.path))
     }
 
+    @MainActor func testCancelledReleaseDispatchRemovesImportStaging() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shell = try AppleShell(root: root)
+        let id = UUID().uuidString
+        let staged = await shell.importStaging.root.appendingPathComponent(id, isDirectory: true)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        try Data([0]).write(to: staged.appendingPathComponent("staged.bin"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+
+        let operation = try JSONValue.object([
+            "type": .string("releaseImportStaging"), "data": .object(["operation": .string(id)]),
+        ]).decode(ShellOperation.self)
+        let context = shell.beginWorkflow()
+        let task = Task { @MainActor in
+            XCTAssertTrue(Task.isCancelled)
+            return try await shell.execute(operation, context: context)
+        }
+        task.cancel()
+        _ = try await task.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+    }
+
     func testSymlinkInputAndEmptyFileAreNotAdmitted() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
