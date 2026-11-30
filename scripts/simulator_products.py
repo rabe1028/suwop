@@ -9,7 +9,8 @@ from pathlib import Path
 import verify
 import vrt
 
-KINDS = {"vrt": "DerivedData/VRT", "photokit": "DerivedData/PhotoKit"}
+SCHEMES = ("SuwopVRT", "SuwopPhotoKit")
+BUILD_PRODUCTS = "DerivedData/SimulatorBuild/Build/Products"
 PLATFORM = "Debug-iphonesimulator"
 # Static archives, objects and module interfaces are already linked into the bundles.
 BUILD_ONLY = ("*.a", "*.o", "*.swiftmodule", "include")
@@ -23,46 +24,44 @@ def require(condition, message):
 
 def identity():
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "head": verify.capture(["git", "rev-parse", "HEAD"], vrt.ROOT),
         "source": verify.fingerprint(vrt.ROOT),
         "environment": vrt.CONFIG,
     }
 
 
-def xctestrun(folder):
-    runs = sorted(folder.glob("*.xctestrun"))
-    require(len(runs) == 1, f"Expected one xctestrun in {folder}")
+def xctestrun(folder, scheme):
+    runs = list(folder.glob(f"{scheme}_*.xctestrun"))
+    require(len(runs) == 1, f"Expected one {scheme} xctestrun in {folder}")
     return runs[0]
 
 
 def stage(output):
     """Copy only what test-without-building needs and bind it to this checkout."""
     require(not output.exists() or not any(output.iterdir()), "Product output must be empty")
-    for kind, derived in KINDS.items():
-        products = vrt.ROOT / derived / "Build/Products"
-        target = output / kind
-        target.mkdir(parents=True)
-        shutil.copy2(xctestrun(products), target)
-        shutil.copytree(
-            products / PLATFORM,
-            target / PLATFORM,
-            symlinks=True,
-            ignore=shutil.ignore_patterns(*BUILD_ONLY),
-        )
+    products = vrt.ROOT / BUILD_PRODUCTS
+    runs = [xctestrun(products, scheme) for scheme in SCHEMES]
+    shutil.copytree(
+        products / PLATFORM,
+        output / PLATFORM,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(*BUILD_ONLY),
+    )
+    for run in runs:
+        shutil.copy2(run, output)
     (output / "manifest.json").write_text(json.dumps(identity(), indent=2) + "\n")
 
 
-def bound(products, kind):
+def require_identity(products):
     manifest = json.loads((products / "manifest.json").read_text())
     require(manifest == identity(), "Products were built from another source or environment")
-    require(kind in KINDS, "Unknown product kind")
-    return products / kind
 
 
 def prepare_vrt(products, artifacts):
     """Point the prebuilt VRT run at this lane's baselines and artifacts; never record."""
-    path = xctestrun(bound(products, "vrt"))
+    require_identity(products)
+    path = xctestrun(products, "SuwopVRT")
     run = plistlib.loads(path.read_bytes())
     targets = [value for key, value in run.items() if not key.startswith("__")]
     require(targets, "xctestrun has no test targets")
@@ -80,10 +79,10 @@ def prepare_vrt(products, artifacts):
 
 
 def prepare_photokit(products):
-    folder = bound(products, "photokit")
-    app = folder / PLATFORM / "SuwopPhotoKitHost.app"
+    require_identity(products)
+    app = products / PLATFORM / "SuwopPhotoKitHost.app"
     require(app.is_dir(), "Missing PhotoKit host app")
-    return xctestrun(folder), app
+    return xctestrun(products, "SuwopPhotoKit"), app
 
 
 def main():
