@@ -5,20 +5,31 @@ SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 while IFS= read -r variable; do
   unset "$variable"
 done < <(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 TEMP="$(mktemp -d)"
+TEMP="$(cd "$TEMP" && pwd -P)"
 trap 'rm -rf "$TEMP"' EXIT
 git init --quiet --initial-branch=main "$TEMP/repo"
 cd "$TEMP/repo"
 REPO="$(git rev-parse --show-toplevel)"
-mkdir -p .githooks
-touch .githooks/pre-commit .githooks/pre-push "$TEMP/shared-hook"
+mkdir -p .githooks .git/hooks
+touch "$TEMP/shared-hook"
+for hook in pre-commit pre-push; do
+  cat > ".githooks/$hook" <<'HOOK'
+#!/bin/sh
+printf '%s\n' "$0" "$@"
+HOOK
+  chmod +x ".githooks/$hook"
+done
+git add .githooks
+git -c user.name=Suwop -c user.email=test@example.invalid commit --quiet -m 'Hook fixtures'
 ln -s "$TEMP/shared-hook" .git/hooks/pre-commit
 if bash "$SOURCE/scripts/install-hooks.sh" >/dev/null 2>&1; then
   echo "Setup replaced a shared hook." >&2
   exit 1
 fi
 [[ "$(readlink .git/hooks/pre-commit)" == "$TEMP/shared-hook" ]]
-[[ ! -L .git/hooks/pre-push ]]
+[[ ! -e .git/hooks/pre-push && ! -L .git/hooks/pre-push ]]
 rm .git/hooks/pre-commit
 ln -s "$TEMP/missing-hook" .git/hooks/pre-push
 if bash "$SOURCE/scripts/install-hooks.sh" >/dev/null 2>&1; then
@@ -26,7 +37,7 @@ if bash "$SOURCE/scripts/install-hooks.sh" >/dev/null 2>&1; then
   exit 1
 fi
 [[ "$(readlink .git/hooks/pre-push)" == "$TEMP/missing-hook" ]]
-[[ ! -L .git/hooks/pre-commit ]]
+[[ ! -e .git/hooks/pre-commit && ! -L .git/hooks/pre-commit ]]
 rm .git/hooks/pre-push
 printf 'original hook\n' > .git/hooks/pre-commit
 if bash "$SOURCE/scripts/install-hooks.sh" >/dev/null 2>&1; then
@@ -43,12 +54,80 @@ if bash "$SOURCE/scripts/install-hooks.sh" >/dev/null 2>&1; then
   exit 1
 fi
 [[ "$(cat "$TEMP/custom-hooks/pre-commit")" == "user hook" ]]
-[[ ! -L .git/hooks/pre-commit ]]
+[[ ! -e .git/hooks/pre-commit && ! -L .git/hooks/pre-commit ]]
 git config --local --unset core.hooksPath
+for hook in pre-commit pre-push; do
+  ln -s "$REPO/.githooks/$hook" ".git/hooks/$hook"
+done
 bash "$SOURCE/scripts/install-hooks.sh"
+LINKED="$TEMP/linked worktree"
+git worktree add --quiet --detach "$LINKED"
+
+assert_hooks_run() {
+  local worktree=$1 hook actual
+  for hook in pre-commit pre-push; do
+    actual="$(git -C "$worktree" hook run --ignore-missing "$hook" -- 'hook argument' 2>&1)"
+    if [[ "$actual" != "$(printf '%s\n' "$worktree/.githooks/$hook" 'hook argument')" ]]; then
+      echo "$hook did not run the target in $worktree: $actual" >&2
+      exit 1
+    fi
+  done
+}
+
+assert_missing_hook_fails() {
+  local worktree=$1 hook=$2 target output
+  target="$worktree/.githooks/$hook"
+  mv "$target" "$TEMP/removed-hook"
+  if output="$(git -C "$worktree" hook run --ignore-missing "$hook" 2>&1)"; then
+    echo "$hook silently succeeded with a missing target." >&2
+    exit 1
+  fi
+  mv "$TEMP/removed-hook" "$target"
+  if [[ "$output" != *"Suwop hook missing or not executable: $target"* ]]; then
+    echo "$hook did not diagnose the missing target: $output" >&2
+    exit 1
+  fi
+}
+
+assert_hooks_run "$LINKED"
+assert_missing_hook_fails "$LINKED" pre-commit
 bash "$SOURCE/scripts/install-hooks.sh"
-[[ "$(readlink .git/hooks/pre-commit)" == "$REPO/.githooks/pre-commit" ]]
-[[ "$(readlink .git/hooks/pre-push)" == "$REPO/.githooks/pre-push" ]]
+for hook in pre-commit pre-push; do
+  [[ -x ".git/hooks/$hook" && ! -L ".git/hooks/$hook" ]]
+  cat > "$TEMP/custom-hooks/$hook" <<HOOK
+#!/bin/sh
+repo_hook="\$(git rev-parse --git-dir)/hooks/$hook"
+if [ -x "\$repo_hook" ]; then exec "\$repo_hook" "\$@"; fi
+HOOK
+  chmod +x "$TEMP/custom-hooks/$hook"
+done
+git config --local core.hooksPath "$TEMP/custom-hooks"
+LATER="$TEMP/later worktree"
+git worktree add --quiet --detach "$LATER"
+linked_hooks="$(git -C "$LINKED" rev-parse --absolute-git-dir)/hooks"
+later_hooks="$(git -C "$LATER" rev-parse --absolute-git-dir)/hooks"
+mkdir -p "$linked_hooks" "$later_hooks"
+ln -s "$LINKED/.githooks/pre-push" "$linked_hooks/pre-push"
+ln -s "$TEMP/unrelated/.githooks/pre-push" "$later_hooks/pre-push"
+setup_from_linked() (
+  cd "$LINKED"
+  bash "$SOURCE/scripts/install-hooks.sh"
+)
+if setup_from_linked >/dev/null 2>&1; then
+  echo 'Setup replaced a foreign linked-worktree hook.' >&2
+  exit 1
+fi
+[[ "$(readlink "$later_hooks/pre-push")" == "$TEMP/unrelated/.githooks/pre-push" ]]
+[[ -L "$linked_hooks/pre-push" ]]
+rm "$later_hooks/pre-push"
+setup_from_linked
+[[ -x "$linked_hooks/pre-push" && ! -L "$linked_hooks/pre-push" ]]
+assert_hooks_run "$REPO"
+assert_hooks_run "$LINKED"
+assert_hooks_run "$LATER"
+git worktree remove "$LINKED"
+assert_hooks_run "$LATER"
+assert_missing_hook_fails "$LATER" pre-push
 
 # Exercise the real repository hooks with Git's inherited hook environment.
 # A real foreign object must remain accessible from make, as SwiftPM's Git
