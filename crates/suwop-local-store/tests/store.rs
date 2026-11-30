@@ -1,9 +1,10 @@
+use std::time::{Duration, Instant};
 use suwop_core::{
     analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput},
     app::SavedLibrary,
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset},
 };
-use suwop_local_store::Store;
+use suwop_local_store::{Store, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 fn model() -> AnalysisModel {
     AnalysisModel {
@@ -316,6 +317,79 @@ fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
     assert_eq!(store.status()?[0].indexed, 3);
     Ok(())
 }
+
+fn wait_for_worker(
+    store: &Store,
+    predicate: impl Fn(&suwop_core::analysis::AnalysisStatus) -> bool,
+) -> Result {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = store.status()?;
+        if predicate(&status[0]) {
+            return Ok(());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Unexpected worker status: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn background_step_failure_is_visible_without_replaying_jobs() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    store.persist(&state(1))?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    supply(&mut store, &key)?;
+    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    db.execute_batch("CREATE TRIGGER fail_claim BEFORE INSERT ON shards BEGIN SELECT RAISE(ABORT,'injected claim failure'); END;")?;
+
+    wake(root.path())?;
+    wait_for_worker(&store, |status| {
+        status
+            .error
+            .as_deref()
+            .is_some_and(|message| message.contains("injected claim failure"))
+    })?;
+    db.execute_batch("DROP TRIGGER fail_claim;")?;
+    std::thread::sleep(Duration::from_millis(100));
+    let status = &store.status()?[0];
+    assert_eq!(
+        (status.state.as_str(), status.queued_vectors, status.indexed),
+        ("building", 1, 0)
+    );
+    assert!(status.error.is_some());
+
+    wake(root.path())?;
+    wait_for_worker(&store, |status| {
+        status.state == "ready" && status.indexed == 1 && status.error.is_none()
+    })
+}
+
+#[test]
+fn background_open_failure_is_visible_in_status() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    store.register(&model(), &AnalysisBudget::default())?;
+    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    db.execute_batch("ALTER TABLE pending_cleanup RENAME TO withheld_cleanup;")?;
+
+    wake(root.path())?;
+    wait_for_worker(&store, |status| {
+        status
+            .error
+            .as_deref()
+            .is_some_and(|message| message.contains("no such table: pending_cleanup"))
+    })?;
+    db.execute_batch("ALTER TABLE withheld_cleanup RENAME TO pending_cleanup;")?;
+    wake(root.path())?;
+    wait_for_worker(&store, |status| {
+        status.state == "ready" && status.error.is_none()
+    })
+}
+
 #[test]
 fn unsupported_legacy_version_never_becomes_canonical() -> Result {
     let root = tempfile::tempdir()?;

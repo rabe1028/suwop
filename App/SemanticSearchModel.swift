@@ -89,7 +89,7 @@ import SwiftUI
         inference = selection.inference
         if let inference {
             budgetMiB = Int(inference.budgetBytes >> 20)
-            message = inference.error ?? (inference.state == "paused"
+            message = inference.error ?? status?.error ?? (inference.state == "paused"
                 ? "停止中。未処理の写真から再開できます。" : "未処理の写真を確認しています。")
         }
         wake()

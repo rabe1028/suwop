@@ -8,6 +8,23 @@ use std::{
 };
 type Workers = BTreeMap<PathBuf, mpsc::SyncSender<()>>;
 static WORKERS: OnceLock<Mutex<Workers>> = OnceLock::new();
+// Catalog-wide failures may not belong to a generation or have a writable database.
+static FAILURES: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn failure(root: &Path) -> Option<String> {
+    FAILURES.lock().ok()?.get(root).cloned()
+}
+
+fn drain(path: &Path) -> Result<()> {
+    let mut store = Store::open_existing(path)
+        .map_err(|message| format!("Analysis worker could not open catalog: {message}"))?;
+    while store
+        .step()
+        .map_err(|message| format!("Analysis worker step failed: {message}"))?
+    {}
+    Ok(())
+}
+
 pub fn wake(root: &Path) -> Result<()> {
     let root = root.canonicalize().map_err(error)?;
     let registry = WORKERS.get_or_init(Mutex::default);
@@ -26,8 +43,12 @@ pub fn wake(root: &Path) -> Result<()> {
         .name("suwop-analysis".into())
         .spawn(move || {
             loop {
-                if let Ok(mut store) = Store::open_existing(&path) {
-                    while matches!(store.step(), Ok(true)) {}
+                let outcome = drain(&path);
+                if let Ok(mut failures) = FAILURES.lock() {
+                    match outcome {
+                        Ok(()) => failures.remove(&path),
+                        Err(message) => failures.insert(path.clone(), message),
+                    };
                 }
                 if receiver.recv_timeout(Duration::from_secs(2)).is_ok() {
                     continue;
