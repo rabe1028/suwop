@@ -107,55 +107,41 @@ jobs:
           mode: stop
           name: core-${{ matrix.profile }}
 
-  immich-api:
-    name: Immich API
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  immich-legacy:
+    name: Immich 3.2.4
+    uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
-      # Authenticated GHCR pulls get a higher rate limit than anonymous ones.
       packages: read
+    with:
+      version: v3.2.4
+      project: suwop-ci-324
+
+  immich-current:
+    name: Immich 3.3.3
+    uses: ./.github/workflows/immich-integration.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      version: v3.3.3
+      project: suwop-ci-333
+      save-cache: true
+
+  # Require each job to complete successfully, including if one never starts.
+  immich-api:
+    name: Immich API
+    needs: [immich-legacy, immich-current]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: always()
+    permissions: {}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Start CI resource metrics
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: start
-      - uses: ./.github/actions/setup-ci
-        with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-immich-integration
-      - name: Authenticate image pulls from GHCR
+      - name: Require both pinned server contracts to pass
         env:
-          GHCR_TOKEN: ${{ github.token }}
-        # Anonymous pulls hit GHCR's rate limit (main run 39887115193); a failed
-        # login only falls back to anonymous pulls.
-        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin || echo "::warning::GHCR login failed; pulling anonymously"
-      - name: Verify old-server ordinary, read, recovery and denied PIN writes
-        env:
-          IMMICH_VERSION: v3.2.4
-          IMMICH_TEST_PROJECT: suwop-ci-324
-          SUWOP_NATIVE_LIVE_EVIDENCE_DIR: ${{ runner.temp }}/suwop-integration-324
-        run: make integration
-      - name: Verify exact stable 3.3.3 PIN write contract and native graph preservation
-        env:
-          IMMICH_VERSION: v3.3.3
-          IMMICH_TEST_PROJECT: suwop-ci-333
-          SUWOP_NATIVE_LIVE_EVIDENCE_DIR: ${{ runner.temp }}/suwop-integration-333
-        run: make integration
-      - name: Preserve safe per-release integration evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: immich-integration-${{ github.sha }}
-          path: ${{ runner.temp }}/suwop-integration-*
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Stop CI resource metrics
-        if: always()
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: stop
-          name: immich-integration
+          LEGACY_RESULT: ${{ needs.immich-legacy.result }}
+          CURRENT_RESULT: ${{ needs.immich-current.result }}
+        run: test "$LEGACY_RESULT" = success && test "$CURRENT_RESULT" = success
 
   # Apple release slices → app builds and native acceptance.
   # Keep slices parallel. A cold slice alone can take 40 minutes on macos-15.
