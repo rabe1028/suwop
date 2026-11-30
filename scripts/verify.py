@@ -7,12 +7,16 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+VERIFICATION_DIR = Path(".tools/verification")
+DEFAULT_KEEP = 20
 
 
 def capture(argv, cwd):
@@ -45,6 +49,43 @@ def write_report(path, report):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     temporary.replace(path)
+
+
+def prune_runs(root, keep):
+    directory = root / VERIFICATION_DIR
+    if directory.is_symlink() or directory.parent.is_symlink() or not directory.is_dir():
+        return 0
+    runs = []
+    for run in directory.iterdir():
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+-[a-z0-9_]{8}", run.name):
+            continue
+        receipt, log = run / "result.json", run / "output.log"
+        if (
+            run.is_symlink()
+            or not run.is_dir()
+            or any(path.is_symlink() or not path.is_file() for path in (receipt, log))
+        ):
+            continue
+        try:
+            if set(run.iterdir()) != {receipt, log}:
+                continue
+            report = json.loads(receipt.read_text())
+            if (
+                isinstance(report, dict)
+                and report.get("cwd") == str(root)
+                and report.get("report") == str(receipt)
+                and report.get("log") == str(log)
+                and report.get("status") in ("passed", "failed", "cancelled", "source_changed")
+            ):
+                runs.append((run.stat().st_mtime_ns, run))
+        except (OSError, ValueError):
+            continue
+    removed = 0
+    for _, run in sorted(runs, reverse=True)[keep:]:
+        with contextlib.suppress(FileNotFoundError):
+            shutil.rmtree(run)
+            removed += 1
+    return removed
 
 
 @contextlib.contextmanager
@@ -116,8 +157,12 @@ def run_check(root, label, command):
 
 
 def record_check(root, label, command, requested):
-    directory = root / ".tools" / "verification"
+    directory = root / VERIFICATION_DIR
     directory.mkdir(parents=True, exist_ok=True)
+    try:
+        prune_runs(root, DEFAULT_KEEP - 1)
+    except OSError as error:
+        print(f"Could not prune verification runs: {error}", file=sys.stderr)
     output = Path(tempfile.mkdtemp(prefix=label + "-", dir=directory))
     report_path = output / "result.json"
     before = fingerprint(root)
@@ -170,13 +215,16 @@ def record_check(root, label, command, requested):
         source_after=after,
         elapsed_seconds=round(time.monotonic() - started, 2),
     )
-    write_report(report_path, report)
-    print(json.dumps(report, ensure_ascii=False))
+    failure_tail = None
     if status != "passed":
         # Bound both bytes and lines; the complete raw output stays on disk.
         with (output / "output.log").open("rb") as log:
             log.seek(max(0, log.seek(0, 2) - 6000))
-            print(log.read().decode(errors="replace").splitlines()[-30:])
+            failure_tail = log.read().decode(errors="replace").splitlines()[-30:]
+    write_report(report_path, report)
+    print(json.dumps(report, ensure_ascii=False))
+    if failure_tail is not None:
+        print(failure_tail)
     return code if code > 0 else 128 - code if code < 0 else 0 if before == after else 3
 
 
@@ -217,8 +265,15 @@ def main():
     ci = commands.add_parser("ci")
     ci.add_argument("run_id")
     ci.add_argument("--expected-head", required=True)
+    prune = commands.add_parser("prune", help="Remove old completed verification runs")
+    prune.add_argument("--keep", type=int, default=DEFAULT_KEEP)
     args = parser.parse_args()
     root = Path(capture(["git", "rev-parse", "--show-toplevel"], Path.cwd()))
+    if args.mode == "prune":
+        if args.keep < 0:
+            prune.error("--keep must be non-negative")
+        print(json.dumps({"pruned": prune_runs(root, args.keep)}))
+        return 0
     if args.mode == "ci":
         if not args.run_id.isdecimal() or not re.fullmatch(r"[a-f0-9]{40}", args.expected_head):
             parser.error("ci requires a numeric run ID and full expected commit SHA")

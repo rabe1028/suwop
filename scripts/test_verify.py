@@ -28,7 +28,7 @@ class VerificationTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.git("init", "-q")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.invalid")
@@ -44,8 +44,57 @@ class VerificationTests(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             code = verify.run_check(self.root, "test", [sys.executable, "-c", script])
-        report = next((self.root / ".tools/verification").glob("*/result.json"))
+        report = Path(json.loads(output.getvalue().splitlines()[0])["report"])
         return code, json.loads(report.read_text()), output.getvalue()
+
+    def completed_run(self, mtime):
+        code, report, _ = self.run_check("pass")
+        self.assertEqual(code, 0)
+        directory = Path(report["report"]).parent
+        os.utime(directory, (mtime, mtime))
+        return directory
+
+    def prune(self, keep):
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, verify.__file__, "prune", "--keep", str(keep)],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_prune_keeps_newest_runs(self):
+        newest, oldest, middle = [self.completed_run(mtime) for mtime in (300, 100, 200)]
+        self.prune(2)
+        self.assertEqual(set(newest.parent.iterdir()), {newest, middle})
+        self.assertFalse(oldest.exists())
+
+    def test_prune_zero_removes_only_completed_owned_runs(self):
+        completed = self.completed_run(100)
+        running = self.completed_run(200)
+        report = running / "result.json"
+        report.write_text(json.dumps({**json.loads(report.read_text()), "status": "running"}))
+        supplemented = self.completed_run(300)
+        extra = supplemented / "foreign-evidence"
+        extra.write_text("keep")
+        foreign = completed.parent / "foreign-12345678"
+        foreign.mkdir()
+        for name in ("result.json", "output.log"):
+            (foreign / name).write_bytes((completed / name).read_bytes())
+        directory_link = completed.parent / "linked-12345678"
+        directory_link.symlink_to(foreign, target_is_directory=True)
+
+        self.prune(0)
+        self.assertFalse(completed.exists())
+        self.assertTrue((running / "output.log").is_file())
+        self.assertEqual(extra.read_text(), "keep")
+        self.assertTrue((foreign / "output.log").is_file())
+        self.assertTrue(directory_link.is_symlink())
+
+    def test_run_prunes_oldest_completed_run_at_default_limit(self):
+        runs = [self.completed_run(mtime) for mtime in range(21)]
+        self.assertEqual(set(runs[0].parent.iterdir()), set(runs[1:]))
 
     def test_large_success_log_is_preserved_but_not_printed(self):
         code, report, output = self.run_check("print('large log ' * 10000)")
