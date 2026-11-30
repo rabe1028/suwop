@@ -124,13 +124,14 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         var preparations = 0
         let search = SemanticSearchModel(
             store: store,
-            prepareModel: {
+            prepareModel: { _ in
                 preparations += 1
                 if preparations == 1 {
                     do { try await Task.sleep(for: .seconds(60)) } catch { throw URLError(.cancelled) }
                 }
                 throw CancellationError()
             },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
         search.scene(id: "test", active: true)
@@ -170,7 +171,8 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
         let search = SemanticSearchModel(
             store: store,
-            prepareModel: { throw SuwopError("Query preparation failed") },
+            prepareModel: { _ in throw SuwopError("Query preparation failed") },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.selectDimensions()
@@ -202,7 +204,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         let job = try XCTUnwrap(jobs.first)
         let search = SemanticSearchModel(
             store: store,
-            prepareModel: {},
+            prepareModel: { _ in },
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.selectDimensions()
@@ -235,7 +237,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         var preparations = 0
         let search = SemanticSearchModel(
             store: store,
-            prepareModel: { preparations += 1 },
+            prepareModel: { _ in preparations += 1 },
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.restore()
@@ -256,10 +258,11 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         var observedBudget: Int64?
         let search = SemanticSearchModel(
             store: store,
-            prepareModel: {
+            prepareModel: { _ in
                 observedBudget = try await store.inferenceStatus(key: configured.modelKey)?.budgetBytes
                 throw CancellationError()
             },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.restore()
