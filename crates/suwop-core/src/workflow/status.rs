@@ -2,6 +2,11 @@ use crate::{app::Event, trash::TrashAction};
 
 /// Describe the requested operation before its first effect. Later progress events
 /// report observed stages; never infer a download or decode from an opaque native wait.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the classification in one exhaustive match"
+)]
 pub(crate) fn initial_status(event: &Event) -> &'static str {
     match event {
         Event::Initialize { .. } => "保存したライブラリを読み込み中…",
@@ -49,13 +54,125 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         Event::HideApple { .. } => "Apple Photos の非表示変更を準備中…",
         Event::UnhideApple { .. } => "Apple Photos の再表示を準備中…",
         Event::InspectAppleVisibility { .. } => "Apple Photos の表示状態を確認中…",
-        _ => "操作を確認中…",
+        Event::RequestOrdinaryLivePairImage { .. }
+        | Event::CancelOrdinaryLivePairImage { .. }
+        | Event::OrdinaryLivePairImageCompleted { .. }
+        | Event::RefreshOrdinaryLivePairs { .. }
+        | Event::PrepareImmichLiveResourcePlacements { .. }
+        | Event::InspectImmichLivePlacement { .. }
+        | Event::KeepImmichLivePlacement { .. }
+        | Event::ImmichLiveRecoveryCompleted { .. }
+        | Event::RefreshOrdinaryLivePair { .. }
+        | Event::PlayOrdinaryLivePair { .. }
+        | Event::CancelOrdinaryLivePair { .. }
+        | Event::RetryOrdinaryLivePairCleanup { .. }
+        | Event::OrdinaryLivePairCompleted { .. }
+        | Event::InspectImmichLiveResources { .. }
+        | Event::ImmichLiveResourcesInspected { .. }
+        | Event::RefreshImmichLocked { .. }
+        | Event::ImmichLockedRefreshed { .. }
+        | Event::PrepareImmichArchive { .. }
+        | Event::InspectImmichArchive { .. }
+        | Event::RecoverImmichArchiveState { .. }
+        | Event::ImmichArchiveSceneChanged { .. }
+        | Event::OpenImmichArchive { .. }
+        | Event::CloseImmichArchive { .. }
+        | Event::PrepareImmichLivePlacement { .. }
+        | Event::RetryImmichLiveCleanup { .. }
+        | Event::ImmichLivePlacementCompleted { .. }
+        | Event::PrepareImmichVisibility { .. }
+        | Event::InspectImmichVisibility { .. }
+        | Event::RecoverImmichVisibilityState { .. }
+        | Event::OpenImmichLocked { .. }
+        | Event::CloseImmichLocked
+        | Event::ImmichLockedSceneChanged { .. }
+        | Event::RequestOrdinarySelectedImage { .. }
+        | Event::CancelOrdinarySelectedImage { .. }
+        | Event::CloseOrdinarySelectedScene { .. }
+        | Event::OrdinarySelectedRefreshFinished { .. }
+        | Event::OrdinarySelectedImageRead { .. }
+        | Event::OrdinarySelectedImagePublished { .. }
+        | Event::RequestImmichLockedLive { .. }
+        | Event::RetryPrivateMediaCleanup { .. }
+        | Event::PrivateMediaVideoCleanupCompleted { .. }
+        | Event::StopImmichLockedLive { .. }
+        | Event::ExpireImmichLockedLiveAcquisition { .. }
+        | Event::ImmichLockedLiveCompleted { .. }
+        | Event::ImmichLockedLiveHeartbeat { .. }
+        | Event::ImmichLockedLiveRenewed { .. }
+        | Event::RequestImmichLockedVideo { .. }
+        | Event::ExpireImmichLockedVideoAcquisition { .. }
+        | Event::ImmichLockedVideoRenewalAcknowledged { .. }
+        | Event::StopImmichLockedVideo { .. }
+        | Event::ImmichLockedVideoPlanned { .. }
+        | Event::ImmichLockedVideoRead { .. }
+        | Event::ImmichLockedVideoPrepared { .. }
+        | Event::RequestImmichLockedImage { .. }
+        | Event::ExpireImmichLocked { .. }
+        | Event::CheckImmichLockedSession { .. }
+        | Event::ImmichLockedOpened { .. }
+        | Event::ImmichLockedClosed { .. }
+        | Event::ImmichLockedChecked { .. }
+        | Event::ImmichLockedImageRead { .. }
+        | Event::ImmichLockedImagePublished { .. }
+        | Event::BeginProtectedAccess { .. }
+        | Event::LockProtectedAccess
+        | Event::ReconcileProtectedState { .. }
+        | Event::ProtectedReconciled { .. }
+        | Event::ProtectedSceneChanged { .. }
+        | Event::ProtectPhotos { .. }
+        | Event::UnprotectPhotos { .. }
+        | Event::RequestProtectedImage { .. }
+        | Event::ProtectedAuthCompleted { .. }
+        | Event::ProtectedPersisted { .. }
+        | Event::ProtectedImageRead { .. }
+        | Event::ProtectedImagePublished { .. }
+        | Event::ChoosePreview { .. }
+        | Event::EditMetadata { .. }
+        | Event::InspectMetadata { .. }
+        | Event::RestoreMetadata { .. }
+        | Event::EditCollection { .. }
+        | Event::InspectImport { .. }
+        | Event::ImportStaged { .. }
+        | Event::Duplicate { .. }
+        | Event::BrowseAlbumCandidates { .. }
+        | Event::ToggleGalleryPhoto { .. }
+        | Event::SelectGalleryPhotos { .. }
+        | Event::ClearGallerySelection
+        | Event::BrowseOrganizationPeople
+        | Event::OrganizationPeopleFinished { .. }
+        | Event::EndOrganizationBrowse
+        | Event::BrowseOrganization { .. }
+        | Event::Browse { .. }
+        | Event::AppleChanged
+        | Event::PrivateMediaKeyCaptured { .. }
+        | Event::ImmichVisibilityPrepared { .. }
+        | Event::ImmichVisibilityFinished { .. }
+        | Event::FetchProgress { .. }
+        | Event::AppleScanPreview { .. }
+        | Event::Progress { .. }
+        | Event::Finished { .. } => "操作を確認中…",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_without_a_specific_status_keep_the_generic_status() {
+        for event in [
+            Event::AppleChanged,
+            Event::InspectImport {
+                id: "import".into(),
+            },
+            Event::FetchProgress {
+                status: "fetching".into(),
+            },
+        ] {
+            assert_eq!(initial_status(&event), "操作を確認中…", "{event:?}");
+        }
+    }
 
     #[test]
     fn sharing_and_favorite_operations_have_distinct_truthful_statuses() {
