@@ -1,0 +1,138 @@
+import SuwopShell
+import UIKit
+
+/// Builds the synthetic photo library used by previews and snapshot tests.
+@MainActor enum SnapshotLibraryFixture {
+    static func model(
+        populated: Bool = true,
+        selectedPhotoIDs: [String] = [],
+        editClipboard: EditClipboard? = nil,
+        pendingEditPastes: [PendingEditPaste] = []
+    ) throws -> LibraryModel {
+        let assets = populated ? assets() : []
+        let album = StoredAlbum(
+            key: AlbumKey(provider: .apple, scope: "vrt", albumID: "summer"),
+            members: assets.map(\.key),
+            permissions: AlbumPermissions(add: true, delete: true, remove: true, rename: true),
+            title: "夏の思い出"
+        )
+        let state = SavedLibrary(
+            albums: populated ? [AlbumSnapshot(access: .full, albums: [album], provider: .apple, scope: "vrt")] : [],
+            appleScope: "vrt",
+            editClipboard: editClipboard,
+            pendingEditPastes: pendingEditPastes,
+            schemaVersion: 11,
+            snapshots: [LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)]
+        )
+        let bridge = try CoreBridge()
+        let requests = try bridge.call(
+            0,
+            input: .object(["type": .string("initialize"), "scope": .string("vrt")])
+        ).decode([EffectRequest].self)
+        let read = try request(requests, named: "readState")
+        let persist = try request(resolve(bridge, request: read, value: .from(state)), named: "persist")
+        try completePersist(bridge, request: persist)
+        let refresh = try bridge.call(0, input: .object([
+            "type": .string("refresh"), "permission": .bool(false), "now": .number(1_751_846_400),
+        ])).decode([EffectRequest].self)
+        let scan = try request(refresh, named: "appleScan")
+        let preview = LibrarySnapshot(
+            provider: .apple,
+            scope: "vrt",
+            assets: Array(assets.prefix(32)),
+            access: .limited
+        )
+        let previewEffects = try resolve(bridge, request: scan, value: .object(["preview": .from(preview)]))
+        guard let fullScan = previewEffects.first else {
+            throw SuwopError("Snapshot fixture expected a full scan after the preview")
+        }
+        let full = LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)
+        let saved = try request(resolve(bridge, request: fullScan, value: .from(full)), named: "persist")
+        try completePersist(bridge, request: saved)
+        if !selectedPhotoIDs.isEmpty {
+            let effects = try bridge.call(0, input: .object([
+                "type": .string("selectGalleryPhotos"),
+                "photoIDs": .array(selectedPhotoIDs.map(JSONValue.string)),
+                "selected": .bool(true),
+            ])).decode([EffectRequest].self)
+            guard effects.isEmpty else {
+                throw SuwopError("Snapshot fixture selection produced unexpected effects")
+            }
+        }
+        let view = try bridge.call(2).decode(ViewModel.self)
+        guard view.error == nil else {
+            throw SuwopError("Snapshot fixture returned a library error")
+        }
+        guard view.photos.count == assets.count, view.previewSources.count == assets.count else {
+            throw SuwopError("Snapshot fixture expected a photo and preview source for each of \(assets.count) assets")
+        }
+        let images = Dictionary(uniqueKeysWithValues: assets.enumerated().map { index, asset in
+            (asset.key, image(index: index))
+        })
+        return LibraryModel(snapshotView: view, images: images)
+    }
+
+    private static func request(_ effects: [EffectRequest], named expected: String) throws -> EffectRequest {
+        guard let effect = effects.first, effect.effect["Io"]?.type == expected else {
+            throw SuwopError("Snapshot fixture expected the \(expected) effect")
+        }
+        return effect
+    }
+
+    private static func completePersist(_ bridge: CoreBridge, request: EffectRequest) throws {
+        guard try resolve(bridge, request: request, value: .null).isEmpty else {
+            throw SuwopError("Snapshot fixture persistence produced unexpected effects")
+        }
+    }
+
+    static func resolve(
+        _ bridge: CoreBridge,
+        request: EffectRequest,
+        value: JSONValue
+    ) throws -> [EffectRequest] {
+        try bridge.call(1, input: .object([
+            "id": .number(Double(request.id)),
+            "response": .object(["value": value, "error": .null]),
+        ])).decode([EffectRequest].self)
+    }
+
+    static func assets() -> [StoredAsset] {
+        let roles: [ResourceRole] = [.image, .video, .rawImage, .image, .image, .image]
+        return roles.enumerated().map { index, role in
+            StoredAsset(
+                appleVisibility: .visible,
+                key: AssetKey(provider: .apple, scope: "vrt", assetID: "photo-\(index)"),
+                name: index == 1 ? "海辺の動画.MOV" : "夏の写真-\(index).JPG",
+                capturedAt: Date(timeIntervalSince1970: 1_751_328_000 + Double(index) * 86400),
+                revision: "fixture-1",
+                resources: [
+                    PhotoResource(
+                        id: "original-\(index)",
+                        name: "original-\(index)",
+                        role: role,
+                        sha1: String(repeating: String(index), count: 40),
+                        bytes: 2_500_000
+                    ),
+                ],
+                isFavorite: index == 0,
+                latitude: index == 0 ? 35.681 : nil,
+                longitude: index == 0 ? 139.767 : nil
+            )
+        }
+    }
+
+    static func image(index: Int) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let colors: [UIColor] = [.systemTeal, .systemOrange, .systemIndigo, .systemGreen, .systemPink, .systemBlue]
+        return UIGraphicsImageRenderer(size: CGSize(width: 360, height: 360), format: format).image { context in
+            colors[index].setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 360, height: 360))
+            UIColor.white.withAlphaComponent(0.8).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 200, y: 35, width: 90, height: 90))
+            UIColor.black.withAlphaComponent(0.3).setFill()
+            context.fill(CGRect(x: 0, y: 240, width: 360, height: 120))
+        }
+    }
+}

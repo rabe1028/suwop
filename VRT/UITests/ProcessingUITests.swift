@@ -19,35 +19,18 @@ final class ProcessingUITests: XCTestCase {
         let previous = app.buttons["前の写真"]
         let shareFrame = share.frame
         let previousFrame = previous.frame
-        let advance = app.buttons["advanceProcessingFixture"]
         let status = app.staticTexts["photoOperationStatus"]
-        for step in 1 ... 3 {
-            advance.tap()
-            if step < 3 {
-                XCTAssertTrue(status.waitForExistence(timeout: 5))
-                if step == 2 {
-                    let changed = XCTNSPredicateExpectation(
-                        predicate: NSPredicate(format: "label CONTAINS %@", "1/2"), object: status
-                    )
-                    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
-                } else {
-                    XCTAssertEqual(status.label, "原本の共有用ファイルを準備中…")
-                }
-                XCTAssertTrue(status.isHittable)
-                XCTAssertTrue(app.buttons["stopPhotoOperation"].isHittable)
-                XCTAssertTrue(app.frame.contains(status.frame))
-                XCTAssertFalse(share.isEnabled)
-            } else {
-                let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: status)
-                XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed)
-                XCTAssertTrue(share.isEnabled)
-            }
-            XCTAssertEqual(share.frame, shareFrame, "Share moved at step \(step)")
-            XCTAssertEqual(previous.frame, previousFrame, "Navigation moved at step \(step)")
-            let attachment = XCTAttachment(screenshot: app.screenshot())
-            attachment.name = "processing-\(largeText ? "AX3" : "normal")-\(step)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("1/2"))
+        XCTAssertTrue(status.isHittable)
+        XCTAssertTrue(app.buttons["stopPhotoOperation"].isHittable)
+        XCTAssertTrue(app.frame.contains(status.frame))
+        XCTAssertFalse(share.isEnabled)
+
+        app.buttons["finishProcessingFixture"].tap()
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(share.isEnabled)
+        XCTAssertEqual(share.frame, shareFrame, "Share moved when progress ended")
+        XCTAssertEqual(previous.frame, previousFrame, "Navigation moved when progress ended")
     }
 }

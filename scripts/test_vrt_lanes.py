@@ -456,10 +456,8 @@ class LaneTests(unittest.TestCase):
             lanes.write(folder / "test-inventory.log", tests)
             lanes.write(folder / "test-summary.log", summary)
             self.assertEqual(
-                len(
-                    lanes.validate_lane(folder, "host-snapshots", self.bound, self.bound)["screens"]
-                ),
-                50,
+                lanes.validate_lane(folder, "host-snapshots", self.bound, self.bound)["screens"],
+                sorted(vrt.SCREENS),
             )
             tests["testNodes"][0]["children"][0]["children"][0]["children"][0]["result"] = "Failed"
             lanes.write(folder / "test-inventory.log", tests)

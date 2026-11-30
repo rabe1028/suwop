@@ -3,7 +3,7 @@
 Local `make vrt` remains the complete host and UI run. Recording is local and
 requires explicit reviewed approval; CI never records baselines.
 
-CI runs `make vrt-ci-host` (all host tests and 50 comparisons) and
+CI runs `make vrt-ci-host` (all host tests and 54 comparisons) and
 `make vrt-ci-ui-1` … `make vrt-ci-ui-3` (UI test shards). Lanes never build.
 The **iOS test build** job runs `make simulator-products` once: the Rust
 simulator library plus `build-for-testing` for the VRT and PhotoKit schemes.
