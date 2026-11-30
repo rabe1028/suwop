@@ -451,6 +451,6 @@ fn verify_native_cid(session: &Session, root: &Path, control: &Value) -> Result<
     write_evidence(root, "native-cid-established.json", &rows)
 }
 
-pub(super) fn selected_video_queue_snapshot() -> Result<Value, String> {
-    queue::queue_snapshot()
+pub(super) fn selected_video_queue_reader() -> Result<impl Fn() -> Result<Value, String>, String> {
+    queue::queue_reader()
 }
