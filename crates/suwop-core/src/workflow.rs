@@ -457,7 +457,9 @@ impl Runtime<'_> {
                 allow_http,
                 id,
                 now,
-            } => Box::pin(async move { self.configure(&address, &key, allow_http, id, now).await }),
+            } => {
+                Box::pin(async move { self.configure(&address, &key.0, allow_http, id, now).await })
+            }
             Event::Disconnect => Box::pin(async move { self.disconnect().await }),
             Event::Index { id } => Box::pin(async move { self.index(&id).await }),
             Event::ForgetUploadRecord { key } => {

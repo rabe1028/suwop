@@ -52,7 +52,7 @@ pub struct OrdinaryContentAuthorization {
     pub expected_revision: String,
     pub purpose: OrdinaryContentPurpose,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HttpRequest {
@@ -70,6 +70,14 @@ pub struct HttpRequest {
     pub fields: BTreeMap<String, String>,
     pub files: Vec<UploadPart>,
     pub download_path: Option<String>,
+}
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("headers", &"[redacted]")
+            .finish_non_exhaustive()
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]

@@ -58,7 +58,7 @@ pub fn access(path: &str, method: &str) -> Access {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Session {
     pub ordinary_content_guard: Option<OrdinarySessionGuard>,
     pub ordinary_content_context: Option<OrdinaryContentAuthorization>,
@@ -67,6 +67,15 @@ pub struct Session {
     pub user_id: String,
     pub scope: String,
     pub version: Version,
+}
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("key", &"[redacted]")
+            .field("user_id", &self.user_id)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 pub fn endpoint(address: &str, allow_http: bool) -> Result<String, String> {
     // Check segments before Url normalizes away dot segments.
