@@ -26,3 +26,17 @@ if SUWOP_MISE_MISSING=1 PATH="$TEMP:$PATH" bash "$ROOT/scripts/check-tools.sh" 2
   echo "check-tools.sh accepted missing mise tools" >&2
   exit 1
 fi
+
+recipe="$(make -sn -C "$ROOT" generate-types)"
+if [[ "$recipe" == *'/tmp/suwop-schema.json'* ]]; then
+  echo 'generate-types uses the shared /tmp schema path' >&2
+  exit 1
+fi
+# Match the printed recipe literally, without expanding its shell expressions.
+# shellcheck disable=SC2016
+if [[ "$recipe" != *'temp="$(mktemp -d)"'* ||
+      "$recipe" != *'> "$temp/schema.json"'* ||
+      "$recipe" != *'< "$temp/schema.json"'* ]]; then
+  echo 'generate-types must write and read schema.json inside its mktemp directory' >&2
+  exit 1
+fi
