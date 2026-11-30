@@ -148,11 +148,13 @@ final class ImmichLockedPhotosTests: XCTestCase {
     }
 
     @MainActor func testSingleFlightSkipsIntermediateSelectionAndInactiveCancelsHeldRaster() async throws {
-        let fixture = try ImmichLockedPhotoFixture(multiple: true)
+        let probe = LockedRasterProbe()
+        let fixture = try ImmichLockedPhotoFixture(
+            multiple: true,
+            fetchRaster: { ticket, _ in await probe.load(ticket) }
+        )
         let model = try await fixture.start()
         let session = model.immichLocked
-        let probe = LockedRasterProbe()
-        fixture.shell.immichLockedAccess.imageEffect = { await probe.load($0) }
         defer { probe.release()
             session.close()
             fixture.releaseHeld()
@@ -213,12 +215,11 @@ final class ImmichLockedPhotosTests: XCTestCase {
     }
 
     @MainActor func testNativeReleaseCancelsAnExactGenerationFetchBeforeItCanStage() async throws {
-        let fixture = try ImmichLockedPhotoFixture()
+        let probe = LockedRasterProbe()
+        let fixture = try ImmichLockedPhotoFixture(fetchRaster: { ticket, _ in await probe.load(ticket) })
         let model = try await fixture.start()
         let session = model.immichLocked
         let native = fixture.shell.immichLockedAccess
-        let probe = LockedRasterProbe()
-        native.imageEffect = { await probe.load($0) }
         defer { probe.release()
             session.close()
             fixture.releaseHeld()

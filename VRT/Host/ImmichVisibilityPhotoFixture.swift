@@ -51,7 +51,13 @@ import SuwopShell
         sharedServer: ImmichVisibilityFixtureServer? = nil
     ) throws {
         runtime = try RustRuntime()
-        shell = try AppleShell()
+        weak var fixture: ImmichVisibilityPhotoFixture?
+        let access = ImmichLockedNativeAccess { _, _ in
+            guard let fixture else { throw CancellationError() }
+            fixture.lockedReads += 1
+            return ProtectedPhotoFixture.raster()
+        }
+        shell = try AppleShell(immichLockedAccess: access)
         server = try sharedServer ?? ImmichVisibilityFixtureServer(visibility: visibility, kind: kind)
         appleAssets = appleCopy ? [ImmichVisibilityFixtureData.appleCopy()] : []
         journal = persisted ?? SavedLibrary(
@@ -68,6 +74,7 @@ import SuwopShell
             schemaVersion: 11
         )
         rawJournal = try .from(journal)
+        fixture = self
     }
 
     func start() async throws -> LibraryModel {
@@ -115,11 +122,6 @@ import SuwopShell
                 await withCheckedContinuation { heldOrdinaryHTTP = $0 }
             }
             return response
-        }
-        shell.immichLockedAccess.imageEffect = { [weak self] _ in
-            guard let self else { throw CancellationError() }
-            lockedReads += 1
-            return ProtectedPhotoFixture.raster()
         }
         shell.immichVisibilityConfirmationEffect = { [weak self] prompt, _ in
             guard let self else { throw CancellationError() }
