@@ -139,10 +139,26 @@ def compare(base, head, destination):
     )
 
 
+def downloaded_sides(directory):
+    flat = directory / "evidence.json"
+    if flat.is_file():
+        provenance = json.loads(flat.read_text())["provenance"]
+        tested = provenance["tested_app_sha"]
+        if tested != provenance["pr_head_sha"] or tested == provenance["base_sha"]:
+            raise ValueError("Single downloaded artifact does not identify a distinct tested PR head")
+        return None, directory
+    base = directory / "video-flow-base"
+    return base if (base / "evidence.json").is_file() else None, directory / "video-flow-head"
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--base", type=Path)
-    p.add_argument("--head", type=Path, required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--head", type=Path)
+    source.add_argument("--measurements", type=Path)
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
+    if args.measurements:
+        args.base, args.head = downloaded_sides(args.measurements)
     compare(args.base, args.head, args.out)

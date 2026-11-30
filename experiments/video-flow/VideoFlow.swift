@@ -7,7 +7,16 @@ extension ImmichVisibilityUITests {
                 switch action {
                 case .launchGallery:
                     app = launch(video: true, largeText: true)
-                    XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitForExistence(timeout: 15))
+                    let kind = app.staticTexts["visibilityFixtureKind"]
+                    guard kind.waitForExistence(timeout: 60) else {
+                        XCTFail("Generated gallery fixture did not finish startup: \(app.debugDescription)")
+                        return
+                    }
+                    XCTAssertEqual(kind.label, "kind=VIDEO")
+                    XCTAssertTrue(
+                        app.buttons["photo-\(sourceID)"].waitForExistence(timeout: 15),
+                        "Expected the selected video in the initialized gallery: \(app.debugDescription)"
+                    )
                 case .openVideo:
                     app.buttons["photo-\(sourceID)"].tap()
                     XCTAssertTrue(app.buttons["写真を編集"].waitForExistence(timeout: 10))
