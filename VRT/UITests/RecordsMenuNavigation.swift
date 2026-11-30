@@ -4,8 +4,16 @@ extension XCUIApplication {
     /// Opens the gallery options menu and its records submenu. Large text turns both
     /// into scrolling native menus, so each entry is revealed in its clipping viewport.
     @MainActor @discardableResult func openRecordsMenu() -> Bool {
-        let menu = buttons["表示と操作"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        let menu = buttons["galleryOptions"]
+        // While the viewer is dismissing, the gallery toolbar can exist behind it.
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in menu.exists && menu.isEnabled && menu.isHittable },
+            object: nil
+        )
+        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+            XCTFail("Gallery options must be hittable before opening the records menu")
+            return false
+        }
         menu.tap()
         return tapNativeMenuItem(buttons["recordsMenu"])
     }
