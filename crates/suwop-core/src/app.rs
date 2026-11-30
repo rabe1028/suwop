@@ -1233,7 +1233,7 @@ pub enum Event {
     },
     Configure {
         address: String,
-        key: String,
+        key: crate::immich_locked::Secret,
         #[serde(rename = "allowHTTP")]
         allow_http: bool,
         id: String,
