@@ -73,7 +73,7 @@ import SwiftUI
                 }
                 let search = SemanticSearchModel(
                     store: store,
-                    prepareModel: {
+                    prepareModel: { _ in
                         if slowWarmup {
                             try await Task.sleep(for: .seconds(60))
                         }

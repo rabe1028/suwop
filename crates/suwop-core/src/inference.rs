@@ -11,6 +11,16 @@ pub const COREML_MODEL_DIRECTORY: &str = "EmbeddingGemma2";
 /// Unprojected embedding of the Swift canary image (`EmbeddingCanary.swift`) computed by
 /// these models on the Neural Engine. Little-endian f32, 768 values.
 const CANARY_EMBEDDING: &[u8] = include_bytes!("../data/embeddinggemma2-coreml-canary.f32");
+/// Fixed queries and unprojected references from the full, image-checked runtime
+/// on iPhone 14 Pro (A16), independent of the text-only loader.
+const TEXT_CANARY_QUERIES: [&str; 3] = [
+    "青い空と雲",
+    "red and orange striped texture",
+    "モノクロの格子模様",
+];
+const TEXT_CANARY_EMBEDDING: &[u8; 3 * 768 * 4] =
+    include_bytes!("../data/embeddinggemma2-coreml-text-canary.f32");
+const TEXT_CANARY_MIN_COSINE: f32 = 0.999;
 /// The int8 models give cosine above 0.999 on the Neural Engine and about 0.6 on the CPU,
 /// where Core ML can silently fall back; below this, loading fails before any photo.
 pub const CANARY_MIN_COSINE: f32 = 0.98;
@@ -56,12 +66,27 @@ pub struct InferenceSpec {
     /// Expected embedding of the canary image; see `CANARY_EMBEDDING`.
     pub canary_embedding: Vec<f32>,
     pub canary_min_cosine: f32,
+    pub text_canaries: Vec<TextCanarySpec>,
+    pub text_canary_min_cosine: f32,
 }
 
-pub fn specification(dimensions: u32) -> Result<InferenceSpec, String> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TextCanarySpec {
+    pub query: String,
+    pub embedding: Vec<f32>,
+}
+
+fn validate_dimensions(dimensions: u32) -> Result<(), String> {
     if ![256, 512].contains(&dimensions) {
         return Err("Choose 256 or 512 dimensions".into());
     }
+    Ok(())
+}
+
+pub fn specification(dimensions: u32) -> Result<InferenceSpec, String> {
+    validate_dimensions(dimensions)?;
     Ok(InferenceSpec {
         model: AnalysisModel {
             name: "embeddinggemma-2-text-vision-440m".into(),
@@ -85,6 +110,13 @@ pub fn specification(dimensions: u32) -> Result<InferenceSpec, String> {
             .map(f32::from_le_bytes)
             .collect(),
         canary_min_cosine: CANARY_MIN_COSINE,
+        text_canaries: TEXT_CANARY_QUERIES.into_iter()
+            .zip(TEXT_CANARY_EMBEDDING.as_chunks::<{ 768 * 4 }>().0)
+            .map(|(query, bytes)| TextCanarySpec {
+                query: query.into(),
+                embedding: bytes.as_chunks::<4>().0.iter().copied().map(f32::from_le_bytes).collect(),
+            }).collect(),
+        text_canary_min_cosine: TEXT_CANARY_MIN_COSINE,
     })
 }
 
@@ -148,7 +180,7 @@ pub fn image_tokens(soft_tokens: u32) -> Result<Vec<u32>, String> {
 }
 
 pub fn project(vector: &[f32], dimensions: u32) -> Result<Vec<f32>, String> {
-    specification(dimensions)?;
+    validate_dimensions(dimensions)?;
     if vector.len() != 768 || vector.iter().any(|value| !value.is_finite()) {
         return Err("Expected a finite 768-dimensional embedding".into());
     }

@@ -19,6 +19,35 @@ extension SemanticSearchModel {
         return search
     }
 
+    enum ModelReadiness {
+        case unloaded, text, vision
+
+        func satisfies(_ requirement: Self) -> Bool {
+            self == .vision || self == requirement
+        }
+    }
+
+    static func prepareBundledRuntime(
+        _ runtime: EmbeddingRuntime, store: LocalStore, dimensions: UInt32, requirement: ModelReadiness
+    ) async throws -> Bool {
+        let spec = try await store.inferenceSpec(dimensions: dimensions)
+        guard EmbeddingRuntime.hasNeuralEngine,
+              let directory = EmbeddingRuntime.bundledModels(spec) else { return false }
+        let textCanaries = try await store.textEmbeddingCanaries(spec)
+        let imageCanary: EmbeddingCanary? = if requirement == .vision {
+            try await store.embeddingCanary(spec)
+        } else {
+            nil
+        }
+        try await runtime.load(
+            models: directory,
+            lockDirectory: store.inferenceLockDirectory,
+            textCanaries: textCanaries,
+            imageCanary: imageCanary
+        )
+        return true
+    }
+
     /// A committed final shard can have zero queued vectors before the next worker
     /// transaction publishes it. Follow the durable generation state through that gap.
     static func waitForPublication(

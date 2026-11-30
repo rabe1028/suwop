@@ -2020,8 +2020,10 @@ public struct InferenceSpec: Codable, Sendable {
     public var modelDirectory: String
     public var patchSize: Int64
     public var poolingKernel: Int64
+    public var textCanaries: [TextCanarySpec]
+    public var textCanaryMinCosine: Double
     public var textTokens: Int64
-    public init(canaryEmbedding: [Double] = [], canaryMinCosine: Double, imageEdge: Int64, imageTokens: Int64, maxPatches: Int64, model: AnalysisModel, modelDirectory: String, patchSize: Int64, poolingKernel: Int64, textTokens: Int64) {
+    public init(canaryEmbedding: [Double] = [], canaryMinCosine: Double, imageEdge: Int64, imageTokens: Int64, maxPatches: Int64, model: AnalysisModel, modelDirectory: String, patchSize: Int64, poolingKernel: Int64, textCanaries: [TextCanarySpec] = [], textCanaryMinCosine: Double, textTokens: Int64) {
         self.canaryEmbedding = canaryEmbedding
         self.canaryMinCosine = canaryMinCosine
         self.imageEdge = imageEdge
@@ -2031,6 +2033,8 @@ public struct InferenceSpec: Codable, Sendable {
         self.modelDirectory = modelDirectory
         self.patchSize = patchSize
         self.poolingKernel = poolingKernel
+        self.textCanaries = textCanaries
+        self.textCanaryMinCosine = textCanaryMinCosine
         self.textTokens = textTokens
     }
 }
@@ -3822,6 +3826,15 @@ public struct StoredCollection: Codable, Sendable {
         self.kind = kind
         self.parent = parent
         self.title = title
+    }
+}
+
+public struct TextCanarySpec: Codable, Sendable {
+    public var embedding: [Double]
+    public var query: String
+    public init(embedding: [Double] = [], query: String) {
+        self.embedding = embedding
+        self.query = query
     }
 }
 

@@ -31,15 +31,16 @@ import SwiftUI
     }
 
     private let image: @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
-    private let prepareModel: (@MainActor () async throws -> Void)?
+    private let prepareModel: (@MainActor (ModelReadiness) async throws -> Void)?
     private let embedQuery: (@MainActor ([Int32]) async throws -> [Float])?
+    private let embedImage: (@MainActor (EmbeddingPatches, [Int32]) async throws -> [Float])?
     private let measureMemory: (@MainActor () -> InferenceMemory)?
     private var memory: InferenceMemory {
         measureMemory?() ?? runtime.memory()
     }
 
     private var task: Task<Void, Never>?
-    private var loaded = false
+    private var readiness: ModelReadiness = .unloaded
     private var closeTask: Task<Void, Never>?
     private var idleRelease: Task<Void, Never>?
     private var searchScenes: Set<String> = []
@@ -52,21 +53,22 @@ import SwiftUI
     private var selectionTask: Task<InferenceSelection, Error>?
     private var selectionRevision = 0
     private var pausing = false
-    /// Set while a background task lets analysis run without an active scene.
     private var background = false
     /// Asks the system for background time when the last scene leaves with analysis running.
     var requestBackgroundTime: (@MainActor () -> Void)?
 
     init(
         store: LocalStore,
-        prepareModel: (@MainActor () async throws -> Void)? = nil,
+        prepareModel: (@MainActor (ModelReadiness) async throws -> Void)? = nil,
         embedQuery: (@MainActor ([Int32]) async throws -> [Float])? = nil,
+        embedImage: (@MainActor (EmbeddingPatches, [Int32]) async throws -> [Float])? = nil,
         measureMemory: (@MainActor () -> InferenceMemory)? = nil,
         image: @escaping @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
     ) {
         self.store = store
         self.prepareModel = prepareModel
         self.embedQuery = embedQuery
+        self.embedImage = embedImage
         self.measureMemory = measureMemory
         self.image = image
     }
@@ -261,7 +263,7 @@ import SwiftUI
             }
             do {
                 try await store.setInferenceBudget(key: key, budget: UInt64(budgetMiB) << 20)
-                try await loadIfAdmitted(key: key, query: true)
+                try await loadIfAdmitted(.text, key: key, query: true)
                 let vector = if let embedQuery {
                     try await embedQuery(tokens)
                 } else {
@@ -354,7 +356,7 @@ extension SemanticSearchModel {
             wake()
         }
         prepareSearchIfNeeded()
-        if task == nil, loaded {
+        if task == nil, readiness != .unloaded {
             if canRetainModels {
                 scheduleIdleRelease()
             } else {
@@ -364,7 +366,7 @@ extension SemanticSearchModel {
     }
 
     private var canRetainModels: Bool {
-        loaded && !searchScenes.isEmpty && !suspended && !pausing && !memory.pressure
+        readiness != .unloaded && !searchScenes.isEmpty && !suspended && !pausing && !memory.pressure
     }
 
     /// Tabs can stay mounted when not selected. Only explicitly visible content-search panels own a lease.
@@ -394,14 +396,14 @@ extension SemanticSearchModel {
         guard warmupRequested, task == nil, selectionTask == nil, !pausing, !suspended, unavailable == nil,
               let status, status.activeGeneration != nil, status.model.dimensions == Int64(dimensions) else { return }
         warmupRequested = false
-        guard !loaded else { return }
+        guard !readiness.satisfies(.text) else { return }
         startOperation(.warmup)
         preparingSearch = true
         task = Task { [weak self] in
             guard let self else { return }
             defer { finishOperation() }
             do {
-                try await loadIfAdmitted(key: status.modelKey, query: true, preview: true)
+                try await loadIfAdmitted(.text, key: status.modelKey, query: true, preview: true)
             } catch {
                 // An opportunistic warm-up must neither pause the photo journal nor hide a usable index.
                 await unload()
@@ -434,26 +436,26 @@ extension SemanticSearchModel {
 extension SemanticSearchModel {
     static let unavailableMessage = "この端末またはビルドでは写真の内容検索を利用できません。Neural Engine と同梱モデルが必要です。"
 
-    /// The bundled models and their canary, or nil when an injected preparation stands in for them.
-    private func ensureModel() async throws -> (URL, EmbeddingCanary)? {
+    private func prepareRuntime(_ requirement: ModelReadiness) async throws {
         try Task.checkCancellation()
         if let prepareModel {
-            try await prepareModel()
-            return nil
+            try await prepareModel(requirement)
+            return
         }
-        let spec = try await store.inferenceSpec(dimensions: dimensions)
-        guard EmbeddingRuntime.hasNeuralEngine, let directory = EmbeddingRuntime.bundledModels(spec) else {
+        guard try await Self.prepareBundledRuntime(
+            runtime, store: store, dimensions: dimensions, requirement: requirement
+        ) else {
             unavailable = Self.unavailableMessage
             throw SuwopError(Self.unavailableMessage)
         }
-        let canary = try await store.embeddingCanary(spec)
-        return (directory, canary)
     }
 
-    private func loadIfAdmitted(key: String, query: Bool = false, preview: Bool = false) async throws {
+    private func loadIfAdmitted(
+        _ requirement: ModelReadiness, key: String, query: Bool = false, preview: Bool = false
+    ) async throws {
         await closeTask?.value
         try Task.checkCancellation()
-        if !loaded {
+        if !readiness.satisfies(requirement) {
             if query {
                 preparingSearch = true
             }
@@ -462,9 +464,7 @@ extension SemanticSearchModel {
                     preparingSearch = false
                 }
             }
-            let model = try await ensureModel()
-            try Task.checkCancellation()
-            // Reserve native working memory immediately before loading.
+            // Text-ready is not vision-ready: the first image load still needs the cold reserve.
             guard try await store.admitInference(
                 key: key,
                 memory: memory,
@@ -474,11 +474,8 @@ extension SemanticSearchModel {
             ) else {
                 throw SuwopError("メモリ予算またはメモリ不足のため停止しました。")
             }
-            try Task.checkCancellation()
-            if let (directory, canary) = model {
-                try await runtime.load(models: directory, lockDirectory: store.inferenceLockDirectory, canary: canary)
-            }
-            loaded = true
+            try await prepareRuntime(requirement)
+            readiness = requirement
             try Task.checkCancellation()
         }
         guard try await store.admitInference(key: key, memory: memory, loaded: true, query: query, preview: preview)
@@ -497,13 +494,17 @@ extension SemanticSearchModel {
         while !suspended {
             try Task.checkCancellation()
             guard let job = try await store.pending(modelKey: key, limit: 1).first else { break }
-            try await loadIfAdmitted(key: key)
+            try await loadIfAdmitted(.vision, key: key)
             message = "写真を1枚ずつ解析しています…"
             let proceed = try await perform(job: job) {
                 let patches = try await self.image(job)
                 try Task.checkCancellation()
                 let tokens = try await self.store.imageTokens(softTokens: patches.softTokens)
-                let vector = try await self.runtime.embedding(patches: patches, tokens: tokens)
+                let vector = if let embedImage = self.embedImage {
+                    try await embedImage(patches, tokens)
+                } else {
+                    try await self.runtime.embedding(patches: patches, tokens: tokens)
+                }
                 try Task.checkCancellation()
                 guard try await self.store.admitInference(key: key, memory: self.memory, loaded: true) else {
                     await self.unload()
@@ -565,8 +566,8 @@ extension SemanticSearchModel {
     private func closeModels() {
         idleRelease?.cancel()
         idleRelease = nil
-        guard loaded else { return }
-        loaded = false
+        guard readiness != .unloaded else { return }
+        readiness = .unloaded
         let runtime = runtime
         closeTask = Task { await runtime.close() }
     }

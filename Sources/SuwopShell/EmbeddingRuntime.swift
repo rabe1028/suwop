@@ -9,18 +9,22 @@ import os
 // Core ML prediction is synchronous: callers checkpoint before and after each input.
 // swiftlint:disable:next no_force_sendable
 public final class EmbeddingRuntime: @unchecked Sendable {
-    private struct Models {
-        let visionEncoder: MLModel
-        let visionHead: MLModel
+    private struct TextModels {
         let tokens: MLModel
         let encoder: MLModel
+    }
+
+    private struct VisionModels {
+        let encoder: MLModel
+        let head: MLModel
     }
 
     private static let sequenceLength = 128
     private static let hiddenSize = 512
     private static let imageToken: Int32 = 258_880
     private let queue = DispatchQueue(label: "suwop.embedding-native", qos: .utility)
-    private var models: Models?
+    private var textModels: TextModels?
+    private var visionModels: VisionModels?
     private var lockDescriptor: Int32 = -1
     private let pressure = OSAllocatedUnfairLock(initialState: false)
     private var monitor: DispatchSourceMemoryPressure?
@@ -59,7 +63,8 @@ public final class EmbeddingRuntime: @unchecked Sendable {
         return complete ? directory : nil
     }
 
-    /// fp16 and int8 models produce corrupted vectors on the CPU, so inference requires a Neural Engine.
+    /// Native inference is supported only on devices with a Neural Engine.
+    /// Output canaries check compatibility, not which hardware executed each operation.
     public static var hasNeuralEngine: Bool {
         MLComputeDevice.allComputeDevices.contains { device in
             if case .neuralEngine = device {
@@ -104,13 +109,23 @@ public final class EmbeddingRuntime: @unchecked Sendable {
         #endif
     }
 
-    /// Loads the models once and embeds `canary`; a mismatch means Core ML did not run the
-    /// models as converted, so they are released. `lockDirectory` holds the inference lease.
-    public func load(models directory: URL, lockDirectory: URL, canary: EmbeddingCanary) async throws {
+    /// Prepare only text unless an image canary is provided. The first vision load
+    /// reuses checked text models but must pass the image canary before publishing readiness.
+    public func load(
+        models directory: URL,
+        lockDirectory: URL,
+        textCanaries: [TextEmbeddingCanary],
+        imageCanary: EmbeddingCanary? = nil
+    ) async throws {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            try await loadModels(directory, lockDirectory: lockDirectory, canary: canary) {
+            try await loadModels(
+                directory,
+                lockDirectory: lockDirectory,
+                textCanaries: textCanaries,
+                imageCanary: imageCanary
+            ) {
                 if cancelled.withLock({ $0 }) {
                     throw CancellationError()
                 }
@@ -120,62 +135,107 @@ public final class EmbeddingRuntime: @unchecked Sendable {
         }
     }
 
+    private func acquireLease(_ directory: URL) throws {
+        guard lockDescriptor < 0 else { return }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let descriptor = Darwin.open(
+            directory.appendingPathComponent("inference.lock").path,
+            O_CREAT | O_RDWR,
+            0o600
+        )
+        guard descriptor >= 0 else { throw SuwopError("推論の排他制御を開始できません。") }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            Darwin.close(descriptor)
+            throw SuwopError("別のウインドウまたはプロセスが解析中です。")
+        }
+        lockDescriptor = descriptor
+    }
+
+    private func releaseLease() {
+        if lockDescriptor >= 0 {
+            Darwin.close(lockDescriptor)
+            lockDescriptor = -1
+        }
+    }
+
+    private static func openModel(_ name: String, in directory: URL, units: MLComputeUnits) throws -> MLModel {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = units
+        do {
+            return try MLModel(
+                contentsOf: directory.appendingPathComponent("\(name).mlmodelc"),
+                configuration: configuration
+            )
+        } catch {
+            throw SuwopError("モデルを読み込めません。")
+        }
+    }
+
+    private static func checkedText(
+        _ directory: URL, canaries: [TextEmbeddingCanary], checkpoint: () throws -> Void
+    ) throws -> TextModels {
+        try checkpoint()
+        let tokens = try openModel("Tokens", in: directory, units: .cpuOnly)
+        try checkpoint()
+        let encoder = try openModel("Encoder", in: directory, units: .cpuAndNeuralEngine)
+        try checkpoint()
+        let models = TextModels(tokens: tokens, encoder: encoder)
+        guard !canaries.isEmpty else { throw CanaryMismatch() }
+        for canary in canaries {
+            try checkpoint()
+            let vector = try? encode(models, tokens: canary.tokens, soft: nil)
+            try checkpoint()
+            guard let vector, canary.accepts(vector) else { throw CanaryMismatch() }
+        }
+        return models
+    }
+
+    private static func checkedVision(
+        _ directory: URL, text: TextModels, canary: EmbeddingCanary, checkpoint: () throws -> Void
+    ) throws -> VisionModels {
+        try checkpoint()
+        let encoder = try openModel("VisionEncoder", in: directory, units: .cpuAndNeuralEngine)
+        try checkpoint()
+        let head = try openModel("VisionHead", in: directory, units: .cpuOnly)
+        try checkpoint()
+        let models = VisionModels(encoder: encoder, head: head)
+        let vector = try? image(text: text, vision: models, patches: canary.patches, tokens: canary.tokens)
+        try checkpoint()
+        guard let vector, canary.accepts(vector) else { throw CanaryMismatch() }
+        return models
+    }
+
     private func loadModels(
         _ directory: URL,
         lockDirectory: URL,
-        canary: EmbeddingCanary,
+        textCanaries: [TextEmbeddingCanary],
+        imageCanary: EmbeddingCanary?,
         checkpoint: @escaping @Sendable () throws -> Void
     ) async throws {
         try await perform {
             try checkpoint()
-            guard self.models == nil else { return }
+            guard self.textModels == nil || (imageCanary != nil && self.visionModels == nil) else { return }
             guard Self.hasNeuralEngine else { throw SuwopError("この端末では写真の内容検索を利用できません。") }
-            try FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
-            let descriptor = Darwin.open(
-                lockDirectory.appendingPathComponent("inference.lock").path,
-                O_CREAT | O_RDWR,
-                0o600
-            )
-            guard descriptor >= 0 else { throw SuwopError("推論の排他制御を開始できません。") }
-            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-                Darwin.close(descriptor)
-                throw SuwopError("別のウインドウまたはプロセスが解析中です。")
-            }
-            self.lockDescriptor = descriptor
+            try self.acquireLease(lockDirectory)
             defer {
-                if self.models == nil {
-                    Darwin.close(descriptor)
-                    self.lockDescriptor = -1
+                if self.textModels == nil {
+                    self.releaseLease()
                 }
             }
-            func model(_ name: String, _ units: MLComputeUnits) throws -> MLModel {
-                try checkpoint()
-                let configuration = MLModelConfiguration()
-                configuration.computeUnits = units
-                return try MLModel(
-                    contentsOf: directory.appendingPathComponent("\(name).mlmodelc"),
-                    configuration: configuration
-                )
-            }
-            let models: Models
-            do {
-                // The token table and the fp32 head stay on the CPU; fp16 graphs need the Neural Engine.
-                models = try Models(
-                    visionEncoder: model("VisionEncoder", .cpuAndNeuralEngine),
-                    visionHead: model("VisionHead", .cpuOnly),
-                    tokens: model("Tokens", .cpuOnly),
-                    encoder: model("Encoder", .cpuAndNeuralEngine)
-                )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw SuwopError("モデルを読み込めません。")
-            }
+            let text = try self.textModels ?? Self.checkedText(
+                directory,
+                canaries: textCanaries,
+                checkpoint: checkpoint
+            )
+            let vision = try imageCanary.map { try Self.checkedVision(
+                directory,
+                text: text,
+                canary: $0,
+                checkpoint: checkpoint
+            ) }
             try checkpoint()
-            let vector = try? Self.image(models, patches: canary.patches, tokens: canary.tokens)
-            try checkpoint()
-            guard let vector, canary.accepts(vector) else { throw CanaryMismatch() }
-            self.models = models
+            self.textModels = text
+            self.visionModels = vision
         }
     }
 
@@ -183,7 +243,7 @@ public final class EmbeddingRuntime: @unchecked Sendable {
     public func embedding(tokens: [Int32]) async throws -> [Float] {
         try Task.checkCancellation()
         return try await perform {
-            guard let models = self.models else { throw SuwopError("推論入力が利用できません。") }
+            guard let models = self.textModels else { throw SuwopError("推論入力が利用できません。") }
             return try Self.encode(models, tokens: tokens, soft: nil)
         }
     }
@@ -192,38 +252,40 @@ public final class EmbeddingRuntime: @unchecked Sendable {
     public func embedding(patches: EmbeddingPatches, tokens: [Int32]) async throws -> [Float] {
         try Task.checkCancellation()
         return try await perform {
-            guard let models = self.models else { throw SuwopError("推論入力が利用できません。") }
-            return try Self.image(models, patches: patches, tokens: tokens)
+            guard let text = self.textModels, let vision = self.visionModels else {
+                throw SuwopError("画像の推論モデルが準備されていません。")
+            }
+            return try Self.image(text: text, vision: vision, patches: patches, tokens: tokens)
         }
     }
 
-    private static func image(_ models: Models, patches: EmbeddingPatches, tokens: [Int32]) throws -> [Float] {
+    private static func image(
+        text: TextModels, vision: VisionModels, patches: EmbeddingPatches, tokens: [Int32]
+    ) throws -> [Float] {
         let count = patches.positions.count / 2
         let pixels = try Self.array(patches.pixels, shape: [1, count, patches.pixels.count / max(count, 1)])
         let positions = try Self.array(patches.positions, shape: [1, count, 2])
         let hidden = try Self.output(
-            models.visionEncoder,
+            vision.encoder,
             ["pixel_values": pixels, "position_ids": positions],
             "hidden"
         )
-        let soft = try Self.output(models.visionHead, ["hidden": hidden, "position_ids": positions], "soft_tokens")
+        let soft = try Self.output(vision.head, ["hidden": hidden, "position_ids": positions], "soft_tokens")
         guard tokens.count(where: { $0 == Self.imageToken }) == patches.softTokens else {
             throw SuwopError("画像の入力形式が一致しません。")
         }
-        return try Self.encode(models, tokens: tokens, soft: soft)
+        return try Self.encode(text, tokens: tokens, soft: soft)
     }
 
     public func close() async {
         _ = try? await perform {
-            self.models = nil
-            if self.lockDescriptor >= 0 {
-                Darwin.close(self.lockDescriptor)
-                self.lockDescriptor = -1
-            }
+            self.visionModels = nil
+            self.textModels = nil
+            self.releaseLease()
         }
     }
 
-    private static func encode(_ models: Models, tokens: [Int32], soft: MLMultiArray?) throws -> [Float] {
+    private static func encode(_ models: TextModels, tokens: [Int32], soft: MLMultiArray?) throws -> [Float] {
         guard (2 ... sequenceLength).contains(tokens.count) else { throw SuwopError("推論入力が長すぎます。") }
         let ids = try MLMultiArray(shape: [1, NSNumber(value: sequenceLength)], dataType: .int32)
         let mask = try MLMultiArray(shape: [1, NSNumber(value: sequenceLength)], dataType: .float32)
@@ -297,7 +359,7 @@ public final class EmbeddingRuntime: @unchecked Sendable {
 }
 
 public extension EmbeddingRuntime {
-    /// The canary embedding did not match: Core ML ran the models somewhere other than the Neural Engine.
+    /// Core ML returned an incompatible reference embedding, possibly from a silent fallback.
     struct CanaryMismatch: LocalizedError {
         public init() {}
 
