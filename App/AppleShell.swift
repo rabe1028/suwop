@@ -34,7 +34,7 @@ import SuwopShell
     private let photoReversion = ApplePhotoReversion()
     let presentationEpoch = ContentPresentationEpoch()
     let protectedAccess = ProtectedNativeAccess()
-    let immichLockedAccess = ImmichLockedNativeAccess()
+    let immichLockedAccess: ImmichLockedNativeAccess
     let immichLockedVideoAccess = ImmichLockedVideoNativeAccess()
     let immichLockedLiveAccess = ImmichLockedLiveNativeAccess()
     let amazonHTTP = AmazonHTTP()
@@ -99,9 +99,11 @@ import SuwopShell
 
     init(
         root overrideRoot: URL? = nil,
-        workspaceParent: URL = FileManager.default.temporaryDirectory
+        workspaceParent: URL = FileManager.default.temporaryDirectory,
+        immichLockedAccess: ImmichLockedNativeAccess = ImmichLockedNativeAccess()
     ) throws {
         self.workspaceParent = workspaceParent
+        self.immichLockedAccess = immichLockedAccess
         root = try overrideRoot ?? FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,

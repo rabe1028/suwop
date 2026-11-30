@@ -4,6 +4,8 @@ import SuwopShell
 /// Native raster staging retains identity bindings, never the bearer request.
 /// Eligibility and URLs come exclusively from the live Rust capability.
 @MainActor final class ImmichLockedNativeAccess {
+    typealias RasterFetch = @MainActor (ImmichLockedImageTicket, HTTPExecutor) async throws -> PlatformImage
+
     @MainActor private final class RasterRead {
         var image: PlatformImage?
     }
@@ -36,6 +38,7 @@ import SuwopShell
 
     private var staged: [String: Staged] = [:]
     private var epoch = UUID()
+    private let fetchRaster: RasterFetch
     private let submissionGate = NativeSubmissionGate()
     private var sceneID: String?
     private var phase: ProtectionScenePhase = .background
@@ -46,7 +49,6 @@ import SuwopShell
     private var readingGeneration: Int64?
     private var latestReadID: String?
     #if SUWOP_VRT
-        var imageEffect: (@MainActor (ImmichLockedImageTicket) async throws -> PlatformImage)?
         var stagingCount: Int {
             staged.count
         }
@@ -59,6 +61,10 @@ import SuwopShell
             activeReadID
         }
     #endif
+
+    init(fetchRaster: @escaping RasterFetch = ImmichLockedNativeAccess.fetch) {
+        self.fetchRaster = fetchRaster
+    }
 
     func configure(runtime: RustRuntime) {
         currentView = { try await runtime.snapshot().view.immichLockedView }
@@ -110,15 +116,7 @@ import SuwopShell
         let raster = RasterRead()
         let task = Task {
             try Task.checkCancellation()
-            #if SUWOP_VRT
-                if let imageEffect {
-                    raster.image = try await imageEffect(ticket)
-                } else {
-                    raster.image = try await fetch(ticket, http: http)
-                }
-            #else
-                raster.image = try await fetch(ticket, http: http)
-            #endif
+            raster.image = try await fetchRaster(ticket, http)
             try Task.checkCancellation()
         }
         readTask = task
@@ -206,7 +204,7 @@ import SuwopShell
         return view
     }
 
-    private func fetch(_ ticket: ImmichLockedImageTicket, http: HTTPExecutor) async throws -> PlatformImage {
+    private static func fetch(_ ticket: ImmichLockedImageTicket, http: HTTPExecutor) async throws -> PlatformImage {
         let bytes = try await http.thumbnail(ticket.request)
         guard let image = PlatformImage(data: bytes) else { throw SuwopError("写真を表示できません。") }
         return image

@@ -46,9 +46,18 @@ import SuwopShell
     var heldRaster: CheckedContinuation<Void, Never>?
     private(set) var submittedReads: [ImmichLockedImageTicket] = []
 
-    init(multiple: Bool = false, protectedSource: Bool = false) throws {
+    init(
+        multiple: Bool = false,
+        protectedSource: Bool = false,
+        fetchRaster: ImmichLockedNativeAccess.RasterFetch? = nil
+    ) throws {
         runtime = try RustRuntime()
-        shell = try AppleShell()
+        weak var fixture: ImmichLockedPhotoFixture?
+        let access = ImmichLockedNativeAccess(fetchRaster: fetchRaster ?? { ticket, _ in
+            guard let fixture else { throw CancellationError() }
+            return try await fixture.raster(ticket)
+        })
+        shell = try AppleShell(immichLockedAccess: access)
         if multiple {
             server.records = [
                 ImmichLockedFixtureData.asset(ImmichLockedFixtureData.firstID),
@@ -74,20 +83,21 @@ import SuwopShell
             ] : [],
             schemaVersion: 11
         )
+        fixture = self
+    }
+
+    private func raster(_ ticket: ImmichLockedImageTicket) async throws -> PlatformImage {
+        guard server.records.contains(where: { $0["id"].string == ticket.key.assetID }) else {
+            throw SuwopError("Unexpected locked fixture raster source")
+        }
+        rasterReads += 1
+        if holdRaster {
+            await withCheckedContinuation { heldRaster = $0 }
+        }
+        return ProtectedPhotoFixture.raster()
     }
 
     func start() async throws -> LibraryModel {
-        shell.immichLockedAccess.imageEffect = { [weak self] ticket in
-            guard let self else { throw CancellationError() }
-            guard server.records.contains(where: { $0["id"].string == ticket.key.assetID }) else {
-                throw SuwopError("Unexpected locked fixture raster source")
-            }
-            rasterReads += 1
-            if holdRaster {
-                await withCheckedContinuation { heldRaster = $0 }
-            }
-            return ProtectedPhotoFixture.raster()
-        }
         let library = LibraryModel(
             runtime: runtime,
             shell: shell,
