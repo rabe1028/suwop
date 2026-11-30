@@ -1,54 +1,19 @@
+use super::common::{ID, SHA, asset as fixture_asset, snapshot};
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
     domain::{
-        AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
-        ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent, TransferPhase,
-        TransferReceipt, verify_source,
+        FileSignature, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
+        TransferFile, TransferIntent, TransferPhase, TransferReceipt, verify_source,
     },
     immich::{HttpResponse, Session, Version},
 };
 
-const ID: &str = "11111111-1111-4111-8111-111111111111";
 const OWNER: &str = "22222222-2222-4222-8222-222222222222";
-const SHA: &str = "1111111111111111111111111111111111111111";
 
 fn asset(provider: Provider) -> StoredAsset {
-    StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider,
-            scope: if provider == Provider::Apple {
-                "apple"
-            } else {
-                "remote"
-            }
-            .into(),
-            asset_id: ID.into(),
-        },
-        name: "photo.jpg".into(),
-        captured_at: Some(10.0),
-        modified_at: Some(10.0),
-        revision: "before".into(),
-        resources: vec![PhotoResource {
-            id: "original".into(),
-            name: "photo.jpg".into(),
-            role: ResourceRole::Image,
-            sha1: Some(SHA.into()),
-            bytes: Some(12),
-        }],
-        is_favorite: false,
-        latitude: Some(1.0),
-        longitude: Some(2.0),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
-    }
+    fixture_asset(provider, false)
 }
 fn state() -> SavedLibrary {
     SavedLibrary {
@@ -56,13 +21,7 @@ fn state() -> SavedLibrary {
         apple_scope: "apple".into(),
         snapshots: [Provider::Apple, Provider::Immich]
             .into_iter()
-            .map(|provider| LibrarySnapshot {
-                provider,
-                scope: asset(provider).key.scope.clone(),
-                assets: vec![asset(provider)],
-                access: ScanAccess::Full,
-                scanned_at: Some(10.0),
-            })
+            .map(|provider| snapshot(asset(provider), ScanAccess::Full))
             .collect(),
         ..SavedLibrary::default()
     }
