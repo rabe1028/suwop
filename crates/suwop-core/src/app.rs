@@ -1286,6 +1286,7 @@ pub enum Event {
         state: SavedLibrary,
         session: Option<Session>,
         status: String,
+        clear_count_progress: bool,
     },
     #[serde(skip)]
     Finished {
@@ -1654,6 +1655,7 @@ impl Suwop {
                 mut state,
                 session,
                 status,
+                clear_count_progress,
             } => {
                 if model.changed_during_work {
                     invalidate_apple(&mut state);
@@ -1663,6 +1665,7 @@ impl Suwop {
                     model.session = Some(session);
                 }
                 model.status = status;
+                let _ = model.fetch_status.take_if(|_| clear_count_progress);
                 crate::protection::reconcile(model)
             }
             Event::Finished {
