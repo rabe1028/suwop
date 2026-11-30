@@ -132,10 +132,13 @@ The workflow now has these macOS jobs:
 
 | Job | Runner | Work |
 | --- | --- | --- |
-| `apple-rust` ×3 | macos-15 | One release slice each (about 3 minutes warm) |
-| `apple` | macos-15 | Rust-to-Swift bridge tests, iOS/macOS apps from the slices, macOS sharing/private media tests |
-| `apple-products` | macos-26 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
-| `simulator` ×4 | macos-26 | `vrt-ci-ui-1`…`vrt-ci-ui-3`, and `vrt-ci-host` followed by PhotoKit acceptance; prebuilt products only |
+| **Rust macOS**, **Rust iOS**, **Rust iOS Sim** | macos-15 | One release slice each (about 3 minutes warm) |
+| **Apple verify** | macos-15 | Rust-to-Swift bridge tests, iOS/macOS apps from the slices, macOS sharing/private media tests |
+| **iOS test build** | macos-26 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
+| **iOS UI 1–3**, **VRT + PhotoKit** | macos-26 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
+
+The local `setup-ci` action owns tool setup and the main-only cache save policy.
+The Rust cache inputs retain their original suffixes across job ID changes.
 
 With warm caches, the slice jobs finish before the simulator lanes start, so
 at most five macOS jobs run at once for one workflow run. The slices stay in
