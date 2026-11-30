@@ -103,12 +103,13 @@ pub(super) fn observe(
     Ok(value)
 }
 pub(super) fn quiet(_f: &Fixture, root: &Path, stage: &str) -> Result<(), String> {
+    let read_queues = write_contract::selected_video_queue_reader()?;
     let path = root.join("queue-baseline.json");
     let baseline = if path.exists() {
         serde_json::from_slice(&std::fs::read(&path).map_err(|_| "C2 queue baseline read")?)
             .map_err(|_| "C2 queue baseline JSON")?
     } else {
-        let baseline = write_contract::selected_video_queue_snapshot()?;
+        let baseline = read_queues()?;
         std::fs::write(
             &path,
             serde_json::to_vec(&baseline).map_err(|_| "C2 queue baseline encode")?,
@@ -123,7 +124,7 @@ pub(super) fn quiet(_f: &Fixture, root: &Path, stage: &str) -> Result<(), String
     }
     let mut samples = Vec::new();
     for _ in 0..20 {
-        let value = write_contract::selected_video_queue_snapshot()?;
+        let value = read_queues()?;
         assert_eq!(
             value, baseline,
             "no observed enqueue during bounded post-product window"
