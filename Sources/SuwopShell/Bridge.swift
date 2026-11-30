@@ -174,7 +174,7 @@ public final class CoreBridge {
             return try Wire.decoder().decode(BridgeEnvelope<Value>.self, from: output).value
         } catch let error as DecodingError {
             #if DEBUG
-                NSLog("%@", decodeFailureReport(Value.self, from: output, action: action, error: error))
+                NSLog("%@", decodeFailureReport(Value.self, from: output, action: action))
             #endif
             throw error
         }
@@ -185,14 +185,13 @@ public final class CoreBridge {
         /// `effect.Io.type`). Records whether Rust's bytes were valid JSON and whether a
         /// Swift-owned copy decodes, to tell bad output from unstable reading.
         static func decodeFailureReport<Value: Decodable>(
-            _ type: Value.Type, from output: Data, action: UInt32, error: any Error
+            _ type: Value.Type, from output: Data, action: UInt32
         ) -> String {
             let copy = Data(output)
             let valid = (try? JSONSerialization.jsonObject(with: copy)) != nil
             let retried = (try? Wire.decoder().decode(BridgeEnvelope<Value>.self, from: copy)) != nil
-            let excerpt = String(bytes: copy.prefix(2048), encoding: .utf8) ?? "<not UTF-8>"
-            return "SUWOP_BRIDGE_DECODE_FAILURE action=\(action) bytes=\(copy.count) "
-                + "validJSON=\(valid) copiedRetryDecodes=\(retried) error=\(error) payload=\(excerpt)"
+            return "SUWOP_BRIDGE_DECODE_FAILURE action=\(action) type=\(String(reflecting: type)) bytes=\(copy.count) "
+                + "validJSON=\(valid) copiedRetryDecodes=\(retried)"
         }
     #endif
 

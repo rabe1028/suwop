@@ -26,6 +26,10 @@ not measurements of this change.
   without Xcode, Rust compilation or a live server. It is also in `make test`.
 - `scripts/verify.py run --label check -- make check` stores full logs plus
   command, source fingerprint, selected environment, duration and exit status.
+  It makes room for the new run in `.tools/verification/`, retaining 20 runs
+  by default. `uv run --no-project python scripts/verify.py prune --keep N`
+  removes older completed runs without touching active or foreign directories.
+  Copy evidence needed long-term elsewhere.
   `ci RUN_ID --expected-head SHA` provides compact exact-head CI snapshots.
   The helper does not cache test success, change hooks, or bypass gates.
 

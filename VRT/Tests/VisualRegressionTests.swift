@@ -116,6 +116,14 @@ final class VisualRegressionTests: XCTestCase {
         )
     }
 
+    @MainActor func testViewerProcessingScreens() async throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        for variant in ViewerProgressPreview.allCases {
+            try await capture(variant.rawValue, view: variant.makeView(), largeText: variant.largeText)
+        }
+    }
+
     @MainActor private func captureImmichLocked() async throws {
         for name in ["immich-locked-form", "immich-locked-open", "immich-locked-preview", "immich-locked-large-text"] {
             let fixture = try ImmichLockedPhotoFixture(protectedSource: true)

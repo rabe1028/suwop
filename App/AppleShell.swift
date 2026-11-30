@@ -144,6 +144,7 @@ import SuwopShell
             "persist", "persistIfCurrent", "readStateVersioned", "endOrdinaryLivePairRead",
             "releaseOrdinaryLivePairImage",
             "cleanup",
+            "releaseImportStaging",
             "removeCredential",
             "removeAmazonCredential",
             "appleEditClose",
