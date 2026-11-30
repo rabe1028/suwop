@@ -33,6 +33,7 @@ import SwiftUI
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     private var publishedRevision: UInt64 = 0
+    private var timelineSectionCache = TimelineSectionCache()
     private(set) var started = false
     private(set) var pendingRefresh = false
     private var pendingAlbumsRefresh = false
@@ -363,6 +364,12 @@ import SwiftUI
 }
 
 extension LibraryModel {
+    func timelineSections(grouping: TimelineGrouping, sort: PhotoSort) -> [TimelineSection] {
+        timelineSectionCache.sections(revision: publishedRevision, grouping: grouping, sort: sort, rows: visibleRows) {
+            displayedSource($0.photo)?.capturedAt
+        }
+    }
+
     private func readView() async throws {
         guard let runtime else { return }
         let version = try await runtime.progress().version // First: a racing change forces another read.
@@ -426,6 +433,7 @@ extension LibraryModel {
         ordinaryLivePairImages.receive(snapshot)
         operationKeyIndex = snapshot.presentationIndex.operationKeys
         presentationIndex = snapshot.presentationIndex
+        timelineSectionCache = TimelineSectionCache()
         view = snapshot.view
         prefetchAfterPublish()
         protection.receive(snapshot)
@@ -519,14 +527,6 @@ private extension LibraryModel {
         }
         guard try await runtime.progress().version == effectViewVersion else { return try await readView() }
         progress.value = nil // Count-only progress keeps the version; clear it as publish would.
-    }
-
-    func invalidateThumbnails() {
-        thumbnailGeneration = UUID()
-        thumbnails.removeAllObjects()
-        previews.removeAllObjects()
-        thumbnailLoads.cancelAll()
-        previewLoads.cancelAll()
     }
 
     private func notifyPhotoChange() {

@@ -43,26 +43,12 @@ struct PhotoViewer: View {
     }
 
     private var photo: UnifiedPhoto? {
-        cursor.photo(in: model.photos)
+        model.presentationIndex.flatMap { cursor.photo(in: $0) }
     }
 
-    private var pages: [UnifiedPhoto] {
-        if organizationReview {
-            return photo.map { [$0] } ?? []
-        }
-        var visible = model.visiblePhotos
-        if let collection {
-            let ids = model.albums.first { $0.album.key == collection }?.photoIDs ?? []
-            visible = ids.compactMap { id in model.photos.first { $0.id == id } }
-        }
-        if let photo, !visible.contains(where: { $0.id == photo.id }) {
-            visible.append(photo)
-        }
-        return visible
-    }
-
-    private var index: Int {
-        pages.firstIndex { $0.id == photo?.id } ?? 0
+    private var pages: PhotoViewerPages {
+        model.presentationIndex?.viewerPages(showing: photo, in: collection, organizationReview: organizationReview)
+            ?? .empty
     }
 
     var body: some View {
@@ -89,7 +75,7 @@ struct PhotoViewer: View {
                     }
                 }
                 .task(id: model.previewIdentifier(photo)) {
-                    model.prefetchPreviews(pages, at: index, owner: prefetchOwner)
+                    model.prefetchPreviews(pages, owner: prefetchOwner)
                 }
                 if chrome, !organizationReview {
                     if model.selectedPresentation(photo) != nil {
@@ -247,13 +233,15 @@ struct PhotoViewer: View {
     }
 
     private var previousPhoto: some View {
-        Button { move(-1) } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
+        Button { move(-1) } label: { Image(systemName: "chevron.left") }.disabled(pages.position == 0)
             .accessibilityLabel("前の写真")
             .keyboardShortcut(.leftArrow, modifiers: [])
     }
 
     private var nextPhoto: some View {
-        Button { move(1) } label: { Image(systemName: "chevron.right") }.disabled(index + 1 >= pages.count)
+        let pages = pages
+        return Button { move(1) } label: { Image(systemName: "chevron.right") }
+            .disabled(pages.position + 1 >= pages.count)
             .accessibilityLabel("次の写真")
             .keyboardShortcut(.rightArrow, modifiers: [])
     }
@@ -351,7 +339,8 @@ struct PhotoViewer: View {
 
 private extension PhotoViewer {
     var header: some View {
-        HStack {
+        let pages = pages
+        return HStack {
             Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("写真を閉じる")
             Spacer()
             VStack(spacing: 2) {
@@ -360,7 +349,7 @@ private extension PhotoViewer {
                     .font(.subheadline.bold())
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(index + 1) / \(pages.count)").font(.caption).foregroundStyle(.secondary)
+                Text("\(pages.position + 1) / \(pages.count)").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             if !organizationReview {
@@ -370,7 +359,8 @@ private extension PhotoViewer {
     }
 
     func move(_ step: Int) {
-        let next = index + step
+        let pages = pages
+        let next = pages.position + step
         if pages.indices.contains(next), let key = pages[next].assets.first?.key {
             cursor.point(to: key, in: pages[next])
         }
