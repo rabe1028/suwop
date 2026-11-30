@@ -116,6 +116,27 @@ final class VisualRegressionTests: XCTestCase {
         )
     }
 
+    @MainActor func testViewerProcessingScreens() async throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        _ = try XCTUnwrap(UIImage(systemName: "progress.indicator"))
+        for (phase, name) in [
+            (ProcessingFixturePhase.preparing, "viewer-processing"),
+            (.copying, "viewer-processing-long"),
+        ] {
+            let model = try SnapshotFixtures.model()
+            let key = try XCTUnwrap(model.photos.first?.assets.first?.key)
+            phase.publish(to: model, revision: 10001)
+            XCTAssertTrue(model.isBusy)
+            let viewer = PhotoViewer(model: model, key: key)
+                .progressViewStyle(StillProgressStyle())
+            try await capture(name, view: viewer)
+            try await capture(
+                "\(name)-large-text", view: viewer, largeText: true
+            )
+        }
+    }
+
     @MainActor private func captureImmichLocked() async throws {
         for name in ["immich-locked-form", "immich-locked-open", "immich-locked-preview", "immich-locked-large-text"] {
             let fixture = try ImmichLockedPhotoFixture(protectedSource: true)
@@ -306,5 +327,15 @@ final class VisualRegressionTests: XCTestCase {
             return scroll
         }
         return view.subviews.compactMap { scrollView(in: $0) }.first
+    }
+
+    /// The busy screenshots compare layout and progress text at a fixed phase.
+    /// The UI tests still exercise the original system indicator in the real viewer.
+    private struct StillProgressStyle: ProgressViewStyle {
+        func makeBody(configuration _: Configuration) -> some View {
+            Image(systemName: "progress.indicator")
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+        }
     }
 }
