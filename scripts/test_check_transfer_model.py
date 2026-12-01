@@ -47,6 +47,73 @@ class ModelVerdictTests(unittest.TestCase):
         self.assertIn("timed out", result["failure"])
         self.assertIsNone(result["states"])
 
+    def test_retries_apalache_bind_collision_and_keeps_both_logs(self):
+        collision = (
+            "Error while starting Apalache server: Failed to bind to address "
+            "0.0.0.0/0.0.0.0:51035: Address already in use E@08:51:35.186\n"
+        )
+
+        def checker(command, _directory, output):
+            endpoint = command[command.index("--server-endpoint") + 1]
+            if endpoint == "127.0.0.1:51035":
+                output.write(collision)
+                return 1
+            self.assertEqual(endpoint, "127.0.0.1:51036")
+            output.write(
+                "Model checking completed. No error has been found.\n"
+                "20 states generated, 12 distinct states found, 0 states left on queue.\n"
+                "[ok] No violation found\n"
+            )
+            return 0
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(MODEL, "free_port", side_effect=[51035, 51036]),
+            patch.object(MODEL, "run_checker", side_effect=checker) as run,
+        ):
+            result = MODEL.check("step", "safety", Path(temporary))
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual([entry["port"] for entry in result["attempts"]], [51035, 51036])
+            self.assertEqual(Path(result["attempts"][0]["log"]).read_text(), collision)
+            self.assertEqual(result["log"], result["attempts"][1]["log"])
+            self.assertEqual(result["verdict"], "passed")
+
+    def test_different_port_error_is_returned_without_a_retry(self):
+        def checker(_command, _directory, output):
+            output.write(
+                "Error while starting Apalache server: Failed to bind to address "
+                "0.0.0.0/0.0.0.0:51035: Address already in use E@08:51:35.186\n"
+            )
+            return 1
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(MODEL, "free_port", return_value=51036),
+            patch.object(MODEL, "run_checker", side_effect=checker) as run,
+        ):
+            result = MODEL.check("step", "safety", Path(temporary))
+        run.assert_called_once()
+        self.assertEqual(result["verdict"], "tool_failure")
+
+    def test_repeated_bind_collision_stops_with_a_tool_failure(self):
+        def checker(command, _directory, output):
+            port = command[command.index("--server-endpoint") + 1].rsplit(":", 1)[1]
+            output.write(
+                "Error while starting Apalache server: Failed to bind to address "
+                f"0.0.0.0/0.0.0.0:{port}: Address already in use\n"
+            )
+            return 1
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(MODEL, "free_port", side_effect=[51035, 51036, 51037]),
+            patch.object(MODEL, "run_checker", side_effect=checker) as run,
+        ):
+            result = MODEL.check("step", "safety", Path(temporary))
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(len(result["attempts"]), 3)
+        self.assertEqual(result["verdict"], "tool_failure")
+
     def test_final_summary_overrides_intermediate_queue_progress(self):
         def completed(_command, _directory, output):
             output.write(

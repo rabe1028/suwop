@@ -19,6 +19,7 @@ METADATA_MODEL = ROOT / "formal/move_metadata.qnt"
 CONFIG = ROOT / "formal/tlc.json"
 QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
+PORT_START_ATTEMPTS = 3
 CONTROLS = (
     ("unsafePersistStep", "durableBeforeDeletion"),
     ("unsafeCopyStep", "noCopyDeletion"),
@@ -84,37 +85,50 @@ def free_port() -> int:
 
 
 def check(step: str, invariant: str, directory: Path, model: Path = MODEL) -> dict:
-    command = [
-        shutil.which("mise") or "/missing-mise",
-        "exec",
-        "--",
-        "quint",
-        "verify",
-        "--backend",
-        "tlc",
-        "--apalache-version",
-        APALACHE_VERSION,
-        "--server-endpoint",
-        f"127.0.0.1:{free_port()}",
-        "--tlc-config",
-        str(CONFIG),
-        "--invariant",
-        invariant,
-        "--step",
-        step,
-        "--verbosity",
-        "3",
-        str(model),
-    ]
-    log = directory / f"{model.stem}-{step}-{invariant}.log"
-    failure = None
-    with log.open("w") as output:
-        try:
-            exit_code = run_checker(command, directory, output)
-        except (subprocess.TimeoutExpired, OSError) as error:
-            exit_code = -1
-            failure = str(error)
-    output = log.read_text()
+    attempts = []
+    for attempt in range(1, PORT_START_ATTEMPTS + 1):
+        port = free_port()
+        command = [
+            shutil.which("mise") or "/missing-mise",
+            "exec",
+            "--",
+            "quint",
+            "verify",
+            "--backend",
+            "tlc",
+            "--apalache-version",
+            APALACHE_VERSION,
+            "--server-endpoint",
+            f"127.0.0.1:{port}",
+            "--tlc-config",
+            str(CONFIG),
+            "--invariant",
+            invariant,
+            "--step",
+            step,
+            "--verbosity",
+            "3",
+            str(model),
+        ]
+        suffix = "" if attempt == 1 else f"-attempt-{attempt}"
+        log = directory / f"{model.stem}-{step}-{invariant}{suffix}.log"
+        failure = None
+        with log.open("w") as stream:
+            try:
+                exit_code = run_checker(command, directory, stream)
+            except (subprocess.TimeoutExpired, OSError) as error:
+                exit_code = -1
+                failure = str(error)
+        output = log.read_text()
+        verdict = "tool_failure" if failure else classify(exit_code, output)
+        attempts.append({"port": port, "exit_code": exit_code, "log": str(log)})
+        port_conflict = re.search(
+            rf"(?m)^Error while starting Apalache server: Failed to bind to address "
+            rf"[^\n]*:{port}: Address already in use\b",
+            output,
+        )
+        if failure or verdict != "tool_failure" or not port_conflict:
+            break
     summaries = list(
         re.finditer(
             r"([\d,]+) states generated, ([\d,]+) distinct states found, "
@@ -123,7 +137,6 @@ def check(step: str, invariant: str, directory: Path, model: Path = MODEL) -> di
         )
     )
     counts = summaries[-1] if summaries else None
-    verdict = "tool_failure" if failure else classify(exit_code, output)
     if verdict == "passed" and (not counts or int(counts.group(3).replace(",", "")) != 0):
         verdict = "tool_failure"
     return {
@@ -136,6 +149,7 @@ def check(step: str, invariant: str, directory: Path, model: Path = MODEL) -> di
         "verdict": verdict,
         "states": [int(value.replace(",", "")) for value in counts.groups()] if counts else None,
         "log": str(log),
+        "attempts": attempts,
     }
 
 
