@@ -8,10 +8,6 @@ import SuwopShell
         "quiesceImmichLockedVideo",
     ]
 
-    static func isCleanup(_ type: String) -> Bool {
-        ["releaseImmichLockedVideo", "releaseImmichLockedVideos", "retireImmichLockedVideoPending"].contains(type)
-    }
-
     static func execute(
         _ type: String, data: JSONValue, access: ImmichLockedVideoNativeAccess
     ) async throws -> JSONValue {

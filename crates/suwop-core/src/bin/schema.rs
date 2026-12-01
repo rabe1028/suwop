@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use std::io::Write;
 use suwop_core::{
-    app::{SavedLibrary, ViewModel},
+    app::{SavedLibrary, ShellOperation, ViewModel},
     domain::{AppleFacts, AppleImportPlan, TransferBundle},
     immich::{HttpRequest, HttpResponse},
     workflow::HashResult,
@@ -106,8 +106,32 @@ struct Protocol {
     current_image_render_plan: suwop_core::sharing::CurrentImageRenderPlan,
     current_image_render_result: suwop_core::sharing::CurrentImageRenderResult,
 }
+fn completion_effects() -> Result<Vec<String>, &'static str> {
+    let operations = schemars::schema_for!(ShellOperation);
+    let variants = operations.as_value()["oneOf"]
+        .as_array()
+        .ok_or("Expected a tagged shell operation schema")?;
+    let mut tags = Vec::new();
+    for variant in variants {
+        let tag = variant["properties"]["type"]["const"]
+            .as_str()
+            .ok_or("Missing shell operation tag")?;
+        if variant["x-suwop-completes-after-cancellation"]
+            .as_bool()
+            .ok_or("Missing shell operation cancellation policy")?
+        {
+            tags.push(tag.to_owned());
+        }
+    }
+    Ok(tags)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let schema = schemars::schema_for!(Protocol);
+    let mut schema = schemars::schema_for!(Protocol);
+    schema.insert(
+        "x-suwop-completion-effects".into(),
+        serde_json::to_value(completion_effects()?)?,
+    );
     std::io::stdout().write_all(serde_json::to_string_pretty(&schema)?.as_bytes())?;
     Ok(())
 }
