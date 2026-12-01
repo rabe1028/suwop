@@ -225,6 +225,7 @@ enum Fault {
 struct Native {
     writes: usize,
     persists: usize,
+    saved: Option<SavedLibrary>,
     fault: Fault,
     input: Option<MetadataInput>,
     apple_asset: Option<StoredAsset>,
@@ -256,11 +257,12 @@ impl Native {
                 })
                 .map_err(|e| e.to_string())
             }
-            ShellOperation::Persist(_) => {
+            ShellOperation::Persist(state) => {
                 self.persists += 1;
                 if matches!(self.fault, Fault::Persist) {
                     Err("journal failed".into())
                 } else {
+                    self.saved = Some(state.clone());
                     Ok(Value::Null)
                 }
             }
@@ -402,6 +404,10 @@ fn native_metadata_changes_only_the_selected_field_and_preserves_transfer_histor
             receipts
         );
         let record = &core.view().state.snapshots[0].assets[0];
+        assert_eq!(record.revision, "after");
+        let saved = native.saved.as_ref().ok_or("metadata not persisted")?;
+        assert_eq!(saved.snapshots[0].access, ScanAccess::Full);
+        assert_eq!(saved.snapshots[0].assets, std::slice::from_ref(record));
         assert!(record.is_favorite);
         assert_eq!(record.name, "photo.jpg");
         assert_eq!(record.resources[0].sha1.as_deref(), Some(SHA));
@@ -445,6 +451,13 @@ fn uncertain_incomplete_or_unpersisted_native_metadata_disables_writes_without_r
             core.view().state.snapshots[0].access,
             ScanAccess::Unavailable
         );
+        if matches!(fault, Fault::Persist) {
+            assert!(native.saved.is_none());
+        } else {
+            let saved = native.saved.as_ref().ok_or("invalidation not persisted")?;
+            assert_eq!(saved.snapshots[0].access, ScanAccess::Unavailable);
+            assert_eq!(saved.snapshots[0].assets, [asset(Provider::Apple)]);
+        }
         assert!(
             core.process_event(Event::SetMetadata {
                 keys: vec![asset(Provider::Apple).key],

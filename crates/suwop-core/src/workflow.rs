@@ -567,6 +567,29 @@ impl Runtime<'_> {
             }
         }
     }
+    async fn finish_verified_write(
+        &mut self,
+        provider: Provider,
+        result: Result<Vec<StoredAsset>, String>,
+    ) -> Result<(), String> {
+        match result {
+            Ok(mut fresh) => {
+                self.preserve_original_fingerprints(&mut fresh);
+                self.replace_records(fresh);
+                if let Err(error) = self.persist().await {
+                    self.invalidate(provider);
+                    return Err(error);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                // A lost response may follow a committed write, so do not retry.
+                self.invalidate(provider);
+                self.persist().await?;
+                Err(error)
+            }
+        }
+    }
     async fn configure(
         &mut self,
         address: &str,

@@ -217,6 +217,10 @@ fn favorite_and_normal_refresh_keep_unified_originals_and_the_fresh_revision() -
     assert_eq!(fresh.modified_at, Some(20.0));
     assert_eq!(fresh.captured_at, Some(10.0));
     assert_eq!((fresh.latitude, fresh.longitude), (Some(1.0), Some(2.0)));
+    assert_eq!(native.persist_calls, 1);
+    let saved = native.saved.as_ref().ok_or("favorite not persisted")?;
+    assert_eq!(saved.snapshots[0].access, ScanAccess::Full);
+    assert_eq!(saved.snapshots[0].assets, std::slice::from_ref(fresh));
     assert_eq!(
         changed.state.receipts,
         [] as [suwop_core::domain::TransferReceipt; 0]
@@ -334,8 +338,10 @@ fn uncertain_or_invalid_favorite_results_disable_writes_until_refresh() -> Resul
             core.view().state.snapshots[0].access,
             ScanAccess::Unavailable
         );
+        assert_eq!(native.persist_calls, 1);
         let saved = native.saved.as_ref().ok_or("invalidation not persisted")?;
         assert_eq!(saved.snapshots[0].access, ScanAccess::Unavailable);
+        assert_eq!(saved.snapshots[0].assets, [asset(Provider::Apple)]);
         native.run(&core, favorite_event(&[Provider::Apple]))?;
         assert_eq!(native.apple_writes, 1);
         native.fault = Fault::None;
@@ -385,6 +391,7 @@ fn failed_favorite_persistence_disables_the_current_session() -> Result<(), Stri
         native.run(&core, favorite_event(&[provider]))?;
         assert_eq!(native.apple_writes + native.remote_writes, 1);
         assert_eq!(native.persist_calls, 1);
+        assert!(native.saved.is_none());
     }
     Ok(())
 }

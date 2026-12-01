@@ -86,25 +86,6 @@ impl Runtime<'_> {
             }
             Ok(fresh)
         });
-        match result {
-            Ok(mut fresh) => {
-                // Only a verified property write can retain immutable-original
-                // fingerprints; the new native revision is always kept.
-                self.preserve_original_fingerprints(&mut fresh);
-                self.replace_records(fresh);
-                if let Err(error) = self.persist().await {
-                    self.invalidate(provider);
-                    return Err(error);
-                }
-                Ok(())
-            }
-            Err(error) => {
-                // A lost response may follow a committed write. Do not retry
-                // automatically or permit another change against stale state.
-                self.invalidate(provider);
-                self.persist().await?;
-                Err(error)
-            }
-        }
+        self.finish_verified_write(provider, result).await
     }
 }
