@@ -151,16 +151,7 @@ struct GalleryView: View {
 
     private var content: some View {
         importSheets
-            .alert("操作を完了できませんでした", isPresented: Binding(
-                get: { model.errorMessage != nil },
-                set: {
-                    if !$0 {
-                        model.errorMessage = nil
-                    }
-                }
-            )) {
-                Button("閉じる", role: .cancel) { model.errorMessage = nil }
-            } message: { Text(model.errorMessage ?? "") }
+            .libraryErrorAlert(model)
             .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmIndex, titleVisibility: .visible) {
                 Button("原本を照合") { model.indexOriginals() }
             } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }
