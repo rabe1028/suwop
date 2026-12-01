@@ -197,7 +197,7 @@ actor ExternalImportStaging {
     }
 
     static func hash(_ url: URL) async throws -> (String, UInt64) {
-        let result = try await ApplePhotosStore.hash(url)
+        let result = try await AppleFileHash.read(url)
         guard let bytes = UInt64(exactly: result.signature.bytes) else {
             throw SuwopError("ファイルサイズを検査できません。")
         }

@@ -2,23 +2,7 @@ import SuwopShell
 import SwiftUI
 import UIKit
 
-enum ViewerProgressPreview: String, CaseIterable {
-    case preparing = "viewer-processing"
-    case preparingLargeText = "viewer-processing-large-text"
-    case copying = "viewer-processing-long"
-    case copyingLargeText = "viewer-processing-long-large-text"
-
-    var largeText: Bool {
-        self == .preparingLargeText || self == .copyingLargeText
-    }
-
-    private var phase: ProcessingFixturePhase {
-        switch self {
-        case .preparing, .preparingLargeText: .preparing
-        case .copying, .copyingLargeText: .copying
-        }
-    }
-
+extension ViewerProgressPreview {
     @MainActor func makeView() throws -> some View {
         let model = try SnapshotLibraryFixture.model()
         guard let key = model.photos.first?.assets.first?.key else {
@@ -33,17 +17,6 @@ enum ViewerProgressPreview: String, CaseIterable {
         }
         return PhotoViewer(model: model, key: key)
             .progressViewStyle(StillProgressStyle())
-    }
-}
-
-/// Freeze the indicator for comparisons that exercise layout and progress text.
-private struct StillProgressStyle: ProgressViewStyle {
-    static let symbol = "progress.indicator"
-
-    func makeBody(configuration _: Configuration) -> some View {
-        Image(systemName: Self.symbol)
-            .font(.system(size: 14))
-            .foregroundStyle(.secondary)
     }
 }
 

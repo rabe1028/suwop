@@ -29,17 +29,13 @@ import SwiftUI
     }
 }
 
-enum ProcessingFixturePhase {
-    case idle, preparing, copying
-
+extension ProcessingFixturePhase {
     @MainActor func publish(to model: LibraryModel, revision: UInt64) {
         guard var view = model.view else { return }
         view.busy = self != .idle
-        view.status = "原本の共有用ファイルを準備中…"
+        view.status = status
         // Synthetic snapshot revisions must exceed the fixture's initialization revisions.
         model.publish(RuntimeSnapshot(revision: revision, view: view))
-        model.progress.value = self == .copying
-            ? "Apple Photos の原本を共有する準備中… 1/2。ファイルの取得が完了するまでお待ちください。"
-            : nil
+        model.progress.value = progress
     }
 }
