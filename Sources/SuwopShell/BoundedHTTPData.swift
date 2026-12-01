@@ -4,6 +4,12 @@ import Foundation
 // Continuations and native task cancellation are invoked only after unlocking.
 // swiftlint:disable:next no_force_sendable
 public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    public struct LimitExceeded: LocalizedError {
+        public var errorDescription: String? {
+            "HTTP 応答がサイズ上限を超えています。"
+        }
+    }
+
     private let lock = NSLock()
     private let limit: Int
     private let allowRedirects: Bool
@@ -24,6 +30,7 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         uploadFile: URL? = nil,
         limit: Int,
         allowRedirects: Bool = true,
+        cancelOnCallerCancellation: Bool = true,
         submit: (@Sendable (URLSessionTask) throws -> Void)? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         let receiver = BoundedHTTPData(limit: limit, allowRedirects: allowRedirects)
@@ -38,7 +45,9 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
                 receiver.start(task, continuation: continuation, submit: submit)
             }
         } onCancel: {
-            receiver.finish(.failure(CancellationError()))
+            if cancelOnCallerCancellation {
+                receiver.stop()
+            }
         }
     }
 
@@ -48,24 +57,24 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         submit: (@Sendable (URLSessionTask) throws -> Void)?
     ) {
         lock.lock()
-        let completed = result
-        if completed == nil {
-            self.task = task
-            self.continuation = continuation
-        }
-        lock.unlock()
-        if let completed {
-            task.cancel()
-            continuation.resume(with: completed)
-        } else {
+        if result == nil {
             do {
                 if let submit {
                     try submit(task)
                 } else {
                     task.resume()
                 }
-            } catch { finish(.failure(error)) }
+            } catch { result = .failure(error) }
         }
+        guard let result else {
+            self.task = task
+            self.continuation = continuation
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        task.cancel()
+        continuation.resume(with: result)
     }
 
     public func urlSession(
@@ -96,18 +105,18 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         guard let http = response as? HTTPURLResponse else {
+            stop(.failure(SuwopError("HTTP 応答ではありません。")))
             completionHandler(.cancel)
-            finish(.failure(SuwopError("HTTP 応答ではありません。")))
             return
         }
         // Preserve error status without downloading an arbitrary error document.
         guard (200 ..< 300).contains(http.statusCode) else {
-            finish(.success((Data(), http)))
+            stop(.success((Data(), http)))
             completionHandler(.cancel)
             return
         }
         guard http.expectedContentLength <= Int64(limit) else {
-            finish(.failure(SuwopError("HTTP 応答がサイズ上限を超えています。")))
+            stop(.failure(LimitExceeded()))
             completionHandler(.cancel)
             return
         }
@@ -128,43 +137,53 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         }
         // Count actual delivered bytes, including decompressed responses and
         // bodies whose Content-Length is absent or dishonest, before appending.
-        let exceedsLimit = data.count > limit - bytes.count
-        if !exceedsLimit {
+        if data.count <= limit - bytes.count {
             bytes.append(data)
-        }
-        lock.unlock()
-        if exceedsLimit {
-            finish(.failure(SuwopError("HTTP 応答がサイズ上限を超えています。")))
+            lock.unlock()
+        } else {
+            result = .failure(LimitExceeded())
+            bytes = Data()
+            lock.unlock()
+            dataTask.cancel()
         }
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
-        let completed: Result<(Data, HTTPURLResponse), Error> = if let error {
+        let completed: Result<(Data, HTTPURLResponse), Error> = if let result {
+            result
+        } else if let error {
             .failure(error)
         } else if let response {
             .success((bytes, response))
         } else {
             .failure(SuwopError("HTTP 応答を確認できません。"))
         }
+        bytes = Data()
+        let waiting = continuation
+        continuation = nil
+        self.task = nil
         lock.unlock()
-        finish(completed)
+        waiting?.resume(with: completed)
     }
 
-    private func finish(_ completed: Result<(Data, HTTPURLResponse), Error>) {
+    private func stop(_ completed: Result<(Data, HTTPURLResponse), Error>? = nil) {
         lock.lock()
         guard result == nil else {
             lock.unlock()
             return
         }
-        result = completed
-        bytes = Data()
-        let waiting = continuation
-        continuation = nil
         let running = task
-        task = nil
+        if let completed {
+            result = completed
+        } else if !(running is URLSessionUploadTask) {
+            result = .failure(CancellationError())
+        }
+        if result != nil {
+            bytes = Data()
+        }
         lock.unlock()
+        // Wait for native completion so callers cannot remove an upload file while it is in use.
         running?.cancel()
-        waiting?.resume(with: completed)
     }
 }
