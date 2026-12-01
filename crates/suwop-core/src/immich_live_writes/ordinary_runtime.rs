@@ -591,12 +591,13 @@ async fn originals(
         if !crate::sharing::contains_file(workspace, &path) {
             return Err(ERROR.into());
         }
-        let mut request = session.request(
-            &format!("assets/{}/original?edited=false", key.asset_id),
-            "GET",
-            None,
-        );
-        request.download_path = Some(path.clone());
+        let mut request = session
+            .request(
+                &format!("assets/{}/original?edited=false", key.asset_id),
+                "GET",
+                None,
+            )
+            .with_download(&path, resource.bytes);
         // Bind each original read to its own physical key, not a grouping hint.
         request.ordinary_content_authorization = Some(OrdinaryContentAuthorization {
             source_keys: vec![key.clone()],

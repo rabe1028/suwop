@@ -29,7 +29,16 @@ impl Session {
         };
         // Render from the verified original plus this exact edit series. Never
         // use an asynchronously generated fullsize file as a freshness proof.
-        self.download(ctx, &asset.id, path).await?;
+        self.download(
+            ctx,
+            &asset.id,
+            path,
+            asset
+                .exif_info
+                .as_ref()
+                .and_then(|exif| exif.file_size_in_byte),
+        )
+        .await?;
         Ok(RemoteCurrentImageInput { asset, edits })
     }
 

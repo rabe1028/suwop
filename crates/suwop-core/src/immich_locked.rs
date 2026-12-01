@@ -2144,6 +2144,7 @@ mod keyed_visibility_invalidation_tests {
                 headers: std::collections::BTreeMap::new(),
                 body: None,
                 download_path: None,
+                download_byte_limit: None,
                 fields: std::collections::BTreeMap::new(),
                 files: vec![],
                 ordinary_content_authorization: None,

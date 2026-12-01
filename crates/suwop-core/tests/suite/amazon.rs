@@ -325,17 +325,17 @@ impl Shell {
                         .ok_or("missing favorite")?;
                     return Ok(json!({"status":200,"body":node(self.favorite)}));
                 }
-                let body = match url.path() {
-                    "/drive/v1/account/endpoint" => {
+                let body = match (url.path(), request.http.download_byte_limit) {
+                    ("/drive/v1/account/endpoint", None) => {
                         json!({"uploadServiceUrl":if self.fault == Fault::Endpoint {"https://upload-photos.amazon.co.jp.evil.test/"} else {"https://upload-photos.amazon.co.jp/"}})
                     }
-                    "/drive/v1/nodes" => json!({"data":[{"ownerId":"owner","id":"root"}]}),
-                    "/drive/v1/search" => json!({
+                    ("/drive/v1/nodes", None) => json!({"data":[{"ownerId":"owner","id":"root"}]}),
+                    ("/drive/v1/search", None) => json!({
                         "count": if self.fault == Fault::HugeLibrary { 20_000 } else { 1 },
                         "data": [node(self.favorite)],
                     }),
-                    "/drive/v1/nodes/photo" => node(self.favorite),
-                    "/drive/v1/nodes/photo/contentRedirection" => Value::Null,
+                    ("/drive/v1/nodes/photo", None) => node(self.favorite),
+                    ("/drive/v1/nodes/photo/contentRedirection", Some(3)) => Value::Null,
                     _ => return Err("unexpected Amazon route".into()),
                 };
                 Ok(json!({"status":200,"body":body,"path":request.http.download_path}))

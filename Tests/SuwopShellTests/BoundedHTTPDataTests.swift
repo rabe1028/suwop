@@ -110,6 +110,50 @@ struct BoundedHTTPDataTests {
     }
 }
 
+struct BoundedHTTPDownloadTests {
+    @Test(arguments: ["over", "declared-over", "understated"])
+    func rejectsOverLimitWithoutLeavingAFile(scenario: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("original")
+        let session = responseSession()
+        defer { session.invalidateAndCancel() }
+        let url = try #require(URL(string: "https://example.invalid/\(scenario)"))
+
+        await #expect(throws: BoundedHTTPData.DownloadLimitExceeded.self) {
+            try await promptly {
+                _ = try await BoundedHTTPData.download(
+                    URLRequest(url: url), session: session, to: destination, limit: 2
+                )
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    }
+
+    @Test(arguments: ["exact", "non-success"])
+    func movesOnlyACompleteSuccessfulDownload(scenario: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("original")
+        let session = responseSession()
+        defer { session.invalidateAndCancel() }
+        let url = try #require(URL(string: "https://example.invalid/\(scenario)"))
+
+        try await promptly {
+            let response = try await BoundedHTTPData.download(
+                URLRequest(url: url), session: session, to: destination, limit: 2
+            )
+            #expect(response.statusCode == (scenario == "exact" ? 200 : 404))
+        }
+        if scenario == "exact" {
+            #expect(try Data(contentsOf: destination) == Data("{}".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["original"])
+        } else {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        }
+    }
+}
+
 private struct Refused: Error {}
 private struct TimedOut: Error {}
 
@@ -187,19 +231,29 @@ private final class ChunkedResponseProtocol: URLProtocol {
         if url.lastPathComponent == "unstarted" {
             _ = Self.startedUnsubmitted.withLock { $0.insert(url) }
         }
-        let headers = url.lastPathComponent == "declared-over" ? ["Content-Length": "3"] : nil
-        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers) else {
+        let scenario = url.lastPathComponent
+        let length: String? = switch scenario {
+        case "declared-over", "non-success": "3"
+        case "understated": "2"
+        default: nil
+        }
+        guard let response = HTTPURLResponse(
+            url: url,
+            statusCode: scenario == "non-success" ? 404 : 200,
+            httpVersion: nil,
+            headerFields: length.map { ["Content-Length": $0] }
+        ) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if headers != nil {
+        if scenario == "declared-over" {
             client?.urlProtocolDidFinishLoading(self)
             return
         }
         client?.urlProtocol(self, didLoad: Data("{".utf8))
         client?.urlProtocol(self, didLoad: Data("}".utf8))
-        if url.lastPathComponent == "over" {
+        if ["over", "understated", "non-success"].contains(scenario) {
             client?.urlProtocol(self, didLoad: Data(" ".utf8))
         }
         client?.urlProtocolDidFinishLoading(self)

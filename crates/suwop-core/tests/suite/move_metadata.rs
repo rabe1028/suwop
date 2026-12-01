@@ -222,6 +222,12 @@ fn z3_witness_should_not_reach_delete_in_the_real_crux_workflow() -> Result<(), 
                         .len();
                     Value::Null
                 } else if http.download_path.is_some() {
+                    assert_eq!(
+                        serde_json::to_value(http)
+                            .ok()
+                            .map(|v| v["downloadByteLimit"].clone()),
+                        Some(json!(12))
+                    );
                     Value::Null
                 } else if http.url.contains("asset-files") {
                     json!([])

@@ -313,6 +313,7 @@ impl Shell {
                         .as_ref()
                         .is_some_and(|p| p.contains(scope_id))
                 );
+                assert_eq!(request.download_byte_limit, Some(1_u64 << 40));
                 self.originals += 1;
                 self.log.push("original+hash".into());
                 Ok(

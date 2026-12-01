@@ -137,8 +137,9 @@ async fn exercise(ctx: &Context, address: &str, key: &str, directory: &Path) -> 
             assert!((exif.longitude.ok_or("missing longitude")? - 139.767_125).abs() < 0.000_001);
         }
         let downloaded = directory.join(format!("download-{i}.png"));
+        let path = downloaded.to_string_lossy();
         session
-            .download(ctx, &id, &downloaded.to_string_lossy())
+            .download(ctx, &id, &path, Some(file.signature.bytes))
             .await?;
         assert_eq!(std::fs::read(downloaded).map_err(|e| e.to_string())?, bytes);
         ids.push(id);
@@ -387,8 +388,9 @@ async fn exercise_adjusted_dates(
             Some(expected)
         );
         let original = directory.join(format!("date-{index}-original.png"));
+        let path = original.to_string_lossy();
         session
-            .download(ctx, &id, &original.to_string_lossy())
+            .download(ctx, &id, &path, Some(file.signature.bytes))
             .await?;
         assert_eq!(std::fs::read(original).map_err(|e| e.to_string())?, bytes);
         ids.push(id);
@@ -595,8 +597,9 @@ async fn exercise_edited_preview(
             .is_err()
     );
     let original = directory.join("preview-original.png");
+    let path = original.to_string_lossy();
     session
-        .download(ctx, &id, &original.to_string_lossy())
+        .download(ctx, &id, &path, Some(file.signature.bytes))
         .await?;
     assert_eq!(std::fs::read(original).map_err(|e| e.to_string())?, bytes);
     Ok(id)

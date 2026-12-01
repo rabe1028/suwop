@@ -288,6 +288,12 @@ impl Shell {
             return Err("write forbidden".into());
         }
         let body = if request.download_path.is_some() {
+            assert_eq!(
+                serde_json::to_value(&request)
+                    .ok()
+                    .map(|v| v["downloadByteLimit"].clone()),
+                Some(json!(12))
+            );
             Value::Null
         } else if request.url.ends_with("/edits") {
             self.edit_reads += 1;

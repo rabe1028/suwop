@@ -82,7 +82,6 @@ pub struct Request {
     #[serde(rename = "credentialID")]
     pub credential_id: String,
     pub http: HttpRequest,
-    pub byte_limit: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,7 +339,6 @@ impl Connection {
         admit_url(&url, method)?;
         Ok(Request {
             credential_id: self.credential_id.clone(),
-            byte_limit: 16 * 1024 * 1024,
             http: HttpRequest {
                 url,
                 method: method.into(),
@@ -349,6 +347,7 @@ impl Connection {
                 fields: BTreeMap::new(),
                 files: vec![],
                 download_path: None,
+                download_byte_limit: None,
                 ordinary_content_authorization: self.content_authorization.clone(),
                 immich_visibility_authorization: None,
                 immich_archive_authorization: None,
@@ -547,8 +546,9 @@ impl Connection {
             ("querySuffix", "?download=true"),
         ]);
         request.http.url = url.into();
-        request.http.download_path = Some(path.into());
-        request.byte_limit = node.content_properties.size;
+        request.http = request
+            .http
+            .with_download(path, Some(node.content_properties.size));
         let response = self.execute(ctx, request).await?;
         if response.path.as_deref() != Some(path) {
             return Err("Amazon Photosの原本取得結果が不正です。".into());

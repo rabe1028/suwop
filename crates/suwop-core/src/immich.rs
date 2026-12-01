@@ -208,6 +208,7 @@ impl Session {
             fields: BTreeMap::new(),
             files: Vec::new(),
             download_path: None,
+            download_byte_limit: None,
         }
     }
     pub async fn json<T: serde::de::DeserializeOwned>(
@@ -415,11 +416,18 @@ impl Session {
         }
         Ok(assets.into_values().collect())
     }
-    pub async fn download(&self, ctx: &Context, id: &str, path: &str) -> Result<(), String> {
+    pub async fn download(
+        &self,
+        ctx: &Context,
+        id: &str,
+        path: &str,
+        expected_bytes: Option<u64>,
+    ) -> Result<(), String> {
         valid_id(id)?;
         self.check_content_guard()?;
-        let mut request = self.request(&format!("assets/{id}/original?edited=false"), "GET", None);
-        request.download_path = Some(path.into());
+        let request = self
+            .request(&format!("assets/{id}/original?edited=false"), "GET", None)
+            .with_download(path, expected_bytes);
         let response: HttpResponse = io(ctx, ShellOperation::Http(request)).await?;
         self.check_content_guard()?;
         check_status(response.status)
