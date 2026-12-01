@@ -34,7 +34,7 @@ extension AppleShell {
                 type,
                 data: data
             )
-        default: return try await dispatchOrdinary(operation, data: data, context: context)
+        default: throw SuwopError("未知の入出力要求です: \(type)")
         }
     }
 

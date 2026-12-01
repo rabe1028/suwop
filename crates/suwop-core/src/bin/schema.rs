@@ -106,31 +106,38 @@ struct Protocol {
     current_image_render_plan: suwop_core::sharing::CurrentImageRenderPlan,
     current_image_render_result: suwop_core::sharing::CurrentImageRenderResult,
 }
-fn completion_effects() -> Result<Vec<String>, &'static str> {
+fn shell_operation_tags() -> Result<(Vec<String>, Vec<String>), &'static str> {
     let operations = schemars::schema_for!(ShellOperation);
     let variants = operations.as_value()["oneOf"]
         .as_array()
         .ok_or("Expected a tagged shell operation schema")?;
-    let mut tags = Vec::new();
+    let mut kinds = Vec::with_capacity(variants.len());
+    let mut completion_effects = Vec::new();
     for variant in variants {
         let tag = variant["properties"]["type"]["const"]
             .as_str()
             .ok_or("Missing shell operation tag")?;
+        kinds.push(tag.to_owned());
         if variant["x-suwop-completes-after-cancellation"]
             .as_bool()
             .ok_or("Missing shell operation cancellation policy")?
         {
-            tags.push(tag.to_owned());
+            completion_effects.push(tag.to_owned());
         }
     }
-    Ok(tags)
+    Ok((kinds, completion_effects))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut schema = schemars::schema_for!(Protocol);
+    let (kinds, completion_effects) = shell_operation_tags()?;
+    schema.insert(
+        "x-suwop-shell-operation-kinds".into(),
+        serde_json::to_value(kinds)?,
+    );
     schema.insert(
         "x-suwop-completion-effects".into(),
-        serde_json::to_value(completion_effects()?)?,
+        serde_json::to_value(completion_effects)?,
     );
     std::io::stdout().write_all(serde_json::to_string_pretty(&schema)?.as_bytes())?;
     Ok(())

@@ -333,7 +333,13 @@ def generate(schema):
     ]
     if "x-suwop-completion-effects" in schema:
         tags = sorted(schema["x-suwop-completion-effects"])
-        output += ["extension ShellOperation {"]
+        kinds = sorted(schema["x-suwop-shell-operation-kinds"])
+        output += [
+            "extension ShellOperation {",
+            "    public enum Kind: String, CaseIterable, Sendable {",
+        ]
+        output += [f"        case `{tag}`" for tag in kinds]
+        output += ["    }", "", "    public var kind: Kind? { Kind(rawValue: type) }", ""]
         if tags:
             output += ["    static let completionEffects: Set<String> = ["]
             output += [f"        {json.dumps(tag)}," for tag in tags]
