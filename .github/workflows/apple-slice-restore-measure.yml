@@ -1,0 +1,38 @@
+name: Measure Apple slice restore
+on:
+  push:
+    branches: [codex/measure-apple-slice-restore]
+    paths:
+      - .github/workflows/apple-slice-restore-measure.yml
+      - scripts/measure-apple-slice-restore.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  restore:
+    name: Restore release slices
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          save-cache: 'false'
+      - name: Fetch the historical comparison checkout
+        run: git fetch --no-tags origin 9dcc5c0cf947de39ceaa8cac7f7497ad298e93a8
+      - name: Measure trusted artifact transport and validation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python -B scripts/measure-apple-slice-restore.py | tee "$RUNNER_TEMP/apple-slice-restore.json"
+      - name: Retain the measurement
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: apple-slice-restore-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/apple-slice-restore.json
+          if-no-files-found: error
+          retention-days: 7
