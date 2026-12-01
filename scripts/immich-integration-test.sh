@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+MODE=serial
+case "${1:-}:$#" in
+  :0) ;;
+  --pull-current:1) MODE=pull ;;
+  --cleanup-worker:1) MODE=cleanup ;;
+  --worker:3)
+    MODE=worker
+    TEST_BINARY="$2"
+    SELECTION="$3"
+    [[ "$TEST_BINARY" == /* && -x "$TEST_BINARY" && "$SELECTION" == /* && -s "$SELECTION" ]]
+    ;;
+  *) printf 'Unknown Immich integration invocation\n' >&2; exit 1 ;;
+esac
+
+worker_stage() {
+  if [[ "$MODE" == worker ]]; then
+    printf 'Suwop Immich stage: %s\n' "$1"
+  fi
+}
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export IMMICH_TEST_PROJECT="${IMMICH_TEST_PROJECT:-suwop-rust-test}"
@@ -14,20 +34,59 @@ esac
 export IMMICH_DIGEST
 export IMMICH_TEST_PORT="${IMMICH_TEST_PORT:-2289}"
 export SUWOP_IMMICH_URL="${SUWOP_IMMICH_URL:-http://127.0.0.1:${IMMICH_TEST_PORT}}"
+if [[ "$MODE" != serial && ( "$IMMICH_VERSION" != v3.3.3 || "$IMMICH_TEST_PORT" != 0 ) ]]; then
+  printf 'Parallel workers require Immich v3.3.3 and a Docker-assigned loopback port\n' >&2
+  exit 1
+fi
+if [[ "$MODE" == worker || "$MODE" == cleanup ]]; then
+  if [[ ! "$IMMICH_TEST_PROJECT" =~ ^suwop-[a-z0-9-]+-[a-f0-9]{8}-[12]$ ]]; then
+    printf 'Expected an explicit isolated Immich worker project\n' >&2
+    exit 1
+  fi
+fi
+if [[ "$MODE" == cleanup ]]; then
+  exec "${COMPOSE[@]}" down -v --remove-orphans --timeout 1
+fi
 
+worker_stage compose-config
 "${COMPOSE[@]}" --profile '*' config --format json | uv run --no-project python "$ROOT/scripts/check-immich-test-compose.py"
+if [[ "$MODE" == pull ]]; then
+  exec bash "$ROOT/scripts/pull-test-images.sh" "${COMPOSE[@]}"
+fi
+if [[ "$MODE" == worker ]]; then
+  if [[ "${SUWOP_IMMICH_WORKER_SUPERVISOR_PID:-}" != "$PPID" ]]; then
+    printf 'Run Immich workers through the parallel supervisor\n' >&2
+    exit 1
+  fi
+  uv run --no-project python -B "$ROOT/scripts/immich-integration-workers.py" --require-empty-project
+  # Record teardown ownership before any command can create Compose resources.
+  printf '%s\n' "$IMMICH_TEST_PROJECT" > "${SUWOP_IMMICH_WORKER_OWNERSHIP:?}"
+fi
 
 cleanup() {
   if [[ "${KEEP_IMMICH_TEST_ENV:-0}" != "1" ]]; then
     "${COMPOSE[@]}" down -v --remove-orphans
   fi
 }
-trap cleanup EXIT
 
-"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-bash "$ROOT/scripts/pull-test-images.sh" "${COMPOSE[@]}"
+if [[ "$MODE" == serial ]]; then
+  trap cleanup EXIT
+  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  bash "$ROOT/scripts/pull-test-images.sh" "${COMPOSE[@]}"
+fi
+worker_stage compose-up
 "${COMPOSE[@]}" up -d --pull never
+if [[ "$MODE" == worker ]]; then
+  worker_stage loopback-port
+  endpoint="$("${COMPOSE[@]}" port immich-server 2283)"
+  if [[ ! "$endpoint" =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]]; then
+    printf 'Expected one Docker-assigned loopback port\n' >&2
+    exit 1
+  fi
+  export SUWOP_IMMICH_URL="http://$endpoint"
+fi
 
+worker_stage bootstrap
 if ! SUWOP_IMMICH_API_KEY="$(uv run --no-project python "$ROOT/scripts/bootstrap_immich.py")"; then
   "${COMPOSE[@]}" ps >&2 || true
   "${COMPOSE[@]}" logs --no-color --tail=250 >&2 || true
@@ -37,6 +96,7 @@ export SUWOP_IMMICH_API_KEY
 
 export SUWOP_NATIVE_LIVE_EVIDENCE_DIR="${SUWOP_NATIVE_LIVE_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/suwop-native-live-evidence.XXXXXX")}"
 printf 'Synthetic native Live evidence: %s\n' "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR"
+worker_stage server-identity
 # Verify the actual raw release, not merely the requested container tag. No credentials saved.
 uv run --no-project python - <<'VERSION'
 import json
@@ -66,7 +126,15 @@ if [[ "$IMMICH_VERSION" == v3.2.4 ]]; then
   TEST_ARGS+=(--skip real_live_resource_plan_observes_shared_motion_without_mutation_authority)
   TEST_ARGS+=(--skip visibility::real_immich_single_image_visibility_removes_two_owned_albums_and_never_restores_them)
 fi
-cargo test --locked -p suwop-core --test immich_live -- "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/applicable-tests.txt"
+run_cases() {
+  if [[ "$MODE" == worker ]]; then
+    (cd "$ROOT/crates/suwop-core"; "$TEST_BINARY" "$@")
+  else
+    cargo test --locked -p suwop-core --test immich_live -- "$@"
+  fi
+}
+worker_stage inventory
+run_cases "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/applicable-tests.txt"
 uv run --no-project python - <<'LIST'
 import os
 from pathlib import Path
@@ -82,4 +150,13 @@ if os.environ["IMMICH_VERSION"] == "v3.3.3":
 if len(names) != expected or not all(any(name.endswith(case) for name in names) for case in required):
     raise SystemExit("Applicable integration case list does not match the explicit release matrix")
 LIST
-cargo test --locked -p suwop-core --test immich_live -- "${TEST_ARGS[@]}"
+if [[ "$MODE" == worker ]]; then
+  TEST_ARGS+=(--exact)
+  while IFS= read -r selected; do
+    TEST_ARGS+=("$selected")
+  done < "$SELECTION"
+  run_cases "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/worker-tests.txt"
+  printf '%s\n' "$SUWOP_IMMICH_URL" > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/loopback.txt"
+fi
+worker_stage test-run
+run_cases "${TEST_ARGS[@]}"
