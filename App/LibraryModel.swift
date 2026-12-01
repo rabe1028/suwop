@@ -6,7 +6,6 @@ import SwiftUI
 @MainActor final class LibraryModel: ObservableObject {
     @Published private(set) var view: ViewModel?
     let progress = LibraryProgress()
-    private var operationKeyIndex: Set<AssetKey> = []
     private(set) var presentationIndex: LibraryPresentationIndex?
     private var effectViewVersion: String?
     @Published var errorMessage: String?
@@ -70,7 +69,6 @@ import SwiftUI
         init(snapshotView: ViewModel, images: [AssetKey: PlatformImage], semanticSearch: SemanticSearchModel? = nil) {
             view = snapshotView
             presentationIndex = LibraryPresentationIndex(view: snapshotView)
-            operationKeyIndex = Set(snapshotView.ordinaryContentKeys)
             snapshotImages = images
             self.semanticSearch = semanticSearch
             started = true
@@ -294,7 +292,7 @@ import SwiftUI
     }
 
     func operationKeys(_ photo: UnifiedPhoto) -> [AssetKey] {
-        photo.assets.map(\.key).filter { operationKeyIndex.contains($0) }
+        photo.assets.map(\.key).filter { presentationIndex?.operationKeys.contains($0) == true }
     }
 
     func choosePreview(_ photo: UnifiedPhoto, key: AssetKey, chosen: @escaping @MainActor (AssetKey) -> Void) {
@@ -407,7 +405,7 @@ extension LibraryModel {
             let priorReadOnly =
                 Set((view?.ordinarySelectedPresentation.map(\.key) ?? []) +
                     (view?.ordinaryLivePairs.map(\.parentKey) ?? []))
-            let priorOperations = operationKeyIndex
+            let priorOperations = presentationIndex?.operationKeys ?? []
             let isolatedProofLoss = !contentChanged &&
                 view?.ordinarySelectedGeneration == snapshot.view.ordinarySelectedGeneration &&
                 removedKeys.isSubset(of: priorReadOnly) && removedKeys.isDisjoint(with: priorOperations)
@@ -428,10 +426,10 @@ extension LibraryModel {
         redactErrorIfAccessReduced(
             to: snapshot.view,
             replacedSource: replacedSource,
-            lostKeys: removed || !operationKeyIndex.isSubset(of: snapshot.presentationIndex.operationKeys)
+            lostKeys: removed || !(presentationIndex?.operationKeys ?? [])
+                .isSubset(of: snapshot.presentationIndex.operationKeys)
         )
         ordinaryLivePairImages.receive(snapshot)
-        operationKeyIndex = snapshot.presentationIndex.operationKeys
         presentationIndex = snapshot.presentationIndex
         timelineSectionCache = TimelineSectionCache()
         view = snapshot.view
