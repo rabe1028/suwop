@@ -15,9 +15,10 @@ its bundled TLC. No runtime Rust dependency is added.
 The runner writes complete logs and a model/config fingerprint under
 `.tools/formal-verification/`. A pass requires TLC to finish with an empty state
 queue. Parser, Java, download and timeout errors cannot count as a pass or as an
-expected counterexample. Each invocation uses a private translation-server port. If the safe model fails,
-controls are skipped so a missing tool or download failure does not repeat nine
-times.
+expected counterexample. Each active check uses a distinct translation-server port.
+The first safety check runs by itself so Quint can install Apalache on a cold runner.
+The remaining safety checks run in parallel, and controls start only after every
+safety check passes.
 
 ## Mapping to the application
 
