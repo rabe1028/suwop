@@ -1,4 +1,3 @@
-import Foundation
 import os
 import SuwopShell
 
@@ -11,7 +10,7 @@ enum NativeMutationSubmission {
         owner: ContentPresentationEpoch,
         gate: NativeSubmissionGate
     ) throws -> NativeSubmissionPermit {
-        let permit = gate.permit(deadline: Int64(Date().timeIntervalSince1970 * 1000) + 30000)
+        let permit = gate.permit(for: .seconds(30))
         try context.requireOwner(owner)
         try context.requireCurrent()
         try Task.checkCancellation()

@@ -1,4 +1,3 @@
-import Foundation
 import SuwopShell
 
 /// Native submission gate for one prepared HTTP source deletion of an explicit Move.
@@ -16,7 +15,7 @@ import SuwopShell
 enum TransferSubmission {
     /// Deletions are issued immediately after preflight; a permit that outlives this
     /// window is stale, whatever the gate says.
-    static let windowMilliseconds: Int64 = 30000
+    private static let window = Duration.seconds(30)
 
     /// Issue a permit for one DELETE with a JSON body and no other authority attached.
     ///
@@ -30,10 +29,9 @@ enum TransferSubmission {
         request: HttpRequest,
         context: ContentPresentationContext,
         owner: ContentPresentationEpoch,
-        gate: NativeSubmissionGate,
-        now: Date = Date()
+        gate: NativeSubmissionGate
     ) throws -> NativeSubmissionPermit {
-        let permit = gate.permit(deadline: Int64(now.timeIntervalSince1970 * 1000) + windowMilliseconds)
+        let permit = gate.permit(for: window)
         try context.requireOwner(owner)
         try context.requireCurrent()
         try Task.checkCancellation()

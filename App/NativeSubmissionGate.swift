@@ -29,6 +29,10 @@ final class NativeSubmissionGate: Sendable {
         permit(.wallClockExpiring(deadline))
     }
 
+    func permit(for window: Duration) -> NativeSubmissionPermit {
+        permit(.monotonicExpiring(monotonicNow() + window))
+    }
+
     func permit(_ kind: Kind) -> NativeSubmissionPermit {
         NativeSubmissionPermit(gate: self, epoch: epoch.withLock { $0 }, kind: kind)
     }

@@ -15,7 +15,7 @@ import XCTest
         let gate = NativeSubmissionGate()
         let response = try await fixture.executor.execute(
             fixture.request(),
-            submission: gate.permit(deadline: fixture.deadline)
+            submission: gate.permit(for: .seconds(30))
         )
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(fixture.server.requests, 1)
@@ -32,7 +32,7 @@ import XCTest
         defer { fixture.close() }
         try await fixture.server.start()
         let gate = NativeSubmissionGate()
-        let permit = gate.permit(deadline: fixture.deadline)
+        let permit = gate.permit(for: .seconds(30))
         gate.invalidate()
         do { _ = try await fixture.executor.execute(fixture.request(), submission: permit)
             XCTFail("stale permit")
@@ -49,7 +49,7 @@ import XCTest
         try await fixture.server.start()
         let gate = NativeSubmissionGate()
         let request = try fixture.request()
-        let permit = gate.permit(deadline: fixture.deadline)
+        let permit = gate.permit(for: .seconds(30))
         let task = Task { try await fixture.executor.execute(request, submission: permit) }
         try await fixture.server.waitForRequest()
         XCTAssertEqual(fixture.server.requests, 1)
@@ -74,7 +74,7 @@ import XCTest
                 field: "asset\"Data",
                 fields: ["field\\name": "generated-marker"]
             ),
-            submission: gate.permit(deadline: fixture.deadline)
+            submission: gate.permit(for: .seconds(30))
         )
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(fixture.server.requests, 1)
@@ -96,7 +96,7 @@ import XCTest
         ]
         for request in requests {
             do {
-                _ = try await fixture.executor.execute(request, submission: gate.permit(deadline: fixture.deadline))
+                _ = try await fixture.executor.execute(request, submission: gate.permit(for: .seconds(30)))
                 XCTFail("control characters must never enter multipart headers")
             } catch { XCTAssertTrue(error is SuwopError) }
             XCTAssertEqual(fixture.server.requests, 0)
@@ -113,10 +113,6 @@ import XCTest
     let bytes = Data(repeating: 0xA7, count: 2 << 20)
     let server: MultipartLoopbackServer
     let executor: HTTPExecutor
-    var deadline: Int64 {
-        Int64(Date().timeIntervalSince1970 * 1000) + 30000
-    }
-
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("multipart-test-\(UUID())")
         bodies = root.appendingPathComponent("bodies")

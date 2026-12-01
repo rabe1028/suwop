@@ -235,21 +235,33 @@ final class TransferSubmissionTests: XCTestCase {
         }
     }
 
-    @MainActor func testPermitDeadlineIsFinite() throws {
+    @MainActor func testPermitIgnoresWallClockJumpsAndExpiresAtMonotonicDeadline() throws {
         let epoch = ContentPresentationEpoch()
-        let gate = NativeSubmissionGate()
+        let issuedAt = ContinuousClock.now - .seconds(300)
+        let deadline = issuedAt + .seconds(30)
+        let monotonicNow = OSAllocatedUnfairLock(initialState: issuedAt)
+        let wallClockNow = OSAllocatedUnfairLock(initialState: Int64(0))
+        let gate = NativeSubmissionGate(
+            monotonicNow: { monotonicNow.withLock { $0 } },
+            wallClockNow: { wallClockNow.withLock { $0 } }
+        )
         let permit = try TransferSubmission.permit(
-            request: deletion(),
-            context: epoch.beginWorkflow(),
-            owner: epoch,
-            gate: gate,
-            now: Date(timeIntervalSince1970: 0)
+            request: deletion(), context: epoch.beginWorkflow(), owner: epoch, gate: gate
         )
         let submissions = OSAllocatedUnfairLock(initialState: 0)
-        XCTAssertThrowsError(try permit.submit { submissions.withLock { $0 += 1 } }) { error in
+        let submit: @Sendable () -> Void = { submissions.withLock { $0 += 1 } }
+
+        wallClockNow.withLock { $0 = Int64.max }
+        monotonicNow.withLock { $0 = deadline - .nanoseconds(1) }
+        XCTAssertNoThrow(try permit.submit(submit))
+        XCTAssertEqual(submissions.withLock { $0 }, 1)
+
+        wallClockNow.withLock { $0 = 0 }
+        monotonicNow.withLock { $0 = deadline }
+        XCTAssertThrowsError(try permit.submit(submit)) { error in
             XCTAssertTrue(error is CancellationError)
         }
-        XCTAssertEqual(submissions.withLock { $0 }, 0)
+        XCTAssertEqual(submissions.withLock { $0 }, 1)
     }
 
     @MainActor func testOnlyBodyOnlyDeleteWithoutOtherAuthorityIsPermitted() {
