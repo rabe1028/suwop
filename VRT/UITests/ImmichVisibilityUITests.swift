@@ -332,6 +332,9 @@ final class ImmichVisibilityUITests: XCTestCase {
     }
 
     @MainActor func expect(_ value: String, element: XCUIElement) {
+        if element.exists, element.label == value {
+            return
+        }
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed)
     }
