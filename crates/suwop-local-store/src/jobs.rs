@@ -172,6 +172,7 @@ impl Store {
         tx.commit().map_err(error)
     }
     pub fn status(&self) -> Result<Vec<AnalysisStatus>> {
+        let worker_error = crate::worker::failure(&self.root);
         let mut query = self.db.prepare("SELECT m.id,m.json,m.latest,m.active,g.state,g.budget,g.error FROM models m JOIN generations g ON g.id=m.latest ORDER BY m.id").map_err(error)?;
         let rows = query
             .query_map([], |r| {
@@ -186,7 +187,7 @@ impl Store {
                 ))
             })
             .map_err(error)?;
-        rows.map(|r| {
+        let statuses = rows.map(|r| {
             let (model_key, model, generation, active_generation, state, budget, error_message) =
                 r.map_err(error)?;
             let count = |state: &str| {
@@ -210,10 +211,16 @@ impl Store {
                 indexed: count("done")?,
                 skipped: count("skipped")?,
                 budget: serde_json::from_str(&budget).map_err(error)?,
-                error: error_message,
+                error: error_message.or_else(|| worker_error.clone()),
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+        if statuses.is_empty()
+            && let Some(message) = worker_error
+        {
+            return Err(message);
+        }
+        Ok(statuses)
     }
 }
 pub(crate) fn normalized(vector: &[f32], dimensions: u32) -> Result<Vec<f32>> {

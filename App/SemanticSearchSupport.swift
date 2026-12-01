@@ -56,7 +56,7 @@ extension SemanticSearchModel {
     ) async throws {
         while !suspended() {
             try Task.checkCancellation()
-            guard let status = await snapshot(), status.state == "building",
+            guard let status = await snapshot(), status.state == "building", status.error == nil,
                   status.awaitingEmbeddings == 0 else { return }
             try await Task.sleep(for: .milliseconds(250))
         }
