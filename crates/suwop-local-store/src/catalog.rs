@@ -1,6 +1,7 @@
 use crate::{Result, digest, error};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -227,13 +228,41 @@ impl Store {
             suwop_core::immich_live_writes::validate_transition(&before, state)?;
         }
         tx.execute("INSERT INTO library_state VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json", [&text]).map_err(error)?;
-        tx.execute("DELETE FROM assets", []).map_err(error)?;
         {
-            let mut insert = tx.prepare("INSERT INTO assets VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,json=excluded.json").map_err(error)?;
-            for asset in suwop_core::analysis::visible_assets(state) {
-                insert
+            let mut visible = HashMap::new();
+            // Do not replay duplicate rows: the first position and last projection used to win.
+            for (position, asset) in suwop_core::analysis::visible_assets(state).enumerate() {
+                visible
+                    .entry(asset_id(asset)?)
+                    .or_insert((position, asset))
+                    .1 = asset;
+            }
+            let mut removed = Vec::new();
+            {
+                let mut select = tx.prepare("SELECT id FROM assets").map_err(error)?;
+                let mut rows = select.query([]).map_err(error)?;
+                while let Some(row) = rows.next().map_err(error)? {
+                    let id = row.get_ref(0).map_err(error)?.as_str().map_err(error)?;
+                    if !visible.contains_key(id) {
+                        removed.push(id.to_owned());
+                    }
+                }
+            }
+            if !removed.is_empty() {
+                let mut delete = tx
+                    .prepare("DELETE FROM assets WHERE id=?1")
+                    .map_err(error)?;
+                for id in removed {
+                    delete.execute([id]).map_err(error)?;
+                }
+            }
+            let mut ordered: Vec<_> = visible.into_iter().collect();
+            ordered.sort_unstable_by_key(|(_, (position, _))| *position);
+            let mut upsert = tx.prepare("INSERT INTO assets VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,json=excluded.json WHERE assets.revision!=excluded.revision OR assets.json!=excluded.json").map_err(error)?;
+            for (id, (_, asset)) in ordered {
+                upsert
                     .execute(params![
-                        asset_id(asset)?,
+                        id,
                         asset.revision,
                         serde_json::to_string(asset).map_err(error)?
                     ])
