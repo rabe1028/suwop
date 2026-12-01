@@ -245,20 +245,34 @@ final class OrganizationUITests: XCTestCase {
     }
 
     @MainActor private func reachableArea(_ element: XCUIElement, in app: XCUIApplication) -> CGRect {
+        let appFrame = app.frame
+        let upperEdge = app.navigationBars.firstMatch.frame.maxY + 8
+        let lowerEdge = app.tabBars.firstMatch.frame.minY - 8
+        let viewport = reachableViewport(in: app, appFrame: appFrame, upperEdge: upperEdge, lowerEdge: lowerEdge)
+        return element.frame.intersection(viewport)
+    }
+
+    @MainActor private func reachableViewport(
+        in app: XCUIApplication, appFrame: CGRect, upperEdge: CGFloat, lowerEdge: CGFloat
+    ) -> CGRect {
         let list = app.collectionViews.firstMatch
-        var viewport = list.exists ? list.frame.intersection(app.frame) : app.frame
-        let lowerEdge = min(viewport.maxY, app.tabBars.firstMatch.frame.minY - 8)
-        viewport.origin.y = max(viewport.minY, app.navigationBars.firstMatch.frame.maxY + 8)
-        viewport.size.height = max(0, lowerEdge - viewport.minY)
-        return element.frame.intersection(viewport.insetBy(dx: 8, dy: 0))
+        var viewport = list.exists ? list.frame.intersection(appFrame) : appFrame
+        let bottom = min(viewport.maxY, lowerEdge)
+        viewport.origin.y = max(viewport.minY, upperEdge)
+        viewport.size.height = max(0, bottom - viewport.minY)
+        return viewport.insetBy(dx: 8, dy: 0)
     }
 
     @MainActor private func reach(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0 ..< 24 {
+            let appFrame = app.frame
             let upperEdge = app.navigationBars.firstMatch.frame.maxY + 8
             let lowerEdge = app.tabBars.firstMatch.frame.minY - 8
-            let target = element.exists ? element.frame : .zero
-            let visible = element.exists ? reachableArea(element, in: app) : .zero
+            let targetExists = element.exists
+            let target = targetExists ? element.frame : .zero
+            let visible = targetExists ? target.intersection(reachableViewport(
+                in: app, appFrame: appFrame, upperEdge: upperEdge, lowerEdge: lowerEdge
+            )) : .zero
             if visible.width >= 24, visible.height >= 24, element.isHittable {
                 return
             }
@@ -269,11 +283,11 @@ final class OrganizationUITests: XCTestCase {
             let distance = target.isEmpty ? 120 : min(max(24, missing), 120)
             let startY = movingUp ? lowerEdge - 24 : upperEdge + 24
             let origin = app.coordinate(withNormalizedOffset: .zero)
-            origin.withOffset(CGVector(dx: app.frame.width / 2, dy: startY - app.frame.minY)).press(
+            origin.withOffset(CGVector(dx: appFrame.width / 2, dy: startY - appFrame.minY)).press(
                 forDuration: 0.1,
                 thenDragTo: origin.withOffset(CGVector(
-                    dx: app.frame.width / 2,
-                    dy: startY + (movingUp ? -distance : distance) - app.frame.minY
+                    dx: appFrame.width / 2,
+                    dy: startY + (movingUp ? -distance : distance) - appFrame.minY
                 ))
             )
         }
