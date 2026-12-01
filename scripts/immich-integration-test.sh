@@ -5,6 +5,7 @@ MODE=serial
 case "${1:-}:$#" in
   :0) ;;
   --pull-current:1) MODE=pull ;;
+  --list-current-images:1) MODE=images ;;
   --cleanup-worker:1) MODE=cleanup ;;
   --worker:3)
     MODE=worker
@@ -52,6 +53,9 @@ worker_stage compose-config
 "${COMPOSE[@]}" --profile '*' config --format json | uv run --no-project python "$ROOT/scripts/check-immich-test-compose.py"
 if [[ "$MODE" == pull ]]; then
   exec bash "$ROOT/scripts/pull-test-images.sh" "${COMPOSE[@]}"
+fi
+if [[ "$MODE" == images ]]; then
+  exec "${COMPOSE[@]}" config --images
 fi
 if [[ "$MODE" == worker ]]; then
   if [[ "${SUWOP_IMMICH_WORKER_SUPERVISOR_PID:-}" != "$PPID" ]]; then
