@@ -123,155 +123,81 @@ import SuwopShell
         )
     }
 
+    // swiftlint:disable:next cyclomatic_complexity - Keep dispatch exhaustive without fallback families.
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
-        if operation.type == "httpDeletion" {
-            return try await transferDeletion(operation.data ?? .null, context: context)
+        let route = operation.kind?.appleShellRoute
+        if route != .transferDeletion, route != .amazonUpload {
+            try context.requireOwner(presentationEpoch)
+            try operation.checkCancellation()
         }
-        if operation.type == "amazonUpload" {
-            // Makes the same owner/cancellation checks, reporting them as unsent.
-            return try await amazonUpload(operation.data ?? .null, context: context)
-        }
-        return try await executeChecked(operation, context: context)
-    }
-
-    private func executeChecked(
-        _ operation: ShellOperation,
-        context: ContentPresentationContext
-    ) async throws -> JSONValue {
-        try context.requireOwner(presentationEpoch)
+        let type = operation.type
+        guard let route else { throw SuwopError("未知の入出力要求です: \(type)") }
         let data = operation.data ?? .null
-        try operation.checkCancellation()
-        if operation.type == "randomId" {
+        switch route {
+        case .transferDeletion:
+            return try await transferDeletion(data, context: context)
+        case .amazonUpload:
+            // Makes the same owner/cancellation checks, reporting them as unsent.
+            return try await amazonUpload(data, context: context)
+        case .randomId:
             return .string(UUID().uuidString)
-        }
-        if operation.type == "wait" {
+        case .wait:
             let milliseconds = try data["milliseconds"].decode(UInt32.self)
             try await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
             return .null
-        }
-        if operation.type == "confirmUploadResume" {
+        case .confirmUploadResume:
             return try await .from(confirmation.resumeUpload(
                 data["prompt"].decode(UploadResumePrompt.self),
                 context: context
             ))
-        }
-        if operation.type == "confirmTrash" {
+        case .confirmTrash:
             return try await .from(confirmation.changeTrash(data["prompt"].decode(TrashPrompt.self), context: context))
-        }
-        if operation.type == "confirmForgetUpload" {
+        case .confirmForgetUpload:
             return try await .from(confirmation.forgetUpload(
                 data["prompt"].decode(UploadForgetPrompt.self),
                 context: context
             ))
-        }
-        if operation.type == "confirmForgetUploadIntent" {
+        case .confirmForgetUploadIntent:
             return try await .from(confirmation
                 .forgetUploadIntent(data["prompt"].decode(UploadIntentForgetPrompt.self), context: context))
-        }
-        if operation.type == "inspectCurrentImage" {
+        case .inspectCurrentImage:
             return try .from(CurrentImageInspector.facts(requiredString(data, "path")))
-        }
-        if operation.type == "inspectImageEncoding" {
+        case .inspectImageEncoding:
             return try await .from(CurrentImageRendering.inspect(requiredString(data, "path")))
-        }
-        if operation.type == "renderCurrentImage" {
+        case .renderCurrentImage:
             return try await .from(CurrentImageRendering.render(
                 requiredString(data, "path"),
                 plan: data["plan"].decode(CurrentImageRenderPlan.self),
                 destination: requiredString(data, "destination")
             ))
+        case .readCredential:
+            let account = try requiredString(data, "account")
+            return try await .string(NativeKeychainRead.run { try Credentials.read(account) })
+        case .amazon: return try await amazonEffect(type, data: data, context: context)
+        case .livePair: return try await livePairEffect(operation, data: data, context: context)
+        case .appleJournal: return try await appleJournalEffect(type, data: data, context: context)
+        case .state: return try await stateEffect(type, data: data)
+        case .protectedPhotos: return try await protectedEffect(type, data: data)
+        case .immichLocked: return try await immichLockedEffect(type, data: data, http: http)
+        case .ordinarySelected: return try await OrdinarySelectedEffects.execute(
+                type, data: data, access: ordinarySelectedAccess, http: http, context: context
+            )
+        case .credential: return try credentialEffect(type, data: data)
+        case .externalImport: return try await importEffect(type, data: data, context: context)
+        case .file: return try await fileEffect(type, data: data, context: context)
+        case .photo: return try await photoEffect(type, data: data, context: context)
+        case .album: return try await albumEffect(type, data: data, context: context)
+        case .hashFile: return try await .from(ApplePhotosStore.hash(URL(fileURLWithPath: requiredString(
+                data,
+                "path"
+            ))))
+        case .http: return try await authorizedHTTP(data.decode(HttpRequest.self), context: context)
+        case .editing: return try await editingEffect(type, data: data, context: context)
         }
-        return try await dispatchProviderEffect(operation, data: data, context: context)
     }
 }
 
 extension AppleShell {
-    private func dispatchProviderEffect(
-        _ operation: ShellOperation, data: JSONValue, context: ContentPresentationContext
-    ) async throws -> JSONValue {
-        if operation.type == "readCredential" {
-            let account = try requiredString(data, "account")
-            return try await .string(NativeKeychainRead.run { try Credentials.read(account) })
-        }
-        if ["amazonHttp", "amazonHashFile", "removeAmazonCredential"].contains(operation.type) {
-            return try await amazonEffect(operation.type, data: data, context: context)
-        }
-        return try await livePairEffect(operation, data: data, context: context)
-    }
-
-    func dispatchOrdinary(
-        _ operation: ShellOperation, data: JSONValue, context: ContentPresentationContext
-    ) async throws -> JSONValue {
-        switch operation.type {
-        case "confirmImmichArchive", "confirmImmichVisibility", "confirmAppleVisibility", "appleVisibilityApply",
-             "appleVisibilityInspect",
-             "confirmAppleTrash", "appleTrashApply", "appleTrashInspect": try await appleJournalEffect(
-                operation.type,
-                data: data,
-                context: context
-            )
-        case "readState", "readStateVersioned", "persist", "persistIfCurrent", "authenticateProtected",
-             "readProtectedImage",
-             "publishProtectedImage",
-             "releaseProtectedImages", "releaseProtectedImage", "readImmichLockedImage", "publishImmichLockedImage",
-             "releaseImmichLockedImages", "releaseImmichLockedImage", "scheduleImmichLockedExpiry",
-             "scheduleImmichLockedCheck", "inspectImmichLockedVideoStorage", "readImmichLockedVideo",
-             "prepareImmichLockedVideo", "releaseImmichLockedVideo", "releaseImmichLockedVideos",
-             "retireImmichLockedVideoPending", "renewImmichLockedVideoAcquisition",
-             "scheduleImmichLockedVideoAcquisitionExpiry", "quiesceImmichLockedVideo",
-             "inspectImmichLockedLiveStorage", "readImmichLockedLiveMember", "prepareImmichLockedLive",
-             "renewImmichLockedLiveAcquisition", "scheduleImmichLockedLiveAcquisitionExpiry",
-             "publishImmichLockedLive", "releaseImmichLockedLive", "releaseImmichLockedLives",
-             "quiesceImmichLockedLive", "capturePrivateMediaKey", "drainCapturedPrivateMedia",
-             "readOrdinarySelectedImage", "publishOrdinarySelectedImage", "releaseOrdinarySelectedImage",
-             "releaseOrdinarySelectedImages":
-            try await appStateEffect(operation.type, data: data, context: context)
-        case "readCredential", "saveCredential", "removeCredential": try credentialEffect(
-                operation.type,
-                data: data
-            )
-        case "importHttp", "stageImportFiles", "resolveImportResource", "releaseImportStaging", "appleImportStaged",
-             "appleImportReadback":
-            try await importEffect(operation.type, data: data, context: context)
-        case "sharingWorkspace", "workspace", "cleanup", "copyFile", "shareFiles",
-             "playMedia": try await fileEffect(
-                operation.type,
-                data: data,
-                context: context
-            )
-        case "appleScan", "appleExport", "appleImport", "appleTrash", "appleFavorite", "appleCurrentImage",
-             "appleCurrentMedia", "prepareCurrentLive", "prepareCurrentMovie", "inspectCurrentMediaFile",
-             "appleMetadata", "appleMetadataObserve", "appleMetadataVerified",
-             "appleMetadataBatchVerified": try await photoEffect(
-                operation.type,
-                data: data,
-                context: context
-            )
-        case "appleAlbums", "appleAlbumCreate", "appleAlbumEdit", "appleCollectionEdit": try await albumEffect(
-                operation.type,
-                data: data,
-                context: context
-            )
-        default: try await dispatchNativeUtility(operation, data: data, context: context)
-        }
-    }
-
-    private func dispatchNativeUtility(
-        _ operation: ShellOperation, data: JSONValue, context: ContentPresentationContext
-    ) async throws -> JSONValue {
-        switch operation.type {
-        case "hashFile": return try await .from(ApplePhotosStore.hash(URL(fileURLWithPath: requiredString(
-                data,
-                "path"
-            ))))
-        case "http": return try await authorizedHTTP(data.decode(HttpRequest.self), context: context)
-        case "appleEditOpen", "appleEditSave", "appleEditClose", "editImage",
-             "appleReversionInspect", "appleRevert", "confirmReversion", "confirmPasteEdits", "appleEditInspect":
-            return try await editingEffect(operation.type, data: data, context: context)
-        default: throw SuwopError("未知の入出力要求です: \(operation.type)")
-        }
-    }
-
     private func editingEffect(
         _ type: String, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
@@ -392,25 +318,6 @@ private extension AppleShell {
             return .null
         default: throw SuwopError("未知の Keychain 入出力です。")
         }
-    }
-
-    func appStateEffect(
-        _ type: String,
-        data: JSONValue,
-        context: ContentPresentationContext
-    ) async throws -> JSONValue {
-        if OrdinarySelectedEffects.types.contains(type) {
-            return try await OrdinarySelectedEffects.execute(
-                type, data: data, access: ordinarySelectedAccess, http: http, context: context
-            )
-        }
-        if ["readState", "readStateVersioned", "persist", "persistIfCurrent"].contains(type) {
-            return try await stateEffect(type, data: data)
-        }
-        if type == "capturePrivateMediaKey" || type == "drainCapturedPrivateMedia" || type.contains("ImmichLocked") {
-            return try await immichLockedEffect(type, data: data, http: http)
-        }
-        return try await protectedEffect(type, data: data)
     }
 
     func protectedEffect(_ type: String, data: JSONValue) async throws -> JSONValue {

@@ -2,11 +2,6 @@ import Foundation
 import SuwopShell
 
 @MainActor enum OrdinarySelectedEffects {
-    static let types: Set<String> = [
-        "readOrdinarySelectedImage", "publishOrdinarySelectedImage",
-        "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages",
-    ]
-
     static func execute(
         _ type: String,
         data: JSONValue,
