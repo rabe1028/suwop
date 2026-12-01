@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+actual="$(cd "$ROOT" && uv run --no-project python -c 'import sys; print(sys.version.split()[0])')"
+if [[ "$actual" != 3.12.13 ]]; then
+  echo "Expected Python 3.12.13; got $actual." >&2
+  exit 1
+fi
 TEMP="$(mktemp -d)"
 trap 'rm -rf "$TEMP"' EXIT
 export SUWOP_TOOL_PROBE="$TEMP/cargo-completed"
