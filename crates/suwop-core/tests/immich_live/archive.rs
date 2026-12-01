@@ -118,7 +118,7 @@ fn ordinary_roundtrip(media: FixtureMedia) -> Result<(), String> {
     .into_iter()
     .enumerate()
     {
-        verify_hint(&core, &key, to, &shell.diagnostics.trace)?;
+        verify_hint(&core, &key, to, &shell)?;
         super::visibility::wait_for_stable_asset(
             &agent,
             &session.request(&format!("assets/{}", key.asset_id), "GET", None),
@@ -401,14 +401,14 @@ fn recover_scan_revision_race(
             journal
         );
     }
-    verify_hint(core, key, next, &shell.diagnostics.trace)
+    verify_hint(core, key, next, shell)
 }
 
 fn verify_hint(
     core: &Core<Suwop>,
     key: &AssetKey,
     to: ImmichArchiveDestination,
-    trace: &[Value],
+    shell: &ArchiveShell<'_>,
 ) -> Result<(), String> {
     let view = core.view();
     let hint = view
@@ -429,10 +429,31 @@ fn verify_hint(
         .iter()
         .find(|s| s.assets.iter().any(|a| &a.key == key))
         .map(|s| &s.access);
+    let trace = &shell.diagnostics.trace;
+    let evidence_write_failed = if hint.to != Some(to)
+        && let Some(directory) = std::env::var_os("SUWOP_NATIVE_LIVE_EVIDENCE_DIR")
+    {
+        let path = std::path::PathBuf::from(directory)
+            .join(format!("archive-hint-{}.json", shell.media.name()));
+        let evidence = json!({
+            "expected": to,
+            "actual": hint.to,
+            "reason": hint.reason,
+            "stack": asset.immich_stack,
+            "visibility": asset.immich_visibility,
+            "inventoryComplete": asset.inventory_complete,
+            "originals": asset.originals().count(),
+            "scanAccess": scan_access,
+            "safeTrace": trace,
+        });
+        std::fs::write(path, evidence.to_string()).is_err()
+    } else {
+        false
+    };
     assert_eq!(
         hint.to,
         Some(to),
-        "reason={:?}, stack={:?}, visibility={:?}, inventoryComplete={}, originals={}, scanAccess={scan_access:?}, safeTrace={trace:?}",
+        "reason={:?}, stack={:?}, visibility={:?}, inventoryComplete={}, originals={}, scanAccess={scan_access:?}, safeTrace={trace:?}, evidenceWriteFailed={evidence_write_failed}",
         hint.reason,
         asset.immich_stack,
         asset.immich_visibility,

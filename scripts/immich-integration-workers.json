@@ -1,0 +1,24 @@
+[
+  [
+    "archive::real_pin_unset_archive_roundtrip_preserves_two_albums_and_original",
+    "live_graph::ordinary_selected_read::real_ordinary_selected_stills_preserve_locked_journal_without_related_reads_or_writes",
+    "live_graph::paired_visibility::real_paired_visibility_lock_restore_preserves_graph_and_originals",
+    "live_graph::private_video::real_private_video_originals_are_pin_bound_read_only_and_cleanup_drift",
+    "live_graph::real_api_linked_video_graph_observations_preserve_originals",
+    "live_graph::selected_recovery::real_legacy_image_inspect_records_linked_selected_state_without_replay",
+    "visibility::real_immich_single_image_visibility_removes_two_owned_albums_and_never_restores_them",
+    "visibility::selected_video::real_selected_video_pin_writes_preserve_nonselected_native_graph_and_originals"
+  ],
+  [
+    "archive::real_metadata_pair_parent_archive_preserves_downloaded_native_pair",
+    "archive::real_native_selected_motion_preserves_parents_albums_and_originals",
+    "archive::real_ordinary_selected_motion_preserves_locked_parent",
+    "archive::real_pin_unset_selected_live_parent_preserves_motion_and_other_parent",
+    "archive::real_pin_unset_video_archive_roundtrip_preserves_two_albums_and_original",
+    "live_graph::private_live::real_private_live_pair_originals_are_pin_bound_read_only_and_reject_drift",
+    "live_graph::selected_recovery::live_resource_plan::real_live_resource_plan_observes_shared_motion_without_mutation_authority",
+    "real_dedicated_pin_session_locked_read_and_local_close",
+    "real_immich_upload_gps_list_download_stack_sidecar_and_trash",
+    "visibility::write_contract::real_exact_release_native_image_write_gate_preserves_related_resources"
+  ]
+]

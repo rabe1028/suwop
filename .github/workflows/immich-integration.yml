@@ -14,6 +14,10 @@ on:
         description: Allow this job to save the shared caches on main.
         default: false
         type: boolean
+      parallel:
+        description: Verify the current Immich release in two isolated environments.
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -48,9 +52,15 @@ jobs:
         # login only falls back to anonymous pulls.
         run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin || echo "::warning::GHCR login failed; pulling anonymously"
       - name: Verify the pinned server contract
+        if: ${{ !inputs.parallel }}
         env:
           SUWOP_NATIVE_LIVE_EVIDENCE_DIR: ${{ runner.temp }}/${{ inputs.project }}
         run: make integration
+      - name: Verify the current server in parallel
+        if: ${{ inputs.parallel }}
+        env:
+          SUWOP_NATIVE_LIVE_EVIDENCE_DIR: ${{ runner.temp }}/${{ inputs.project }}
+        run: uv run --no-project python -B scripts/immich-integration-workers.py
       - name: Preserve safe per-release integration evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

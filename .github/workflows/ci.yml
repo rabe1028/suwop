@@ -127,6 +127,7 @@ jobs:
       version: v3.3.3
       project: suwop-ci-333
       save-cache: true
+      parallel: true
 
   # Require each job to complete successfully, including if one never starts.
   immich-api:
