@@ -24,6 +24,8 @@ fn real_selected_video_pin_writes_preserve_nonselected_native_graph_and_original
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(30)))
+        // Start a fresh connection after the five-second queue observation window.
+        .max_idle_age(Duration::from_secs(3))
         .build()
         .into();
     let fixture = Fixture::setup(&agent, &root)?;
@@ -136,7 +138,11 @@ fn exercise_selected(
                 ImmichVisibility::Timeline => "timeline",
                 ImmichVisibility::Archive => "archive",
             };
-            let after = fixture.observe(agent, &directory, label, Some((index, expected)))?;
+            let after = fixture
+                .observe(agent, &directory, label, Some((index, expected)))
+                .map_err(|error| {
+                    format!("Selected VIDEO {index} {label} post-write observation: {error}")
+                })?;
             compare_nonselected(&before, &after, index)?;
             assert!(
                 !core.view().ordinary_content_keys.contains(&key),
