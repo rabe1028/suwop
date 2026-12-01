@@ -7,7 +7,7 @@ final class MetadataParityUITests: XCTestCase {
         app.launch()
         guard ready(app) else { return }
         let save = app.buttons["saveMetadata"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(save, timeout: 5))
         guard selectField("説明", app) else { return }
         let scope = app.staticTexts["metadataDescriptionScope"]
         guard reveal(scope, app) else { return }
@@ -22,14 +22,14 @@ final class MetadataParityUITests: XCTestCase {
         XCTAssertTrue(save.isHittable)
         save.tap()
         let persisted = app.staticTexts["metadataPersistedDescription"]
-        XCTAssertTrue(persisted.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForElement(persisted, timeout: 10))
         let written = NSPredicate(format: "label == %@", "generated caption")
         expectation(for: written, evaluatedWith: persisted)
         waitForExpectations(timeout: 10)
         XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
         app.buttons["restartMetadataFixture"].tap()
         guard ready(app) else { return }
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(save, timeout: 5))
         expectation(for: written, evaluatedWith: persisted)
         waitForExpectations(timeout: 10)
         let undo = app.buttons["undoMetadata"].firstMatch
@@ -48,7 +48,7 @@ final class MetadataParityUITests: XCTestCase {
         app.launch()
         guard ready(app) else { return }
         let save = app.buttons["saveMetadata"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(save, timeout: 5))
         guard selectField("日時", app) else { return }
         guard replace(app.textFields["metadataDate"], with: "2024-03-10T02:30:00", app) else { return }
         guard dismissKeyboard(app) else { return }
@@ -92,18 +92,18 @@ final class MetadataParityUITests: XCTestCase {
         guard reveal(choosePlace, app) else { return false }
         choosePlace.tap()
         let query = app.textFields["metadataPlaceQuery"]
-        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(query, timeout: 5))
         query.tap()
         query.typeText("generated place")
         let search = app.buttons["metadataPlaceSearch"]
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(search, timeout: 5))
         XCTAssertTrue(search.isHittable)
         search.tap()
         let place = app.buttons["生成した場所"]
-        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(place, timeout: 5))
         place.tap()
         let usePlace = app.buttons["metadataUsePlace"]
-        XCTAssertTrue(usePlace.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(usePlace, timeout: 5))
         XCTAssertTrue(usePlace.isEnabled)
         usePlace.tap()
         XCTAssertTrue(query.waitForNonExistence(timeout: 5))
@@ -112,7 +112,7 @@ final class MetadataParityUITests: XCTestCase {
 
     @MainActor private func ready(_ app: XCUIApplication) -> Bool {
         let ready = app.staticTexts["metadataFixtureReady"]
-        guard ready.waitForExistence(timeout: 20) else {
+        guard waitForElement(ready, timeout: 20) else {
             let failure = app.staticTexts["metadataFixtureFailure"]
             XCTFail("Metadata Core initialization failed: \(failure.exists ? failure.label : app.debugDescription)")
             return false
@@ -155,7 +155,7 @@ final class MetadataParityUITests: XCTestCase {
         // AX captures identify the SwiftUI Form as this collection view. Scroll
         // its gutter rather than the whole fixture or the nested TextEditor.
         let form = app.collectionViews.firstMatch
-        guard form.waitForExistence(timeout: 5) else { XCTFail("Metadata Form is missing")
+        guard waitForElement(form, timeout: 5) else { XCTFail("Metadata Form is missing")
             return false
         }
         for _ in 0 ..< 10 {
@@ -199,10 +199,14 @@ final class MetadataParityUITests: XCTestCase {
         return CGRect(x: frame.minX, y: top, width: frame.width, height: bottom - top).insetBy(dx: 12, dy: 12)
     }
 
+    @MainActor private func waitForElement(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        element.exists || element.waitForExistence(timeout: timeout)
+    }
+
     @MainActor private func dismissKeyboard(_ app: XCUIApplication) -> Bool {
         guard app.keyboards.firstMatch.exists else { return true }
         let form = app.collectionViews.firstMatch
-        guard form.waitForExistence(timeout: 5) else { XCTFail("Metadata Form is missing")
+        guard waitForElement(form, timeout: 5) else { XCTFail("Metadata Form is missing")
             return false
         }
         let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.4))
