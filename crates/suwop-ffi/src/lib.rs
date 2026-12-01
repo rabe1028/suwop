@@ -7,7 +7,7 @@ use crux_core::{
     bridge::{Bridge, JsonFfiFormat},
 };
 use md5::Digest as _;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use sha1::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -258,10 +258,9 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             return color_plan(input);
         }
         15 => {
-            let value: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
-            input_limits::admit_catalog(&value, input.len())?;
+            input_limits::admit_catalog_input(input)?;
             return suwop_local_store::dispatch(
-                serde_json::from_value(value).map_err(|e| e.to_string())?,
+                serde_json::from_str(input).map_err(|e| e.to_string())?,
             );
         }
         _ => {}
@@ -283,16 +282,17 @@ fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String
             .map_err(|e| e.to_string())?,
         1 => {
             #[derive(serde::Deserialize)]
-            struct Response {
+            struct Response<'a> {
                 id: u32,
-                response: Value,
+                #[serde(borrow)]
+                response: &'a RawValue,
             }
-            let response: Response = serde_json::from_str(input).map_err(|e| e.to_string())?;
-            input_limits::admit_reply(&runtime.bulk_replies, response.id, input.len())?;
+            input_limits::admit_reply_input(&runtime.bulk_replies, input)?;
+            let response: Response<'_> = serde_json::from_str(input).map_err(|e| e.to_string())?;
             bridge
                 .resolve(
                     crux_core::bridge::EffectId(response.id),
-                    &serde_json::to_vec(&response.response).map_err(|e| e.to_string())?,
+                    response.response.get().as_bytes(),
                     &mut output,
                 )
                 .map_err(|e| e.to_string())?;
