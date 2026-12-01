@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+MEASUREMENT=0
+if [[ "$#" -eq 1 && "$1" == "--measure" ]]; then
+  MEASUREMENT=1
+  : "${SUWOP_IMMICH_MEASUREMENT_BINARY:?a measurement run requires its test binary}"
+elif [[ "$#" -ne 0 ]]; then
+  printf 'Unknown integration test argument\n' >&2
+  exit 1
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export IMMICH_TEST_PROJECT="${IMMICH_TEST_PROJECT:-suwop-rust-test}"
@@ -27,6 +36,15 @@ trap cleanup EXIT
 "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
 bash "$ROOT/scripts/pull-test-images.sh" "${COMPOSE[@]}"
 "${COMPOSE[@]}" up -d --pull never
+
+if [[ "${IMMICH_TEST_PORT}" == "0" && "$MEASUREMENT" == "1" ]]; then
+  endpoint="$("${COMPOSE[@]}" port immich-server 2283)"
+  if [[ ! "$endpoint" =~ ^127\.0\.0\.1:([0-9]+)$ ]]; then
+    printf 'Expected one dynamically published loopback port\n' >&2
+    exit 1
+  fi
+  export SUWOP_IMMICH_URL="http://$endpoint"
+fi
 
 if ! SUWOP_IMMICH_API_KEY="$(uv run --no-project python "$ROOT/scripts/bootstrap_immich.py")"; then
   "${COMPOSE[@]}" ps >&2 || true
@@ -66,7 +84,14 @@ if [[ "$IMMICH_VERSION" == v3.2.4 ]]; then
   TEST_ARGS+=(--skip real_live_resource_plan_observes_shared_motion_without_mutation_authority)
   TEST_ARGS+=(--skip visibility::real_immich_single_image_visibility_removes_two_owned_albums_and_never_restores_them)
 fi
-cargo test --locked -p suwop-core --test immich_live -- "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/applicable-tests.txt"
+run_cases() {
+  if [[ "$MEASUREMENT" == "1" ]]; then
+    (cd "$ROOT/crates/suwop-core"; "$SUWOP_IMMICH_MEASUREMENT_BINARY" "$@")
+  else
+    cargo test --locked -p suwop-core --test immich_live -- "$@"
+  fi
+}
+run_cases "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/applicable-tests.txt"
 uv run --no-project python - <<'LIST'
 import os
 from pathlib import Path
@@ -82,4 +107,13 @@ if os.environ["IMMICH_VERSION"] == "v3.3.3":
 if len(names) != expected or not all(any(name.endswith(case) for name in names) for case in required):
     raise SystemExit("Applicable integration case list does not match the explicit release matrix")
 LIST
-cargo test --locked -p suwop-core --test immich_live -- "${TEST_ARGS[@]}"
+if [[ "$MEASUREMENT" == "1" ]]; then
+  printf '%s\n' "$SUWOP_IMMICH_URL" > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/measurement-url.txt"
+  if [[ -n "${SUWOP_IMMICH_MEASUREMENT_EXCLUSIONS:-}" ]]; then
+    while IFS= read -r excluded; do
+      TEST_ARGS+=(--skip "$excluded")
+    done < "$SUWOP_IMMICH_MEASUREMENT_EXCLUSIONS"
+  fi
+  run_cases "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/worker-tests.txt"
+fi
+run_cases "${TEST_ARGS[@]}"

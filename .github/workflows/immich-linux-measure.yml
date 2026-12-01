@@ -1,0 +1,54 @@
+name: Measure Immich
+on:
+  push:
+    branches: [codex/measure-immich-linux]
+    paths:
+      - .github/workflows/immich-linux-measure.yml
+      - scripts/measure-immich-workers.py
+      - scripts/immich-integration-test.sh
+      - scripts/immich-worker-cases.json
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  crossover:
+    name: Immich 1 vs 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 33
+    env:
+      CARGO_BUILD_JOBS: '2'
+      NEXTEST_PROFILE: ci
+      IMMICH_VERSION: v3.3.3
+      IMMICH_DIGEST: sha256:bae7664ff3aa4c2c1fcbdcdd86b40b105643c5f861f3e6a770fc760089f25862
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        timeout-minutes: 2
+      - uses: ./.github/actions/setup-ci
+        timeout-minutes: 5
+        with:
+          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-immich-integration
+          save-cache: 'false'
+      - name: Authenticate image pulls
+        timeout-minutes: 1
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin || echo "::warning::GHCR login failed; pulling anonymously"
+      - name: Pull pinned images
+        timeout-minutes: 4
+        run: |
+          bash scripts/pull-test-images.sh docker compose -p suwop-measure-pull -f docker/immich-test/docker-compose.yml
+      - name: Compare one and two isolated environments
+        timeout-minutes: 18
+        run: |
+          uv run --no-project python scripts/measure-immich-workers.py "$RUNNER_TEMP/immich-measurement"
+      - name: Preserve timing and case results
+        if: always()
+        timeout-minutes: 2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: immich-crossover-${{ github.sha }}
+          path: ${{ runner.temp }}/immich-measurement/timings.json
+          if-no-files-found: warn
+          retention-days: 14
