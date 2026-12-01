@@ -122,13 +122,17 @@ else
     stage build xcodebuild "${ARGS[@]}" build-for-testing
 fi
 if [[ -n "$LANE" ]]; then
-    stage enumerate xcodebuild "${ARGS[@]}" test-without-building -enumerate-tests \
-        -test-enumeration-style flat -test-enumeration-format json \
-        -test-enumeration-output-path "$ARTIFACTS/registered-raw.json"
-    stage inventory uv run --no-project python scripts/vrt_lanes.py inventory \
-        "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json"
-    # UI lanes enumerate every test; organization/selection classes each have one
-    # explicit owner and remaining tests balance deterministically by duration.
+    if [[ "$LANE" == host-snapshots ]]; then
+        stage enumerate xcodebuild "${ARGS[@]}" test-without-building -enumerate-tests \
+            -test-enumeration-style flat -test-enumeration-format json \
+            -test-enumeration-output-path "$ARTIFACTS/registered-raw.json"
+        stage inventory uv run --no-project python scripts/vrt_lanes.py inventory \
+            "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json"
+    else
+        # The VRT gate compares these shard inputs to the host's runtime inventory.
+        stage product-inventory uv run --no-project python scripts/simulator_products.py vrt-inventory \
+            "$SUWOP_SIMULATOR_PRODUCTS" "$ARTIFACTS/registered-tests.json"
+    fi
     stage select uv run --no-project python scripts/vrt_lanes.py select "$ARTIFACTS" "$LANE"
     ONLY=()
     while IFS= read -r selected; do ONLY+=("-only-testing:$selected"); done < "$ARTIFACTS/only-testing.txt"

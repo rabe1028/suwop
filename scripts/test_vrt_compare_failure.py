@@ -30,6 +30,7 @@ uv() {
         vrt.py:device) cat > /dev/null; echo MOCK-VRT-DEVICE ;;
         vrt_lanes.py:begin) : ;;
         simulator_products.py:prepare-vrt) echo fixture.xctestrun ;;
+        simulator_products.py:vrt-inventory) cp "$MOCK_REGISTERED" "$3" ;;
         *) "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" "$@" ;;
     esac
 }
@@ -37,7 +38,6 @@ xcodebuild() {
     if [[ "$1" == -version ]]; then printf 'Xcode 26.4.1\nBuild version 17E202\n'; return; fi
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -test-enumeration-output-path) cp "$MOCK_ENUMERATION" "$2"; return ;;
             -resultBundlePath)
                 if [[ "$MOCK_RESULT" != missing ]]; then mkdir "$2"; fi
                 echo 'original compare log'
@@ -97,6 +97,11 @@ class CompareFailureTests(unittest.TestCase):
         (commands / "xcrun").chmod(0o755)
         (root / "shims").write_text(SHIMS)
         (root / "tests.json").write_text(payload)
+        registered = root / "registered.json"
+        lanes.write(
+            registered,
+            {"schema_version": 1, "bundles": enumerate_inventory(lanes.read(ENUMERATION))},
+        )
         scripts = root / "scripts"
         scripts.mkdir()
         (scripts / "vrt.sh").write_bytes((vrt.ROOT / "scripts/vrt.sh").read_bytes())
@@ -109,7 +114,7 @@ class CompareFailureTests(unittest.TestCase):
                 "BASH_ENV": str(root / "shims"),
                 "MOCK_PYTHON": sys.executable,
                 "MOCK_SCRIPTS": str(vrt.ROOT / "scripts"),
-                "MOCK_ENUMERATION": str(ENUMERATION),
+                "MOCK_REGISTERED": str(registered),
                 "MOCK_INVENTORY": str(root / "tests.json"),
                 "MOCK_RESULT": scenario,
                 "SUWOP_SIMULATOR_PRODUCTS": str(root / "prebuilt"),
