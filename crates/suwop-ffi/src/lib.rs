@@ -349,6 +349,8 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
     struct Thumbnail {
         address: String,
         key: String,
+        #[serde(default, rename = "allowHTTP")]
+        allow_http: bool,
         #[serde(rename = "assetID")]
         asset_id: String,
         #[serde(default)]
@@ -357,19 +359,16 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
         version: Option<suwop_core::immich::Version>,
     }
     let request: Thumbnail = serde_json::from_str(input).map_err(|e| e.to_string())?;
-    let session = suwop_core::immich::Session {
-        ordinary_content_guard: None,
-        ordinary_content_context: None,
-        endpoint: request.address,
-        key: request.key,
-        user_id: String::new(),
-        scope: String::new(),
-        version: request.version.unwrap_or(suwop_core::immich::Version {
+    let session = suwop_core::immich::Session::from_credentials(
+        &request.address,
+        &request.key,
+        request.allow_http,
+        request.version.unwrap_or(suwop_core::immich::Version {
             major: 2,
             minor: 0,
             patch: 0,
         }),
-    };
+    )?;
     serde_json::to_value(session.preview_request(&request.asset_id, request.preview)?)
         .map_err(|e| e.to_string())
 }
@@ -489,8 +488,70 @@ fn apple_visibility_check(input: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicBool, Ordering, check_cancelled, hash_reader};
+    use super::{AtomicBool, Ordering, check_cancelled, execute, hash_reader};
+    use serde_json::{Value, json};
     use std::io::{self, Read};
+
+    const ASSET_ID: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn thumbnail(address: &str, key: &str, allow_http: Option<bool>) -> Result<Value, String> {
+        let mut input = json!({"address": address, "key": key, "assetID": ASSET_ID});
+        if let Some(allow_http) = allow_http {
+            input["allowHTTP"] = json!(allow_http);
+        }
+        execute(7, &input.to_string())
+    }
+
+    #[test]
+    fn thumbnail_request_rejects_invalid_endpoints() {
+        for address in ["not an endpoint", "https://photos.example/api?unexpected=1"] {
+            assert!(thumbnail(address, "fixture-key", None).is_err());
+        }
+    }
+
+    #[test]
+    fn thumbnail_request_rejects_http_without_opt_in() {
+        for allow_http in [None, Some(false)] {
+            assert!(thumbnail("http://photos.example/api", "fixture-key", allow_http).is_err());
+        }
+    }
+
+    #[test]
+    fn thumbnail_request_rejects_empty_key() {
+        assert!(thumbnail("https://photos.example/api", "", None).is_err());
+    }
+
+    #[test]
+    fn thumbnail_request_rejects_malformed_key() {
+        for key in ["fixture\rkey", "fixture\nkey"] {
+            assert!(thumbnail("https://photos.example/api", key, None).is_err());
+        }
+    }
+
+    #[test]
+    fn thumbnail_request_accepts_https_and_opted_in_http() -> Result<(), String> {
+        for (address, allow_http, endpoint) in [
+            (
+                "https://photos.example/api",
+                None,
+                "https://photos.example/api",
+            ),
+            (
+                "http://photos.example/proxy/",
+                Some(true),
+                "http://photos.example/proxy/api",
+            ),
+        ] {
+            let request = thumbnail(address, "fixture-key", allow_http)?;
+            assert_eq!(request["method"], "GET");
+            assert_eq!(
+                request["url"],
+                format!("{endpoint}/assets/{ASSET_ID}/thumbnail?size=thumbnail")
+            );
+            assert_eq!(request["headers"]["x-api-key"], "fixture-key");
+        }
+        Ok(())
+    }
 
     #[test]
     fn stream_hashes_have_the_expected_signatures() -> Result<(), String> {

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out=Generated/CoreMLModels
 venv=Generated/coreml-venv
 expected=$(grep -A1 'pub const COREML_MODEL_SHA256' crates/suwop-core/src/inference.rs | grep -o '[0-9a-f]\{64\}')
-uv venv --allow-existing --quiet --python 3.12 "$venv"
+uv venv --allow-existing --quiet "$venv"
 uv pip install --quiet --python "$venv/bin/python" -r scripts/coreml/requirements.txt
 rm -rf "$out"
 uv run --no-project --python "$venv/bin/python" python scripts/coreml/convert.py "$out/packages" --verify "$expected"

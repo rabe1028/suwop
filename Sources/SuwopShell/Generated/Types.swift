@@ -1,6 +1,36 @@
 // Generated from Rust schema. Run make generate-types; do not edit.
 import Foundation
 
+extension ShellOperation {
+    static let completionEffects: Set<String> = [
+        "appleEditClose",
+        "appleTrashApply",
+        "appleVisibilityApply",
+        "cleanup",
+        "drainCapturedPrivateMedia",
+        "drainCapturedPrivateMediaBatch",
+        "endOrdinaryLivePairRead",
+        "persist",
+        "persistIfCurrent",
+        "readStateVersioned",
+        "releaseImmichLockedImage",
+        "releaseImmichLockedImages",
+        "releaseImmichLockedLive",
+        "releaseImmichLockedLives",
+        "releaseImmichLockedVideo",
+        "releaseImmichLockedVideos",
+        "releaseImportStaging",
+        "releaseOrdinaryLivePairImage",
+        "releaseOrdinarySelectedImage",
+        "releaseOrdinarySelectedImages",
+        "releaseProtectedImage",
+        "releaseProtectedImages",
+        "removeAmazonCredential",
+        "removeCredential",
+        "retireImmichLockedVideoPending",
+    ]
+}
+
 private struct GeneratedSchemaKey: CodingKey {
     let stringValue: String
     var intValue: Int? { nil }

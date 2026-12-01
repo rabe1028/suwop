@@ -107,55 +107,41 @@ jobs:
           mode: stop
           name: core-${{ matrix.profile }}
 
-  immich-api:
-    name: Immich API
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  immich-legacy:
+    name: Immich 3.2.4
+    uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
-      # Authenticated GHCR pulls get a higher rate limit than anonymous ones.
       packages: read
+    with:
+      version: v3.2.4
+      project: suwop-ci-324
+
+  immich-current:
+    name: Immich 3.3.3
+    uses: ./.github/workflows/immich-integration.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      version: v3.3.3
+      project: suwop-ci-333
+      save-cache: true
+
+  # Require each job to complete successfully, including if one never starts.
+  immich-api:
+    name: Immich API
+    needs: [immich-legacy, immich-current]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: always()
+    permissions: {}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Start CI resource metrics
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: start
-      - uses: ./.github/actions/setup-ci
-        with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-immich-integration
-      - name: Authenticate image pulls from GHCR
+      - name: Require both pinned server contracts to pass
         env:
-          GHCR_TOKEN: ${{ github.token }}
-        # Anonymous pulls hit GHCR's rate limit (main run 39887115193); a failed
-        # login only falls back to anonymous pulls.
-        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin || echo "::warning::GHCR login failed; pulling anonymously"
-      - name: Verify old-server ordinary, read, recovery and denied PIN writes
-        env:
-          IMMICH_VERSION: v3.2.4
-          IMMICH_TEST_PROJECT: suwop-ci-324
-          SUWOP_NATIVE_LIVE_EVIDENCE_DIR: ${{ runner.temp }}/suwop-integration-324
-        run: make integration
-      - name: Verify exact stable 3.3.3 PIN write contract and native graph preservation
-        env:
-          IMMICH_VERSION: v3.3.3
-          IMMICH_TEST_PROJECT: suwop-ci-333
-          SUWOP_NATIVE_LIVE_EVIDENCE_DIR: ${{ runner.temp }}/suwop-integration-333
-        run: make integration
-      - name: Preserve safe per-release integration evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: immich-integration-${{ github.sha }}
-          path: ${{ runner.temp }}/suwop-integration-*
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Stop CI resource metrics
-        if: always()
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: stop
-          name: immich-integration
+          LEGACY_RESULT: ${{ needs.immich-legacy.result }}
+          CURRENT_RESULT: ${{ needs.immich-current.result }}
+        run: test "$LEGACY_RESULT" = success && test "$CURRENT_RESULT" = success
 
   # Apple release slices → app builds and native acceptance.
   # Keep slices parallel. A cold slice alone can take 40 minutes on macos-15.
@@ -205,6 +191,8 @@ jobs:
     needs: apple-rust-slices
     runs-on: macos-15
     timeout-minutes: 60
+    env:
+      SUWOP_MACOS_DERIVED_DATA: DerivedData/macOS
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Start CI resource metrics
@@ -265,7 +253,32 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+      - name: Configure Swift cache
+        id: swift-cache
+        shell: bash
+        run: |
+          compiler="$(xcodebuild -version | shasum -a 256)"
+          prefix="swift-cas-v1-$RUNNER_OS-$RUNNER_ARCH-${compiler%% *}-"
+          printf 'key=%s%s\n' "$prefix" "$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            printf 'fallback=%s\n' "$prefix" >> "$GITHUB_OUTPUT"
+          fi
+          cat > "$RUNNER_TEMP/swift-cache.xcconfig" <<EOF
+          COMPILATION_CACHE_ENABLE_CACHING = YES
+          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+          COMPILATION_CACHE_REMOTE_SERVICE_PATH =
+          COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/swift-cache
+          EOF
+      - name: Restore Swift cache
+        id: restore-swift
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
+          restore-keys: ${{ steps.swift-cache.outputs.fallback }}
       - name: Build simulator test products
+        env:
+          XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
         run: make simulator-products
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
@@ -279,6 +292,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      # Each week main seeds a fresh store to avoid carrying forward stale compiler objects.
+      - name: Save Swift cache
+        if: github.ref == 'refs/heads/main' && steps.restore-swift.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
       - name: Stop CI resource metrics
         if: always()
         uses: ./.github/actions/ci-metrics

@@ -11,6 +11,7 @@ mod apple_visibility;
 mod browser;
 mod browser_dates;
 mod browser_live;
+mod common;
 mod current_media;
 mod current_render_plan;
 mod current_sharing;

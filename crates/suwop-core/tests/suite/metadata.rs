@@ -1,3 +1,4 @@
+use super::common::{ID, SHA, asset as fixture_asset, snapshot};
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -11,55 +12,10 @@ use suwop_core::{
     metadata::{MetadataAction, MetadataChange, MetadataInput, normalize, prepare, targets},
 };
 
-const ID: &str = "11111111-1111-4111-8111-111111111111";
 const USER: &str = "22222222-2222-4222-8222-222222222222";
-const SHA: &str = "1111111111111111111111111111111111111111";
 
 fn asset(provider: Provider) -> StoredAsset {
-    StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider,
-            scope: if provider == Provider::Apple {
-                "apple"
-            } else {
-                "remote"
-            }
-            .into(),
-            asset_id: ID.into(),
-        },
-        name: "photo.jpg".into(),
-        captured_at: Some(10.0),
-        modified_at: Some(10.0),
-        revision: "before".into(),
-        resources: vec![PhotoResource {
-            id: "original".into(),
-            name: "photo.jpg".into(),
-            role: ResourceRole::Image,
-            sha1: Some(SHA.into()),
-            bytes: Some(12),
-        }],
-        is_favorite: true,
-        latitude: Some(1.0),
-        longitude: Some(2.0),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
-    }
-}
-fn snapshot(provider: Provider, access: ScanAccess) -> LibrarySnapshot {
-    let asset = asset(provider);
-    LibrarySnapshot {
-        provider,
-        scope: asset.key.scope.clone(),
-        assets: vec![asset],
-        access,
-        scanned_at: Some(10.0),
-    }
+    fixture_asset(provider, true)
 }
 fn date_input() -> MetadataInput {
     MetadataInput {
@@ -158,8 +114,8 @@ fn invalid_metadata_cannot_become_a_native_write() {
 
 #[test]
 fn metadata_requires_one_complete_provider_group_and_full_current_access() -> Result<(), String> {
-    let local = snapshot(Provider::Apple, ScanAccess::Full);
-    let remote = snapshot(Provider::Immich, ScanAccess::Full);
+    let local = snapshot(asset(Provider::Apple), ScanAccess::Full);
+    let remote = snapshot(asset(Provider::Immich), ScanAccess::Full);
     let mut snapshots = vec![local, remote];
     let keys = vec![asset(Provider::Apple).key, asset(Provider::Immich).key];
     assert!(prepare(&snapshots, &[], &keys, &date_input()).is_err());
@@ -207,7 +163,7 @@ fn fixture_state(provider: Provider, access: ScanAccess) -> SavedLibrary {
     SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
-        snapshots: vec![snapshot(provider, access)],
+        snapshots: vec![snapshot(asset(provider), access)],
         receipts: vec![TransferReceipt {
             id: "copy".into(),
             created_at: 10.0,
@@ -296,7 +252,7 @@ impl Native {
                 let record = self.apple_record(&normalize(input)?);
                 serde_json::to_value(LibrarySnapshot {
                     assets: vec![record],
-                    ..snapshot(Provider::Apple, ScanAccess::Full)
+                    ..snapshot(asset(Provider::Apple), ScanAccess::Full)
                 })
                 .map_err(|e| e.to_string())
             }
@@ -507,7 +463,7 @@ fn metadata_and_normal_refresh_preserve_unified_identity_but_not_the_old_deletio
     let mut state = fixture_state(Provider::Apple, ScanAccess::Full);
     state
         .snapshots
-        .push(snapshot(Provider::Immich, ScanAccess::Full));
+        .push(snapshot(asset(Provider::Immich), ScanAccess::Full));
     let core = Core::new_with(
         Suwop,
         Model {
@@ -642,7 +598,7 @@ fn metadata_keeps_known_partial_original_matches_without_inventing_unknown_hashe
     assert!(!source.fingerprints_complete());
     state
         .snapshots
-        .push(snapshot(Provider::Immich, ScanAccess::Full));
+        .push(snapshot(asset(Provider::Immich), ScanAccess::Full));
     let core = Core::new_with(
         Suwop,
         Model {
@@ -728,7 +684,7 @@ fn immich_adjusted_capture_date_precedes_the_file_timestamp_and_invalid_adjustme
 
 #[test]
 fn metadata_membership_does_not_join_separate_or_limited_snapshots() {
-    let first = snapshot(Provider::Apple, ScanAccess::Full);
+    let first = snapshot(asset(Provider::Apple), ScanAccess::Full);
     let mut second = first.clone();
     second.assets[0].key.asset_id = "second".into();
     let split = vec![first.clone(), second.clone()];

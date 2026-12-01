@@ -635,7 +635,9 @@ impl Runtime<'_> {
             .collect();
         let mut failures = 0;
         for (n, key) in keys.iter().enumerate() {
-            self.progress(&format!("原本を照合中 {} / {}", n + 1, keys.len()));
+            self.ctx.send_event(Event::FetchProgress {
+                status: format!("原本を照合中 {} / {}", n + 1, keys.len()),
+            });
             match self
                 .export(std::slice::from_ref(key), &format!("index-{n}"))
                 .await
@@ -644,28 +646,35 @@ impl Runtime<'_> {
                     self.replace_records(bundle.assets);
                 }
                 Err(error) if error == "cancelled" => {
-                    self.persist().await?;
+                    self.persist_with_progress(true).await?;
                     return Err(error);
                 }
                 Err(_) => failures += 1,
             }
             if n % 20 == 0 {
-                self.persist().await?;
+                self.persist_with_progress(true).await?;
             }
         }
-        self.persist().await?;
+        self.persist_with_progress(true).await?;
         Ok(format!("原本の照合が完了しました（失敗 {failures} 件）。"))
     }
     async fn persist(&self) -> Result<(), String> {
+        self.persist_with_progress(false).await
+    }
+    async fn persist_with_progress(&self, clear_count_progress: bool) -> Result<(), String> {
         let _: Value = io(self.ctx, ShellOperation::Persist(self.state.clone())).await?;
-        self.progress("記録を保存しました。");
+        self.publish_progress("記録を保存しました。", clear_count_progress);
         Ok(())
     }
     fn progress(&self, status: &str) {
+        self.publish_progress(status, false);
+    }
+    fn publish_progress(&self, status: &str, clear_count_progress: bool) {
         self.ctx.send_event(Event::Progress {
             state: self.state.clone(),
             session: None,
             status: status.into(),
+            clear_count_progress,
         });
     }
     async fn workspace(&mut self, id: &str) -> Result<(), String> {
@@ -938,6 +947,7 @@ impl Runtime<'_> {
                                 // ordinary revision that its in-flight reads carry.
                                 session: self.session_published.then(|| session.clone()),
                                 status: "取得済みの写真を表示しています。".into(),
+                                clear_count_progress: false,
                             });
                         }
                         if completed % 32 == 0 || completed == total {

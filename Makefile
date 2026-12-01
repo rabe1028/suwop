@@ -67,8 +67,11 @@ check-transfer-model:
 	uv run --no-project python -B scripts/check-transfer-model.py
 
 generate-types:
-	cargo run --locked --quiet -p suwop-core --features swift-schema --bin schema > /tmp/suwop-schema.json
-	uv run --no-project python scripts/generate-swift.py Sources/SuwopShell/Generated/Types.swift < /tmp/suwop-schema.json
+	@set -e; \
+		temp="$$(mktemp -d)"; \
+		trap 'rm -rf "$$temp"' EXIT; \
+		cargo run --locked --quiet -p suwop-core --features swift-schema --bin schema > "$$temp/schema.json"; \
+		uv run --no-project python scripts/generate-swift.py Sources/SuwopShell/Generated/Types.swift < "$$temp/schema.json"
 
 check-generated:
 	bash scripts/check-generated.sh
@@ -86,7 +89,7 @@ apple-core:
 apple-build: apple-core
 	xcodegen generate
 	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopiOS -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOS CODE_SIGNING_ALLOWED=NO build
-	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopmacOS -destination 'generic/platform=macOS' -derivedDataPath DerivedData/macOS CODE_SIGNING_ALLOWED=NO build
+	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopmacOS -destination 'generic/platform=macOS' -derivedDataPath "$${SUWOP_MACOS_DERIVED_DATA:-DerivedData/macOS}" CODE_SIGNING_ALLOWED=NO build
 
 integration:
 	bash scripts/immich-integration-test.sh
@@ -124,7 +127,7 @@ apple-photo-authorization-test:
 .PHONY: sharing-test
 sharing-test:
 	xcodegen generate
-	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopSharing -destination 'platform=macOS' -derivedDataPath DerivedData/Sharing CODE_SIGNING_ALLOWED=NO test
+	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopSharing -destination 'platform=macOS' -derivedDataPath "$${SUWOP_MACOS_DERIVED_DATA:-DerivedData/Sharing}" CODE_SIGNING_ALLOWED=NO test
 
 # nextest runs every test binary in parallel processes; it does not run doctests.
 # RUST_TEST_ARGS=--release runs the same suite against optimized builds.

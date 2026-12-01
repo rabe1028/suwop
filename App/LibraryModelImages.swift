@@ -30,6 +30,14 @@ extension LibraryModel {
         previews.totalCostLimit = 96 * 1024 * 1024
     }
 
+    func invalidateThumbnails() {
+        thumbnailGeneration = UUID()
+        thumbnails.removeAllObjects()
+        previews.removeAllObjects()
+        thumbnailLoads.cancelAll()
+        previewLoads.cancelAll()
+    }
+
     func preview(_ photo: UnifiedPhoto) async throws -> PlatformImage {
         try await ordinaryImage(photo, preview: true)
     }
@@ -93,7 +101,8 @@ extension LibraryModel {
     }
 
     /// Keeps one viewer's adjacent pages decoded so paging does not wait on the network.
-    func prefetchPreviews(_ pages: [UnifiedPhoto], at index: Int, owner: String) {
+    func prefetchPreviews(_ pages: PhotoViewerPages, owner: String) {
+        let index = pages.position
         guard pages.indices.contains(index) else {
             previewLoads.release(owner: owner)
             return

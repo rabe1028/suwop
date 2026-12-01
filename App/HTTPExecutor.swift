@@ -22,6 +22,7 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
 }
 
 actor HTTPExecutor {
+    private static let replyByteLimit = 256 << 20
     private let session: URLSession
     private let uploadDirectory: URL
     init(uploadDirectory: URL = FileManager.default.temporaryDirectory) {
@@ -56,75 +57,44 @@ actor HTTPExecutor {
             }
             return HttpResponse(body: .null, path: path, status: Int64(status))
         }
-        let bytes: Data
-        let response: URLResponse
-        if let submission, !operation.files.isEmpty {
-            let boundary = "Suwop-\(UUID().uuidString)"
-            request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            let multipart = try Multipart.make(operation, boundary: boundary, directory: uploadDirectory)
-            defer { try? FileManager.default.removeItem(at: multipart) }
-            (bytes, response) = try await submittedUpload(request, body: multipart, permit: submission)
-        } else if let submission {
-            (bytes, response) = try await submittedData(request, permit: submission)
-        } else if operation.files.isEmpty {
-            (bytes, response) = try await session.data(for: request)
+        let multipart: URL?
+        if operation.files.isEmpty {
+            multipart = nil
         } else {
             let boundary = "Suwop-\(UUID().uuidString)"
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            let multipart = try Multipart.make(operation, boundary: boundary, directory: uploadDirectory)
-            defer { try? FileManager.default.removeItem(at: multipart) }
-            (bytes, response) = try await session.upload(for: request, fromFile: multipart)
+            multipart = try Multipart.make(operation, boundary: boundary, directory: uploadDirectory)
         }
-        let status = try statusCode(response)
+        defer {
+            if let multipart {
+                try? FileManager.default.removeItem(at: multipart)
+            }
+        }
+        let bytes: Data
+        let response: HTTPURLResponse
+        do {
+            (bytes, response) = try await BoundedHTTPData.load(
+                request,
+                session: session,
+                uploadFile: multipart,
+                limit: Self.replyByteLimit,
+                // A submitted data request must keep its reply even if the caller's scene closes.
+                cancelOnCallerCancellation: submission == nil || multipart != nil,
+                submit: { task in
+                    if let submission {
+                        try submission.submit { task.resume() }
+                    } else {
+                        task.resume()
+                    }
+                }
+            )
+        } catch is BoundedHTTPData.LimitExceeded where submission != nil {
+            throw URLError(.networkConnectionLost)
+        }
+        let status = response.statusCode
         let body: JSONValue = (200 ..< 300).contains(status) && !bytes.isEmpty
             ? try Wire.decoder().decode(JSONValue.self, from: bytes) : .null
         return HttpResponse(body: body, path: nil, status: Int64(status))
-    }
-
-    private func submittedUpload(
-        _ request: URLRequest,
-        body: URL,
-        permit: NativeSubmissionPermit
-    ) async throws -> (Data, URLResponse) {
-        let lease = PermittedUploadTask()
-        let transport = session
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let task = transport.uploadTask(with: request, fromFile: body) { data, response, error in
-                    lease.finish(data: data, response: response, error: error)
-                }
-                lease.install(task, continuation: continuation)
-                do {
-                    try lease.start(permit: permit)
-                } catch { lease.refuse(error) }
-            }
-        } onCancel: { lease.cancel() }
-    }
-
-    private func submittedData(
-        _ request: URLRequest,
-        permit: NativeSubmissionPermit
-    ) async throws -> (Data, URLResponse) {
-        // Once resumed, preserve the response even if the caller's scene closes.
-        let transportSession = session
-        return try await withCheckedThrowingContinuation { continuation in
-            do {
-                try permit.submit {
-                    let task = transportSession.dataTask(with: request) { data, response, error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                        } else if let data, let response {
-                            continuation.resume(returning: (data, response))
-                        } else {
-                            continuation.resume(throwing: SuwopError("通信結果を確認できません。"))
-                        }
-                    }
-                    task.resume()
-                }
-            } catch {
-                continuation.resume(throwing: error)
-            }
-        }
     }
 
     func thumbnail(_ operation: HttpRequest) async throws -> Data {

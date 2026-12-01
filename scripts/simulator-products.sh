@@ -27,13 +27,14 @@ bash scripts/build-rust-apple.sh --simulator
 xcodegen generate
 COMMON=(
     -clonedSourcePackagesDirPath "$PWD/DerivedData/SourcePackages" -project Suwop.xcodeproj
+    -derivedDataPath DerivedData/SimulatorBuild
     -destination "platform=iOS Simulator,id=$UDID"
     -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
     CODE_SIGNING_ALLOWED=NO
 )
 # Lanes replace these scheme environment values in the xctestrun before running.
-xcodebuild "${COMMON[@]}" -scheme SuwopVRT -derivedDataPath DerivedData/VRT \
+xcodebuild "${COMMON[@]}" -scheme SuwopVRT \
     -testLanguage ja -testRegion JP \
     SUWOP_VRT_RECORD=0 SUWOP_VRT_BASELINES=unbound SUWOP_VRT_ARTIFACTS=unbound build-for-testing
-xcodebuild "${COMMON[@]}" -scheme SuwopPhotoKit -derivedDataPath DerivedData/PhotoKit build-for-testing
+xcodebuild "${COMMON[@]}" -scheme SuwopPhotoKit build-for-testing
 uv run --no-project python scripts/simulator_products.py stage "$OUTPUT"
