@@ -69,6 +69,28 @@ import XCTest
         element.exists && !element.frame.isEmpty
     }
 
+    private struct MenuButton {
+        let frame: CGRect
+        let isEnabled: Bool
+    }
+
+    private static func buttonGeometry(in menu: XCUIElement) -> [MenuButton] {
+        guard let snapshot = try? menu.snapshot() else {
+            return menu.buttons.allElementsBoundByIndex.map { MenuButton(frame: $0.frame, isEnabled: $0.isEnabled) }
+        }
+        var buttons: [MenuButton] = []
+        func collectButtons(in element: any XCUIElementSnapshot) {
+            for child in element.children {
+                if child.elementType == .button {
+                    buttons.append(MenuButton(frame: child.frame, isEnabled: child.isEnabled))
+                }
+                collectButtons(in: child)
+            }
+        }
+        collectButtons(in: snapshot)
+        return buttons
+    }
+
     private static func discover(
         _ element: XCUIElement, in app: XCUIApplication, menu: XCUIElement, viewport: CGRect
     ) -> Bool {
@@ -80,13 +102,13 @@ import XCTest
                     return true
                 }
                 guard menu.exists else { return false }
-                let before = menu.buttons.allElementsBoundByIndex.map(\.frame)
+                let before = buttonGeometry(in: menu).map(\.frame)
                 guard step(element, in: app, menu: menu, viewport: viewport, searchDownward: downward)
                 else { return false }
                 if hasGeometry(element) {
                     return true
                 }
-                let after = menu.buttons.allElementsBoundByIndex.map(\.frame)
+                let after = buttonGeometry(in: menu).map(\.frame)
                 attempts.append("downward=\(downward) viewport=\(viewport) before=\(before) after=\(after)")
                 // A native menu can swallow a pan before its scrolling recognizer engages.
                 // Confirm a boundary with at most two further stationary pans, within
@@ -146,7 +168,7 @@ import XCTest
         // Disabled native menu rows can swallow a pan started on their label.
         // Start on an enabled visible row, with room for a drag in this direction.
         // This is positioning only: no menu action is tapped or retried.
-        let starts = menu.buttons.allElementsBoundByIndex.filter(\.isEnabled).map(\.frame)
+        let starts = buttonGeometry(in: menu).filter(\.isEnabled).map(\.frame)
             .filter { !$0.isEmpty && viewport.contains(CGPoint(x: viewport.midX, y: $0.midY)) }
             .map(\.midY).filter { downward ? $0 < viewport.maxY - 44 : $0 > viewport.minY + 44 }
         guard let startY = starts.min(by: { abs($0 - preferredY) < abs($1 - preferredY) }) else { return false }
