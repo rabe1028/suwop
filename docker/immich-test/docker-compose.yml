@@ -2,7 +2,7 @@ name: suwop-immich-test
 
 services:
   immich-server:
-    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-v3.2.4}
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:?set by scripts/immich-integration-test.sh}@${IMMICH_DIGEST:?set by scripts/immich-integration-test.sh}
     environment:
       DB_HOSTNAME: database
       DB_USERNAME: postgres

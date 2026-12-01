@@ -46,7 +46,7 @@ final class ImmichLivePlacementConfirmationUITests: XCTestCase {
             if last.isHittable {
                 break
             }
-            app.scrollViews.firstMatch.swipeUp()
+            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
         }
         XCTAssertTrue(last.isHittable, "The final physical member must be reachable at both text sizes")
         XCTAssertTrue(last.label.contains("追加の静止画 30"))
@@ -54,7 +54,7 @@ final class ImmichLivePlacementConfirmationUITests: XCTestCase {
             if app.staticTexts["immichLivePlacementContinuingAccess"].isHittable {
                 break
             }
-            app.scrollViews.firstMatch.swipeUp()
+            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
         }
         XCTAssertTrue(app.staticTexts["immichLivePlacementContinuingAccess"].isHittable)
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)

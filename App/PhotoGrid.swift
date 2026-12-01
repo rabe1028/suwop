@@ -1,47 +1,6 @@
 import SuwopShell
 import SwiftUI
 
-enum TimelineGrouping: String, CaseIterable, Identifiable {
-    case all, days, months, years
-    var id: String {
-        rawValue
-    }
-
-    var title: String {
-        switch self {
-        case .all: "すべて"
-        case .days: "日"
-        case .months: "月"
-        case .years: "年"
-        }
-    }
-
-    func date(_ capturedAt: Date?) -> Date? {
-        guard let date = capturedAt else { return nil }
-        switch self {
-        case .all: return date
-        case .days: return Calendar.current.startOfDay(for: date)
-        case .months: return Calendar.current.dateInterval(of: .month, for: date)?.start
-        case .years: return Calendar.current.dateInterval(of: .year, for: date)?.start
-        }
-    }
-
-    func heading(_ date: Date?) -> String {
-        guard let date else { return "撮影日不明" }
-        switch self {
-        case .all, .days: return date.formatted(date: .abbreviated, time: .omitted)
-        case .months: return date.formatted(.dateTime.year().month(.wide))
-        case .years: return date.formatted(.dateTime.year())
-        }
-    }
-}
-
-private struct PhotoSection: Identifiable {
-    var id: String
-    var heading: String?
-    var photos: [LibraryPresentationIndex.Row]
-}
-
 struct PhotoGrid: View {
     @ObservedObject var model: LibraryModel
     let density: Int
@@ -49,28 +8,6 @@ struct PhotoGrid: View {
     let sort: PhotoSort
     @Binding var selecting: Bool
     let open: (AssetKey) -> Void
-
-    private var sections: [PhotoSection] {
-        if timeline == .all {
-            return [PhotoSection(id: "all", photos: model.visibleRows)]
-        }
-        let grouped = Dictionary(grouping: model.visibleRows) {
-            timeline.date(model.displayedSource($0.photo)?.capturedAt)
-        }
-        return grouped.keys.sorted { first, second in
-            switch (first, second) {
-            case let (first?, second?): sort == .oldest ? first < second : first > second
-            case (_?, nil): true
-            default: false
-            }
-        }.map { date in
-            PhotoSection(
-                id: date?.timeIntervalSince1970.description ?? "unknown",
-                heading: timeline.heading(date),
-                photos: grouped[date] ?? []
-            )
-        }
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -81,7 +18,7 @@ struct PhotoGrid: View {
                     spacing: 2,
                     pinnedViews: .sectionHeaders
                 ) {
-                    ForEach(sections) { section in
+                    ForEach(model.timelineSections(grouping: timeline, sort: sort)) { section in
                         Section {
                             ForEach(section.photos) { row in
                                 tile(row.photo)

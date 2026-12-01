@@ -15,7 +15,7 @@ final class GallerySelectionUITests: XCTestCase {
         app.launch()
         let first = app.buttons["photo-a"]
         let second = app.buttons["photo-b"]
-        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        assertPresence(first, timeout: 30)
         XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
         app.buttons["selectPhotos"].tap()
         first.tap()
@@ -23,11 +23,11 @@ final class GallerySelectionUITests: XCTestCase {
         selected(first, true)
 
         fixtureAction("fixtureMerge", in: app)
-        XCTAssertTrue(second.waitForNonExistence(timeout: 10))
+        assertPresence(second, expected: false)
         count(0, in: app)
         selected(first, false)
         fixtureAction("fixtureSplit", in: app)
-        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        assertPresence(second)
         count(0, in: app)
         selected(first, false)
         selected(second, false)
@@ -38,12 +38,12 @@ final class GallerySelectionUITests: XCTestCase {
         // A view filter and row reordering must not enlarge or discard physical selection.
         app.buttons["galleryFilter"].tap()
         app.buttons["お気に入り"].firstMatch.tap()
-        XCTAssertTrue(second.waitForNonExistence(timeout: 10))
+        assertPresence(second, expected: false)
         count(1, in: app)
         selected(first, true)
         app.buttons["galleryFilter"].tap()
         app.buttons["すべて"].firstMatch.tap()
-        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        assertPresence(second)
         app.buttons["galleryOptions"].tap()
         app.buttons["名前順"].tap()
         count(1, in: app)
@@ -52,21 +52,21 @@ final class GallerySelectionUITests: XCTestCase {
         favorite(in: app, expected: "a")
 
         fixtureAction("fixtureMerge", in: app)
-        XCTAssertTrue(second.waitForNonExistence(timeout: 10))
+        assertPresence(second, expected: false)
         count(0, in: app)
         first.tap() // An explicit action may select every current physical member.
         count(1, in: app)
         favorite(in: app, expected: "a,b")
         fixtureAction("fixtureSplit", in: app)
-        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        assertPresence(second)
         count(2, in: app)
         selected(first, true)
         selected(second, true)
         fixtureAction("fixtureRevoke", in: app)
-        XCTAssertTrue(first.waitForNonExistence(timeout: 10))
+        assertPresence(first, expected: false)
         count(0, in: app)
         fixtureAction("fixtureRestore", in: app)
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        assertPresence(first)
         selected(first, false)
         selected(second, false)
         count(0, in: app)
@@ -80,8 +80,29 @@ final class GallerySelectionUITests: XCTestCase {
     @MainActor private func fixtureAction(_ identifier: String, in app: XCUIApplication) {
         app.buttons["organizationFixtureActions"].tap()
         let button = app.buttons[identifier]
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        assertPresence(button)
         button.tap()
+    }
+
+    @MainActor private func assertPresence(
+        _ element: XCUIElement,
+        expected: Bool = true,
+        timeout: TimeInterval = 10,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            if element.exists == expected {
+                return
+            }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 {
+                break
+            }
+            Thread.sleep(forTimeInterval: min(0.1, remaining))
+        } while true
+        XCTFail("Expected \(element) existence to be \(expected)", file: file, line: line)
     }
 
     @MainActor private func count(_ expected: Int, in app: XCUIApplication) {

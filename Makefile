@@ -67,8 +67,11 @@ check-transfer-model:
 	uv run --no-project python -B scripts/check-transfer-model.py
 
 generate-types:
-	cargo run --locked --quiet -p suwop-core --features swift-schema --bin schema > /tmp/suwop-schema.json
-	uv run --no-project python scripts/generate-swift.py Sources/SuwopShell/Generated/Types.swift < /tmp/suwop-schema.json
+	@set -e; \
+		temp="$$(mktemp -d)"; \
+		trap 'rm -rf "$$temp"' EXIT; \
+		cargo run --locked --quiet -p suwop-core --features swift-schema --bin schema > "$$temp/schema.json"; \
+		uv run --no-project python scripts/generate-swift.py Sources/SuwopShell/Generated/Types.swift < "$$temp/schema.json"
 
 check-generated:
 	bash scripts/check-generated.sh

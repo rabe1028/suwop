@@ -68,7 +68,7 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
     }
 
     @MainActor func testCompletedOldLeaseResultIsNotRelabeledAfterSuccessorAcknowledgement() async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(controlTimers: true) { fixture, model in
             var held: CheckedContinuation<Void, Never>?
             defer { held?.resume()
                 fixture.readCompletionBarrier = nil
@@ -78,6 +78,7 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
             try await fixture.settle { held != nil }
             XCTAssertEqual(fixture.completedReadLeaseID, 1)
             XCTAssertEqual(fixture.preparationRequests, 0)
+            try await releaseScheduledCheck(fixture, model: model)
             try await wait { model.immichLocked.projection?.videoAcquisition?.acknowledgedLeaseID == 2 }
             XCTAssertEqual(fixture.completedReadLeaseID, 1)
             let gate = held
@@ -99,7 +100,7 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
     }
 
     @MainActor func testLateRenewalForReplacedRequestCannotInstallOrCancelFreshAcquisition() async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(controlTimers: true) { fixture, model in
             let manager = fixture.shell.immichLockedVideoAccess
             var hash: CheckedContinuation<Void, Never>?
             var renewal: CheckedContinuation<Void, Never>?
@@ -114,6 +115,7 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
             try fixture.play()
             try await fixture.settle(stage: "replacement-initial-hash") { hash != nil }
             let originalRequest = try XCTUnwrap(manager.latestVideoRequestID)
+            try await releaseScheduledCheck(fixture, model: model)
             try await wait { renewal != nil }
             try fixture.play()
             let freshRequest = try XCTUnwrap(manager.latestVideoRequestID)
@@ -176,7 +178,7 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
     }
 
     @MainActor private func heldAcknowledgement(fail: Bool) async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(controlTimers: true) { fixture, model in
             let manager = fixture.shell.immichLockedVideoAccess
             var hash: CheckedContinuation<Void, Never>?
             var acknowledgement: CheckedContinuation<Void, Never>?
@@ -197,6 +199,7 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
             }
             try fixture.play()
             try await fixture.settle { hash != nil }
+            try await releaseScheduledCheck(fixture, model: model)
             try await wait { acknowledgement != nil }
             XCTAssertEqual(manager.currentAcquisitionLeaseID, 2)
             XCTAssertEqual(model.immichLocked.projection?.videoAcquisition?.acknowledgedLeaseID, 1)
@@ -228,6 +231,21 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
         }
     }
 
+    @MainActor private func releaseScheduledCheck(_ fixture: PrivateVideoFixture, model: LibraryModel) async throws {
+        let session = try XCTUnwrap(model.immichLocked.view(for: ImmichLockedFixtureData.sceneID))
+        let matches: (ImmichLockedTimer) -> Bool = {
+            !$0.expiry && $0.grantID == session.grantID && $0.generation == session.generation
+                && $0.leaseID == session.leaseID
+        }
+        try await fixture.settle(stage: "scheduled-video-renewal") {
+            fixture.timerBarrier.timers.contains(where: matches)
+        }
+        // Rust rounds the successor extension down to milliseconds.
+        try await ContinuousClock().sleep(for: .milliseconds(100))
+        let index = try XCTUnwrap(fixture.timerBarrier.timers.lastIndex(where: matches))
+        fixture.timerBarrier.release(index)
+    }
+
     @MainActor private func wait(condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(28))
         while ContinuousClock.now < deadline {
@@ -240,14 +258,19 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
     }
 
     @MainActor private func withFixture(
+        controlTimers: Bool = false,
         _ body: @MainActor (PrivateVideoFixture, LibraryModel) async throws -> Void
     ) async throws {
         let fixture = try PrivateVideoFixture()
         do {
             let model = try await fixture.start()
-            model.immichLocked.timerEffect = nil
+            if !controlTimers {
+                model.immichLocked.timerEffect = nil
+            }
             try await fixture.open()
-            model.immichLocked.timerEffect = nil
+            if !controlTimers {
+                model.immichLocked.timerEffect = nil
+            }
             try await body(fixture, model)
             await fixture.close()
         } catch {

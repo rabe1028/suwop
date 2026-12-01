@@ -78,21 +78,26 @@ pub struct SavedLibrary {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum ShellOperation {
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadOrdinaryLivePairImage {
         ticket: crate::immich_live_writes::ordinary_images::PairImageTicket,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishOrdinaryLivePairImage {
         ticket: crate::immich_live_writes::ordinary_images::PairImageTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseOrdinaryLivePairImage {
         #[serde(rename = "ownerID")]
         owner_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmImmichLiveKeep {
         prompt: crate::immich_live_writes::LiveKeepPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     BeginOrdinaryLivePairRead {
         #[serde(rename = "scopeID")]
         scope_id: String,
@@ -100,82 +105,92 @@ pub enum ShellOperation {
         workspace: String,
         presentation: crate::immich_live_writes::ordinary::PairPresentation,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     OrdinaryLivePairReadHttp {
         #[serde(rename = "scopeID")]
         scope_id: String,
         request: crate::immich::HttpRequest,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PlayOrdinaryLivePairRead {
         #[serde(rename = "scopeID")]
         scope_id: String,
         plan: crate::media::PlaybackPlan,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     EndOrdinaryLivePairRead {
         #[serde(rename = "scopeID")]
         scope_id: String,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
-    AmazonHttp {
-        request: crate::amazon::Request,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AmazonHttp { request: crate::amazon::Request },
     /// Upload POST only. Returns `AmazonUploadSubmission`.
-    AmazonUpload {
-        request: crate::amazon::Request,
-    },
-    AmazonHashFile {
-        path: String,
-    },
-    RemoveAmazonCredential {
-        account: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AmazonUpload { request: crate::amazon::Request },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AmazonHashFile { path: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    RemoveAmazonCredential { account: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmImmichArchive {
         prompt: crate::immich_archive::ImmichArchivePrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmImmichVisibility {
         prompt: crate::immich_visibility::ImmichVisibilityPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadOrdinarySelectedImage {
         ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishOrdinarySelectedImage {
         ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseOrdinarySelectedImage {
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
-    ReleaseOrdinarySelectedImages {
-        generation: u64,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseOrdinarySelectedImages { generation: u64 },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     InspectImmichLockedLiveStorage {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         #[serde(rename = "quoteDeadlineUnixMilliseconds")]
         quote_deadline_unix_milliseconds: u64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedLiveMember {
         read: Box<crate::immich_locked::live::ImmichLockedLiveRead>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PrepareImmichLockedLive {
         ticket: Box<crate::immich_locked::live::ImmichLockedLiveTicket>,
         originals: [crate::immich_locked::live::ImmichLockedLiveOriginal; 2],
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     RenewImmichLockedLiveAcquisition {
         ticket: crate::immich_locked::live::ImmichLockedLiveTicket,
         #[serde(rename = "previousLeaseID")]
         previous_lease_id: u64,
         lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedLiveAcquisitionExpiry {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishImmichLockedLive {
         ticket: Box<crate::immich_locked::live::ImmichLockedLiveTicket>,
         publication: crate::immich_locked::live::ImmichLockedLivePublication,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseImmichLockedLive {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         #[serde(rename = "pairLeaseID")]
@@ -183,11 +198,13 @@ pub enum ShellOperation {
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseImmichLockedLives {
         generation: u64,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     CapturePrivateMediaBatch {
         keys: Vec<crate::domain::AssetKey>,
         #[serde(rename = "captureID")]
@@ -199,6 +216,7 @@ pub enum ShellOperation {
         #[serde(rename = "videoPending")]
         video_pending: Vec<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     DrainCapturedPrivateMediaBatch {
         keys: Vec<crate::domain::AssetKey>,
         #[serde(rename = "captureID")]
@@ -214,6 +232,7 @@ pub enum ShellOperation {
         #[serde(rename = "videoPending")]
         video_pending: Vec<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     CapturePrivateMediaKey {
         key: crate::domain::AssetKey,
         #[serde(rename = "captureID")]
@@ -224,6 +243,7 @@ pub enum ShellOperation {
         video_pending: Vec<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
     /// Cleanup only: drains the immutable process-wide owner snapshot, not a fresh key selection.
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     DrainCapturedPrivateMedia {
         #[serde(rename = "captureID")]
         capture_id: String,
@@ -237,40 +257,49 @@ pub enum ShellOperation {
         #[serde(rename = "videoPending")]
         video_pending: Vec<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     QuiesceImmichLockedLive {
         key: crate::domain::AssetKey,
         pending: Option<crate::immich_locked::live::ImmichLockedLivePending>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     InspectImmichLockedVideoStorage {
         pending: crate::immich_locked::video::ImmichLockedVideoPending,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedVideo {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PrepareImmichLockedVideo {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     RenewImmichLockedVideoAcquisition {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
         #[serde(rename = "previousLeaseID")]
         previous_lease_id: u64,
         lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedVideoAcquisitionExpiry {
         pending: crate::immich_locked::video::ImmichLockedVideoPending,
         lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     QuiesceImmichLockedVideo {
         key: crate::domain::AssetKey,
         pending: Option<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     RetireImmichLockedVideoPending {
         pending: crate::immich_locked::video::ImmichLockedVideoPending,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseImmichLockedVideo {
         pending: crate::immich_locked::video::ImmichLockedVideoPending,
         #[serde(rename = "leaseID")]
@@ -278,26 +307,30 @@ pub enum ShellOperation {
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseImmichLockedVideos {
         generation: u64,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedImage {
         ticket: crate::immich_locked::ImmichLockedImageTicket,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishImmichLockedImage {
         ticket: crate::immich_locked::ImmichLockedImageTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseImmichLockedImage {
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
-    ReleaseImmichLockedImages {
-        generation: u64,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseImmichLockedImages { generation: u64 },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedExpiry {
         #[serde(rename = "grantID")]
         grant_id: String,
@@ -308,6 +341,7 @@ pub enum ShellOperation {
         #[serde(rename = "deadlineUnixMilliseconds")]
         deadline_unix_milliseconds: u64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedCheck {
         #[serde(rename = "grantID")]
         grant_id: String,
@@ -318,142 +352,157 @@ pub enum ShellOperation {
         #[serde(rename = "deadlineUnixMilliseconds")]
         deadline_unix_milliseconds: u64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AuthenticateProtected {
         challenge: crate::protection::ProtectedChallenge,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadProtectedImage {
         ticket: crate::protection::ProtectedImageTicket,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishProtectedImage {
         ticket: crate::protection::ProtectedImageTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseProtectedImage {
         #[serde(rename = "stagedID")]
         staged_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReleaseProtectedImages {
         #[serde(rename = "grantID")]
         grant_id: Option<String>,
     },
 
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleVisibilityInspect {
         scope: String,
         keys: Vec<crate::domain::AssetKey>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmAppleVisibility {
         prompt: crate::apple_visibility::AppleVisibilityPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     AppleVisibilityApply {
         request: crate::apple_visibility::AppleVisibilityApply,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmPasteEdits {
         prompt: crate::editing::PasteEditsPrompt,
     },
-    AppleEditInspect {
-        asset: crate::domain::StoredAsset,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleEditInspect { asset: crate::domain::StoredAsset },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadState,
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     ReadStateVersioned,
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmImmichLivePlacement {
         prompt: crate::immich_live_writes::LivePlacementPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     PersistIfCurrent {
         revision: String,
         state: Box<SavedLibrary>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     RandomId,
-    Wait {
-        milliseconds: u32,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    Wait { milliseconds: u32 },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmUploadResume {
         prompt: crate::immich::UploadResumePrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmAppleTrash {
         prompt: crate::trash::AppleTrashPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     AppleTrashApply {
         assets: Vec<crate::domain::StoredAsset>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleTrashInspect {
         scope: String,
         keys: Vec<crate::domain::AssetKey>,
     },
-    ConfirmTrash {
-        prompt: crate::trash::TrashPrompt,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ConfirmTrash { prompt: crate::trash::TrashPrompt },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmForgetUpload {
         prompt: crate::immich::UploadForgetPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmForgetUploadIntent {
         prompt: crate::immich::UploadIntentForgetPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     Persist(SavedLibrary),
-    ReadCredential {
-        account: String,
-    },
-    SaveCredential {
-        account: String,
-        key: String,
-    },
-    RemoveCredential {
-        account: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ReadCredential { account: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    SaveCredential { account: String, key: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    RemoveCredential { account: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     StageImportFiles {
         operation: String,
         files: Vec<crate::sharing::ShareFile>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ResolveImportResource {
         operation: String,
         resource: crate::external_import::StagedResource,
     },
-    ReleaseImportStaging {
-        operation: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseImportStaging { operation: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleImportStaged {
         operation: String,
         item: crate::external_import::ImportItem,
         scope: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleImportReadback {
         operation: String,
         item_id: String,
         keys: Vec<crate::domain::AssetKey>,
         directory: String,
     },
-    SharingWorkspace {
-        id: String,
-    },
-    Workspace {
-        id: String,
-    },
-    Cleanup {
-        path: String,
-    },
-    CopyFile {
-        source: String,
-        destination: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    SharingWorkspace { id: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    Workspace { id: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    Cleanup { path: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    CopyFile { source: String, destination: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ShareFiles(crate::sharing::SharePresentation),
-    PlayMedia {
-        plan: crate::media::PlaybackPlan,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    PlayMedia { plan: crate::media::PlaybackPlan },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleMetadataVerified {
         before: Vec<crate::domain::StoredAsset>,
         change: crate::metadata::MetadataChange,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleMetadataBatchVerified {
         members: Vec<crate::metadata::AppleMetadataMember>,
     },
-    AppleMetadataObserve {
-        keys: Vec<crate::domain::AssetKey>,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleMetadataObserve { keys: Vec<crate::domain::AssetKey> },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleCollectionEdit {
         scope: String,
         edit: crate::albums::CollectionEdit,
         expected: crate::albums::AlbumSnapshot,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleScan {
         scope: String,
         permission: bool,
@@ -464,103 +513,111 @@ pub enum ShellOperation {
         )]
         preview_limit: Option<u32>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleExport {
         keys: Vec<crate::domain::AssetKey>,
         directory: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PrepareCurrentLive {
         files: Vec<crate::sharing::CurrentMediaFile>,
         directory: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PrepareCurrentMovie {
         path: String,
         directory: String,
         #[serde(rename = "removeLocation")]
         remove_location: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     InspectCurrentMediaFile {
         path: String,
         role: crate::domain::ResourceRole,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleCurrentMedia {
         asset: crate::domain::StoredAsset,
         directory: String,
         #[serde(rename = "removeLocation")]
         remove_location: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleCurrentImage {
         asset: crate::domain::StoredAsset,
         directory: String,
     },
-    InspectCurrentImage {
-        path: String,
-    },
-    InspectImageEncoding {
-        path: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    InspectCurrentImage { path: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    InspectImageEncoding { path: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     RenderCurrentImage {
         path: String,
         destination: String,
         plan: crate::sharing::CurrentImageRenderPlan,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleImport(crate::domain::AppleImportPlan),
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleTrash {
         assets: Vec<crate::domain::StoredAsset>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleFavorite {
         keys: Vec<crate::domain::AssetKey>,
         value: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleMetadata {
         keys: Vec<crate::domain::AssetKey>,
         change: crate::metadata::MetadataChange,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleEditOpen {
         asset: crate::domain::StoredAsset,
         directory: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     EditImage {
         key: crate::domain::AssetKey,
         presentation: crate::editing::ImageEditPresentation,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleEditSave {
         token: String,
         asset: crate::domain::StoredAsset,
         plan: crate::editing::ImageRenderPlan,
     },
-    AppleEditClose {
-        token: String,
-    },
-    AppleReversionInspect {
-        asset: crate::domain::StoredAsset,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    AppleEditClose { token: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleReversionInspect { asset: crate::domain::StoredAsset },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmReversion {
         prompt: crate::editing::ReversionPrompt,
     },
-    AppleRevert {
-        asset: crate::domain::StoredAsset,
-    },
-    AppleAlbums {
-        scope: String,
-    },
-    AppleAlbumCreate {
-        scope: String,
-        title: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleRevert { asset: crate::domain::StoredAsset },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleAlbums { scope: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleAlbumCreate { scope: String, title: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleAlbumEdit {
         key: crate::albums::AlbumKey,
         edit: crate::albums::AlbumEdit,
     },
-    ImportHttp {
-        request: HttpRequest,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ImportHttp { request: HttpRequest },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     Http(HttpRequest),
     /// A prepared source deletion. Native execution must recheck the original
     /// workflow context and submit under the shared revocation gate.
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     HttpDeletion(HttpRequest),
-    HashFile {
-        path: String,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    HashFile { path: String },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -1233,7 +1290,7 @@ pub enum Event {
     },
     Configure {
         address: String,
-        key: String,
+        key: crate::immich_locked::Secret,
         #[serde(rename = "allowHTTP")]
         allow_http: bool,
         id: String,
@@ -1286,6 +1343,7 @@ pub enum Event {
         state: SavedLibrary,
         session: Option<Session>,
         status: String,
+        clear_count_progress: bool,
     },
     #[serde(skip)]
     Finished {
@@ -1654,6 +1712,7 @@ impl Suwop {
                 mut state,
                 session,
                 status,
+                clear_count_progress,
             } => {
                 if model.changed_during_work {
                     invalidate_apple(&mut state);
@@ -1663,6 +1722,7 @@ impl Suwop {
                     model.session = Some(session);
                 }
                 model.status = status;
+                let _ = model.fetch_status.take_if(|_| clear_count_progress);
                 crate::protection::reconcile(model)
             }
             Event::Finished {

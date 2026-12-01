@@ -713,6 +713,7 @@ fn readonly_and_operational_same_hash_sources_can_both_be_selected_without_grant
             session: None,
             state: changed,
             status: "fixture change".into(),
+            clear_count_progress: false,
         },
     )?;
     assert!(c.view().ordinary_selected_presentation.is_empty());
@@ -1159,6 +1160,7 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
                 session: None,
                 state: changed,
                 status: "fixture update".into(),
+                clear_count_progress: false,
             },
         )?;
         assert!(c.view().ordinary_selected_presentation.is_empty());
@@ -1208,6 +1210,7 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
             session: None,
             state: protected,
             status: "fixture protection".into(),
+            clear_count_progress: false,
         },
     )?;
     let value = shell.respond(&c, &held.operation)?;
@@ -1288,6 +1291,7 @@ fn already_issued_refresh_persist_conflict_is_not_published_as_current_or_claime
             session: None,
             state: changed,
             status: "trusted internal protection update".into(),
+            clear_count_progress: false,
         },
     )?;
     let value = shell.respond(&c, &held.operation)?;

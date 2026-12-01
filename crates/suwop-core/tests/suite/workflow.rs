@@ -1,4 +1,4 @@
-use crux_core::Core;
+use crux_core::{App, Core};
 use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
@@ -464,6 +464,110 @@ fn core_connected_to(state: SavedLibrary, scope: &str) -> Core<Suwop> {
         },
     )
 }
+
+#[test]
+fn index_publishes_full_state_only_at_durable_checkpoints() -> Result<(), String> {
+    const ITEMS: usize = 45;
+    let Shell { source, .. } = Shell::new();
+    let assets = (0..ITEMS)
+        .map(|n| {
+            let mut asset = source.assets[0].clone();
+            asset.key.asset_id = n.to_string();
+            asset.resources[0].sha1 = None;
+            asset
+        })
+        .collect();
+    let mut model = Model {
+        state: SavedLibrary {
+            schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+            apple_scope: "apple".into(),
+            snapshots: vec![LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                assets,
+                access: ScanAccess::Full,
+                scanned_at: Some(1.0),
+            }],
+            ..SavedLibrary::default()
+        },
+        ready: true,
+        ..Model::default()
+    };
+    let indexed = |state: &SavedLibrary| {
+        state.snapshots[0]
+            .assets
+            .iter()
+            .filter(|asset| asset.fingerprints_complete())
+            .count()
+    };
+    let mut command = Suwop.update(Event::Index { id: "index".into() }, &mut model);
+    let (mut publications, mut saves, mut counts) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut finished, mut cleanup_status) = (0, None);
+    for _ in 0..ITEMS + 10 {
+        for event in command.events() {
+            match &event {
+                Event::Progress { state, .. } => publications.push(indexed(state)),
+                Event::FetchProgress { status } => counts.push(status.clone()),
+                Event::Finished { .. } => finished += 1,
+                _ => return Err("unexpected Index event".into()),
+            }
+            assert!(Suwop.update(event, &mut model).is_done());
+        }
+        let effects: Vec<_> = command.effects().collect();
+        if effects.is_empty() {
+            break;
+        }
+        for Effect::Io(mut request) in effects {
+            let value = match &request.operation {
+                ShellOperation::Workspace { .. } => json!("/tmp/test-workspace"),
+                ShellOperation::AppleExport { keys, .. } => {
+                    assert_eq!(keys.len(), 1);
+                    let mut export = source.clone();
+                    export.assets[0].key = keys[0].clone();
+                    serde_json::to_value(&export).map_err(|e| e.to_string())?
+                }
+                ShellOperation::Persist(state) => {
+                    saves.push(indexed(state));
+                    Value::Null
+                }
+                ShellOperation::Cleanup { .. } => {
+                    cleanup_status = Some(Suwop.view(&model).status);
+                    Value::Null
+                }
+                _ => return Err("unexpected Index effect".into()),
+            };
+            request
+                .resolve(ShellResponse {
+                    value: Some(value),
+                    error: None,
+                })
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    assert!(command.is_done());
+    let measured = (publications.len(), saves.len(), counts.len(), finished);
+    assert_eq!(
+        measured,
+        (4, 4, ITEMS, 1),
+        "Index over {ITEMS} items (full progress, persist, count-only, finished)"
+    );
+    assert_eq!(saves, [1, 21, 41, 45]);
+    assert_eq!(publications, saves);
+    assert_eq!(
+        counts,
+        (1..=ITEMS)
+            .map(|n| format!("原本を照合中 {n} / {ITEMS}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(cleanup_status.as_deref(), Some("記録を保存しました。"));
+    assert_eq!(indexed(&model.state), ITEMS);
+    assert_eq!(model.status, "原本の照合が完了しました（失敗 0 件）。");
+    assert!(!model.busy);
+    assert!(model.error.is_none());
+    Ok(())
+}
+
 fn copy_event(shell: &Shell, intent: TransferIntent) -> Event {
     Event::Copy {
         keys: shell.source.assets.iter().map(|a| a.key.clone()).collect(),

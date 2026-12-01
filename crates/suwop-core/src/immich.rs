@@ -58,7 +58,7 @@ pub fn access(path: &str, method: &str) -> Access {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Session {
     pub ordinary_content_guard: Option<OrdinarySessionGuard>,
     pub ordinary_content_context: Option<OrdinaryContentAuthorization>,
@@ -67,6 +67,15 @@ pub struct Session {
     pub user_id: String,
     pub scope: String,
     pub version: Version,
+}
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("key", &"[redacted]")
+            .field("user_id", &self.user_id)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 pub fn endpoint(address: &str, allow_http: bool) -> Result<String, String> {
     // Check segments before Url normalizes away dot segments.
@@ -120,6 +129,26 @@ pub fn valid_id(id: &str) -> Result<(), String> {
     }
 }
 impl Session {
+    pub fn from_credentials(
+        address: &str,
+        key: &str,
+        allow_http: bool,
+        version: Version,
+    ) -> Result<Self, String> {
+        if key.is_empty() || key.contains(['\r', '\n']) {
+            return Err("API キーが不正です。".into());
+        }
+        Ok(Self {
+            ordinary_content_guard: None,
+            ordinary_content_context: None,
+            endpoint: endpoint(address, allow_http)?,
+            key: key.into(),
+            user_id: String::new(),
+            scope: String::new(),
+            version,
+        })
+    }
+
     pub(crate) fn check_content_guard(&self) -> Result<(), String> {
         if self
             .ordinary_content_guard
@@ -434,22 +463,16 @@ pub async fn connect(
     key: &str,
     allow_http: bool,
 ) -> Result<Session, String> {
-    if key.is_empty() || key.contains(['\r', '\n']) {
-        return Err("API キーが不正です。".into());
-    }
-    let mut session = Session {
-        ordinary_content_guard: None,
-        ordinary_content_context: None,
-        endpoint: endpoint(address, allow_http)?,
-        key: key.into(),
-        user_id: String::new(),
-        scope: String::new(),
-        version: Version {
+    let mut session = Session::from_credentials(
+        address,
+        key,
+        allow_http,
+        Version {
             major: 0,
             minor: 0,
             patch: 0,
         },
-    };
+    )?;
     session.version = session.json(ctx, "server/version", "GET", None).await?;
     if ![2, 3].contains(&session.version.major) {
         return Err("未対応の Immich メジャーバージョンです。".into());

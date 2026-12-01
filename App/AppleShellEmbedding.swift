@@ -79,6 +79,7 @@ extension AppleShell {
         let credential = try Credentials.read(connection.credentialID)
         let request = try CoreBridge.utility(7, input: .object([
             "address": .string(connection.address), "key": .string(credential),
+            "allowHTTP": .bool(connection.allowHTTP),
             "assetID": .string(key.assetID), "preview": .bool(true), "version": .from(version),
         ])).decode(HttpRequest.self)
         _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)

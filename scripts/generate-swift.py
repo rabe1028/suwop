@@ -331,6 +331,16 @@ def generate(schema):
         "import Foundation",
         "",
     ]
+    if "x-suwop-completion-effects" in schema:
+        tags = sorted(schema["x-suwop-completion-effects"])
+        output += ["extension ShellOperation {"]
+        if tags:
+            output += ["    static let completionEffects: Set<String> = ["]
+            output += [f"        {json.dumps(tag)}," for tag in tags]
+            output += ["    ]"]
+        else:
+            output += ["    static let completionEffects: Set<String> = []"]
+        output += ["}", ""]
     if strict or any(
         "oneOf" in node
         or any(

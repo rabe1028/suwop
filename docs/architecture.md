@@ -45,7 +45,7 @@ PoC では Crux の `JsonFfiFormat` を小さな C ABI で公開します。Rust
 7. `deletingSource` の保存成功後だけゴミ箱操作を実行。
 8. 成功は `moved`、応答が不明なら `deletionUncertain`。終端状態は再試行しない。
 
-保存形式は schemaVersion 2、日時は UNIX 秒です。旧 schemaVersion 1 の Apple 基準日時を変換し、意図が記録されていない旧履歴は全て Copy にします。不正または未来の形式は処理を停止し、元ファイルを上書きしません。
+保存形式の `schemaVersion` は [`CURRENT_SCHEMA_VERSION`](../crates/suwop-core/src/immich_live_writes.rs) で定義し、日時は UNIX 秒です。旧 schemaVersion 1 の Apple 基準日時を変換し、意図が記録されていない旧履歴は全て Copy にします。不正または未来の形式は処理を停止し、元ファイルを上書きしません。
 
 独立 asset が同じバイト列を持つ場合、編集・補助データ、Live Photo、バースト、External Library、未確認の保存種別、sidecar がある場合はコピーのみです。Immich の公開 API に `isExternal` がない場合は `libraryId` を確認します。フィールド欠落と明示的な null を区別し、欠落を内部保存の証拠にしません。
 

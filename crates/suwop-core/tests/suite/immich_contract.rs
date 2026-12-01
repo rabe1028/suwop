@@ -11,6 +11,65 @@ use suwop_core::{
 };
 const USER: &str = "22222222-2222-4222-8222-222222222222";
 const ID: &str = "11111111-1111-4111-8111-111111111111";
+const TEST_API_KEY: &str = "fixture-api-key-not-for-debug";
+
+fn debug_session() -> Session {
+    Session {
+        ordinary_content_guard: None,
+        ordinary_content_context: None,
+        endpoint: "https://example/api".into(),
+        key: TEST_API_KEY.into(),
+        user_id: USER.into(),
+        scope: "test".into(),
+        version: Version {
+            major: 3,
+            minor: 2,
+            patch: 4,
+        },
+    }
+}
+
+#[test]
+fn session_debug_redacts_credentials() {
+    let session = debug_session();
+    let debug = format!("{session:?}");
+    assert!(!debug.contains(TEST_API_KEY));
+    assert!(debug.contains(USER));
+}
+
+#[test]
+fn http_request_debug_redacts_credentials() {
+    let mut request = debug_session().request("auth/login", "POST", None);
+    let bearer = "fixture-bearer-not-for-debug";
+    let password = "fixture-password-not-for-debug";
+    request
+        .headers
+        .insert("Authorization".into(), bearer.into());
+    request.body = Some(json!({"password": password}));
+    let debug = format!("{request:?}");
+    assert!(!debug.contains(TEST_API_KEY));
+    assert!(!debug.contains("x-api-key"));
+    assert!(!debug.contains(bearer));
+    assert!(!debug.contains(password));
+    assert!(debug.contains("POST"));
+}
+
+#[test]
+fn configure_event_debug_redacts_credentials() -> Result<(), serde_json::Error> {
+    let event: Event = serde_json::from_value(json!({
+        "type": "configure",
+        "address": "https://example/api",
+        "key": TEST_API_KEY,
+        "allowHTTP": false,
+        "id": "fixture-account",
+        "now": 0.0,
+    }))?;
+    let debug = format!("{event:?}");
+    assert!(!debug.contains(TEST_API_KEY));
+    assert!(debug.contains("Configure"));
+    Ok(())
+}
+
 fn asset_json() -> Value {
     json!({"id":ID,"ownerId":USER,"type":"IMAGE","originalFileName":"raw.dng","checksum":"1111111111111111111111111111111111111111","fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","isFavorite":false,"isOffline":false,"isTrashed":false,"isEdited":false,"libraryId":null})
 }

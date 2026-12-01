@@ -51,7 +51,7 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
             if last.isHittable {
                 break
             }
-            app.scrollViews.firstMatch.swipeUp()
+            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
         }
         XCTAssertTrue(last.isHittable, "The final physical member must be reachable at both text sizes")
         XCTAssertTrue(last.label.contains("追加の静止画 30"))
@@ -59,7 +59,7 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
             if app.staticTexts["immichLiveKeepUnknownPreserved"].isHittable {
                 break
             }
-            app.scrollViews.firstMatch.swipeUp()
+            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
         }
         XCTAssertTrue(app.staticTexts["immichLiveKeepUnknownPreserved"].isHittable)
         XCTAssertTrue(app.staticTexts["immichLiveKeepUnknownPreserved"].label.contains("結果不明"))

@@ -10,7 +10,10 @@ import signal
 import socket
 import subprocess
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event, Lock
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "formal/transfer_lifecycle.qnt"
@@ -19,6 +22,10 @@ METADATA_MODEL = ROOT / "formal/move_metadata.qnt"
 CONFIG = ROOT / "formal/tlc.json"
 QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
+PORT_START_ATTEMPTS = 3
+MAX_WORKERS = 3
+_port_lock = Lock()
+_active_ports: set[int] = set()
 CONTROLS = (
     ("unsafePersistStep", "durableBeforeDeletion"),
     ("unsafeCopyStep", "noCopyDeletion"),
@@ -35,7 +42,29 @@ def interrupted(_signum, _frame):
     raise KeyboardInterrupt
 
 
-def run_checker(command: list[str], directory: Path, output, *, timeout: float = 600) -> int:
+def wait_for_checker(process, timeout, cancellation):
+    if cancellation is None:
+        return process.wait(timeout=timeout)
+    deadline = time.monotonic() + timeout
+    while not cancellation.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return process.wait(timeout=min(remaining, 0.25))
+    raise InterruptedError("Formal verification cancelled")
+
+
+def run_checker(
+    command: list[str],
+    directory: Path,
+    output,
+    *,
+    timeout: float = 600,
+    cancellation: Event | None = None,
+) -> int:
+    if cancellation is not None and cancellation.is_set():
+        raise InterruptedError("Formal verification cancelled")
     # All argv values are pinned constants or paths owned by this checkout.
     process = subprocess.Popen(  # noqa: S603
         command,
@@ -46,7 +75,7 @@ def run_checker(command: list[str], directory: Path, output, *, timeout: float =
         start_new_session=True,
     )
     try:
-        return process.wait(timeout=timeout)
+        return wait_for_checker(process, timeout, cancellation)
     except BaseException:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
@@ -83,38 +112,77 @@ def free_port() -> int:
         return listener.getsockname()[1]
 
 
-def check(step: str, invariant: str, directory: Path, model: Path = MODEL) -> dict:
-    command = [
-        shutil.which("mise") or "/missing-mise",
-        "exec",
-        "--",
-        "quint",
-        "verify",
-        "--backend",
-        "tlc",
-        "--apalache-version",
-        APALACHE_VERSION,
-        "--server-endpoint",
-        f"127.0.0.1:{free_port()}",
-        "--tlc-config",
-        str(CONFIG),
-        "--invariant",
-        invariant,
-        "--step",
-        step,
-        "--verbosity",
-        "3",
-        str(model),
-    ]
-    log = directory / f"{model.stem}-{step}-{invariant}.log"
-    failure = None
-    with log.open("w") as output:
-        try:
-            exit_code = run_checker(command, directory, output)
-        except (subprocess.TimeoutExpired, OSError) as error:
-            exit_code = -1
-            failure = str(error)
-    output = log.read_text()
+@contextlib.contextmanager
+def reserve_port():
+    with _port_lock:
+        for _ in range(32):
+            port = free_port()
+            if port not in _active_ports:
+                _active_ports.add(port)
+                break
+        else:
+            raise OSError("Could not allocate a distinct Apalache server port")
+    try:
+        yield port
+    finally:
+        with _port_lock:
+            _active_ports.remove(port)
+
+
+def check(
+    step: str,
+    invariant: str,
+    directory: Path,
+    model: Path = MODEL,
+    *,
+    cancellation: Event | None = None,
+) -> dict:
+    attempts = []
+    for attempt in range(1, PORT_START_ATTEMPTS + 1):
+        suffix = "" if attempt == 1 else f"-attempt-{attempt}"
+        log = directory / f"{model.stem}-{step}-{invariant}{suffix}.log"
+        failure = None
+        command = None
+        port = None
+        with log.open("w") as stream:
+            try:
+                with reserve_port() as port:
+                    command = [
+                        shutil.which("mise") or "/missing-mise",
+                        "exec",
+                        "--",
+                        "quint",
+                        "verify",
+                        "--backend",
+                        "tlc",
+                        "--apalache-version",
+                        APALACHE_VERSION,
+                        "--server-endpoint",
+                        f"127.0.0.1:{port}",
+                        "--tlc-config",
+                        str(CONFIG),
+                        "--invariant",
+                        invariant,
+                        "--step",
+                        step,
+                        "--verbosity",
+                        "3",
+                        str(model),
+                    ]
+                    exit_code = run_checker(command, directory, stream, cancellation=cancellation)
+            except (subprocess.TimeoutExpired, OSError) as error:
+                exit_code = -1
+                failure = str(error)
+        output = log.read_text()
+        verdict = "tool_failure" if failure else classify(exit_code, output)
+        attempts.append({"port": port, "exit_code": exit_code, "log": str(log)})
+        port_conflict = re.search(
+            rf"(?m)^Error while starting Apalache server: Failed to bind to address "
+            rf"[^\n]*:{port}: Address already in use\b",
+            output,
+        )
+        if failure or verdict != "tool_failure" or not port_conflict:
+            break
     summaries = list(
         re.finditer(
             r"([\d,]+) states generated, ([\d,]+) distinct states found, "
@@ -123,7 +191,6 @@ def check(step: str, invariant: str, directory: Path, model: Path = MODEL) -> di
         )
     )
     counts = summaries[-1] if summaries else None
-    verdict = "tool_failure" if failure else classify(exit_code, output)
     if verdict == "passed" and (not counts or int(counts.group(3).replace(",", "")) != 0):
         verdict = "tool_failure"
     return {
@@ -136,7 +203,41 @@ def check(step: str, invariant: str, directory: Path, model: Path = MODEL) -> di
         "verdict": verdict,
         "states": [int(value.replace(",", "")) for value in counts.groups()] if counts else None,
         "log": str(log),
+        "attempts": attempts,
     }
+
+
+def run_cases(cases, directory):
+    cancellation = Event()
+    safety = [case for case in cases if case[4] == "safety"]
+    controls = [case for case in cases if case[4] != "safety"]
+
+    def run_case(case):
+        model, step, invariant, expected, kind = case
+        # Quint and TLC can create fixed-name intermediate files.
+        case_directory = directory / f"{model.stem}-{step}-{invariant}"
+        case_directory.mkdir()
+        result = check(step, invariant, case_directory, model, cancellation=cancellation)
+        result.update(expected=expected, kind=kind)
+        return result
+
+    # The first safety check lets Quint install Apalache once on a cold runner.
+    first, *remaining_safety = safety
+    result = run_case(first)
+    if result["verdict"] != "passed":
+        return [result]
+
+    results = {first: result}
+    workers = min(MAX_WORKERS, os.cpu_count() or 1)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        try:
+            results.update(zip(remaining_safety, pool.map(run_case, remaining_safety), strict=True))
+            if all(result["verdict"] == "passed" for result in results.values()):
+                results.update(zip(controls, pool.map(run_case, controls), strict=True))
+        except BaseException:
+            cancellation.set()
+            raise
+    return [results[case] for case in cases if case in results]
 
 
 def main() -> int:
@@ -188,14 +289,7 @@ def main() -> int:
             "positive_witness",
         ),
     ]
-    results = []
-    for model, step, invariant, expected, kind in cases:
-        result = check(step, invariant, directory, model)
-        result.update(expected=expected, kind=kind)
-        results.append(result)
-        if expected == "passed" and result["verdict"] != "passed":
-            # Do not repeat tool failures through controls with no valid safe model.
-            break
+    results = run_cases(cases, directory)
     passed = (
         len(results) == len(cases)
         and all(result["verdict"] == result["expected"] for result in results)

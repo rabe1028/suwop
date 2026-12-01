@@ -42,6 +42,7 @@ extension AppleShell {
         let input: JSONValue = try .object([
             "address": .string(connection.address),
             "key": .string(credential),
+            "allowHTTP": .bool(connection.allowHTTP),
             "assetID": .string(key.assetID),
             "preview": .bool(preview),
             "version": .from(version),
