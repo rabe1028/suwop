@@ -112,9 +112,13 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
     }
 
     @MainActor private func expect(_ label: String, id: String, in app: XCUIApplication) {
+        let element = app.staticTexts[id]
+        if element.exists, element.label == label {
+            return
+        }
         let ready = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label == %@", label),
-            object: app.staticTexts[id]
+            object: element
         )
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
     }
