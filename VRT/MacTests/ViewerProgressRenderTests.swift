@@ -27,13 +27,24 @@ final class ViewerProgressRenderTests: XCTestCase {
     @MainActor func testClippedAX3ImageLosesTheLastLine() throws {
         let variant = ViewerProgressPreview.copyingLargeText
         let image = try render(variant)
-        let clip = CGRect(x: 0, y: 0, width: image.width, height: Int(40 * scale))
-        let clipped = try XCTUnwrap(image.cropping(to: clip))
         let full = try progressLines(in: image, variant: variant)
-        let partial = try progressLines(in: clipped, variant: variant)
-        XCTAssertEqual(full.count, 2)
-        XCTAssertEqual(partial, Array(full.prefix(1)), "Only the first line should survive the clipped viewport")
+        let reference = try progressLines(in: render(variant, labelOnly: true), variant: variant)
+        XCTAssertTrue(hasCompleteLabel(full, variant: variant, reference: reference))
+        let last = try XCTUnwrap(full.last)
+
+        let aboveLastLine = CGRect(x: 0, y: 0, width: image.width, height: last.lowerBound)
+        let clipped = try XCTUnwrap(image.cropping(to: aboveLastLine))
+        let clippedLines = try progressLines(in: clipped, variant: variant)
+        XCTAssertEqual(clippedLines, Array(full.prefix(1)))
+        XCTAssertFalse(hasCompleteLabel(clippedLines, variant: variant, reference: reference))
         try save(clipped, as: "control-clipped-copying-ax3")
+
+        let insideLastLine = CGRect(x: 0, y: 0, width: image.width, height: last.upperBound - 3)
+        let partlyClipped = try XCTUnwrap(image.cropping(to: insideLastLine))
+        let partlyClippedLines = try progressLines(in: partlyClipped, variant: variant)
+        XCTAssertEqual(partlyClippedLines.count, 2, "Part of the final line still appears in the image")
+        XCTAssertFalse(hasCompleteLabel(partlyClippedLines, variant: variant, reference: reference))
+        try save(partlyClipped, as: "control-partly-clipped-copying-ax3")
     }
 
     @MainActor private func verify(_ variant: ViewerProgressPreview) throws {
@@ -42,7 +53,29 @@ final class ViewerProgressRenderTests: XCTestCase {
         XCTAssertEqual(image.height, Int(size.height * scale))
         try save(image, as: "mac-\(variant.rawValue)")
         let lines = try progressLines(in: image, variant: variant)
-        XCTAssertEqual(lines.count, variant.phase == .copying ? 2 : 1, "Incomplete progress label: \(lines)")
+        let reference = variant.largeText ? try progressLines(
+            in: render(variant, labelOnly: true), variant: variant
+        ) : nil
+        XCTAssertTrue(
+            hasCompleteLabel(lines, variant: variant, reference: reference),
+            "Incomplete progress label: \(lines), unclipped reference: \(reference ?? [])"
+        )
+    }
+
+    private func hasCompleteLabel(
+        _ lines: [Range<Int>],
+        variant: ViewerProgressPreview,
+        reference: [Range<Int>]?
+    ) -> Bool {
+        let expectedLines = variant.phase == .copying ? 2 : 1
+        if lines.count != expectedLines || lines.contains(where: { $0.count < Int(7 * scale) }) {
+            return false
+        }
+        guard let reference else { return true }
+        guard reference.count == lines.count else { return false }
+        // The label and its reference sit on different backgrounds. Allow one
+        // antialiased edge row; the three-row crop must fail on a counted line.
+        return zip(lines, reference).allSatisfy { abs($0.count - $1.count) <= 1 }
     }
 
     private func save(_ image: CGImage, as name: String) throws {
@@ -99,13 +132,22 @@ final class ViewerProgressRenderTests: XCTestCase {
         return lines
     }
 
-    @MainActor private func render(_ variant: ViewerProgressPreview) throws -> CGImage {
+    @MainActor private func render(_ variant: ViewerProgressPreview, labelOnly: Bool = false) throws -> CGImage {
+        _ = NSApplication.shared
         let progress = LibraryProgress()
         progress.value = variant.phase.progress
+        let component = PhotoOperationStatusContent(progress: progress, fallback: variant.phase.status, stop: {})
         let view = ZStack {
             Color(white: 0.9)
-            PhotoOperationStatusContent(progress: progress, fallback: variant.phase.status, stop: {})
-                .padding(12)
+            if labelOnly {
+                VStack(spacing: 0) {
+                    component.progressText
+                    Spacer(minLength: 0)
+                }
+                .padding(24)
+            } else {
+                component.padding(12)
+            }
         }
         .frame(width: size.width, height: size.height)
         .environment(\.colorScheme, .light)

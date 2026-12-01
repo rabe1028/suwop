@@ -33,7 +33,7 @@ struct PhotoOperationStatusContent: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var progressText: some View {
+    var progressText: some View {
         LibraryProgressText(progress: progress, fallback: fallback)
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)

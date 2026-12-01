@@ -3,7 +3,7 @@
 `make mac-verification-probe` は ARM64 macOS の単体テストを実行する。Rustのホストビルド、プロジェクト生成、Xcodeのテストビルド、XCTest実行のログと秒数を `DerivedData/MacVerification/result.*/` に記録する。試験ブランチのActionsでは、このディレクトリを同じPRのiOS検証と同じcheckout SHAにひもづけて保存する。キュー時間は各ジョブの作成からrunner割り当てまでとし、実行時間と別に集計する。
 
 - 外部取り込みは `ExternalImportStagingTests` の既存2件を同じテストソースで実行する。アプリ本体と同じ `ExternalImportStaging`、`ExternalImportInspection`、Rustの `FileHashRequest` を使う。既存のケースで新しい所有者から同じバイト列を読めることと、シンボリックリンク・空ファイルが拒否されることを確認する。追加の対照は同じ長さのデータを壊して拒否を確認し、元ファイルも照合する。`AppleShell` のキャンセルと実PhotoKit取り込みは既存のiOSゲートで検証する。
-- 進捗表示は準備中／転送中と標準／AX3の4組を、実際の `PhotoOperationStatusContent` とiOSプレビューで使うfixtureから描画する。AppKitのオフスクリーン描画を用い、幅402 pt・高さ270 pt・3倍・日本語ロケール・ライト外観で固定する。Macの画像は `mac-viewer-*.png` としてiOS基準画像とは別の成果物に保存する。文字行を検査し、最終行を欠かせたAX3対照を別のPNGに保存する。
+- 進捗表示は準備中／転送中と標準／AX3の4組を、実際の `PhotoOperationStatusContent` とiOSプレビューで使うfixtureから描画する。AppKitのオフスクリーン描画を用い、幅402 pt・高さ270 pt・3倍・日本語ロケール・ライト外観で固定する。Macの画像は `mac-viewer-*.png` としてiOS基準画像とは別の成果物に保存する。AX3では同じラベルをスクロール領域の外でも描画し、文字行の高さを照合する。最終行が全て欠ける対照と末尾3ピクセルが欠ける対照を別のPNGに保存する。
 - macOSではAX3のスクロール配置を描画できる。ローカルで標準とAX3の文字自体は同じ高さだった。iOSでの文字拡大、スクロール操作、停止ボタンへの到達、UIKit、画面全体、実再生は既存iOSの検証範囲。Mac側は部品の描画とテキスト配置の試験に限定する。
 
 ## 次の候補
