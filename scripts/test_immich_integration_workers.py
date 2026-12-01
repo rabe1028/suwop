@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from concurrent.futures import Future
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 WORKERS = Path(__file__).with_name("immich-integration-workers.py")
 
@@ -58,6 +58,44 @@ class ImmichWorkerTests(unittest.TestCase):
             verify_results(futures, [signal.SIGTERM])
         self.assertEqual(interrupted.exception.code, 143)
         self.assertEqual(output.getvalue().splitlines(), [str(test_failure), str(cleanup_failure)])
+
+    def test_compile_failure_cancels_the_image_pull(self):
+        prepare = runpy.run_path(str(WORKERS))["pull_images_while_preparing"]
+        namespace = prepare.__wrapped__.__globals__
+        process = MagicMock()
+        pull = process.__enter__.return_value
+        start = Mock(return_value=process)
+        wait = Mock()
+
+        with (
+            patch.object(namespace["subprocess"], "Popen", start),
+            patch.dict(namespace, wait_check=wait),
+            self.assertRaisesRegex(ValueError, "test compilation failed"),
+            prepare({}, []),
+        ):
+            start.assert_called_once()
+            wait.assert_not_called()
+            raise ValueError("test compilation failed")
+
+        wait.assert_called_once_with(pull, [signal.SIGTERM], grace_seconds=1.5)
+
+    def test_local_preparation_finishes_before_the_pull_status_is_checked(self):
+        prepare = runpy.run_path(str(WORKERS))["pull_images_while_preparing"]
+        namespace = prepare.__wrapped__.__globals__
+        start = MagicMock()
+        pull = start.return_value.__enter__.return_value
+        wait = Mock(return_value=1)
+
+        with (
+            patch.object(namespace["subprocess"], "Popen", start),
+            patch.dict(namespace, wait_check=wait),
+            self.assertRaisesRegex(ValueError, "Could not obtain the pinned Immich images"),
+            prepare({}, []),
+        ):
+            start.assert_called_once()
+            wait.assert_not_called()
+
+        wait.assert_called_once_with(pull, [], grace_seconds=1.5)
 
     def test_cleanup_uses_ownership_even_if_the_log_cannot_be_read(self):
         project = "suwop-test-12345678-1"

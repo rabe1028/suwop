@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -223,6 +223,28 @@ def build_binary(scratch, evidence, requested):
     ]
     require(len(binaries) == 1 and binaries[0].is_file(), "Expected one Immich test executable")
     return binaries[0]
+
+
+@contextmanager
+def pull_images_while_preparing(environment, requested):
+    if requested:
+        raise SystemExit(128 + requested[0])
+    # Pulling the pinned images does not use Cargo's build output or start any workers.
+    with subprocess.Popen(
+        ["/bin/bash", "scripts/immich-integration-test.sh", "--pull-current"],
+        cwd=ROOT,
+        env=environment,
+        start_new_session=True,
+    ) as pull:
+        try:
+            yield
+        except BaseException:
+            wait_check(pull, requested or [signal.SIGTERM], grace_seconds=1.5)
+            raise
+        status = wait_check(pull, requested, grace_seconds=1.5)
+    if requested:
+        raise SystemExit(128 + requested[0])
+    require(status == 0, "Could not obtain the pinned Immich images")
 
 
 def inventory(path):
@@ -518,17 +540,11 @@ def main(requested):
     emit(evidence / "parallel-result.json", report)
     with tempfile.TemporaryDirectory(dir=scratch) as executable_directory:
         binary = Path(executable_directory) / "immich_live"
-        shutil.copy2(build_binary(scratch, evidence, requested), binary)
-        with binary.open("rb") as compiled:
-            digest = hashlib.file_digest(compiled, "sha256").hexdigest()
-        verify_binary_plan(binary, all_cases, groups, evidence, requested)
-        pull_status = run_preflight(
-            ["/bin/bash", "scripts/immich-integration-test.sh", "--pull-current"],
-            requested,
-            cwd=ROOT,
-            env=environment,
-        )
-        require(pull_status == 0, "Could not obtain the pinned Immich images")
+        with pull_images_while_preparing(environment, requested):
+            shutil.copy2(build_binary(scratch, evidence, requested), binary)
+            with binary.open("rb") as compiled:
+                digest = hashlib.file_digest(compiled, "sha256").hexdigest()
+            verify_binary_plan(binary, all_cases, groups, evidence, requested)
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(groups)) as pool:
             futures = [
                 pool.submit(
