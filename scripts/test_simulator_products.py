@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 import simulator_products as products
 
-IDENTITY = {"schema_version": 1, "head": "a" * 40, "source": "b" * 64, "environment": {}}
+IDENTITY = {"schema_version": 2, "head": "a" * 40, "source": "b" * 64, "environment": {}}
 
 
-def built(root, kind, environment):
-    folder = root / products.KINDS[kind] / "Build/Products"
+def built(root, scheme, environment):
+    folder = root / products.BUILD_PRODUCTS
     platform = folder / products.PLATFORM
     for path in (
         "Host.app/Host",
@@ -33,7 +33,7 @@ def built(root, kind, environment):
         "Tests": {"EnvironmentVariables": dict(environment), "TestHostPath": "__TESTROOT__/x"},
         "UITests": {"EnvironmentVariables": dict(environment)},
     }
-    (folder / f"Suwop_{kind}.xctestrun").write_bytes(plistlib.dumps(run))
+    (folder / f"{scheme}_iphonesimulator26.4-arm64.xctestrun").write_bytes(plistlib.dumps(run))
 
 
 class ProductTests(unittest.TestCase):
@@ -42,8 +42,8 @@ class ProductTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.output = self.root / "products"
         unbound = dict.fromkeys(products.VRT_ENVIRONMENT, "unbound")
-        built(self.root, "vrt", {**unbound, "TZ": "UTC"})
-        built(self.root, "photokit", {})
+        built(self.root, "SuwopVRT", {**unbound, "TZ": "UTC"})
+        built(self.root, "SuwopPhotoKit", {})
         patches = (
             patch.object(products.vrt, "ROOT", self.root),
             patch.object(products.vrt, "BASELINES", self.root / "VRT/Baselines"),
@@ -58,15 +58,14 @@ class ProductTests(unittest.TestCase):
 
     def test_stage_keeps_runtime_bundles_and_drops_build_only_outputs(self):
         products.stage(self.output)
-        staged = {
-            p.relative_to(self.output / "vrt").as_posix() for p in (self.output / "vrt").rglob("*")
-        }
+        staged = {p.relative_to(self.output).as_posix() for p in self.output.rglob("*")}
         self.assertIn("Debug-iphonesimulator/Host.app/Host", staged)
         self.assertIn("Debug-iphonesimulator/PackageFrameworks/P.framework/P", staged)
-        self.assertIn("Suwop_vrt.xctestrun", staged)
+        self.assertIn("SuwopVRT_iphonesimulator26.4-arm64.xctestrun", staged)
+        self.assertIn("SuwopPhotoKit_iphonesimulator26.4-arm64.xctestrun", staged)
         self.assertFalse(any(Path(p).suffix in {".a", ".o", ".swiftmodule"} for p in staged))
         self.assertFalse(any(p.startswith("Debug-iphonesimulator/include") for p in staged))
-        host = self.output / "vrt/Debug-iphonesimulator/Host.app/Host"
+        host = self.output / "Debug-iphonesimulator/Host.app/Host"
         self.assertTrue(host.stat().st_mode & 0o100)
         with self.assertRaisesRegex(ValueError, "empty"):
             products.stage(self.output)
@@ -90,7 +89,7 @@ class ProductTests(unittest.TestCase):
                 products.prepare_vrt(self.output, self.root / "artifacts")
             with self.assertRaisesRegex(ValueError, "another source"):
                 products.prepare_photokit(self.output)
-        path = products.xctestrun(self.output / "vrt")
+        path = products.xctestrun(self.output, "SuwopVRT")
         run = plistlib.loads(path.read_bytes())
         del run["UITests"]["EnvironmentVariables"]["SUWOP_VRT_ARTIFACTS"]
         path.write_bytes(plistlib.dumps(run))
@@ -100,8 +99,15 @@ class ProductTests(unittest.TestCase):
     def test_photokit_products_name_the_installed_host_app(self):
         products.stage(self.output)
         run, app = products.prepare_photokit(self.output)
-        self.assertEqual(run.name, "Suwop_photokit.xctestrun")
+        self.assertEqual(run.name, "SuwopPhotoKit_iphonesimulator26.4-arm64.xctestrun")
         self.assertEqual(app.name, "SuwopPhotoKitHost.app")
+
+    def test_duplicate_scheme_is_rejected_before_staging(self):
+        folder = self.root / products.BUILD_PRODUCTS
+        (folder / "SuwopVRT_iphonesimulator27.2-arm64.xctestrun").touch()
+        with self.assertRaisesRegex(ValueError, "Expected one SuwopVRT"):
+            products.stage(self.output)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":
