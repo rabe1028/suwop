@@ -15,10 +15,24 @@ final class PrivateMediaAcquisition: Sendable {
     private let state: OSAllocatedUnfairLock<State>
 
     init(leaseID: Int64, anchor: ContinuousClock.Instant, remainingMilliseconds: Int64) throws {
-        guard leaseID > 0, remainingMilliseconds > 0 else { throw CancellationError() }
-        let deadline = anchor.advanced(by: .milliseconds(remainingMilliseconds))
+        guard leaseID > 0 else { throw CancellationError() }
+        let deadline = try Self.initialDeadline(anchor: anchor, remainingMilliseconds: remainingMilliseconds)
         guard ContinuousClock.now < deadline else { throw CancellationError() }
         state = OSAllocatedUnfairLock(initialState: State(leaseID: leaseID, deadline: deadline))
+    }
+
+    static func initialDeadline(
+        anchor: ContinuousClock.Instant, remainingMilliseconds: Int64
+    ) throws -> ContinuousClock.Instant {
+        guard remainingMilliseconds > 0 else { throw CancellationError() }
+        return anchor.advanced(by: .milliseconds(remainingMilliseconds))
+    }
+
+    func submissionDeadline(for leaseID: Int64) throws -> ContinuousClock.Instant {
+        try state.withLock { value in
+            guard value.phase == .acquiring, value.leaseID == leaseID else { throw CancellationError() }
+            return value.deadline
+        }
     }
 
     /// Lock order is acquisition -> file records; neither file code nor callbacks acquire it backwards.

@@ -89,6 +89,18 @@ extension ImmichLockedLiveNativeAccess {
         let ticket = read.ticket, pending = ticket.pending
         let owner = try owner(pending), operation = operation(owner)
         defer { finish(operation, owner: owner) }
+        let deadline: ContinuousClock.Instant
+        if ticket.acquisitionLease.leaseID == ticket.initialAcquisitionLease.leaseID, let anchor = owner.quote?.anchor {
+            // Anchoring at receipt would add queue time back to the issued lease.
+            deadline = try PrivateMediaAcquisition.initialDeadline(
+                anchor: anchor, remainingMilliseconds: ticket.initialAcquisitionLease.remainingMilliseconds
+            )
+        } else if let acquisition = owner.acquisition {
+            deadline = try acquisition.submissionDeadline(for: ticket.acquisitionLease.leaseID)
+        } else {
+            throw CancellationError()
+        }
+        let permit = owner.submission.permit(.monotonicExpiring(deadline))
         let view = try await validate(pending, owner: owner)
         let quote = try checkedTicket(ticket, owner: owner)
         guard let projected = view.liveAcquisition, projected.pairLeaseID == quote.leaseID,
@@ -120,7 +132,6 @@ extension ImmichLockedLiveNativeAccess {
             acquisition: acquisition
         )
         let request = try PrivateVideoRequest.make(read.request)
-        let permit = owner.submission.permit(deadline: ticket.acquisitionLease.deadlineUnixMilliseconds)
         let task = Task { try await download.run(request: request, permit: permit) }
         owner.cancellation[operation.0] = { task.cancel() }
         do {

@@ -70,7 +70,7 @@ import SuwopShell
         guard phases[sceneID] == .active, let runtime else { throw CancellationError() }
         let gate = gates[sceneID] ?? NativeSubmissionGate()
         gates[sceneID] = gate
-        let permit = gate.permit(deadline: Int64.max)
+        let permit = gate.permit(.epochOnly)
         let view = try await runtime.snapshot().view.immichArchiveView
         guard phases[sceneID] == .active else { throw CancellationError() }
         try permit.submit {}
