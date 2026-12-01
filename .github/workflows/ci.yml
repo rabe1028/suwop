@@ -251,7 +251,32 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+      - name: Configure Swift cache
+        id: swift-cache
+        shell: bash
+        run: |
+          compiler="$(xcodebuild -version | shasum -a 256)"
+          prefix="swift-cas-v1-$RUNNER_OS-$RUNNER_ARCH-${compiler%% *}-"
+          printf 'key=%s%s\n' "$prefix" "$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            printf 'fallback=%s\n' "$prefix" >> "$GITHUB_OUTPUT"
+          fi
+          cat > "$RUNNER_TEMP/swift-cache.xcconfig" <<EOF
+          COMPILATION_CACHE_ENABLE_CACHING = YES
+          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+          COMPILATION_CACHE_REMOTE_SERVICE_PATH =
+          COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/swift-cache
+          EOF
+      - name: Restore Swift cache
+        id: restore-swift
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
+          restore-keys: ${{ steps.swift-cache.outputs.fallback }}
       - name: Build simulator test products
+        env:
+          XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
         run: make simulator-products
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
@@ -265,6 +290,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      # Each week main seeds a fresh store to avoid carrying forward stale compiler objects.
+      - name: Save Swift cache
+        if: github.ref == 'refs/heads/main' && steps.restore-swift.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
       - name: Stop CI resource metrics
         if: always()
         uses: ./.github/actions/ci-metrics
