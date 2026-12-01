@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use suwop_core::{
     app::{Event, Model, SavedLibrary, Suwop},
@@ -12,12 +13,17 @@ use suwop_core::{
 
 fn asset(provider: Provider, id: &str, fingerprint: char) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
+        name: format!("{id}.jpg"),
+        captured_at: Some(1.0),
+        modified_at: Some(2.0),
+        resources: vec![PhotoResource {
+            id: "original".into(),
+            name: "original.jpg".into(),
+            role: ResourceRole::Image,
+            sha1: Some(fingerprint.to_string().repeat(40)),
+            bytes: Some(12),
+        }],
+        ..common::stored_asset(AssetKey {
             provider,
             scope: if provider == Provider::Apple {
                 "apple"
@@ -26,24 +32,7 @@ fn asset(provider: Provider, id: &str, fingerprint: char) -> StoredAsset {
             }
             .into(),
             asset_id: id.into(),
-        },
-        name: format!("{id}.jpg"),
-        captured_at: Some(1.0),
-        modified_at: Some(2.0),
-        revision: "1".into(),
-        resources: vec![PhotoResource {
-            id: "original".into(),
-            name: "original.jpg".into(),
-            role: ResourceRole::Image,
-            sha1: Some(fingerprint.to_string().repeat(40)),
-            bytes: Some(12),
-        }],
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        })
     }
 }
 fn snapshot(assets: Vec<StoredAsset>, access: ScanAccess) -> LibrarySnapshot {

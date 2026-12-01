@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -11,26 +12,12 @@ use suwop_core::{
 
 fn asset() -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "library".into(),
-            asset_id: "photo".into(),
-        },
-        name: "photo.jpg".into(),
         captured_at: Some(10.125),
         modified_at: Some(20.0),
         revision: "edited".into(),
         is_favorite: true,
         latitude: Some(0.0),
         longitude: Some(1.0),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
         resources: vec![
             PhotoResource {
                 id: "image".into(),
@@ -54,6 +41,11 @@ fn asset() -> StoredAsset {
                 bytes: None,
             },
         ],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "library".into(),
+            asset_id: "photo".into(),
+        })
     }
 }
 

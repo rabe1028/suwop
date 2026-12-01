@@ -1,3 +1,4 @@
+use super::common;
 use suwop_core::{
     browser::{BrowserOptions, browse, photo_id},
     domain::{AssetKey, Presence, Provider, StoredAsset, UnifiedPhoto},
@@ -8,27 +9,13 @@ fn date_search_uses_the_display_time_zone_including_historical_daylight_saving()
     let photo = |date| UnifiedPhoto {
         presence: Presence::AppleOnly,
         assets: vec![StoredAsset {
-            immich_parent_revision: None,
-            immich_visibility: None,
-            immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-            immich_stack_membership: None,
-            apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-            key: AssetKey {
+            name: "boundary.JPG".into(),
+            captured_at: Some(date),
+            ..common::stored_asset(AssetKey {
                 provider: Provider::Apple,
                 scope: "library".into(),
                 asset_id: "boundary".into(),
-            },
-            name: "boundary.JPG".into(),
-            captured_at: Some(date),
-            modified_at: None,
-            revision: "1".into(),
-            resources: vec![],
-            is_favorite: false,
-            latitude: None,
-            longitude: None,
-            inventory_complete: true,
-            is_offline: false,
-            deletion_blockers: vec![],
+            })
         }],
     };
     for (timestamp, zone, query) in [

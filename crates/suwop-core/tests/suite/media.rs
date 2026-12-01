@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -16,20 +17,7 @@ fn asset(kind: PlaybackKind) -> StoredAsset {
         PlaybackKind::Live => vec![ResourceRole::Image, ResourceRole::LiveVideo],
     };
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "apple".into(),
-            asset_id: "photo".into(),
-        },
         name: "media.mov".into(),
-        captured_at: None,
-        modified_at: None,
-        revision: "1".into(),
         resources: roles
             .into_iter()
             .enumerate()
@@ -46,12 +34,11 @@ fn asset(kind: PlaybackKind) -> StoredAsset {
                 bytes: Some(12),
             })
             .collect(),
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            asset_id: "photo".into(),
+        })
     }
 }
 fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapshot {

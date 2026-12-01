@@ -1,8 +1,8 @@
+use super::common;
 use suwop_core::{
     domain::{
-        AppleVisibility, AssetKey, FileSignature, ImmichStackState, PhotoResource, Provider,
-        ResourceRole, StoredAsset, TransferBundle, TransferFile, TransferIntent, TransferPhase,
-        TransferReceipt,
+        AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, StoredAsset,
+        TransferBundle, TransferFile, TransferIntent, TransferPhase, TransferReceipt,
     },
     transfer_lifecycle::{
         DeletionAttempt, DeletionAuthority, LifecycleEffect, LifecycleEvent, recover, reduce,
@@ -21,19 +21,7 @@ fn signature() -> FileSignature {
 
 fn asset(provider: Provider, scope: &str, id: &str) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: AppleVisibility::Visible,
-        key: AssetKey {
-            provider,
-            scope: scope.into(),
-            asset_id: id.into(),
-        },
-        name: "photo.jpg".into(),
         captured_at: Some(10.0),
-        modified_at: None,
         revision: "revision".into(),
         resources: vec![PhotoResource {
             id: id.into(),
@@ -42,12 +30,11 @@ fn asset(provider: Provider, scope: &str, id: &str) -> StoredAsset {
             sha1: Some(SHA1.into()),
             bytes: Some(3),
         }],
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider,
+            scope: scope.into(),
+            asset_id: id.into(),
+        })
     }
 }
 

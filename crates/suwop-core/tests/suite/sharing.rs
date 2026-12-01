@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -13,20 +14,7 @@ use suwop_core::{
 const SHA1: &str = "1111111111111111111111111111111111111111";
 fn asset() -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "apple".into(),
-            asset_id: "photo".into(),
-        },
         name: "original.jpg".into(),
-        captured_at: None,
-        modified_at: None,
-        revision: "1".into(),
         resources: vec![PhotoResource {
             id: "0".into(),
             name: "original.jpg".into(),
@@ -34,12 +22,11 @@ fn asset() -> StoredAsset {
             sha1: Some(SHA1.into()),
             bytes: Some(12),
         }],
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            asset_id: "photo".into(),
+        })
     }
 }
 fn signature() -> FileSignature {

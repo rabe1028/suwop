@@ -1,22 +1,11 @@
+use super::common;
 use std::collections::BTreeSet;
 use suwop_core::domain::*;
 
 fn asset(provider: Provider, id: &str, hashes: &[&str]) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: AppleVisibility::Visible,
-        key: AssetKey {
-            provider,
-            scope: format!("{provider:?}"),
-            asset_id: id.into(),
-        },
         name: "image.jpg".into(),
         captured_at: Some(10.0),
-        modified_at: None,
-        revision: "1".into(),
         resources: hashes
             .iter()
             .enumerate()
@@ -28,12 +17,11 @@ fn asset(provider: Provider, id: &str, hashes: &[&str]) -> StoredAsset {
                 bytes: Some(12),
             })
             .collect(),
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider,
+            scope: format!("{provider:?}"),
+            asset_id: id.into(),
+        })
     }
 }
 const JPEG: &str = "1111111111111111111111111111111111111111";

@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::{App, Core};
 use serde_json::json;
 use suwop_core::{
@@ -13,21 +14,7 @@ use suwop_core::{
 
 fn asset(provider: Provider, visibility: AppleVisibility) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
         apple_visibility: visibility,
-        key: AssetKey {
-            provider,
-            scope: if provider == Provider::Apple {
-                "apple"
-            } else {
-                "remote"
-            }
-            .into(),
-            asset_id: format!("{provider:?}"),
-        },
         name: if provider == Provider::Apple {
             "PRIVATE-original.jpg"
         } else {
@@ -47,9 +34,16 @@ fn asset(provider: Provider, visibility: AppleVisibility) -> StoredAsset {
         is_favorite: true,
         latitude: Some(37.12345),
         longitude: Some(139.12345),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider,
+            scope: if provider == Provider::Apple {
+                "apple"
+            } else {
+                "remote"
+            }
+            .into(),
+            asset_id: format!("{provider:?}"),
+        })
     }
 }
 fn snapshot(asset: StoredAsset) -> LibrarySnapshot {
