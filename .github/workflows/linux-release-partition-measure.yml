@@ -1,0 +1,101 @@
+name: Measure Linux release partition
+on:
+  push:
+    branches: [codex/measure-linux-release-partition]
+    paths:
+      - .github/workflows/linux-release-partition-measure.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: '4'
+  NEXTEST_PROFILE: ci
+  NEXTEST_STATUS_LEVEL: pass
+
+jobs:
+  release:
+    name: Release ${{ matrix.arm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [baseline, suite, complement]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Start CI resource metrics
+        uses: ./.github/actions/ci-metrics
+        with:
+          mode: start
+      - uses: ./.github/actions/setup-ci
+        with:
+          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-release-core
+          save-cache: 'false'
+      - name: Run and measure the release selection
+        env:
+          ARM: ${{ matrix.arm }}
+          CARGO_TERM_COLOR: never
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/release-partition"
+          mkdir -p "$out"
+          printf '%s\n' "$GITHUB_SHA" > "$out/head.txt"
+          printf '%s\n' "$ARM" > "$out/arm.txt"
+          common=(--locked --workspace --all-features --release)
+          run() {
+            local label="$1" started="$SECONDS"
+            shift
+            "$@" 2>&1 | tee "$out/$label.log"
+            printf '%s\t%s\n' "$label" "$((SECONDS - started))" >> "$out/timings.tsv"
+          }
+          case "$ARM" in
+            baseline)
+              run baseline make test-rust RUST_TEST_ARGS=--release
+              ;;
+            suite)
+              run suite cargo nextest run "${common[@]}" --test suite
+              ;;
+            complement)
+              run other cargo nextest run "${common[@]}" --lib --bins \
+                --test immich_live --test shell_completion_policy --test metadata_journal --test store
+              run example cargo build "${common[@]}" --example immich_live_batch_wire
+              run docs cargo test "${common[@]}" --doc
+              ;;
+            *) exit 1 ;;
+          esac
+      - name: Record every release test binary in the selected scope
+        env:
+          ARM: ${{ matrix.arm }}
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/release-partition"
+          common=(--locked --workspace --all-features --release --list-type binaries-only --message-format json)
+          case "$ARM" in
+            baseline)
+              cargo nextest list "${common[@]}" > "$out/baseline-inventory.json"
+              ;;
+            suite)
+              cargo nextest list "${common[@]}" --test suite > "$out/suite-inventory.json"
+              ;;
+            complement)
+              cargo nextest list "${common[@]}" --lib --bins \
+                --test immich_live --test shell_completion_policy --test metadata_journal --test store \
+                > "$out/other-inventory.json"
+              ;;
+            *) exit 1 ;;
+          esac
+      - name: Retain measured timings and test inventories
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-partition-${{ matrix.arm }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-partition
+          if-no-files-found: error
+          retention-days: 7
+      - name: Stop CI resource metrics
+        if: always()
+        uses: ./.github/actions/ci-metrics
+        with:
+          mode: stop
+          name: release-partition-${{ matrix.arm }}
