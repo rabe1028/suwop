@@ -1,6 +1,26 @@
 import SuwopShell
 import SwiftUI
 
+#if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+    enum VRTThumbnailEvent {
+        case viewport(CGRect)
+        case tileFrame(String, CGRect)
+        case tileRemoved(String)
+        case raster(String, Bool)
+    }
+
+    private struct VRTThumbnailObservationKey: EnvironmentKey {
+        static let defaultValue: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? = nil
+    }
+
+    extension EnvironmentValues {
+        var vrtThumbnailObservation: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? {
+            get { self[VRTThumbnailObservationKey.self] }
+            set { self[VRTThumbnailObservationKey.self] = newValue }
+        }
+    }
+#endif
+
 struct PhotoGrid: View {
     @ObservedObject var model: LibraryModel
     let density: Int
@@ -8,6 +28,9 @@ struct PhotoGrid: View {
     let sort: PhotoSort
     @Binding var selecting: Bool
     let open: (AssetKey) -> Void
+    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+        @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
+    #endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -34,7 +57,13 @@ struct PhotoGrid: View {
                         }
                     }
                 }
-            }.overlay {
+            }
+            #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                thumbnailObservation?(.viewport(frame))
+            }
+            #endif
+            .overlay {
                 if model.visiblePhotos.isEmpty, !model.isBusy {
                     ContentUnavailableView(
                         "写真が見つかりません",
@@ -104,6 +133,9 @@ struct PhotoTile: View {
     let selected: Bool
     let selecting: Bool
     @Environment(\.protectionSceneID) private var sceneID
+    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+        @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
+    #endif
     @State private var image: PlatformImage?
     @State private var imageIdentifier = ""
     var body: some View {
@@ -139,6 +171,10 @@ struct PhotoTile: View {
                         width: geometry.size.width,
                         height: geometry.size.height
                     ).clipped()
+                    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+                        .onAppear { thumbnailObservation?(.raster(photo.id, true)) }
+                        .onDisappear { thumbnailObservation?(.raster(photo.id, false)) }
+                    #endif
                 } else {
                     Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)
                         .foregroundStyle(.secondary)
@@ -173,6 +209,12 @@ struct PhotoTile: View {
             }.clipped()
         }.aspectRatio(1, contentMode: .fit)
             .contentShape(Rectangle())
+        #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                thumbnailObservation?(.tileFrame(photo.id, frame))
+            }
+            .onDisappear { thumbnailObservation?(.tileRemoved(photo.id)) }
+        #endif
             .task(id: model.previewIdentifier(photo)) {
                 image = nil
                 guard !model.isReadOnlyPresentation(photo) else { return }

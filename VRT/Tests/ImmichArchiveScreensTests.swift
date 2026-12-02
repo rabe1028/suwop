@@ -56,10 +56,9 @@ final class ImmichArchiveScreensTests: XCTestCase {
             host.close()
         }
         try await host.settle()
-        try await fixture
-            .settle {
-                !model.immichArchive.busy && model.immichArchive.view(for: ImmichArchivePhotoFixture.sceneID) != nil
-            }
+        try await host.waitForPresenter {
+            !model.immichArchive.busy && model.immichArchive.view(for: ImmichArchivePhotoFixture.sceneID) != nil
+        }
         fixture.prepare(.archive, operationID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
         try await fixture.settle {
             guard let sheet = host.controller.presentedViewController as? ImmichArchiveConfirmationController
@@ -78,6 +77,7 @@ final class ImmichArchiveScreensTests: XCTestCase {
 @MainActor private final class ArchiveScreenHost {
     let window: UIWindow
     let controller: UIViewController
+    private let mount: SnapshotMount
     private let expected: UIContentSizeCategory
     private let sceneTraits: SceneCaptureTraits
 
@@ -87,6 +87,8 @@ final class ImmichArchiveScreensTests: XCTestCase {
         XCTAssertEqual(scene.screen.scale, 3)
         expected = largeText ? .accessibilityExtraLarge : .large
         sceneTraits = SceneCaptureTraits(scene: scene, category: expected)
+        let mount = SnapshotMount()
+        self.mount = mount
         let root = ImmichArchiveViewScreen(session: session, sceneID: ImmichArchivePhotoFixture.sceneID)
             .background(NativeScenePresentationAnchor(sceneID: ImmichArchivePhotoFixture.sceneID))
             .environment(\.colorScheme, .light)
@@ -95,6 +97,7 @@ final class ImmichArchiveScreensTests: XCTestCase {
             .environment(\.timeZone, TimeZone(secondsFromGMT: 0) ?? .gmt)
             .environment(\.calendar, Calendar(identifier: .gregorian))
             .environment(\.dynamicTypeSize, largeText ? .accessibility3 : .large)
+            .onAppear { mount.appeared = true }
         controller = UIHostingController(rootView: root)
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -105,13 +108,16 @@ final class ImmichArchiveScreensTests: XCTestCase {
     }
 
     func settle() async throws {
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(600))
-        controller.view.layoutIfNeeded()
+        try await mount.wait(for: controller)
         XCTAssertEqual(window.traitCollection.preferredContentSizeCategory, expected)
         XCTAssertEqual(controller.traitCollection.preferredContentSizeCategory, expected)
         XCTAssertEqual(controller.view.traitCollection.preferredContentSizeCategory, expected)
+    }
+
+    func waitForPresenter(until ready: () -> Bool) async throws {
+        try await mount.waitForPresenter(
+            controller, window: window, sceneID: ImmichArchivePhotoFixture.sceneID, until: ready
+        )
     }
 
     func image() -> UIImage {

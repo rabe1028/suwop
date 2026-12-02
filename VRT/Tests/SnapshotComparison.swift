@@ -2,8 +2,18 @@ import UIKit
 import XCTest
 
 @MainActor enum SnapshotComparison {
-    static func verify(named name: String, render: @MainActor () -> UIImage) async throws {
+    static func verify(
+        named name: String,
+        afterSettling: @MainActor () throws -> Void = {},
+        render: @MainActor () -> UIImage
+    ) async throws {
         let frame = try await stabilizedFrame(named: name, render: render)
+        do {
+            try afterSettling()
+        } catch {
+            try diagnostic(frame.image, named: name + "-capture-precondition")
+            throw error
+        }
         let image = frame.image
         let environment = ProcessInfo.processInfo.environment
         let baselineFolder = try XCTUnwrap(environment["SUWOP_VRT_BASELINES"])
