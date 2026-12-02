@@ -1,4 +1,4 @@
-name: Video cancellation review (pilot)
+name: UI Flow Comparison (pilot)
 on:
   pull_request:
     types: [opened, reopened, synchronize]
@@ -63,7 +63,7 @@ jobs:
         with:
           pattern: video-flow-*
           path: measurements
-      - name: Render the standalone review
+      - name: Generate UI Flow Comparison Report
         run: uv run --no-project python experiments/video-flow/compare.py --measurements measurements --out video-flow.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

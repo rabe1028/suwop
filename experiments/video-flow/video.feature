@@ -1,5 +1,5 @@
 Feature: Selected video lock destination
-  Scenario: Cancel a lock change from the fixture gallery
+  Scenario: Cancel a video lock change
     Given a gallery with a generated timeline video
     When I open the selected video
     And I open its edit menu
