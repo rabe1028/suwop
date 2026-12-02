@@ -17,7 +17,8 @@ from pathlib import Path
 
 VERIFICATION_DIR = Path(".tools/verification")
 DEFAULT_KEEP = 20
-HOST_VRT_CLEANUP_GRACE = 30
+HOST_VRT_CLEANUP_GRACE = 60
+SINGLE_VRT_CLEANUP_GRACE = 15
 
 
 def capture(argv, cwd):
@@ -158,9 +159,16 @@ def run_check(root, label, command):
 
 
 def cleanup_grace(command):
-    # The host lane shuts down two simulator devices before releasing its lock.
+    # Allow the 25s worker creation, up to five 5s simctl calls, and the receipt.
     if "vrt-ci-host" in command or tuple(command[-2:]) == ("--ci-lane", "host-snapshots"):
         return HOST_VRT_CLEANUP_GRACE
+    if any(
+        argument in {"vrt", "vrt-capture", "vrt-record"}
+        or argument.startswith("vrt-ci-ui-")
+        or Path(argument).name == "vrt.sh"
+        for argument in command
+    ):
+        return SINGLE_VRT_CLEANUP_GRACE
     return 5
 
 

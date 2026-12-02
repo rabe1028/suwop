@@ -25,7 +25,7 @@ uname() { case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac; }
 mise() { :; }
 simslim() {
     if [[ "$1" == --version ]]; then echo 'simslim 0.12.2';
-    elif [[ "$MOCK_RESULT" == teardown ]]; then return 65; fi
+    elif [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ]]; then return 65; fi
 }
 uv() {
     shift 3
@@ -36,6 +36,14 @@ uv() {
             cat > /dev/null
             if [[ $# == 1 ]]; then echo MOCK-VRT-DEVICE;
             elif [[ -e worker-installed ]]; then echo MOCK-SECOND-DEVICE; fi
+            ;;
+        vrt.py:bounded-simctl)
+            if [[ "$MOCK_RESULT" == stuck-delete && "$3" == delete ]]; then
+                shift 2
+                "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" bounded-simctl 1 "$@"
+            else
+                "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" "$@"
+            fi
             ;;
         vrt_lanes.py:begin) : ;;
         simulator_products.py:prepare-vrt) echo fixture.xctestrun ;;
@@ -60,7 +68,12 @@ xcodebuild() {
 """
 XCRUN = """#!/bin/bash
 case "$1:$2" in
-    simctl:list) echo '{}' ;;
+    simctl:list)
+        if [[ "$MOCK_RESULT" == create && -e create-started && ! -e worker-installed ]]; then
+            echo 'worker not published' >&2
+        fi
+        echo '{}'
+        ;;
     simctl:create)
         if [[ "$MOCK_RESULT" == create ]]; then
             touch create-started
@@ -74,7 +87,8 @@ case "$1:$2" in
     simctl:delete)
         [[ "$3" == MOCK-SECOND-DEVICE ]] || exit 99
         echo delete-started
-        if [[ "$MOCK_RESULT" == teardown ]]; then
+        if [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ]]; then
+            echo $$ > delete-pid
             touch delete-started
             read -r release || exit 99
             [[ "$release" == continue ]] || exit 99
@@ -170,6 +184,48 @@ class CompareFailureTests(unittest.TestCase):
     def test_unconfirmed_creation_blocks_photokit(self):
         self.check_worker_transition(None, "create", "create-started")
 
+    def test_stuck_delete_is_bounded_and_blocks_photokit(self):
+        for stale_worker in (False, True):
+            with self.subTest(stale_worker=stale_worker):
+                self.check_stuck_delete(stale_worker)
+
+    def check_stuck_delete(self, stale_worker):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script, env = self.fixture(root, "stuck-delete", "{}")
+            if stale_worker:
+                (root / "worker-installed").touch()
+            output = root / "github-output"
+            env.update(SUWOP_VRT_HOST_WORKERS="2", GITHUB_OUTPUT=str(output))
+            with subprocess.Popen(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                cwd=root,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                text=True,
+            ) as process:
+                try:
+                    self.wait_for_transition(root / "delete-started", process)
+                    # Keep stdin open so simctl never gets the reply that releases it.
+                    self.assertEqual(process.wait(timeout=5), 1)
+                finally:
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+            self.assertFalse(output.exists())
+            self.assertFalse((root / "DerivedData/VRT.lock").exists())
+            (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+            self.assertIn("simctl delete timed out", (artifacts / "second-delete.log").read_text())
+            if stale_worker:
+                self.assertIn(
+                    "simctl delete timed out", (artifacts / "second-reclaim-delete.log").read_text()
+                )
+            self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "delete-pid").read_text()), 0)
+
     def check_worker_transition(self, interrupt, scenario, marker):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -205,6 +261,7 @@ class CompareFailureTests(unittest.TestCase):
             else:
                 self.assertFalse(output.exists(), log)
                 self.assertIn("Second VRT simulator creation could not be confirmed", log)
+                self.assertIn("worker not published", (artifacts / "second-lookup.log").read_text())
             self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
 
     def wait_for_transition(self, marker, process):

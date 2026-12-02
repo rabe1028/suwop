@@ -85,13 +85,20 @@ report_result() {
         uv run --no-project python scripts/vrt.py report "$ARTIFACTS" "$RECORD" "$PASSED" "$UDID"
     fi
 }
+bounded_simctl() { uv run --no-project python scripts/vrt.py bounded-simctl "$@"; }
+remove_second_device() (
+    trap '' INT TERM
+    local label=$1
+    bounded_simctl 5 shutdown "$SECOND_DEVICE" > "$ARTIFACTS/$label-shutdown.log" 2>&1 || true
+    bounded_simctl 5 delete "$SECOND_DEVICE" > "$ARTIFACTS/$label-delete.log" 2>&1
+)
 teardown_devices() (
-    # The wrapper signals the whole process group. Let simctl finish while the
-    # parent shell records the cancellation and the wrapper bounds the grace.
+    # Preserve cleanup across group cancellation, including direct Make runs.
+    # Each simctl command has its own deadline so later cleanup still runs.
     trap '' INT TERM
     local status=0
-    if ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
-        if ! (xcrun simctl list devices --json |
+    if ! bounded_simctl 5 shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
+        if ! (bounded_simctl 5 list devices --json |
             uv run --no-project python scripts/vrt.py require-stopped-device "$UDID") >> "$ARTIFACTS/shutdown.log" 2>&1; then
             echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
             status=1
@@ -99,8 +106,12 @@ teardown_devices() (
     fi
     if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
         # Recover a device that was created before its UUID was assigned.
-        if ! SECOND_DEVICE="$(xcrun simctl list --json |
-            uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" 2> "$ARTIFACTS/second-lookup.log")"; then
+        if ! SECOND_DEVICE="$(
+            {
+                bounded_simctl 5 list --json |
+                    uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME"
+            } 2> "$ARTIFACTS/second-lookup.log"
+        )"; then
             status=1
         fi
         if [[ -z "$SECOND_DEVICE" && "$SECOND_CREATE_PENDING" == 1 ]]; then
@@ -108,11 +119,8 @@ teardown_devices() (
             status=1
         fi
     fi
-    if [[ -n "$SECOND_DEVICE" ]]; then
-        xcrun simctl shutdown "$SECOND_DEVICE" > "$ARTIFACTS/second-shutdown.log" 2>&1 || true
-        if ! xcrun simctl delete "$SECOND_DEVICE" > "$ARTIFACTS/second-delete.log" 2>&1; then
-            status=1
-        fi
+    if [[ -n "$SECOND_DEVICE" ]] && ! remove_second_device second; then
+        status=1
     fi
     return "$status"
 )
@@ -195,15 +203,17 @@ boot_workers() {
     SECOND_DEVICE="$(uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" <<< "$SIMULATORS")" || return
     if [[ -n "$SECOND_DEVICE" ]]; then
         # A prior interrupted lane may have left its owned worker installed.
-        xcrun simctl shutdown "$SECOND_DEVICE" || true
-        xcrun simctl delete "$SECOND_DEVICE" || return
+        if ! remove_second_device second-reclaim; then
+            echo 'Could not reclaim the second VRT simulator; inspect second-reclaim-delete.log.' >&2
+            return 1
+        fi
         SECOND_DEVICE=""
     fi
     SECOND_CREATE_PENDING=1
     # Keep simctl alive through cancellation to learn the UUID before cleanup.
     SECOND_DEVICE="$(
         trap '' INT TERM
-        xcrun simctl create "$SECOND_DEVICE_NAME" "$(config device)" "$(config runtime)"
+        bounded_simctl 25 create "$SECOND_DEVICE_NAME" "$(config device)" "$(config runtime)"
     )" || return
     SECOND_CREATE_PENDING=0
     begin_worker_launch
