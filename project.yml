@@ -135,6 +135,62 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.vrt.tests
         SWIFT_OPTIMIZATION_LEVEL: '-O'
+  SuwopHostLogicSupport:
+    type: framework
+    platform: macOS
+    deploymentTarget: '14.0'
+    sources:
+      - path: App
+        excludes: [SuwopApp.swift]
+      - path: VRT/Host/InteractiveSemanticHost.swift
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.hostlogic.support
+        # Share the existing @testable import without editing the test sources.
+        PRODUCT_NAME: SuwopVRTHost
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_VRT'
+  SuwopHostLogicTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: '14.0'
+    sources:
+      - path: VRT/Tests/AmazonConnectionQueueTests.swift
+      - path: VRT/Tests/AppleTrashCompletionTests.swift
+      - path: VRT/Tests/BridgeJSONValueTests.swift
+      - path: VRT/Tests/CollectionSubmissionTests.swift
+      - path: VRT/Tests/EffectBatchTests.swift
+      - path: VRT/Tests/ImportCaptureDateTests.swift
+      - path: VRT/Tests/ImportObserverOrderingTests.swift
+      - path: VRT/Tests/ImportSubmissionTests.swift
+      - path: VRT/Tests/LibraryPresentationContextTests.swift
+      - path: VRT/Tests/LibraryReadinessTests.swift
+      - path: VRT/Tests/MetadataObserverOrderingTests.swift
+      - path: VRT/Tests/MetadataSubmissionTests.swift
+      - path: VRT/Tests/NativeSubmissionGateTests.swift
+      - path: VRT/Tests/OrganizationPresentationTests.swift
+      - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
+      - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
+      - path: VRT/Tests/PrivateMediaConsumerCleanupTests.swift
+      - path: VRT/Tests/PrivateMediaConsumerRegistryTests.swift
+      - path: VRT/Tests/PrivateMediaRenameTests.swift
+      - path: VRT/Tests/PrivateVideoInspectionOwnershipTests.swift
+      - path: VRT/Tests/PrivateVideoNamespaceTests.swift
+      - path: VRT/Tests/SemanticSearchBackgroundTests.swift
+      - path: VRT/Tests/SemanticSearchLifecycleTests.swift
+      - path: VRT/Tests/SemanticSearchSchedulingTests.swift
+      - path: VRT/Tests/TransferSubmissionTests.swift
+    dependencies:
+      - target: SuwopHostLogicSupport
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.hostlogic.tests
   SuwopVRTUI:
     type: bundle.ui-testing
     platform: iOS
@@ -613,6 +669,14 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.private-live.ui-probe.tests
         TEST_TARGET_NAME: SuwopPrivateLiveUIProbeHost
 schemes:
+  SuwopHostLogic:
+    build:
+      targets:
+        SuwopHostLogicSupport: all
+        SuwopHostLogicTests: [test]
+    test:
+      gatherCoverageData: false
+      targets: [SuwopHostLogicTests]
   SuwopiOS:
     build:
       targets:
