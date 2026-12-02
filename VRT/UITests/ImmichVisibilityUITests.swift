@@ -8,10 +8,7 @@ final class ImmichVisibilityUITests: XCTestCase {
         startLockFromViewer(app)
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)
-        app.buttons["closeImmichLocked"].tap()
-        if app.buttons["写真を閉じる"].exists {
-            app.buttons["写真を閉じる"].tap()
-        }
+        guard returnFromLockedViewerToGallery(app) else { return }
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=locked", element: app.staticTexts["visibilityFixtureSource"])
         XCTAssertFalse(app.buttons["photo-\(sourceID)"].exists)
@@ -33,10 +30,7 @@ final class ImmichVisibilityUITests: XCTestCase {
         startLockFromViewer(app)
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)
-        app.buttons["closeImmichLocked"].tap()
-        if app.buttons["写真を閉じる"].exists {
-            app.buttons["写真を閉じる"].tap()
-        }
+        guard returnFromLockedViewerToGallery(app) else { return }
         openHistory(app)
         authenticate(app)
         let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
@@ -49,6 +43,33 @@ final class ImmichVisibilityUITests: XCTestCase {
         expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
         XCTAssertFalse(app.buttons["confirmImmichVisibility"].exists)
         app.terminate()
+    }
+
+    @MainActor private func returnFromLockedViewerToGallery(_ app: XCUIApplication) -> Bool {
+        let sheetClose = app.buttons["closeImmichLocked"]
+        sheetClose.tap()
+        guard sheetClose.waitForNonExistence(timeout: 10) else {
+            XCTFail("The lock sheet must dismiss before closing the viewer")
+            return false
+        }
+        let viewerClose = app.buttons["写真を閉じる"]
+        let options = app.buttons["galleryOptions"]
+        let exposed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in viewerClose.isHittable || options.isHittable },
+            object: nil
+        )
+        guard XCTWaiter.wait(for: [exposed], timeout: 10) == .completed else {
+            XCTFail("Expected the viewer or gallery after the lock sheet dismissed")
+            return false
+        }
+        if viewerClose.isHittable {
+            viewerClose.tap()
+            guard viewerClose.waitForNonExistence(timeout: 10) else {
+                XCTFail("The viewer must dismiss before opening the gallery menu")
+                return false
+            }
+        }
+        return true
     }
 
     @MainActor func testNativeConfirmationCancelLeavesOriginalAndHasNoDurableIntent() {

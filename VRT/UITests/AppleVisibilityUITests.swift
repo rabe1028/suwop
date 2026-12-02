@@ -1,3 +1,4 @@
+import notify
 import XCTest
 
 final class AppleVisibilityUITests: XCTestCase {
@@ -15,7 +16,8 @@ final class AppleVisibilityUITests: XCTestCase {
     }
 
     @MainActor func testOpenMetadataSheetClosesAfterItsAppleSourceIsExcluded() {
-        let app = launch()
+        let notification = "jp.rabe1028.suwop.vrt.hide." + UUID().uuidString
+        let app = launch(hideNotification: notification)
         let metadata = app.buttons["日時・位置情報を変更"]
         XCTAssertTrue(metadata.waitForExistence(timeout: 10))
         for _ in 0 ..< 8 {
@@ -24,9 +26,12 @@ final class AppleVisibilityUITests: XCTestCase {
             }
             app.swipeUp()
         }
-        app.buttons["visibilityScheduleHide"].tap()
         metadata.tap()
-        XCTAssertTrue(app.navigationBars["メタデータ"].waitForExistence(timeout: 3))
+        let sheet = app.navigationBars["メタデータ"]
+        guard sheet.waitForExistence(timeout: 3) else {
+            return XCTFail("Metadata sheet must open before the fixture excludes its source")
+        }
+        XCTAssertEqual(notify_post(notification), 0)
         XCTAssertTrue(app.staticTexts["写真を表示できません"].waitForExistence(timeout: 10))
         let dismissed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
@@ -38,8 +43,9 @@ final class AppleVisibilityUITests: XCTestCase {
         app.terminate()
     }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor private func launch(hideNotification: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment["SUWOP_TEST_HIDE_NOTIFICATION"] = hideNotification
         app.launchArguments = ["--visibility-fixture"]
         app.launch()
         return app
