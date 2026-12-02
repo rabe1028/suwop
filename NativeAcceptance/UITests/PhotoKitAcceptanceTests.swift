@@ -43,14 +43,15 @@ final class PhotoKitAcceptanceTests: XCTestCase {
             app.launch()
             let result = app.staticTexts["nativeAcceptanceResult"]
             if phase == "seed" {
-                answerSeedPermission(app, result: result)
+                XCTAssertTrue(waitForSeed(app, result: result), phase)
+            } else {
+                XCTAssertTrue(wait(timeout: 15) { result.exists }, phase)
+                guard answerNativeConfirmation(phase, app: app, result: result) else {
+                    app.terminate()
+                    return
+                }
+                XCTAssertTrue(wait(timeout: 120) { result.exists && result.label != "RUNNING" }, phase)
             }
-            XCTAssertTrue(wait(timeout: 15) { result.exists }, phase)
-            guard answerNativeConfirmation(phase, app: app, result: result) else {
-                app.terminate()
-                return
-            }
-            XCTAssertTrue(wait(timeout: 120) { result.exists && result.label != "RUNNING" }, phase)
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "photokit-\(phase)"
             screenshot.lifetime = .keepAlways
@@ -87,7 +88,7 @@ final class PhotoKitAcceptanceTests: XCTestCase {
         }
     }
 
-    @MainActor private func answerSeedPermission(_ app: XCUIApplication, result: XCUIElement) {
+    @MainActor private func waitForSeed(_ app: XCUIApplication, result: XCUIElement) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let title = NSPredicate(format: "label CONTAINS %@", "SuwopPhotoKitHost")
         let fullAccess = NSPredicate(format: "label IN %@", [
@@ -97,12 +98,23 @@ final class PhotoKitAcceptanceTests: XCTestCase {
         let approvals = [app, springboard].map { surface in
             surface.alerts.containing(title).firstMatch.buttons.matching(fullAccess).firstMatch
         }
-        _ = wait(timeout: 10) {
-            if let approval = approvals.first(where: { $0.exists && $0.isHittable }) {
-                approval.tap()
+        var attempts = 0
+        var nextAttempt = TimeInterval.zero
+        return wait(timeout: 120) {
+            if result.exists, result.label != "RUNNING" {
                 return true
             }
-            return result.exists && result.label != "RUNNING"
+            let now = ProcessInfo.processInfo.systemUptime
+            guard attempts < 3, now >= nextAttempt,
+                  let approval = approvals.first(where: { $0.exists && $0.isEnabled && $0.isHittable })
+            else { return false }
+            attempts += 1
+            approval.tap()
+            // A just-presented system alert can swallow the first tap. Check the
+            // same scoped control again only if seed is pending and the alert persists.
+            nextAttempt = ProcessInfo.processInfo.systemUptime + 3
+            print("PHOTOKIT_SEED_FULL_ACCESS_ATTEMPT=\(attempts)")
+            return false
         }
     }
 
