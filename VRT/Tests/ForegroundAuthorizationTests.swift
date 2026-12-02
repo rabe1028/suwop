@@ -29,6 +29,7 @@ import XCTest
     )
     var authorization: PHAuthorizationStatus = .authorized
     var albumFailure: String?
+    var albumReads = 0
     var scans = 0
     var simulatePreview = false
     var heldPreview: CheckedContinuation<Void, Never>?
@@ -97,6 +98,7 @@ import XCTest
             stateReads += 1
         }
         if operation.type == "appleAlbums" {
+            albumReads += 1
             if let albumFailure {
                 throw SuwopError(albumFailure)
             }
@@ -190,6 +192,27 @@ final class AppleScanPreviewTests: XCTestCase {
 }
 
 final class ForegroundAuthorizationTests: XCTestCase {
+    @MainActor func testStopDuringObserverScanDoesNotStartItsDeferredAlbumRefresh() async throws {
+        let fixture = try ForegroundAuthorizationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = try await fixture.start()
+        try await waitUntil { model.settled }
+        model.refreshAlbums()
+        try await waitUntil { model.settled }
+        let albums = fixture.albumReads
+
+        fixture.holdScan = true
+        model.photoLibraryChanged(assetsChanged: true)
+        try await waitUntil { fixture.heldScan != nil }
+        model.stop()
+        let scan = try XCTUnwrap(fixture.heldScan)
+        fixture.holdScan = false
+        fixture.heldScan = nil
+        scan.resume(returning: fixture.snapshot(.full))
+        try await waitUntil { model.settled }
+        XCTAssertEqual(fixture.albumReads, albums)
+    }
+
     @MainActor func testAutomaticRefreshPreservesDiagnosticAndAccessInvalidationRedactsDetail() async throws {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -279,6 +302,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         XCTAssertEqual(fixture.scans, 0)
 
         model.beforeAppleChange = nil
+        model.photoLibraryChanged(assetsChanged: true, authorization: .limited)
         model.start()
         try await waitUntil { fixture.heldScan != nil }
         XCTAssertTrue(model.started)

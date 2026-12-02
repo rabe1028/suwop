@@ -1,6 +1,14 @@
 import Foundation
 import SuwopShell
 
+struct LibraryDeferredRefreshes {
+    var library = false
+    var observer = false
+    var observerAlbums = false
+    var albums = false
+    var trash = false
+}
+
 extension LibraryModel {
     var editClipboard: EditClipboard? {
         view?.state.editClipboard
@@ -112,8 +120,12 @@ extension LibraryModel {
         view?.serverVersion
     }
 
+    var hasLaneWork: Bool {
+        work != nil || !observerWork.isEmpty
+    }
+
     var isBusy: Bool {
-        work != nil || view?.busy == true
+        hasLaneWork || view?.busy == true
     }
 
     var status: String {
@@ -121,7 +133,7 @@ extension LibraryModel {
     }
 
     var canTransfer: Bool {
-        view?.canTransfer == true && work == nil
+        view?.canTransfer == true && !hasLaneWork
     }
 
     func configure(address: String, apiKey: String, allowHTTP: Bool) {
@@ -153,7 +165,37 @@ extension LibraryModel {
     }
 
     func stop() {
+        deferredRefreshes.observer = false
+        deferredRefreshes.observerAlbums = false
         work?.cancel()
+        for task in observerWork {
+            task.cancel()
+        }
+    }
+
+    func resumeDeferredWork() {
+        guard !hasLaneWork else { return }
+        if pendingInitialization {
+            pendingInitialization = false
+            deferredRefreshes.library = true
+            send(["type": .string("initialize"), "scope": .string(UUID().uuidString)])
+        } else if pendingAmazonAccount != nil {
+            resumeAmazonConnection()
+        } else if deferredRefreshes.observer || (deferredRefreshes.library && libraryReady) {
+            if deferredRefreshes.observer, albumsRequested {
+                deferredRefreshes.observerAlbums = true
+            }
+            deferredRefreshes.observer = false
+            deferredRefreshes.library = false
+            refresh(preservingError: true)
+        } else if deferredRefreshes.albums || deferredRefreshes.observerAlbums, libraryReady {
+            deferredRefreshes.albums = false
+            deferredRefreshes.observerAlbums = false
+            refreshAlbums()
+        } else if deferredRefreshes.trash, libraryReady {
+            deferredRefreshes.trash = false
+            refreshTrash()
+        }
     }
 
     func moveBlockers(_ receipt: TransferReceipt) -> [String] {
