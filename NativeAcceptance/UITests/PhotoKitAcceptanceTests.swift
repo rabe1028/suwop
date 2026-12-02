@@ -90,7 +90,10 @@ final class PhotoKitAcceptanceTests: XCTestCase {
     @MainActor private func answerSeedPermission(_ app: XCUIApplication, result: XCUIElement) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let title = NSPredicate(format: "label CONTAINS %@", "SuwopPhotoKitHost")
-        let fullAccess = NSPredicate(format: "label IN %@", ["Allow Full Access", "フルアクセスを許可", "すべての写真"])
+        let fullAccess = NSPredicate(format: "label IN %@", [
+            "Allow Full Access", "Allow access to all Photos",
+            "フルアクセスを許可", "すべての写真へのアクセスを許可", "すべての写真",
+        ])
         let approvals = [app, springboard].map { surface in
             surface.alerts.containing(title).firstMatch.buttons.matching(fullAccess).firstMatch
         }
