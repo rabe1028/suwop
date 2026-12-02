@@ -40,15 +40,25 @@ Path("worker-child-pid").write_text(str(child.pid))
 Path("worker-group").write_text(str(os.getpgrp()))
 sys.exit(65)
 '
+    elif [[ "$MOCK_RESULT" == stuck-worker && "$1:$2" == on:MOCK-SECOND-DEVICE ]]; then
+        sleep 12
+    elif [[ "$MOCK_RESULT" == stuck-live-worker && "$1:$2" == on:MOCK-VRT-DEVICE ]]; then
+        "$MOCK_PYTHON" -B -c '
+import os, time
+from pathlib import Path
+Path("worker-group").write_text(str(os.getpgrp()))
+time.sleep(12)
+'
     fi
 }
 kill() {
-    if [[ "$MOCK_RESULT" == stuck-worker && -f worker-group &&
-        "${3:-}" == "-$(cat worker-group)" ]]; then
+    if [[ ( "$MOCK_RESULT" == stuck-worker || "$MOCK_RESULT" == stuck-live-worker ) &&
+        -f worker-group && "${3:-}" == "-$(cat worker-group)" ]]; then
         case "$1" in
             -0) return 0 ;;
             -TERM) echo "$3" >> worker-drain-attempts ;;
         esac
+        if [[ "$MOCK_RESULT" == stuck-live-worker ]]; then return 0; fi
     fi
     builtin kill "$@"
 }
@@ -250,6 +260,45 @@ class CompareFailureTests(unittest.TestCase):
                 if marker.is_file():
                     with suppress(ProcessLookupError):
                         os.kill(int(marker.read_text()), signal.SIGKILL)
+
+    def test_cancellation_with_a_live_stuck_worker_finishes_without_photokit_handoff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script, env = self.fixture(root, "stuck-live-worker", "{}")
+            output = root / "github-output"
+            marker = root / "worker-group"
+            env.update(SUWOP_VRT_HOST_WORKERS="2", GITHUB_OUTPUT=str(output))
+            console = root / "console.log"
+            with (
+                console.open("w") as log,
+                subprocess.Popen(  # noqa: S603
+                    ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                    cwd=root,
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    text=True,
+                ) as process,
+            ):
+                try:
+                    self.wait_for_transition(marker, process)
+                    os.kill(process.pid, signal.SIGTERM)
+                    process.wait(timeout=7)
+                finally:
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    if marker.is_file():
+                        with suppress(ProcessLookupError):
+                            os.killpg(int(marker.read_text()), signal.SIGKILL)
+            self.assertEqual(process.returncode, 143, console.read_text())
+            self.assertFalse(output.exists())
+            (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+            self.assertIn(
+                "A VRT worker process group is still running.", (artifacts / "slim.log").read_text()
+            )
+            self.assertIn("shutdown MOCK-VRT-DEVICE", (artifacts / "shutdown.log").read_text())
+            self.assertFalse((root / "DerivedData/VRT.lock").exists())
 
     def test_group_cancellation_during_create_and_delete_finishes_teardown(self):
         for interrupt in (signal.SIGTERM, signal.SIGINT):

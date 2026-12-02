@@ -185,12 +185,14 @@ stage() {
 }
 if [[ -n "$LANE" ]]; then stage begin uv run --no-project python scripts/vrt_lanes.py begin "$ARTIFACTS"; fi
 wait_for_workers() {
-    local status=0 drain_failed=0
+    local status=0
+    # Leave undrained groups for the EXIT trap instead of waiting on the next worker.
     wait "$FIRST_WORKER_PID" || status=$?
-    if stop_worker "$FIRST_WORKER_PID"; then FIRST_WORKER_PID=""; else drain_failed=1; fi
+    if ! stop_worker "$FIRST_WORKER_PID"; then return "$((status == 0 ? 1 : status))"; fi
+    FIRST_WORKER_PID=""
     wait "$SECOND_WORKER_PID" || status=$?
-    if stop_worker "$SECOND_WORKER_PID"; then SECOND_WORKER_PID=""; else drain_failed=1; fi
-    if [[ "$status" == 0 && "$drain_failed" == 1 ]]; then status=1; fi
+    if ! stop_worker "$SECOND_WORKER_PID"; then return "$((status == 0 ? 1 : status))"; fi
+    SECOND_WORKER_PID=""
     return "$status"
 }
 begin_worker_launch() {
