@@ -5,7 +5,7 @@ make setup-vrt
 make apple-native-test
 ```
 
-VRTと同じ固定環境・専用Simulator・checkout lockを使う。一台を順番に使い、並列クローンを作らない。
+VRTと同じXcode・iOSランタイムとcheckout lockを使う。PhotoKitはcheckout専用の「PhotoKit」付きSimulatorで実行し、VRTで使うSimulatorとPhotosライブラリを分ける。
 simslimでは`photos`カテゴリーを残し、プロファイル一致とPhotosサービスの稼働を検査する。
 他のSimulatorや実機の写真ライブラリには接続しない。テスト後はSimulatorを停止する。
 
@@ -17,8 +17,7 @@ simslimでは`photos`カテゴリーを残し、プロファイル一致とPhoto
 Photosのスキャン・原本取得・編集セッション・実保存・現在の画像の取得・復元・アプリ内状態の保存は製品コードを使う。
 製品アプリにはこのホストとシナリオを含めない。ホストの書込み対象は作成したfixtureのIDに限定する。
 
-最初の3枚のJPEGを使う既存12段階、別の4枚目を使う外部可視性3段階、
-さらに別の5枚目を使う製品可視性4段階の計19段階でプロセスを終了・起動する。
+以下の編集・削除・可視性の19段階に加え、メタデータ、コレクション、現在のメディア、取り込みも確認する。計31段階でプロセスを終了・起動する。
 
 1. 原本のバイト署名と日時・位置・お気に入りを記録し、切り抜き・色・セピアを実保存して編集をコピー。
 2. 次の起動で保存された編集、描画サイズ・色の画素、アプリ内クリップボードを再取得。
@@ -51,9 +50,9 @@ native hideの成功はcallbackで確認し、通常scanから消えたことだ
 callback不明・明確な失敗・記録保存失敗では段階を失敗として終了し、自動で同じ変更を再送しない。
 外部可視性fixtureの記録はUUID別ファイルへ保存する。製品可視性の操作記録はRust canonical journalに保存し、各phaseの再起動でも保持する。変更には新UUIDを使い、同じ操作記録を再送しない。
 
-CIはVRTの後に同じSimulatorで実行する。成果物は`DerivedData/PhotoKitArtifacts/<日時>-<ID>/`に保存する。
+CIではVRTのSimulatorの停止を確認してから、PhotoKit専用のSimulatorで実行する。成果物は`DerivedData/PhotoKitArtifacts/<日時>-<ID>/`に保存する。
 実行ログ、各起動のスクリーンショットを含むxcresult、プロファイル・Photosサービス検査、メモリと工程時間を保持する。
-19段階が各1回通過し、外部／製品それぞれのhide Appliedとrestore結果が各1回記録されなければcoverage gateは失敗する。
+31段階が各1回通過し、外部／製品それぞれのhide Appliedとrestore結果が各1回記録されなければcoverage gateは失敗する。
 `report.json`の`visibility.native_unhide_verified`と`hidden_original_reverified`は実再表示・readback時だけtrue。
 `photos-handoff-required`ではfalseとなり、取得拒否とPhotos案内の境界の証拠に限る。
 restore段階のPASSだけでは再表示成功を意味しない。`product_hide_ui_verified`は常にfalse。

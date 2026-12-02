@@ -304,7 +304,7 @@ jobs:
     needs: ios-test-build
     runs-on: macos-26
     # Within this job, the host lane compares snapshots on two owned simulators.
-    # PhotoKit acceptance follows the comparison and simulator shutdown.
+    # After their shutdown, PhotoKit acceptance uses its own simulator profile.
     strategy:
       fail-fast: false
       matrix:
