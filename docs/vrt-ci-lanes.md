@@ -28,8 +28,10 @@ The host job uses two simulators on the same runner. Whole test classes stay on
 one simulator, with the screenshot classes on the first device. Each worker's
 XCResult must match the simulator that passed its profile verification, and
 the two inventories must cover the full host bundle exactly once. PhotoKit
-acceptance starts after both workers finish and shut down. To run the same
-host partition locally, set `SUWOP_VRT_HOST_WORKERS=2` for `make vrt-ci-host`.
+acceptance starts after confirmed simulator teardown, even if a comparison
+failed. To run the same host partition locally, set `SUWOP_VRT_HOST_WORKERS=2`
+for `make vrt-ci-host`. The next two-worker run reclaims a remaining worker
+from the same checkout before creating a fresh one.
 
 UI tests dominate VRT time (61 tests took 2,732s serially in run
 39049104153), so three shards run on separate macOS runners. The host lane runner

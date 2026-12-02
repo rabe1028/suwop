@@ -121,6 +121,8 @@ if __name__ == "__main__":
         print(LOCAL_CONFIG[args[1]])
     elif operation == "name":
         print(owned_device_name())
+    elif operation == "worker-name":
+        print(owned_device_name() + " worker 2")
     elif operation == "device":
         device(*args[1:])
     elif operation == "baseline-check":

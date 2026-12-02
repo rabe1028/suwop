@@ -20,7 +20,14 @@ mkdir -p DerivedData
 # Same lock and device as VRT; the real Photos scenario must never overlap snapshots.
 mkdir DerivedData/VRT.lock || { echo 'Another simulator test owns the checkout lock.' >&2; exit 1; }
 trap 'rmdir DerivedData/VRT.lock' EXIT
-UDID="$(xcrun simctl list --json | uv run --no-project python scripts/vrt.py device)"
+SIMULATORS="$(xcrun simctl list --json)"
+SECOND_DEVICE_NAME="$(uv run --no-project python scripts/vrt.py worker-name)"
+STALE_WORKER="$(uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" <<< "$SIMULATORS")"
+if [[ -n "$STALE_WORKER" ]]; then
+    echo 'The host VRT worker still exists. Re-run the two-worker host lane to reclaim it before PhotoKit.' >&2
+    exit 1
+fi
+UDID="$(uv run --no-project python scripts/vrt.py device <<< "$SIMULATORS")"
 if [[ -z "$UDID" ]]; then
     UDID="$(xcrun simctl create "$(uv run --no-project python scripts/vrt.py name)" "$(config device)" "$(config runtime)")"
 fi

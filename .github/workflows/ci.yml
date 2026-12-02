@@ -350,7 +350,7 @@ jobs:
           SUWOP_VRT_HOST_WORKERS: ${{ matrix.suite == 'vrt-ci-host' && '2' || '1' }}
         run: make "$SUITE"
       - name: Verify unchanged PhotoKit acceptance after the screenshots
-        if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outcome != 'skipped' }}
+        if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outputs.simulators-stopped == 'true' }}
         run: make apple-native-test
       - name: Preserve screenshots, pixel diffs, timing, profile and native test results
         if: always()

@@ -55,7 +55,8 @@ SECOND_DEVICE=""
 SECOND_DEVICE_NAME=""
 FIRST_WORKER_PID=""
 SECOND_WORKER_PID=""
-UDID="$(xcrun simctl list --json | uv run --no-project python scripts/vrt.py device)"
+SIMULATORS="$(xcrun simctl list --json)"
+UDID="$(uv run --no-project python scripts/vrt.py device <<< "$SIMULATORS")"
 if [[ -z "$UDID" ]]; then
     UDID="$(xcrun simctl create "$(uv run --no-project python scripts/vrt.py name)" "$(config device)" "$(config runtime)")"
 fi
@@ -76,8 +77,21 @@ stop_worker() {
     kill -KILL -- "-$process" 2>/dev/null || true
     wait "$process" 2>/dev/null || true
 }
+report_result() {
+    if [[ -n "$LANE" ]]; then
+        uv run --no-project python scripts/vrt_lanes.py report "$ARTIFACTS" "$LANE" "$1" "$PASSED"
+    else
+        uv run --no-project python scripts/vrt.py report "$ARTIFACTS" "$RECORD" "$PASSED" "$UDID"
+    fi
+}
+report_interruption() {
+    trap '' INT TERM
+    PASSED=0
+    report_result "$1" || true
+    exit "$1"
+}
 cleanup() {
-    local status=$? cleanup_interrupt=0
+    local status=$? cleanup_interrupt=0 teardown_failed=0
     # Keep the teardown active if cancellation arrives during device shutdown.
     # The final exit still reports the interruption to the caller.
     trap 'cleanup_interrupt=130' INT
@@ -86,39 +100,41 @@ cleanup() {
     stop_worker "$SECOND_WORKER_PID"
     if ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
         echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
-        status=1
-        PASSED=0
+        teardown_failed=1
     fi
     if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
         # Creation can finish in CoreSimulator before simctl returns its UUID.
         if ! SECOND_DEVICE="$(xcrun simctl list --json |
             uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" 2> "$ARTIFACTS/second-lookup.log")"; then
-            status=1
-            PASSED=0
+            teardown_failed=1
         fi
     fi
     if [[ -n "$SECOND_DEVICE" ]]; then
         if ! xcrun simctl shutdown "$SECOND_DEVICE" > "$ARTIFACTS/second-shutdown.log" 2>&1; then
-            status=1
-            PASSED=0
+            teardown_failed=1
         fi
         if ! xcrun simctl delete "$SECOND_DEVICE" > "$ARTIFACTS/second-delete.log" 2>&1; then
+            teardown_failed=1
+        fi
+    fi
+    if [[ "$teardown_failed" != 0 ]]; then
+        status=1
+        PASSED=0
+    elif [[ "$LANE" == host-snapshots && -n "${GITHUB_OUTPUT:-}" ]]; then
+        if ! printf 'simulators-stopped=true\n' >> "$GITHUB_OUTPUT"; then
             status=1
             PASSED=0
         fi
     fi
-    if [[ "$cleanup_interrupt" != 0 ]]; then
-        status=$cleanup_interrupt
+    if ! rmdir DerivedData/VRT.lock; then
+        status=1
         PASSED=0
     fi
-    if [[ -n "$LANE" ]]; then
-        uv run --no-project python scripts/vrt_lanes.py report "$ARTIFACTS" "$LANE" "$status" "$PASSED" || status=1
-    else
-        uv run --no-project python scripts/vrt.py report "$ARTIFACTS" "$RECORD" "$PASSED" "$UDID"
-    fi
-    rmdir DerivedData/VRT.lock
+    trap 'report_interruption 130' INT
+    trap 'report_interruption 143' TERM
     echo "VRT artifacts: $ARTIFACTS"
-    if [[ "$cleanup_interrupt" != 0 ]]; then status=$cleanup_interrupt; fi
+    if [[ "$cleanup_interrupt" != 0 ]]; then report_interruption "$cleanup_interrupt"; fi
+    report_result "$status" || status=1
     exit "$status"
 }
 trap cleanup EXIT
@@ -164,6 +180,15 @@ finish_worker_launch() {
     if [[ "$WORKER_INTERRUPT" != 0 ]]; then exit "$WORKER_INTERRUPT"; fi
 }
 boot_workers() {
+    SECOND_DEVICE_NAME="$(uv run --no-project python scripts/vrt.py worker-name)" || return
+    SECOND_DEVICE="$(uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" <<< "$SIMULATORS")" || return
+    if [[ -n "$SECOND_DEVICE" ]]; then
+        # A prior interrupted lane may have left its owned worker installed.
+        xcrun simctl shutdown "$SECOND_DEVICE" || true
+        xcrun simctl delete "$SECOND_DEVICE" || return
+        SECOND_DEVICE=""
+    fi
+    SECOND_DEVICE="$(xcrun simctl create "$SECOND_DEVICE_NAME" "$(config device)" "$(config runtime)")" || return
     begin_worker_launch
     simslim on "$UDID" --profile VRT/simslim.json &
     FIRST_WORKER_PID=$!
@@ -177,9 +202,6 @@ verify_profiles() {
     simslim verify "$SECOND_DEVICE" --profile VRT/simslim.json --json > "$ARTIFACTS/second-profile.json"
 }
 if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
-    SECOND_DEVICE_NAME="$(uv run --no-project python scripts/vrt.py name) worker 2 $$"
-    SECOND_DEVICE="$(xcrun simctl create "$SECOND_DEVICE_NAME" \
-        "$(config device)" "$(config runtime)")"
     stage slim boot_workers
     stage verify-profile verify_profiles
     simslim measure "$SECOND_DEVICE" --json > "$ARTIFACTS/second-memory.json"
