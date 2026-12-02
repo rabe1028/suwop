@@ -56,6 +56,7 @@ test-swift:
 	bash scripts/build-rust-apple.sh --host
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	swift test -Xswiftc -warnings-as-errors
+	bash scripts/test-external-import-mac.sh
 
 check: lint
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi

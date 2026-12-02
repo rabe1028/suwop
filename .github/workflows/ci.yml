@@ -203,7 +203,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-host-tests-apple
-      - name: Test the real Rust-to-Swift bridge
+      - name: Test the Swift bridge and import staging
         run: make test-swift
       - name: Download this run's three ARM64 release slices
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
