@@ -90,35 +90,40 @@ report_interruption() {
     report_result "$1" || true
     exit "$1"
 }
-cleanup() {
-    local status=$? cleanup_interrupt=0 teardown_failed=0
-    # Keep the teardown active if cancellation arrives during device shutdown.
-    # The final exit still reports the interruption to the caller.
-    trap 'cleanup_interrupt=130' INT
-    trap 'cleanup_interrupt=143' TERM
-    stop_worker "$FIRST_WORKER_PID"
-    stop_worker "$SECOND_WORKER_PID"
+teardown_devices() (
+    # The wrapper signals the whole process group. Let simctl finish while the
+    # parent shell records the cancellation and the wrapper bounds the grace.
+    trap '' INT TERM
+    local status=0
     if ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
         if ! (xcrun simctl list devices --json |
             uv run --no-project python scripts/vrt.py require-stopped-device "$UDID") >> "$ARTIFACTS/shutdown.log" 2>&1; then
             echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
-            teardown_failed=1
+            status=1
         fi
     fi
     if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
         # Creation can finish in CoreSimulator before simctl returns its UUID.
         if ! SECOND_DEVICE="$(xcrun simctl list --json |
             uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" 2> "$ARTIFACTS/second-lookup.log")"; then
-            teardown_failed=1
+            status=1
         fi
     fi
     if [[ -n "$SECOND_DEVICE" ]]; then
         xcrun simctl shutdown "$SECOND_DEVICE" > "$ARTIFACTS/second-shutdown.log" 2>&1 || true
         if ! xcrun simctl delete "$SECOND_DEVICE" > "$ARTIFACTS/second-delete.log" 2>&1; then
-            teardown_failed=1
+            status=1
         fi
     fi
-    if [[ "$teardown_failed" != 0 ]]; then
+    return "$status"
+)
+cleanup() {
+    local status=$? cleanup_interrupt=0
+    trap 'cleanup_interrupt=130' INT
+    trap 'cleanup_interrupt=143' TERM
+    stop_worker "$FIRST_WORKER_PID"
+    stop_worker "$SECOND_WORKER_PID"
+    if ! teardown_devices; then
         status=1
         PASSED=0
     elif [[ "$LANE" == host-snapshots && -n "${GITHUB_OUTPUT:-}" ]]; then

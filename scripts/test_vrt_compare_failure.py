@@ -2,9 +2,11 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -21,13 +23,16 @@ CORRUPT = "synthetic corrupt xcresult value"
 SHIMS = r"""
 uname() { case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac; }
 mise() { :; }
-simslim() { if [[ "$1" == --version ]]; then echo 'simslim 0.12.2'; fi; }
+simslim() {
+    if [[ "$1" == --version ]]; then echo 'simslim 0.12.2';
+    elif [[ "$MOCK_RESULT" == teardown ]]; then return 65; fi
+}
 uv() {
     shift 3
     local helper="${1#scripts/}"
     shift
     case "$helper:$1" in
-        vrt.py:device) cat > /dev/null; echo MOCK-VRT-DEVICE ;;
+        vrt.py:device) cat > /dev/null; if [[ $# == 1 ]]; then echo MOCK-VRT-DEVICE; fi ;;
         vrt_lanes.py:begin) : ;;
         simulator_products.py:prepare-vrt) echo fixture.xctestrun ;;
         *) "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" "$@" ;;
@@ -52,7 +57,15 @@ xcodebuild() {
 XCRUN = """#!/bin/bash
 case "$1:$2" in
     simctl:list) echo '{}' ;;
+    simctl:create) touch worker-installed; echo MOCK-SECOND-DEVICE ;;
     simctl:shutdown) echo "shutdown $3" ;;
+    simctl:delete)
+        [[ "$3" == MOCK-SECOND-DEVICE ]] || exit 99
+        echo delete-started
+        read -r release || exit 99
+        [[ "$release" == continue ]] || exit 99
+        rm worker-installed
+        ;;
     xcresulttool:get)
         if [[ "$MOCK_RESULT" == tool-error ]]; then
             echo 'synthetic tool stderr' >&2
@@ -90,7 +103,7 @@ def failure_tree(identifiers):
 
 
 class CompareFailureTests(unittest.TestCase):
-    def run_failure(self, root, scenario, payload):
+    def fixture(self, root, scenario, payload):
         commands = root / "bin"
         commands.mkdir()
         (commands / "xcrun").write_text(XCRUN)
@@ -100,20 +113,24 @@ class CompareFailureTests(unittest.TestCase):
         scripts = root / "scripts"
         scripts.mkdir()
         (scripts / "vrt.sh").write_bytes((vrt.ROOT / "scripts/vrt.sh").read_bytes())
+        return scripts / "vrt.sh", {
+            **os.environ,
+            "PATH": str(commands) + os.pathsep + os.environ["PATH"],
+            "BASH_ENV": str(root / "shims"),
+            "MOCK_PYTHON": sys.executable,
+            "MOCK_SCRIPTS": str(vrt.ROOT / "scripts"),
+            "MOCK_ENUMERATION": str(ENUMERATION),
+            "MOCK_INVENTORY": str(root / "tests.json"),
+            "MOCK_RESULT": scenario,
+            "SUWOP_SIMULATOR_PRODUCTS": str(root / "prebuilt"),
+        }
+
+    def run_failure(self, root, scenario, payload):
+        script, env = self.fixture(root, scenario, payload)
         result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
-            ["/bin/bash", str(scripts / "vrt.sh"), "--ci-lane", SCOPE],
+            ["/bin/bash", str(script), "--ci-lane", SCOPE],
             cwd=root,
-            env={
-                **os.environ,
-                "PATH": str(commands) + os.pathsep + os.environ["PATH"],
-                "BASH_ENV": str(root / "shims"),
-                "MOCK_PYTHON": sys.executable,
-                "MOCK_SCRIPTS": str(vrt.ROOT / "scripts"),
-                "MOCK_ENUMERATION": str(ENUMERATION),
-                "MOCK_INVENTORY": str(root / "tests.json"),
-                "MOCK_RESULT": scenario,
-                "SUWOP_SIMULATOR_PRODUCTS": str(root / "prebuilt"),
-            },
+            env=env,
             capture_output=True,
             text=True,
             timeout=15,
@@ -128,6 +145,46 @@ class CompareFailureTests(unittest.TestCase):
         self.assertEqual((artifacts / "shutdown.log").read_text(), "shutdown MOCK-VRT-DEVICE\n")
         self.assertFalse((root / "DerivedData/VRT.lock").exists())
         return result.stdout + result.stderr, artifacts
+
+    def test_group_cancellation_during_delete_finishes_teardown(self):
+        for interrupt in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(interrupt=interrupt), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                script, env = self.fixture(root, "teardown", "{}")
+                output = root / "github-output"
+                env.update(SUWOP_VRT_HOST_WORKERS="2", GITHUB_OUTPUT=str(output))
+                with subprocess.Popen(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                    ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                    cwd=root,
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    text=True,
+                ) as process:
+                    try:
+                        self.wait_for_deletion(root, process)
+                        os.killpg(process.pid, interrupt)
+                        log, _ = process.communicate(input="continue\n", timeout=10)
+                    finally:
+                        if process.poll() is None:
+                            os.killpg(process.pid, signal.SIGKILL)
+                self.assertEqual(process.returncode, 128 + interrupt, log)
+                self.assertFalse((root / "worker-installed").exists(), log)
+                self.assertEqual(output.read_text(), "simulators-stopped=true\n")
+                self.assertFalse((root / "DerivedData/VRT.lock").exists())
+                (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+                self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
+
+    def wait_for_deletion(self, root, process):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and process.poll() is None:
+            for log in root.glob("DerivedData/VRTArtifacts/*/second-delete.log"):
+                if "delete-started" in log.read_text():
+                    return
+            time.sleep(0.02)
+        self.fail("secondary simulator deletion did not start")
 
     def test_compare_failure_prints_only_bounded_case_identifiers_and_keeps_raw_result(self):
         registered = enumerate_inventory(lanes.read(ENUMERATION))
