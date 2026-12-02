@@ -2,7 +2,12 @@ import Foundation
 import SuwopShell
 
 extension AppleShell {
-    func immichLockedEffect(_ type: String, data: JSONValue, http: HTTPExecutor) async throws -> JSONValue {
+    func immichLockedEffect(
+        _ operation: ShellOperation,
+        data: JSONValue,
+        http: HTTPExecutor
+    ) async throws -> JSONValue {
+        let type = operation.type
         if ImmichLockedLiveEffects.types.contains(type) {
             return try await ImmichLockedLiveEffects.execute(type, data: data, access: immichLockedLiveAccess)
         }
@@ -32,7 +37,8 @@ extension AppleShell {
                 generation: data["generation"].decode(Int64.self),
                 leaseID: data["leaseID"].decode(Int64.self),
                 milliseconds: data["milliseconds"].decode(Int64.self),
-                deadlineUnixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self)
+                deadlineUnixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self),
+                receipt: operation.receipt
             ))
             return .null
         default: throw SuwopError("未知の Immich ロック写真の入出力です。")
