@@ -106,10 +106,14 @@ final class OrganizationUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: load)
         waitForExpectations(timeout: 10)
         XCTAssertFalse(person.exists, "A held reply from the closed screen must not reinstall names after reopening")
-        XCTAssertEqual(app.staticTexts["fixturePeopleReads"].label, "3")
+        let reads = app.staticTexts["fixturePeopleReads"]
+        XCTAssertEqual(reads.label, "3")
         attach(app, name: "organization-people-old-reply-rejected-\(large ? "AX3" : "normal")")
-        enabledTap(load, in: app)
-        XCTAssertTrue(person.waitUntilPresent(timeout: 15))
+        guard readPeopleAfterReopening(load, reads: reads, in: app) else { return }
+        guard person.waitUntilPresent(timeout: 15) else {
+            failTransition("The new People read did not display the expected person", in: app)
+            return
+        }
         tapVisible(person, in: app)
         XCTAssertTrue(member.waitUntilPresent(timeout: 10))
         guard fixtureAction("fixturePeopleRevoke", in: app) else { return }
@@ -117,6 +121,7 @@ final class OrganizationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["GENERATED VISIBLE PERSON"].exists)
         XCTAssertFalse(member.exists)
         attach(app, name: "organization-people-revoked-\(large ? "AX3" : "normal")")
+        XCTAssertEqual(reads.label, "4", "Reopening requires exactly one new People read")
         app.terminate()
     }
 
@@ -358,5 +363,30 @@ final class OrganizationUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+extension OrganizationUITests {
+    @MainActor private func readPeopleAfterReopening(
+        _ load: XCUIElement, reads: XCUIElement, in app: XCUIApplication
+    ) -> Bool {
+        reach(load, in: app)
+        // The first tap after reopening can be swallowed. Repeat this read-only action
+        // only while the fixture shows no new request and the same button is ready.
+        for _ in 0 ..< 2 {
+            guard load.waitUntilReady(timeout: 10) else { break }
+            if reads.label != "3" {
+                break
+            }
+            load.tap()
+            if waitUntilUI(timeout: 3, condition: { reads.label != "3" }) {
+                break
+            }
+        }
+        guard reads.label == "4" else {
+            failTransition("Reopening did not accept exactly one new People read", in: app)
+            return false
+        }
+        return true
     }
 }
