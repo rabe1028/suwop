@@ -371,17 +371,21 @@ extension OrganizationUITests {
         _ load: XCUIElement, reads: XCUIElement, in app: XCUIApplication
     ) -> Bool {
         reach(load, in: app)
+        guard load.waitUntilReady(timeout: 10) else {
+            failTransition("The People Load button did not become ready after reopening", in: app)
+            return false
+        }
+        guard reads.label == "3" else {
+            failTransition("Reopening started a People read before the Load action", in: app)
+            return false
+        }
+        load.tap()
         // The first tap after reopening can be swallowed. Repeat this read-only action
         // only while the fixture shows no new request and the same button is ready.
-        for _ in 0 ..< 2 {
-            guard load.waitUntilReady(timeout: 10) else { break }
-            if reads.label != "3" {
-                break
-            }
+        let observedRead = waitUntilUI(timeout: 3, condition: { reads.label != "3" })
+        if !observedRead, load.waitUntilReady(timeout: 10), reads.label == "3" {
             load.tap()
-            if waitUntilUI(timeout: 3, condition: { reads.label != "3" }) {
-                break
-            }
+            _ = waitUntilUI(timeout: 3, condition: { reads.label != "3" })
         }
         guard reads.label == "4" else {
             failTransition("Reopening did not accept exactly one new People read", in: app)
