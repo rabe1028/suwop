@@ -41,16 +41,10 @@ final class PhotoKitAcceptanceTests: XCTestCase {
         for phase in phases {
             app.launchArguments = ["--native-acceptance", phase]
             app.launch()
-            if phase == "seed" {
-                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-                let allow = springboard.buttons.matching(NSPredicate(
-                    format: "label CONTAINS 'Allow Full Access' OR label CONTAINS 'フルアクセスを許可' OR label CONTAINS 'すべての写真'"
-                )).firstMatch
-                if allow.waitForExistence(timeout: 5) {
-                    allow.tap()
-                }
-            }
             let result = app.staticTexts["nativeAcceptanceResult"]
+            if phase == "seed" {
+                answerSeedPermission(app, result: result)
+            }
             XCTAssertTrue(wait(timeout: 15) { result.exists }, phase)
             guard answerNativeConfirmation(phase, app: app, result: result) else {
                 app.terminate()
@@ -90,6 +84,22 @@ final class PhotoKitAcceptanceTests: XCTestCase {
                 return
             }
             app.terminate()
+        }
+    }
+
+    @MainActor private func answerSeedPermission(_ app: XCUIApplication, result: XCUIElement) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let title = NSPredicate(format: "label CONTAINS %@", "SuwopPhotoKitHost")
+        let fullAccess = NSPredicate(format: "label IN %@", ["Allow Full Access", "フルアクセスを許可", "すべての写真"])
+        let approvals = [app, springboard].map { surface in
+            surface.alerts.containing(title).firstMatch.buttons.matching(fullAccess).firstMatch
+        }
+        _ = wait(timeout: 10) {
+            if let approval = approvals.first(where: { $0.exists && $0.isHittable }) {
+                approval.tap()
+                return true
+            }
+            return result.exists && result.label != "RUNNING"
         }
     }
 

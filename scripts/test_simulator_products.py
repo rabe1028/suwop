@@ -82,6 +82,22 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(run["Tests"]["EnvironmentVariables"]["TZ"], "UTC")
         self.assertEqual(run["Tests"]["TestHostPath"], "__TESTROOT__/x")
 
+    def test_secondary_test_run_retains_product_root_and_has_separate_capture_path(self):
+        products.stage(self.output)
+        artifacts = self.root / "artifacts"
+        primary = products.prepare_vrt(self.output, artifacts)
+        worker_artifacts = artifacts / "host-worker-2"
+        secondary = products.prepare_vrt(self.output, worker_artifacts, "host-worker-2.xctestrun")
+        self.assertEqual(secondary.parent, primary.parent)
+        self.assertEqual(products.xctestrun(self.output, "SuwopVRT"), primary)
+        primary_run = plistlib.loads(primary.read_bytes())
+        secondary_run = plistlib.loads(secondary.read_bytes())
+        for target in ("Tests", "UITests"):
+            env = secondary_run[target]["EnvironmentVariables"]
+            self.assertEqual(env["SUWOP_VRT_ARTIFACTS"], str(worker_artifacts))
+            env["SUWOP_VRT_ARTIFACTS"] = str(artifacts)
+        self.assertEqual(secondary_run, primary_run)
+
     def test_products_from_another_source_or_without_vrt_environment_are_rejected(self):
         products.stage(self.output)
         with patch.object(products, "identity", lambda: {**IDENTITY, "head": "c" * 40}):

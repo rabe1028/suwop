@@ -237,6 +237,10 @@ def host_worker_results(artifacts, scope, registered):
         )
     require(scope == "host-snapshots", "Only the host VRT lane may run split results")
     require(tuple(path.name for path in workers) == HOST_WORKERS, "Missing or extra host worker")
+    require(
+        not any(workers[1].glob("*-actual.png")) and not any(workers[1].glob("*-diff.png")),
+        "Snapshots must come from the primary simulator",
+    )
     devices = set()
     classes = set()
     actual = []

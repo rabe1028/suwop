@@ -26,8 +26,9 @@ device/configuration. A lane report always says `full_suite_passed: false`.
 
 The host job uses two simulators on the same runner. Whole test classes stay on
 one simulator, with the screenshot classes on the first device. Each worker's
-XCResult must match the simulator that passed its profile verification, and
-the two inventories must cover the full host bundle exactly once. PhotoKit
+XCResult must match the simulator that passed its profile verification.
+The two inventories must cover the full host bundle exactly once, and a
+capture from the secondary simulator fails validation. PhotoKit
 acceptance starts after confirmed simulator teardown, even if a comparison
 failed. To run the same host partition locally, set `SUWOP_VRT_HOST_WORKERS=2`
 for `make vrt-ci-host`. The next two-worker run reclaims a remaining worker

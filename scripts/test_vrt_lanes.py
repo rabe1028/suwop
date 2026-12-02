@@ -224,6 +224,12 @@ class LaneTests(unittest.TestCase):
                     lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
             lanes.write(profile, {"udid": "device-1", "ok": True})
             second = artifacts / lanes.HOST_WORKERS[1]
+            for filename in ("new-screen-actual.png", "new-screen-diff.png"):
+                misplaced = second / filename
+                misplaced.touch()
+                with self.assertRaisesRegex(ValueError, "primary simulator"):
+                    lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+                misplaced.unlink()
             (second / "only-testing.txt").write_text("SuwopVRT/Missing/testNoSuchCase\n")
             with self.assertRaisesRegex(ValueError, "wrong test IDs"):
                 lanes.host_worker_results(artifacts, "host-snapshots", self.registered)

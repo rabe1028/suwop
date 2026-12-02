@@ -246,20 +246,24 @@ else
     stage build xcodebuild "${ARGS[@]}" build-for-testing
 fi
 run_host_worker() {
-    local worker=$1 device=$2 selected
+    local worker=$1 device=$2 run=$3 selected
     local only=()
     test -s "$worker/only-testing.txt" || return
     while IFS= read -r selected; do only+=("-only-testing:$selected"); done < "$worker/only-testing.txt"
-    exec xcodebuild -xctestrun "$(cat "$ARTIFACTS/xctestrun.txt")" \
+    exec xcodebuild -xctestrun "$run" \
         -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$PWD/DerivedData/VRTWorkers/${worker##*/}" \
         -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
         "${only[@]}" -resultBundlePath "$worker/Tests.xcresult" test-without-building
 }
 compare_host_workers() {
+    local primary_run secondary_run
+    primary_run="$(cat "$ARTIFACTS/xctestrun.txt")" || return
+    secondary_run="$(uv run --no-project python scripts/simulator_products.py prepare-vrt \
+        "$SUWOP_SIMULATOR_PRODUCTS" "$ARTIFACTS/host-worker-2" host-worker-2.xctestrun)" || return
     begin_worker_launch
-    run_host_worker "$ARTIFACTS/host-worker-1" "$UDID" > "$ARTIFACTS/host-worker-1/compare.log" 2>&1 &
+    run_host_worker "$ARTIFACTS/host-worker-1" "$UDID" "$primary_run" > "$ARTIFACTS/host-worker-1/compare.log" 2>&1 &
     FIRST_WORKER_PID=$!
-    run_host_worker "$ARTIFACTS/host-worker-2" "$SECOND_DEVICE" > "$ARTIFACTS/host-worker-2/compare.log" 2>&1 &
+    run_host_worker "$ARTIFACTS/host-worker-2" "$SECOND_DEVICE" "$secondary_run" > "$ARTIFACTS/host-worker-2/compare.log" 2>&1 &
     SECOND_WORKER_PID=$!
     finish_worker_launch
     local status=0
