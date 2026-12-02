@@ -163,7 +163,7 @@ import SuwopShell
                 provider: .apple, scope: saved.appleScope, assets: [], access: .full
             ))
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
-            try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry")
+            try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
         case "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
              "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages": return .null
@@ -171,14 +171,19 @@ import SuwopShell
         }
     }
 
-    private func schedule(_ data: JSONValue, expiry: Bool) throws {
+    private func schedule(_ data: JSONValue, expiry: Bool, receivedAt receipt: ShellOperation.Receipt) throws {
         let grant = try data["grantID"].decode(String.self)
         let generation = try data["generation"].decode(Int64.self)
         let lease = try data["leaseID"].decode(Int64.self)
         let deadline = try data["deadlineUnixMilliseconds"].decode(Int64.self)
         let delay = try data["milliseconds"].decode(Int64.self)
         if expiry {
-            manager.deadline(grantID: grant, generation: generation, leaseID: lease, milliseconds: deadline)
+            manager.deadline(
+                grantID: grant,
+                generation: generation,
+                leaseID: lease,
+                deadline: .init(unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay))
+            )
         }
         let id = UUID()
         timers[id] = Task { [weak self] in

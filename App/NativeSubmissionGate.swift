@@ -1,12 +1,26 @@
 import Foundation
 import os
+import SuwopShell
 
 /// Serializes local revocation with the native network task's actual submission.
 final class NativeSubmissionGate: Sendable {
     enum Kind: Sendable {
         case epochOnly
         case monotonicExpiring(ContinuousClock.Instant)
-        case wallClockExpiring(Int64)
+        case lockedExpiring(AnchoredDeadline)
+    }
+
+    struct AnchoredDeadline: Sendable {
+        fileprivate let monotonic: ContinuousClock.Instant
+        let unixMilliseconds: Int64
+
+        init(unixMilliseconds: Int64, receivedAt receipt: ShellOperation.Receipt, maximumWindow: Duration? = nil) {
+            let (remaining, overflow) = unixMilliseconds.subtractingReportingOverflow(receipt.unixMilliseconds)
+            let window = Duration.milliseconds(overflow ? 0 : max(0, remaining))
+            let duration = maximumWindow.map { max(.zero, min(window, $0)) } ?? window
+            monotonic = receipt.monotonic + duration
+            self.unixMilliseconds = unixMilliseconds
+        }
     }
 
     private let epoch = OSAllocatedUnfairLock(initialState: UUID())
@@ -25,8 +39,10 @@ final class NativeSubmissionGate: Sendable {
         epoch.withLock { $0 = UUID() }
     }
 
-    func permit(deadline: Int64) -> NativeSubmissionPermit {
-        permit(.wallClockExpiring(deadline))
+    func requireCurrent(_ deadline: AnchoredDeadline) throws {
+        guard monotonicNow() < deadline.monotonic, wallClockNow() < deadline.unixMilliseconds else {
+            throw CancellationError()
+        }
     }
 
     func permit(for window: Duration) -> NativeSubmissionPermit {
@@ -44,8 +60,8 @@ final class NativeSubmissionGate: Sendable {
             case .epochOnly: break
             case let .monotonicExpiring(deadline):
                 guard monotonicNow() < deadline else { throw CancellationError() }
-            case let .wallClockExpiring(deadline):
-                guard wallClockNow() < deadline else { throw CancellationError() }
+            case let .lockedExpiring(deadline):
+                try requireCurrent(deadline)
             }
             action()
         }

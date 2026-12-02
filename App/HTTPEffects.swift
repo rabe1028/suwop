@@ -11,12 +11,13 @@ extension AppleShell {
 
     func executeHTTP(
         _ request: HttpRequest,
-        preparedSubmission: NativeSubmissionPermit? = nil
+        preparedSubmission: NativeSubmissionPermit? = nil,
+        receivedAt receipt: ShellOperation.Receipt? = nil
     ) async throws -> HttpResponse {
         let submission: NativeSubmissionPermit? = if let preparedSubmission {
             preparedSubmission
         } else {
-            try await submissionPermit(for: request)
+            try await submissionPermit(for: request, receivedAt: receipt)
         }
         #if SUWOP_VRT
             if let httpTransportEffect {
@@ -27,9 +28,11 @@ extension AppleShell {
         return try await http.execute(request, submission: submission)
     }
 
-    func authorizedHTTP(_ request: HttpRequest, context: ContentPresentationContext) async throws -> JSONValue {
+    func authorizedHTTP(
+        _ request: HttpRequest, context: ContentPresentationContext, receivedAt receipt: ShellOperation.Receipt
+    ) async throws -> JSONValue {
         if request.immichVisibilityAuthorization != nil || request.immichArchiveAuthorization != nil {
-            return try await .from(executeHTTP(request))
+            return try await .from(executeHTTP(request, receivedAt: receipt))
         }
         guard let authorization = request.ordinaryContentAuthorization else {
             return try await .from(executeHTTP(request))

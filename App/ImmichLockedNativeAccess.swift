@@ -39,7 +39,7 @@ import SuwopShell
     private var staged: [String: Staged] = [:]
     private var epoch = UUID()
     private let fetchRaster: RasterFetch
-    private let submissionGate = NativeSubmissionGate()
+    private let submissionGate: NativeSubmissionGate
     private var sceneID: String?
     private var phase: ProtectionScenePhase = .background
     private var currentView: (@MainActor () async throws -> ImmichLockedView)?
@@ -62,12 +62,20 @@ import SuwopShell
         }
     #endif
 
-    init(fetchRaster: @escaping RasterFetch = ImmichLockedNativeAccess.fetch) {
+    init(
+        submissionGate: NativeSubmissionGate = NativeSubmissionGate(),
+        fetchRaster: @escaping RasterFetch = ImmichLockedNativeAccess.fetch
+    ) {
+        self.submissionGate = submissionGate
         self.fetchRaster = fetchRaster
     }
 
     func configure(runtime: RustRuntime) {
-        currentView = { try await runtime.snapshot().view.immichLockedView }
+        configure(view: { try await runtime.snapshot().view.immichLockedView })
+    }
+
+    func configure(view: @escaping @MainActor () async throws -> ImmichLockedView) {
+        currentView = view
     }
 
     func activate(sceneID: String) {
@@ -167,16 +175,22 @@ import SuwopShell
         return item.image
     }
 
-    func visibilitySubmission(_ authorization: ImmichVisibilityAuthorization) async throws -> NativeSubmissionPermit {
+    func visibilitySubmission(
+        _ authorization: ImmichVisibilityAuthorization, receivedAt receipt: ShellOperation.Receipt
+    ) async throws -> NativeSubmissionPermit {
         guard phase == .active, sceneID == authorization.sceneID, let currentView else { throw CancellationError() }
+        let deadline = NativeSubmissionGate.AnchoredDeadline(
+            unixMilliseconds: authorization.deadlineUnixMilliseconds,
+            receivedAt: receipt
+        )
         let captured = epoch
         let view = try await currentView()
         guard epoch == captured, phase == .active, sceneID == authorization.sceneID,
               view.state == .open, view.sceneID == authorization.sceneID,
-              view.grantID == authorization.grantID, view.generation == authorization.generation,
-              Int64(Date().timeIntervalSince1970 * 1000) < authorization.deadlineUnixMilliseconds
+              view.grantID == authorization.grantID, view.generation == authorization.generation
         else { throw CancellationError() }
-        return submissionGate.permit(deadline: authorization.deadlineUnixMilliseconds)
+        try submissionGate.requireCurrent(deadline)
+        return submissionGate.permit(.lockedExpiring(deadline))
     }
 
     func release(stagedID: String) {

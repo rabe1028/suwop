@@ -178,7 +178,7 @@ import SuwopShell
         case .appleJournal: return try await appleJournalEffect(type, data: data, context: context)
         case .state: return try await stateEffect(type, data: data)
         case .protectedPhotos: return try await protectedEffect(type, data: data)
-        case .immichLocked: return try await immichLockedEffect(type, data: data, http: http)
+        case .immichLocked: return try await immichLockedEffect(operation, data: data, http: http)
         case .ordinarySelected: return try await OrdinarySelectedEffects.execute(
                 type, data: data, access: ordinarySelectedAccess, http: http, context: context
             )
@@ -191,7 +191,9 @@ import SuwopShell
                 data,
                 "path"
             ))))
-        case .http: return try await authorizedHTTP(data.decode(HttpRequest.self), context: context)
+        case .http: return try await authorizedHTTP(
+                data.decode(HttpRequest.self), context: context, receivedAt: operation.receipt
+            )
         case .editing: return try await editingEffect(type, data: data, context: context)
         }
     }

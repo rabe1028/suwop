@@ -42,7 +42,7 @@ import SuwopShell
     var expectedRequestID: String?
     var active = false
     var epoch = UUID()
-    private let submission = NativeSubmissionGate()
+    private let submission: NativeSubmissionGate
     var stages: [String: Stage] = [:]
     var quotes: [String: PrivateVideoFiles.Quote] = [:]
     private var acquisitionAnchors: [String: ContinuousClock.Instant] = [:]
@@ -61,6 +61,7 @@ import SuwopShell
     private var prepareOperationID: UUID?
     var displayDeadline: Int64 = 0
     private var displayLeaseID: Int64?
+    private var displaySubmissionDeadline: (leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline)?
     var currentGrantID: String?
     var currentGeneration: Int64?
     var currentAccess: ImmichLockedVideoAccess?
@@ -106,9 +107,14 @@ import SuwopShell
         }
     #endif
 
-    init(files: PrivateVideoFiles? = nil, consumerRegistry: PrivateMediaConsumerRegistry = .shared) {
+    init(
+        files: PrivateVideoFiles? = nil,
+        consumerRegistry: PrivateMediaConsumerRegistry = .shared,
+        submission: NativeSubmissionGate = NativeSubmissionGate()
+    ) {
         injectedFiles = files
         self.consumerRegistry = consumerRegistry
+        self.submission = submission
     }
 
     func configure(runtime: RustRuntime) {
@@ -122,6 +128,7 @@ import SuwopShell
         currentGeneration = nil
         displayLeaseID = nil
         displayDeadline = 0
+        displaySubmissionDeadline = nil
         active = true
     }
 
@@ -132,10 +139,20 @@ import SuwopShell
         capturedPendingRetirements.removeAll { $0.requestID != requestID }
     }
 
-    func deadline(grantID: String, generation: Int64, leaseID: Int64, milliseconds: Int64) {
+    func deadline(
+        grantID: String, generation: Int64, leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline
+    ) {
         guard active, currentGrantID == grantID, currentGeneration == generation,
               displayLeaseID == leaseID else { return }
-        displayDeadline = milliseconds
+        displayDeadline = deadline.unixMilliseconds
+        if displaySubmissionDeadline?.leaseID != leaseID {
+            displaySubmissionDeadline = (leaseID, deadline)
+        }
+    }
+
+    func displaySubmissionPermit() throws -> NativeSubmissionPermit {
+        guard let displaySubmissionDeadline else { throw CancellationError() }
+        return submission.permit(.lockedExpiring(displaySubmissionDeadline.deadline))
     }
 
     func receive(_ view: ImmichLockedView) {
@@ -282,7 +299,7 @@ import SuwopShell
             #if SUWOP_VRT
                 download.setHashBarrier(hashBarrier)
             #endif
-            let permit = submission.permit(deadline: displayDeadline)
+            let permit = try displaySubmissionPermit()
             let task = Task { try await download.run(request: request, permit: permit) }
             let operationID = UUID()
             readOperationID = operationID

@@ -188,7 +188,7 @@ jobs:
           path: Generated/RustSlices/
           if-no-files-found: error
           retention-days: 1
-      - name: Test the Rust-to-Swift bridge
+      - name: Test the Swift bridge and import staging
         timeout-minutes: 60
         run: |
           make test-swift
