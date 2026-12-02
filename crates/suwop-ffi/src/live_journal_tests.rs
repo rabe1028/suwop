@@ -1,5 +1,5 @@
 //! Actual C ABI resolution and local CAS for oversized, core-issued catalog I/O.
-use super::{NEXT, Runtime, cores, input_limits, suwop_call, suwop_drop, suwop_free, suwop_new};
+use super::{NEXT, input_limits, register_core, suwop_call, suwop_drop, suwop_free, suwop_new};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -55,17 +55,13 @@ fn install(state: SavedLibrary) -> Result<Handle, String> {
         allow_http: false,
         credential_id: "synthetic-only".into(),
     });
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    cores().lock().map_err(|_| "core registry lock")?.insert(
-        id,
-        Runtime::new(Model {
-            state,
-            session: Some(session),
-            ready: true,
-            ..Model::default()
-        }),
-    );
-    Ok(Handle(id))
+    register_core(Model {
+        state,
+        session: Some(session),
+        ready: true,
+        ..Model::default()
+    })
+    .map(Handle)
 }
 fn call(handle: u64, action: u32, input: &str) -> Result<Value, String> {
     let input = CString::new(input).map_err(|e| e.to_string())?;
@@ -309,6 +305,47 @@ fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Resu
     );
     Ok(())
 }
+#[test]
+fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<(), String> {
+    let failed = Handle(suwop_new());
+    let healthy = Handle(suwop_new());
+    assert_ne!(failed.0, 0);
+    assert_ne!(healthy.0, 0);
+    let initialize = |handle| {
+        let effects = event(handle, &json!({"type":"initialize","scope":"apple"}))?;
+        effect_id(
+            effects
+                .iter()
+                .find(|effect| io(effect)["type"] == "readState")
+                .ok_or("initialize did not issue readState")?,
+        )
+    };
+    let failed_read = initialize(failed.0)?;
+    let healthy_read = initialize(healthy.0)?;
+
+    assert_eq!(
+        call(failed.0, 2, super::PANIC_INPUT)?["error"],
+        "Rust bridge failed. No operation will be retried automatically."
+    );
+    let effects = resolve(healthy.0, healthy_read, &Value::Null)?;
+    assert!(effects.iter().any(|effect| io(effect)["type"] == "persist"));
+    let invalid = json!({"error":"Invalid core handle","inputRejected":false});
+    assert_eq!(call(failed.0, 2, "")?, invalid);
+    assert_eq!(
+        call(failed.0, 1, &reply_text(failed_read, &Value::Null))?,
+        invalid
+    );
+    let fresh = Handle(suwop_new());
+    assert_ne!(fresh.0, 0);
+    assert!(value(call(fresh.0, 2, "")?)?.is_object());
+    for handle in [failed, healthy, fresh] {
+        let id = handle.0;
+        drop(handle);
+        assert_eq!(call(id, 2, "")?, invalid);
+    }
+    Ok(())
+}
+
 #[test]
 fn actual_abi_rejects_oversized_reply_before_malformed_response() -> Result<(), String> {
     let handle = Handle(suwop_new());

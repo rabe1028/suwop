@@ -49,12 +49,7 @@ fn model(count: u32) -> Model {
 }
 
 fn install(model: Model) -> Result<u64, String> {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    cores()
-        .lock()
-        .map_err(|_| "registry lock")?
-        .insert(id, Runtime::new(model));
-    Ok(id)
+    register_core(model)
 }
 
 fn call(handle: u64, action: u32, input: &str) -> Result<String, String> {
@@ -81,15 +76,21 @@ fn legacy_envelope(output: &[u8]) -> Result<String, String> {
 }
 
 fn bridge_bytes(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String> {
-    let mut registry = cores().lock().map_err(|_| "registry lock")?;
-    let runtime = registry.get_mut(&handle).ok_or("missing handle")?;
-    let mut output = Vec::new();
-    match action {
-        2 => runtime.bridge.view(&mut output),
-        _ => runtime.bridge.update(input.as_bytes(), &mut output),
-    }
-    .map_err(|e| e.to_string())?;
-    Ok(output)
+    with_runtime(handle, |runtime| {
+        let mut output = Vec::new();
+        match action {
+            2 => runtime.bridge.view(&mut output),
+            _ => runtime.bridge.update(input.as_bytes(), &mut output),
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(output)
+    })
+}
+
+fn query_is_clear(handle: u64) -> Result<bool, String> {
+    with_runtime(handle, |runtime| {
+        Ok(runtime.query.lock().map_err(|_| "query lock")?.is_none())
+    })
 }
 
 fn parse(text: &str) -> Result<Value, String> {
@@ -145,16 +146,10 @@ fn authority_projections_keep_contract_and_reset_the_query() -> Result<(), Strin
     ]);
     let ordinary = parse(&call(handle, 16, &keys.to_string())?)?;
     let progress = parse(&call(handle, 17, "")?)?;
-    let query_cleared = cores()
-        .lock()
-        .map_err(|_| "registry lock")?
-        .get(&handle)
-        .ok_or("missing handle")?
-        .query
-        .lock()
-        .map_err(|_| "query lock")?
-        .is_none();
-    assert!(query_cleared, "selection must not leak into the next view");
+    assert!(
+        query_is_clear(handle)?,
+        "selection must not leak into the next view"
+    );
     assert!(ordinary["value"]["revision"].is_string());
     assert!(ordinary["value"]["keys"].is_array());
     assert_eq!(progress["value"]["version"], "0:0:0:0:0:0");
@@ -217,13 +212,7 @@ fn update_effects_still_record_bulk_replies() -> Result<(), String> {
             .flatten()
             .any(|effect| effect["effect"]["Io"]["type"] == kind)
     };
-    let recorded = cores()
-        .lock()
-        .map_err(|_| "registry lock")?
-        .get(&handle)
-        .ok_or("missing handle")?
-        .bulk_replies
-        .clone();
+    let recorded = with_runtime(handle, |runtime| Ok(runtime.bulk_replies.clone()))?;
     assert!(
         issued("readState"),
         "initialize must issue the bulk state read"
@@ -513,17 +502,8 @@ fn compact_selection_resets_and_keeps_action_two_unchanged() -> Result<(), Strin
     let before = call(handle, 2, "")?;
     let compact = parse(&call(handle, 18, "")?)?;
     assert!(compact["value"]["assets"].is_array());
-    let cleared = cores()
-        .lock()
-        .map_err(|_| "registry lock")?
-        .get(&handle)
-        .ok_or("missing handle")?
-        .query
-        .lock()
-        .map_err(|_| "query lock")?
-        .is_none();
     assert!(
-        cleared,
+        query_is_clear(handle)?,
         "compact selection must not leak into the next view"
     );
     assert_eq!(call(handle, 2, "")?, before);
