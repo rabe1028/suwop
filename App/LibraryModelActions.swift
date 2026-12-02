@@ -120,12 +120,47 @@ extension LibraryModel {
         view?.serverVersion
     }
 
+    func operationKeys(_ photo: UnifiedPhoto) -> [AssetKey] {
+        photo.assets.map(\.key).filter { presentationIndex?.operationKeys.contains($0) == true }
+    }
+
+    func refreshTrash(preservingError: Bool = true) {
+        if isBusy {
+            deferredRefreshes.trash = true
+        } else {
+            send(
+                ["type": .string("refreshTrash"), "now": .number(Date().timeIntervalSince1970)],
+                preservingError: preservingError
+            )
+        }
+    }
+
+    func refreshAfterAppleTrash() {
+        deferredRefreshes.library = true
+    }
+
+    func refreshAfterAppleVisibility() {
+        deferredRefreshes.library = true
+    }
+
+    func refresh(requestPermission: Bool = false, preservingError: Bool = false) {
+        send(Self.refreshEvent(requestPermission: requestPermission), preservingError: preservingError)
+    }
+
+    static func refreshEvent(requestPermission: Bool = false) -> [String: JSONValue] {
+        [
+            "type": .string("refresh"),
+            "permission": .bool(requestPermission),
+            "now": .number(Date().timeIntervalSince1970),
+        ]
+    }
+
     var hasLaneWork: Bool {
         work != nil || !observerWork.isEmpty
     }
 
     var isBusy: Bool {
-        hasLaneWork || view?.busy == true
+        runtimeRecovery == .opening || hasLaneWork || view?.busy == true
     }
 
     var status: String {
@@ -174,7 +209,7 @@ extension LibraryModel {
     }
 
     func resumeDeferredWork() {
-        guard !hasLaneWork else { return }
+        guard runtimeRecovery == .idle, !hasLaneWork else { return }
         if pendingInitialization {
             pendingInitialization = false
             deferredRefreshes.library = true

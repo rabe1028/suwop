@@ -324,12 +324,17 @@ fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<
     let healthy_read = initialize(healthy.0)?;
 
     assert_eq!(
-        call(failed.0, 2, super::PANIC_INPUT)?["error"],
-        "Rust bridge failed. No operation will be retried automatically."
+        call(failed.0, 2, super::PANIC_INPUT)?,
+        json!({
+            "error":"Rust bridge failed. No operation will be retried automatically.",
+            "inputRejected":false,
+            "runtimeRetired":true,
+        })
     );
     let effects = resolve(healthy.0, healthy_read, &Value::Null)?;
     assert!(effects.iter().any(|effect| io(effect)["type"] == "persist"));
-    let invalid = json!({"error":"Invalid core handle","inputRejected":false});
+    let invalid =
+        json!({"error":"Invalid core handle","inputRejected":false,"runtimeRetired":true});
     assert_eq!(call(failed.0, 2, "")?, invalid);
     assert_eq!(
         call(failed.0, 1, &reply_text(failed_read, &Value::Null))?,

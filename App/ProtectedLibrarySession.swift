@@ -104,6 +104,16 @@ import SuwopShell
 
     func close(sceneID: String? = nil) {
         guard sceneID == nil || ownerSceneID == sceneID else { return }
+        discardRuntimePresentation()
+        guard let shell else { return }
+        let context = shell.beginWorkflow()
+        Task { await run(["type": .string("lockProtectedAccess")], context: context) }
+    }
+
+    func discardRuntimePresentation(at revision: UInt64? = nil) {
+        if let revision {
+            publishedRevision = max(publishedRevision, revision)
+        }
         shielded = true
         projection = nil
         expectedImageRequestID = nil
@@ -111,11 +121,8 @@ import SuwopShell
         openingChallenge = false
         invalidateImages?()
         ownerSceneID = nil
-        guard let shell else { return }
-        shell.invalidateProtectedPresentations()
-        shell.protectedAccess.invalidate(cancelAuthentication: true)
-        let context = shell.beginWorkflow()
-        Task { await run(["type": .string("lockProtectedAccess")], context: context) }
+        shell?.invalidateProtectedPresentations()
+        shell?.protectedAccess.invalidate(cancelAuthentication: true)
     }
 
     func protect(keys: [AssetKey], sceneID: String) {
@@ -194,6 +201,7 @@ import SuwopShell
             await synchronize()
             while !requests.isEmpty {
                 let request = requests.removeFirst()
+                try await runtime.requireCurrent(request)
                 guard let operation = request.effect["Io"] else { throw SuwopError("未知の保護された写真の入出力です。") }
                 let value: JSONValue?
                 let failure: ShellFailure?
@@ -212,7 +220,7 @@ import SuwopShell
                     value = nil
                     failure = error is CancellationError ? .cancelled : .failed("protected operation unavailable")
                 }
-                requests += try await runtime.resolve(id: request.id, value: value, error: failure)
+                requests += try await runtime.resolve(request, value: value, error: failure)
                 await synchronize()
             }
         } catch { self.error = "保護された写真の操作を完了できませんでした。" }

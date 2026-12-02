@@ -159,9 +159,7 @@ struct ImmichLockedTimer: Sendable {
 
     func close(sceneID: String? = nil) {
         guard sceneID == nil || sceneID == ownerSceneID else { return }
-        shield()
-        ownerSceneID = nil
-        expectedGrantID = nil
+        discardRuntimePresentation()
         guard let shell else { return }
         let context = shell.beginWorkflow()
         Task { await run(["type": .string("closeImmichLocked")], context: context) }
@@ -346,6 +344,7 @@ struct ImmichLockedTimer: Sendable {
             await synchronize()
             while !requests.isEmpty {
                 let request = requests.removeFirst()
+                try await runtime.requireCurrent(request)
                 guard let operation = request.effect["Io"] else { throw CancellationError() }
                 let value: JSONValue?
                 let failure: ShellFailure?
@@ -364,7 +363,7 @@ struct ImmichLockedTimer: Sendable {
                     value = nil
                     failure = error is CancellationError ? .cancelled : .failed("locked session unavailable")
                 }
-                requests += try await runtime.resolve(id: request.id, value: value, error: failure)
+                requests += try await runtime.resolve(request, value: value, error: failure)
                 await synchronize()
             }
             #if SUWOP_VRT
@@ -384,6 +383,15 @@ struct ImmichLockedTimer: Sendable {
 
 /// Live request APIs remain separate from future drawable surface controls.
 extension ImmichLockedLibrarySession {
+    func discardRuntimePresentation(at revision: UInt64? = nil) {
+        if let revision {
+            self.revision = max(self.revision, revision)
+        }
+        shield()
+        ownerSceneID = nil
+        expectedGrantID = nil
+    }
+
     func requestLive(planID: String, sceneID: String, targetSize: CGSize) {
         guard !busy, let view = view(for: sceneID), let grant = view.grantID, let shell else { return }
         guard targetSize.width.isFinite, targetSize.height.isFinite,
