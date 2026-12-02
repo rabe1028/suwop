@@ -1,3 +1,4 @@
+use super::common;
 use suwop_core::{
     browser::{BrowserOptions, PhotoFilter, PhotoSort, browse, photo_id},
     domain::{AssetKey, Presence, Provider, ResourceRole, StoredAsset, UnifiedPhoto},
@@ -6,20 +7,8 @@ fn photo(id: &str, date: Option<f64>, role: ResourceRole, favorite: bool) -> Uni
     UnifiedPhoto {
         presence: Presence::AppleOnly,
         assets: vec![StoredAsset {
-            immich_parent_revision: None,
-            immich_visibility: None,
-            immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-            immich_stack_membership: None,
-            apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-            key: AssetKey {
-                provider: Provider::Apple,
-                scope: "library".into(),
-                asset_id: id.into(),
-            },
             name: format!("{id}.JPG"),
             captured_at: date,
-            modified_at: None,
-            revision: "1".into(),
             resources: vec![suwop_core::domain::PhotoResource {
                 id: "original".into(),
                 name: format!("{id}.JPG"),
@@ -28,11 +17,11 @@ fn photo(id: &str, date: Option<f64>, role: ResourceRole, favorite: bool) -> Uni
                 bytes: None,
             }],
             is_favorite: favorite,
-            latitude: None,
-            longitude: None,
-            inventory_complete: true,
-            is_offline: false,
-            deletion_blockers: vec![],
+            ..common::stored_asset(AssetKey {
+                provider: Provider::Apple,
+                scope: "library".into(),
+                asset_id: id.into(),
+            })
         }],
     }
 }

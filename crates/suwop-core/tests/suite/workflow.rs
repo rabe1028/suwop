@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::{App, Core};
 use serde_json::{Value, json};
 use suwop_core::{
@@ -73,27 +74,14 @@ impl Shell {
             bytes: Some(12),
         };
         let a = StoredAsset {
-            immich_parent_revision: None,
-            immich_visibility: None,
-            immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-            immich_stack_membership: None,
-            apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-            key: AssetKey {
+            name: "test.jpg".into(),
+            captured_at: Some(10.0),
+            resources: vec![resource.clone()],
+            ..common::stored_asset(AssetKey {
                 provider: Provider::Apple,
                 scope: "apple".into(),
                 asset_id: "photo".into(),
-            },
-            name: "test.jpg".into(),
-            captured_at: Some(10.0),
-            modified_at: None,
-            revision: "1".into(),
-            resources: vec![resource.clone()],
-            is_favorite: false,
-            latitude: None,
-            longitude: None,
-            inventory_complete: true,
-            is_offline: false,
-            deletion_blockers: vec![],
+            })
         };
         Self {
             apple_scan: None,

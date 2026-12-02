@@ -1,3 +1,4 @@
+use super::common;
 use suwop_core::{
     display_catalog,
     domain::*,
@@ -6,20 +7,8 @@ use suwop_core::{
 
 fn asset(provider: Provider, id: &str, name: &str) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: AppleVisibility::Visible,
-        key: AssetKey {
-            provider,
-            scope: format!("{provider:?}"),
-            asset_id: id.into(),
-        },
         name: name.into(),
         captured_at: Some(100.125),
-        modified_at: None,
-        revision: "1".into(),
         resources: vec![PhotoResource {
             id: id.into(),
             name: name.into(),
@@ -27,12 +16,11 @@ fn asset(provider: Provider, id: &str, name: &str) -> StoredAsset {
             sha1: None,
             bytes: None,
         }],
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider,
+            scope: format!("{provider:?}"),
+            asset_id: id.into(),
+        })
     }
 }
 fn snapshots(assets: &[StoredAsset]) -> Vec<LibrarySnapshot> {

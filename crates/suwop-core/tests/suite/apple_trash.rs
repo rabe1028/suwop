@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -14,16 +15,6 @@ use suwop_core::{
 const OP: &str = "33333333-3333-4333-8333-333333333333";
 fn photo(id: &str) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "apple".into(),
-            asset_id: id.into(),
-        },
         name: format!("{id}.jpg"),
         captured_at: Some(1.0),
         modified_at: Some(1.0),
@@ -36,11 +27,12 @@ fn photo(id: &str) -> StoredAsset {
             bytes: Some(12),
         }],
         is_favorite: true,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
         deletion_blockers: vec!["編集・補助データがあるためコピーのみ".into()],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            asset_id: id.into(),
+        })
     }
 }
 fn facts(asset: StoredAsset) -> AppleFacts {

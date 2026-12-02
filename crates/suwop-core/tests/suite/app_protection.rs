@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -21,21 +22,6 @@ const ENTRY: &str = "44444444-4444-4444-8444-444444444444";
 
 fn asset(provider: Provider, id: &str) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: AppleVisibility::Visible,
-        key: AssetKey {
-            provider,
-            scope: if provider == Provider::Apple {
-                "apple"
-            } else {
-                "remote"
-            }
-            .into(),
-            asset_id: id.into(),
-        },
         name: format!("PRIVATE-{id}.jpg"),
         captured_at: Some(123.0),
         modified_at: Some(456.0),
@@ -47,12 +33,18 @@ fn asset(provider: Provider, id: &str) -> StoredAsset {
             sha1: Some("a".repeat(40)),
             bytes: Some(765_432),
         }],
-        is_favorite: false,
         latitude: Some(37.12345),
         longitude: Some(139.12345),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider,
+            scope: if provider == Provider::Apple {
+                "apple"
+            } else {
+                "remote"
+            }
+            .into(),
+            asset_id: id.into(),
+        })
     }
 }
 

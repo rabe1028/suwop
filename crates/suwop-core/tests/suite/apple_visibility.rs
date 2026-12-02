@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -40,23 +41,11 @@ fn facts(id: &str) -> AppleVisibilityFacts {
 }
 fn asset(id: &str) -> StoredAsset {
     StoredAsset {
-        key: facts(id).key,
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: AppleVisibility::Visible,
         name: "secret.jpg".into(),
         captured_at: Some(1.0),
-        modified_at: None,
         revision: "old".into(),
-        resources: vec![],
-        is_favorite: false,
         latitude: Some(35.0),
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(facts(id).key)
     }
 }
 fn state() -> SavedLibrary {

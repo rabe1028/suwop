@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -36,26 +37,12 @@ fn changed_draft(
 
 fn asset() -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "apple".into(),
-            asset_id: ID.into(),
-        },
-        name: "photo.jpg".into(),
         captured_at: Some(10.0),
         modified_at: Some(10.0),
         revision: "before".into(),
         is_favorite: true,
         latitude: Some(1.0),
         longitude: Some(2.0),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
         resources: vec![PhotoResource {
             id: "0".into(),
             name: "photo.jpg".into(),
@@ -63,6 +50,11 @@ fn asset() -> StoredAsset {
             sha1: Some("a".repeat(40)),
             bytes: Some(12),
         }],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            asset_id: ID.into(),
+        })
     }
 }
 fn bundle(asset: StoredAsset, directory: &str) -> TransferBundle {

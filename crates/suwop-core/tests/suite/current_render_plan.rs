@@ -1,3 +1,4 @@
+use super::common;
 use serde_json::{Value, json};
 use suwop_core::{
     domain::{AssetKey, Provider, StoredAsset},
@@ -8,27 +9,16 @@ use suwop_core::{
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 fn source() -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Immich,
-            scope: "library".into(),
-            asset_id: ID.into(),
-        },
         name: "original.png".into(),
         revision: "original".into(),
         captured_at: Some(10.125),
-        modified_at: None,
         latitude: Some(-33.5),
         longitude: Some(151.0),
-        resources: vec![],
-        is_favorite: false,
-        is_offline: false,
-        inventory_complete: true,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Immich,
+            scope: "library".into(),
+            asset_id: ID.into(),
+        })
     }
 }
 fn encoding() -> ImageEncodingFacts {

@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -24,22 +25,10 @@ fn key(index: u32) -> AssetKey {
 }
 fn asset(index: u32) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: key(index),
         name: format!("photo-{index}.jpg"),
         captured_at: Some(10.0),
         modified_at: Some(10.0),
         revision: "before".into(),
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
         resources: vec![PhotoResource {
             id: "0".into(),
             name: format!("photo-{index}.jpg"),
@@ -47,6 +36,7 @@ fn asset(index: u32) -> StoredAsset {
             sha1: Some(format!("{index:040x}")),
             bytes: Some(12),
         }],
+        ..common::stored_asset(key(index))
     }
 }
 fn dimensions() -> PixelSize {

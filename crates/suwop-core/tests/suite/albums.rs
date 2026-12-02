@@ -1,3 +1,4 @@
+use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
@@ -57,23 +58,9 @@ fn fixture_state() -> SavedLibrary {
             access: ScanAccess::Full,
             scanned_at: None,
             assets: vec![StoredAsset {
-                immich_parent_revision: None,
-                immich_visibility: None,
-                immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-                immich_stack_membership: None,
-                apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-                key: photo_key(),
-                name: "photo.jpg".into(),
-                captured_at: None,
-                modified_at: None,
                 revision: "revision".into(),
-                resources: vec![],
-                is_favorite: false,
-                latitude: None,
-                longitude: None,
                 inventory_complete: false,
-                is_offline: false,
-                deletion_blockers: vec![],
+                ..common::stored_asset(photo_key())
             }],
         }],
         ..SavedLibrary::default()

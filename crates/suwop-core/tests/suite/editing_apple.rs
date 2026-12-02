@@ -1,3 +1,4 @@
+use super::common;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use suwop_core::{
     domain::{AssetKey, PhotoResource, Provider, ResourceRole, StoredAsset},
@@ -16,26 +17,9 @@ const TOKEN: &str = "11111111-1111-4111-8111-111111111111";
 const DIRECTORY: &str = "/tmp/suwop-test";
 fn source() -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "apple".into(),
-            asset_id: "photo".into(),
-        },
-        name: "photo.jpg".into(),
         captured_at: Some(10.0),
         modified_at: Some(10.0),
         revision: "before".into(),
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
         resources: vec![PhotoResource {
             id: "0:1".into(),
             name: "photo.jpg".into(),
@@ -43,6 +27,11 @@ fn source() -> StoredAsset {
             sha1: Some("1".repeat(40)),
             bytes: Some(12),
         }],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            asset_id: "photo".into(),
+        })
     }
 }
 fn input() -> AppleEditInput {
