@@ -84,12 +84,6 @@ report_result() {
         uv run --no-project python scripts/vrt.py report "$ARTIFACTS" "$RECORD" "$PASSED" "$UDID"
     fi
 }
-report_interruption() {
-    trap '' INT TERM
-    PASSED=0
-    report_result "$1" || true
-    exit "$1"
-}
 teardown_devices() (
     # The wrapper signals the whole process group. Let simctl finish while the
     # parent shell records the cancellation and the wrapper bounds the grace.
@@ -132,15 +126,20 @@ cleanup() {
             PASSED=0
         fi
     fi
-    if ! rmdir DerivedData/VRT.lock; then
-        status=1
-        PASSED=0
-    fi
-    trap 'report_interruption 130' INT
-    trap 'report_interruption 143' TERM
     echo "VRT artifacts: $ARTIFACTS"
-    if [[ "$cleanup_interrupt" != 0 ]]; then report_interruption "$cleanup_interrupt"; fi
-    report_result "$status" || status=1
+    # The receipt reads the checkout's baselines; keep the lock until it is final.
+    if [[ "$cleanup_interrupt" == 0 ]]; then report_result "$status" || status=1; fi
+    trap '' INT TERM
+    if [[ "$cleanup_interrupt" != 0 ]]; then
+        status=$cleanup_interrupt
+        PASSED=0
+        report_result "$status" || true
+    fi
+    if ! rmdir DerivedData/VRT.lock; then
+        if [[ "$cleanup_interrupt" == 0 ]]; then status=1; fi
+        PASSED=0
+        report_result "$status" || true
+    fi
     exit "$status"
 }
 trap cleanup EXIT
