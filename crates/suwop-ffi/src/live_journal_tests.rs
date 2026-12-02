@@ -1,5 +1,5 @@
 //! Actual C ABI resolution and local CAS for oversized, core-issued catalog I/O.
-use super::{NEXT, Runtime, cores, input_limits, suwop_call, suwop_drop, suwop_free};
+use super::{NEXT, Runtime, cores, input_limits, suwop_call, suwop_drop, suwop_free, suwop_new};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -309,6 +309,35 @@ fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Resu
     );
     Ok(())
 }
+#[test]
+fn actual_abi_rejects_oversized_reply_before_malformed_response() -> Result<(), String> {
+    let handle = Handle(suwop_new());
+    let prefix = r#"{"id":4294967295,"response":"#;
+    assert_eq!(
+        call(handle.0, 1, &format!("{prefix}{}!}}", " ".repeat(ORDINARY)))?,
+        json!({"inputRejected": true, "error": input_limits::ERROR})
+    );
+    assert_eq!(
+        call(handle.0, 1, &format!("{prefix}!}}"))?["inputRejected"],
+        false
+    );
+    Ok(())
+}
+
+#[test]
+fn actual_abi_rejects_oversized_catalog_before_malformed_command_payload() -> Result<(), String> {
+    let prefix = r#"{"root":"","command":{"type":"queryTokens","text":"#;
+    assert_eq!(
+        call(0, 15, &format!("{prefix}{}!}}}}", " ".repeat(ORDINARY)))?,
+        json!({"inputRejected": true, "error": input_limits::ERROR})
+    );
+    assert_eq!(
+        call(0, 15, &format!("{prefix}!}}}}"))?["inputRejected"],
+        false
+    );
+    Ok(())
+}
+
 #[test]
 fn actual_abi_rejects_over_256_mib_before_json_or_handle_dispatch() -> Result<(), String> {
     // Single allocation, reused across both ABI actions; no giant JSON tree or catalog copy.
