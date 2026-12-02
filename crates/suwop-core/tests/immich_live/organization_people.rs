@@ -28,11 +28,8 @@ pub(super) async fn exercise(
     model.protection.denied.insert(protected.key.clone());
     model.state.schema_version = suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION;
     model.state.snapshots.push(LibrarySnapshot {
-        provider: Provider::Immich,
-        scope: session.scope.clone(),
         assets: vec![first.clone(), protected],
-        access: ScanAccess::Full,
-        scanned_at: Some(1.0),
+        ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), 1.0)
     });
     let core = Core::new_with(Suwop, model);
     let mut effects = core.process_event(Event::BrowseOrganizationPeople);

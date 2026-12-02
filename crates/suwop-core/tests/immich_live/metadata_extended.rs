@@ -3,7 +3,7 @@ use super::*;
 use crux_core::Core;
 use suwop_core::{
     app::{Model, Suwop},
-    domain::{LibrarySnapshot, Provider, ScanAccess},
+    domain::{LibrarySnapshot, Provider},
     metadata::{MetadataEdit, MetadataOutcome},
 };
 
@@ -132,11 +132,8 @@ fn metadata_state(stored: suwop_core::domain::StoredAsset, session: &Session) ->
     SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         snapshots: vec![LibrarySnapshot {
-            provider: Provider::Immich,
-            scope: session.scope.clone(),
             assets: vec![stored],
-            access: ScanAccess::Full,
-            scanned_at: Some(1.0),
+            ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), 1.0)
         }],
         ..SavedLibrary::default()
     }

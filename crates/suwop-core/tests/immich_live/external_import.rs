@@ -125,11 +125,8 @@ async fn snapshot_created_import(
         originals.push(asset);
     }
     host.state.snapshots = vec![LibrarySnapshot {
-        provider: Provider::Immich,
-        scope: session.scope.clone(),
         assets: snapshot,
-        access: ScanAccess::Full,
-        scanned_at: Some(1_760_000_000.0),
+        ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), 1_760_000_000.0)
     }];
     Ok(originals)
 }
