@@ -1,15 +1,13 @@
 //! Real isolated-server evidence. Confirmations are host-injected, not UI acceptance.
 use super::{execute, fixture_metadata, live_locked_core, live_response};
+use crate::common::full_snapshot;
 use base64::Engine;
 use crux_core::{Command, Core};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 use suwop_core::{
     app::{Context, Effect, Event, SavedLibrary, ShellOperation, Suwop},
-    domain::{
-        AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
-        ScanAccess, TransferFile,
-    },
+    domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
     immich::{self, HttpRequest, HttpResponse, Session},
     immich_locked::Secret,
     immich_visibility::{AlbumMembershipObservation, ImmichVisibility},
@@ -407,14 +405,10 @@ impl LiveVisibilityShell<'_> {
             ShellOperation::ReadState => {
                 serde_json::to_value(journal(self.directory)?).map_err(|_| "journal encode".into())
             }
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
-                provider: Provider::Apple,
-                scope: scope.clone(),
-                assets: vec![],
-                access: ScanAccess::Full,
-                scanned_at: Some(scan_now()?),
-            })
-            .map_err(|_| "scan encode".into()),
+            ShellOperation::AppleScan { scope, .. } => {
+                serde_json::to_value(full_snapshot(Provider::Apple, scope.clone(), scan_now()?))
+                    .map_err(|_| "scan encode".into())
+            }
             ShellOperation::AppleAlbums { scope } => {
                 Ok(json!({"provider":"apple","scope":scope,"albums":[],"access":"full"}))
             }
