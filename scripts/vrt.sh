@@ -66,17 +66,25 @@ mkdir -p "$ARTIFACTS" VRT/Baselines
 touch "$ARTIFACTS/stages.tsv"
 BEFORE="$(uv run --no-project python scripts/vrt.py hashes)"
 PASSED=0
+wait_for_worker_group() {
+    local process=$1
+    for _ in 1 2 3 4 5; do
+        if ! kill -0 -- "-$process" 2>/dev/null; then return 0; fi
+        sleep 0.2 || true
+    done
+    ! kill -0 -- "-$process" 2>/dev/null
+}
 stop_worker() {
     local process=$1
     [[ -n "$process" ]] || return 0
+    # The group's children may outlive its leader.
     kill -TERM -- "-$process" 2>/dev/null || true
-    # Drain the owned process group, including simslim's simctl subprocess.
-    for _ in 1 2 3 4 5; do
-        if ! kill -0 -- "-$process" 2>/dev/null; then break; fi
-        sleep 0.2 || true
-    done
+    if wait_for_worker_group "$process"; then return 0; fi
     kill -KILL -- "-$process" 2>/dev/null || true
-    wait "$process" 2>/dev/null || true
+    if ! wait_for_worker_group "$process"; then
+        echo 'A VRT worker process group is still running.' >&2
+        return 1
+    fi
 }
 report_result() {
     if [[ -n "$LANE" ]]; then
@@ -125,13 +133,13 @@ teardown_devices() (
     return "$status"
 )
 cleanup() {
-    local status=$? cleanup_interrupt=0
+    local status=$? cleanup_interrupt=0 workers_stopped=1
     if [[ "$status" == 130 || "$status" == 143 ]]; then cleanup_interrupt=$status; fi
     trap 'cleanup_interrupt=130' INT
     trap 'cleanup_interrupt=143' TERM
-    stop_worker "$FIRST_WORKER_PID"
-    stop_worker "$SECOND_WORKER_PID"
-    if ! teardown_devices; then
+    stop_worker "$FIRST_WORKER_PID" || workers_stopped=0
+    stop_worker "$SECOND_WORKER_PID" || workers_stopped=0
+    if ! teardown_devices || [[ "$workers_stopped" != 1 ]]; then
         status=1
         PASSED=0
     elif [[ "$LANE" == host-snapshots && -n "${GITHUB_OUTPUT:-}" ]]; then
@@ -177,11 +185,12 @@ stage() {
 }
 if [[ -n "$LANE" ]]; then stage begin uv run --no-project python scripts/vrt_lanes.py begin "$ARTIFACTS"; fi
 wait_for_workers() {
-    local status=0
+    local status=0 drain_failed=0
     wait "$FIRST_WORKER_PID" || status=$?
-    FIRST_WORKER_PID=""
+    if stop_worker "$FIRST_WORKER_PID"; then FIRST_WORKER_PID=""; else drain_failed=1; fi
     wait "$SECOND_WORKER_PID" || status=$?
-    SECOND_WORKER_PID=""
+    if stop_worker "$SECOND_WORKER_PID"; then SECOND_WORKER_PID=""; else drain_failed=1; fi
+    if [[ "$status" == 0 && "$drain_failed" == 1 ]]; then status=1; fi
     return "$status"
 }
 begin_worker_launch() {

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import suppress
 from pathlib import Path
 
 import vrt
@@ -25,7 +26,31 @@ uname() { case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac; }
 mise() { :; }
 simslim() {
     if [[ "$1" == --version ]]; then echo 'simslim 0.12.2';
-    elif [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ]]; then return 65; fi
+    elif [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ]]; then return 65
+    elif [[ ( "$MOCK_RESULT" == orphan || "$MOCK_RESULT" == stuck-worker ) &&
+        "$1:$2" == on:MOCK-VRT-DEVICE ]]; then
+        "$MOCK_PYTHON" -B -c '
+import os, subprocess, sys
+from pathlib import Path
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(15)"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+Path("worker-child-pid").write_text(str(child.pid))
+Path("worker-group").write_text(str(os.getpgrp()))
+sys.exit(65)
+'
+    fi
+}
+kill() {
+    if [[ "$MOCK_RESULT" == stuck-worker && -f worker-group &&
+        "${3:-}" == "-$(cat worker-group)" ]]; then
+        case "$1" in
+            -0) return 0 ;;
+            -TERM) echo "$3" >> worker-drain-attempts ;;
+        esac
+    fi
+    builtin kill "$@"
 }
 uv() {
     shift 3
@@ -83,7 +108,13 @@ case "$1:$2" in
         touch worker-installed
         echo MOCK-SECOND-DEVICE
         ;;
-    simctl:shutdown) echo "shutdown $3" ;;
+    simctl:shutdown)
+        if [[ "$MOCK_RESULT" == orphan && -f worker-child-pid ]] &&
+            kill -0 "$(cat worker-child-pid)" 2>/dev/null; then
+            touch child-alive-at-shutdown
+        fi
+        echo "shutdown $3"
+        ;;
     simctl:delete)
         [[ "$3" == MOCK-SECOND-DEVICE ]] || exit 99
         echo delete-started
@@ -174,6 +205,51 @@ class CompareFailureTests(unittest.TestCase):
         self.assertEqual((artifacts / "shutdown.log").read_text(), "shutdown MOCK-VRT-DEVICE\n")
         self.assertFalse((root / "DerivedData/VRT.lock").exists())
         return result.stdout + result.stderr, artifacts
+
+    def test_exited_worker_does_not_leave_child_running_during_shutdown(self):
+        self.check_exited_worker("orphan")
+
+    def test_undrained_worker_retries_cleanup_and_blocks_photokit(self):
+        self.check_exited_worker("stuck-worker")
+
+    def check_exited_worker(self, scenario):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script, env = self.fixture(root, scenario, "{}")
+            output = root / "github-output"
+            marker = root / "worker-child-pid"
+            env.update(SUWOP_VRT_HOST_WORKERS="2", GITHUB_OUTPUT=str(output))
+            try:
+                result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                    ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertTrue(marker.exists(), result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertFalse((root / "child-alive-at-shutdown").exists())
+                (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+                stages = (artifacts / "stages.tsv").read_text()
+                self.assertRegex(stages, r"(?m)^slim\t\d+\t65$")
+                if scenario == "stuck-worker":
+                    group = (root / "worker-group").read_text()
+                    attempts = (root / "worker-drain-attempts").read_text().splitlines()
+                    self.assertEqual(attempts, [f"-{group}", f"-{group}"])
+                    self.assertFalse(output.exists())
+                    self.assertIn("A VRT worker process group is still running.", result.stderr)
+                else:
+                    self.assertEqual(output.read_text(), "simulators-stopped=true\n")
+                self.assertEqual(
+                    (artifacts / "shutdown.log").read_text(), "shutdown MOCK-VRT-DEVICE\n"
+                )
+                self.assertFalse((root / "DerivedData/VRT.lock").exists())
+            finally:
+                if marker.is_file():
+                    with suppress(ProcessLookupError):
+                        os.kill(int(marker.read_text()), signal.SIGKILL)
 
     def test_group_cancellation_during_create_and_delete_finishes_teardown(self):
         for interrupt in (signal.SIGTERM, signal.SIGINT):
