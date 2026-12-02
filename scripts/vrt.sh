@@ -99,8 +99,11 @@ cleanup() {
     stop_worker "$FIRST_WORKER_PID"
     stop_worker "$SECOND_WORKER_PID"
     if ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
-        echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
-        teardown_failed=1
+        if ! (xcrun simctl list devices --json |
+            uv run --no-project python scripts/vrt.py require-stopped-device "$UDID") >> "$ARTIFACTS/shutdown.log" 2>&1; then
+            echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
+            teardown_failed=1
+        fi
     fi
     if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
         # Creation can finish in CoreSimulator before simctl returns its UUID.
@@ -110,9 +113,7 @@ cleanup() {
         fi
     fi
     if [[ -n "$SECOND_DEVICE" ]]; then
-        if ! xcrun simctl shutdown "$SECOND_DEVICE" > "$ARTIFACTS/second-shutdown.log" 2>&1; then
-            teardown_failed=1
-        fi
+        xcrun simctl shutdown "$SECOND_DEVICE" > "$ARTIFACTS/second-shutdown.log" 2>&1 || true
         if ! xcrun simctl delete "$SECOND_DEVICE" > "$ARTIFACTS/second-delete.log" 2>&1; then
             teardown_failed=1
         fi

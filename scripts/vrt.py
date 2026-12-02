@@ -96,6 +96,13 @@ def device(name=None):
     print(owned[0]["udid"] if owned else "")
 
 
+def require_stopped_device(udid):
+    devices = json.load(sys.stdin)["devices"]
+    matching = [device for group in devices.values() for device in group if device["udid"] == udid]
+    if len(matching) != 1 or matching[0]["state"] != "Shutdown":
+        raise SystemExit("The owned simulator is not confirmed shut down.")
+
+
 def finish(artifacts, record, passed, udid):
     stages = []
     for line in (artifacts / "stages.tsv").read_text().splitlines():
@@ -125,6 +132,8 @@ if __name__ == "__main__":
         print(owned_device_name() + " worker 2")
     elif operation == "device":
         device(*args[1:])
+    elif operation == "require-stopped-device":
+        require_stopped_device(args[1])
     elif operation == "baseline-check":
         if set(hashes()) != {name + ".png" for name in SCREENS}:
             raise SystemExit("Missing or unexpected baselines. Review and record explicitly.")

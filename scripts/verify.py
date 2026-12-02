@@ -17,6 +17,7 @@ from pathlib import Path
 
 VERIFICATION_DIR = Path(".tools/verification")
 DEFAULT_KEEP = 20
+HOST_VRT_CLEANUP_GRACE = 30
 
 
 def capture(argv, cwd):
@@ -156,6 +157,13 @@ def run_check(root, label, command):
         return record_check(root, label, command, requested)
 
 
+def cleanup_grace(command):
+    # The host lane shuts down two simulator devices before releasing its lock.
+    if "vrt-ci-host" in command or tuple(command[-2:]) == ("--ci-lane", "host-snapshots"):
+        return HOST_VRT_CLEANUP_GRACE
+    return 5
+
+
 def record_check(root, label, command, requested):
     directory = root / VERIFICATION_DIR
     directory.mkdir(parents=True, exist_ok=True)
@@ -203,7 +211,7 @@ def record_check(root, label, command, requested):
                 log.write(str(error).encode())
                 code = 127
             else:
-                code = wait_check(process, requested)
+                code = wait_check(process, requested, grace_seconds=cleanup_grace(command))
     after = fingerprint(root)
     status = "passed" if code == 0 and before == after else "failed" if code else "source_changed"
     if requested:
