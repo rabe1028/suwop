@@ -6,10 +6,12 @@ use suwop_core::{
     app::{Context, Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
-        ScanAccess, StoredAsset, TransferFile,
+        StoredAsset, TransferFile,
     },
     immich::{self, HttpRequest, HttpResponse, Session, UploadPart},
 };
+
+mod common;
 
 const PIXELS: [&str; 4] = [
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -194,14 +196,11 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "unused-test-library".into(),
         snapshots: vec![LibrarySnapshot {
-            provider: Provider::Immich,
-            scope: session.scope.clone(),
-            access: ScanAccess::Full,
             assets: assets
                 .iter()
                 .map(|asset| asset.record(&session.scope, None, None))
                 .collect(),
-            scanned_at: Some(now),
+            ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), now)
         }],
         ..SavedLibrary::default()
     };
@@ -855,16 +854,6 @@ async fn upload_sidecar(
 
 fn fixture_metadata(resource: PhotoResource, index: usize, now: f64) -> StoredAsset {
     StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-        key: AssetKey {
-            provider: Provider::Apple,
-            scope: "fixture".into(),
-            asset_id: index.to_string(),
-        },
         name: resource.name.clone(),
         captured_at: Some(now),
         modified_at: Some(now),
@@ -873,9 +862,11 @@ fn fixture_metadata(resource: PhotoResource, index: usize, now: f64) -> StoredAs
         is_favorite: true,
         latitude: Some(35.681_236),
         longitude: Some(139.767_125),
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
+        ..common::stored_asset(AssetKey {
+            provider: Provider::Apple,
+            scope: "fixture".into(),
+            asset_id: index.to_string(),
+        })
     }
 }
 

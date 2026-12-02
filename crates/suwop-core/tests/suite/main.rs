@@ -24,6 +24,8 @@ mod editing_apple;
 mod editing_color;
 mod editing_workflow;
 mod favorites;
+#[path = "../common/mod.rs"]
+mod fixtures;
 mod immich_archive;
 mod immich_contract;
 mod immich_locked;

@@ -1,32 +1,11 @@
+use super::fixtures::full_snapshot;
+pub(super) use super::fixtures::stored_asset;
 use suwop_core::domain::{
-    AppleVisibility, AssetKey, ImmichStackState, LibrarySnapshot, PhotoResource, Provider,
-    ResourceRole, ScanAccess, StoredAsset,
+    AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
 };
 
 pub(super) const ID: &str = "11111111-1111-4111-8111-111111111111";
 pub(super) const SHA: &str = "1111111111111111111111111111111111111111";
-
-pub(super) fn stored_asset(key: AssetKey) -> StoredAsset {
-    StoredAsset {
-        immich_parent_revision: None,
-        immich_visibility: None,
-        immich_stack: ImmichStackState::Unknown,
-        immich_stack_membership: None,
-        apple_visibility: AppleVisibility::Visible,
-        key,
-        name: "photo.jpg".into(),
-        captured_at: None,
-        modified_at: None,
-        revision: "1".into(),
-        resources: vec![],
-        is_favorite: false,
-        latitude: None,
-        longitude: None,
-        inventory_complete: true,
-        is_offline: false,
-        deletion_blockers: vec![],
-    }
-}
 
 pub(super) fn asset(provider: Provider, is_favorite: bool) -> StoredAsset {
     StoredAsset {
@@ -57,11 +36,10 @@ pub(super) fn asset(provider: Provider, is_favorite: bool) -> StoredAsset {
 }
 
 pub(super) fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapshot {
+    let base = full_snapshot(asset.key.provider, asset.key.scope.clone(), 10.0);
     LibrarySnapshot {
-        provider: asset.key.provider,
-        scope: asset.key.scope.clone(),
         assets: vec![asset],
         access,
-        scanned_at: Some(10.0),
+        ..base
     }
 }
