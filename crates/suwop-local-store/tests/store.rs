@@ -1,8 +1,13 @@
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 use suwop_core::{
     analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput},
     app::SavedLibrary,
-    domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset},
+    domain::{
+        AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
+    },
 };
 use suwop_local_store::{Store, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -53,6 +58,118 @@ fn state(count: u32) -> SavedLibrary {
         ..SavedLibrary::default()
     }
 }
+fn observe_asset_writes(root: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite3"))?;
+    db.execute_batch(
+        "CREATE TABLE asset_writes(operation TEXT, asset_id TEXT);
+         CREATE TRIGGER asset_insert AFTER INSERT ON assets BEGIN
+           INSERT INTO asset_writes VALUES('insert', json_extract(new.json,'$.key.assetID'));
+         END;
+         CREATE TRIGGER asset_update AFTER UPDATE ON assets BEGIN
+           INSERT INTO asset_writes VALUES('update', json_extract(new.json,'$.key.assetID'));
+         END;
+         CREATE TRIGGER asset_delete AFTER DELETE ON assets BEGIN
+           INSERT INTO asset_writes VALUES('delete', json_extract(old.json,'$.key.assetID'));
+         END;",
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn persist_unchanged_library_does_not_write_asset_rows() -> Result {
+    const ASSET_COUNT: u32 = 10_000;
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let library = state(ASSET_COUNT);
+    store.persist(&library)?;
+    let db = observe_asset_writes(root.path())?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM assets", [], |r| r.get::<_, u32>(0))?,
+        ASSET_COUNT
+    );
+    store.persist(&library)?;
+    let writes: u32 = db.query_row("SELECT count(*) FROM asset_writes", [], |r| r.get(0))?;
+    assert_eq!(writes, 0, "re-persisted {ASSET_COUNT} unchanged assets");
+    Ok(())
+}
+
+#[test]
+fn persist_unchanged_duplicate_projections_keeps_last_without_writing() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = state(1);
+    let snapshot = &mut library.snapshots[0];
+    snapshot.provider = Provider::Immich;
+    snapshot.assets[0].key.provider = Provider::Immich;
+    let mut last = snapshot.assets[0].clone();
+    last.name = "last.jpg".into();
+    snapshot.assets.push(last.clone());
+    store.persist(&library)?;
+    let db = observe_asset_writes(root.path())?;
+    store.persist(&library)?;
+    let json: String = db.query_row("SELECT json FROM assets", [], |r| r.get(0))?;
+    assert_eq!(json, serde_json::to_string(&last)?);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM asset_writes", [], |r| r
+            .get::<_, u32>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn persist_updates_only_changed_asset_rows() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = state(2);
+    library.snapshots[0].assets[0]
+        .resources
+        .push(PhotoResource {
+            id: "original".into(),
+            name: "0.jpg".into(),
+            role: ResourceRole::Image,
+            sha1: None,
+            bytes: Some(3),
+        });
+    store.persist(&library)?;
+    let model = store.register(&model(), &AnalysisBudget::default())?;
+    let db = observe_asset_writes(root.path())?;
+    let writes = || {
+        db.prepare("SELECT operation,asset_id FROM asset_writes ORDER BY operation,asset_id")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    };
+
+    let asset = &mut library.snapshots[0].assets[0];
+    asset.resources[0].sha1 = Some("a".repeat(40));
+    store.persist(&library)?;
+    assert_eq!(writes()?, [("update".into(), "0".into())]);
+    let jobs = store.pending(&model, 2)?;
+    let asset = &library.snapshots[0].assets[0];
+    let job = jobs
+        .iter()
+        .find(|job| job.asset.key == asset.key)
+        .ok_or("missing job")?;
+    assert_eq!(job.asset, *asset);
+    assert_eq!(job.asset.revision, "1");
+
+    db.execute("DELETE FROM asset_writes", [])?;
+    library.snapshots[0].assets.remove(0);
+    store.persist(&library)?;
+    assert_eq!(writes()?, [("delete".into(), "0".into())]);
+    assert_eq!(
+        db.query_row("SELECT state FROM jobs WHERE id=?1", [&job.id], |r| r
+            .get::<_, String>(0))?,
+        "obsolete"
+    );
+    let keys = db
+        .prepare("SELECT json_extract(json,'$.assetID') FROM analysis_asset_keys")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(keys, ["1"]);
+    Ok(())
+}
+
 fn supply(store: &mut Store, key: &str) -> std::result::Result<(), String> {
     loop {
         let jobs = store.pending(key, 32)?;
