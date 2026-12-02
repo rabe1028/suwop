@@ -14,10 +14,10 @@ extension ImmichVisibilityUITests {
         openHistory(app)
         authenticate(app)
         let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
-        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.waitUntilPresent(timeout: 10))
         timeline.tap()
         confirm(app, destination: "タイムライン", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: タイムライン"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["最後に確認した表示先: タイムライン"].waitUntilPresent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
@@ -31,13 +31,13 @@ extension ImmichVisibilityUITests {
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)
         XCTAssertTrue(app.staticTexts["変更結果を確認できません。再実行せず、現在の状態を確認してください。"]
-            .waitForExistence(timeout: 10))
+            .waitUntilPresent(timeout: 10))
         let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "inspectImmichVisibility-"))
             .firstMatch
         XCTAssertTrue(inspect.exists)
         XCTAssertFalse(app.buttons["immichLockedPlay-\(sourceID)"].exists)
         inspect.tap()
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: ロック"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["最後に確認した表示先: ロック"].waitUntilPresent(timeout: 10))
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "selected-VIDEO-Unknown-readonly-Inspect"
         screenshot.lifetime = .keepAlways
@@ -55,7 +55,7 @@ extension ImmichVisibilityUITests {
             authenticate(app)
         }
         let action = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         XCTAssertTrue(app.staticTexts["immichVisibilityDisclosure"].label.contains("すべてのアルバム"))
         XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label.contains("既存の共有リンクからこの原本"))
         let cancel = app.buttons["cancelImmichVisibility"]
@@ -77,7 +77,7 @@ extension ImmichVisibilityUITests {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         cancel.tap()
-        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(cancel.waitUntilAbsent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         if !largeText {
             app.buttons["写真を閉じる"].tap()
@@ -88,17 +88,14 @@ extension ImmichVisibilityUITests {
         startLockFromViewer(app)
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)
-        app.buttons["closeImmichLocked"].tap()
-        if app.buttons["写真を閉じる"].exists {
-            app.buttons["写真を閉じる"].tap()
-        }
+        guard returnFromLockedViewerToGallery(app, video: true) else { return }
         openHistory(app)
         authenticate(app)
         let archive = app.buttons["showImmichArchive-\(sourceID)"]
-        XCTAssertTrue(archive.waitForExistence(timeout: 10))
+        XCTAssertTrue(archive.waitUntilPresent(timeout: 10))
         archive.tap()
         confirm(app, destination: "アーカイブ", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitUntilPresent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         expect("source=archive", element: app.staticTexts["visibilityFixtureSource"])
         expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])

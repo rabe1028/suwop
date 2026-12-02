@@ -5,10 +5,10 @@ final class AppleVisibilityUITests: XCTestCase {
     @MainActor func testOpenInfoRemovesNamesLocationAndResourcesAfterHiddenRefresh() {
         let app = launch()
         let privateNames = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-"))
-        XCTAssertTrue(privateNames.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(privateNames.firstMatch.waitUntilPresent(timeout: 10))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "37.12345")).firstMatch.exists)
         app.buttons["visibilityHideFixture"].tap()
-        XCTAssertTrue(app.staticTexts["写真を表示できません"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["写真を表示できません"].waitUntilPresent(timeout: 10))
         XCTAssertEqual(privateNames.count, 0)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "37.12345")).count, 0)
         XCTAssertFalse(app.buttons["Apple Photos から削除"].exists)
@@ -19,7 +19,7 @@ final class AppleVisibilityUITests: XCTestCase {
         let notification = "jp.rabe1028.suwop.vrt.hide." + UUID().uuidString
         let app = launch(hideNotification: notification)
         let metadata = app.buttons["日時・位置情報を変更"]
-        XCTAssertTrue(metadata.waitForExistence(timeout: 10))
+        XCTAssertTrue(metadata.waitUntilPresent(timeout: 10))
         for _ in 0 ..< 8 {
             if metadata.isHittable {
                 break
@@ -28,11 +28,11 @@ final class AppleVisibilityUITests: XCTestCase {
         }
         metadata.tap()
         let sheet = app.navigationBars["メタデータ"]
-        guard sheet.waitForExistence(timeout: 3) else {
+        guard sheet.waitUntilPresent(timeout: 3) else {
             return XCTFail("Metadata sheet must open before the fixture excludes its source")
         }
         XCTAssertEqual(notify_post(notification), 0)
-        XCTAssertTrue(app.staticTexts["写真を表示できません"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["写真を表示できません"].waitUntilPresent(timeout: 10))
         let dismissed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
             object: app.navigationBars["メタデータ"]

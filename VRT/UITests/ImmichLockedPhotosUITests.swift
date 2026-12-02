@@ -11,7 +11,7 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         assertPrivateContentAbsent(app)
         submit(app)
         let preview = app.buttons["immichLockedPreview-33333333-3333-4333-8333-333333333333"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertTrue(preview.existsOrWait(timeout: 10))
         XCTAssertFalse(
             app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"].exists,
             "An explicitly unlinked still must not offer Live check/play"
@@ -20,9 +20,9 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["APP-PROTECTED-MUST-NOT-APPEAR.JPG"].exists)
         XCTAssertFalse(app.buttons["immichLockedPreview-66666666-6666-4666-8666-666666666666"].exists)
         preview.tap()
-        XCTAssertTrue(app.images["immichLockedRaster"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["immichLockedRaster"].existsOrWait(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
-        XCTAssertTrue(app.buttons["表示と操作"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["表示と操作"].existsOrWait(timeout: 10))
         assertPrivateContentAbsent(app)
         expectLabel("writes=0", element: app.staticTexts["lockedFixtureWrites"])
         expectLabel("reads=1", element: app.staticTexts["lockedFixtureReads"])
@@ -46,12 +46,12 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         guard openFromGallery(app) else { return }
         submit(app)
         let preview = app.buttons["immichLockedPreview-33333333-3333-4333-8333-333333333333"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertTrue(preview.existsOrWait(timeout: 10))
         preview.tap()
-        XCTAssertTrue(app.images["immichLockedRaster"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["immichLockedRaster"].existsOrWait(timeout: 10))
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["openImmichLocked"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["openImmichLocked"].existsOrWait(timeout: 10))
         assertPrivateContentAbsent(app)
         XCTAssertFalse(app.buttons["openImmichLocked"].isEnabled)
         app.terminate()
@@ -62,9 +62,9 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         guard openFromGallery(app) else { return }
         submit(app, password: password, pin: pin)
         XCTAssertTrue(app.staticTexts["ロックされた写真を確認できません。接続・パスワード認証・PIN を確認してください。"]
-            .waitForExistence(timeout: 10))
+            .existsOrWait(timeout: 10))
         let login = app.buttons["openImmichLocked"]
-        XCTAssertTrue(login.waitForExistence(timeout: 10))
+        XCTAssertTrue(login.existsOrWait(timeout: 10))
         XCTAssertFalse(login.isEnabled)
         XCTAssertEqual(app.textFields["immichLockedEmail"].value as? String, "メールアドレス")
         XCTAssertEqual(app.secureTextFields["immichLockedPassword"].value as? String, "パスワード")
@@ -85,7 +85,7 @@ final class ImmichLockedPhotosUITests: XCTestCase {
 
     @MainActor private func openFromGallery(_ app: XCUIApplication) -> Bool {
         guard app.openRecord("immichLockedPhotosHistory") else { return false }
-        let opened = app.textFields["immichLockedEmail"].waitForExistence(timeout: 10)
+        let opened = app.textFields["immichLockedEmail"].existsOrWait(timeout: 10)
         XCTAssertTrue(opened)
         return opened
     }

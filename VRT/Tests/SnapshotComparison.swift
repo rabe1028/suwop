@@ -2,16 +2,17 @@ import UIKit
 import XCTest
 
 @MainActor enum SnapshotComparison {
-    static func verify(_ image: UIImage, named name: String) throws {
+    static func verify(named name: String, render: @MainActor () -> UIImage) async throws {
+        let frame = try await stabilizedFrame(named: name, render: render)
+        let image = frame.image
         let environment = ProcessInfo.processInfo.environment
         let baselineFolder = try XCTUnwrap(environment["SUWOP_VRT_BASELINES"])
         let artifactFolder = try XCTUnwrap(environment["SUWOP_VRT_ARTIFACTS"])
         let baseline = URL(fileURLWithPath: baselineFolder).appendingPathComponent(name + ".png")
         let actual = URL(fileURLWithPath: artifactFolder).appendingPathComponent(name + "-actual.png")
-        let data = try XCTUnwrap(image.pngData())
-        try data.write(to: actual)
+        try frame.png.write(to: actual)
         if environment["SUWOP_VRT_RECORD"] == "1" {
-            try data.write(to: baseline)
+            try frame.png.write(to: baseline)
             return
         }
         guard let expected = UIImage(contentsOfFile: baseline.path)?.cgImage else {
@@ -19,15 +20,13 @@ import XCTest
             attach(image, name: name + "-actual")
             return
         }
-        // Compare both images after the same PNG encoding/decoding and sRGB conversion.
-        let current = try XCTUnwrap(UIImage(data: data)?.cgImage)
-        guard expected.width == current.width, expected.height == current.height else {
+        guard expected.width == frame.width, expected.height == frame.height else {
             XCTFail("\(name): image dimensions changed")
             attach(image, name: name + "-actual")
             return
         }
         let referencePixels = try pixels(expected)
-        let currentPixels = try pixels(current)
+        let currentPixels = frame.pixels
         // Native material/blur dithering varies by 1-2 RGB levels across identical renders.
         // Every pixel must match within that bound; there is no changed-pixel percentage budget.
         let changedOffsets = changedPixels(referencePixels, currentPixels)
@@ -39,7 +38,7 @@ import XCTest
             differences[offset + 2] = 100
             differences[offset + 3] = 255
         }
-        let difference = try differenceImage(differences, width: current.width, height: current.height)
+        let difference = try differenceImage(differences, width: frame.width, height: frame.height)
         let differenceURL = URL(fileURLWithPath: artifactFolder).appendingPathComponent(name + "-diff.png")
         try XCTUnwrap(difference.pngData()).write(to: differenceURL)
         try Data(contentsOf: baseline).write(
@@ -49,42 +48,51 @@ import XCTest
         attach(UIImage(cgImage: expected), name: name + "-expected")
         attach(difference, name: name + "-diff")
         XCTFail(
-            "\(name): \(changedOffsets.count) / \(current.width * current.height) pixels changed. See VRT artifacts."
+            "\(name): \(changedOffsets.count) / \(frame.width * frame.height) pixels changed. See VRT artifacts."
         )
     }
 
-    /// Observe rendered pixels only, without consulting any baseline. Retain
-    /// the accepted image so verification cannot accidentally draw a later frame.
-    static func stabilizedImage(named name: String, render: @MainActor () -> UIImage) async throws -> UIImage {
-        var accepted = render()
-        var previous = try normalizedPixels(accepted)
+    private struct CapturedFrame {
+        let image: UIImage
+        let png: Data
+        let width: Int
+        let height: Int
+        let pixels: [UInt8]
+    }
+
+    /// Keep the exact PNG and normalized pixels for the frame that settled.
+    private static func stabilizedFrame(
+        named name: String, render: @MainActor () -> UIImage
+    ) async throws -> CapturedFrame {
+        var accepted = try captureFrame(render())
         var stable = 0
         var samples = 1
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(200))
-            let current = render()
-            let currentPixels = try normalizedPixels(current)
-            stable = previous.count == currentPixels.count && changedPixels(previous, currentPixels).isEmpty
-                ? stable + 1 : 0
-            previous = currentPixels
+            let current = try captureFrame(render())
+            stable = accepted.pixels.count == current.pixels.count && changedPixels(accepted.pixels, current.pixels)
+                .isEmpty ? stable + 1 : 0
             accepted = current
             samples += 1
             if stable == 3 {
                 return accepted
             }
         }
-        try diagnostic(accepted, named: name + "-render-unstable")
+        try diagnostic(accepted.image, named: name + "-render-unstable")
         XCTFail("Rendered pixels did not settle for three consecutive observations: \(name), samples=\(samples)")
         throw RenderReadinessError.unstable
     }
 
     private enum RenderReadinessError: Error { case unstable }
 
-    private static func normalizedPixels(_ image: UIImage) throws -> [UInt8] {
+    private static func captureFrame(_ image: UIImage) throws -> CapturedFrame {
         let png = try XCTUnwrap(image.pngData())
         let decoded = try XCTUnwrap(UIImage(data: png)?.cgImage)
-        return try pixels(decoded)
+        let normalized = try pixels(decoded)
+        return CapturedFrame(
+            image: image, png: png, width: decoded.width, height: decoded.height, pixels: normalized
+        )
     }
 
     /// A failed readiness check never compares or records this diagnostic image.

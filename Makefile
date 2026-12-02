@@ -52,8 +52,10 @@ test:
 
 # The real Rust-to-Swift bridge; Apple-only.
 .PHONY: test-swift
+SWIFT_TEST_RUST_BUILD_ARGS ?= --host
+
 test-swift:
-	bash scripts/build-rust-apple.sh --host
+	bash scripts/build-rust-apple.sh $(SWIFT_TEST_RUST_BUILD_ARGS)
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	swift test -Xswiftc -warnings-as-errors
 	bash scripts/test-external-import-mac.sh

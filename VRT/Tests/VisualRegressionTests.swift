@@ -265,8 +265,7 @@ final class VisualRegressionTests: XCTestCase {
                 throw SuwopError("Mounted Image branch did not report visible geometry")
             }
         }
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { render(window) }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(named: name) { render(window) }
     }
 
     @MainActor private func assertCaptureTraits(

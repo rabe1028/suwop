@@ -38,8 +38,7 @@ final class ImmichArchiveScreensTests: XCTestCase {
             XCTAssertEqual(fixture.deviceAuthCalls, 0)
             XCTAssertEqual(fixture.server.intactAlbumCount, 2)
             XCTAssertTrue(fixture.server.originalsIntact)
-            let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-            try SnapshotComparison.verify(image, named: name)
+            try await SnapshotComparison.verify(named: name) { host.image() }
         }
     }
 
@@ -72,8 +71,7 @@ final class ImmichArchiveScreensTests: XCTestCase {
         XCTAssertEqual(fixture.server.authenticationRequests, 0)
         XCTAssertEqual(fixture.deviceAuthCalls, 0)
         let name = largeText ? "immich-archive-confirmation-large-text" : "immich-archive-confirmation"
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(named: name) { host.image() }
     }
 }
 

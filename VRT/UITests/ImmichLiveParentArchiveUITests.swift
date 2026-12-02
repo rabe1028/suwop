@@ -50,7 +50,7 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
 
     @MainActor private func openChange(in app: XCUIApplication, destination: String) {
         let source = app.buttons["photo-33333333-3333-4333-8333-333333333333"]
-        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertTrue(source.existsOrWait(timeout: 10))
         source.tap()
         app.buttons["写真を編集"].tap()
         let lock = app.buttons["lockDisplayedImmichPhoto"]
@@ -68,7 +68,7 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         if !confirmation.waitForExistence(timeout: 2), action.exists, action.isHittable {
             action.tap()
         }
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirmation.existsOrWait(timeout: 10))
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
@@ -92,7 +92,7 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
 
     @MainActor private func assertDisclosure(in app: XCUIApplication, largeText: Bool) {
         let text = app.staticTexts["immichArchiveSelectedItemDisclosure"]
-        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertTrue(text.existsOrWait(timeout: 10))
         XCTAssertTrue(text.label.contains("選択した項目の Immich の表示先だけを変更します。"))
         XCTAssertTrue(text.label.contains("関連する写真や動画の表示先は変わりません。"))
         if largeText {

@@ -7,6 +7,9 @@ inputs:
   rust-components:
     description: Comma-separated extra Rust components.
     default: ''
+  mise-tools:
+    description: Space-separated pinned tools for jobs that need only a subset.
+    default: ''
   save-cache:
     description: Allow this job to save caches when running on main.
     default: 'true'
@@ -22,6 +25,7 @@ runs:
       uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
       with:
         version: 2026.7.5
+        install_args: ${{ inputs.mise-tools }}
         cache_save: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
     - name: Isolate the pinned Rust toolchain
       if: inputs.rust-cache-key != ''

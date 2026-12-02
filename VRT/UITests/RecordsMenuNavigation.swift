@@ -25,7 +25,7 @@ extension XCUIApplication {
 
     /// Taps an open native-menu item after revealing it inside the menu's clipping viewport.
     @MainActor func tapNativeMenuItem(_ item: XCUIElement) -> Bool {
-        _ = item.waitForExistence(timeout: 5)
+        _ = item.waitUntilPresent(timeout: 5)
         guard WriteMenuScrollGesture.revealGalleryItem(item, in: self), item.isEnabled, item.isHittable else {
             XCTFail("\(item) must be enabled and fully visible in the native menu viewport")
             return false

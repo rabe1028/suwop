@@ -176,7 +176,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
-      - name: Build the three release slices
+      - name: Build release slices
         timeout-minutes: 105
         env:
           CARGO_BUILD_JOBS: '3'
@@ -191,9 +191,9 @@ jobs:
       - name: Test the Swift bridge and import staging
         timeout-minutes: 60
         run: |
-          make test-swift
+          make test-swift SWIFT_TEST_RUST_BUILD_ARGS=--package
           # The pinned rust-cache post hook reads this flag after the job.
-          # Set it only after both Rust builds and bridge verification succeed.
+          # Set it only after the release slices and bridge verification succeed.
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             echo 'CACHE_ON_FAILURE=true' >> "$GITHUB_ENV"
           fi
@@ -235,6 +235,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
+      MISE_AUTO_INSTALL: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Start CI resource metrics
@@ -244,6 +245,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+          mise-tools: uv xcodegen
       - name: Configure Swift cache
         id: swift-cache
         shell: bash
@@ -267,7 +269,7 @@ jobs:
           path: ${{ runner.temp }}/swift-cache
           key: ${{ steps.swift-cache.outputs.key }}
           restore-keys: ${{ steps.swift-cache.outputs.fallback }}
-      - name: Build simulator test products
+      - name: Build simulator tests
         env:
           XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
         run: make simulator-products
@@ -319,6 +321,7 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
     steps:
@@ -328,6 +331,8 @@ jobs:
         with:
           mode: start
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv github:MobAI-App/simslim
       - name: Require the producer's simulator artifact ID
         run: |
           if [[ ! "$SUWOP_SIMULATOR_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
@@ -380,11 +385,14 @@ jobs:
       contents: read
     if: always()
     env:
+      MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       SIMULATOR_RESULT: ${{ needs.ios-test-lanes.result }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
       - name: Require passing Simulator lanes
         run: test "$SIMULATOR_RESULT" = success
       - name: Resolve the latest successful job for each simulator lane

@@ -32,8 +32,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
             let host = try VisibilityScreenHost(view: view)
             defer { host.close() }
             try await host.settle()
-            let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-            try SnapshotComparison.verify(image, named: name)
+            try await SnapshotComparison.verify(named: name) { host.image() }
         }
     }
 
@@ -71,8 +70,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         try await host.settle()
         try await host.scrollToHistory(largeText: largeText)
         let name = largeText ? "immich-selected-observation-large-text" : "immich-selected-observation"
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(named: name) { host.image() }
     }
 
     @MainActor private func confirmation(largeText: Bool) async throws {
@@ -98,8 +96,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
         let name = largeText ? "immich-visibility-lock-confirmation-large-text" : "immich-visibility-lock-confirmation"
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(named: name) { host.image() }
     }
 }
 
