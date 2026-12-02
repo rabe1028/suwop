@@ -161,3 +161,8 @@ vrt-ci-host:
 # One of the duration-balanced UI shards, e.g. make vrt-ci-ui-2.
 vrt-ci-ui-%:
 	bash scripts/vrt.sh --ci-lane ui-$*
+
+# Simulator-free subset of the VRT host tests; existing iOS gates stay intact.
+.PHONY: host-logic-test
+host-logic-test:
+	bash scripts/host-logic-test.sh
