@@ -24,6 +24,7 @@ import SwiftUI
     private var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
     private var appleAuthorizationBarriers: Set<UUID> = []
     @Published private(set) var work: Task<Void, Never>?
+    @Published private(set) var observerWork: [Task<Void, Never>] = []
     private var browseWork: Task<Void, Never>?
     private var gallerySelectionWork: Task<Void, Never>?
     var organizationNavigationWork: Task<Void, Never>?
@@ -34,11 +35,10 @@ import SwiftUI
     private var publishedRevision: UInt64 = 0
     private var timelineSectionCache = TimelineSectionCache()
     private(set) var started = false
-    private(set) var pendingRefresh = false
-    private var pendingAlbumsRefresh = false
-    private var pendingTrashRefresh = false
+    var pendingInitialization = false
+    var deferredRefreshes = LibraryDeferredRefreshes()
     var pendingAmazonAccount: String?
-    private var albumsRequested = false
+    private(set) var albumsRequested = false
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
@@ -200,7 +200,7 @@ import SwiftUI
     func refreshAlbums(preservingError: Bool = true) {
         albumsRequested = true
         if isBusy {
-            pendingAlbumsRefresh = true
+            deferredRefreshes.albums = true
         } else {
             send(["type": .string("refreshAlbums")], preservingError: preservingError)
         }
@@ -320,7 +320,7 @@ import SwiftUI
         preservingError: Bool = false,
         completion: (@MainActor (Bool) -> Void)? = nil
     ) {
-        guard work == nil, let runtime, executeEffect != nil else {
+        guard !hasLaneWork, let runtime, executeEffect != nil else {
             completion?(false)
             return
         }
@@ -333,18 +333,7 @@ import SwiftUI
         work = Task {
             defer {
                 work = nil
-                if pendingAmazonAccount != nil {
-                    resumeAmazonConnection()
-                } else if pendingRefresh, libraryReady {
-                    pendingRefresh = false
-                    refresh(preservingError: true)
-                } else if pendingAlbumsRefresh, libraryReady {
-                    pendingAlbumsRefresh = false
-                    refreshAlbums()
-                } else if pendingTrashRefresh, libraryReady {
-                    pendingTrashRefresh = false
-                    refreshTrash()
-                }
+                resumeDeferredWork()
             }
             do {
                 let requests = try await runtime.update(.object(event))
@@ -528,12 +517,15 @@ private extension LibraryModel {
     }
 
     private func notifyPhotoChange() {
-        pendingRefresh = true
-        pendingAlbumsRefresh = albumsRequested
         guard let runtime, executeEffect != nil else { return }
+        let previous = observerWork.last ?? work
         let barriers = appleAuthorizationBarriers
         let notificationContext = shell?.beginWorkflow()
-        Task {
+        observerWork.append(Task {
+            defer {
+                observerWork.removeFirst()
+                resumeDeferredWork()
+            }
             do {
                 #if SUWOP_VRT
                     try beforeAppleChange?()
@@ -546,25 +538,27 @@ private extension LibraryModel {
                     appleAuthorizationBarriers.remove(token)
                 }
                 let context = barriers.isEmpty ? notificationContext : shell?.beginWorkflow()
+                // Rust revocation cannot wait for work. Issued cleanup cannot be dropped on stop.
+                await previous?.value
                 try await readView()
                 try await resolveRequests(requests, context: context)
-                if work == nil {
-                    pendingRefresh = false
-                    refresh(preservingError: true)
+                if started, !Task.isCancelled {
+                    deferredRefreshes.observer = true
                 }
             } catch {
                 if errorMessage == nil {
                     errorMessage = error.localizedDescription
                 }
+                await previous?.value
             }
-        }
+        })
     }
 }
 
 extension LibraryModel {
     func refreshTrash(preservingError: Bool = true) {
         if isBusy {
-            pendingTrashRefresh = true
+            deferredRefreshes.trash = true
         } else {
             send(
                 ["type": .string("refreshTrash"), "now": .number(Date().timeIntervalSince1970)],
@@ -576,16 +570,16 @@ extension LibraryModel {
     func start() {
         guard !started else { return }
         started = true
-        pendingRefresh = true
-        send(["type": .string("initialize"), "scope": .string(UUID().uuidString)])
+        pendingInitialization = true
+        resumeDeferredWork()
     }
 
     func refreshAfterAppleTrash() {
-        pendingRefresh = true
+        deferredRefreshes.library = true
     }
 
     func refreshAfterAppleVisibility() {
-        pendingRefresh = true
+        deferredRefreshes.library = true
     }
 
     func refresh(requestPermission: Bool = false, preservingError: Bool = false) {
