@@ -219,7 +219,7 @@ impl Shell {
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             effects.extend(c.resolve(&mut req, response).map_err(|_| "resolve")?);

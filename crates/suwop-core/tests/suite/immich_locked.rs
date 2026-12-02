@@ -210,7 +210,7 @@ impl Shell {
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             effects.extend(
@@ -563,7 +563,7 @@ fn response(result: Result<Value, String>) -> ShellResponse {
         },
         Err(error) => ShellResponse {
             value: None,
-            error: Some(error),
+            error: Some(error.into()),
         },
     }
 }

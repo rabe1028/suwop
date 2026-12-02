@@ -18,7 +18,7 @@ use futures::future::BoxFuture;
 use crate::{
     albums::{AlbumEdit, AlbumKey, AlbumSnapshot, StoredAlbum},
     amazon::UploadRecord,
-    app::Context,
+    app::{Context, ShellFailure},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferReceipt, allow_deletion,
@@ -39,7 +39,7 @@ pub(crate) use amazon::AmazonBackend;
 pub(crate) use apple::AppleBackend;
 pub(crate) use immich::{ImmichBackend, hydrate as hydrate_immich};
 
-pub(crate) type Io<'a, T> = BoxFuture<'a, Result<T, String>>;
+pub(crate) type Io<'a, T, E = String> = BoxFuture<'a, Result<T, E>>;
 
 /// Every provider, in the order multi-provider operations visit them.
 pub(crate) const PROVIDERS: [Provider; 3] = [Provider::Apple, Provider::Immich, Provider::Amazon];
@@ -202,7 +202,8 @@ pub(crate) enum ListResult {
 /// ([`hydrate_immich`]) but replaces it, per asset, with a fresh read when a
 /// saved visibility operation tracks that asset; see `refresh_immich`.
 pub(crate) trait CatalogListing: Send + Sync {
-    fn list<'a>(&'a self, io: ReadIo<'a>, request: ListRequest) -> Io<'a, ListResult>;
+    fn list<'a>(&'a self, io: ReadIo<'a>, request: ListRequest)
+    -> Io<'a, ListResult, ShellFailure>;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,7 +215,11 @@ pub(crate) struct ExportRequest<'a> {
 
 /// Original bytes only. Renditions such as previews are never originals.
 pub(crate) trait OriginalExport: Send + Sync {
-    fn export<'a>(&'a self, io: ReadIo<'a>, request: ExportRequest<'a>) -> Io<'a, TransferBundle>;
+    fn export<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ExportRequest<'a>,
+    ) -> Io<'a, TransferBundle, ShellFailure>;
 }
 
 /// The workflow's journal, lent to one import. Records are returned as copies;

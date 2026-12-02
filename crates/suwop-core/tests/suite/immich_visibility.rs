@@ -478,7 +478,7 @@ impl Shell {
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             effects.extend(
@@ -1768,7 +1768,7 @@ fn drain_until(
                 &mut request,
                 ShellResponse {
                     value: result.as_ref().ok().cloned(),
-                    error: result.err(),
+                    error: result.err().map(Into::into),
                 },
             )
             .map_err(|e| e.to_string())?,

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     albums::{AlbumAction, AlbumEdit, AlbumKey, AlbumPermissions, AlbumSnapshot, StoredAlbum},
-    app::{ShellOperation, io as shell},
+    app::{ShellFailure, ShellOperation, io_with_failure},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle, TransferFile,
         allow_deletion,
@@ -98,7 +98,7 @@ impl ImmichBackend {
         &self,
         io: &ReadIo<'_>,
         request: ExportRequest<'_>,
-    ) -> Result<TransferBundle, String> {
+    ) -> Result<TransferBundle, ShellFailure> {
         let session = self.session_for(request.keys, request.purpose);
         let mut assets = Vec::new();
         let mut files = Vec::new();
@@ -116,7 +116,8 @@ impl ImmichBackend {
                     .download(io.ctx(), &resource.id, &path, resource.bytes)
                     .await?;
                 let hash: HashResult =
-                    shell(io.ctx(), ShellOperation::HashFile { path: path.clone() }).await?;
+                    io_with_failure(io.ctx(), ShellOperation::HashFile { path: path.clone() })
+                        .await?;
                 if Some(&hash.sha1) != resource.sha1.as_ref() {
                     return Err("Immich の原本とチェックサムが一致しません。".into());
                 }
@@ -239,7 +240,11 @@ impl ImmichBackend {
 }
 
 impl OriginalExport for ImmichBackend {
-    fn export<'a>(&'a self, io: ReadIo<'a>, request: ExportRequest<'a>) -> Io<'a, TransferBundle> {
+    fn export<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ExportRequest<'a>,
+    ) -> Io<'a, TransferBundle, ShellFailure> {
         Box::pin(async move { self.export_originals(&io, request).await })
     }
 }
@@ -285,7 +290,11 @@ impl SourceDeletion for ImmichBackend {
 /// Enumeration with plain hydration. The app refresh additionally replaces
 /// assets tracked by a saved visibility operation with a fresh read.
 impl CatalogListing for ImmichBackend {
-    fn list<'a>(&'a self, io: ReadIo<'a>, request: ListRequest) -> Io<'a, super::ListResult> {
+    fn list<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ListRequest,
+    ) -> Io<'a, super::ListResult, ShellFailure> {
         Box::pin(async move {
             let session = &self.session;
             let assets = session.list(io.ctx(), request.now).await?;

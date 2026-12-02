@@ -112,7 +112,7 @@ private final class ArchiveABI {
                 "id": .number(Double(request.id)), "response": .object([
                     "value": value,
                     "error": operation.type == "quiesceImmichLockedLive" && failLiveJoin
-                        ? .string("Exact Live JOIN failed") : .null,
+                        ? .from(ShellFailure.failed("Exact Live JOIN failed")) : .null,
                 ]),
             ])).decode([EffectRequest].self)
         }

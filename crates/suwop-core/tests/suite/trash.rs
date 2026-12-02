@@ -178,8 +178,14 @@ impl Shell {
                 Err(error) => (None, Some(error)),
             };
             effects.extend(
-                core.resolve(&mut request, ShellResponse { value, error })
-                    .map_err(|error| error.to_string())?,
+                core.resolve(
+                    &mut request,
+                    ShellResponse {
+                        value,
+                        error: error.map(Into::into),
+                    },
+                )
+                .map_err(|error| error.to_string())?,
             );
         }
         Ok(())

@@ -26,7 +26,7 @@ import SuwopShell
             let request = requests.removeFirst()
             guard let operation = request.effect["Io"] else { throw SuwopError("Unknown effect.") }
             var value: JSONValue?
-            var failure: String?
+            var failure: ShellFailure?
             do {
                 try fence(operation)
                 value = try await shell.execute(operation, context: context)
@@ -42,7 +42,7 @@ import SuwopShell
                     }
                 }
             } catch { value = nil
-                failure = error.localizedDescription
+                failure = error is CancellationError ? .cancelled : .failed(error.localizedDescription)
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: failure)
         }

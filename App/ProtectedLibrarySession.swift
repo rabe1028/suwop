@@ -196,7 +196,7 @@ import SuwopShell
                 let request = requests.removeFirst()
                 guard let operation = request.effect["Io"] else { throw SuwopError("未知の保護された写真の入出力です。") }
                 let value: JSONValue?
-                let failure: String?
+                let failure: ShellFailure?
                 do {
                     #if SUWOP_VRT
                         if let executeEffect {
@@ -210,7 +210,7 @@ import SuwopShell
                     failure = nil
                 } catch {
                     value = nil
-                    failure = "protected operation unavailable"
+                    failure = error is CancellationError ? .cancelled : .failed("protected operation unavailable")
                 }
                 requests += try await runtime.resolve(id: request.id, value: value, error: failure)
                 await synchronize()

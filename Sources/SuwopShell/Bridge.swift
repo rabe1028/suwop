@@ -220,10 +220,13 @@ public final class CoreBridge {
 
 private struct BridgeEnvelope<Value: Decodable>: Decodable {
     let value: Value
-    private enum CodingKeys: String, CodingKey { case value, error, inputRejected }
+    private enum CodingKeys: String, CodingKey { case value, failure, error, inputRejected }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        if case .cancelled? = try container.decodeIfPresent(ShellFailure.self, forKey: .failure) {
+            throw CancellationError()
+        }
         if let error = try container.decodeIfPresent(String.self, forKey: .error) {
             if try container.decodeIfPresent(Bool.self, forKey: .inputRejected) == true {
                 throw BridgeInputRejected(message: error)

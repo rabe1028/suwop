@@ -294,7 +294,7 @@ impl Native {
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             if native_write && self.observe_changes {

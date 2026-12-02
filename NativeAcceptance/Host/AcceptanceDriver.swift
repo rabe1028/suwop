@@ -43,7 +43,7 @@ import UIKit
             queuedEffects = requests.compactMap { $0.effect["Io"]?.type }
             effects.append(operation.type)
             var value: JSONValue?
-            let failure: String?
+            let failure: ShellFailure?
             do {
                 try fence(operation)
                 try beforeEffect?(operation)
@@ -54,7 +54,7 @@ import UIKit
                 failure = nil
             } catch {
                 value = nil
-                failure = error.localizedDescription
+                failure = error is CancellationError ? .cancelled : .failed(error.localizedDescription)
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: failure)
         }

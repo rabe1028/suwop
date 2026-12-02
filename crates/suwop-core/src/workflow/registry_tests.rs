@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use crate::{
-    app::{Context, Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
+    app::{Context, Effect, Event, SavedLibrary, ShellFailure, ShellOperation, ShellResponse},
     domain::{
         AppleVisibility, AssetKey, FileSignature, ImmichStackState, LibrarySnapshot, PhotoResource,
         Provider, ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -80,9 +80,9 @@ impl OriginalExport for FakeSource {
         &'a self,
         _io: ReadIo<'a>,
         _request: ExportRequest<'a>,
-    ) -> Io<'a, TransferBundle> {
+    ) -> Io<'a, TransferBundle, ShellFailure> {
         self.exports.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move { Ok::<_, String>(bundle(asset(Provider::Apple, "apple", "source"))) })
+        Box::pin(async move { Ok(bundle(asset(Provider::Apple, "apple", "source"))) })
     }
 }
 
@@ -97,9 +97,9 @@ impl OriginalExport for FakeDestination {
         &'a self,
         _io: ReadIo<'a>,
         _request: ExportRequest<'a>,
-    ) -> Io<'a, TransferBundle> {
+    ) -> Io<'a, TransferBundle, ShellFailure> {
         self.readbacks.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move { Ok::<_, String>(bundle(asset(Provider::Immich, "remote", "copy"))) })
+        Box::pin(async move { Ok(bundle(asset(Provider::Immich, "remote", "copy"))) })
     }
 }
 

@@ -621,9 +621,39 @@ pub enum ShellOperation {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ShellFailure {
+    Cancelled,
+    Failed(String),
+}
+impl From<String> for ShellFailure {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+impl From<&str> for ShellFailure {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.into())
+    }
+}
+impl From<ShellFailure> for String {
+    fn from(failure: ShellFailure) -> Self {
+        match failure {
+            ShellFailure::Cancelled => "処理を中止しました。".into(),
+            ShellFailure::Failed(message) => message,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct ShellResponse {
     pub value: Option<Value>,
-    pub error: Option<String>,
+    pub error: Option<ShellFailure>,
 }
 impl Operation for ShellOperation {
     type Output = ShellResponse;
@@ -2144,12 +2174,19 @@ pub async fn io<T: serde::de::DeserializeOwned>(
     ctx: &Context,
     op: ShellOperation,
 ) -> Result<T, String> {
+    io_with_failure(ctx, op).await.map_err(String::from)
+}
+
+pub(crate) async fn io_with_failure<T: serde::de::DeserializeOwned>(
+    ctx: &Context,
+    op: ShellOperation,
+) -> Result<T, ShellFailure> {
     let response = ctx.request_from_shell(op).await;
     if let Some(error) = response.error {
         return Err(error);
     }
     serde_json::from_value(response.value.unwrap_or(Value::Null))
-        .map_err(|e| format!("入出力の形式が不正です: {e}"))
+        .map_err(|e| ShellFailure::Failed(format!("入出力の形式が不正です: {e}")))
 }
 
 impl std::fmt::Debug for EffectFfi {

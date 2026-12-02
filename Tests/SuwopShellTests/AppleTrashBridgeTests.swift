@@ -96,11 +96,11 @@ import Testing
             let operation = try #require(request.effect["Io"])
             let data = operation.data ?? .null
             let value: JSONValue?
-            let error: String?
+            let error: ShellFailure?
             do { value = try respond(operation.type, data: data)
                 error = nil
             } catch let failure { value = nil
-                error = failure.localizedDescription
+                error = .failed(failure.localizedDescription)
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: error)
         }

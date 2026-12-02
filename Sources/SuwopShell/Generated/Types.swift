@@ -3851,6 +3851,36 @@ public struct SharePresentation: Codable, Sendable {
     }
 }
 
+public enum ShellFailure: Codable, Sendable {
+    case `cancelled`
+    case `failed`(String)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "cancelled":
+            try requireSchemaKeys(decoder, allowed: ["type"])
+            self = .cancelled
+        case "failed":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .failed(try values.decode(String.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .cancelled:
+            try values.encode("cancelled", forKey: .type)
+        case let .failed(data):
+            try values.encode("failed", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
 public struct SimilarityHit: Codable, Sendable {
     public var asset: AssetKey
     public var distance: Double

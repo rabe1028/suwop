@@ -2,7 +2,7 @@ use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -82,7 +82,7 @@ struct Native {
     fault: Fault,
 }
 impl Native {
-    fn handle(&mut self, operation: &ShellOperation) -> Result<Value, String> {
+    fn handle(&mut self, operation: &ShellOperation) -> Result<Value, ShellFailure> {
         match operation {
             ShellOperation::Http(request) if matches!(self.fault, Fault::Remote) => {
                 assert_eq!(request.method, "GET");
@@ -103,12 +103,12 @@ impl Native {
                     body,
                     path: request.download_path.clone(),
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string().into())
             }
             ShellOperation::SharingWorkspace { .. } => Ok(json!("/tmp/share-workspace")),
             ShellOperation::AppleExport { keys, directory } => {
                 if matches!(self.fault, Fault::Cancel) {
-                    return Err("cancelled".into());
+                    return Err(ShellFailure::Cancelled);
                 }
                 assert_eq!(*keys, vec![asset().key]);
                 let record = asset();
@@ -124,7 +124,7 @@ impl Native {
                         },
                     }],
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string().into())
             }
             ShellOperation::CopyFile { destination, .. } => {
                 assert!(contains_file("/tmp/share-workspace/share", destination));
@@ -140,7 +140,7 @@ impl Native {
                     sha1: SHA1.into(),
                     signature: hash,
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string().into())
             }
             ShellOperation::ShareFiles(presentation) => {
                 let files = &presentation.files;
@@ -172,7 +172,7 @@ impl Native {
         }
     }
 }
-fn response(result: Result<Value, String>) -> ShellResponse {
+fn response(result: Result<Value, ShellFailure>) -> ShellResponse {
     match result {
         Ok(value) => ShellResponse {
             value: Some(value),

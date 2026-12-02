@@ -157,7 +157,7 @@ impl Shell {
                     &mut r,
                     ShellResponse {
                         value: value.as_ref().ok().cloned(),
-                        error: value.err(),
+                        error: value.err().map(Into::into),
                     },
                 )
                 .map_err(|e| e.to_string())?,

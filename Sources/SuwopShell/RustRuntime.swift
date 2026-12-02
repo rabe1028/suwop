@@ -37,9 +37,9 @@ public actor RustRuntime {
         return try bridge.call(0, input: event).decode([EffectRequest].self)
     }
 
-    public func resolve(id: UInt32, value: JSONValue?, error: String?) throws -> [EffectRequest] {
+    public func resolve(id: UInt32, value: JSONValue?, error: ShellFailure?) throws -> [EffectRequest] {
         defer { revision &+= 1 }
-        let response: JSONValue = .object(["value": value ?? .null, "error": error.map(JSONValue.string) ?? .null])
+        let response: JSONValue = try .object(["value": value ?? .null, "error": error.map(JSONValue.from) ?? .null])
         do {
             return try bridge.call(1, input: .object(["id": .number(Double(id)), "response": response]))
                 .decode([EffectRequest].self)
@@ -47,7 +47,10 @@ public actor RustRuntime {
             // The oversized value never reached the reducer. Complete that exact
             // pending effect with failure so Rust can clear busy and retain its
             // normal uncertainty/cleanup rules. Never repeat the native operation.
-            let failure: JSONValue = .object(["value": .null, "error": .string(rejected.message)])
+            let failure: JSONValue = try .object([
+                "value": .null,
+                "error": .from(ShellFailure.failed(rejected.message)),
+            ])
             return try bridge.call(1, input: .object(["id": .number(Double(id)), "response": failure]))
                 .decode([EffectRequest].self)
         }

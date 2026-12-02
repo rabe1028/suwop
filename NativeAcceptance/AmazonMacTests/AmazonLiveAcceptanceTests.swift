@@ -193,7 +193,9 @@ import XCTest
                 let value = try await execute(operation, context: context)
                 requests += try await runtime.resolve(id: request.id, value: value, error: nil)
             } catch {
-                requests += try await runtime.resolve(id: request.id, value: nil, error: error.localizedDescription)
+                let failure: ShellFailure = error is CancellationError ? .cancelled :
+                    .failed(error.localizedDescription)
+                requests += try await runtime.resolve(id: request.id, value: nil, error: failure)
             }
         }
         let view = try await runtime.view()

@@ -68,7 +68,7 @@ fn real_immich_upload_gps_list_download_stack_sidecar_and_trash() -> Result<(), 
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             request.resolve(response).map_err(|e| e.to_string())?;

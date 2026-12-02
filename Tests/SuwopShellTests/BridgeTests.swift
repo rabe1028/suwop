@@ -39,12 +39,27 @@ import Testing
 @Test func cancelledHashNeverOpensTheFile() throws {
     let request = try FileHashRequest()
     request.cancel()
-    do {
-        _ = try request.read(URL(fileURLWithPath: "/suwop/nonexistent-original"))
-        Issue.record("Cancelled hashing unexpectedly succeeded")
-    } catch let error as SuwopError {
-        #expect(error.message == "cancelled")
-    }
+    let missing = URL(fileURLWithPath: "/suwop/nonexistent-original")
+    #expect(throws: CancellationError.self) { try request.read(missing) }
+    #expect(throws: CancellationError.self) { try request.readAmazon(missing) }
+}
+
+@Test(arguments: [false, true])
+func shellFailureDiscriminatorControlsApplePreviewRetry(cancelled: Bool) async throws {
+    let runtime = try RustRuntime()
+    let read = try #require(await runtime.update(.object([
+        "type": .string("initialize"), "scope": .string("fixture"),
+    ])).first)
+    let save = try #require(await runtime.resolve(id: read.id, value: .null, error: nil).first)
+    _ = try await runtime.resolve(id: save.id, value: .null, error: nil)
+    let preview = try #require(await runtime.update(.object([
+        "type": .string("refresh"), "permission": .bool(true), "now": .number(1),
+    ])).first)
+    #expect(preview.effect["Io"]?.type == "appleScan")
+    let next = try #require(await runtime.resolve(
+        id: preview.id, value: nil, error: cancelled ? .cancelled : .failed("cancelled")
+    ).first)
+    #expect(next.effect["Io"]?.type == (cancelled ? "persist" : "appleScan"))
 }
 
 @Test func nativeCatalogReplyCanExceedNetworkBudgetAcrossABI() throws {

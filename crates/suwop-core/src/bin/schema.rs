@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use std::io::Write;
 use suwop_core::{
-    app::{SavedLibrary, ShellOperation, ViewModel},
+    app::{SavedLibrary, ShellFailure, ShellOperation, ViewModel},
     domain::{AppleFacts, AppleImportPlan, TransferBundle},
     immich::{HttpRequest, HttpResponse},
     workflow::HashResult,
@@ -9,6 +9,7 @@ use suwop_core::{
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct Protocol {
+    shell_failure: ShellFailure,
     organization_date: suwop_core::organization::OrganizationDate,
     current_movie_output: suwop_core::sharing::CurrentMovieOutput,
     current_media_export: suwop_core::sharing::CurrentMediaExport,

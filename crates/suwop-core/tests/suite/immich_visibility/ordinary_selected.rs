@@ -233,7 +233,7 @@ impl ReadShell {
                 },
                 Err(e) => ShellResponse {
                     value: None,
-                    error: Some(e),
+                    error: Some(e.into()),
                 },
             };
             effects.extend(c.resolve(&mut request, response).map_err(|_| "resolve")?);

@@ -41,7 +41,7 @@ final class LockedSessionABI {
         try bridge.call(1, input: .object([
             "id": .number(Double(request.id)), "response": .object([
                 "value": value,
-                "error": error.map(JSONValue.string) ?? .null,
+                "error": error.map { try JSONValue.from(ShellFailure.failed($0)) } ?? .null,
             ]),
         ])).decode([EffectRequest].self)
     }

@@ -2,7 +2,7 @@ use super::common;
 use crux_core::{App, Core};
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent, TransferPhase,
@@ -41,7 +41,7 @@ enum ObserveWrite {
     Deletion,
 }
 struct Shell {
-    apple_scan: Option<Result<Value, String>>,
+    apple_scan: Option<Result<Value, ShellFailure>>,
     source: TransferBundle,
     deleted: usize,
     fail_phase: Option<TransferPhase>,
@@ -117,7 +117,7 @@ impl Shell {
             remote_listing: Vec::new(),
         }
     }
-    fn handle(&mut self, operation: ShellOperation) -> Result<Value, String> {
+    fn handle(&mut self, operation: ShellOperation) -> Result<Value, ShellFailure> {
         match operation {
             ShellOperation::RandomId => Ok(json!(if self.writes == 0 {
                 "33333333-3333-4333-8333-333333333333"
@@ -131,12 +131,12 @@ impl Shell {
                         a.revision = "favorite-changed".into();
                     }
                 }
-                serde_json::to_value(&self.source.assets).map_err(|e| e.to_string())
+                serde_json::to_value(&self.source.assets).map_err(|e| e.to_string().into())
             }
             ShellOperation::Workspace { .. } => Ok(json!("/tmp/test-workspace")),
             ShellOperation::Cleanup { .. } => Ok(Value::Null),
             ShellOperation::AppleExport { .. } => {
-                serde_json::to_value(&self.source).map_err(|e| e.to_string())
+                serde_json::to_value(&self.source).map_err(|e| e.to_string().into())
             }
             ShellOperation::AppleScan { scope, .. } => {
                 self.apple_scan.clone().unwrap_or_else(|| {
@@ -147,13 +147,13 @@ impl Shell {
                         access: ScanAccess::Full,
                         scanned_at: Some(10.0),
                     })
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string().into())
                 })
             }
-            ShellOperation::Persist(state) => self.persist(state),
+            ShellOperation::Persist(state) => self.persist(state).map_err(Into::into),
             ShellOperation::Wait { .. } => {
                 if matches!(self.upload_fault, UploadFault::Wait) {
-                    Err("cancelled".into())
+                    Err(ShellFailure::Cancelled)
                 } else {
                     Ok(Value::Null)
                 }
@@ -163,15 +163,15 @@ impl Shell {
                 if matches!(self.upload_fault, UploadFault::ConfirmChanged) {
                     self.capture_date = "1970-01-01T00:00:11Z".into();
                 }
-                self.confirm.map(Value::Bool).ok_or("cancelled".into())
+                self.confirm.map(Value::Bool).ok_or(ShellFailure::Cancelled)
             }
             ShellOperation::ConfirmForgetUpload { .. } => {
                 self.order.push("confirm-forget");
-                self.confirm.map(Value::Bool).ok_or("cancelled".into())
+                self.confirm.map(Value::Bool).ok_or(ShellFailure::Cancelled)
             }
             ShellOperation::ConfirmForgetUploadIntent { .. } => {
                 self.order.push("confirm-forget-intent");
-                self.confirm.map(Value::Bool).ok_or("cancelled".into())
+                self.confirm.map(Value::Bool).ok_or(ShellFailure::Cancelled)
             }
             ShellOperation::AppleTrash { .. } => {
                 self.order.push("trash");
@@ -197,8 +197,8 @@ impl Shell {
                     bytes: 12,
                 },
             })
-            .map_err(|e| e.to_string()),
-            ShellOperation::Http(request) => self.http(request),
+            .map_err(|e| e.to_string().into()),
+            ShellOperation::Http(request) => self.http(request).map_err(Into::into),
             ShellOperation::HttpDeletion(request) => {
                 assert_eq!(request.method, "DELETE");
                 let saved = self.journal.as_ref().ok_or("no deletion journal")?;
@@ -208,7 +208,7 @@ impl Shell {
                         .iter()
                         .any(|r| r.phase == TransferPhase::DeletingSource)
                 );
-                self.http(request)
+                self.http(request).map_err(Into::into)
             }
             _ => Err("unexpected effect".into()),
         }
@@ -457,6 +457,108 @@ fn core_connected_to(state: SavedLibrary, scope: &str) -> Core<Suwop> {
             ..Model::default()
         },
     )
+}
+
+#[test]
+fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), String> {
+    for cancelled in [false, true] {
+        let mut shell = Shell::new();
+        let mut assets = shell.source.assets.clone();
+        assets[0].resources[0].sha1 = None;
+        let mut second = assets[0].clone();
+        second.key.asset_id = "second".into();
+        assets.push(second);
+        let core = core_from_state(SavedLibrary {
+            schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+            apple_scope: "apple".into(),
+            snapshots: vec![LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                assets,
+                access: ScanAccess::Full,
+                scanned_at: Some(1.0),
+            }],
+            ..SavedLibrary::default()
+        });
+        let mut effects = core.process_event(Event::Index { id: "index".into() });
+        let [Effect::Io(workspace)] = effects.as_mut_slice() else {
+            return Err("missing workspace request".into());
+        };
+        let mut effects = core
+            .resolve(
+                workspace,
+                ShellResponse {
+                    value: Some(json!("/tmp/test-workspace")),
+                    error: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let [Effect::Io(export)] = effects.as_mut_slice() else {
+            return Err("missing first export".into());
+        };
+        assert!(matches!(
+            export.operation,
+            ShellOperation::AppleExport { .. }
+        ));
+        let error = if cancelled {
+            ShellFailure::Cancelled
+        } else {
+            ShellFailure::Failed("cancelled".into())
+        };
+        let mut effects = core
+            .resolve(
+                export,
+                ShellResponse {
+                    value: None,
+                    error: Some(error),
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let [Effect::Io(save)] = effects.as_mut_slice() else {
+            return Err("missing progress save".into());
+        };
+        assert!(matches!(save.operation, ShellOperation::Persist(_)));
+        let mut next = core
+            .resolve(
+                save,
+                ShellResponse {
+                    value: None,
+                    error: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        if cancelled {
+            assert!(
+                matches!(next.as_slice(), [Effect::Io(request)] if matches!(request.operation, ShellOperation::Cleanup { .. }))
+            );
+        } else {
+            let [Effect::Io(second)] = next.as_mut_slice() else {
+                return Err("missing second export".into());
+            };
+            assert!(matches!(
+                second.operation,
+                ShellOperation::AppleExport { .. }
+            ));
+            next = core
+                .resolve(
+                    second,
+                    ShellResponse {
+                        value: None,
+                        error: Some("unavailable".into()),
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        shell.drain(&core, next)?;
+        if cancelled {
+            assert_eq!(core.view().error.as_deref(), Some("処理を中止しました。"));
+        } else {
+            let view = core.view();
+            assert!(view.error.is_none());
+            assert_eq!(view.status, "原本の照合が完了しました（失敗 2 件）。");
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -1103,8 +1205,8 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
 fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Result<(), String> {
     for (changed, failure) in [
         (false, None),
-        (false, Some("scan failure")),
-        (false, Some("cancelled")),
+        (false, Some(ShellFailure::Failed("scan failure".into()))),
+        (false, Some(ShellFailure::Cancelled)),
         (true, None),
     ] {
         let core = core();
@@ -1167,7 +1269,7 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
             } else {
                 None
             },
-            error: failure.map(String::from),
+            error: failure.clone(),
         };
         let next = core.resolve(full, response).map_err(|e| e.to_string())?;
         assert!(!core.view().apple_scan_preview);
@@ -1205,7 +1307,7 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
 
 #[test]
 fn failed_and_untagged_apple_previews_require_complete_scan() -> Result<(), String> {
-    for untagged in [false, true] {
+    for failure in [Some("preview failure"), Some("cancelled"), None] {
         let core = core();
         let mut shell = Shell::new();
         assert!(core.process_event(Event::AppleChanged).is_empty());
@@ -1224,15 +1326,15 @@ fn failed_and_untagged_apple_previews_require_complete_scan() -> Result<(), Stri
                 ..
             }
         ));
-        let response = if untagged {
+        let response = if let Some(message) = failure {
             ShellResponse {
-                value: Some(shell.handle(preview.operation.clone())?),
-                error: None,
+                value: None,
+                error: Some(message.into()),
             }
         } else {
             ShellResponse {
-                value: None,
-                error: Some("preview failure".into()),
+                value: Some(shell.handle(preview.operation.clone())?),
+                error: None,
             }
         };
         let next = core
