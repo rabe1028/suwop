@@ -1,5 +1,5 @@
 //! A small JSON C ABI, isolated from the safe, effect-driven domain crate.
-//! Handles are registry IDs, never native pointers. Calls are serialized by a mutex.
+//! Handles are registry IDs, never native pointers. Calls on each handle are serialized.
 #![allow(unsafe_code)]
 
 use crux_core::{
@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{CStr, CString, c_char},
     io::Read,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -49,12 +50,15 @@ mod live_journal_tests;
 mod projection;
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(test)]
+const PANIC_INPUT: &str = "suwop-ffi test panic";
 struct Runtime {
     bridge: Bridge<projection::ProjectionApp, JsonFfiFormat>,
     query: projection::Query,
     bulk_replies: BTreeSet<u32>,
 }
-static CORES: OnceLock<Mutex<BTreeMap<u64, Runtime>>> = OnceLock::new();
+type CoreRegistry = BTreeMap<u64, Arc<Mutex<Option<Runtime>>>>;
+static CORES: OnceLock<Mutex<CoreRegistry>> = OnceLock::new();
 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 type Cancellations = BTreeMap<u64, Arc<AtomicBool>>;
 static CANCELLATIONS: OnceLock<Mutex<Cancellations>> = OnceLock::new();
@@ -85,18 +89,21 @@ pub extern "C" fn suwop_hash_drop(handle: u64) {
         registry.remove(&handle);
     }
 }
-fn cores() -> &'static Mutex<BTreeMap<u64, Runtime>> {
+fn cores() -> &'static Mutex<CoreRegistry> {
     CORES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn suwop_new() -> u64 {
-    let Ok(mut registry) = cores().lock() else {
-        return 0;
-    };
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    registry.insert(id, Runtime::new(suwop_core::app::Model::default()));
-    id
+    register_core(suwop_core::app::Model::default()).unwrap_or(0)
+}
+
+fn register_core(model: suwop_core::app::Model) -> Result<u64, String> {
+    let slot = Arc::new(Mutex::new(Some(Runtime::new(model))));
+    let mut registry = cores().lock().map_err(|_| "Rust bridge lock failed")?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    registry.insert(id, slot);
+    Ok(id)
 }
 impl Runtime {
     fn new(model: suwop_core::app::Model) -> Self {
@@ -113,8 +120,36 @@ impl Runtime {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn suwop_drop(handle: u64) {
-    if let Ok(mut registry) = cores().lock() {
-        registry.remove(&handle);
+    let slot = cores()
+        .lock()
+        .ok()
+        .and_then(|mut registry| registry.remove(&handle));
+    let retired = slot.and_then(|slot| slot.lock().ok()?.take());
+    drop(retired);
+}
+
+fn with_runtime<T>(
+    handle: u64,
+    work: impl FnOnce(&mut Runtime) -> Result<T, String>,
+) -> Result<T, String> {
+    let slot = cores()
+        .lock()
+        .map_err(|_| "Rust bridge lock failed")?
+        .get(&handle)
+        .cloned()
+        .ok_or("Invalid core handle")?;
+    let mut slot = slot.lock().map_err(|_| "Rust runtime lock failed")?;
+    let runtime = slot.as_mut().ok_or("Invalid core handle")?;
+    match catch_unwind(AssertUnwindSafe(|| work(runtime))) {
+        Ok(result) => result,
+        Err(payload) => {
+            // Don't release the lock with a live model that an already queued call could reuse.
+            let retired = slot.take();
+            drop(slot);
+            suwop_drop(handle);
+            drop(retired);
+            resume_unwind(payload);
+        }
     }
 }
 
@@ -123,7 +158,7 @@ pub extern "C" fn suwop_drop(handle: u64) {
 /// The returned allocation belongs to the caller and must be freed once with `suwop_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_char) -> *mut c_char {
-    let result = std::panic::catch_unwind(|| {
+    let result = catch_unwind(|| {
         let text = if input.is_null() {
             ""
         } else {
@@ -267,13 +302,13 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
     }
     Err("Unknown bridge action".into())
 }
+fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String> {
+    with_runtime(handle, |runtime| execute_runtime(runtime, action, input))
+}
+
 /// Returns the bridge's serialized JSON as is. Only effect lists are decoded, to record
 /// core-issued bulk replies; views are never parsed back into `Value`.
-fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String> {
-    let mut registry = cores()
-        .lock()
-        .map_err(|_| "Rust bridge lock failed".to_owned())?;
-    let runtime = registry.get_mut(&handle).ok_or("Invalid core handle")?;
+fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Vec<u8>, String> {
     let bridge = &runtime.bridge;
     let mut output = Vec::new();
     match action {
@@ -332,6 +367,8 @@ fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String
         }
         _ => return Err("Unknown bridge action".into()),
     }
+    #[cfg(test)]
+    assert!(action != 2 || input != PANIC_INPUT, "{PANIC_INPUT}");
     if action == 0 || action == 1 {
         let value: Value = serde_json::from_slice(&output).map_err(|e| e.to_string())?;
         input_limits::remember_replies(&mut runtime.bulk_replies, &value);
