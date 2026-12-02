@@ -301,8 +301,8 @@ jobs:
     name: ${{ matrix.label }}
     needs: ios-test-build
     runs-on: macos-26
-    # Lanes only run prebuilt products. The host lane runs PhotoKit acceptance after
-    # its screenshots, so PhotoKit service changes never precede a comparison.
+    # Within this job, the host lane compares snapshots on two owned simulators.
+    # PhotoKit acceptance follows the comparison and simulator shutdown.
     strategy:
       fail-fast: false
       matrix:
@@ -347,6 +347,7 @@ jobs:
         id: lane
         env:
           SUITE: ${{ matrix.suite }}
+          SUWOP_VRT_HOST_WORKERS: ${{ matrix.suite == 'vrt-ci-host' && '2' || '1' }}
         run: make "$SUITE"
       - name: Verify unchanged PhotoKit acceptance after the screenshots
         if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outcome != 'skipped' }}

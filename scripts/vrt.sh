@@ -43,6 +43,18 @@ if [[ "$(simslim --version)" != "simslim $SIMSLIM_VERSION" ]]; then
     exit 1
 fi
 if [[ "$RECORD" == 0 && "$CAPTURE" == 0 ]]; then uv run --no-project python scripts/vrt.py baseline-check; fi
+HOST_WORKER_COUNT=1
+if [[ "$LANE" == host-snapshots ]]; then
+    HOST_WORKER_COUNT="${SUWOP_VRT_HOST_WORKERS:-1}"
+    case "$HOST_WORKER_COUNT" in
+        1|2) ;;
+        *) echo 'SUWOP_VRT_HOST_WORKERS must be 1 or 2.' >&2; exit 1 ;;
+    esac
+fi
+SECOND_DEVICE=""
+SECOND_DEVICE_NAME=""
+FIRST_WORKER_PID=""
+SECOND_WORKER_PID=""
 UDID="$(xcrun simctl list --json | uv run --no-project python scripts/vrt.py device)"
 if [[ -z "$UDID" ]]; then
     UDID="$(xcrun simctl create "$(uv run --no-project python scripts/vrt.py name)" "$(config device)" "$(config runtime)")"
@@ -52,11 +64,51 @@ mkdir -p "$ARTIFACTS" VRT/Baselines
 touch "$ARTIFACTS/stages.tsv"
 BEFORE="$(uv run --no-project python scripts/vrt.py hashes)"
 PASSED=0
+stop_worker() {
+    local process=$1
+    [[ -n "$process" ]] || return 0
+    kill -TERM -- "-$process" 2>/dev/null || true
+    # Drain the owned process group, including simslim's simctl subprocess.
+    for _ in 1 2 3 4 5; do
+        if ! kill -0 -- "-$process" 2>/dev/null; then break; fi
+        sleep 0.2
+    done
+    kill -KILL -- "-$process" 2>/dev/null || true
+    wait "$process" 2>/dev/null || true
+}
 cleanup() {
-    local status=$?
+    local status=$? cleanup_interrupt=0
+    # Keep the teardown active if cancellation arrives during device shutdown.
+    # The final exit still reports the interruption to the caller.
+    trap 'cleanup_interrupt=130' INT
+    trap 'cleanup_interrupt=143' TERM
+    stop_worker "$FIRST_WORKER_PID"
+    stop_worker "$SECOND_WORKER_PID"
     if ! xcrun simctl shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
         echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
         status=1
+        PASSED=0
+    fi
+    if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
+        # Creation can finish in CoreSimulator before simctl returns its UUID.
+        if ! SECOND_DEVICE="$(xcrun simctl list --json |
+            uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" 2> "$ARTIFACTS/second-lookup.log")"; then
+            status=1
+            PASSED=0
+        fi
+    fi
+    if [[ -n "$SECOND_DEVICE" ]]; then
+        if ! xcrun simctl shutdown "$SECOND_DEVICE" > "$ARTIFACTS/second-shutdown.log" 2>&1; then
+            status=1
+            PASSED=0
+        fi
+        if ! xcrun simctl delete "$SECOND_DEVICE" > "$ARTIFACTS/second-delete.log" 2>&1; then
+            status=1
+            PASSED=0
+        fi
+    fi
+    if [[ "$cleanup_interrupt" != 0 ]]; then
+        status=$cleanup_interrupt
         PASSED=0
     fi
     if [[ -n "$LANE" ]]; then
@@ -66,6 +118,7 @@ cleanup() {
     fi
     rmdir DerivedData/VRT.lock
     echo "VRT artifacts: $ARTIFACTS"
+    if [[ "$cleanup_interrupt" != 0 ]]; then status=$cleanup_interrupt; fi
     exit "$status"
 }
 trap cleanup EXIT
@@ -88,8 +141,52 @@ stage() {
     fi
 }
 if [[ -n "$LANE" ]]; then stage begin uv run --no-project python scripts/vrt_lanes.py begin "$ARTIFACTS"; fi
-stage slim simslim on "$UDID" --profile VRT/simslim.json
-stage verify-profile simslim verify "$UDID" --profile VRT/simslim.json --json
+wait_for_workers() {
+    local status=0
+    wait "$FIRST_WORKER_PID" || status=$?
+    FIRST_WORKER_PID=""
+    wait "$SECOND_WORKER_PID" || status=$?
+    SECOND_WORKER_PID=""
+    return "$status"
+}
+begin_worker_launch() {
+    # A signal may arrive between a fork and the assignment from $!.
+    # Let both assignments complete so the EXIT trap can stop each group.
+    WORKER_INTERRUPT=0
+    trap 'WORKER_INTERRUPT=130' INT
+    trap 'WORKER_INTERRUPT=143' TERM
+    set -m
+}
+finish_worker_launch() {
+    set +m
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ "$WORKER_INTERRUPT" != 0 ]]; then exit "$WORKER_INTERRUPT"; fi
+}
+boot_workers() {
+    begin_worker_launch
+    simslim on "$UDID" --profile VRT/simslim.json &
+    FIRST_WORKER_PID=$!
+    simslim on "$SECOND_DEVICE" --profile VRT/simslim.json &
+    SECOND_WORKER_PID=$!
+    finish_worker_launch
+    wait_for_workers
+}
+verify_profiles() {
+    simslim verify "$UDID" --profile VRT/simslim.json --json || return
+    simslim verify "$SECOND_DEVICE" --profile VRT/simslim.json --json > "$ARTIFACTS/second-profile.json"
+}
+if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
+    SECOND_DEVICE_NAME="$(uv run --no-project python scripts/vrt.py name) worker 2 $$"
+    SECOND_DEVICE="$(xcrun simctl create "$SECOND_DEVICE_NAME" \
+        "$(config device)" "$(config runtime)")"
+    stage slim boot_workers
+    stage verify-profile verify_profiles
+    simslim measure "$SECOND_DEVICE" --json > "$ARTIFACTS/second-memory.json"
+else
+    stage slim simslim on "$UDID" --profile VRT/simslim.json
+    stage verify-profile simslim verify "$UDID" --profile VRT/simslim.json --json
+fi
 stage memory simslim measure "$UDID" --json
 lane_products() {
     # CI builds simulator products once for every lane; a local lane builds its own.
@@ -121,6 +218,36 @@ else
     )
     stage build xcodebuild "${ARGS[@]}" build-for-testing
 fi
+run_host_worker() {
+    local worker=$1 device=$2 selected
+    local only=()
+    test -s "$worker/only-testing.txt" || return
+    while IFS= read -r selected; do only+=("-only-testing:$selected"); done < "$worker/only-testing.txt"
+    exec xcodebuild -xctestrun "$(cat "$ARTIFACTS/xctestrun.txt")" \
+        -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$PWD/DerivedData/VRTWorkers/${worker##*/}" \
+        -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+        "${only[@]}" -resultBundlePath "$worker/Tests.xcresult" test-without-building
+}
+compare_host_workers() {
+    begin_worker_launch
+    run_host_worker "$ARTIFACTS/host-worker-1" "$UDID" > "$ARTIFACTS/host-worker-1/compare.log" 2>&1 &
+    FIRST_WORKER_PID=$!
+    run_host_worker "$ARTIFACTS/host-worker-2" "$SECOND_DEVICE" > "$ARTIFACTS/host-worker-2/compare.log" 2>&1 &
+    SECOND_WORKER_PID=$!
+    finish_worker_launch
+    local status=0
+    wait_for_workers || status=$?
+    if [[ "$status" != 0 ]]; then
+        tail -30 "$ARTIFACTS"/host-worker-*/compare.log
+    fi
+    return "$status"
+}
+collect_host_workers() {
+    local query=$1 name=$2 worker
+    for worker in "$ARTIFACTS"/host-worker-1 "$ARTIFACTS"/host-worker-2; do
+        xcrun xcresulttool get test-results "$query" --path "$worker/Tests.xcresult" --compact > "$worker/$name" || return
+    done
+}
 if [[ -n "$LANE" ]]; then
     stage enumerate xcodebuild "${ARGS[@]}" test-without-building -enumerate-tests \
         -test-enumeration-style flat -test-enumeration-format json \
@@ -129,17 +256,27 @@ if [[ -n "$LANE" ]]; then
         "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json"
     # UI lanes enumerate every test; organization/selection classes each have one
     # explicit owner and remaining tests balance deterministically by duration.
-    stage select uv run --no-project python scripts/vrt_lanes.py select "$ARTIFACTS" "$LANE"
-    ONLY=()
-    while IFS= read -r selected; do ONLY+=("-only-testing:$selected"); done < "$ARTIFACTS/only-testing.txt"
-    stage compare xcodebuild "${ARGS[@]}" "${ONLY[@]}" \
-        -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
+    if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
+        stage select uv run --no-project python scripts/vrt_lanes.py select-host-workers "$ARTIFACTS"
+        stage compare compare_host_workers
+    else
+        stage select uv run --no-project python scripts/vrt_lanes.py select "$ARTIFACTS" "$LANE"
+        ONLY=()
+        while IFS= read -r selected; do ONLY+=("-only-testing:$selected"); done < "$ARTIFACTS/only-testing.txt"
+        stage compare xcodebuild "${ARGS[@]}" "${ONLY[@]}" \
+            -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
+    fi
 else
     stage compare xcodebuild "${ARGS[@]}" -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
 fi
 if [[ -n "$LANE" ]]; then
-    stage test-inventory xcrun xcresulttool get test-results tests --path "$ARTIFACTS/Tests.xcresult" --compact
-    stage test-summary xcrun xcresulttool get test-results summary --path "$ARTIFACTS/Tests.xcresult" --compact
+    if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
+        stage test-inventory collect_host_workers tests test-inventory.log
+        stage test-summary collect_host_workers summary test-summary.log
+    else
+        stage test-inventory xcrun xcresulttool get test-results tests --path "$ARTIFACTS/Tests.xcresult" --compact
+        stage test-summary xcrun xcresulttool get test-results summary --path "$ARTIFACTS/Tests.xcresult" --compact
+    fi
     stage lane-validation uv run --no-project python scripts/vrt_lanes.py validate "$ARTIFACTS" "$LANE"
 else
     uv run --no-project python scripts/vrt.py coverage "$ARTIFACTS"

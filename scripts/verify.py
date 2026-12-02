@@ -181,6 +181,7 @@ def record_check(root, label, command, requested):
                 "CARGO_PROFILE_DEV_DEBUG",
                 "CARGO_PROFILE_TEST_DEBUG",
                 "SUWOP_CLEAN_CHECK",
+                "SUWOP_VRT_HOST_WORKERS",
             )
             if key in os.environ
         },

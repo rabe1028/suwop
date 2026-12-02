@@ -1,6 +1,8 @@
 """Real Xcode JSON fixtures and fail-closed partial-lane/union counterexamples."""
 
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
@@ -185,6 +187,77 @@ class LaneTests(unittest.TestCase):
             n for n in tests["testNodes"][0]["children"] if n["name"] == bundle and keep(n)
         ]
         return tests, summary
+
+    def test_host_workers_cover_whole_classes_on_distinct_devices(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            artifacts = Path(temporary)
+            taken = set()
+            for index, (name, selected) in enumerate(
+                zip(lanes.HOST_WORKERS, lanes.host_worker_selection(self.registered), strict=True)
+            ):
+                classes = {test.split("/")[1] for test in selected}
+                self.assertFalse(taken & classes)
+                if index > 0:
+                    self.assertFalse(classes & lanes.SNAPSHOT_CLASSES)
+                taken |= classes
+                worker = artifacts / name
+                worker.mkdir()
+                (worker / "only-testing.txt").write_text("".join(f"{test}\n" for test in selected))
+                tests, summary = self.restricted("SuwopVRT", selected)
+                summary.update(passedTests=len(selected), totalTestCount=len(selected))
+                stats = summary["devicesAndConfigurations"][0]
+                stats.update(passedTests=len(selected))
+                stats["device"]["deviceId"] = f"device-{index}"
+                tests["devices"][0]["deviceId"] = f"device-{index}"
+                lanes.write(worker / "test-inventory.log", tests)
+                lanes.write(worker / "test-summary.log", summary)
+                profile = ("verify-profile.log", "second-profile.json")[index]
+                lanes.write(artifacts / profile, {"udid": f"device-{index}", "ok": True})
+            self.assertEqual(
+                lanes.host_worker_results(artifacts, "host-snapshots", self.registered),
+                {"SuwopVRT": self.registered["SuwopVRT"]},
+            )
+            profile = artifacts / "second-profile.json"
+            for value in ({"udid": "device-0", "ok": True}, {"udid": "device-1", "ok": False}):
+                lanes.write(profile, value)
+                with self.assertRaisesRegex(ValueError, "its verified simulator"):
+                    lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+            lanes.write(profile, {"udid": "device-1", "ok": True})
+            second = artifacts / lanes.HOST_WORKERS[1]
+            (second / "only-testing.txt").write_text("SuwopVRT/Missing/testNoSuchCase\n")
+            with self.assertRaisesRegex(ValueError, "wrong test IDs"):
+                lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+            second.rename(artifacts / "missing")
+            with self.assertRaisesRegex(ValueError, "Missing or extra host worker"):
+                lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+
+    def test_malformed_first_worker_does_not_hide_a_failed_case_in_the_second(self):
+        case = {
+            "nodeType": "Test Case",
+            "nodeIdentifier": "VisualRegressionTests/testFailed()",
+            "nodeIdentifierURL": "test://com.apple.xcode/Suwop/SuwopVRT/VisualRegressionTests/testFailed",
+            "result": "Failed",
+        }
+        suite = {"nodeType": "Unit test bundle", "name": "SuwopVRT", "children": [case]}
+        usable = {"testNodes": [{"nodeType": "Test Plan", "children": [suite]}]}
+        raw = iter([{"testNodes": None}, usable])
+
+        def extract_result(_command, *, stdout, **_kwargs):
+            stdout.write(json.dumps(next(raw)).encode())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifacts = Path(temporary)
+            for name in lanes.HOST_WORKERS:
+                (artifacts / name / "Tests.xcresult").mkdir(parents=True)
+            output, diagnostics = io.StringIO(), io.StringIO()
+            with (
+                patch.object(lanes.subprocess, "run", side_effect=extract_result),
+                contextlib.redirect_stdout(output),
+                contextlib.redirect_stderr(diagnostics),
+            ):
+                lanes.report_compare_failure(artifacts, "")
+        self.assertIn("SuwopVRT/VisualRegressionTests/testFailed", output.getvalue())
+        self.assertIn("host-worker-1", diagnostics.getvalue())
 
     def test_ui_shards_are_a_deterministic_balanced_exact_partition(self):
         registered = self.registered
