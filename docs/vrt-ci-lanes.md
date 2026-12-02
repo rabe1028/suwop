@@ -16,9 +16,11 @@ baselines and artifacts, with recording off. Lanes then run
 packages nor XcodeGen. Run locally without `SUWOP_SIMULATOR_PRODUCTS`, a lane
 builds its own products first.
 
-Every lane first enumerates the entire unfiltered built scheme. The `select` stage then
-derives the lane's method IDs: the whole host bundle, or one shard of the UI
-bundle. Shards are assigned longest-first from the measured seconds in
+The host lane enumerates the entire unfiltered scheme with Xcode and saves
+`registered-raw.json`. UI lanes read XCTest method symbols from the same built
+test bundles. Each lane saves its normalized `registered-tests.json` before
+`select` chooses the whole host bundle or one UI shard. Shards are assigned
+longest-first from the measured seconds in
 `VRT/ui-test-durations.json`; a test missing from that file counts as the
 median, so new tests are always selected exactly once. Each lane must execute
 exactly its selected IDs once, pass with zero skips, and retain the pinned
@@ -47,9 +49,10 @@ failed rerun or a missing or expired result cannot fall back to an earlier
 pass. Lane artifacts are retained for 14 days.
 
 All raw lane results must match the aggregate checkout, workflow run,
-producer artifact ID, environment, and baseline hashes. The aggregate
-recomputes every shard from its registered inventory and durations and
-requires the shards to cover the full UI bundle exactly once. It also requires
+producer artifact ID, environment, and baseline hashes. The aggregate compares
+every UI lane's `registered-tests.json` with the host lane's runtime inventory.
+It recomputes every shard and requires the shards to cover the full UI bundle
+exactly once. It also requires
 the simulator matrix to succeed, including the PhotoKit phase and outcome
 checks.
 
@@ -59,7 +62,10 @@ The xcresult parser uses real completed Xcode 26.4.1 JSON fixtures. Unfiltered
 flat enumeration was captured after a matching Rust simulator build and normal
 build-for-testing: 168 host and 61 UI method IDs. The adapter rejects disabled,
 unknown, duplicate and malformed registrations. The fixture records schema and
-IDs, not a permanent count; every lane enumerates its current built scheme.
+IDs. For missing or unexpected tests, compare the UI lane's
+`registered-tests.json` with the host lane's file from the same build. Only the
+aggregate performs that cross-check. A standalone UI lane validates its own
+selected IDs against its xcresult.
 
 Complete native lane runs and aggregate CI acceptance remain separate gates.
 Pure Python checks and enumeration alone do not establish native success.

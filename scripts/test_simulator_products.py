@@ -1,6 +1,7 @@
 """Prebuilt simulator products: runtime-only staging, source binding and lane environment."""
 
 import plistlib
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,6 +102,56 @@ class ProductTests(unittest.TestCase):
         run, app = products.prepare_photokit(self.output)
         self.assertEqual(run.name, "SuwopPhotoKit_iphonesimulator26.4-arm64.xctestrun")
         self.assertEqual(app.name, "SuwopPhotoKitHost.app")
+
+    def test_vrt_inventory_uses_both_prepared_bundles_and_rejects_filtered_recipes(self):
+        products.stage(self.output)
+        run_path = products.xctestrun(self.output, "SuwopVRT")
+        run = {"__xctestrun_metadata__": {"FormatVersion": 1}}
+        symbols = {}
+        for name, host in products.VRT_TEST_HOSTS.items():
+            path = f"{products.PLATFORM}/{host}.app"
+            tests = f"PlugIns/{name}.xctest"
+            run[name] = {
+                "TestHostPath": f"__TESTROOT__/{path}",
+                "TestBundlePath": f"__TESTHOST__/{tests}",
+            }
+            symbols[self.output / path / tests / name] = [f"{name}/ExampleTests/testExample"]
+
+        def inspect(binary, name):
+            self.assertEqual(binary.name, name)
+            return symbols[binary]
+
+        run_path.write_bytes(plistlib.dumps(run))
+        with patch.object(products, "vrt_test_symbols", side_effect=inspect) as reader:
+            self.assertEqual(
+                products.vrt_inventory(self.output),
+                {"schema_version": 1, "bundles": {p.name: cases for p, cases in symbols.items()}},
+            )
+            run["SuwopVRTUI"]["SkipTestIdentifiers"] = ["ExampleTests/testExample"]
+            run_path.write_bytes(plistlib.dumps(run))
+            with self.assertRaisesRegex(ValueError, "paths or filters"):
+                products.vrt_inventory(self.output)
+            self.assertEqual(reader.call_count, 3)
+
+    def test_vrt_symbol_discovery_uses_objective_c_test_methods(self):
+        demangled = b"\n".join(
+            (
+                b"@objc SuwopVRTUI.Sample.testSynchronous() -> ()",
+                b"@objc SuwopVRTUI.Sample.testAsynchronous() async throws -> ()",
+                b"@objc SuwopVRT.Sample.testWrongBundle() -> ()",
+                b"@objc SuwopVRTUI.Sample.testHelper(_: Swift.Int) -> ()",
+                b"SuwopVRTUI.Sample.testSwiftOnly() -> ()",
+                b"implicit closure in @objc SuwopVRTUI.Sample.testIndirect() -> ()",
+            )
+        )
+        results = [
+            subprocess.CompletedProcess([], 0, stdout=output) for output in (b"symbols", demangled)
+        ]
+        with patch.object(products.subprocess, "run", side_effect=results):
+            self.assertEqual(
+                products.vrt_test_symbols(self.output / "SuwopVRTUI", "SuwopVRTUI"),
+                ["SuwopVRTUI/Sample/testSynchronous", "SuwopVRTUI/Sample/testAsynchronous"],
+            )
 
     def test_duplicate_scheme_is_rejected_before_staging(self):
         folder = self.root / products.BUILD_PRODUCTS

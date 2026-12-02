@@ -162,7 +162,7 @@ class LaneTests(unittest.TestCase):
             "record": False,
             "lane_passed": True,
             "identity": copy.deepcopy(self.bound),
-            "stages": [[name, "1", "0"] for name in sorted(lanes.STAGES)],
+            "stages": [[name, "1", "0"] for name in sorted(lanes.required_stages(scope))],
             "evidence": {
                 "registered": copy.deepcopy(self.registered),
                 "executed": {bundle: lanes.selection(self.registered, scope)},
@@ -367,9 +367,23 @@ class LaneTests(unittest.TestCase):
 
     def test_duplicate_failed_and_missing_stage_are_rejected(self):
         stages = self.report("ui-1")["stages"]
-        for values in (stages[:-1], stages + stages[:1], [["compare", "1", "65"]]):
+        host_stages = self.report("host-snapshots")["stages"]
+        for values in (stages[:-1], stages + stages[:1], [["compare", "1", "65"]], host_stages):
             with self.assertRaises(ValueError):
-                lanes.validate_stages(values, final=True)
+                lanes.validate_stages(values, "ui-1", final=True)
+        with self.assertRaises(ValueError):
+            lanes.validate_stages(stages, "host-snapshots", final=True)
+
+    def test_host_runtime_inventory_detects_a_test_missing_from_every_ui_lane(self):
+        reports = self.reports()
+        for scope, report in reports.items():
+            if scope == "host-snapshots":
+                continue
+            evidence = report["evidence"]
+            evidence["registered"]["SuwopVRTUI"].pop()
+            evidence["executed"]["SuwopVRTUI"] = lanes.selection(evidence["registered"], scope)
+        with self.assertRaisesRegex(ValueError, "Full registered inventories differ"):
+            self.aggregate(list(reports.values()))
 
     def test_actual_cli_revalidates_raw_artifact_layout_and_current_checkout(self):
         with tempfile.TemporaryDirectory() as temp:

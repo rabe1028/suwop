@@ -2,12 +2,15 @@
 
 import json
 import plistlib
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import verify
 import vrt
+from vrt_test_inventory import registered_inventory
 
 SCHEMES = ("SuwopVRT", "SuwopPhotoKit")
 BUILD_PRODUCTS = "DerivedData/SimulatorBuild/Build/Products"
@@ -15,6 +18,12 @@ PLATFORM = "Debug-iphonesimulator"
 # Static archives, objects and module interfaces are already linked into the bundles.
 BUILD_ONLY = ("*.a", "*.o", "*.swiftmodule", "include")
 VRT_ENVIRONMENT = ("SUWOP_VRT_ARTIFACTS", "SUWOP_VRT_BASELINES", "SUWOP_VRT_RECORD")
+VRT_TEST_HOSTS = {"SuwopVRT": "SuwopVRTHost", "SuwopVRTUI": "SuwopVRTUI-Runner"}
+XCTEST_METHOD = re.compile(
+    r"@objc (SuwopVRT|SuwopVRTUI)\.([A-Za-z_]\w*)\.(test\w+)\(\)"
+    r" (?:async )?(?:throws )?-> \(\)",
+    re.ASCII,
+)
 
 
 def require(condition, message):
@@ -85,6 +94,50 @@ def prepare_photokit(products):
     return xctestrun(products, "SuwopPhotoKit"), app
 
 
+def vrt_test_symbols(binary, bundle):
+    symbols = subprocess.run(  # noqa: S603 - pinned Xcode and fixed tool arguments
+        ["xcrun", "nm", "--defined-only", "-j", str(binary)],  # noqa: S607
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    demangled = subprocess.run(
+        ["xcrun", "swift-demangle", "--compact"],  # noqa: S607
+        check=True,
+        input=symbols,
+        stdout=subprocess.PIPE,
+    ).stdout.decode()
+    return [
+        "/".join(match.groups())
+        for line in demangled.splitlines()
+        if (match := XCTEST_METHOD.fullmatch(line)) and match[1] == bundle
+    ]
+
+
+def vrt_inventory(products):
+    """Select UI shards from these binaries; the host lane checks runtime discovery."""
+    require_identity(products)
+    run = plistlib.loads(xctestrun(products, "SuwopVRT").read_bytes())
+    require(
+        {key for key in run if not key.startswith("__")} == set(VRT_TEST_HOSTS),
+        "Unexpected VRT test targets",
+    )
+    groups = {}
+    for bundle, host in VRT_TEST_HOSTS.items():
+        target = run[bundle]
+        host_path = f"{PLATFORM}/{host}.app"
+        bundle_path = f"PlugIns/{bundle}.xctest"
+        require(
+            target["TestHostPath"] == f"__TESTROOT__/{host_path}"
+            and target["TestBundlePath"] == f"__TESTHOST__/{bundle_path}"
+            and not target.get("OnlyTestIdentifiers")
+            and not target.get("SkipTestIdentifiers"),
+            "Unexpected VRT test paths or filters",
+        )
+        groups[bundle] = vrt_test_symbols(products / host_path / bundle_path / bundle, bundle)
+    normalized = registered_inventory({"schema_version": 1, "bundles": groups})
+    return {"schema_version": 1, "bundles": normalized}
+
+
 def main():
     operation, *args = sys.argv[1:]
     if operation == "stage":
@@ -93,13 +146,23 @@ def main():
         print(prepare_vrt(Path(args[0]), Path(args[1])))
     elif operation == "prepare-photokit":
         print("\n".join(str(path) for path in prepare_photokit(Path(args[0]))))
+    elif operation == "vrt-inventory":
+        Path(args[1]).write_text(json.dumps(vrt_inventory(Path(args[0])), indent=2) + "\n")
     else:
-        raise ValueError("Usage: simulator_products.py stage|prepare-vrt|prepare-photokit")
+        raise ValueError(
+            "Usage: simulator_products.py stage|prepare-vrt|prepare-photokit|vrt-inventory"
+        )
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, OSError, KeyError, plistlib.InvalidFileException) as error:
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        plistlib.InvalidFileException,
+        subprocess.CalledProcessError,
+    ) as error:
         sys.exit(str(error))

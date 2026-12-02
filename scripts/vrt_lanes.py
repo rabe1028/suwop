@@ -39,8 +39,6 @@ STAGES = {
     "verify-profile",
     "memory",
     "products",
-    "enumerate",
-    "inventory",
     "select",
     "compare",
     "test-inventory",
@@ -160,17 +158,25 @@ def report_compare_failure(artifacts, scope):
         print("VRT: Additional failed XCTest identifiers omitted.")
 
 
-def validate_stages(values, *, final):
+def required_stages(scope):
+    if scope == "host-snapshots":
+        return STAGES | {"enumerate", "inventory"}
+    return STAGES | {"product-inventory"}
+
+
+def validate_stages(values, scope, *, final):
     names = [value[0] for value in values]
-    expected = STAGES if final else STAGES - {"lane-validation"}
+    expected = required_stages(scope)
+    if not final:
+        expected -= {"lane-validation"}
     require(len(names) == len(set(names)) and set(names) == expected, "Missing/duplicate stages")
     require(all(len(value) == 3 and value[2] == "0" for value in values), "A stage failed")
     return values
 
 
-def stages(artifacts, *, final):
+def stages(artifacts, scope, *, final):
     values = [line.split("\t") for line in (artifacts / "stages.tsv").read_text().splitlines()]
-    return validate_stages(values, final=final)
+    return validate_stages(values, scope, final=final)
 
 
 def validate_lane(artifacts, scope, before, after):
@@ -208,7 +214,7 @@ def complete(root, artifacts, scope, status, passed):
         before = read(artifacts / "before.json")
         result["identity"] = before
         result["evidence"] = validate_lane(artifacts, scope, before, identity(root))
-        result["stages"] = stages(artifacts, final=True)
+        result["stages"] = stages(artifacts, scope, final=True)
         # Shell includes owned-device shutdown in status before calling this function.
         require((artifacts / "shutdown.log").exists(), "Missing owned shutdown evidence")
         result["lane_passed"] = True
@@ -276,7 +282,7 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             and report.get("record") is False,
             "Not a successful explicitly partial lane",
         )
-        validate_stages(report.get("stages", []), final=True)
+        validate_stages(report.get("stages", []), scope, final=True)
         bound = report["identity"]
         require(
             (bound["head"], bound["run_id"], bound["attempt"])
@@ -359,7 +365,7 @@ def main():
         report_compare_failure(Path(args[0]), args[1])
     elif operation == "validate":
         artifacts, scope = Path(args[0]), args[1]
-        stages(artifacts, final=False)
+        stages(artifacts, scope, final=False)
         write(
             artifacts / "validation.json",
             validate_lane(artifacts, scope, read(artifacts / "before.json"), identity(root)),
@@ -389,15 +395,19 @@ def main():
         for path in Path(directory).rglob("lane-report.json"):
             report = read(path)
             artifacts = path.parent
+            scope = report["scope"]
             require(
-                report.get("identity") == {**expected, "attempt": attempts[report["scope"]]},
+                report.get("identity") == {**expected, "attempt": attempts[scope]},
                 "Artifact differs from aggregate checkout or producer",
             )
             evidence = validate_lane(
-                artifacts, report["scope"], read(artifacts / "before.json"), report["identity"]
+                artifacts, scope, read(artifacts / "before.json"), report["identity"]
             )
             require(evidence == report.get("evidence"), "Report differs from raw completed result")
-            require(stages(artifacts, final=True) == report.get("stages"), "Reported stages differ")
+            require(
+                stages(artifacts, scope, final=True) == report.get("stages"),
+                "Reported stages differ",
+            )
             require((artifacts / "shutdown.log").exists(), "Missing shutdown evidence")
             reports.append(report)
         write(
