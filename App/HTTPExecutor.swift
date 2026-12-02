@@ -44,18 +44,13 @@ actor HTTPExecutor {
         }
         var request = try urlRequest(operation)
         if let path = operation.downloadPath {
-            let destination = URL(fileURLWithPath: path)
-            try FileManager.default.createDirectory(
-                at: destination.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            let (temp, response) = try await session.download(for: request)
-            defer { try? FileManager.default.removeItem(at: temp) }
-            let status = try statusCode(response)
-            if (200 ..< 300).contains(status) {
-                try FileManager.default.moveItem(at: temp, to: destination)
+            guard let limit = operation.downloadByteLimit else {
+                throw SuwopError("HTTP ダウンロードのサイズ上限がありません。")
             }
-            return HttpResponse(body: .null, path: path, status: Int64(status))
+            let response = try await BoundedHTTPData.download(
+                request, session: session, to: URL(fileURLWithPath: path), limit: limit
+            )
+            return HttpResponse(body: .null, path: path, status: Int64(response.statusCode))
         }
         let multipart: URL?
         if operation.files.isEmpty {

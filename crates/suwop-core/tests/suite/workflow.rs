@@ -347,6 +347,12 @@ impl Shell {
             }
             Value::Null
         } else if request.download_path.is_some() {
+            assert_eq!(
+                serde_json::to_value(&request)
+                    .ok()
+                    .map(|v| v["downloadByteLimit"].clone()),
+                Some(json!(12))
+            );
             Value::Null
         } else {
             if matches!(self.upload_fault, UploadFault::Read) {

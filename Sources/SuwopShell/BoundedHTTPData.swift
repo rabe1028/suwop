@@ -10,18 +10,33 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         }
     }
 
+    public struct DownloadLimitExceeded: LocalizedError {
+        public var errorDescription: String? {
+            "HTTP ダウンロードがサイズ上限を超えています。"
+        }
+    }
+
     private let lock = NSLock()
-    private let limit: Int
+    private let limit: Int64
     private let allowRedirects: Bool
+    private let downloadFile: URL?
+    private var remaining: Int64
     private var bytes = Data()
+    private var output: FileHandle?
     private var response: HTTPURLResponse?
     private var task: URLSessionTask?
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
     private var result: Result<(Data, HTTPURLResponse), Error>?
 
-    public init(limit: Int, allowRedirects: Bool = true) {
-        self.limit = max(0, limit)
+    public convenience init(limit: Int, allowRedirects: Bool = true) {
+        self.init(limit: Int64(max(0, limit)), allowRedirects: allowRedirects, downloadFile: nil)
+    }
+
+    private init(limit: Int64, allowRedirects: Bool, downloadFile: URL?) {
+        self.limit = limit
+        remaining = limit
         self.allowRedirects = allowRedirects
+        self.downloadFile = downloadFile
     }
 
     public static func load(
@@ -34,19 +49,52 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         submit: (@Sendable (URLSessionTask) throws -> Void)? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         let receiver = BoundedHTTPData(limit: limit, allowRedirects: allowRedirects)
-        return try await withTaskCancellationHandler {
+        return try await receiver.receive(
+            request,
+            session: session,
+            uploadFile: uploadFile,
+            cancelOnCallerCancellation: cancelOnCallerCancellation,
+            submit: submit
+        )
+    }
+
+    public static func download(
+        _ request: URLRequest, session: URLSession, to destination: URL, limit: Int64
+    ) async throws -> HTTPURLResponse {
+        guard limit >= 0 else { throw SuwopError("HTTP ダウンロードのサイズ上限が不正です。") }
+        let directory = destination.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(".suwop-download-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let receiver = BoundedHTTPData(limit: limit, allowRedirects: true, downloadFile: temporary)
+        let (_, response) = try await receiver.receive(request, session: session)
+        if (200 ..< 300).contains(response.statusCode) {
+            try Task.checkCancellation()
+            try FileManager.default.moveItem(at: temporary, to: destination)
+        }
+        return response
+    }
+
+    private func receive(
+        _ request: URLRequest,
+        session: URLSession,
+        uploadFile: URL? = nil,
+        cancelOnCallerCancellation: Bool = true,
+        submit: (@Sendable (URLSessionTask) throws -> Void)? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
+        try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let task = if let uploadFile {
                     session.uploadTask(with: request, fromFile: uploadFile)
                 } else {
                     session.dataTask(with: request)
                 }
-                task.delegate = receiver
-                receiver.start(task, continuation: continuation, submit: submit)
+                task.delegate = self
+                start(task, continuation: continuation, submit: submit)
             }
         } onCancel: {
             if cancelOnCallerCancellation {
-                receiver.stop()
+                self.stop()
             }
         }
     }
@@ -115,16 +163,24 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
             completionHandler(.cancel)
             return
         }
-        guard http.expectedContentLength <= Int64(limit) else {
-            stop(.failure(LimitExceeded()))
+        guard !exceedsLimit(http) else {
+            stop(.failure(limitError))
             completionHandler(.cancel)
             return
         }
         lock.lock()
-        let active = result == nil
-        if active {
-            self.response = http
+        if result == nil {
+            do {
+                if let downloadFile {
+                    guard FileManager.default.createFile(
+                        atPath: downloadFile.path, contents: nil, attributes: [.posixPermissions: 0o600]
+                    ) else { throw SuwopError("ダウンロード用の一時ファイルを作成できません。") }
+                    output = try FileHandle(forWritingTo: downloadFile)
+                }
+                self.response = http
+            } catch { result = .failure(error) }
         }
+        let active = result == nil
         lock.unlock()
         completionHandler(active ? .allow : .cancel)
     }
@@ -137,11 +193,17 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         }
         // Count actual delivered bytes, including decompressed responses and
         // bodies whose Content-Length is absent or dishonest, before appending.
-        if data.count <= limit - bytes.count {
-            bytes.append(data)
+        do {
+            guard Int64(data.count) <= remaining else { throw limitError }
+            if let output {
+                try output.write(contentsOf: data)
+            } else {
+                bytes.append(data)
+            }
+            remaining -= Int64(data.count)
             lock.unlock()
-        } else {
-            result = .failure(LimitExceeded())
+        } catch {
+            result = .failure(error)
             bytes = Data()
             lock.unlock()
             dataTask.cancel()
@@ -150,9 +212,13 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
+        let closed = Result { try output?.close() }
+        output = nil
         let completed: Result<(Data, HTTPURLResponse), Error> = if let result {
             result
         } else if let error {
+            .failure(error)
+        } else if case let .failure(error) = closed {
             .failure(error)
         } else if let response {
             .success((bytes, response))
@@ -165,6 +231,21 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         self.task = nil
         lock.unlock()
         waiting?.resume(with: completed)
+    }
+
+    private var limitError: Error {
+        downloadFile == nil ? LimitExceeded() : DownloadLimitExceeded()
+    }
+
+    private func exceedsLimit(_ response: HTTPURLResponse) -> Bool {
+        if response.expectedContentLength > limit {
+            return true
+        }
+        guard downloadFile != nil,
+              let length = response.value(forHTTPHeaderField: "Content-Length")?.trimmingCharacters(in: .whitespaces),
+              !length.isEmpty, length.utf8.allSatisfy({ (48 ... 57).contains($0) })
+        else { return false }
+        return (UInt64(length) ?? .max) > UInt64(limit)
     }
 
     private func stop(_ completed: Result<(Data, HTTPURLResponse), Error>? = nil) {

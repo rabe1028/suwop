@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+const UNKNOWN_ORIGINAL_DOWNLOAD_BYTE_LIMIT: u64 = 1 << 40;
+
 /// Whether a remote request only observes state. Each adapter classifies its
 /// own routes: an HTTP method alone is not evidence, because some read-only
 /// searches are POST requests.
@@ -70,6 +72,16 @@ pub struct HttpRequest {
     pub fields: BTreeMap<String, String>,
     pub files: Vec<UploadPart>,
     pub download_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_byte_limit: Option<u64>,
+}
+impl HttpRequest {
+    pub(crate) fn with_download(mut self, path: &str, expected_bytes: Option<u64>) -> Self {
+        self.download_path = Some(path.into());
+        self.download_byte_limit =
+            Some(expected_bytes.unwrap_or(UNKNOWN_ORIGINAL_DOWNLOAD_BYTE_LIMIT));
+        self
+    }
 }
 impl std::fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

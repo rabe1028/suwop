@@ -57,7 +57,11 @@ actor AmazonHTTP {
         defer { transport.invalidateAndCancel() }
         do {
             if let path = operation.http.downloadPath {
-                return try await download(request, session: transport, path: path, limit: operation.byteLimit)
+                guard submission == nil else { throw CancellationError() }
+                guard let limit = operation.http.downloadByteLimit else {
+                    throw SuwopError("Amazon Photosの原本サイズを確認できません。")
+                }
+                return try await download(request, session: transport, path: path, limit: limit)
             }
             // Uploads use upload(_:permit:) so their submission state is reported.
             guard operation.http.files.isEmpty else { throw SuwopError("Amazon Photosのアップロード要求が不正です。") }

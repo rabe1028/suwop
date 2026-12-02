@@ -286,7 +286,7 @@ impl ImmichBackend {
         }
         let path = format!("{directory}/{}", plan.asset.id);
         self.session
-            .download(io.ctx(), &plan.asset.id, &path)
+            .download(io.ctx(), &plan.asset.id, &path, Some(file.signature.bytes))
             .await?;
         let hash: HashResult = shell(io.ctx(), ShellOperation::HashFile { path }).await?;
         if hash.signature != file.signature || Some(hash.sha1) != file.resource.sha1 {

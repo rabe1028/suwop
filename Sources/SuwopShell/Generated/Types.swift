@@ -327,11 +327,9 @@ public struct AmazonHash: Codable, Sendable {
 }
 
 public struct AmazonRequest: Codable, Sendable {
-    public var byteLimit: Int64
     public var credentialID: String
     public var http: HttpRequest
-    public init(byteLimit: Int64, credentialID: String, http: HttpRequest) {
-        self.byteLimit = byteLimit
+    public init(credentialID: String, http: HttpRequest) {
         self.credentialID = credentialID
         self.http = http
     }
@@ -1213,6 +1211,7 @@ public struct HashResult: Codable, Sendable {
 
 public struct HttpRequest: Codable, Sendable {
     public var body: JSONValue
+    public var downloadByteLimit: Int64?
     public var downloadPath: String?
     public var fields: [String: String]
     public var files: [UploadPart]
@@ -1222,8 +1221,9 @@ public struct HttpRequest: Codable, Sendable {
     public var method: String
     public var ordinaryContentAuthorization: OrdinaryContentAuthorization?
     public var url: String
-    public init(body: JSONValue, downloadPath: String? = nil, fields: [String: String] = [:], files: [UploadPart] = [], headers: [String: String] = [:], immichArchiveAuthorization: ImmichArchiveAuthorization? = nil, immichVisibilityAuthorization: ImmichVisibilityAuthorization? = nil, method: String, ordinaryContentAuthorization: OrdinaryContentAuthorization? = nil, url: String) {
+    public init(body: JSONValue, downloadByteLimit: Int64? = nil, downloadPath: String? = nil, fields: [String: String] = [:], files: [UploadPart] = [], headers: [String: String] = [:], immichArchiveAuthorization: ImmichArchiveAuthorization? = nil, immichVisibilityAuthorization: ImmichVisibilityAuthorization? = nil, method: String, ordinaryContentAuthorization: OrdinaryContentAuthorization? = nil, url: String) {
         self.body = body
+        self.downloadByteLimit = downloadByteLimit
         self.downloadPath = downloadPath
         self.fields = fields
         self.files = files

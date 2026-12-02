@@ -112,7 +112,9 @@ impl ImmichBackend {
                 .filter(|(_, r)| r.role.is_original())
             {
                 let path = format!("{}/{n}-{i}", request.directory);
-                session.download(io.ctx(), &resource.id, &path).await?;
+                session
+                    .download(io.ctx(), &resource.id, &path, resource.bytes)
+                    .await?;
                 let hash: HashResult =
                     shell(io.ctx(), ShellOperation::HashFile { path: path.clone() }).await?;
                 if Some(&hash.sha1) != resource.sha1.as_ref() {
