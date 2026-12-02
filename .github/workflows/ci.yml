@@ -144,54 +144,11 @@ jobs:
           CURRENT_RESULT: ${{ needs.immich-current.result }}
         run: test "$LEGACY_RESULT" = success && test "$CURRENT_RESULT" = success
 
-  # Apple release slices → app builds and native acceptance.
-  # Keep slices parallel. A cold slice alone can take 40 minutes on macos-15.
-  apple-rust-slices:
-    name: Rust ${{ matrix.platform }}
-    runs-on: macos-15
-    timeout-minutes: 105
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            platform: macOS
-          - target: aarch64-apple-ios
-            platform: iOS
-          - target: aarch64-apple-ios-sim
-            platform: iOS Sim
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Start CI resource metrics
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: start
-      - uses: ./.github/actions/setup-ci
-        with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-release-${{ matrix.target }}-apple-rust
-      - name: Build one release slice
-        env:
-          APPLE_TARGET: ${{ matrix.target }}
-        run: bash scripts/build-rust-apple.sh --slice "$APPLE_TARGET"
-      - name: Retain the revision-bound release slice
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: rust-slice-${{ matrix.target }}
-          path: Generated/RustSlices/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Stop CI resource metrics
-        if: always()
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: stop
-          name: apple-rust-${{ matrix.target }}
-
+  # Reuse one macOS allocation for release slices and native acceptance.
   apple-verify:
     name: Apple verify
-    needs: apple-rust-slices
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 165
     env:
       SUWOP_MACOS_DERIVED_DATA: DerivedData/macOS
     steps:
@@ -200,24 +157,57 @@ jobs:
         uses: ./.github/actions/ci-metrics
         with:
           mode: start
+      - name: Identify Apple SDKs
+        id: apple-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+          xcode_version="$(xcodebuild -version)"
+          test -n "$xcode_version"
+          toolchain=("$xcode_version")
+          for sdk in macosx iphoneos iphonesimulator; do
+            sdk_build="$(xcrun --sdk "$sdk" --show-sdk-build-version)"
+            test -n "$sdk_build"
+            toolchain+=("$sdk=$sdk_build")
+          done
+          identity="$(printf '%s\n' "${toolchain[@]}" | shasum -a 256)"
+          printf 'identity=%s\n' "${identity%% *}" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-ci
         with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-host-tests-apple
-      - name: Test the real Rust-to-Swift bridge
-        run: make test-swift
-      - name: Download this run's three ARM64 release slices
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
+      - name: Build the three release slices
+        timeout-minutes: 105
+        env:
+          CARGO_BUILD_JOBS: '3'
+        run: bash scripts/build-rust-apple.sh --slices
+      - name: Retain the revision-bound release slices
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          pattern: rust-slice-*
-          path: Generated/RustSlices
-          merge-multiple: true
-      - name: Build iOS and macOS apps from the revision-bound slices
+          name: apple-release-slices-${{ github.sha }}-${{ github.run_attempt }}
+          path: Generated/RustSlices/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Test the Rust-to-Swift bridge
+        timeout-minutes: 60
+        run: |
+          make test-swift
+          # The pinned rust-cache post hook reads this flag after the job.
+          # Set it only after both Rust builds and bridge verification succeed.
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo 'CACHE_ON_FAILURE=true' >> "$GITHUB_ENV"
+          fi
+      - name: Build iOS and macOS apps
+        timeout-minutes: 60
         run: make apple-build APPLE_RUST_BUILD_ARGS=--package
-      - name: Verify native sharing source invalidation and selected-service leases
+      - name: Test native sharing
+        timeout-minutes: 60
         run: make sharing-test
-      - name: Verify private VIDEO playback and exact owner cleanup on macOS
+      - name: Test private video playback
+        timeout-minutes: 60
         run: make private-video-mac-test
-      - name: Verify protected Live playback and exact owner cleanup on macOS
+      - name: Test protected Live Photos
+        timeout-minutes: 60
         run: make private-live-mac-test
       - name: Preserve protected Live macOS playback evidence
         if: always()

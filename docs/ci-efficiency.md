@@ -136,8 +136,7 @@ The workflow now has these macOS jobs:
 
 | Job | Runner | Work |
 | --- | --- | --- |
-| **Rust macOS**, **Rust iOS**, **Rust iOS Sim** | macos-15 | One release slice each (about 3 minutes warm) |
-| **Apple verify** | macos-15 | Rust-to-Swift bridge tests, iOS/macOS apps from the slices, macOS sharing/private media tests |
+| **Apple verify** | macos-15 | Three ARM64 release slices, Rust-to-Swift bridge tests, iOS/macOS app builds, and macOS sharing/private media tests |
 | **iOS test build** | macos-26 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
 | **iOS UI 1–3**, **VRT + PhotoKit** | macos-26 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
 
