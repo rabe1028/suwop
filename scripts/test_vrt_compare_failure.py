@@ -32,7 +32,11 @@ uv() {
     local helper="${1#scripts/}"
     shift
     case "$helper:$1" in
-        vrt.py:device) cat > /dev/null; if [[ $# == 1 ]]; then echo MOCK-VRT-DEVICE; fi ;;
+        vrt.py:device)
+            cat > /dev/null
+            if [[ $# == 1 ]]; then echo MOCK-VRT-DEVICE;
+            elif [[ -e worker-installed ]]; then echo MOCK-SECOND-DEVICE; fi
+            ;;
         vrt_lanes.py:begin) : ;;
         simulator_products.py:prepare-vrt) echo fixture.xctestrun ;;
         *) "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" "$@" ;;
@@ -57,13 +61,24 @@ xcodebuild() {
 XCRUN = """#!/bin/bash
 case "$1:$2" in
     simctl:list) echo '{}' ;;
-    simctl:create) touch worker-installed; echo MOCK-SECOND-DEVICE ;;
+    simctl:create)
+        if [[ "$MOCK_RESULT" == create ]]; then
+            touch create-started
+            read -r release || exit 99
+            [[ "$release" == continue ]] || exit 99
+        fi
+        touch worker-installed
+        echo MOCK-SECOND-DEVICE
+        ;;
     simctl:shutdown) echo "shutdown $3" ;;
     simctl:delete)
         [[ "$3" == MOCK-SECOND-DEVICE ]] || exit 99
         echo delete-started
-        read -r release || exit 99
-        [[ "$release" == continue ]] || exit 99
+        if [[ "$MOCK_RESULT" == teardown ]]; then
+            touch delete-started
+            read -r release || exit 99
+            [[ "$release" == continue ]] || exit 99
+        fi
         rm worker-installed
         ;;
     xcresulttool:get)
@@ -146,45 +161,59 @@ class CompareFailureTests(unittest.TestCase):
         self.assertFalse((root / "DerivedData/VRT.lock").exists())
         return result.stdout + result.stderr, artifacts
 
-    def test_group_cancellation_during_delete_finishes_teardown(self):
+    def test_group_cancellation_during_create_and_delete_finishes_teardown(self):
         for interrupt in (signal.SIGTERM, signal.SIGINT):
-            with self.subTest(interrupt=interrupt), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                script, env = self.fixture(root, "teardown", "{}")
-                output = root / "github-output"
-                env.update(SUWOP_VRT_HOST_WORKERS="2", GITHUB_OUTPUT=str(output))
-                with subprocess.Popen(  # noqa: S603 - fixed shell and isolated fake tool fixture
-                    ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
-                    cwd=root,
-                    env=env,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    text=True,
-                ) as process:
-                    try:
-                        self.wait_for_deletion(root, process)
-                        os.killpg(process.pid, interrupt)
-                        log, _ = process.communicate(input="continue\n", timeout=10)
-                    finally:
-                        if process.poll() is None:
-                            os.killpg(process.pid, signal.SIGKILL)
-                self.assertEqual(process.returncode, 128 + interrupt, log)
-                self.assertFalse((root / "worker-installed").exists(), log)
-                self.assertEqual(output.read_text(), "simulators-stopped=true\n")
-                self.assertFalse((root / "DerivedData/VRT.lock").exists())
-                (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
-                self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
+            for scenario, marker in (("create", "create-started"), ("teardown", "delete-started")):
+                with self.subTest(interrupt=interrupt, scenario=scenario):
+                    self.check_worker_transition(interrupt, scenario, marker)
 
-    def wait_for_deletion(self, root, process):
+    def test_unconfirmed_creation_blocks_photokit(self):
+        self.check_worker_transition(None, "create", "create-started")
+
+    def check_worker_transition(self, interrupt, scenario, marker):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script, env = self.fixture(root, scenario, "{}")
+            output = root / "github-output"
+            env.update(SUWOP_VRT_HOST_WORKERS="2", GITHUB_OUTPUT=str(output))
+            with subprocess.Popen(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                cwd=root,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                text=True,
+            ) as process:
+                try:
+                    self.wait_for_transition(root / marker, process)
+                    if interrupt:
+                        os.killpg(process.pid, interrupt)
+                    reply = "continue\n" if interrupt else "failed\n"
+                    log, _ = process.communicate(input=reply, timeout=10)
+                finally:
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+            self.assertEqual(process.returncode, 128 + interrupt if interrupt else 1, log)
+            self.assertFalse((root / "worker-installed").exists(), log)
+            self.assertFalse((root / "DerivedData/VRT.lock").exists())
+            (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+            if interrupt:
+                self.assertEqual(output.read_text(), "simulators-stopped=true\n")
+                self.assertTrue((artifacts / "second-delete.log").exists(), log)
+            else:
+                self.assertFalse(output.exists(), log)
+                self.assertIn("Second VRT simulator creation could not be confirmed", log)
+            self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
+
+    def wait_for_transition(self, marker, process):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and process.poll() is None:
-            for log in root.glob("DerivedData/VRTArtifacts/*/second-delete.log"):
-                if "delete-started" in log.read_text():
-                    return
+            if marker.exists():
+                return
             time.sleep(0.02)
-        self.fail("secondary simulator deletion did not start")
+        self.fail(f"secondary simulator did not reach {marker.name}")
 
     def test_compare_failure_prints_only_bounded_case_identifiers_and_keeps_raw_result(self):
         registered = enumerate_inventory(lanes.read(ENUMERATION))

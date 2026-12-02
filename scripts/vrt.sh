@@ -53,6 +53,7 @@ if [[ "$LANE" == host-snapshots ]]; then
 fi
 SECOND_DEVICE=""
 SECOND_DEVICE_NAME=""
+SECOND_CREATE_PENDING=0
 FIRST_WORKER_PID=""
 SECOND_WORKER_PID=""
 SIMULATORS="$(xcrun simctl list --json)"
@@ -97,9 +98,13 @@ teardown_devices() (
         fi
     fi
     if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
-        # Creation can finish in CoreSimulator before simctl returns its UUID.
+        # Recover a device that was created before its UUID was assigned.
         if ! SECOND_DEVICE="$(xcrun simctl list --json |
             uv run --no-project python scripts/vrt.py device "$SECOND_DEVICE_NAME" 2> "$ARTIFACTS/second-lookup.log")"; then
+            status=1
+        fi
+        if [[ -z "$SECOND_DEVICE" && "$SECOND_CREATE_PENDING" == 1 ]]; then
+            echo 'Second VRT simulator creation could not be confirmed.' >&2
             status=1
         fi
     fi
@@ -113,6 +118,7 @@ teardown_devices() (
 )
 cleanup() {
     local status=$? cleanup_interrupt=0
+    if [[ "$status" == 130 || "$status" == 143 ]]; then cleanup_interrupt=$status; fi
     trap 'cleanup_interrupt=130' INT
     trap 'cleanup_interrupt=143' TERM
     stop_worker "$FIRST_WORKER_PID"
@@ -193,7 +199,13 @@ boot_workers() {
         xcrun simctl delete "$SECOND_DEVICE" || return
         SECOND_DEVICE=""
     fi
-    SECOND_DEVICE="$(xcrun simctl create "$SECOND_DEVICE_NAME" "$(config device)" "$(config runtime)")" || return
+    SECOND_CREATE_PENDING=1
+    # Keep simctl alive through cancellation to learn the UUID before cleanup.
+    SECOND_DEVICE="$(
+        trap '' INT TERM
+        xcrun simctl create "$SECOND_DEVICE_NAME" "$(config device)" "$(config runtime)"
+    )" || return
+    SECOND_CREATE_PENDING=0
     begin_worker_launch
     simslim on "$UDID" --profile VRT/simslim.json &
     FIRST_WORKER_PID=$!
