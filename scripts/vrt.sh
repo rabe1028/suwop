@@ -72,7 +72,7 @@ stop_worker() {
     # Drain the owned process group, including simslim's simctl subprocess.
     for _ in 1 2 3 4 5; do
         if ! kill -0 -- "-$process" 2>/dev/null; then break; fi
-        sleep 0.2
+        sleep 0.2 || true
     done
     kill -KILL -- "-$process" 2>/dev/null || true
     wait "$process" 2>/dev/null || true
