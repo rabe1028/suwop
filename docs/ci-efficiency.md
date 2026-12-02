@@ -141,13 +141,15 @@ The workflow now has these macOS jobs:
 | **iOS UI 1–3**, **VRT + PhotoKit** | macos-26 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
 
 The local `setup-ci` action owns tool setup and the main-only cache save policy.
-The Rust cache inputs retain their original suffixes across job ID changes.
+Apple verify uses a cache key that includes the Xcode build and all three SDK
+builds. It compiles the release slices with one Cargo invocation and retains
+them before running the separately timed native checks. Main can save the
+dependency cache after both the release build and the bridge tests succeed,
+even if a later app build or native test fails. PRs restore existing caches.
 
-With warm caches, the slice jobs finish before the simulator lanes start, so
-at most five macOS jobs run at once for one workflow run. The slices stay in
-separate jobs because a cold slice takes about 40 minutes on macos-15. PR #45
-run 39823100151 built all three in one job; it hit the 90-minute timeout, and
-a timed-out job saves no cache, so later runs would stay cold.
+Apple verify and iOS test build can start together. The three UI shards and
+VRT + PhotoKit start after the simulator products are available. One workflow
+can use up to five macOS allocations at once, subject to the account limit.
 
 Work moved off macOS or removed from it:
 
