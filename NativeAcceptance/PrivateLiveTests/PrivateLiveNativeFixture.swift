@@ -140,17 +140,17 @@ import SuwopShell
             guard let operation = effect.effect["Io"] else { throw CancellationError() }
             trace("effect-before-" + operation.type)
             let value: JSONValue?
-            let failureMessage: String?
+            let failure: ShellFailure?
             do { value = try await execute(operation)
-                failureMessage = nil
+                failure = nil
             } catch {
                 failures.append(operation.type)
                 report(error, label: "effect")
                 value = nil
-                failureMessage = "native fixture effect failed"
+                failure = error is CancellationError ? .cancelled : .failed("native fixture effect failed")
             }
             trace("effect-after-" + operation.type)
-            effects += try await runtime.resolve(id: effect.id, value: value, error: failureMessage)
+            effects += try await runtime.resolve(id: effect.id, value: value, error: failure)
             try await receive()
         }
     }

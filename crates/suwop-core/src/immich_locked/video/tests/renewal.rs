@@ -278,7 +278,7 @@ pub(super) fn pause(
             },
             Err(error) => ShellResponse {
                 value: None,
-                error: Some(error),
+                error: Some(error.into()),
             },
         };
         effects.extend(

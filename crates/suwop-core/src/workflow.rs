@@ -1,5 +1,8 @@
 use crate::{
-    app::{AppleScanPreview, ConnectionSettings, Context, Event, SavedLibrary, ShellOperation, io},
+    app::{
+        AppleScanPreview, ConnectionSettings, Context, Event, SavedLibrary, ShellFailure,
+        ShellOperation, io,
+    },
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferIntent, TransferPhase, TransferReceipt,
@@ -668,9 +671,9 @@ impl Runtime<'_> {
                 Ok(bundle) => {
                     self.replace_records(bundle.assets);
                 }
-                Err(error) if error == "cancelled" => {
+                Err(error @ ShellFailure::Cancelled) => {
                     self.persist_with_progress(true).await?;
-                    return Err(error);
+                    return Err(error.into());
                 }
                 Err(_) => failures += 1,
             }
@@ -761,8 +764,11 @@ impl Runtime<'_> {
         match first {
             Ok(ListResult::Complete(listing)) => return Ok(Some(listing)),
             Ok(ListResult::Deferred) => return Ok(None),
-            Err(error) if preview_limit.is_none() || error == "cancelled" => return Err(error),
-            Err(_) => {}
+            Err(error @ ShellFailure::Cancelled) => return Err(error.into()),
+            Err(error @ ShellFailure::Failed(_)) if preview_limit.is_none() => {
+                return Err(error.into());
+            }
+            Err(ShellFailure::Failed(_)) => {}
             Ok(ListResult::Preview(mut snapshot)) => {
                 if self.read_io().check_apple().is_err() {
                     return Ok(None);
@@ -811,7 +817,7 @@ impl Runtime<'_> {
             Ok(ListResult::Complete(listing)) => Ok(Some(listing)),
             Ok(ListResult::Deferred) => Ok(None),
             Ok(ListResult::Preview(_)) => Err("Apple Photos の一覧を完了できませんでした。".into()),
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         }
     }
     async fn refresh(&mut self, permission: bool, now: f64) -> Result<(), String> {
@@ -1276,7 +1282,7 @@ impl Runtime<'_> {
             .record(&self.read_io(), asset)
             .await
     }
-    async fn export(&self, keys: &[AssetKey], name: &str) -> Result<TransferBundle, String> {
+    async fn export(&self, keys: &[AssetKey], name: &str) -> Result<TransferBundle, ShellFailure> {
         self.check_content_keys(keys)?;
         self.export_authorized(keys, name, crate::immich::OrdinaryContentPurpose::Read)
             .await
@@ -1295,13 +1301,14 @@ impl Runtime<'_> {
             crate::immich::OrdinaryContentPurpose::DestinationReadback,
         )
         .await
+        .map_err(Into::into)
     }
     async fn export_authorized(
         &self,
         keys: &[AssetKey],
         name: &str,
         purpose: crate::immich::OrdinaryContentPurpose,
-    ) -> Result<TransferBundle, String> {
+    ) -> Result<TransferBundle, ShellFailure> {
         let provider = self.check_identity_keys(keys)?;
         let directory = self.directory(name)?;
         let registry = self.registry();

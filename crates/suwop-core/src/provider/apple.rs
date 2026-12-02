@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     albums::{AlbumEdit, AlbumKey, AlbumSnapshot, StoredAlbum},
-    app::{ShellOperation, io as shell},
+    app::{ShellFailure, ShellOperation, io as shell, io_with_failure},
     domain::{
         AssetKey, LibrarySnapshot, ScanAccess, StoredAsset, TransferBundle, apple_import_plan,
     },
@@ -35,7 +35,11 @@ struct AppleScanPreviewReply {
 }
 
 impl CatalogListing for AppleBackend {
-    fn list<'a>(&'a self, io: ReadIo<'a>, request: ListRequest) -> Io<'a, ListResult> {
+    fn list<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ListRequest,
+    ) -> Io<'a, ListResult, ShellFailure> {
         Box::pin(async move {
             let operation = ShellOperation::AppleScan {
                 scope: self.scope.clone(),
@@ -43,12 +47,13 @@ impl CatalogListing for AppleBackend {
                 preview_limit: request.preview_limit,
             };
             if request.preview_limit.is_some() {
-                let reply: Option<AppleScanPreviewReply> = shell(io.ctx(), operation).await?;
+                let reply: Option<AppleScanPreviewReply> =
+                    io_with_failure(io.ctx(), operation).await?;
                 return Ok(reply.map_or(ListResult::Deferred, |reply| {
                     ListResult::Preview(reply.preview)
                 }));
             }
-            let snapshot: Option<LibrarySnapshot> = shell(io.ctx(), operation).await?;
+            let snapshot: Option<LibrarySnapshot> = io_with_failure(io.ctx(), operation).await?;
             let Some(snapshot) = snapshot else {
                 return Ok(ListResult::Deferred);
             };
@@ -67,9 +72,13 @@ impl CatalogListing for AppleBackend {
 }
 
 impl OriginalExport for AppleBackend {
-    fn export<'a>(&'a self, io: ReadIo<'a>, request: ExportRequest<'a>) -> Io<'a, TransferBundle> {
+    fn export<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ExportRequest<'a>,
+    ) -> Io<'a, TransferBundle, ShellFailure> {
         Box::pin(async move {
-            shell::<TransferBundle>(
+            io_with_failure(
                 io.ctx(),
                 ShellOperation::AppleExport {
                     keys: request.keys.to_vec(),

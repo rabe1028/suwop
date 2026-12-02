@@ -3,7 +3,7 @@ use crux_core::Command;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use suwop_core::{
-    app::{Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
+    app::{Effect, Event, SavedLibrary, ShellFailure, ShellOperation, ShellResponse},
     domain::{
         AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, StoredAsset, TransferFile,
     },
@@ -120,7 +120,7 @@ fn upload_with_wait(
                         request
                             .resolve(ShellResponse {
                                 value: None,
-                                error: Some("cancelled".into()),
+                                error: Some(ShellFailure::Cancelled),
                             })
                             .map_err(|e| e.to_string())?;
                         continue;

@@ -2,7 +2,7 @@ use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
     domain::{
         AppleFacts, AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider,
         ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent,
@@ -123,9 +123,9 @@ impl Native {
         let mut requests = core.process_event(event);
         while !requests.is_empty() {
             let Effect::Io(mut r) = requests.remove(0);
-            let value = match &r.operation {
+            let value: Result<_, ShellFailure> = match &r.operation {
                 ShellOperation::ReadState => {
-                    serde_json::to_value(&self.saved).map_err(|e| e.to_string())
+                    serde_json::to_value(&self.saved).map_err(|e| e.to_string().into())
                 }
                 ShellOperation::AppleTrashInspect { scope, keys } => {
                     self.effects.push("inspect".into());
@@ -146,7 +146,7 @@ impl Native {
                             full_access: !matches!(self.fault, Fault::Limited),
                             assets,
                         })
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string().into())
                     }
                 }
                 ShellOperation::ConfirmAppleTrash { prompt } => {
@@ -157,7 +157,7 @@ impl Native {
                 ShellOperation::Workspace { .. } => Ok(json!("/tmp/trash-test")),
                 ShellOperation::AppleExport { keys, directory } => {
                     if matches!(self.fault, Fault::ExportCancelled) {
-                        Err("cancelled".into())
+                        Err(ShellFailure::Cancelled)
                     } else {
                         let assets: Vec<_> = keys.iter().map(|k| photo(&k.asset_id)).collect();
                         let files = assets
@@ -172,11 +172,11 @@ impl Native {
                             })
                             .collect();
                         serde_json::to_value(TransferBundle { assets, files })
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| e.to_string().into())
                     }
                 }
                 ShellOperation::Cleanup { .. } => Ok(Value::Null),
-                ShellOperation::Persist(s) => self.persist(s),
+                ShellOperation::Persist(s) => self.persist(s).map_err(Into::into),
                 ShellOperation::AppleTrashApply { assets } => {
                     self.effects.push("delete".into());
                     self.writes += 1;
@@ -198,7 +198,7 @@ impl Native {
                                 Some("native cancelled/rejected".into())
                             },
                         })
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string().into())
                     }
                 }
                 unexpected => return Err(format!("unexpected {unexpected:?}")),

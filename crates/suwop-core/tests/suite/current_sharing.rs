@@ -341,7 +341,7 @@ impl Shell {
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             effects.extend(
@@ -574,7 +574,7 @@ fn batch_current_share_is_atomic_and_separates_equal_filenames() -> Result<(), S
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             effects.extend(

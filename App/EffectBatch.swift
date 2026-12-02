@@ -7,7 +7,7 @@ import SuwopShell
     struct Reply: Sendable {
         let id: UInt32
         let value: JSONValue?
-        let failure: String?
+        let failure: ShellFailure?
     }
 
     /// Refill each free HTTP slot immediately. A native effect is a barrier:
@@ -45,16 +45,16 @@ import SuwopShell
         execute: @escaping @MainActor @Sendable (ShellOperation, ContentPresentationContext?) async throws -> JSONValue
     ) async -> Reply {
         guard let operation = request.effect["Io"] else {
-            return Reply(id: request.id, value: nil, failure: "未知の Rust effect です。")
+            return Reply(id: request.id, value: nil, failure: .failed("未知の Rust effect です。"))
         }
         let span = PerformanceTrace.begin(operation.type == "http" ? .http : .nativeEffect)
         defer { PerformanceTrace.end(span) }
         do {
             return try await Reply(id: request.id, value: execute(operation, context), failure: nil)
         } catch is CancellationError {
-            return Reply(id: request.id, value: nil, failure: "cancelled")
+            return Reply(id: request.id, value: nil, failure: .cancelled)
         } catch {
-            return Reply(id: request.id, value: nil, failure: error.localizedDescription)
+            return Reply(id: request.id, value: nil, failure: .failed(error.localizedDescription))
         }
     }
 
@@ -67,14 +67,14 @@ import SuwopShell
             for request in requests {
                 group.addTask {
                     guard let operation = request.effect["Io"] else {
-                        return Reply(id: request.id, value: nil, failure: "未知の Rust effect です。")
+                        return Reply(id: request.id, value: nil, failure: .failed("未知の Rust effect です。"))
                     }
                     do {
                         return try await Reply(id: request.id, value: execute(operation, context), failure: nil)
                     } catch is CancellationError {
-                        return Reply(id: request.id, value: nil, failure: "cancelled")
+                        return Reply(id: request.id, value: nil, failure: .cancelled)
                     } catch {
-                        return Reply(id: request.id, value: nil, failure: error.localizedDescription)
+                        return Reply(id: request.id, value: nil, failure: .failed(error.localizedDescription))
                     }
                 }
             }

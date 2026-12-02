@@ -19,7 +19,10 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use suwop_core::domain::{AppleFacts, FileSignature, StoredAsset, describe_apple, hex};
+use suwop_core::{
+    app::ShellFailure,
+    domain::{AppleFacts, FileSignature, StoredAsset, describe_apple, hex},
+};
 
 fn verify_current_media_input(input: &str) -> Result<Value, String> {
     #[derive(serde::Deserialize)]
@@ -172,7 +175,10 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
     });
     let envelope = match result {
         Ok(Ok(value)) => value_envelope(&value),
-        Ok(Err(error)) => error_envelope(&error),
+        Ok(Err(failure @ ShellFailure::Cancelled)) => {
+            json!({"failure": failure}).to_string().into_bytes()
+        }
+        Ok(Err(ShellFailure::Failed(error))) => error_envelope(&error),
         Err(_) => {
             json!({"error":"Rust bridge failed. No operation will be retried automatically."})
                 .to_string()
@@ -196,12 +202,14 @@ fn error_envelope(error: &str) -> Vec<u8> {
         .to_string()
         .into_bytes()
 }
-fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String> {
-    if (3..=15).contains(&action) || matches!(action, 20..=23) {
-        serde_json::to_vec(&execute(action, input)?).map_err(|e| e.to_string())
-    } else {
-        execute_core(handle, action, input)
-    }
+fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, ShellFailure> {
+    let value = match action {
+        4 => hash_input(input)?,
+        21 => hash_amazon_input(input)?,
+        3..=15 | 20..=23 => execute(action, input)?,
+        _ => return execute_core(handle, action, input).map_err(Into::into),
+    };
+    serde_json::to_vec(&value).map_err(|e| e.to_string().into())
 }
 /// # Safety
 /// `value` is null or a live allocation returned by `suwop_call`; call exactly once.
@@ -219,7 +227,6 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
                 &serde_json::from_str(input).map_err(|_| "Amazon Photos要求が不正です。")?,
             );
         }
-        21 => return hash_amazon_input(input),
         23 => return verify_current_media_input(input),
         22 => {
             #[derive(serde::Deserialize)]
@@ -241,9 +248,6 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
                 serde_json::from_str(input).map_err(|e| e.to_string())?,
             ))
             .map_err(|e| e.to_string());
-        }
-        4 => {
-            return hash_input(input);
         }
         5 => return move_trash_check(input),
         13 => return ordinary_trash_check(input),
@@ -409,11 +413,11 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
     serde_json::to_value(session.preview_request(&request.asset_id, request.preview)?)
         .map_err(|e| e.to_string())
 }
-fn hash_input(input: &str) -> Result<Value, String> {
+fn hash_input(input: &str) -> Result<Value, ShellFailure> {
     let hash = hash_amazon_input(input)?;
     Ok(json!({"sha1":hash["sha1"],"signature":hash["signature"]}))
 }
-fn hash_amazon_input(input: &str) -> Result<Value, String> {
+fn hash_amazon_input(input: &str) -> Result<Value, ShellFailure> {
     #[derive(serde::Deserialize)]
     struct Input {
         path: String,
@@ -432,17 +436,17 @@ fn hash_amazon_input(input: &str) -> Result<Value, String> {
         .ok_or("Invalid cancellation handle")?;
     check_cancelled(&flag)?;
     let file = std::fs::File::open(input.path).map_err(|_| "原本を読み出せません。".to_owned())?;
-    serde_json::to_value(hash_amazon_reader(file, &flag)?).map_err(|e| e.to_string())
+    serde_json::to_value(hash_amazon_reader(file, &flag)?).map_err(|e| e.to_string().into())
 }
-fn check_cancelled(flag: &AtomicBool) -> Result<(), String> {
+fn check_cancelled(flag: &AtomicBool) -> Result<(), ShellFailure> {
     if flag.load(Ordering::Acquire) {
-        Err("cancelled".into())
+        Err(ShellFailure::Cancelled)
     } else {
         Ok(())
     }
 }
 #[cfg(test)]
-fn hash_reader(mut file: impl Read, flag: &AtomicBool) -> Result<HashResult, String> {
+fn hash_reader(mut file: impl Read, flag: &AtomicBool) -> Result<HashResult, ShellFailure> {
     let result = hash_amazon_reader(&mut file, flag)?;
     Ok(HashResult {
         sha1: result.sha1,
@@ -452,7 +456,7 @@ fn hash_reader(mut file: impl Read, flag: &AtomicBool) -> Result<HashResult, Str
 fn hash_amazon_reader(
     mut file: impl Read,
     flag: &AtomicBool,
-) -> Result<suwop_core::amazon::Hash, String> {
+) -> Result<suwop_core::amazon::Hash, ShellFailure> {
     let mut sha1 = sha1::Sha1::new();
     let mut md5 = md5::Md5::new();
     let mut sha256 = sha2::Sha256::new();
@@ -525,7 +529,7 @@ fn apple_visibility_check(input: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicBool, Ordering, check_cancelled, execute, hash_reader};
+    use super::{AtomicBool, Ordering, ShellFailure, check_cancelled, execute, hash_reader};
     use serde_json::{Value, json};
     use std::io::{self, Read};
 
@@ -633,10 +637,10 @@ mod tests {
             flag: &flag,
             reads: 0,
         };
-        assert_eq!(
-            hash_reader(&mut reader, &flag).err().as_deref(),
-            Some("cancelled")
-        );
+        assert!(matches!(
+            hash_reader(&mut reader, &flag),
+            Err(ShellFailure::Cancelled)
+        ));
         assert_eq!(reader.reads, 1);
         assert!(check_cancelled(&flag).is_err());
     }

@@ -348,7 +348,7 @@ struct ImmichLockedTimer: Sendable {
                 let request = requests.removeFirst()
                 guard let operation = request.effect["Io"] else { throw CancellationError() }
                 let value: JSONValue?
-                let failure: String?
+                let failure: ShellFailure?
                 do {
                     #if SUWOP_VRT
                         if let executeEffect {
@@ -362,7 +362,7 @@ struct ImmichLockedTimer: Sendable {
                     failure = nil
                 } catch {
                     value = nil
-                    failure = "locked session unavailable"
+                    failure = error is CancellationError ? .cancelled : .failed("locked session unavailable")
                 }
                 requests += try await runtime.resolve(id: request.id, value: value, error: failure)
                 await synchronize()

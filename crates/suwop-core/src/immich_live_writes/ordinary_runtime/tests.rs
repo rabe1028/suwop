@@ -364,7 +364,7 @@ impl Shell {
                 },
                 Err(error) => ShellResponse {
                     value: None,
-                    error: Some(error),
+                    error: Some(error.into()),
                 },
             };
             queue.extend(
@@ -504,7 +504,7 @@ fn cancel_while_original_pending_seals_owner_then_late_result_cannot_play() -> R
         },
         Err(error) => ShellResponse {
             value: None,
-            error: Some(error),
+            error: Some(error.into()),
         },
     };
     shell.drain(

@@ -374,7 +374,7 @@ fn run(
             },
             Err(error) => ShellResponse {
                 value: None,
-                error: Some(error),
+                error: Some(error.into()),
             },
         };
         requests.extend(
@@ -848,7 +848,7 @@ fn run_durable_metadata(
             },
             Err(error) => ShellResponse {
                 value: None,
-                error: Some(error),
+                error: Some(error.into()),
             },
         };
         requests.extend(

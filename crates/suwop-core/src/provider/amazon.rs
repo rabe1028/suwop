@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     amazon::{Connection, Hash, Request, UploadOutcome, UploadRecord, UploadRecordPhase, formats},
-    app::{Event, ShellOperation, io as shell},
+    app::{Event, ShellFailure, ShellOperation, io as shell},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle, TransferFile,
     },
@@ -130,7 +130,7 @@ impl AmazonBackend {
         &self,
         io: &ReadIo<'_>,
         request: ExportRequest<'_>,
-    ) -> Result<TransferBundle, String> {
+    ) -> Result<TransferBundle, ShellFailure> {
         let connection = self.session(request.keys, request.purpose);
         let mut bundle = TransferBundle {
             assets: vec![],
@@ -320,17 +320,26 @@ impl AmazonBackend {
 }
 
 impl CatalogListing for AmazonBackend {
-    fn list<'a>(&'a self, io: ReadIo<'a>, request: ListRequest) -> Io<'a, super::ListResult> {
+    fn list<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ListRequest,
+    ) -> Io<'a, super::ListResult, ShellFailure> {
         Box::pin(async move {
             self.list_all(&io, request.now)
                 .await
                 .map(super::ListResult::Complete)
+                .map_err(Into::into)
         })
     }
 }
 
 impl OriginalExport for AmazonBackend {
-    fn export<'a>(&'a self, io: ReadIo<'a>, request: ExportRequest<'a>) -> Io<'a, TransferBundle> {
+    fn export<'a>(
+        &'a self,
+        io: ReadIo<'a>,
+        request: ExportRequest<'a>,
+    ) -> Io<'a, TransferBundle, ShellFailure> {
         Box::pin(async move { self.export_originals(&io, request).await })
     }
 }

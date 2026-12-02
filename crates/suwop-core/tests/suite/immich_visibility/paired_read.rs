@@ -292,7 +292,7 @@ impl PairedShell {
             &mut r,
             ShellResponse {
                 value: answer.as_ref().ok().cloned(),
-                error: answer.err(),
+                error: answer.err().map(Into::into),
             },
         )
         .map_err(|_| "resolve paired".into())

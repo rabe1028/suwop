@@ -125,7 +125,7 @@ impl Shell {
                         },
                         Err(e) => ShellResponse {
                             value: None,
-                            error: Some(e),
+                            error: Some(e.into()),
                         },
                     },
                 )

@@ -378,7 +378,7 @@ fn cancelled_before_capture_cleanup_recovers_and_late_capture_cannot_clear_new_b
                 &mut r,
                 ShellResponse {
                     value: value.as_ref().ok().cloned(),
-                    error: value.err(),
+                    error: value.err().map(Into::into),
                 },
             )
             .map_err(|_| "resolve cancel")?,

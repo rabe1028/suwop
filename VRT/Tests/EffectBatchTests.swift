@@ -14,7 +14,12 @@ import XCTest
         let replies = await EffectBatch.execute(requests, context: nil, execute: probe.execute)
         XCTAssertEqual(probe.peak, 32)
         XCTAssertEqual(Set(replies.map(\.id)), Set(0 ..< 32))
-        XCTAssertEqual(replies.filter { $0.failure == "cancelled" }.count, 1)
+        XCTAssertEqual(replies.filter {
+            if case .cancelled? = $0.failure {
+                return true
+            }
+            return false
+        }.count, 1)
         let succeeded = replies.filter {
             guard case .null? = $0.value else { return false }
             return $0.failure == nil

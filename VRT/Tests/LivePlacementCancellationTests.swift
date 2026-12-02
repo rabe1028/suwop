@@ -117,14 +117,17 @@ final class LivePlacementCancellationTests: XCTestCase {
     func resolve(_ reply: EffectBatch.Reply) async throws -> [EffectRequest] {
         resolved.append(reply.id)
         if reply.id == 6 || reply.id == 7 {
-            XCTAssertEqual(reply.failure, "cancelled")
+            guard case .cancelled? = reply.failure else {
+                XCTFail("Expected a cancellation reply")
+                return []
+            }
             if reply.id == 6 {
                 return try [request(7, "confirmImmichLivePlacement")]
             }
             return []
         }
         XCTAssertNil(reply.failure)
-        let value = try XCTUnwrap(reply.value, reply.failure ?? "Missing effect reply")
+        let value = try XCTUnwrap(reply.value, "Missing effect reply")
         switch reply.id {
         case 1:
             XCTAssertEqual(try value["status"].decode(Int.self), 204)

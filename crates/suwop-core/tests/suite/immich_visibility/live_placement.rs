@@ -203,7 +203,7 @@ impl BatchShell {
             }
             let reply = ShellResponse {
                 value: response.as_ref().ok().cloned(),
-                error: response.err(),
+                error: response.err().map(Into::into),
             };
             pending.extend(core.resolve(&mut request, reply).map_err(|_| "resolve")?);
         }

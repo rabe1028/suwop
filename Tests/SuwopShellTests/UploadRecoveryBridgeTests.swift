@@ -35,7 +35,7 @@ private struct UploadRecoveryABI {
                     failRead: failRead
                 )
             } else if try shouldFailPersistence(operation) {
-                (.null, .string("created journal failed"))
+                try (.null, .from(ShellFailure.failed("created journal failed")))
             } else {
                 try (nativeReply(operation), .null)
             }
@@ -126,7 +126,7 @@ private struct UploadRecoveryABI {
             body = .object(["id": .string(id), "status": .string("created")])
         } else if http.downloadPath == nil {
             if failRead {
-                error = .string("read failed")
+                error = try .from(ShellFailure.failed("read failed"))
             }
             body = uploadNative(id: id, owner: owner)
         }

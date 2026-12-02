@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
-    app::{Context, ShellOperation, io},
+    app::{Context, ShellFailure, ShellOperation, io, io_with_failure},
     domain::{
         AppleVisibility, AssetKey, FileSignature, ImmichStackState, PhotoResource, Provider,
         ResourceRole, StoredAsset,
@@ -355,10 +355,14 @@ impl Connection {
         })
     }
 
-    pub async fn execute(&self, ctx: &Context, mut request: Request) -> Result<Response, String> {
+    pub async fn execute(
+        &self,
+        ctx: &Context,
+        mut request: Request,
+    ) -> Result<Response, ShellFailure> {
         for hop in 0..=5 {
             self.check_guard()?;
-            let response: Response = io(
+            let response: Response = io_with_failure(
                 ctx,
                 ShellOperation::AmazonHttp {
                     request: request.clone(),
@@ -384,7 +388,7 @@ impl Connection {
             }
             return match response.status {
                 200..=299 => Ok(response),
-                status => Err(status_error(status)),
+                status => Err(status_error(status).into()),
             };
         }
         Err("転送回数を超えました。".into())
@@ -464,7 +468,7 @@ impl Connection {
         }
     }
 
-    pub async fn node(&self, ctx: &Context, id: &str) -> Result<Node, String> {
+    pub async fn node(&self, ctx: &Context, id: &str) -> Result<Node, ShellFailure> {
         valid_id(id)?;
         let response = self
             .execute(
@@ -533,7 +537,12 @@ impl Connection {
         self.request(url.as_str(), "GET", None)
     }
 
-    pub async fn download(&self, ctx: &Context, node: &Node, path: &str) -> Result<Hash, String> {
+    pub async fn download(
+        &self,
+        ctx: &Context,
+        node: &Node,
+        path: &str,
+    ) -> Result<Hash, ShellFailure> {
         node.validate(self)?;
         let mut request = self.request(
             &format!("nodes/{}/contentRedirection", node.id),
@@ -553,7 +562,8 @@ impl Connection {
         if response.path.as_deref() != Some(path) {
             return Err("Amazon Photosの原本取得結果が不正です。".into());
         }
-        let hash: Hash = io(ctx, ShellOperation::AmazonHashFile { path: path.into() }).await?;
+        let hash: Hash =
+            io_with_failure(ctx, ShellOperation::AmazonHashFile { path: path.into() }).await?;
         let fresh = self.node(ctx, &node.id).await?;
         if fresh.modified_date != node.modified_date
             || fresh.content_properties != node.content_properties

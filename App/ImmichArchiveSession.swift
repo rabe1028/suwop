@@ -148,7 +148,7 @@ import SuwopShell
                 let request = requests.removeFirst()
                 guard let operation = request.effect["Io"] else { throw CancellationError() }
                 let value: JSONValue?
-                let failure: String?
+                let failure: ShellFailure?
                 do {
                     #if SUWOP_VRT
                         if let executeEffect {
@@ -161,7 +161,7 @@ import SuwopShell
                     #endif
                     failure = nil
                 } catch { value = nil
-                    failure = "archive operation unavailable"
+                    failure = error is CancellationError ? .cancelled : .failed("archive operation unavailable")
                 }
                 requests += try await runtime.resolve(id: request.id, value: value, error: failure)
                 await synchronize()
