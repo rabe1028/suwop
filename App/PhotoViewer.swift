@@ -176,16 +176,7 @@ struct PhotoViewer: View {
                 位置情報を除く場合は再書き出しします。原本には位置情報などのメタデータ、Live Photoの動画、RAWが含まれます。
                 """)
             }
-            .alert(
-                "操作を完了できませんでした",
-                isPresented: Binding(get: { model.errorMessage != nil }, set: {
-                    if !$0 {
-                        model.errorMessage = nil
-                    }
-                })
-            ) {
-                Button("閉じる", role: .cancel) { model.errorMessage = nil }
-            } message: { Text(model.errorMessage ?? "") }
+            .libraryErrorAlert(model)
         #if os(macOS)
             .frame(minWidth: 700, minHeight: 580)
         #endif
