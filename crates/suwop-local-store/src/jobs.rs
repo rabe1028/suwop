@@ -10,9 +10,49 @@ pub(crate) fn enqueue_latest(tx: &Transaction<'_>) -> Result<()> {
     // supplied again; do not resurrect a stale/unpublished vector implicitly.
     // Detached shards stay in the manifest until the worker safely reclaims them.
     tx.execute("UPDATE jobs SET state='awaiting',shard=NULL,reason=NULL WHERE state='obsolete' AND EXISTS (SELECT 1 FROM models m JOIN assets a ON a.id=jobs.asset AND a.revision=jobs.revision WHERE m.latest=jobs.generation)", []).map_err(error)?;
+    reopen_ready_generations(tx)
+}
+
+pub(crate) fn enqueue_changed(tx: &Transaction<'_>, changed_ids: &str) -> Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO jobs(generation,asset,revision,state)
+         SELECT m.latest,a.id,a.revision,'awaiting'
+         FROM models m CROSS JOIN json_each(?1) c CROSS JOIN assets a ON a.id=c.value
+         WHERE NOT EXISTS (SELECT 1 FROM jobs j WHERE j.generation=m.latest AND j.asset=a.id AND j.revision=a.revision)
+         ORDER BY m.rowid,a.rowid",
+        [changed_ids],
+    ).map_err(error)?;
+    tx.execute(
+        "UPDATE jobs SET state='awaiting',shard=NULL,reason=NULL WHERE state='obsolete'
+         AND (generation,asset,revision) IN (
+             SELECT m.latest,a.id,a.revision FROM models m
+             CROSS JOIN json_each(?1) c CROSS JOIN assets a ON a.id=c.value
+         )",
+        [changed_ids],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
+pub(crate) fn reopen_ready_generations(tx: &Transaction<'_>) -> Result<()> {
     tx.execute("UPDATE generations SET state='building' WHERE state='ready' AND EXISTS (SELECT 1 FROM jobs j WHERE j.generation=generations.id AND j.state IN ('awaiting','queued'))", []).map_err(error)?;
     Ok(())
 }
+
+pub(crate) fn obsolete_changed(
+    tx: &Transaction<'_>,
+    changed_ids: &str,
+    removed_ids: &str,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE jobs SET state='obsolete' WHERE state NOT IN ('obsolete','skipped')
+         AND asset IN (SELECT value FROM json_each(?1) UNION ALL SELECT value FROM json_each(?2))
+         AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.id=jobs.asset AND a.revision=jobs.revision)",
+        params![changed_ids, removed_ids],
+    ).map_err(error)?;
+    Ok(())
+}
+
 impl Store {
     pub fn register(&mut self, model: &AnalysisModel, budget: &AnalysisBudget) -> Result<String> {
         model.validate()?;

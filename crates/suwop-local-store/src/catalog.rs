@@ -228,7 +228,7 @@ impl Store {
             suwop_core::immich_live_writes::validate_transition(&before, state)?;
         }
         tx.execute("INSERT INTO library_state VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json", [&text]).map_err(error)?;
-        {
+        let (changed, removed) = {
             let mut visible = HashMap::new();
             // Do not replay duplicate rows: the first position and last projection used to win.
             for (position, asset) in suwop_core::analysis::visible_assets(state).enumerate() {
@@ -252,31 +252,46 @@ impl Store {
                 let mut delete = tx
                     .prepare("DELETE FROM assets WHERE id=?1")
                     .map_err(error)?;
-                for id in removed {
+                for id in &removed {
                     delete.execute([id]).map_err(error)?;
                 }
             }
             let mut ordered: Vec<_> = visible.into_iter().collect();
             ordered.sort_unstable_by_key(|(_, (position, _))| *position);
             let mut upsert = tx.prepare("INSERT INTO assets VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,json=excluded.json WHERE assets.revision!=excluded.revision OR assets.json!=excluded.json").map_err(error)?;
+            let mut changed = Vec::new();
             for (id, (_, asset)) in ordered {
-                upsert
+                if upsert
                     .execute(params![
                         id,
                         asset.revision,
                         serde_json::to_string(asset).map_err(error)?
                     ])
-                    .map_err(error)?;
+                    .map_err(error)?
+                    != 0
+                {
+                    changed.push(id);
+                }
             }
+            (changed, removed)
+        };
+        let changed_ids = serde_json::to_string(&changed).map_err(error)?;
+        if !changed.is_empty() {
+            tx.execute("INSERT OR IGNORE INTO analysis_asset_keys SELECT a.id,json_extract(a.json,'$.key') FROM json_each(?1) c CROSS JOIN assets a ON a.id=c.value", [&changed_ids]).map_err(error)?;
         }
-        tx.execute("INSERT OR IGNORE INTO analysis_asset_keys SELECT id,json_extract(json,'$.key') FROM assets", []).map_err(error)?;
         // A changed/disappeared source cannot accept an old model result.
         // Explicit exclusions belong to this generation and revision, even while
         // visibility is unavailable. Only a new revision or rebuild retries them.
-        tx.execute("UPDATE jobs SET state='obsolete' WHERE state!='skipped' AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.id=jobs.asset AND a.revision=jobs.revision)", []).map_err(error)?;
+        if !changed.is_empty() || !removed.is_empty() {
+            let removed_ids = serde_json::to_string(&removed).map_err(error)?;
+            super::jobs::obsolete_changed(&tx, &changed_ids, &removed_ids)?;
+        }
         tx.execute("DELETE FROM embedding_vectors WHERE job IN (SELECT id FROM jobs WHERE state='obsolete')",[]).map_err(error)?;
         super::presence::detach_confirmed_removed(&tx, state)?;
-        super::jobs::enqueue_latest(&tx)?;
+        if !changed.is_empty() {
+            super::jobs::enqueue_changed(&tx, &changed_ids)?;
+        }
+        super::jobs::reopen_ready_generations(&tx)?;
         tx.execute("DELETE FROM analysis_asset_keys WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.id=analysis_asset_keys.id) AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.asset=analysis_asset_keys.id AND j.shard IS NOT NULL)", []).map_err(error)?;
         tx.commit().map_err(error)?;
         Ok(true)
