@@ -9,6 +9,7 @@ struct ImmichLockedTimer: Sendable {
     let leaseID: Int64
     let milliseconds: Int64
     let deadlineUnixMilliseconds: Int64
+    let receipt: ShellOperation.Receipt
 }
 
 /// Shares the ordinary runtime without installing a password session in the
@@ -546,7 +547,11 @@ extension ImmichLockedLibrarySession {
                 grantID: timer.grantID,
                 generation: timer.generation,
                 leaseID: timer.leaseID,
-                milliseconds: timer.deadlineUnixMilliseconds
+                deadline: .init(
+                    unixMilliseconds: timer.deadlineUnixMilliseconds,
+                    receivedAt: timer.receipt,
+                    maximumWindow: .milliseconds(timer.milliseconds)
+                )
             )
         }
         let remaining = max(0, timer.deadlineUnixMilliseconds - Int64(Date().timeIntervalSince1970 * 1000))
