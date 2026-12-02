@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 extension AppleShell {
     func importEffect(_ type: String, data: JSONValue, context: ContentPresentationContext) async throws -> JSONValue {
         if type == "importHttp" {
-            let permit = amazonSubmission.permit(deadline: Int64(Date().timeIntervalSince1970 * 1000) + 30000)
+            let permit = amazonSubmission.permit(for: .seconds(30))
             try context.requireOwner(presentationEpoch)
             try context.requireCurrent()
             try Task.checkCancellation()

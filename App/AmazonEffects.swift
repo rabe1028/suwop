@@ -15,8 +15,7 @@ extension AppleShell {
                 )
             }
             try context.requireCurrent()
-            let permit = request.http.method == "GET" ? nil
-                : amazonSubmission.permit(deadline: Int64(Date().timeIntervalSince1970 * 1000) + 30000)
+            let permit = request.http.method == "GET" ? nil : amazonSubmission.permit(for: .seconds(30))
             let response = try await amazonHTTP.execute(request, submission: permit)
             if let authorization = request.http.ordinaryContentAuthorization {
                 _ = try await ordinaryContent.validate(
@@ -62,7 +61,7 @@ extension AppleShell {
                 )
             }
             try context.requireCurrent()
-            permit = amazonSubmission.permit(deadline: Int64(Date().timeIntervalSince1970 * 1000) + 30000)
+            permit = amazonSubmission.permit(for: .seconds(30))
         } catch {
             return try .from(AmazonUploadSubmission(failure: (error as? SuwopError)?.message, submitted: false))
         }
