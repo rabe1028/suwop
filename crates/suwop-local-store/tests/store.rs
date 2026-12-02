@@ -1,63 +1,18 @@
+#[path = "fixtures/catalog.rs"]
+mod catalog_fixture;
+
+use catalog_fixture::{model, state};
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
 use suwop_core::{
-    analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput},
+    analysis::{AnalysisBudget, EmbeddingInput},
     app::SavedLibrary,
-    domain::{
-        AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
-    },
+    domain::{AssetKey, PhotoResource, Provider, ResourceRole, ScanAccess},
 };
 use suwop_local_store::{Store, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
-fn model() -> AnalysisModel {
-    AnalysisModel {
-        name: "fixture".into(),
-        version: "1".into(),
-        preprocessing: "rgb/l2".into(),
-        rendition: "original".into(),
-        dimensions: 4,
-    }
-}
-fn state(count: u32) -> SavedLibrary {
-    SavedLibrary {
-        schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-        apple_scope: "test".into(),
-        snapshots: vec![LibrarySnapshot {
-            provider: Provider::Apple,
-            scope: "test".into(),
-            scanned_at: Some(0.0),
-            access: ScanAccess::Full,
-            assets: (0..count)
-                .map(|i| StoredAsset {
-                    immich_parent_revision: None,
-                    immich_visibility: None,
-                    immich_stack: suwop_core::domain::ImmichStackState::Unknown,
-                    immich_stack_membership: None,
-                    apple_visibility: suwop_core::domain::AppleVisibility::Visible,
-                    key: AssetKey {
-                        provider: Provider::Apple,
-                        scope: "test".into(),
-                        asset_id: i.to_string(),
-                    },
-                    name: format!("{i}.jpg"),
-                    captured_at: None,
-                    modified_at: None,
-                    revision: "1".into(),
-                    resources: vec![],
-                    is_favorite: false,
-                    latitude: None,
-                    longitude: None,
-                    inventory_complete: false,
-                    is_offline: false,
-                    deletion_blockers: vec![],
-                })
-                .collect(),
-        }],
-        ..SavedLibrary::default()
-    }
-}
 fn observe_asset_writes(root: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let db = rusqlite::Connection::open(root.join("catalog.sqlite3"))?;
     db.execute_batch(
@@ -90,6 +45,81 @@ fn persist_unchanged_library_does_not_write_asset_rows() -> Result {
     store.persist(&library)?;
     let writes: u32 = db.query_row("SELECT count(*) FROM asset_writes", [], |r| r.get(0))?;
     assert_eq!(writes, 0, "re-persisted {ASSET_COUNT} unchanged assets");
+    Ok(())
+}
+
+#[test]
+fn persist_unchanged_library_does_not_write_jobs() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    store.register(&model(), &AnalysisBudget::default())?;
+    let mut library = state(2);
+    store.persist(&library)?;
+    library.snapshots[0].assets[0].revision = "2".into();
+    store.persist(&library)?;
+
+    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    db.execute_batch(
+        "CREATE TABLE job_writes(job INTEGER);
+         CREATE TRIGGER job_insert AFTER INSERT ON jobs BEGIN
+           INSERT INTO job_writes VALUES(new.id);
+         END;
+         CREATE TRIGGER job_update AFTER UPDATE ON jobs BEGIN
+           INSERT INTO job_writes VALUES(new.id);
+         END;
+         CREATE TRIGGER job_delete AFTER DELETE ON jobs BEGIN
+           INSERT INTO job_writes VALUES(old.id);
+         END;",
+    )?;
+    let sequence = || {
+        db.query_row(
+            "SELECT seq FROM sqlite_sequence WHERE name='jobs'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+    };
+    let before = sequence()?;
+    store.persist(&library)?;
+    let writes: i64 = db.query_row("SELECT count(*) FROM job_writes", [], |r| r.get(0))?;
+    assert_eq!(
+        (writes, sequence()? - before),
+        (0, 0),
+        "job writes and IDs consumed"
+    );
+    Ok(())
+}
+
+#[test]
+fn persist_queues_changed_new_and_returning_assets() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    let mut library = state(3);
+    store.persist(&library)?;
+    let before = store.pending(&key, 3)?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    assert_eq!(store.status()?[0].state, "ready");
+
+    let mut limited = library.clone();
+    limited.snapshots[0].access = ScanAccess::Limited;
+    limited.snapshots[0].assets.remove(1);
+    store.persist(&limited)?;
+    assert!(store.pending(&key, 3)?.is_empty());
+
+    let assets = &mut library.snapshots[0].assets;
+    assets[0].revision = "2".into();
+    assets.push(state(4).snapshots.remove(0).assets.remove(3));
+    store.persist(&library)?;
+    let pending = store.pending(&key, 32)?;
+    assert_eq!(
+        pending
+            .iter()
+            .map(|j| (j.asset.key.asset_id.as_str(), j.asset.revision.as_str()))
+            .collect::<Vec<_>>(),
+        [("1", "1"), ("0", "2"), ("3", "1")]
+    );
+    assert_eq!(pending[0].id, before[1].id);
     Ok(())
 }
 

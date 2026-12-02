@@ -6,6 +6,8 @@ mod inference;
 mod inference_jobs;
 mod jobs;
 mod presence;
+#[cfg(test)]
+mod save_measurement;
 mod worker;
 
 pub use api::{Command, Request, dispatch};

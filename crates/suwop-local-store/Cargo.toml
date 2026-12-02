@@ -12,6 +12,7 @@ sha2.workspace = true
 rusqlite = { version = "=0.40.1", features = ["bundled"] }
 
 [dev-dependencies]
+rusqlite = { version = "=0.40.1", features = ["trace"] }
 tempfile = "3"
 
 [lints]
