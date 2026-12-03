@@ -165,7 +165,9 @@ import SuwopShell
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
         if ImmichLockedLiveEffects.types.contains(operation.type) {
-            return try await ImmichLockedLiveEffects.execute(operation.type, data: data, access: manager)
+            return try await ImmichLockedLiveEffects.execute(
+                operation.type, data: data, access: manager, receivedAt: operation.receipt
+            )
         }
         switch operation.type {
         case "readState": return try .from(saved)
@@ -185,7 +187,7 @@ import SuwopShell
                 access: .full
             ))
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
-            try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry")
+            try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
         case "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
              "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages", "releaseImmichLockedVideos":
@@ -195,20 +197,20 @@ import SuwopShell
         }
     }
 
-    private func schedule(_ data: JSONValue, expiry: Bool) throws {
+    private func schedule(_ data: JSONValue, expiry: Bool, receivedAt receipt: ShellOperation.Receipt) throws {
         let grant = try data["grantID"].decode(String.self), generation = try data["generation"].decode(Int64.self)
         let lease = try data["leaseID"].decode(Int64.self),
             deadline = try data["deadlineUnixMilliseconds"].decode(Int64.self)
         let delay = try data["milliseconds"].decode(Int64.self)
+        let anchored = NativeSubmissionGate.AnchoredDeadline(
+            unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay)
+        )
         if expiry {
-            manager.deadline(grantID: grant, generation: generation, leaseID: lease, milliseconds: deadline)
+            manager.deadline(grantID: grant, generation: generation, leaseID: lease, deadline: anchored)
         }
         let id = UUID(), captured = timerEpoch
         timers[id] = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(min(
-                delay,
-                max(0, deadline - Int64(Date().timeIntervalSince1970 * 1000))
-            ))) } catch { return }
+            do { try await ContinuousClock().sleep(until: anchored.monotonic, tolerance: .zero) } catch { return }
             guard let self, timerEpoch == captured, !Task.isCancelled,
                   projection?.grantID == grant, projection?.generation == generation,
                   projection?.leaseID == lease else { return }

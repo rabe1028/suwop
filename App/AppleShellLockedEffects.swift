@@ -9,10 +9,14 @@ extension AppleShell {
     ) async throws -> JSONValue {
         let type = operation.type
         if ImmichLockedLiveEffects.types.contains(type) {
-            return try await ImmichLockedLiveEffects.execute(type, data: data, access: immichLockedLiveAccess)
+            return try await ImmichLockedLiveEffects.execute(
+                type, data: data, access: immichLockedLiveAccess, receivedAt: operation.receipt
+            )
         }
         if ImmichLockedVideoEffects.types.contains(type) {
-            return try await ImmichLockedVideoEffects.execute(type, data: data, access: immichLockedVideoAccess)
+            return try await ImmichLockedVideoEffects.execute(
+                type, data: data, access: immichLockedVideoAccess, receivedAt: operation.receipt
+            )
         }
         if ["capturePrivateMediaKey", "drainCapturedPrivateMedia"].contains(type) {
             return try await capturedMediaEffect(type, data: data)
@@ -36,9 +40,11 @@ extension AppleShell {
                 grantID: data["grantID"].decode(String.self),
                 generation: data["generation"].decode(Int64.self),
                 leaseID: data["leaseID"].decode(Int64.self),
-                milliseconds: data["milliseconds"].decode(Int64.self),
-                deadlineUnixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self),
-                receipt: operation.receipt
+                deadline: .init(
+                    unixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self),
+                    receivedAt: operation.receipt,
+                    maximumWindow: .milliseconds(data["milliseconds"].decode(Int64.self))
+                )
             ))
             return .null
         default: throw SuwopError("未知の Immich ロック写真の入出力です。")

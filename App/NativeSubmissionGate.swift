@@ -10,8 +10,8 @@ final class NativeSubmissionGate: Sendable {
         case lockedExpiring(AnchoredDeadline)
     }
 
-    struct AnchoredDeadline: Sendable {
-        fileprivate let monotonic: ContinuousClock.Instant
+    struct AnchoredDeadline: Equatable, Sendable {
+        let monotonic: ContinuousClock.Instant
         let unixMilliseconds: Int64
 
         init(unixMilliseconds: Int64, receivedAt receipt: ShellOperation.Receipt, maximumWindow: Duration? = nil) {
@@ -20,6 +20,10 @@ final class NativeSubmissionGate: Sendable {
             let duration = maximumWindow.map { max(.zero, min(window, $0)) } ?? window
             monotonic = receipt.monotonic + duration
             self.unixMilliseconds = unixMilliseconds
+        }
+
+        func isCurrent(at now: ContinuousClock.Instant) -> Bool {
+            now < monotonic
         }
     }
 
@@ -40,9 +44,13 @@ final class NativeSubmissionGate: Sendable {
     }
 
     func requireCurrent(_ deadline: AnchoredDeadline) throws {
-        guard monotonicNow() < deadline.monotonic, wallClockNow() < deadline.unixMilliseconds else {
+        guard isMonotonicCurrent(deadline), wallClockNow() < deadline.unixMilliseconds else {
             throw CancellationError()
         }
+    }
+
+    func isMonotonicCurrent(_ deadline: AnchoredDeadline) -> Bool {
+        deadline.isCurrent(at: monotonicNow())
     }
 
     func permit(for window: Duration) -> NativeSubmissionPermit {

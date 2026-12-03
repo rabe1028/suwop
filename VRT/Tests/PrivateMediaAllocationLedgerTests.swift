@@ -16,7 +16,7 @@ final class PrivateMediaAllocationLedgerTests: XCTestCase {
             Self.headroom + $0.allocationUnitBytes
         }
         let binding = ownerBinding()
-        let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+        let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
         let one = try first.inspect(binding: binding, freshnessDeadline: deadline)
         let two = try second.inspect(binding: binding, freshnessDeadline: deadline)
         defer { try? first.release(binding: binding, leaseID: one.leaseID)

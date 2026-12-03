@@ -144,7 +144,9 @@ import SuwopShell
             if operation.type == "releaseImmichLockedVideo" {
                 try released.append(data["leaseID"].decode(String.self))
             }
-            return try await ImmichLockedVideoEffects.execute(operation.type, data: data, access: manager)
+            return try await ImmichLockedVideoEffects.execute(
+                operation.type, data: data, access: manager, receivedAt: operation.receipt
+            )
         }
         switch operation.type {
         case "readState": return try .from(saved)
@@ -177,19 +179,21 @@ import SuwopShell
         let lease = try data["leaseID"].decode(Int64.self)
         let deadline = try data["deadlineUnixMilliseconds"].decode(Int64.self)
         let delay = try data["milliseconds"].decode(Int64.self)
+        let anchored = NativeSubmissionGate.AnchoredDeadline(
+            unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay)
+        )
         if expiry {
             manager.deadline(
                 grantID: grant,
                 generation: generation,
                 leaseID: lease,
-                deadline: .init(unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay))
+                deadline: anchored
             )
         }
         let id = UUID()
         timers[id] = Task { [weak self] in
             do {
-                let remaining = max(0, deadline - Int64(Date().timeIntervalSince1970 * 1000))
-                try await Task.sleep(for: .milliseconds(min(delay, remaining)))
+                try await ContinuousClock().sleep(until: anchored.monotonic, tolerance: .zero)
                 try Task.checkCancellation()
                 guard let self else { return }
                 defer { timers.removeValue(forKey: id) }

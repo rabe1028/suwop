@@ -10,12 +10,16 @@ import SuwopShell
     static func execute(
         _ type: String,
         data: JSONValue,
-        access: ImmichLockedLiveNativeAccess
+        access: ImmichLockedLiveNativeAccess,
+        receivedAt: ShellOperation.Receipt
     ) async throws -> JSONValue {
         switch type {
         case "inspectImmichLockedLiveStorage": return try await .from(access.inspect(
                 data["pending"].decode(ImmichLockedLivePending.self),
-                deadline: data["quoteDeadlineUnixMilliseconds"].decode(Int64.self)
+                deadline: .init(
+                    unixMilliseconds: data["quoteDeadlineUnixMilliseconds"].decode(Int64.self),
+                    receivedAt: receivedAt
+                )
             ))
         case "readImmichLockedLiveMember": return try await .from(access.read(
                 data["read"].decode(ImmichLockedLiveRead.self)

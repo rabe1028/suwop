@@ -14,7 +14,7 @@ final class PrivateVideoFiles: Sendable {
         let binding: PrivateVideoBinding
         let leaseID: String
         let nonce: String
-        let deadline: Int64
+        let freshness: NativeSubmissionGate.AnchoredDeadline
         let volume: PrivateVideoVolume.Measurement
     }
 
@@ -33,6 +33,7 @@ final class PrivateVideoFiles: Sendable {
     private let ledger: PrivateMediaAllocationLedger
     private let volume: PrivateVideoVolume
     private let namespace: PrivateVideoNamespace
+    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
     private let records = OSAllocatedUnfairLock(initialState: [String: Record]())
 
     convenience init(root explicitRoot: URL? = nil) throws {
@@ -43,10 +44,17 @@ final class PrivateVideoFiles: Sendable {
         convenience init(
             testingRoot: URL,
             ledger: PrivateMediaAllocationLedger = PrivateMediaAllocationLedger(),
+            monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
             availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64,
             unlink: @escaping @Sendable (URL) throws -> Void = PrivateVideoFiles.removeDirectory
         ) throws {
-            try self.init(root: testingRoot, ledger: ledger, measurementProvider: availableBytes, unlink: unlink)
+            try self.init(
+                root: testingRoot,
+                ledger: ledger,
+                measurementProvider: availableBytes,
+                monotonicNow: monotonicNow,
+                unlink: unlink
+            )
         }
     #endif
 
@@ -54,11 +62,13 @@ final class PrivateVideoFiles: Sendable {
         root explicitRoot: URL?,
         ledger: PrivateMediaAllocationLedger,
         measurementProvider: (@Sendable (PrivateVideoVolume.Measurement) throws -> Int64)?,
+        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         unlink: @escaping @Sendable (URL) throws -> Void
     ) throws {
         self.ledger = ledger
         unlinkDirectory = unlink
         self.measurementProvider = measurementProvider
+        self.monotonicNow = monotonicNow
         let root: URL = if let explicitRoot {
             explicitRoot
         } else {
@@ -74,7 +84,9 @@ final class PrivateVideoFiles: Sendable {
     }
 
     func inspect(
-        binding: PrivateVideoBinding, freshnessDeadline: Int64, inspectionOwnerID: UUID = UUID()
+        binding: PrivateVideoBinding,
+        freshnessDeadline: NativeSubmissionGate.AnchoredDeadline,
+        inspectionOwnerID: UUID = UUID()
     ) throws -> Quote {
         try records.withLock { state in
             let leaseID = UUID().uuidString
@@ -109,7 +121,7 @@ final class PrivateVideoFiles: Sendable {
                     binding: binding,
                     leaseID: leaseID,
                     nonce: UUID().uuidString,
-                    deadline: freshnessDeadline,
+                    freshness: freshnessDeadline,
                     volume: measured
                 )
                 record.quote = quote
@@ -145,7 +157,8 @@ final class PrivateVideoFiles: Sendable {
         try records.withLock { state in
             guard let record = state[facts.leaseID], record.binding == binding,
                   record.quote?.nonce == facts.measurementNonce,
-                  record.quote?.deadline == facts.deadlineUnixMilliseconds else { throw CancellationError() }
+                  record.quote?.freshness.unixMilliseconds == facts.deadlineUnixMilliseconds
+            else { throw CancellationError() }
             guard let quote = record.quote else { throw CancellationError() }
             return quote
         }
@@ -162,7 +175,8 @@ final class PrivateVideoFiles: Sendable {
     func commit(quote: Quote, budget: PrivateVideoAllocation.Budget) throws {
         try records.withLock { state in
             guard let record = state[quote.leaseID], record.binding == quote.binding,
-                  record.quote?.nonce == quote.nonce, now() < quote.deadline,
+                  let stored = record.quote, stored.nonce == quote.nonce,
+                  stored.freshness.isCurrent(at: monotonicNow()),
                   quote.volume.allocationUnitBytes == budget.unit else { throw CancellationError() }
             try ledger.admit(
                 owner: record.owner,
@@ -178,19 +192,23 @@ final class PrivateVideoFiles: Sendable {
         }
     }
 
-    func append(_ bytes: Data, quote: Quote, deadline: Int64) throws {
-        try appendAuthorized(bytes, quote: quote, deadline: deadline)
-    }
+    #if SUWOP_VRT
+        func append(_ bytes: Data, quote: Quote, deadline: NativeSubmissionGate.AnchoredDeadline) throws {
+            try appendAuthorized(bytes, quote: quote, deadline: deadline)
+        }
+    #endif
 
     func append(_ bytes: Data, quote: Quote, acquisition: PrivateVideoAcquisition) throws {
         // Hold execution authority through the actual file write; renewal never resets the fixed budget/counters.
         try acquisition.authorized { try appendAuthorized(bytes, quote: quote) }
     }
 
-    private func appendAuthorized(_ bytes: Data, quote: Quote, deadline: Int64? = nil) throws {
+    private func appendAuthorized(
+        _ bytes: Data, quote: Quote, deadline: NativeSubmissionGate.AnchoredDeadline? = nil
+    ) throws {
         try records.withLock { state in
             guard let record = state[quote.leaseID], record.binding == quote.binding,
-                  record.quote?.nonce == quote.nonce, deadline.map({ now() < $0 }) ?? true
+                  record.quote?.nonce == quote.nonce, deadline.map({ $0.isCurrent(at: monotonicNow()) }) ?? true
             else {
                 throw CancellationError()
             }
@@ -269,10 +287,6 @@ final class PrivateVideoFiles: Sendable {
             capacityClass: actual.capacityClass,
             volumeIdentifier: actual.volumeIdentifier
         )
-    }
-
-    private func now() -> Int64 {
-        Int64(Date().timeIntervalSince1970 * 1000)
     }
 }
 

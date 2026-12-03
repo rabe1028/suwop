@@ -192,7 +192,7 @@ final class PrivateVideoSharedConsumerTests: XCTestCase {
         second.activate(sceneID: pending.sceneID)
         second.expect(requestID: pending.requestID)
         try await second.receive(fixture.runtime.snapshot().view.immichLockedView)
-        let quote = try await second.inspect(pending)
+        let quote = try await second.inspect(pending, receivedAt: .init())
         do { try await body(second, quote) } catch {
             second.invalidate()
             await second.joinCleanup()

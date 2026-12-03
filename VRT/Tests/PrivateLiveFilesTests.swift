@@ -175,7 +175,7 @@ final class PrivateLiveFilesTests: XCTestCase {
         )
         let owner = PrivateLiveOwner(id: UUID(), epoch: UUID())
         let binding = PrivateLiveFilesFixture.binding()
-        XCTAssertThrowsError(try files.inspect(binding: binding, owner: owner, deadline: .max))
+        XCTAssertThrowsError(try files.inspect(binding: binding, owner: owner, deadline: .testDeadline()))
         XCTAssertTrue(files.retainedForTesting(owner: owner))
         fail.withLock { $0 = false }
         try files.release(binding: binding, owner: owner, leaseID: nil)
@@ -192,7 +192,7 @@ private final class PrivateLiveFilesFixture: Sendable {
     let owner = PrivateLiveOwner(id: UUID(), epoch: UUID())
     let quote: PrivateLiveFiles.Quote
     let acquisition: PrivateMediaAcquisition
-    let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+    let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
     var unit: Int64 {
         quote.volume.allocationUnitBytes
     }

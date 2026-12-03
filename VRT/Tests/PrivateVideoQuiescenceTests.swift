@@ -258,7 +258,7 @@ final class PrivateVideoQuiescenceTests: XCTestCase {
     ) async throws {
         let data: JSONValue = try .object(["key": .from(key), "pending": .from(pending)])
         _ = try await ImmichLockedVideoEffects.execute(
-            "quiesceImmichLockedVideo", data: data, access: fixture.shell.immichLockedVideoAccess
+            "quiesceImmichLockedVideo", data: data, access: fixture.shell.immichLockedVideoAccess, receivedAt: .init()
         )
     }
 
