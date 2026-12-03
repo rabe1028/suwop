@@ -24,9 +24,20 @@ CORRUPT = "synthetic corrupt xcresult value"
 SHIMS = r"""
 uname() { case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac; }
 mise() { :; }
+sleep() {
+    if [[ "$1:$MOCK_RESULT" == 1:settling-shutdown ]]; then
+        touch primary-shutdown-settled
+    elif [[ "$1:$MOCK_RESULT" == 1:stuck-shutdown ]]; then
+        # Advance the polling deadline without adding seconds to the infra suite.
+        SECONDS=$((SECONDS + 20))
+    else
+        command sleep "$@"
+    fi
+}
 simslim() {
     if [[ "$1" == --version ]]; then echo 'simslim 0.12.2';
-    elif [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ]]; then return 65
+    elif [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ||
+        "$MOCK_RESULT" == both-shutdown ]]; then return 65
     elif [[ ( "$MOCK_RESULT" == orphan || "$MOCK_RESULT" == stuck-worker ) &&
         "$1:$2" == on:MOCK-VRT-DEVICE ]]; then
         "$MOCK_PYTHON" -B -c '
@@ -76,6 +87,14 @@ uv() {
             if [[ "$MOCK_RESULT" == stuck-delete && "$3" == delete ]]; then
                 shift 2
                 "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" bounded-simctl 1 "$@"
+            elif [[ "$MOCK_RESULT" == *-shutdown && "$3:$4" == shutdown:MOCK-VRT-DEVICE ]]; then
+                local shutdown_timeout=1
+                if [[ "$MOCK_RESULT" == interrupted-shutdown ]] &&
+                    [[ -e primary-shutdown-requested ]]; then
+                    shutdown_timeout=8
+                fi
+                shift 2
+                "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" bounded-simctl "$shutdown_timeout" "$@"
             else
                 "$MOCK_PYTHON" -B "$MOCK_SCRIPTS/$helper" "$@"
             fi
@@ -109,7 +128,17 @@ case "$1:$2" in
         if [[ "$MOCK_RESULT" == create && -e create-started && ! -e worker-installed ]]; then
             echo 'worker not published' >&2
         fi
-        echo '{}'
+        if [[ "$MOCK_RESULT" == *-shutdown ]]; then
+            state=Booted
+            if [[ "$MOCK_RESULT" == settling-shutdown && -e primary-shutdown-requested ]]; then
+                state='Shutting Down'
+                if [[ -e primary-shutdown-settled ]]; then state=Shutdown; fi
+            fi
+            device='"udid":"MOCK-VRT-DEVICE"'
+            printf '{"devices":{"mock-runtime":[{%s,"state":"%s"}]}}\n' "$device" "$state"
+        else
+            echo '{}'
+        fi
         ;;
     simctl:create)
         if [[ "$MOCK_RESULT" == create ]]; then
@@ -121,6 +150,35 @@ case "$1:$2" in
         echo MOCK-SECOND-DEVICE
         ;;
     simctl:shutdown)
+        if [[ "$3" == MOCK-VRT-DEVICE ]]; then
+            case "$MOCK_RESULT" in
+                slow-shutdown)
+                    if [[ ! -e primary-shutdown-requested ]]; then
+                        touch primary-shutdown-requested
+                        exec sleep 15
+                    fi
+                    ;;
+                settling-shutdown)
+                    if [[ ! -e primary-shutdown-requested ]]; then
+                        touch primary-shutdown-requested
+                        exec sleep 15
+                    fi
+                    echo 'already shutting down' >&2
+                    exit 65
+                    ;;
+                stuck-shutdown|both-shutdown) exec sleep 15 ;;
+                interrupted-shutdown)
+                    if [[ ! -e primary-shutdown-requested ]]; then
+                        touch primary-shutdown-requested
+                        exec sleep 15
+                    fi
+                    touch primary-recovery-started
+                    read -r release || exit 99
+                    [[ "$release" == continue ]] || exit 99
+                    touch primary-recovery-finished
+                    ;;
+            esac
+        fi
         if [[ "$MOCK_RESULT" == orphan && -f worker-child-pid ]] &&
             kill -0 "$(cat worker-child-pid)" 2>/dev/null; then
             touch child-alive-at-shutdown
@@ -130,6 +188,10 @@ case "$1:$2" in
     simctl:delete)
         [[ "$3" == MOCK-SECOND-DEVICE ]] || exit 99
         echo delete-started
+        if [[ "$MOCK_RESULT" == both-shutdown ]]; then
+            echo 'synthetic secondary delete failure' >&2
+            exit 65
+        fi
         if [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ]]; then
             echo $$ > delete-pid
             touch delete-started
@@ -318,6 +380,86 @@ class CompareFailureTests(unittest.TestCase):
     def test_unconfirmed_creation_blocks_photokit(self):
         self.check_worker_transition(None, "create", "create-started")
 
+    def test_host_handoff_waits_for_slow_shutdown_and_rejects_stuck_shutdown(self):
+        for scenario in ("slow-shutdown", "settling-shutdown", "stuck-shutdown"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                script, env = self.fixture(root, scenario, "{}")
+                output = root / "github-output"
+                result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                    ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                    cwd=root,
+                    env={**env, "GITHUB_OUTPUT": str(output)},
+                    capture_output=True,
+                    text=True,
+                    timeout=12,
+                )
+                (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+                shutdown = (artifacts / "shutdown.log").read_text()
+                if scenario == "slow-shutdown":
+                    self.assertIn("simctl shutdown timed out", shutdown)
+                    self.assertTrue(shutdown.endswith("shutdown MOCK-VRT-DEVICE\n"), result.stderr)
+                    self.assertEqual(output.read_text(), "simulators-stopped=true\n")
+                elif scenario == "settling-shutdown":
+                    self.assertIn("already shutting down", shutdown)
+                    self.assertTrue((root / "primary-shutdown-settled").exists(), result.stderr)
+                    self.assertEqual(output.read_text(), "simulators-stopped=true\n")
+                else:
+                    self.assertIn("simctl shutdown timed out", shutdown)
+                    self.assertIn("not confirmed shut down", shutdown)
+                    self.assertFalse(output.exists())
+                self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
+                self.assertFalse((root / "DerivedData/VRT.lock").exists())
+
+    def test_cancellation_during_primary_shutdown_recovery_blocks_handoff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script, env = self.fixture(root, "interrupted-shutdown", "{}")
+            output = root / "github-output"
+            with subprocess.Popen(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                cwd=root,
+                env={**env, "GITHUB_OUTPUT": str(output)},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                text=True,
+            ) as process:
+                try:
+                    self.wait_for_transition(root / "primary-recovery-started", process)
+                    os.kill(process.pid, signal.SIGTERM)
+                    log, _ = process.communicate(input="continue\n", timeout=10)
+                finally:
+                    if process.poll() is None:
+                        os.killpg(process.pid, signal.SIGKILL)
+            self.assertEqual(process.returncode, 143, log)
+            self.assertTrue((root / "primary-recovery-finished").exists(), log)
+            self.assertFalse(output.exists())
+            self.assertFalse((root / "DerivedData/VRT.lock").exists())
+
+    def test_primary_shutdown_failure_is_reported_after_failed_secondary_delete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script, env = self.fixture(root, "both-shutdown", "{}")
+            output = root / "github-output"
+            result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                ["/bin/bash", str(script), "--ci-lane", "host-snapshots"],
+                cwd=root,
+                env={**env, "GITHUB_OUTPUT": str(output), "SUWOP_VRT_HOST_WORKERS": "2"},
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("VRT simulator shutdown failed; inspect shutdown.log.", result.stderr)
+            self.assertFalse(output.exists())
+            (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+            self.assertIn("simctl shutdown timed out", (artifacts / "shutdown.log").read_text())
+            self.assertIn(
+                "synthetic secondary delete failure", (artifacts / "second-delete.log").read_text()
+            )
+
     def test_stuck_delete_is_bounded_and_blocks_photokit(self):
         for stale_worker in (False, True):
             with self.subTest(stale_worker=stale_worker):
@@ -404,7 +546,7 @@ class CompareFailureTests(unittest.TestCase):
             if marker.exists():
                 return
             time.sleep(0.02)
-        self.fail(f"secondary simulator did not reach {marker.name}")
+        self.fail(f"simulator did not reach {marker.name}")
 
     def test_compare_failure_prints_only_bounded_case_identifiers_and_keeps_raw_result(self):
         registered = enumerate_inventory(lanes.read(ENUMERATION))

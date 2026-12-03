@@ -100,17 +100,34 @@ remove_second_device() (
     bounded_simctl 5 shutdown "$SECOND_DEVICE" > "$ARTIFACTS/$label-shutdown.log" 2>&1 || true
     bounded_simctl 5 delete "$SECOND_DEVICE" > "$ARTIFACTS/$label-delete.log" 2>&1
 )
+confirm_primary_shutdown() {
+    bounded_simctl 5 list devices --json |
+        uv run --no-project python scripts/vrt.py require-stopped-device "$UDID"
+}
+retry_primary_shutdown() {
+    local deadline=$((SECONDS + 20))
+    [[ "$cleanup_interrupt" == 0 ]] || return 1
+    if bounded_simctl 5 shutdown "$UDID"; then
+        [[ "$cleanup_interrupt" == 0 ]]
+        return
+    fi
+    # The daemon may still be handling the first shutdown request.
+    while [[ "$cleanup_interrupt" == 0 && "$SECONDS" -lt "$deadline" ]]; do
+        if confirm_primary_shutdown; then
+            [[ "$cleanup_interrupt" == 0 ]]
+            return
+        fi
+        if [[ "$cleanup_interrupt" == 0 && "$SECONDS" -lt "$deadline" ]]; then sleep 1; fi
+    done
+    return 1
+}
 teardown_devices() (
     # Preserve cleanup across group cancellation, including direct Make runs.
     # Each simctl command has its own deadline so later cleanup still runs.
     trap '' INT TERM
-    local status=0
+    local status=0 primary_status=0
     if ! bounded_simctl 5 shutdown "$UDID" > "$ARTIFACTS/shutdown.log" 2>&1; then
-        if ! (bounded_simctl 5 list devices --json |
-            uv run --no-project python scripts/vrt.py require-stopped-device "$UDID") >> "$ARTIFACTS/shutdown.log" 2>&1; then
-            echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
-            status=1
-        fi
+        if ! confirm_primary_shutdown >> "$ARTIFACTS/shutdown.log" 2>&1; then primary_status=2; fi
     fi
     if [[ -z "$SECOND_DEVICE" && -n "$SECOND_DEVICE_NAME" ]]; then
         # Recover a device that was created before its UUID was assigned.
@@ -130,16 +147,33 @@ teardown_devices() (
     if [[ -n "$SECOND_DEVICE" ]] && ! remove_second_device second; then
         status=1
     fi
-    return "$status"
+    # Status 2 means only the primary is still unconfirmed.
+    if [[ "$status" != 0 ]]; then
+        if [[ "$primary_status" != 0 ]]; then
+            echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
+        fi
+        return "$status"
+    fi
+    return "$primary_status"
 )
 cleanup() {
-    local status=$? cleanup_interrupt=0 workers_stopped=1
+    local status=$? cleanup_interrupt=0 workers_stopped=1 teardown_status=0
     if [[ "$status" == 130 || "$status" == 143 ]]; then cleanup_interrupt=$status; fi
     trap 'cleanup_interrupt=130' INT
     trap 'cleanup_interrupt=143' TERM
     stop_worker "$FIRST_WORKER_PID" || workers_stopped=0
     stop_worker "$SECOND_WORKER_PID" || workers_stopped=0
-    if ! teardown_devices || [[ "$workers_stopped" != 1 ]]; then
+    teardown_devices || teardown_status=$?
+    if [[ "$teardown_status" == 2 ]]; then
+        # Retry in the parent so its signal trap can stop recovery between short calls.
+        if [[ "$workers_stopped" == 1 ]] &&
+            retry_primary_shutdown >> "$ARTIFACTS/shutdown.log" 2>&1; then
+            teardown_status=0
+        else
+            echo 'VRT simulator shutdown failed; inspect shutdown.log.' >&2
+        fi
+    fi
+    if [[ "$teardown_status" != 0 || "$workers_stopped" != 1 ]]; then
         status=1
         PASSED=0
     elif [[ "$LANE" == host-snapshots && -n "${GITHUB_OUTPUT:-}" ]]; then
