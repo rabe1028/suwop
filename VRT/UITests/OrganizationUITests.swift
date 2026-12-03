@@ -19,12 +19,11 @@ final class OrganizationUITests: XCTestCase {
 
     @MainActor private func openReviewRevocation(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-fixture", "--revoke-on-preview"] + (large ? ["--large-text"] : [])
+        app.launchArguments = ["--organization-fixture", "--revoke-on-preview", "--start-at-organization-browser"]
+            + (large ? ["--large-text"] : [])
         app.launch()
-        XCTAssertTrue(app.buttons["photo-a"].waitUntilPresent(timeout: 30))
+        XCTAssertTrue(app.navigationBars["見つける"].waitUntilPresent(timeout: 30))
         XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
-        app.tabBars.buttons["コレクション"].tap()
-        openOrganizationBrowser(in: app)
         let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "organizationPlace-"))
             .firstMatch
         tapVisible(group, in: app)

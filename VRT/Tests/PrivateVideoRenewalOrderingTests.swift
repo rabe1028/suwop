@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
@@ -37,7 +38,22 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
     }
 
     @MainActor func testRenewedAcquisitionCannotCommitExpiredInitialStorageQuote() async throws {
-        try await withFixture { fixture, model in
+        try await verifyRenewedQuoteCommit(atExpiry: false)
+        try await verifyRenewedQuoteCommit(atExpiry: true)
+    }
+
+    @MainActor private func verifyRenewedQuoteCommit(atExpiry: Bool) async throws {
+        let clock = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "VRT-video-quote-" + UUID().uuidString
+        )
+        let files = try PrivateVideoFiles(
+            testingRoot: root,
+            monotonicNow: { clock.withLock { $0 ?? .now } },
+            availableBytes: { $0.availableBytes }
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await withFixture(controlTimers: true, files: files) { fixture, model in
             fixture.omitAcquisitionSchedules = true
             var held: CheckedContinuation<Void, Never>?
             defer { held?.resume()
@@ -47,15 +63,29 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
             try fixture.play()
             try await fixture.settle { held != nil }
             let quoteDeadline = try XCTUnwrap(fixture.storageQuoteDeadline)
+            try await releaseScheduledCheck(fixture, model: model)
             try await wait {
                 fixture.shell.immichLockedVideoAccess.currentAcquisitionLeaseID == 2
                     && model.immichLocked.projection?.videoAcquisition?.acknowledgedLeaseID == 2
             }
-            XCTAssertGreaterThanOrEqual(Int64(Date().timeIntervalSince1970 * 1000), quoteDeadline)
             XCTAssertEqual(fixture.appliedRenewals, 1)
+            XCTAssertEqual(fixture.transport.requests, 0)
+            let ticket = try XCTUnwrap(fixture.lastReadTicket)
+            let quote = try files.quote(binding: PrivateVideoBinding(ticket.pending), facts: ticket.storage)
+            XCTAssertEqual(quote.freshness.unixMilliseconds, quoteDeadline)
+            // Advance only the allocator clock to the original quote's anchored boundary.
+            let now = atExpiry ? quote.freshness.monotonic : quote.freshness.monotonic - .milliseconds(1)
+            clock.withLock { $0 = now }
             let gate = held
             held = nil
             gate?.resume()
+            if !atExpiry {
+                try await fixture.settle { model.immichLocked.projection?.video != nil }
+                XCTAssertEqual(fixture.transport.requests, 1)
+                XCTAssertEqual(fixture.completedReadLeaseID, 2)
+                XCTAssertEqual(fixture.preparationRequests, 1)
+                return
+            }
             try await fixture.settle {
                 fixture.videoReadFailure != nil && fixture.shell.immichLockedVideoAccess.quotedVideoCount == 0
             }
@@ -259,9 +289,10 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
 
     @MainActor private func withFixture(
         controlTimers: Bool = false,
+        files: PrivateVideoFiles? = nil,
         _ body: @MainActor (PrivateVideoFixture, LibraryModel) async throws -> Void
     ) async throws {
-        let fixture = try PrivateVideoFixture()
+        let fixture = try PrivateVideoFixture(files: files)
         do {
             let model = try await fixture.start()
             if !controlTimers {

@@ -23,7 +23,18 @@ UDID="$(xcrun simctl list --json | uv run --no-project python scripts/vrt.py dev
 if [[ -z "$UDID" ]]; then
     UDID="$(xcrun simctl create "$(uv run --no-project python scripts/vrt.py name)" "$(config device)" "$(config runtime)")"
 fi
-bash scripts/build-rust-apple.sh --simulator
+if [[ "${SUWOP_SIMULATOR_RUST_REUSE:-0}" == 1 ]] && producer="$(env -u SDKROOT uv run --no-project python -B scripts/simulator_rust.py restore)"; then
+    printf 'Using equivalent simulator Rust input built at %s\n' "$producer"
+else
+    bash scripts/build-rust-apple.sh --simulator
+    if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_EVENT_NAME:-}" == push && "${SUWOP_SIMULATOR_RUST_REUSE:-0}" == 1 ]]; then
+        if artifact="$(env -u SDKROOT uv run --no-project python -B scripts/simulator_rust.py stage)"; then
+            printf 'rust-artifact=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
+        else
+            echo '::warning::Simulator Rust input could not be retained for reuse.'
+        fi
+    fi
+fi
 xcodegen generate
 COMMON=(
     -clonedSourcePackagesDirPath "$PWD/DerivedData/SourcePackages" -project Suwop.xcodeproj

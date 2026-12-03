@@ -155,7 +155,11 @@ private struct OrganizationFixtureGallery: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(model.isBusy ? "busy" : "ready").font(.caption).accessibilityIdentifier("fixtureStatus")
-            GalleryView(model: model)
+            if CommandLine.arguments.contains("--start-at-organization-browser") {
+                GalleryView(organizationFixtureModel: model)
+            } else {
+                GalleryView(model: model)
+            }
         }
     }
 }

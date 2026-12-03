@@ -31,6 +31,14 @@ struct GalleryView: View {
         self.sceneID = sceneID
     }
 
+    #if SUWOP_VRT && os(iOS)
+        init(organizationFixtureModel model: LibraryModel) {
+            self.init(model: model)
+            _tab = State(initialValue: 1)
+            _showOrganization = State(initialValue: true)
+        }
+    #endif
+
     private var selection: [UnifiedPhoto] {
         model.selectedGalleryPhotos
     }

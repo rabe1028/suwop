@@ -256,6 +256,9 @@ jobs:
     name: iOS test build
     runs-on: macos-26
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
     outputs:
       simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
     env:
@@ -272,6 +275,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+          apple-compiler-cache: 'true'
           mise-tools: uv xcodegen
       - name: Configure Swift cache
         id: swift-cache
@@ -297,9 +301,12 @@ jobs:
           key: ${{ steps.swift-cache.outputs.key }}
           restore-keys: ${{ steps.swift-cache.outputs.fallback }}
       - name: Build simulator tests
+        id: build-simulator-tests
         env:
+          GH_TOKEN: ${{ github.token }}
           XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
           SUWOP_DEFER_PHOTOKIT: '1'
+          SUWOP_SIMULATOR_RUST_REUSE: '1'
         run: make simulator-products
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
@@ -313,6 +320,20 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      - name: Retain simulator Rust from main
+        id: retain-simulator-rust
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.build-simulator-tests.outputs.rust-artifact != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.build-simulator-tests.outputs.rust-artifact }}
+          path: Generated/SimulatorRustReuse/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - name: Confirm simulator Rust publication
+        if: steps.retain-simulator-rust.outcome == 'success' && steps.retain-simulator-rust.outputs.artifact-id != ''
+        run: echo 'Simulator Rust cache artifact published.'
       # Each week main seeds a fresh store to avoid carrying forward stale compiler objects.
       - name: Save Swift cache
         if: github.ref == 'refs/heads/main' && steps.restore-swift.outputs.cache-hit != 'true'
