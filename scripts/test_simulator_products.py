@@ -1,6 +1,7 @@
 """Prebuilt simulator products: runtime-only staging, source binding and lane environment."""
 
 import plistlib
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,6 +118,47 @@ class ProductTests(unittest.TestCase):
         run, app = products.prepare_photokit(self.output)
         self.assertEqual(run.name, "SuwopPhotoKit_iphonesimulator26.4-arm64.xctestrun")
         self.assertEqual(app.name, "SuwopPhotoKitHost.app")
+
+    def deferred(self):
+        framework = self.root / "Generated" / products.RUST_FRAMEWORK
+        library = framework / products.SIMULATOR_SLICE
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b"archive")
+        (framework / "Info.plist").write_bytes(plistlib.dumps({"CFBundlePackageType": "XFWK"}))
+        products.stage(self.output, defer_photokit=True)
+        shutil.rmtree(framework)
+        return framework
+
+    def test_deferred_photokit_stages_verified_rust_without_the_native_test_bundle(self):
+        framework = self.deferred()
+        self.assertFalse(list(self.output.glob("SuwopPhotoKit_*.xctestrun")))
+        self.assertFalse((self.output / products.PLATFORM / "SuwopPhotoKitHost.app").exists())
+        self.assertFalse((self.output / products.PLATFORM / "libsuwop_ffi.a").exists())
+        products.prepare_vrt(self.output, self.root / "captures")
+        products.prepare_photokit_rust(self.output)
+        products.prepare_photokit_rust(self.output)
+        self.assertEqual((framework / products.SIMULATOR_SLICE).read_bytes(), b"archive")
+
+    def test_deferred_photokit_rejects_another_revision_and_same_size_corruption(self):
+        framework = self.deferred()
+        with (
+            patch.object(products, "identity", lambda: {**IDENTITY, "head": "c" * 40}),
+            self.assertRaisesRegex(ValueError, "another source"),
+        ):
+            products.prepare_photokit_rust(self.output)
+        (self.output / products.RUST_FRAMEWORK / products.SIMULATOR_SLICE).write_bytes(b"ARCHIVE")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            products.prepare_photokit_rust(self.output)
+        self.assertFalse(framework.exists())
+
+    def test_deferred_photokit_keeps_a_different_existing_framework_intact(self):
+        framework = self.deferred()
+        products.prepare_photokit_rust(self.output)
+        library = framework / products.SIMULATOR_SLICE
+        library.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Existing PhotoKit Rust framework"):
+            products.prepare_photokit_rust(self.output)
+        self.assertEqual(library.read_bytes(), b"changed")
 
     def test_duplicate_scheme_is_rejected_before_staging(self):
         folder = self.root / products.BUILD_PRODUCTS

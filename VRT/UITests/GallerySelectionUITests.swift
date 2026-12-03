@@ -130,14 +130,11 @@ final class GallerySelectionUITests: XCTestCase {
 
     @MainActor private func count(_ expected: Int, in app: XCUIApplication) {
         let label = app.staticTexts["gallerySelectionCount"]
-        let predicate = NSPredicate(format: "label == %@", "\(expected) 件を選択")
-        expectation(for: predicate, evaluatedWith: label)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { label.exists && label.label == "\(expected) 件を選択" })
     }
 
     @MainActor private func selected(_ element: XCUIElement, _ expected: Bool) {
-        expectation(for: NSPredicate(format: "selected == %@", NSNumber(value: expected)), evaluatedWith: element)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { element.exists && element.isSelected == expected })
     }
 
     @MainActor private func favorite(in app: XCUIApplication, expected: String) {
@@ -145,12 +142,8 @@ final class GallerySelectionUITests: XCTestCase {
         let before = writes.label
         app.buttons["選択した写真の操作"].tap()
         app.buttons["お気に入りに追加"].tap()
-        expectation(for: NSPredicate(format: "label != %@", before), evaluatedWith: writes)
-        waitForExpectations(timeout: 10)
-        expectation(
-            for: NSPredicate(format: "label == %@", expected),
-            evaluatedWith: app.staticTexts["fixtureFavoriteKeys"]
-        )
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { writes.exists && writes.label != before })
+        let keys = app.staticTexts["fixtureFavoriteKeys"]
+        XCTAssertTrue(waitUntilUI(timeout: 10) { keys.exists && keys.label == expected })
     }
 }

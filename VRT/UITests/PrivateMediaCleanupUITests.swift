@@ -208,11 +208,16 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         for towardBottom in [!towardTop, towardTop] {
             for step in 0 ... 8 {
                 let authentication = app.collectionViews["immichLockedAuthenticationForm"]
-                let content = app.collectionViews["immichLockedContentList"]
-                let list = authentication.exists ? authentication : content
-                guard list.exists else {
-                    XCTFail("Missing exact C1 Form or content List viewport")
-                    return false
+                let list: XCUIElement
+                if authentication.exists {
+                    list = authentication
+                } else {
+                    let content = app.collectionViews["immichLockedContentList"]
+                    guard content.exists else {
+                        XCTFail("Missing exact C1 Form or content List viewport")
+                        return false
+                    }
+                    list = content
                 }
                 let measured = usableViewport(list: list, app: app)
                 let viewport = measured.rect
@@ -224,7 +229,8 @@ final class PrivateMediaCleanupUITests: XCTestCase {
                 }
                 let exists = element.exists
                 let frame = exists ? element.frame : .zero
-                if exists, !frame.isEmpty, viewport.contains(frame), element.isHittable {
+                let hittable = exists && element.isHittable
+                if !frame.isEmpty, viewport.contains(frame), hittable {
                     return true
                 }
                 guard step < 8 else { break }
@@ -232,15 +238,12 @@ final class PrivateMediaCleanupUITests: XCTestCase {
                 let startY = viewport.midY + displacement / 2
                 let endY = viewport.midY - displacement / 2
                 attempts.append("attempt=\(attempts.count + 1) target=\(frame) exists=\(exists)"
-                    + " hittable=\(exists && element.isHittable) \(measured.description)"
+                    + " hittable=\(hittable) \(measured.description)"
                     + " drag=\(displacement) startY=\(startY) endY=\(endY)")
                 let origin = list.coordinate(withNormalizedOffset: .zero)
-                let start = origin.withOffset(CGVector(
-                    dx: viewport.minX + 8 - list.frame.minX, dy: startY - list.frame.minY
-                ))
-                let end = origin.withOffset(CGVector(
-                    dx: viewport.minX + 8 - list.frame.minX, dy: endY - list.frame.minY
-                ))
+                let offsetX = viewport.minX + 8 - measured.listFrame.minX
+                let start = origin.withOffset(CGVector(dx: offsetX, dy: startY - measured.listFrame.minY))
+                let end = origin.withOffset(CGVector(dx: offsetX, dy: endY - measured.listFrame.minY))
                 start.press(
                     forDuration: 0.1,
                     thenDragTo: end,
@@ -257,6 +260,7 @@ final class PrivateMediaCleanupUITests: XCTestCase {
 
     private struct MeasuredViewport {
         let rect: CGRect
+        let listFrame: CGRect
         let description: String
     }
 
@@ -284,6 +288,7 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         viewport.size.height = max(0, bottom - viewport.minY)
         return MeasuredViewport(
             rect: viewport,
+            listFrame: listFrame,
             description: "list=\(listFrame) app=\(appFrame) nav=\(navFrame)"
                 + " keyboard=\(keyboardFrame) assistant=\(assistantFrame) viewport=\(viewport)"
         )

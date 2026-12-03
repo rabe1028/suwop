@@ -6,11 +6,11 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import verify
 import vrt
+from actions_jobs import carried_job
 from vrt_test_inventory import (
     BUNDLES,
     UI_BUNDLES,
@@ -336,16 +336,6 @@ def complete(root, artifacts, scope, status, passed):
         result["error"] = str(error)
     write(artifacts / "lane-report.json", result)
     return 0 if result["lane_passed"] else 1
-
-
-def carried_job(job):
-    """GitHub can copy old executions into a new attempt with a new job ID."""
-    if job["status"] != "completed" or not job["started_at"] or not job["completed_at"]:
-        return False
-    created, started, finished = (
-        datetime.fromisoformat(job[field]) for field in ("created_at", "started_at", "completed_at")
-    )
-    return started < created and finished <= created
 
 
 def lane_sources(jobs, artifacts, head, run_id, attempt):

@@ -49,7 +49,7 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func exerciseSelectedVideoLock(largeText: Bool) {
-        let app = launch(video: true, largeText: largeText, startAtVideoLockConfirmation: largeText)
+        let app = launch(video: true, largeText: largeText, startAtLockConfirmation: largeText)
         if !largeText {
             startLockFromViewer(app)
             authenticate(app)

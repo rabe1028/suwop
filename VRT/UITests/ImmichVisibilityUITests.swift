@@ -26,20 +26,20 @@ final class ImmichVisibilityUITests: XCTestCase {
     }
 
     @MainActor func testTimelineDestinationDoesNotInvokeTheAdjacentArchiveAction() {
-        let app = launch()
-        startLockFromViewer(app)
-        authenticate(app)
-        confirm(app, destination: "ロック", lock: true)
-        guard returnFromLockedViewerToGallery(app) else { return }
+        // Start with the selected image already locked. Other cases cover entering the lock and persisting it.
+        let app = launch(initiallyLocked: true)
+        expect("source=locked", element: app.staticTexts["visibilityFixtureSource"])
+        expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         openHistory(app)
         authenticate(app)
         let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
         XCTAssertTrue(timeline.waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.buttons["showImmichArchive-\(sourceID)"].exists)
         timeline.tap()
         confirm(app, destination: "タイムライン", lock: false)
         XCTAssertTrue(app.staticTexts["最後に確認した表示先: タイムライン"].waitUntilPresent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
-        expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
+        expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
         XCTAssertFalse(app.buttons["confirmImmichVisibility"].exists)
         app.terminate()
@@ -196,76 +196,37 @@ final class ImmichVisibilityUITests: XCTestCase {
     }
 
     @MainActor func testActualAX3NativeDisclosureAndBothActionsRemainReachable() {
-        let app = launch(largeText: true)
-        startLockFromViewer(app)
-        authenticate(app)
-        let dialog = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(dialog.waitUntilPresent(timeout: 10))
-        let disclosure = app.staticTexts["immichVisibilityDisclosure"]
-        XCTAssertTrue(disclosure.exists)
-        XCTAssertTrue(disclosure.label.contains("すべてのアルバム"))
-        XCTAssertTrue(disclosure.label.contains("再表示しても所属は自動で戻りません"))
-        let continuing = app.staticTexts["immichVisibilityContinuingAccess"]
-        XCTAssertTrue(continuing.exists)
-        XCTAssertTrue(continuing.label.contains("既存の共有リンクからこの原本を表示・ダウンロードできる場合があります"))
-        XCTAssertTrue(continuing.label.contains("共有リンク以外からもこの原本を閲覧できることがあります"))
-        XCTAssertTrue(continuing.label.contains("関連項目の表示先は変更しません"))
+        // Seed the first sheet to exercise Cancel without repeating viewer navigation and PIN entry.
+        let app = launch(largeText: true, startAtLockConfirmation: true)
         let action = app.buttons["confirmImmichVisibility"]
         let cancel = app.buttons["cancelImmichVisibility"]
-        for _ in 0 ..< 4 {
-            if action.isHittable, cancel.isHittable {
-                break
-            }
-            app.swipeUp()
+        guard cancel.waitUntilReady(timeout: 10) else {
+            XCTFail("The seeded AX3 cancellation action did not become hittable")
+            return
         }
-        assertReachable(action, in: app)
         assertReachable(cancel, in: app)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "C2-AX3-actual-native-confirmation"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        let copies = app.staticTexts["ほかの保存先のコピーは変更しません。"]
-        let scroll = app.scrollViews.firstMatch
-        XCTAssertTrue(scroll.exists)
-        for _ in 0 ..< 4 {
-            if copies.exists, copies.frame.maxY <= action.frame.minY - 24 {
-                break
-            }
-            // AX frames include insets; begin in the body above the footer and its buttons.
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: action.frame.minY - 40))
-            let end = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: max(160, scroll.frame.minY + 60)))
-            start.press(forDuration: 0.1, thenDragTo: end)
-        }
-        XCTAssertTrue(copies.exists)
-        XCTAssertFalse(copies.frame.isEmpty)
-        XCTAssertTrue(app.frame.contains(copies.frame))
-        XCTAssertLessThanOrEqual(
-            copies.frame.maxY,
-            action.frame.minY - 24,
-            "All other-copy text must fit above the opaque footer, not merely in the AX scroll frame"
-        )
-        assertReachable(action, in: app)
-        assertReachable(cancel, in: app)
-        let scrolled = XCTAttachment(screenshot: app.screenshot())
-        scrolled.name = "C2-AX3-actual-native-confirmation-scrolled"
-        scrolled.lifetime = .keepAlways
-        add(scrolled)
         cancel.tap()
-        XCTAssertTrue(dialog.waitUntilAbsent(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
-        app.buttons["写真を閉じる"].tap()
+        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
+        let close = app.buttons["closeImmichLocked"]
+        close.tap()
+        XCTAssertTrue(close.waitUntilAbsent(timeout: 10))
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
+        expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
+
         startLockFromViewer(app)
         authenticate(app)
+        guard action.waitUntilPresent(timeout: 10) else {
+            XCTFail("Viewer authentication did not present the AX3 confirmation")
+            return
+        }
+        assertAX3Disclosure(in: app, action: action, cancel: cancel)
         guard action.waitUntilReady(timeout: 10) else {
             XCTFail("The AX3 confirmation action did not become enabled and hittable")
             return
         }
-        assertReachable(action, in: app)
         action.tap()
-        XCTAssertTrue(dialog.waitUntilAbsent(timeout: 10))
+        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
         guard returnFromLockedViewerToGallery(app) else { return }
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=locked", element: app.staticTexts["visibilityFixtureSource"])
@@ -325,7 +286,7 @@ final class ImmichVisibilityUITests: XCTestCase {
         selectedLinked: Bool = false,
         unsupportedServer: Bool = false,
         initiallyLocked: Bool = false,
-        startAtVideoLockConfirmation: Bool = false,
+        startAtLockConfirmation: Bool = false,
         startAtLockedHistory: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
@@ -335,7 +296,7 @@ final class ImmichVisibilityUITests: XCTestCase {
             + (selectedLinked ? ["--selected-linked-after-mutation"] : [])
             + (unsupportedServer ? ["--unsupported-write-server"] : [])
             + (initiallyLocked ? ["--initially-locked"] : [])
-            + (startAtVideoLockConfirmation ? ["--start-at-video-lock-confirmation"] : [])
+            + (startAtLockConfirmation ? ["--start-at-lock-confirmation"] : [])
             + (startAtLockedHistory ? ["--start-at-locked-history"] : [])
             + (largeText ? ["--large-text"] : [])
         app.launch()
@@ -367,6 +328,57 @@ final class ImmichVisibilityUITests: XCTestCase {
 }
 
 extension ImmichVisibilityUITests {
+    @MainActor private func assertAX3Disclosure(in app: XCUIApplication, action: XCUIElement, cancel: XCUIElement) {
+        let disclosure = app.staticTexts["immichVisibilityDisclosure"]
+        XCTAssertTrue(disclosure.exists)
+        XCTAssertTrue(disclosure.label.contains("すべてのアルバム"))
+        XCTAssertTrue(disclosure.label.contains("再表示しても所属は自動で戻りません"))
+        let continuing = app.staticTexts["immichVisibilityContinuingAccess"]
+        XCTAssertTrue(continuing.exists)
+        XCTAssertTrue(continuing.label.contains("既存の共有リンクからこの原本を表示・ダウンロードできる場合があります"))
+        XCTAssertTrue(continuing.label.contains("共有リンク以外からもこの原本を閲覧できることがあります"))
+        XCTAssertTrue(continuing.label.contains("関連項目の表示先は変更しません"))
+        for _ in 0 ..< 4 {
+            if action.isHittable, cancel.isHittable {
+                break
+            }
+            app.swipeUp()
+        }
+        assertReachable(action, in: app)
+        assertReachable(cancel, in: app)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "C2-AX3-actual-native-confirmation"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let copies = app.staticTexts["ほかの保存先のコピーは変更しません。"]
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.exists)
+        for _ in 0 ..< 4 {
+            if copies.exists, copies.frame.maxY <= action.frame.minY - 24 {
+                break
+            }
+            // AX frames include insets; begin in the body above the footer and its buttons.
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: action.frame.minY - 40))
+            let end = origin.withOffset(CGVector(dx: app.frame.width / 2, dy: max(160, scroll.frame.minY + 60)))
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
+        XCTAssertTrue(copies.exists)
+        XCTAssertFalse(copies.frame.isEmpty)
+        XCTAssertTrue(app.frame.contains(copies.frame))
+        XCTAssertLessThanOrEqual(
+            copies.frame.maxY,
+            action.frame.minY - 24,
+            "All other-copy text must fit above the opaque footer, not merely in the AX scroll frame"
+        )
+        assertReachable(action, in: app)
+        assertReachable(cancel, in: app)
+        let scrolled = XCTAttachment(screenshot: app.screenshot())
+        scrolled.name = "C2-AX3-actual-native-confirmation-scrolled"
+        scrolled.lifetime = .keepAlways
+        add(scrolled)
+    }
+
     @MainActor func testUnsupportedWriteServerDisablesOrdinaryLockBeforeAnyPIN() {
         let app = launch(unsupportedServer: true)
         let photo = app.buttons["photo-\(sourceID)"]
