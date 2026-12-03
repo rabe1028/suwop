@@ -1,7 +1,8 @@
-"""Validate the pinned VRT environment and screenshot manifest, without process execution."""
+"""Manage the pinned VRT environment and screenshot manifest."""
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -71,7 +72,11 @@ def hashes():
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in BASELINES.glob("*.png")}
 
 
-def device():
+def owned_device_name():
+    return "Suwop VRT " + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
+
+
+def device(name=None):
     inventory = json.load(sys.stdin)
     runtime = next((r for r in inventory["runtimes"] if r["identifier"] == CONFIG["runtime"]), None)
     if (
@@ -81,7 +86,7 @@ def device():
         or runtime["buildversion"] != CONFIG["runtime_build"]
     ):
         raise SystemExit("Pinned iOS runtime missing or changed. No comparison was run.")
-    name = "Suwop VRT " + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
+    name = name or owned_device_name()
     owned = [d for d in inventory["devices"].get(CONFIG["runtime"], []) if d["name"] == name]
     if len(owned) > 1:
         raise SystemExit("Duplicate VRT simulators; resolve before running.")
@@ -90,6 +95,26 @@ def device():
     ):
         raise SystemExit("Owned simulator no longer matches the pinned device.")
     print(owned[0]["udid"] if owned else "")
+
+
+def require_stopped_device(udid):
+    devices = json.load(sys.stdin)["devices"]
+    matching = [device for group in devices.values() for device in group if device["udid"] == udid]
+    if len(matching) != 1 or matching[0]["state"] != "Shutdown":
+        raise SystemExit("The owned simulator is not confirmed shut down.")
+
+
+def bounded_simctl(seconds, command, *arguments):
+    # xcrun execs simctl. Keep it in the VRT group for forced cancellation.
+    try:
+        return subprocess.run(  # noqa: S603 - fixed tool, argv from the VRT driver
+            ["xcrun", "simctl", command, *arguments],  # noqa: S607 - same Xcode selection as vrt.sh
+            check=False,
+            timeout=int(seconds),
+        ).returncode
+    except subprocess.TimeoutExpired:
+        print(f"simctl {command} timed out after {seconds}s.", file=sys.stderr)
+        return 124
 
 
 def finish(artifacts, record, passed, udid):
@@ -116,9 +141,15 @@ if __name__ == "__main__":
     elif operation == "local-config":
         print(LOCAL_CONFIG[args[1]])
     elif operation == "name":
-        print("Suwop VRT " + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12])
+        print(owned_device_name())
+    elif operation == "worker-name":
+        print(owned_device_name() + " worker 2")
     elif operation == "device":
-        device()
+        device(*args[1:])
+    elif operation == "require-stopped-device":
+        require_stopped_device(args[1])
+    elif operation == "bounded-simctl":
+        sys.exit(bounded_simctl(*args[1:]))
     elif operation == "baseline-check":
         if set(hashes()) != {name + ".png" for name in SCREENS}:
             raise SystemExit("Missing or unexpected baselines. Review and record explicitly.")

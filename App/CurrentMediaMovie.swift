@@ -146,7 +146,13 @@ enum CurrentMediaExportObservation {
             if forceLegacy {
                 try await (self as any CurrentMovieLegacyExport).exportLegacy(to: url)
             } else if #available(iOS 18, macOS 15, *) {
-                startMonitoring()
+                if observer != nil {
+                    // A short passthrough can finish before a scheduled monitor
+                    // gets its first MainActor turn. Let it enter the native sequence first.
+                    await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+                        startMonitoring { ready.resume() }
+                    }
+                }
                 try await session.export(to: url, as: .mov, isolation: MainActor.shared)
             } else {
                 try await (self as any CurrentMovieLegacyExport).exportLegacy(to: url)
@@ -162,11 +168,16 @@ enum CurrentMediaExportObservation {
         await monitoring?.value
     }
 
-    private func startMonitoring() {
-        guard let observer, #available(iOS 18, macOS 15, *) else { return }
+    private func startMonitoring(_ ready: (@MainActor () -> Void)? = nil) {
+        guard let observer, #available(iOS 18, macOS 15, *) else {
+            ready?()
+            return
+        }
         monitoring = Task { @MainActor in
+            let states = session.states(updateInterval: 0.001)
+            ready?()
             var started = false
-            for await state in session.states(updateInterval: 0.001) {
+            for await state in states {
                 if case .exporting = state {
                     started = true
                     observer(.started)

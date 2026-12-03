@@ -64,7 +64,12 @@ import SuwopShell
         stage = "Rust mixed current sharing and cancellation"
         try await NativeCurrentMediaWorkflow.run(keys: [stillKey, videoKey, liveKey], root: root)
         stage = "native export in-flight cancellation"
-        try await NativeCurrentMediaWorkflow.cancelExport(movie, root: root)
+        // The 12-frame import fixture can finish passthrough between progress samples.
+        // Keep the import and trim inputs short, and give this native exporter a separate movie.
+        let cancellationMovie = try await makeMovie(
+            in: root, filename: "generated-cancellation.mov", side: 640, frameCount: 900
+        )
+        try await NativeCurrentMediaWorkflow.cancelExport(cancellationMovie, root: root)
         stage = "legacy SDK export success and cancellation join"
         try await NativeCurrentMediaWorkflow.verifyLegacyExporter(movie, root: root)
         stage = "final original retention"
@@ -271,8 +276,13 @@ import SuwopShell
         try result.get()
     }
 
-    static func makeMovie(in root: URL) async throws -> URL {
-        let url = root.appendingPathComponent("generated-current.mov")
+    static func makeMovie(
+        in root: URL,
+        filename: String = "generated-current.mov",
+        side: Int = 64,
+        frameCount: Int = 12
+    ) async throws -> URL {
+        let url = root.appendingPathComponent(filename)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let location = AVMutableMetadataItem()
         location.identifier = .quickTimeMetadataLocationISO6709
@@ -281,18 +291,18 @@ import SuwopShell
         writer.metadata = [location]
         let input = AVAssetWriterInput(
             mediaType: .video,
-            outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64]
+            outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: side, AVVideoHeightKey: side]
         )
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64,
+            kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side,
         ])
         guard writer.canAdd(input) else { throw SuwopError("Generated movie writer unsupported.") }
         writer.add(input)
         guard writer.startWriting() else { throw SuwopError("Generated movie could not start.") }
         writer.startSession(atSourceTime: .zero)
         var buffer: CVPixelBuffer?
-        guard CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32ARGB, nil, &buffer) ==
+        guard CVPixelBufferCreate(kCFAllocatorDefault, side, side, kCVPixelFormatType_32ARGB, nil, &buffer) ==
             kCVReturnSuccess,
             let pixels = buffer else { throw SuwopError("Generated movie pixels unavailable.") }
         CVPixelBufferLockBaseAddress(pixels, [])
@@ -300,7 +310,7 @@ import SuwopShell
             memset(address, 120, CVPixelBufferGetDataSize(pixels))
         }
         CVPixelBufferUnlockBaseAddress(pixels, [])
-        for index in 0 ..< 12 {
+        for index in 0 ..< frameCount {
             var waits = 0
             while !input.isReadyForMoreMediaData {
                 waits += 1

@@ -286,8 +286,31 @@ class RegistryRetryTests(unittest.TestCase):
     def test_persistent_throttling_is_bounded(self):
         self.assertEqual(self.run_pull(10, "429 Too Many Requests"), (9, 5))
 
+    def test_ghcr_manifest_eof_recovers_before_tests(self):
+        for prefix, method, image in (
+            ("Error response from daemon: failed to resolve reference", "Head", "immich-server"),
+            ("failed to copy: httpReadSeeker: failed open:", "Get", "postgres"),
+        ):
+            with self.subTest(method=method):
+                manifest = f"https://ghcr.io/v2/immich-app/{image}/manifests/sha256:{'a' * 64}"
+                message = f'{prefix} failed to do request: {method} "{manifest}": EOF'
+                self.assertEqual(self.run_pull(1, message), (0, 2))
+
+    def test_persistent_ghcr_manifest_eof_is_bounded(self):
+        manifest = f"https://ghcr.io/v2/immich-app/postgres/manifests/sha256:{'a' * 64}"
+        self.assertEqual(self.run_pull(10, f'failed to copy: Get "{manifest}": EOF'), (9, 5))
+
     def test_other_failures_are_not_retried(self):
         self.assertEqual(self.run_pull(10, "unauthorized"), (9, 1))
+        manifest = f"https://ghcr.io/v2/immich-app/postgres/manifests/sha256:{'a' * 64}"
+        for message in (
+            f'Head "{manifest}": denied',
+            f'Head "{manifest.replace("ghcr.io", "ghcr.io.example")}": EOF',
+            'Get "https://ghcr.io/v2/immich-app/postgres/blobs/sha256:abcd": EOF',
+            f'an earlier attempt: Head "{manifest}": EOF',
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self.run_pull(10, message), (9, 1))
 
     def test_digest_digits_are_not_a_rate_limit(self):
         self.assertEqual(self.run_pull(10, "manifest sha256:ab429cd not found"), (9, 1))

@@ -18,22 +18,9 @@ final class VisualRegressionTests: XCTestCase {
         try await capture("gallery-empty", view: GalleryView(model: empty))
         try await capture("gallery-empty-dark", view: GalleryView(model: empty), dark: true)
         try await capture("gallery-empty-large-text", view: GalleryView(model: empty), largeText: true)
-        try await capture("gallery", view: GalleryView(model: model))
-        try await capture("gallery-dark", view: GalleryView(model: model), dark: true)
+        try await capturePopulatedGallery(model: model)
         let photo = try XCTUnwrap(model.photos.first { $0.assets.contains { $0.key.assetID == "photo-0" } })
         let key = try XCTUnwrap(photo.assets.first?.key)
-        let selected = try XCTUnwrap(model.visiblePhotos.first)
-        let selectionModel = try SnapshotFixtures.model(selectedPhotoIDs: [selected.id])
-        try await capture("selection", view: NavigationStack {
-            PhotoGrid(
-                model: selectionModel,
-                density: 3,
-                timeline: .days,
-                sort: .newest,
-                selecting: .constant(true),
-                open: { _ in }
-            ).navigationTitle("写真を選択")
-        })
         try await captureViewers(model: model, key: key)
         try await capture("photo-info", view: PhotoInfo(photo: photo, model: model))
         try await capture("albums", view: NavigationStack {
@@ -85,6 +72,24 @@ final class VisualRegressionTests: XCTestCase {
             view: EditPasteRecordsView(model: clipboard),
             largeText: true
         )
+    }
+
+    @MainActor private func capturePopulatedGallery(model: LibraryModel) async throws {
+        try await capture("gallery", view: GalleryView(model: model), waitForThumbnails: true)
+        try await capture("gallery-dark", view: GalleryView(model: model), dark: true, waitForThumbnails: true)
+        let selected = try XCTUnwrap(model.visiblePhotos.first)
+        let selectionModel = try SnapshotFixtures.model(selectedPhotoIDs: [selected.id])
+        let selection = NavigationStack {
+            PhotoGrid(
+                model: selectionModel,
+                density: 3,
+                timeline: .days,
+                sort: .newest,
+                selecting: .constant(true),
+                open: { _ in }
+            ).navigationTitle("写真を選択")
+        }
+        try await capture("selection", view: selection, waitForThumbnails: true)
     }
 
     @MainActor func testSemanticSearch() async throws {
@@ -192,7 +197,12 @@ final class VisualRegressionTests: XCTestCase {
     }
 
     @MainActor private func capture(
-        _ name: String, view: some View, dark: Bool = false, largeText: Bool = false, scrollToBottom: Bool = false
+        _ name: String,
+        view: some View,
+        dark: Bool = false,
+        largeText: Bool = false,
+        scrollToBottom: Bool = false,
+        waitForThumbnails: Bool = false
     ) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let sceneTraits = SceneCaptureTraits(
@@ -200,14 +210,19 @@ final class VisualRegressionTests: XCTestCase {
         )
         defer { sceneTraits.restore() }
         let raster = RasterMountObservation()
+        let mount = SnapshotMount()
         let root = view
             .environment(\.immichLockedRasterGeometry) { frame in raster.frame = frame }
+            .environment(\.vrtThumbnailObservation) { event in
+                mount.observeThumbnail(event)
+            }
             .environment(\.colorScheme, dark ? .dark : .light)
             .preferredColorScheme(dark ? .dark : .light)
             .environment(\.locale, Locale(identifier: "ja_JP"))
             .environment(\.timeZone, TimeZone(secondsFromGMT: 0) ?? .gmt)
             .environment(\.calendar, Calendar(identifier: .gregorian))
             .environment(\.dynamicTypeSize, largeText ? .accessibility3 : .large)
+            .onAppear { mount.appeared = true }
         let controller = UIHostingController(rootView: root)
         controller.overrideUserInterfaceStyle = dark ? .dark : .light
         let window = UIWindow(windowScene: scene)
@@ -219,37 +234,16 @@ final class VisualRegressionTests: XCTestCase {
         defer { window.isHidden = true
             window.rootViewController = nil
         }
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        // Allow SwiftUI's immediate fixture-image tasks and navigation layout to complete.
-        try await Task.sleep(for: .milliseconds(600))
-        controller.view.layoutIfNeeded()
-        assertCaptureTraits(window: window, controller: controller, name: name, largeText: largeText)
-        if scrollToBottom {
-            let scroll = try XCTUnwrap(scrollView(in: controller.view))
-            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
-            scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height), animated: false)
-            try await Task.sleep(for: .milliseconds(100))
+        try await waitForSnapshotMount(
+            name, window: window, mount: mount, waitForThumbnails: waitForThumbnails, scrollToBottom: scrollToBottom
+        )
+        if name == "viewer" || name.hasPrefix("viewer-") {
+            // The viewer has its own asynchronous media loading path.
+            try await Task.sleep(for: .milliseconds(600))
             controller.view.layoutIfNeeded()
-            if scroll is UICollectionView {
-                // List measures distant cells lazily. Continue until the final
-                // measured content height settles, so the action is actually shown.
-                for _ in 0 ..< 20 {
-                    let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                    scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
-                    try await Task.sleep(for: .milliseconds(100))
-                    controller.view.layoutIfNeeded()
-                    let finalBottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset
-                        .bottom
-                    if abs(finalBottom - bottom) < 1, abs(scroll.contentOffset.y - bottom) < 1 {
-                        break
-                    }
-                }
-                // Navigation Liquid Glass updates after List scrolling ends,
-                // independently of the content-size measurement and UIView animations.
-                try await Task.sleep(for: .milliseconds(800))
-                controller.view.layoutIfNeeded()
-            }
+        }
+        if scrollToBottom {
+            try await scrollToEnd(of: controller.view)
         }
         if name == "immich-locked-preview" {
             for _ in 0 ..< 200 {
@@ -265,23 +259,108 @@ final class VisualRegressionTests: XCTestCase {
                 throw SuwopError("Mounted Image branch did not report visible geometry")
             }
         }
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { render(window) }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(
+            named: name,
+            afterSettling: {
+                if waitForThumbnails {
+                    let readiness = mount.thumbnailReadiness(in: window.bounds)
+                    guard readiness.visible, readiness.missing.isEmpty else {
+                        throw SuwopError("\(name): visible thumbnails were not ready: \(readiness.missing)")
+                    }
+                }
+                if scrollToBottom {
+                    let scroll = try XCTUnwrap(scrollView(in: controller.view))
+                    guard abs(scroll.contentOffset.y - bottomOffset(for: scroll)) < 1 else {
+                        throw SuwopError("\(name): scroll view moved before capture")
+                    }
+                }
+                try requireCaptureTraits(window: window, controller: controller, name: name, largeText: largeText)
+            },
+            render: { render(window) }
+        )
     }
 
-    @MainActor private func assertCaptureTraits(
-        window: UIWindow, controller: UIViewController, name: String, largeText: Bool
-    ) {
-        let expected: UIContentSizeCategory = largeText ? .accessibilityExtraLarge : .large
-        XCTAssertEqual(window.traitCollection.preferredContentSizeCategory, expected, name)
-        XCTAssertEqual(controller.traitCollection.preferredContentSizeCategory, expected, name)
-        XCTAssertEqual(controller.view.traitCollection.preferredContentSizeCategory, expected, name)
-        let bars = navigationBars(in: controller.view)
-        for bar in bars {
-            XCTAssertEqual(bar.traitCollection.preferredContentSizeCategory, expected, name)
+    @MainActor private func waitForSnapshotMount(
+        _ name: String,
+        window: UIWindow,
+        mount: SnapshotMount,
+        waitForThumbnails: Bool,
+        scrollToBottom: Bool
+    ) async throws {
+        let controller = try XCTUnwrap(window.rootViewController)
+        do {
+            try await mount.wait(for: controller) {
+                if waitForThumbnails {
+                    let readiness = mount.thumbnailReadiness(in: window.bounds)
+                    guard readiness.visible, readiness.missing.isEmpty else { return false }
+                }
+                return captureLayoutReady(name, in: controller.view, scrollToBottom: scrollToBottom)
+            }
+        } catch SnapshotMount.MountError.timedOut {
+            try SnapshotComparison.diagnostic(render(window), named: name + "-mount-timeout")
+            let readiness = mount.thumbnailReadiness(in: window.bounds)
+            throw SuwopError(
+                "\(name): snapshot mount timed out; visible tiles: \(readiness.visible), missing thumbnails: \(readiness.missing)"
+            )
         }
-        if name == "immich-locked-large-text" {
-            XCTAssertFalse(bars.isEmpty, "The large-text toolbar must be observed for its native trait assertion")
+    }
+}
+
+extension VisualRegressionTests {
+    @MainActor private func scrollToEnd(of view: UIView) async throws {
+        let scroll = try XCTUnwrap(scrollView(in: view))
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
+        // Scroll views can resize after the first layout, and List also measures cells lazily.
+        for _ in 0 ..< 20 {
+            let bottom = bottomOffset(for: scroll)
+            scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+            try await Task.sleep(for: .milliseconds(100))
+            view.layoutIfNeeded()
+            guard isSettledAtBottom(scroll, offset: bottom) else { continue }
+            if scroll is UICollectionView {
+                // Navigation Liquid Glass updates after List scrolling ends.
+                try await Task.sleep(for: .milliseconds(800))
+                view.layoutIfNeeded()
+                guard isSettledAtBottom(scroll, offset: bottom) else { continue }
+            }
+            return
+        }
+        throw SuwopError("Snapshot scroll view did not settle at the bottom")
+    }
+
+    @MainActor private func bottomOffset(for scroll: UIScrollView) -> CGFloat {
+        let contentBottom = scroll.contentSize.height - scroll.bounds.height
+        return scroll is UICollectionView ? contentBottom + scroll.adjustedContentInset.bottom : contentBottom
+    }
+
+    @MainActor private func isSettledAtBottom(_ scroll: UIScrollView, offset: CGFloat) -> Bool {
+        abs(bottomOffset(for: scroll) - offset) < 1 && abs(scroll.contentOffset.y - offset) < 1
+    }
+
+    @MainActor private func captureLayoutReady(_ name: String, in view: UIView, scrollToBottom: Bool) -> Bool {
+        if name == "immich-locked-large-text", navigationBars(in: view).isEmpty {
+            return false
+        }
+        guard scrollToBottom else { return true }
+        guard let scroll = scrollView(in: view) else { return false }
+        return scroll.contentSize.height > scroll.bounds.height
+    }
+
+    @MainActor private func requireCaptureTraits(
+        window: UIWindow, controller: UIViewController, name: String, largeText: Bool
+    ) throws {
+        let expected: UIContentSizeCategory = largeText ? .accessibilityExtraLarge : .large
+        let bars = navigationBars(in: controller.view)
+        let observed = [
+            window.traitCollection.preferredContentSizeCategory,
+            controller.traitCollection.preferredContentSizeCategory,
+            controller.view.traitCollection.preferredContentSizeCategory,
+        ] + bars.map(\.traitCollection.preferredContentSizeCategory)
+        guard observed.allSatisfy({ $0 == expected }) else {
+            throw SuwopError("\(name): expected text size \(expected.rawValue), observed \(observed.map(\.rawValue))")
+        }
+        if name == "immich-locked-large-text", bars.isEmpty {
+            throw SuwopError("The large-text toolbar must be observed for its native trait assertion")
         }
     }
 

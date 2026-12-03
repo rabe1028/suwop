@@ -58,7 +58,7 @@ def require_identity(products):
     require(manifest == identity(), "Products were built from another source or environment")
 
 
-def prepare_vrt(products, artifacts):
+def prepare_vrt(products, artifacts, output_name=None):
     """Point the prebuilt VRT run at this lane's baselines and artifacts; never record."""
     require_identity(products)
     path = xctestrun(products, "SuwopVRT")
@@ -74,6 +74,8 @@ def prepare_vrt(products, artifacts):
         environment = target.get("EnvironmentVariables", {})
         require(set(VRT_ENVIRONMENT) <= set(environment), "xctestrun lacks the VRT environment")
         environment.update(values)
+    if output_name:
+        path = path.with_name(output_name)
     path.write_bytes(plistlib.dumps(run))
     return path
 
@@ -90,7 +92,7 @@ def main():
     if operation == "stage":
         stage(Path(args[0]))
     elif operation == "prepare-vrt":
-        print(prepare_vrt(Path(args[0]), Path(args[1])))
+        print(prepare_vrt(Path(args[0]), Path(args[1]), *args[2:]))
     elif operation == "prepare-photokit":
         print("\n".join(str(path) for path in prepare_photokit(Path(args[0]))))
     else:

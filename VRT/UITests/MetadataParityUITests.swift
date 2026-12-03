@@ -141,14 +141,24 @@ final class MetadataParityUITests: XCTestCase {
 
     @MainActor private func selectField(_ title: String, _ app: XCUIApplication, towardTop: Bool = false) -> Bool {
         let field = app.segmentedControls["metadataField"].buttons[title]
-        guard reveal(field, app, towardTop: towardTop) else { return false }
-        field.tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: field)
-        guard XCTWaiter.wait(for: [selected], timeout: 5) == .completed else {
-            XCTFail("Metadata field selection did not settle: \(title)")
-            return false
+        // Retry the same segment selection if the Form consumes the first touch while settling.
+        for timeout: TimeInterval in [2, 5] {
+            guard reveal(field, app, towardTop: towardTop) else { return false }
+            guard field.waitUntilReady(timeout: 5) else {
+                XCTFail("Metadata field is not ready for selection: \(title)")
+                return false
+            }
+            if field.isSelected {
+                return true
+            }
+            field.tap()
+            if waitUntilUI(timeout: timeout, condition: { field.exists && field.isSelected }) {
+                return true
+            }
         }
-        return true
+        capture(app, name: "metadata-field-selection-stalled")
+        XCTFail("Metadata field selection did not settle: \(title)")
+        return false
     }
 
     @MainActor private func reveal(_ element: XCUIElement, _ app: XCUIApplication, towardTop: Bool = false) -> Bool {

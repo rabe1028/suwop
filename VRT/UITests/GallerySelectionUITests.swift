@@ -13,6 +13,7 @@ final class GallerySelectionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--organization-fixture"] + (large ? ["--large-text"] : [])
         app.launch()
+        defer { app.terminate() }
         let first = app.buttons["photo-a"]
         let second = app.buttons["photo-b"]
         assertPresence(first, timeout: 30)
@@ -22,11 +23,11 @@ final class GallerySelectionUITests: XCTestCase {
         count(1, in: app)
         selected(first, true)
 
-        fixtureAction("fixtureMerge", in: app)
+        guard fixtureAction("fixtureMerge", in: app) else { return }
         assertPresence(second, expected: false)
         count(0, in: app)
         selected(first, false)
-        fixtureAction("fixtureSplit", in: app)
+        guard fixtureAction("fixtureSplit", in: app) else { return }
         assertPresence(second)
         count(0, in: app)
         selected(first, false)
@@ -51,21 +52,21 @@ final class GallerySelectionUITests: XCTestCase {
         selected(second, false)
         favorite(in: app, expected: "a")
 
-        fixtureAction("fixtureMerge", in: app)
+        guard fixtureAction("fixtureMerge", in: app) else { return }
         assertPresence(second, expected: false)
         count(0, in: app)
         first.tap() // An explicit action may select every current physical member.
         count(1, in: app)
         favorite(in: app, expected: "a,b")
-        fixtureAction("fixtureSplit", in: app)
+        guard fixtureAction("fixtureSplit", in: app) else { return }
         assertPresence(second)
         count(2, in: app)
         selected(first, true)
         selected(second, true)
-        fixtureAction("fixtureRevoke", in: app)
+        guard fixtureAction("fixtureRevoke", in: app) else { return }
         assertPresence(first, expected: false)
         count(0, in: app)
-        fixtureAction("fixtureRestore", in: app)
+        guard fixtureAction("fixtureRestore", in: app) else { return }
         assertPresence(first)
         selected(first, false)
         selected(second, false)
@@ -74,14 +75,36 @@ final class GallerySelectionUITests: XCTestCase {
         evidence.name = "gallery-selection-\(large ? "AX3" : "normal")-revoked-and-restored"
         evidence.lifetime = .keepAlways
         add(evidence)
-        app.terminate()
     }
 
-    @MainActor private func fixtureAction(_ identifier: String, in app: XCUIApplication) {
-        app.buttons["organizationFixtureActions"].tap()
+    @MainActor private func fixtureAction(_ identifier: String, in app: XCUIApplication) -> Bool {
+        let menu = app.buttons["organizationFixtureActions"]
         let button = app.buttons[identifier]
-        assertPresence(button)
+        guard menu.waitUntilReady(timeout: 10) else {
+            XCTFail("The organization fixture menu did not become hittable")
+            return false
+        }
+        menu.tap()
+        var previousFrame: CGRect?
+        let ready = waitUntilUI(timeout: 10) {
+            guard button.exists, button.isEnabled, button.isHittable else {
+                previousFrame = nil
+                return false
+            }
+            let frame = button.frame
+            defer { previousFrame = frame }
+            return !frame.isEmpty && previousFrame == frame
+        }
+        guard ready else {
+            XCTFail("The organization fixture action \(identifier) did not settle")
+            return false
+        }
         button.tap()
+        guard button.waitUntilAbsent(timeout: 10) else {
+            XCTFail("The organization fixture menu did not dismiss after tapping \(identifier)")
+            return false
+        }
+        return true
     }
 
     @MainActor private func assertPresence(

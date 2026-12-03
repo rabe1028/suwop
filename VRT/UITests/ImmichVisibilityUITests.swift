@@ -15,10 +15,10 @@ final class ImmichVisibilityUITests: XCTestCase {
         openHistory(app)
         authenticate(app)
         let archive = app.buttons["showImmichArchive-\(sourceID)"]
-        XCTAssertTrue(archive.waitForExistence(timeout: 10))
+        XCTAssertTrue(archive.waitUntilPresent(timeout: 10))
         archive.tap()
         confirm(app, destination: "アーカイブ", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitUntilPresent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=archive", element: app.staticTexts["visibilityFixtureSource"])
@@ -34,10 +34,10 @@ final class ImmichVisibilityUITests: XCTestCase {
         openHistory(app)
         authenticate(app)
         let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
-        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.waitUntilPresent(timeout: 10))
         timeline.tap()
         confirm(app, destination: "タイムライン", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: タイムライン"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["最後に確認した表示先: タイムライン"].waitUntilPresent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
@@ -45,31 +45,52 @@ final class ImmichVisibilityUITests: XCTestCase {
         app.terminate()
     }
 
-    @MainActor private func returnFromLockedViewerToGallery(_ app: XCUIApplication) -> Bool {
+    @MainActor func returnFromLockedViewerToGallery(_ app: XCUIApplication, video: Bool = false) -> Bool {
+        let entry = app.buttons[(video ? "immichLockedPlay-" : "immichLockedPreview-") + sourceID]
+        let refresh = app.buttons["refreshImmichLocked"]
+        guard waitUntilUI(timeout: 10, condition: { entry.exists && refresh.exists && refresh.isEnabled }) else {
+            XCTFail("The lock must publish the selected original in the active locked-photo list")
+            return false
+        }
         let sheetClose = app.buttons["closeImmichLocked"]
         sheetClose.tap()
-        guard sheetClose.waitForNonExistence(timeout: 10) else {
+        guard sheetClose.waitUntilAbsent(timeout: 10) else {
             XCTFail("The lock sheet must dismiss before closing the viewer")
             return false
         }
         let viewerClose = app.buttons["写真を閉じる"]
         let options = app.buttons["galleryOptions"]
-        let exposed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in viewerClose.isHittable || options.isHittable },
-            object: nil
-        )
-        guard XCTWaiter.wait(for: [exposed], timeout: 10) == .completed else {
+        let readyToClose = { viewerClose.exists && viewerClose.isEnabled && viewerClose.isHittable }
+        let galleryReady = { !viewerClose.exists && options.exists && options.isEnabled && options.isHittable }
+        guard waitUntilUI(timeout: 10, condition: { readyToClose() || galleryReady() }) else {
             XCTFail("Expected the viewer or gallery after the lock sheet dismissed")
             return false
         }
-        if viewerClose.isHittable {
+        if readyToClose() {
             viewerClose.tap()
-            guard viewerClose.waitForNonExistence(timeout: 10) else {
-                XCTFail("The viewer must dismiss before opening the gallery menu")
-                return false
+            if !waitUntilUI(timeout: 3, condition: galleryReady) {
+                // The lock sheet's dismissal can absorb the first close tap.
+                // Only retry the viewer close while that same control is still ready.
+                if !sheetClose.exists, readyToClose() {
+                    viewerClose.tap()
+                }
+                guard waitUntilUI(timeout: 7, condition: galleryReady) else {
+                    attachWriteMenu(app, name: "locked-viewer-did-not-return-to-gallery")
+                    XCTFail("The viewer must dismiss before opening the gallery menu")
+                    return false
+                }
             }
+        } else if !galleryReady() {
+            XCTFail("The viewer or gallery stopped being ready after the lock sheet dismissed")
+            return false
         }
-        return true
+        let writes = app.staticTexts["visibilityFixtureWrites"]
+        let source = app.staticTexts["visibilityFixtureSource"]
+        let persisted = waitUntilUI(timeout: 10) {
+            writes.exists && writes.label == "writes=2" && source.exists && source.label == "source=locked"
+        }
+        XCTAssertTrue(persisted, "The lock must update the server and persist its outcome")
+        return persisted
     }
 
     @MainActor func testNativeConfirmationCancelLeavesOriginalAndHasNoDurableIntent() {
@@ -77,14 +98,20 @@ final class ImmichVisibilityUITests: XCTestCase {
         startLockFromViewer(app)
         authenticate(app)
         let action = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         XCTAssertTrue(app.staticTexts["immichVisibilityDisclosure"].label.contains("すべてのアルバム"))
-        app.buttons["cancelImmichVisibility"].tap()
+        let cancel = app.buttons["cancelImmichVisibility"]
+        guard cancel.waitUntilReady(timeout: 10) else {
+            XCTFail("The native cancel action did not become enabled and hittable")
+            return
+        }
+        cancel.tap()
+        XCTAssertTrue(cancel.waitUntilAbsent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         app.buttons["写真を閉じる"].tap()
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
-        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitUntilPresent(timeout: 10))
         app.terminate()
     }
 
@@ -94,7 +121,7 @@ final class ImmichVisibilityUITests: XCTestCase {
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)
         XCTAssertTrue(app.staticTexts["変更結果を確認できません。再実行せず、現在の状態を確認してください。"]
-            .waitForExistence(timeout: 10))
+            .waitUntilPresent(timeout: 10))
         let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "inspectImmichVisibility-"))
             .firstMatch
         XCTAssertTrue(inspect.exists)
@@ -109,15 +136,15 @@ final class ImmichVisibilityUITests: XCTestCase {
             "Refresh cannot resolve an Unknown journal"
         )
         inspect.tap()
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: ロック"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["最後に確認した表示先: ロック"].waitUntilPresent(timeout: 10))
         let preview = app.buttons["immichLockedPreview-\(sourceID)"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertTrue(preview.waitUntilPresent(timeout: 10))
         preview.tap()
-        XCTAssertTrue(app.images["immichLockedRaster"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["immichLockedRaster"].waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.buttons["再実行"].exists)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["openImmichLocked"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["openImmichLocked"].waitUntilPresent(timeout: 10))
         XCTAssertFalse(inspect.exists)
         XCTAssertFalse(app.images["immichLockedRaster"].exists)
         XCTAssertFalse(app.staticTexts["VISIBLE-IMMICH.JPG"].exists)
@@ -132,7 +159,7 @@ final class ImmichVisibilityUITests: XCTestCase {
     @MainActor func testLiveSourceHasVisibleUnsupportedReasonAndCannotOpenMutation() {
         let app = launch(live: true)
         let photo = app.buttons["photo-\(sourceID)"]
-        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
         photo.tap()
         app.buttons["写真を編集"].tap()
         let lock = app.buttons["lockDisplayedImmichPhoto"]
@@ -173,7 +200,7 @@ final class ImmichVisibilityUITests: XCTestCase {
         startLockFromViewer(app)
         authenticate(app)
         let dialog = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(dialog.waitForExistence(timeout: 10))
+        XCTAssertTrue(dialog.waitUntilPresent(timeout: 10))
         let disclosure = app.staticTexts["immichVisibilityDisclosure"]
         XCTAssertTrue(disclosure.exists)
         XCTAssertTrue(disclosure.label.contains("すべてのアルバム"))
@@ -225,21 +252,21 @@ final class ImmichVisibilityUITests: XCTestCase {
         scrolled.lifetime = .keepAlways
         add(scrolled)
         cancel.tap()
-        XCTAssertTrue(dialog.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(dialog.waitUntilAbsent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         app.buttons["写真を閉じる"].tap()
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         startLockFromViewer(app)
         authenticate(app)
-        XCTAssertTrue(dialog.waitForExistence(timeout: 10))
+        guard action.waitUntilReady(timeout: 10) else {
+            XCTFail("The AX3 confirmation action did not become enabled and hittable")
+            return
+        }
         assertReachable(action, in: app)
         action.tap()
-        XCTAssertTrue(dialog.waitForNonExistence(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
-        if app.buttons["写真を閉じる"].exists {
-            app.buttons["写真を閉じる"].tap()
-        }
+        XCTAssertTrue(dialog.waitUntilAbsent(timeout: 10))
+        guard returnFromLockedViewerToGallery(app) else { return }
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=locked", element: app.staticTexts["visibilityFixtureSource"])
         app.terminate()
@@ -250,17 +277,17 @@ final class ImmichVisibilityUITests: XCTestCase {
         startLockFromViewer(app)
         authenticate(app)
         let action = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilReady(timeout: 10))
         let title = app.staticTexts["immichVisibilityConfirmationTitle"]
         let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
         start.press(forDuration: 0.1, thenDragTo: bottom)
-        XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
         app.buttons["写真を閉じる"].tap()
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
-        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitUntilPresent(timeout: 10))
         app.terminate()
     }
 
@@ -269,17 +296,17 @@ final class ImmichVisibilityUITests: XCTestCase {
         startLockFromViewer(app)
         authenticate(app)
         let action = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilReady(timeout: 10))
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["openImmichLocked"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["openImmichLocked"].waitUntilPresent(timeout: 10))
         XCTAssertFalse(action.exists)
         XCTAssertFalse(app.staticTexts["immichVisibilityDisclosure"].exists)
         app.buttons["closeImmichLocked"].tap()
         app.buttons["写真を閉じる"].tap()
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
-        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitUntilPresent(timeout: 10))
         app.terminate()
     }
 
@@ -317,39 +344,17 @@ final class ImmichVisibilityUITests: XCTestCase {
 
     @MainActor func startLockFromViewer(_ app: XCUIApplication) {
         let photo = app.buttons["photo-\(sourceID)"]
-        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
         photo.tap()
-        XCTAssertTrue(app.buttons["写真を編集"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["写真を編集"].waitUntilPresent(timeout: 10))
         app.buttons["写真を編集"].tap()
         revealVerificationEntry(in: app).tap()
-        XCTAssertTrue(app.textFields["immichLockedEmail"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["immichLockedEmail"].waitUntilPresent(timeout: 10))
     }
 
     @MainActor func openHistory(_ app: XCUIApplication) {
         guard app.openRecord("immichLockedPhotosHistory") else { return }
-        XCTAssertTrue(app.textFields["immichLockedEmail"].waitForExistence(timeout: 10))
-    }
-
-    @MainActor func confirm(_ app: XCUIApplication, destination: String, lock: Bool) {
-        let action = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.staticTexts["immichVisibilityConfirmationTitle"].label, destination + "へ変更しますか？")
-        let disclosure = app.staticTexts["immichVisibilityDisclosure"]
-        XCTAssertTrue(disclosure.exists)
-        XCTAssertTrue(disclosure.label.contains("自動で戻りません"))
-        if lock {
-            XCTAssertTrue(disclosure.label.contains("すべてのアルバム"))
-            XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label
-                .contains("既存の共有リンクからこの原本を表示・ダウンロードできる場合があります"))
-            XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label
-                .contains("共有リンク以外からもこの原本を閲覧できることがあります"))
-            XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label.contains("関連項目の表示先は変更しません"))
-        } else {
-            XCTAssertFalse(app.staticTexts["immichVisibilityContinuingAccess"].exists)
-        }
-        XCTAssertEqual(action.label, destination + "へ変更")
-        action.tap()
-        XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["immichLockedEmail"].waitUntilPresent(timeout: 10))
     }
 
     @MainActor func expect(_ value: String, element: XCUIElement) {
@@ -365,12 +370,12 @@ extension ImmichVisibilityUITests {
     @MainActor func testUnsupportedWriteServerDisablesOrdinaryLockBeforeAnyPIN() {
         let app = launch(unsupportedServer: true)
         let photo = app.buttons["photo-\(sourceID)"]
-        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
         photo.tap()
-        XCTAssertTrue(app.buttons["写真を編集"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["写真を編集"].waitUntilPresent(timeout: 10))
         app.buttons["写真を編集"].tap()
         let lock = app.buttons["lockDisplayedImmichPhoto"]
-        XCTAssertTrue(lock.waitForExistence(timeout: 5))
+        XCTAssertTrue(lock.waitUntilPresent(timeout: 5))
         XCTAssertFalse(lock.isEnabled)
         let guidance = app.descendants(matching: .any).matching(NSPredicate(
             format: "label == %@", "このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。"
@@ -406,7 +411,7 @@ extension ImmichVisibilityUITests {
         }
         authenticate(app)
         let archive = app.buttons["showImmichArchive-\(sourceID)"]
-        XCTAssertTrue(archive.waitForExistence(timeout: 10))
+        XCTAssertTrue(archive.waitUntilPresent(timeout: 10))
         XCTAssertFalse(archive.isEnabled)
         XCTAssertFalse(app.buttons["showImmichTimeline-\(sourceID)"].isEnabled)
         XCTAssertTrue(app.staticTexts["immichVisibilityWriteAvailability-\(sourceID)"].exists)
@@ -429,17 +434,8 @@ extension ImmichVisibilityUITests {
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
         preview.tap()
         let raster = app.images["immichLockedRaster"]
-        // Swiping down a list still at the top dismisses the sheet; let the raster replace its spinner.
-        _ = app.descendants(matching: .any)["写真を確認しています"].waitForNonExistence(timeout: 10)
-        for _ in 0 ..< 5 {
-            if raster.exists, !raster.frame.isEmpty, app.frame.contains(raster.frame) {
-                break
-            }
-            app.collectionViews.firstMatch.swipeDown()
-        }
-        XCTAssertTrue(raster.waitForExistence(timeout: 10))
-        XCTAssertFalse(raster.frame.isEmpty)
-        XCTAssertTrue(app.frame.contains(raster.frame))
+        let visible = revealUnsupportedServerRaster(raster, in: app)
+        XCTAssertTrue(visible, "The authenticated raster must be visible inside the screen")
         assertReachable(app.buttons["closeImmichLocked"], in: app)
         if largeText {
             attachWriteMenu(app, name: "unsupported-write-AX3-visible-raster")
@@ -529,5 +525,55 @@ extension ImmichVisibilityUITests {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+extension ImmichVisibilityUITests {
+    @MainActor private func revealUnsupportedServerRaster(_ raster: XCUIElement, in app: XCUIApplication) -> Bool {
+        let isVisible = {
+            guard raster.exists else { return false }
+            let frame = raster.frame
+            return !frame.isEmpty && app.frame.contains(frame)
+        }
+        if isVisible() {
+            return true
+        }
+        // The preview button can be below the raster at either text size. Give the
+        // loading row time to become a visible raster before swiping at the top.
+        _ = app.descendants(matching: .any)["写真を確認しています"].waitForNonExistence(timeout: 10)
+        let list = app.collectionViews["immichLockedContentList"]
+        for _ in 0 ..< 5 {
+            if isVisible() {
+                return true
+            }
+            guard list.exists else { break }
+            list.swipeDown()
+        }
+        return waitUntilUI(timeout: 10, condition: isVisible)
+    }
+
+    @MainActor func confirm(_ app: XCUIApplication, destination: String, lock: Bool) {
+        let action = app.buttons["confirmImmichVisibility"]
+        guard action.waitUntilReady(timeout: 10) else {
+            XCTFail("The native confirmation action did not become enabled and hittable")
+            return
+        }
+        XCTAssertEqual(app.staticTexts["immichVisibilityConfirmationTitle"].label, destination + "へ変更しますか？")
+        let disclosure = app.staticTexts["immichVisibilityDisclosure"]
+        XCTAssertTrue(disclosure.exists)
+        XCTAssertTrue(disclosure.label.contains("自動で戻りません"))
+        if lock {
+            XCTAssertTrue(disclosure.label.contains("すべてのアルバム"))
+            XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label
+                .contains("既存の共有リンクからこの原本を表示・ダウンロードできる場合があります"))
+            XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label
+                .contains("共有リンク以外からもこの原本を閲覧できることがあります"))
+            XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label.contains("関連項目の表示先は変更しません"))
+        } else {
+            XCTAssertFalse(app.staticTexts["immichVisibilityContinuingAccess"].exists)
+        }
+        XCTAssertEqual(action.label, destination + "へ変更")
+        action.tap()
+        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
     }
 }

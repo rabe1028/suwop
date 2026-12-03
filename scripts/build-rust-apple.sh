@@ -49,6 +49,10 @@ build_slice() {
     export SDKROOT
     SDKROOT="$(xcrun --sdk "$SDK" --show-sdk-path)"
     cargo build --locked --release -p suwop-ffi --target "$triple"
+    retain_slice "$triple"
+}
+retain_slice() {
+    local triple="$1"
     # Retain finished slices while optionally reclaiming large release object caches.
     mkdir -p "Generated/RustSlices/$triple"
     cp "target/$triple/release/libsuwop_ffi.a" "Generated/RustSlices/$triple/libsuwop_ffi.a"
@@ -66,6 +70,19 @@ case "${1:-}" in
         esac
         build_slice "$2"
         uv run --no-project python scripts/apple_slices.py stamp "$2"
+        exit 0
+        ;;
+    --slices)
+        [[ "$#" == 1 ]] || exit 1
+        rustup target add "${TARGETS[@]}"
+        FLAGS=(--locked --release -p suwop-ffi)
+        for triple in "${TARGETS[@]}"; do FLAGS+=(--target "$triple"); done
+        # With three targets, Rust and native compiler helpers select each target's Apple SDK.
+        env -u SDKROOT cargo build "${FLAGS[@]}"
+        for triple in "${TARGETS[@]}"; do
+            retain_slice "$triple"
+            uv run --no-project python scripts/apple_slices.py stamp "$triple"
+        done
         exit 0
         ;;
     --package)
