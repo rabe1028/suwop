@@ -9,11 +9,11 @@ import SuwopShell
     ]
 
     static func execute(
-        _ type: String, data: JSONValue, access: ImmichLockedVideoNativeAccess
+        _ type: String, data: JSONValue, access: ImmichLockedVideoNativeAccess, receivedAt: ShellOperation.Receipt
     ) async throws -> JSONValue {
         switch type {
         case "inspectImmichLockedVideoStorage": return try await .from(access.inspect(
-                data["pending"].decode(ImmichLockedVideoPending.self)
+                data["pending"].decode(ImmichLockedVideoPending.self), receivedAt: receivedAt
             ))
         case "readImmichLockedVideo": return try await .from(access.read(
                 data["ticket"].decode(ImmichLockedVideoTicket.self)

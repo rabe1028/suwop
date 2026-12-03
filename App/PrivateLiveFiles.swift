@@ -36,7 +36,7 @@ final class PrivateLiveFiles: Sendable {
         let owner: PrivateLiveOwner
         let leaseID: String
         let nonce: String
-        let deadline: Int64
+        let freshness: NativeSubmissionGate.AnchoredDeadline
         let anchor: ContinuousClock.Instant
         let volume: PrivateVideoVolume.Measurement
     }
@@ -60,6 +60,7 @@ final class PrivateLiveFiles: Sendable {
     private let ledger: PrivateMediaAllocationLedger
     private let measurementProvider: (@Sendable (PrivateVideoVolume.Measurement) throws -> Int64)?
     private let unlink: @Sendable (URL) throws -> Void
+    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
 
     convenience init(root: URL? = nil) throws {
         try self.init(root: root, ledger: .shared, measurementProvider: nil, unlink: Self.removeDirectory)
@@ -69,10 +70,17 @@ final class PrivateLiveFiles: Sendable {
         convenience init(
             testingRoot: URL,
             ledger: PrivateMediaAllocationLedger,
+            monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
             availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64,
             unlink: @escaping @Sendable (URL) throws -> Void = PrivateLiveFiles.removeDirectory
         ) throws {
-            try self.init(root: testingRoot, ledger: ledger, measurementProvider: availableBytes, unlink: unlink)
+            try self.init(
+                root: testingRoot,
+                ledger: ledger,
+                measurementProvider: availableBytes,
+                monotonicNow: monotonicNow,
+                unlink: unlink
+            )
         }
     #endif
 
@@ -80,11 +88,13 @@ final class PrivateLiveFiles: Sendable {
         root: URL?,
         ledger: PrivateMediaAllocationLedger,
         measurementProvider: (@Sendable (PrivateVideoVolume.Measurement) throws -> Int64)?,
+        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         unlink: @escaping @Sendable (URL) throws -> Void
     ) throws {
         self.ledger = ledger
         self.measurementProvider = measurementProvider
         self.unlink = unlink
+        self.monotonicNow = monotonicNow
         let directory = try root ?? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
         ).appendingPathComponent("SuwopPrivateLiveLeases.noindex", isDirectory: true)
@@ -93,8 +103,11 @@ final class PrivateLiveFiles: Sendable {
     }
 
     /// Keep exact ownership before filesystem work; failed cleanup is reachable even without a returned quote.
-    func inspect(binding: Binding, owner: PrivateLiveOwner, deadline: Int64) throws -> Quote {
-        guard binding.parentKey != binding.motionKey, deadline > Self.now() else { throw CancellationError() }
+    func inspect(
+        binding: Binding, owner: PrivateLiveOwner, deadline: NativeSubmissionGate.AnchoredDeadline
+    ) throws -> Quote {
+        guard binding.parentKey != binding.motionKey, deadline.isCurrent(at: monotonicNow())
+        else { throw CancellationError() }
         return try records.withLock { state in
             guard state[owner.id] == nil else { throw CancellationError() }
             let leaseID = UUID().uuidString
@@ -121,13 +134,13 @@ final class PrivateLiveFiles: Sendable {
                 )
                 record.registered = true
                 state[owner.id] = record
-                guard deadline > Self.now() else { throw CancellationError() }
+                guard deadline.isCurrent(at: monotonicNow()) else { throw CancellationError() }
                 let quote = Quote(
                     binding: binding,
                     owner: owner,
                     leaseID: leaseID,
                     nonce: UUID().uuidString,
-                    deadline: deadline,
+                    freshness: deadline,
                     anchor: anchor,
                     volume: measured
                 )
@@ -160,7 +173,7 @@ final class PrivateLiveFiles: Sendable {
                     guard installed == contract, record.acquisition === acquisition else { throw CancellationError() }
                     return
                 }
-                guard Self.now() < quote.deadline else { throw CancellationError() }
+                guard quote.freshness.isCurrent(at: monotonicNow()) else { throw CancellationError() }
                 guard contract.members.count == 2, Set(contract.members.map(\.role)) == Set(Role.allCases) else {
                     throw CancellationError()
                 }
@@ -273,7 +286,7 @@ final class PrivateLiveFiles: Sendable {
     private func exact(_ quote: Quote, state: [UUID: Record]) throws -> Record {
         guard let record = state[quote.owner.id], record.owner == quote.owner, record.binding == quote.binding,
               record.registered, let stored = record.quote, stored.leaseID == quote.leaseID,
-              stored.nonce == quote.nonce, stored.deadline == quote.deadline,
+              stored.nonce == quote.nonce, stored.freshness == quote.freshness,
               stored.anchor == quote.anchor, stored.volume == quote.volume else { throw CancellationError() }
         return record
     }
@@ -318,9 +331,5 @@ final class PrivateLiveFiles: Sendable {
         if FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.removeItem(at: directory)
         }
-    }
-
-    private static func now() -> Int64 {
-        Int64(Date().timeIntervalSince1970 * 1000)
     }
 }

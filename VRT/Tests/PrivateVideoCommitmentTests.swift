@@ -9,7 +9,7 @@ extension PrivateVideoFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let files = try PrivateVideoFiles(testingRoot: root) { _ in 1024 * 1024 * 1024 }
         let first = binding(), second = binding()
-        let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+        let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
         let incremental = try files.inspect(binding: first, freshnessDeadline: deadline)
         let upfront = try files.inspect(binding: second, freshnessDeadline: deadline)
         let unit = incremental.volume.allocationUnitBytes
@@ -42,7 +42,7 @@ extension PrivateVideoFileTests {
         let headroom: Int64 = 256 * 1024 * 1024
         let files = try PrivateVideoFiles(testingRoot: root) { headroom + $0.allocationUnitBytes }
         let first = binding(), second = binding()
-        let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+        let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
         let firstQuote = try files.inspect(binding: first, freshnessDeadline: deadline)
         let secondQuote = try files.inspect(binding: second, freshnessDeadline: deadline)
         defer {
@@ -73,7 +73,7 @@ extension PrivateVideoFileTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let files = try PrivateVideoFiles(testingRoot: root) { _ in 1024 * 1024 * 1024 }
         let owner = binding()
-        let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+        let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
         let quote = try files.inspect(binding: owner, freshnessDeadline: deadline)
         let unit = quote.volume.allocationUnitBytes
         try files.commit(quote: quote, budget: .init(

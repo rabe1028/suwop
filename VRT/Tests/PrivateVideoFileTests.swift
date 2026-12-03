@@ -5,10 +5,10 @@ import XCTest
 
 final class PrivateVideoFileTests: XCTestCase {
     func testExactReleaseCannotDeleteAnotherLeaseOrDifferentRequest() throws {
-        let files = try PrivateVideoFiles.shared.get()
+        let files = try isolatedFiles()
         let first = binding()
         let second = binding()
-        let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+        let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
         let quote = try files.inspect(binding: first, freshnessDeadline: deadline)
         let other = try files.inspect(binding: second, freshnessDeadline: deadline)
         defer { try? files.release(binding: first, leaseID: quote.leaseID)
@@ -22,9 +22,9 @@ final class PrivateVideoFileTests: XCTestCase {
     }
 
     func testExpiredOrReplayedQuoteCannotCommitAndNonceIsExact() throws {
-        let files = try PrivateVideoFiles.shared.get()
+        let files = try isolatedFiles()
         let owner = binding()
-        let expired = try files.inspect(binding: owner, freshnessDeadline: 0)
+        let expired = try files.inspect(binding: owner, freshnessDeadline: .testDeadline(afterMilliseconds: 0))
         defer { try? files.release(binding: owner, leaseID: expired.leaseID) }
         let budget = PrivateVideoAllocation.Budget(
             maximum: 10, minimumRemaining: 0, unit: expired.volume.allocationUnitBytes
@@ -34,7 +34,7 @@ final class PrivateVideoFileTests: XCTestCase {
         wrong.measurementNonce = UUID().uuidString
         XCTAssertThrowsError(try files.quote(binding: owner, facts: wrong))
         let live = try files.inspect(
-            binding: owner, freshnessDeadline: Int64(Date().timeIntervalSince1970 * 1000) + 10000
+            binding: owner, freshnessDeadline: .testDeadline()
         )
         defer { try? files.release(binding: owner, leaseID: live.leaseID) }
         try files.commit(quote: live, budget: budget)
@@ -42,9 +42,9 @@ final class PrivateVideoFileTests: XCTestCase {
     }
 
     func testStoredBytesAreBoundedAndFinishedFileCannotBeAppended() throws {
-        let files = try PrivateVideoFiles.shared.get()
+        let files = try isolatedFiles()
         let owner = binding()
-        let deadline = Int64(Date().timeIntervalSince1970 * 1000) + 10000
+        let deadline = NativeSubmissionGate.AnchoredDeadline.testDeadline()
         let quote = try files.inspect(binding: owner, freshnessDeadline: deadline)
         defer { try? files.release(binding: owner, leaseID: quote.leaseID) }
         try files.commit(quote: quote, budget: .init(
@@ -57,6 +57,13 @@ final class PrivateVideoFileTests: XCTestCase {
         XCTAssertThrowsError(try files.append(Data(), quote: quote, deadline: deadline))
         try files.release(binding: owner, leaseID: quote.leaseID)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    private func isolatedFiles() throws -> PrivateVideoFiles {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let files = try PrivateVideoFiles(testingRoot: root) { _ in 1_000_000_000 }
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        return files
     }
 
     func binding() -> PrivateVideoBinding {
@@ -76,7 +83,7 @@ final class PrivateVideoFileTests: XCTestCase {
             allocationUnitBytes: quote.volume.allocationUnitBytes,
             availableBytes: quote.volume.availableBytes,
             capacityClass: .importantUsage,
-            deadlineUnixMilliseconds: quote.deadline,
+            deadlineUnixMilliseconds: quote.freshness.unixMilliseconds,
             leaseID: quote.leaseID,
             measurementNonce: quote.nonce,
             otherUnallocatedBytes: 0

@@ -18,6 +18,7 @@ import SuwopShell
     var displayLease: DisplayLease?
     var displayExpiry: Task<Void, Never>?
     var displayViewLeaseID: Int64?
+    let monotonicNow: @Sendable () -> ContinuousClock.Instant
     var cancelOtherMedia: (@MainActor () -> Task<Void, Error>?)?
     var otherMedia: Task<Void, Error>?
     var acquisitionExpired: (@MainActor (ImmichLockedLivePending, Int64) -> Void)?
@@ -26,9 +27,14 @@ import SuwopShell
     #endif
     var storedFiles: PrivateLiveFiles?
 
-    init(files: PrivateLiveFiles? = nil, consumers: PrivateMediaConsumerRegistry = .shared) {
+    init(
+        files: PrivateLiveFiles? = nil,
+        consumers: PrivateMediaConsumerRegistry = .shared,
+        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
         storedFiles = files
         self.consumers = consumers
+        self.monotonicNow = monotonicNow
     }
 
     func files() throws -> PrivateLiveFiles {

@@ -481,7 +481,7 @@ extension PrivateLiveManagerTests {
             try second.expect(requestID: pending.requestID, targetSize: CGSize(width: 96, height: 96))
             // Same actual issued pending, independently owned real quote; no second byte authorization is invented.
             let quote = try await second.inspect(
-                pending, deadline: Int64(Date().timeIntervalSince1970 * 1000) + 10000
+                pending, deadline: .testDeadline()
             )
             let owner = try XCTUnwrap(second.matching(pending))
             let first = try XCTUnwrap(fixture.shell.immichLockedLiveAccess.matching(pending))

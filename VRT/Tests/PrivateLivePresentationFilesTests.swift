@@ -166,7 +166,7 @@ private final class PresentationPairFixture: Sendable {
                 motionKey: .init(provider: .immich, scope: key.scope, assetID: "motion")
             ),
             owner: owner,
-            deadline: Int64(Date().timeIntervalSince1970 * 1000) + 10000
+            deadline: .testDeadline()
         )
         acquisition = try PrivateMediaAcquisition(
             leaseID: 1,

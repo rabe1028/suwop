@@ -7,9 +7,7 @@ struct ImmichLockedTimer: Sendable {
     let grantID: String
     let generation: Int64
     let leaseID: Int64
-    let milliseconds: Int64
-    let deadlineUnixMilliseconds: Int64
-    let receipt: ShellOperation.Receipt
+    let deadline: NativeSubmissionGate.AnchoredDeadline
 }
 
 /// Shares the ordinary runtime without installing a password session in the
@@ -43,8 +41,8 @@ struct ImmichLockedTimer: Sendable {
     private var coreBusy = false
     var pendingPairLock: (key: AssetKey, sceneID: String)?
     private var pendingRefresh: (id: UUID, grantID: String)?
-    private var expiryTask: Task<Void, Never>?
-    private var checkTask: Task<Void, Never>?
+    private var expiryTask: (leaseID: Int64, task: Task<Void, Never>)?
+    private var checkTask: (leaseID: Int64, task: Task<Void, Never>)?
     #if SUWOP_VRT
         private(set) var drainedLiveInspectionsForTesting: Set<String> = []
         var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue)?
@@ -303,8 +301,7 @@ struct ImmichLockedTimer: Sendable {
         expectedImageID = nil
         expectedVideoID = nil
         expectedLiveID = nil
-        expiryTask?.cancel()
-        checkTask?.cancel()
+        cancelTimers()
         shell?.invalidateImmichLockedPresentations()
     }
 
@@ -533,50 +530,52 @@ extension ImmichLockedLibrarySession {
 }
 
 extension ImmichLockedLibrarySession {
+    private func cancelTimers() {
+        expiryTask?.task.cancel()
+        checkTask?.task.cancel()
+        expiryTask = nil
+        checkTask = nil
+    }
+
     private func schedule(_ timer: ImmichLockedTimer) {
         guard expectedGrantID == timer.grantID, projection?.generation == timer.generation,
               projection?.leaseID == timer.leaseID else { return }
+        let previous = timer.expiry ? expiryTask : checkTask
+        guard previous?.leaseID != timer.leaseID else { return }
         if timer.expiry {
             shell?.immichLockedLiveAccess.deadline(
                 grantID: timer.grantID,
                 generation: timer.generation,
                 leaseID: timer.leaseID,
-                milliseconds: timer.deadlineUnixMilliseconds
+                deadline: timer.deadline
             )
             shell?.immichLockedVideoAccess.deadline(
                 grantID: timer.grantID,
                 generation: timer.generation,
                 leaseID: timer.leaseID,
-                deadline: .init(
-                    unixMilliseconds: timer.deadlineUnixMilliseconds,
-                    receivedAt: timer.receipt,
-                    maximumWindow: .milliseconds(timer.milliseconds)
-                )
+                deadline: timer.deadline
             )
         }
-        let remaining = max(0, timer.deadlineUnixMilliseconds - Int64(Date().timeIntervalSince1970 * 1000))
-        let delay = min(timer.milliseconds, remaining)
         let task = Task { [weak self] in
             do {
                 #if SUWOP_VRT
                     if let effect = self?.timerEffect {
                         try await effect(timer)
                     } else {
-                        try await Task.sleep(for: .milliseconds(delay))
+                        try await ContinuousClock().sleep(until: timer.deadline.monotonic, tolerance: .zero)
                     }
                 #else
-                    try await Task.sleep(for: .milliseconds(delay))
+                    try await ContinuousClock().sleep(until: timer.deadline.monotonic, tolerance: .zero)
                 #endif
                 try Task.checkCancellation()
                 await self?.fire(timer)
             } catch { return }
         }
+        previous?.task.cancel()
         if timer.expiry {
-            expiryTask?.cancel()
-            expiryTask = task
+            expiryTask = (timer.leaseID, task)
         } else {
-            checkTask?.cancel()
-            checkTask = task
+            checkTask = (timer.leaseID, task)
         }
     }
 }
