@@ -34,7 +34,7 @@ def api(endpoint, *, binary=False, timeout=8):
     return raw if binary else json.loads(raw)
 
 
-def candidate_main_runs(lookup, prefix, key, current_run):
+def candidate_main_runs(lookup, prefix, key, current_run, artifact_prefix):
     # A recent main release often wins in three requests, regardless of how
     # many unrelated artifacts were uploaded afterward. Main itself skips its
     # own run. Check both recent candidates because a reuse-only run may not
@@ -49,7 +49,7 @@ def candidate_main_runs(lookup, prefix, key, current_run):
 
     # Fall back to pages of artifacts so busy repositories need not query each
     # main run separately. The caller still verifies each candidate's origin.
-    names = re.compile(rf"apple-release-slices-([0-9a-f]{{40}})-[1-9][0-9]*-{key}")
+    names = re.compile(rf"{artifact_prefix}-([0-9a-f]{{40}})-[1-9][0-9]*-{key}")
     for page in range(1, MAX_DISCOVERY_PAGES + 1):
         artifacts = lookup(f"{prefix}/artifacts?per_page=100&page={page}")["artifacts"]
         for artifact in artifacts:
@@ -71,17 +71,27 @@ def candidate_main_runs(lookup, prefix, key, current_run):
             return
 
 
-def matching_artifact(repository, key, current_run):
+def matching_artifact(
+    repository,
+    key,
+    current_run,
+    *,
+    artifact_prefix="apple-release-slices",
+    job_name="Apple verify",
+    upload_step="Retain the revision-bound release slices",
+):
     prefix = f"repos/{repository}/actions"
     deadline = time.monotonic() + 15
 
     def lookup(endpoint):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise ValueError("Release artifact lookup timed out")
+            raise ValueError("Apple compiler artifact lookup timed out")
         return api(endpoint, timeout=min(8, remaining))
 
-    for run, run_id, producer in candidate_main_runs(lookup, prefix, key, current_run):
+    for run, run_id, producer in candidate_main_runs(
+        lookup, prefix, key, current_run, artifact_prefix
+    ):
         attempt = run["run_attempt"]
         if (
             run["id"] != run_id
@@ -94,7 +104,7 @@ def matching_artifact(repository, key, current_run):
         ):
             continue
         run_api = f"{prefix}/runs/{run_id}"
-        name_pattern = re.compile(f"apple-release-slices-{producer}-([1-9][0-9]*)-{key}")
+        name_pattern = re.compile(f"{artifact_prefix}-{producer}-([1-9][0-9]*)-{key}")
         artifacts = lookup(f"{run_api}/artifacts?per_page=100")
         if artifacts["total_count"] != len(artifacts["artifacts"]):
             continue
@@ -109,7 +119,7 @@ def matching_artifact(repository, key, current_run):
         if jobs["total_count"] != len(jobs["jobs"]):
             continue
         apple_jobs = [
-            job for job in jobs["jobs"] if job["name"] == "Apple verify" and not carried_job(job)
+            job for job in jobs["jobs"] if job["name"] == job_name and not carried_job(job)
         ]
         if not apple_jobs:
             continue
@@ -136,10 +146,12 @@ def matching_artifact(repository, key, current_run):
             and job["head_sha"] == producer
             and job["status"] == "completed"
             and job["conclusion"] == "success"
-            and steps.get("Retain the revision-bound release slices") == "success"
+            and steps.get(upload_step) == "success"
         ):
             return producer, artifact
-    raise ValueError("No equivalent release slices from a successful main Apple job")
+    raise ValueError(
+        f"No equivalent {artifact_prefix} inputs from a successful main {job_name} job"
+    )
 
 
 def restore_archive(raw, destination, producer, artifact, checkout, sdk):

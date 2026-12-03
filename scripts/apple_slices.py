@@ -152,14 +152,14 @@ def apple_compiler_key():
     return hashlib.sha256(versions).hexdigest()
 
 
-def build_key(commit, sdk):
+def build_key(commit, sdk, *, additional_inputs=(), targets=TARGETS):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Expected a full source revision")
     if not re.fullmatch(r"[0-9a-f]{64}", sdk):
         raise ValueError("Expected the Apple SDK fingerprint from this runner")
     require_bundled_inputs()
     source = subprocess.check_output(  # noqa: S603 - full SHA and fixed paths
-        ["/usr/bin/git", "ls-tree", "-r", "-z", commit, "--", *BUILD_INPUTS]
+        ["/usr/bin/git", "ls-tree", "-r", "-z", commit, "--", *BUILD_INPUTS, *additional_inputs]
     )
     versions = apple_compiler_versions()
     for tool in ("rustc", "cargo"):
@@ -171,7 +171,7 @@ def build_key(commit, sdk):
         )
     context = {
         "sdk": sdk,
-        "targets": TARGETS,
+        "targets": targets,
         "versions": versions,
         "environment": {
             name: value
