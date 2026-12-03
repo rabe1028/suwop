@@ -60,20 +60,29 @@ final class ImmichVisibilityUITests: XCTestCase {
         }
         let viewerClose = app.buttons["写真を閉じる"]
         let options = app.buttons["galleryOptions"]
-        let exposed = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in viewerClose.isHittable || options.isHittable },
-            object: nil
-        )
-        guard XCTWaiter.wait(for: [exposed], timeout: 10) == .completed else {
+        let readyToClose = { viewerClose.exists && viewerClose.isEnabled && viewerClose.isHittable }
+        let galleryReady = { !viewerClose.exists && options.exists && options.isEnabled && options.isHittable }
+        guard waitUntilUI(timeout: 10, condition: { readyToClose() || galleryReady() }) else {
             XCTFail("Expected the viewer or gallery after the lock sheet dismissed")
             return false
         }
-        if viewerClose.isHittable {
+        if readyToClose() {
             viewerClose.tap()
-            guard viewerClose.waitUntilAbsent(timeout: 10) else {
-                XCTFail("The viewer must dismiss before opening the gallery menu")
-                return false
+            if !waitUntilUI(timeout: 3, condition: galleryReady) {
+                // The lock sheet's dismissal can absorb the first close tap.
+                // Only retry the viewer close while that same control is still ready.
+                if !sheetClose.exists, readyToClose() {
+                    viewerClose.tap()
+                }
+                guard waitUntilUI(timeout: 7, condition: galleryReady) else {
+                    attachWriteMenu(app, name: "locked-viewer-did-not-return-to-gallery")
+                    XCTFail("The viewer must dismiss before opening the gallery menu")
+                    return false
+                }
             }
+        } else if !galleryReady() {
+            XCTFail("The viewer or gallery stopped being ready after the lock sheet dismissed")
+            return false
         }
         let writes = app.staticTexts["visibilityFixtureWrites"]
         let source = app.staticTexts["visibilityFixtureSource"]
