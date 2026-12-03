@@ -176,6 +176,7 @@ targets:
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
       - path: VRT/Tests/PrivateMediaConsumerCleanupTests.swift
       - path: VRT/Tests/PrivateMediaConsumerRegistryTests.swift
+      - path: VRT/Tests/PrivateMediaDeadlineTests.swift
       - path: VRT/Tests/PrivateMediaRenameTests.swift
       - path: VRT/Tests/PrivateVideoInspectionOwnershipTests.swift
       - path: VRT/Tests/PrivateVideoNamespaceTests.swift

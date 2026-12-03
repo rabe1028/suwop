@@ -46,7 +46,7 @@ extension ImmichLockedVideoNativeAccess {
               PrivateVideoBinding(current.pending) == PrivateVideoBinding(access.pending),
               let stage = stages[access.stagedID], stage.quote.binding == PrivateVideoBinding(access.pending),
               stage.publishedLeaseID != nil, let asset = stage.asset, epoch == captured,
-              Int64(Date().timeIntervalSince1970 * 1000) < displayDeadline
+              displayDeadlineIsCurrent(expectedLeaseID: view.leaseID)
         else {
             throw CancellationError()
         }
@@ -64,7 +64,7 @@ extension ImmichLockedVideoNativeAccess {
               currentAccess.map({ PrivateVideoBinding($0.pending) }) == PrivateVideoBinding(access.pending),
               stages[access.stagedID]?.asset === attachment.asset,
               stages[access.stagedID]?.publishedLeaseID != nil,
-              Int64(Date().timeIntervalSince1970 * 1000) < displayDeadline,
+              displayDeadlineIsCurrent(),
               ownerCurrent() else { throw CancellationError() }
         action()
     }

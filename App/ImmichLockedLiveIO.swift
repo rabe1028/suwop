@@ -2,7 +2,9 @@ import Foundation
 import SuwopShell
 
 extension ImmichLockedLiveNativeAccess {
-    func inspect(_ pending: ImmichLockedLivePending, deadline: Int64) async throws -> ImmichLockedLiveStorageFacts {
+    func inspect(
+        _ pending: ImmichLockedLivePending, deadline: NativeSubmissionGate.AnchoredDeadline
+    ) async throws -> ImmichLockedLiveStorageFacts {
         let owner = try owner(pending)
         let operation = operation(owner)
         defer { finish(operation, owner: owner) }
@@ -18,7 +20,7 @@ extension ImmichLockedLiveNativeAccess {
                 allocationUnitBytes: quote.volume.allocationUnitBytes,
                 availableBytes: quote.volume.availableBytes,
                 capacityClass: quote.volume.capacityClass == .importantUsage ? .importantUsage : .available,
-                deadlineUnixMilliseconds: quote.deadline,
+                deadlineUnixMilliseconds: quote.freshness.unixMilliseconds,
                 leaseID: quote.leaseID,
                 measurementNonce: quote.nonce,
                 otherUnallocatedBytes: store.otherUnallocated(quote: quote)
@@ -38,7 +40,7 @@ extension ImmichLockedLiveNativeAccess {
               try PrivateLiveBinding.canonical(storage) == PrivateLiveBinding.canonical(ticket.storage),
               ticket.storage.leaseID == quote.leaseID,
               ticket.storage.measurementNonce == quote.nonce,
-              ticket.storage.deadlineUnixMilliseconds == quote.deadline,
+              ticket.storage.deadlineUnixMilliseconds == quote.freshness.unixMilliseconds,
               ticket.storage.allocationUnitBytes == quote.volume.allocationUnitBytes,
               ticket.storage.availableBytes == quote.volume.availableBytes,
               ticket.storage.otherUnallocatedBytes >= 0,

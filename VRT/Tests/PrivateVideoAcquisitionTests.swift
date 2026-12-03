@@ -78,7 +78,7 @@ final class PrivateVideoAcquisitionTests: XCTestCase {
     func testRenewalKeepsCommittedFileBudgetAndReceivedByteCount() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let files = try PrivateVideoFiles(root: root)
+        let files = try PrivateVideoFiles(testingRoot: root) { _ in 1_000_000_000 }
         let binding = PrivateVideoBinding(ImmichLockedVideoPending(
             entryID: "entry",
             generation: 1,
@@ -89,7 +89,7 @@ final class PrivateVideoAcquisitionTests: XCTestCase {
             sceneID: "scene"
         ))
         let quote = try files.inspect(
-            binding: binding, freshnessDeadline: Int64(Date().timeIntervalSince1970 * 1000) + 10000
+            binding: binding, freshnessDeadline: .testDeadline()
         )
         defer { try? files.release(binding: binding, leaseID: quote.leaseID) }
         try files.commit(quote: quote, budget: .init(

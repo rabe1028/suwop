@@ -10,7 +10,11 @@ final class PrivateVideoInspectionOwnershipTests: XCTestCase {
         let files = try PrivateVideoFiles(testingRoot: root) { _ in throw CancellationError() }
         let ownerID = UUID()
         let binding = binding()
-        XCTAssertThrowsError(try files.inspect(binding: binding, freshnessDeadline: .max, inspectionOwnerID: ownerID))
+        XCTAssertThrowsError(try files.inspect(
+            binding: binding,
+            freshnessDeadline: .testDeadline(),
+            inspectionOwnerID: ownerID
+        ))
         XCTAssertEqual(files.inspectionFilesForTesting(ownerID: ownerID).count, 1)
         XCTAssertThrowsError(try files.releaseInspection(binding: binding, inspectionOwnerID: UUID()))
         XCTAssertEqual(files.inspectionFilesForTesting(ownerID: ownerID).count, 1)
@@ -34,7 +38,11 @@ final class PrivateVideoInspectionOwnershipTests: XCTestCase {
         }
         let ownerID = UUID()
         let binding = binding()
-        XCTAssertThrowsError(try files.inspect(binding: binding, freshnessDeadline: .max, inspectionOwnerID: ownerID))
+        XCTAssertThrowsError(try files.inspect(
+            binding: binding,
+            freshnessDeadline: .testDeadline(),
+            inspectionOwnerID: ownerID
+        ))
         let file = try XCTUnwrap(files.inspectionFilesForTesting(ownerID: ownerID).first)
         defer { try? FileManager.default.setAttributes(
             [.posixPermissions: 0o700],

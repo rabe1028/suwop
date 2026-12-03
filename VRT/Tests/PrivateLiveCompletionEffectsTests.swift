@@ -18,7 +18,10 @@ final class PrivateLiveCompletionEffectsTests: XCTestCase {
                 sibling.activate(sceneID: pending.sceneID)
                 try sibling.expect(requestID: pending.requestID, targetSize: CGSize(width: 96, height: 96))
                 _ = try await sibling.inspect(
-                    pending, deadline: data["quoteDeadlineUnixMilliseconds"].decode(Int64.self)
+                    pending, deadline: .init(
+                        unixMilliseconds: data["quoteDeadlineUnixMilliseconds"].decode(Int64.self),
+                        receivedAt: operation.receipt
+                    )
                 )
             }
             do {
