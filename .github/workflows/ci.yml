@@ -198,8 +198,12 @@ jobs:
             printf 'producer=%s\npackage-args=--package-reuse %s\n' "$producer" "$producer" >> "$GITHUB_OUTPUT"
           else
             bash scripts/build-rust-apple.sh --slices
-            printf 'package-args=--package\nartifact-name=apple-release-slices-%s-%s%s\n' \
-              "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "${key:+-$key}" >> "$GITHUB_OUTPUT"
+            printf 'package-args=--package\n' >> "$GITHUB_OUTPUT"
+            # Later runs only restore verified slices from main pushes.
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && -n "$key" ]]; then
+              printf 'artifact-name=apple-release-slices-%s-%s-%s\n' \
+                "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$key" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Retain the revision-bound release slices
         if: steps.release-slices.outputs.artifact-name != ''
@@ -209,30 +213,17 @@ jobs:
           path: Generated/RustSlices/
           if-no-files-found: error
           retention-days: 1
-      - name: Test the Swift bridge and import staging
-        timeout-minutes: 60
+      - name: Build apps and test Swift
         env:
           PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
           SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
         run: |
-          make test-swift SWIFT_TEST_RUST_BUILD_ARGS="$PACKAGE_ARGS"
+          make apple-ci-verify APPLE_RUST_BUILD_ARGS="$PACKAGE_ARGS"
           # The pinned rust-cache post hook reads this flag after the job.
-          # Set it only after the release slices and bridge verification succeed.
+          # Set it only after the release slices and build/test verification succeed.
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             echo 'CACHE_ON_FAILURE=true' >> "$GITHUB_ENV"
           fi
-      - name: Build iOS and macOS apps
-        timeout-minutes: 60
-        env:
-          PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
-          SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
-        run: make apple-build APPLE_RUST_BUILD_ARGS="$PACKAGE_ARGS"
-      - name: Test native sharing
-        timeout-minutes: 60
-        run: make sharing-test
-      - name: Test private video playback
-        timeout-minutes: 60
-        run: make private-video-mac-test
       - name: Test protected Live Photos
         timeout-minutes: 60
         run: make private-live-mac-test

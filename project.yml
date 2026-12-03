@@ -703,6 +703,16 @@ schemes:
     build:
       targets:
         SuwopmacOS: all
+  SuwopMacVerify:
+    build:
+      targets:
+        SuwopmacOS: all
+        SuwopExternalImportMacTests: [test]
+        SuwopSharingTests: [test]
+        SuwopPrivateVideoMacTests: [test]
+    test:
+      gatherCoverageData: false
+      targets: [SuwopExternalImportMacTests, SuwopSharingTests, SuwopPrivateVideoMacTests]
   SuwopVRT:
     build:
       targets:

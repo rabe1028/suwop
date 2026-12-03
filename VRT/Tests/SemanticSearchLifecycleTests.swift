@@ -1,3 +1,4 @@
+import Combine
 import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
@@ -8,31 +9,51 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         let (root, store) = (fixture.root, fixture.store)
         defer { try? FileManager.default.removeItem(at: root) }
         var preparations = 0
+        var embeddings = 0
         let search = SemanticSearchModel(
             store: store,
             prepareModel: { _ in preparations += 1 },
-            embedQuery: { _ in InteractiveSemanticHost.sampleEmbedding },
+            embedQuery: { _ in
+                embeddings += 1
+                return InteractiveSemanticHost.sampleEmbedding
+            },
             measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.restore()
         search.presentContentSearch(sceneID: "first", presented: true)
-        try await settle { preparations == 1 && !search.busy }
+        XCTAssertTrue(search.busy)
+        try await waitForIdle(search, after: "first search warm-up")
+        XCTAssertEqual(preparations, 1)
         search.presentContentSearch(sceneID: "second", presented: true)
         search.presentContentSearch(sceneID: "first", presented: false)
-        for query in ["a mountain", "a snowy mountain"] {
+        for (index, query) in ["a mountain", "a snowy mountain"].enumerated() {
             search.query = query
             search.search()
-            try await settle { !search.busy }
+            XCTAssertTrue(search.busy, "The query must start")
+            try await waitForIdle(search, after: "query \(index + 1)")
+            XCTAssertEqual(embeddings, index + 1)
             XCTAssertEqual(search.hits.map(\.asset.assetID), ["one"])
         }
         XCTAssertEqual(preparations, 1)
         search.presentContentSearch(sceneID: "second", presented: false)
         search.presentContentSearch(sceneID: "first", presented: true)
-        try await settle { preparations == 2 && !search.busy }
+        XCTAssertTrue(search.busy)
+        try await waitForIdle(search, after: "new warm-up after closing the last scene")
+        XCTAssertEqual(preparations, 2)
         search.presentContentSearch(sceneID: "first", presented: false)
         let state = try await store.inferenceStatus(key: fixture.key)
         XCTAssertEqual(state?.state, "paused", "An opportunistic warm-up never resumes analysis")
+    }
+
+    @MainActor private func waitForIdle(_ search: SemanticSearchModel, after operation: String) async throws {
+        let idle = XCTestExpectation(description: "Semantic search finished \(operation)")
+        let observation = search.$busy.first { !$0 }.sink { _ in idle.fulfill() }
+        defer { observation.cancel() }
+        guard await XCTWaiter.fulfillment(of: [idle], timeout: 10) == .completed else {
+            throw SuwopError("Semantic search did not finish \(operation): \(search.message)")
+        }
+        XCTAssertFalse(search.busy, operation)
     }
 
     @MainActor func testLeavingSearchCancelsPreparationAndAllowsFreshPreparationOnReturn() async throws {
