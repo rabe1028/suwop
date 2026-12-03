@@ -3,7 +3,8 @@
 import re
 from urllib.parse import urlparse
 
-BUNDLES = {"SuwopVRT", "SuwopVRTUI"}
+BUNDLES = frozenset({"SuwopVRT", "SuwopVRTUI"})
+UI_BUNDLES = frozenset({"SuwopVRTUI"})
 CONTAINERS = {"Test Plan", "Unit test bundle", "UI test bundle", "Test Suite"}
 TEST_IDENTIFIER = re.compile(r"(SuwopVRT|SuwopVRTUI)/[A-Za-z_][A-Za-z0-9_]*/test[A-Za-z0-9_]+\(\)")
 
@@ -13,11 +14,11 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def registered_inventory(data):
+def registered_inventory(data, *, bundles=BUNDLES):
     """Our normalized contract, not a guessed xcodebuild enumeration format."""
     require(data.get("schema_version") == 1, "Unknown registered inventory schema")
     groups = data.get("bundles", {})
-    require(set(groups) == BUNDLES, "Registered inventory must include both complete bundles")
+    require(set(groups) == bundles, "Registered inventory has the wrong bundles")
     for bundle, identifiers in groups.items():
         require(isinstance(identifiers, list) and identifiers, "Empty registered bundle")
         require(len(identifiers) == len(set(identifiers)), "Duplicate registered identifier")
@@ -28,8 +29,8 @@ def registered_inventory(data):
     return {bundle: sorted(items) for bundle, items in groups.items()}
 
 
-def enumerate_inventory(raw):
-    """Normalize the observed unfiltered flat Xcode 26.4.1 enumeration."""
+def enumerate_inventory(raw, *, bundles=BUNDLES):
+    """Normalize a full plan or UI-target-only flat Xcode enumeration."""
     require(set(raw) == {"errors", "values"} and raw["errors"] == [], "Enumeration errors/schema")
     values = raw["values"]
     require(isinstance(values, list) and len(values) == 1, "Expected one complete test plan")
@@ -41,7 +42,7 @@ def enumerate_inventory(raw):
         "Wrong plan, disabled tests or unknown enumeration schema",
     )
     require(isinstance(plan["enabledTests"], list), "Missing enabled inventory")
-    groups = {bundle: [] for bundle in BUNDLES}
+    groups = {bundle: [] for bundle in bundles}
     for entry in plan["enabledTests"]:
         require(
             isinstance(entry, dict) and set(entry) == {"identifier"}, "Unknown enumeration entry"
@@ -50,8 +51,9 @@ def enumerate_inventory(raw):
         require(isinstance(identifier, str), "Invalid enumeration identifier")
         match = TEST_IDENTIFIER.fullmatch(identifier)
         require(match is not None, "Unknown/parameterized enumeration identifier")
+        require(match[1] in bundles, "Unexpected bundle in enumeration")
         groups[match[1]].append(identifier.removesuffix("()"))
-    return registered_inventory({"schema_version": 1, "bundles": groups})
+    return registered_inventory({"schema_version": 1, "bundles": groups}, bundles=bundles)
 
 
 def case_identifier(node, bundle):

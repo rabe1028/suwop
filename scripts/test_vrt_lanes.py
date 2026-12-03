@@ -97,6 +97,25 @@ class InventoryTests(unittest.TestCase):
         raw = json.loads((FIXTURES / "enumeration.json").read_text())
         self.assertEqual(inventory.enumerate_inventory(raw), self.parsed())
 
+    def test_ui_target_enumeration_rejects_missing_ui_or_unexpected_host_bundle(self):
+        full = json.loads((FIXTURES / "enumeration.json").read_text())
+        ui = copy.deepcopy(full)
+        plan = ui["values"][0]
+        plan["enabledTests"] = [
+            row for row in plan["enabledTests"] if row["identifier"].startswith("SuwopVRTUI/")
+        ]
+        self.assertEqual(
+            inventory.enumerate_inventory(ui, bundles=inventory.UI_BUNDLES),
+            {"SuwopVRTUI": self.parsed()["SuwopVRTUI"]},
+        )
+        with self.assertRaises(ValueError):
+            inventory.enumerate_inventory(ui)
+        with self.assertRaises(ValueError):
+            inventory.enumerate_inventory(full, bundles=inventory.UI_BUNDLES)
+        plan["enabledTests"].clear()
+        with self.assertRaises(ValueError):
+            inventory.enumerate_inventory(ui, bundles=inventory.UI_BUNDLES)
+
     def test_enumeration_errors_disabled_duplicate_parameterized_and_partial_plan_fail(self):
         original = json.loads((FIXTURES / "enumeration.json").read_text())
         for mutation in (
@@ -343,6 +362,21 @@ class LaneTests(unittest.TestCase):
         for status in ("failure", "cancelled", "skipped", ""):
             with self.assertRaises(ValueError):
                 self.aggregate(reports, status)
+
+    def test_ui_target_reports_must_match_the_independent_full_host_inventory(self):
+        reports = self.reports()
+        ui_reports = [row for scope, row in reports.items() if scope != "host-snapshots"]
+        for report in ui_reports:
+            del report["evidence"]["registered"]["SuwopVRT"]
+        self.assertEqual(self.aggregate(list(reports.values()))["registered"], self.registered)
+        for report in ui_reports:
+            evidence = report["evidence"]
+            del evidence["registered"]["SuwopVRTUI"][0]
+            evidence["executed"]["SuwopVRTUI"] = lanes.selection(
+                evidence["registered"], report["scope"]
+            )
+        with self.assertRaisesRegex(ValueError, "inventories differ"):
+            self.aggregate(list(reports.values()))
 
     def test_missing_duplicate_unknown_and_legacy_full_pass_are_rejected(self):
         lanes_ = self.reports()
