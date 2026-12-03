@@ -87,9 +87,11 @@ uv() {
 }
 xcodebuild() {
     if [[ "$1" == -version ]]; then printf 'Xcode 26.4.1\nBuild version 17E202\n'; return; fi
+    local enumeration="$MOCK_ENUMERATION"
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -test-enumeration-output-path) cp "$MOCK_ENUMERATION" "$2"; return ;;
+            -only-testing:SuwopVRTUI) enumeration="$MOCK_UI_ENUMERATION" ;;
+            -test-enumeration-output-path) cp "$enumeration" "$2"; return ;;
             -resultBundlePath)
                 if [[ "$MOCK_RESULT" != missing ]]; then mkdir "$2"; fi
                 echo 'original compare log'
@@ -180,6 +182,12 @@ class CompareFailureTests(unittest.TestCase):
         (commands / "xcrun").chmod(0o755)
         (root / "shims").write_text(SHIMS)
         (root / "tests.json").write_text(payload)
+        ui_enumeration = lanes.read(ENUMERATION)
+        plan = ui_enumeration["values"][0]
+        plan["enabledTests"] = [
+            entry for entry in plan["enabledTests"] if entry["identifier"].startswith("SuwopVRTUI/")
+        ]
+        lanes.write(root / "enum-ui.json", ui_enumeration)
         scripts = root / "scripts"
         scripts.mkdir()
         (scripts / "vrt.sh").write_bytes((vrt.ROOT / "scripts/vrt.sh").read_bytes())
@@ -190,6 +198,7 @@ class CompareFailureTests(unittest.TestCase):
             "MOCK_PYTHON": sys.executable,
             "MOCK_SCRIPTS": str(vrt.ROOT / "scripts"),
             "MOCK_ENUMERATION": str(ENUMERATION),
+            "MOCK_UI_ENUMERATION": str(root / "enum-ui.json"),
             "MOCK_INVENTORY": str(root / "tests.json"),
             "MOCK_RESULT": scenario,
             "SUWOP_SIMULATOR_PRODUCTS": str(root / "prebuilt"),

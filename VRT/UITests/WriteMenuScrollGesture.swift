@@ -4,7 +4,11 @@ import XCTest
 @MainActor enum WriteMenuScrollGesture {
     /// Gallery actions may be lazy native-menu cells at AX text sizes. Discover
     /// their actual clipping viewport before using the same bounded scroll path.
-    static func revealGalleryItem(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+    static func revealGalleryItem(
+        _ element: XCUIElement,
+        in app: XCUIApplication,
+        discoverTowardBottom: Bool = false
+    ) -> Bool {
         guard let menu = app.collectionViews.allElementsBoundByIndex.last else { return false }
         let collectionFrame = menu.frame
         let clipping = app.otherElements.containing(.collectionView, identifier: nil)
@@ -15,7 +19,14 @@ import XCTest
         guard !clipping.isEmpty else { return false }
         let frame = clipping.reduce(collectionFrame.intersection(app.frame)) { $0.intersection($1) }
         guard !frame.isEmpty, frame.height > 160 else { return false }
-        return reveal(element, in: app, menu: menu, viewport: frame.insetBy(dx: 0, dy: 12), needsHitTarget: true)
+        return reveal(
+            element,
+            in: app,
+            menu: menu,
+            viewport: frame.insetBy(dx: 0, dy: 12),
+            needsHitTarget: true,
+            discoverTowardBottom: discoverTowardBottom
+        )
     }
 
     static func reveal(
@@ -23,7 +34,8 @@ import XCTest
         in app: XCUIApplication,
         menu: XCUIElement,
         viewport: CGRect,
-        needsHitTarget: Bool
+        needsHitTarget: Bool,
+        discoverTowardBottom: Bool = false
     ) -> Bool {
         let visible = {
             element.exists && !element.frame.isEmpty && viewport.contains(element.frame) &&
@@ -32,7 +44,9 @@ import XCTest
         if visible() {
             return true
         }
-        guard discover(element, in: app, menu: menu, viewport: viewport) else { return false }
+        guard discover(
+            element, in: app, menu: menu, viewport: viewport, towardBottom: discoverTowardBottom
+        ) else { return false }
         // Native menu pans can consume part of a drag before scrolling, or all of it
         // (run 40081451846: an identical drag scrolled once and later moved nothing).
         // Allow bounded continued alignment only while the clipping deficit decreases,
@@ -92,10 +106,14 @@ import XCTest
     }
 
     private static func discover(
-        _ element: XCUIElement, in app: XCUIApplication, menu: XCUIElement, viewport: CGRect
+        _ element: XCUIElement,
+        in app: XCUIApplication,
+        menu: XCUIElement,
+        viewport: CGRect,
+        towardBottom: Bool
     ) -> Bool {
         var attempts: [String] = []
-        for downward in [true, false] {
+        for downward in [!towardBottom, towardBottom] {
             var stationary = 0
             for _ in 0 ..< 8 {
                 if hasGeometry(element) {
@@ -103,8 +121,11 @@ import XCTest
                 }
                 guard menu.exists else { return false }
                 let before = buttonGeometry(in: menu).map(\.frame)
-                guard step(element, in: app, menu: menu, viewport: viewport, searchDownward: downward)
-                else { return false }
+                guard step(element, in: app, menu: menu, viewport: viewport, searchDownward: downward) else {
+                    attempts.append("downward=\(downward) viewport=\(viewport) before=\(before) no usable pan start")
+                    // A clipped menu can have a start point in only one direction.
+                    break
+                }
                 if hasGeometry(element) {
                     return true
                 }

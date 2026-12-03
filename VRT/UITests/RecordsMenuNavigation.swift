@@ -15,18 +15,23 @@ extension XCUIApplication {
             return false
         }
         menu.tap()
-        return tapNativeMenuItem(buttons["recordsMenu"])
+        return tapNativeMenuItem(buttons["recordsMenu"], nearerBottom: true)
     }
 
     /// Opens a record or guidance screen from the records submenu.
     @MainActor @discardableResult func openRecord(_ identifier: String) -> Bool {
-        openRecordsMenu() && tapNativeMenuItem(buttons[identifier])
+        let nearerBottom = identifier == "immichLockedPhotosHistory" || identifier == "ordinaryLivePairHistory"
+        return openRecordsMenu() && tapNativeMenuItem(buttons[identifier], nearerBottom: nearerBottom)
     }
 
     /// Taps an open native-menu item after revealing it inside the menu's clipping viewport.
-    @MainActor func tapNativeMenuItem(_ item: XCUIElement) -> Bool {
+    @MainActor func tapNativeMenuItem(_ item: XCUIElement, nearerBottom: Bool = false) -> Bool {
         _ = item.waitUntilPresent(timeout: 5)
-        guard WriteMenuScrollGesture.revealGalleryItem(item, in: self), item.isEnabled, item.isHittable else {
+        // These entries follow the first visible items in their respective menus.
+        // Hint only the first search direction. The same bounds and reverse sweep still apply.
+        guard WriteMenuScrollGesture.revealGalleryItem(item, in: self, discoverTowardBottom: nearerBottom),
+              item.isEnabled, item.isHittable
+        else {
             XCTFail("\(item) must be enabled and fully visible in the native menu viewport")
             return false
         }

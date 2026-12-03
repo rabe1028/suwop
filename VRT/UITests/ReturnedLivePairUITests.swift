@@ -125,7 +125,9 @@ final class ReturnedLivePairUITests: XCTestCase {
             menu.tap()
             _ = records.waitUntilPresent(timeout: 3)
         }
-        guard app.tapNativeMenuItem(records), app.tapNativeMenuItem(app.buttons["ordinaryLivePairHistory"]) else {
+        guard app.tapNativeMenuItem(records, nearerBottom: true),
+              app.tapNativeMenuItem(app.buttons["ordinaryLivePairHistory"], nearerBottom: true)
+        else {
             return
         }
         let play = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "playOrdinaryLive-"))

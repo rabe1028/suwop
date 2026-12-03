@@ -12,6 +12,8 @@ from pathlib import Path
 import verify
 import vrt
 from vrt_test_inventory import (
+    BUNDLES,
+    UI_BUNDLES,
     enumerate_inventory,
     executed_inventory,
     failed_identifiers,
@@ -62,6 +64,14 @@ def read(path):
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def lane_inventory(data, scope):
+    require(scope in SCOPES, "Unknown lane")
+    # Older UI artifacts include the complete plan. Keep validating both
+    # bundles when those artifacts are replayed against the full host inventory.
+    ui_only = scope != "host-snapshots" and set(data.get("bundles", {})) == UI_BUNDLES
+    return registered_inventory(data, bundles=UI_BUNDLES if ui_only else BUNDLES)
 
 
 def identity(root):
@@ -204,7 +214,7 @@ def report_compare_failure(artifacts, scope):
     identifiers = sorted(failures)
     require(identifiers, "No failed XCTest case identifiers")
     if scope:
-        registered = registered_inventory(read(artifacts / "registered-tests.json"))
+        registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
         require(
             set(identifiers) <= set(selection(registered, scope)), "Unexpected failed case in lane"
         )
@@ -279,7 +289,7 @@ def validate_lane(artifacts, scope, before, after):
     require(
         set(before["baselines"]) == {name + ".png" for name in vrt.SCREENS}, "Baseline set changed"
     )
-    registered = registered_inventory(read(artifacts / "registered-tests.json"))
+    registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
     actual = host_worker_results(artifacts, scope, registered)
     require(
         actual == {SCOPES[scope]: selection(registered, scope)},
@@ -398,7 +408,7 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             "Baseline set differs",
         )
         evidence = report["evidence"]
-        registered = registered_inventory({"schema_version": 1, "bundles": evidence["registered"]})
+        registered = lane_inventory({"schema_version": 1, "bundles": evidence["registered"]}, scope)
         require(
             evidence["executed"] == {SCOPES[scope]: selection(registered, scope)}, "Wrong lane IDs"
         )
@@ -415,8 +425,11 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             "Lane source/environment/baseline identity differs",
         )
         require(
-            host["evidence"]["registered"] == report["evidence"]["registered"],
-            "Full registered inventories differ",
+            all(
+                host["evidence"]["registered"][bundle] == tests
+                for bundle, tests in report["evidence"]["registered"].items()
+            ),
+            "Registered inventories differ from the complete host enumeration",
         )
         if scope != "host-snapshots":
             executed_ui += report["evidence"]["executed"]["SuwopVRTUI"]
@@ -444,9 +457,16 @@ def main():
     if operation == "begin":
         write(Path(args[0]) / "before.json", identity(root))
     elif operation == "inventory":
+        source, output, *requested_scope = args
+        scope = requested_scope[0] if requested_scope else "host-snapshots"
+        require(len(requested_scope) <= 1 and scope in SCOPES, "Unknown lane")
+        bundles = BUNDLES if scope == "host-snapshots" else UI_BUNDLES
         write(
-            Path(args[1]),
-            {"schema_version": 1, "bundles": enumerate_inventory(read(Path(args[0])))},
+            Path(output),
+            {
+                "schema_version": 1,
+                "bundles": enumerate_inventory(read(Path(source)), bundles=bundles),
+            },
         )
     elif operation == "durations":
         # Refresh shard balance from completed lanes' compare.log files.
@@ -461,7 +481,7 @@ def main():
         write(DURATIONS, {"schema_version": 1, "seconds": dict(sorted(seconds.items()))})
     elif operation == "select":
         artifacts, scope = Path(args[0]), args[1]
-        registered = registered_inventory(read(artifacts / "registered-tests.json"))
+        registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
         (artifacts / "only-testing.txt").write_text(
             "".join(f"{item}\n" for item in only_testing(registered, scope))
         )

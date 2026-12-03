@@ -313,12 +313,15 @@ collect_host_workers() {
     done
 }
 if [[ -n "$LANE" ]]; then
-    stage enumerate xcodebuild "${ARGS[@]}" test-without-building -enumerate-tests \
+    ENUMERATION_ARGS=("${ARGS[@]}")
+    # The host lane still enumerates the full plan for the aggregate coverage check.
+    if [[ "$LANE" != "host-snapshots" ]]; then ENUMERATION_ARGS+=(-only-testing:SuwopVRTUI); fi
+    stage enumerate xcodebuild "${ENUMERATION_ARGS[@]}" test-without-building -enumerate-tests \
         -test-enumeration-style flat -test-enumeration-format json \
         -test-enumeration-output-path "$ARTIFACTS/registered-raw.json"
     stage inventory uv run --no-project python scripts/vrt_lanes.py inventory \
-        "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json"
-    # UI lanes enumerate every test; organization/selection classes each have one
+        "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json" "$LANE"
+    # UI lanes enumerate the entire UI target; organization/selection classes each have one
     # explicit owner and remaining tests balance deterministically by duration.
     if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
         stage select uv run --no-project python scripts/vrt_lanes.py select-host-workers "$ARTIFACTS"
