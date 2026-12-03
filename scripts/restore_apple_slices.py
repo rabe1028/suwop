@@ -19,6 +19,7 @@ from actions_jobs import carried_job
 MAX_ARCHIVE_BYTES = 100 * 1024**2
 MAX_UNPACKED_BYTES = 256 * 1024**2
 MAX_DISCOVERY_PAGES = 10
+RELEASE_ARTIFACT = "apple-release-slices"
 
 
 def api(endpoint, *, binary=False, timeout=8):
@@ -76,7 +77,7 @@ def matching_artifact(
     key,
     current_run,
     *,
-    artifact_prefix="apple-release-slices",
+    artifact_prefix=RELEASE_ARTIFACT,
     job_name="Apple verify",
     upload_step="Retain the revision-bound release slices",
 ):
@@ -140,14 +141,17 @@ def matching_artifact(
             or origin["head_branch"] != "main"
         ):
             continue
-        steps = {step["name"]: step["conclusion"] for step in job["steps"]}
+        publication = [step for step in job["steps"] if step["name"] == upload_step]
         if (
             job["run_id"] == run_id
             and job["head_sha"] == producer
             and job["status"] == "completed"
             and job["conclusion"] == "success"
-            and steps.get(upload_step) == "success"
+            and len(publication) == 1
+            and publication[0]["conclusion"] == "success"
         ):
+            # Match the named attempt and carry the exact artifact ID to download.
+            # Runner step timestamps and artifact-service clocks are independent.
             return producer, artifact
     raise ValueError(
         f"No equivalent {artifact_prefix} inputs from a successful main {job_name} job"

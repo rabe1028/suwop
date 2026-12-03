@@ -37,6 +37,11 @@ struct GalleryView: View {
             _tab = State(initialValue: 1)
             _showOrganization = State(initialValue: true)
         }
+
+        init(archiveFixtureModel model: LibraryModel, sceneID: String, initialViewer: AssetKey?) {
+            self.init(model: model, sceneID: sceneID)
+            _viewer = State(initialValue: initialViewer)
+        }
     #endif
 
     private var selection: [UnifiedPhoto] {

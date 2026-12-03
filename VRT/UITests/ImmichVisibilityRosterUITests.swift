@@ -36,10 +36,20 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
     }
 
     @MainActor func testExistingLockedRasterAndBothActionsDisappearAfterArchiveUnlockInTheSameSession() {
-        let app = launch(locked: true)
-        guard app.openRecord("immichLockedPhotosHistory") else { return }
-        authenticate(app)
+        // Set the override to 0 to run the original Gallery entry.
+        let directEntry = ProcessInfo.processInfo.environment["SUWOP_TEST_ROSTER_ARCHIVE_DIRECT_ENTRY"] != "0"
+        let app = launch(locked: true, startAtLockedHistory: directEntry)
+        if !directEntry, !app.openRecord("immichLockedPhotosHistory") {
+            return
+        }
+        guard app.textFields["immichLockedEmail"].waitUntilPresent(timeout: 10) else {
+            XCTFail("The actual locked-photo authentication form did not open")
+            return
+        }
         let preview = app.buttons["immichLockedPreview-\(sourceID)"]
+        XCTAssertFalse(preview.exists)
+        XCTAssertFalse(app.images["immichLockedRaster"].exists)
+        authenticate(app)
         XCTAssertTrue(preview.waitUntilPresent(timeout: 10))
         preview.tap()
         XCTAssertTrue(app.images["immichLockedRaster"].waitUntilPresent(timeout: 10))
@@ -47,7 +57,13 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
         confirm(app)
         assertRemoved(in: app)
         XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitUntilPresent(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
+        let close = app.buttons["closeImmichLocked"]
+        guard close.waitUntilReady(timeout: 10) else {
+            XCTFail("The actual locked-photo sheet must remain closable")
+            return
+        }
+        close.tap()
+        XCTAssertTrue(close.waitUntilAbsent(timeout: 10))
         expect("logins=1", id: "visibilityFixtureLogins", in: app)
         expect("pins=1", id: "visibilityFixturePINs", in: app)
         expect("attempts=1", id: "visibilityFixtureAttempts", in: app)
@@ -85,10 +101,15 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
         app.terminate()
     }
 
-    @MainActor private func launch(locked: Bool, rejectNextIntent: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(
+        locked: Bool,
+        rejectNextIntent: Bool = false,
+        startAtLockedHistory: Bool = false
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--immich-visibility-fixture"] + (locked ? ["--initially-locked"] : [])
             + (rejectNextIntent ? ["--reject-next-intent"] : [])
+            + (startAtLockedHistory ? ["--start-at-locked-history"] : [])
         app.launch()
         return app
     }

@@ -33,6 +33,8 @@ class RestoreReleaseSlicesTests(unittest.TestCase):
             "expired": False,
             "size_in_bytes": 100,
             "name": f"apple-release-slices-{PRODUCER}-1-{KEY}",
+            "created_at": "2026-12-03T11:06:53Z",
+            "updated_at": "2026-12-03T11:06:53Z",
             "workflow_run": {"id": 11, "head_sha": PRODUCER, "head_branch": "main"},
         }
         hints = {
@@ -56,7 +58,12 @@ class RestoreReleaseSlicesTests(unittest.TestCase):
             "started_at": "2026-12-03T11:00:04Z",
             "completed_at": "2026-12-03T11:07:15Z",
             "steps": [
-                {"name": "Retain the revision-bound release slices", "conclusion": "success"}
+                {
+                    "name": "Retain the revision-bound release slices",
+                    "conclusion": "success",
+                    "started_at": "2026-12-03T11:06:46Z",
+                    "completed_at": "2026-12-03T11:06:53Z",
+                },
             ],
         }
         carried = {**job, "run_attempt": 2, "created_at": "2026-12-03T11:40:00Z"}
@@ -121,6 +128,13 @@ class RestoreReleaseSlicesTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "No equivalent"),
             ):
                 restore.matching_artifact(REPO, KEY, 21)
+        skewed = {**artifact, "updated_at": "2026-12-03T11:07:00Z"}
+        with patch.object(
+            restore,
+            "api",
+            side_effect=[current_and_previous, {"total_count": 1, "artifacts": [skewed]}, jobs],
+        ):
+            self.assertEqual(restore.matching_artifact(REPO, KEY, 21), (PRODUCER, skewed))
         for untrusted in (
             {**run, "event": "pull_request"},
             {**run, "path": ".github/workflows/pilot.yml"},
