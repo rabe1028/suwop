@@ -49,11 +49,7 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func exerciseSelectedVideoLock(largeText: Bool) {
-        let app = launch(video: true, largeText: largeText, startAtLockConfirmation: largeText)
-        if !largeText {
-            startLockFromViewer(app)
-            authenticate(app)
-        }
+        let app = launch(video: true, largeText: largeText, startAtLockConfirmation: true)
         let action = app.buttons["confirmImmichVisibility"]
         XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         XCTAssertTrue(app.staticTexts["immichVisibilityDisclosure"].label.contains("すべてのアルバム"))
@@ -79,12 +75,10 @@ extension ImmichVisibilityUITests {
         cancel.tap()
         XCTAssertTrue(cancel.waitUntilAbsent(timeout: 10))
         app.buttons["closeImmichLocked"].tap()
-        if !largeText {
-            app.buttons["写真を閉じる"].tap()
-        }
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("kind=VIDEO", element: app.staticTexts["visibilityFixtureKind"])
+        expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
         startLockFromViewer(app)
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)

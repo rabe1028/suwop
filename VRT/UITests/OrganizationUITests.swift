@@ -46,12 +46,18 @@ final class OrganizationUITests: XCTestCase {
 
     @MainActor private func peopleFlow(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-people-fixture"] + (large ? ["--large-text"] : [])
+        app.launchArguments = ["--organization-people-fixture"]
+            + (large ? ["--large-text", "--start-at-organization-browser"] : [])
         app.launch()
-        XCTAssertTrue(app.buttons["photo-11111111-1111-4111-8111-111111111111"].waitUntilPresent(timeout: 30))
+        // The AX3 navigation case and the reopen below both exercise the real entry.
+        if large {
+            XCTAssertTrue(app.navigationBars["見つける"].waitUntilPresent(timeout: 30))
+        } else {
+            XCTAssertTrue(app.buttons["photo-11111111-1111-4111-8111-111111111111"].waitUntilPresent(timeout: 30))
+            app.tabBars.buttons["コレクション"].tap()
+            openOrganizationBrowser(in: app)
+        }
         XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
-        app.tabBars.buttons["コレクション"].tap()
-        openOrganizationBrowser(in: app)
         let load = app.buttons["organizationLoadPeople"]
         XCTAssertTrue(load.waitUntilPresent(timeout: 10))
         XCTAssertEqual(
