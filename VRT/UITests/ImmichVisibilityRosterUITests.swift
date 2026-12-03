@@ -70,8 +70,7 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
         assertRemoved(in: app)
         let refresh = app.buttons["refreshImmichLocked"]
         XCTAssertTrue(refresh.exists)
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: refresh)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { refresh.exists && refresh.isEnabled })
         refresh.tap()
         XCTAssertTrue(preview.waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.secureTextFields["immichLockedPIN"].exists)
@@ -131,9 +130,10 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
     }
 
     @MainActor private func expect(_ value: String, id: String, in app: XCUIApplication) {
-        let expected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", value), object: app.staticTexts[id]
+        let counter = app.staticTexts[id]
+        XCTAssertTrue(
+            waitUntilUI(timeout: 10) { counter.exists && counter.label == value },
+            "Expected \(id) to reach \(value) after the completed action"
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed)
     }
 }

@@ -149,6 +149,9 @@ jobs:
     name: Apple verify
     runs-on: macos-15
     timeout-minutes: 165
+    permissions:
+      actions: read
+      contents: read
     env:
       SUWOP_MACOS_DERIVED_DATA: DerivedData/macOS
     steps:
@@ -176,22 +179,43 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
+          apple-compiler-cache: 'true'
       - name: Build release slices
+        id: release-slices
         timeout-minutes: 105
         env:
           CARGO_BUILD_JOBS: '3'
-        run: bash scripts/build-rust-apple.sh --slices
+          GH_TOKEN: ${{ github.token }}
+          SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
+        run: |
+          set -euo pipefail
+          if ! key="$(bash scripts/build-rust-apple.sh --release-input-key)"; then
+            key=
+            unset SUWOP_APPLE_SDK_IDENTITY
+          fi
+          if [[ -n "$key" ]] && producer="$(bash scripts/build-rust-apple.sh --restore-release-slices "$key")"; then
+            printf 'Using equivalent Rust slices built at %s\n' "$producer"
+            printf 'producer=%s\npackage-args=--package-reuse %s\n' "$producer" "$producer" >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/build-rust-apple.sh --slices
+            printf 'package-args=--package\nartifact-name=apple-release-slices-%s-%s%s\n' \
+              "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "${key:+-$key}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Retain the revision-bound release slices
+        if: steps.release-slices.outputs.artifact-name != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: apple-release-slices-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ steps.release-slices.outputs.artifact-name }}
           path: Generated/RustSlices/
           if-no-files-found: error
           retention-days: 1
       - name: Test the Swift bridge and import staging
         timeout-minutes: 60
+        env:
+          PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
+          SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
         run: |
-          make test-swift SWIFT_TEST_RUST_BUILD_ARGS=--package
+          make test-swift SWIFT_TEST_RUST_BUILD_ARGS="$PACKAGE_ARGS"
           # The pinned rust-cache post hook reads this flag after the job.
           # Set it only after the release slices and bridge verification succeed.
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
@@ -199,7 +223,10 @@ jobs:
           fi
       - name: Build iOS and macOS apps
         timeout-minutes: 60
-        run: make apple-build APPLE_RUST_BUILD_ARGS=--package
+        env:
+          PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
+          SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
+        run: make apple-build APPLE_RUST_BUILD_ARGS="$PACKAGE_ARGS"
       - name: Test native sharing
         timeout-minutes: 60
         run: make sharing-test
@@ -272,6 +299,7 @@ jobs:
       - name: Build simulator tests
         env:
           XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+          SUWOP_DEFER_PHOTOKIT: '1'
         run: make simulator-products
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
@@ -332,7 +360,7 @@ jobs:
           mode: start
       - uses: ./.github/actions/setup-ci
         with:
-          mise-tools: uv github:MobAI-App/simslim
+          mise-tools: uv github:MobAI-App/simslim ${{ matrix.suite == 'vrt-ci-host' && 'xcodegen' || '' }}
       - name: Require the producer's simulator artifact ID
         run: |
           if [[ ! "$SUWOP_SIMULATOR_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then

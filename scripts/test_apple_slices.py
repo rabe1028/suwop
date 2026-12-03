@@ -1,6 +1,7 @@
 """Reject incomplete, stale, or modified CI libraries before packaging."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +56,181 @@ class AppleSlicesTests(unittest.TestCase):
             self.assertEqual(apple_slices.revision(), "commit")
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             apple_slices.stamp(self.root, "../unknown", "current")
+
+    def test_equivalent_reuse_preserves_the_original_slice_manifests(self):
+        producer = "a" * 40
+        checkout = "b" * 40
+        sdk = "c" * 64
+        for target in apple_slices.TARGETS:
+            apple_slices.stamp(self.root, target, producer)
+        before = {
+            name: (self.root / name / "manifest.json").read_bytes() for name in apple_slices.TARGETS
+        }
+        with patch.object(apple_slices, "build_key", return_value="same-inputs") as key:
+            apple_slices.record_build(self.root, producer, sdk)
+            with self.assertRaisesRegex(ValueError, "source revision"):
+                apple_slices.verify(self.root, checkout)
+            apple_slices.verify_equivalent(self.root, checkout, producer, sdk)
+            key.assert_called_with(checkout, sdk)
+            self.assertEqual(
+                before,
+                {name: (self.root / name / "manifest.json").read_bytes() for name in before},
+            )
+            with self.assertRaisesRegex(ValueError, "source revision"):
+                apple_slices.verify_equivalent(self.root, checkout, "d" * 40, sdk)
+            key.return_value = "new-inputs"
+            with self.assertRaisesRegex(ValueError, "build inputs differ"):
+                apple_slices.verify_equivalent(self.root, checkout, producer, sdk)
+            key.return_value = "same-inputs"
+            slice_target = apple_slices.TARGETS[0]
+            (self.root / slice_target / "libsuwop_ffi.a").write_bytes(b"compiled differently")
+            apple_slices.stamp(self.root, slice_target, producer)
+            apple_slices.verify(self.root, producer)
+            with self.assertRaisesRegex(ValueError, "slice digests changed"):
+                apple_slices.verify_equivalent(self.root, checkout, producer, sdk)
+
+    def test_external_compiler_data_forces_local_build(self):
+        for name in (
+            "ICU4X_DATA_DIR",
+            "LIBSQLITE3_FLAGS",
+            "LIBSQLITE3_SYS_USE_PKG_CONFIG",
+            "SDKROOT",
+            "TOOLCHAINS",
+            "CFLAGS",
+            "CFLAGS_aarch64_apple_ios",
+            "TARGET_CPPFLAGS",
+            "RUSTFLAGS",
+            "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER",
+        ):
+            with (
+                self.subTest(name=name),
+                patch.dict(os.environ, {name: f"-include {self.root}/input.h"}, clear=True),
+                self.assertRaisesRegex(ValueError, "requires bundled build inputs"),
+            ):
+                apple_slices.build_key("a" * 40, "b" * 64)
+
+    def test_cargo_configuration_overrides_force_local_build(self):
+        config = self.root / "config.toml"
+        for override in (
+            '[env]\nICU4X_DATA_DIR = { value = "/tmp/icu", force = true }\n',
+            '[env]\nCFLAGS = "-include /tmp/sqlite.h"\n',
+            '[build]\nrustflags = ["-Clink-arg=@/tmp/link-flags"]\n',
+            '[target.aarch64-apple-darwin]\nlinker = "/tmp/compiler"\n',
+            'include = ["other.toml"]\n',
+            '[env]\nSDKROOT = "/tmp/Apple.sdk"\n',
+        ):
+            config.write_text(override)
+            with (
+                self.subTest(override=override),
+                patch.dict(os.environ, {"CARGO_HOME": str(self.root)}, clear=True),
+                patch.object(apple_slices.Path, "cwd", return_value=self.root),
+                self.assertRaisesRegex(ValueError, "requires the standard Cargo configuration"),
+            ):
+                apple_slices.build_key("a" * 40, "b" * 64)
+
+    def test_parent_cargo_configuration_forces_local_build(self):
+        cargo = self.root / ".cargo"
+        checkout = self.root / "checkout"
+        cargo.mkdir()
+        checkout.mkdir()
+        (cargo / "config.toml").write_text("[build]\njobs = 4\n")
+        with (
+            patch.dict(os.environ, {"CARGO_HOME": str(checkout)}, clear=True),
+            patch.object(apple_slices.Path, "cwd", return_value=checkout),
+            self.assertRaisesRegex(ValueError, "requires the standard Cargo configuration"),
+        ):
+            apple_slices.build_key("a" * 40, "b" * 64)
+
+    def test_build_key_changes_for_sdk_and_build_flags(self):
+        checkout = "a" * 40
+        with (
+            patch.dict(os.environ, {"CARGO_HOME": str(self.root)}, clear=True),
+            patch.object(apple_slices, "require_standard_cargo_config"),
+            patch.object(apple_slices, "apple_compiler_versions", return_value={}),
+            patch.object(apple_slices.shutil, "which", return_value="/fixture/rust-tool"),
+            patch.object(
+                apple_slices.subprocess,
+                "check_output",
+                side_effect=[
+                    b"tree",
+                    "rustc",
+                    "cargo",
+                ]
+                * 6,
+            ),
+        ):
+            baseline = apple_slices.build_key(checkout, "a" * 64)
+            os.environ["CARGO_BUILD_JOBS"] = "2"
+            self.assertEqual(baseline, apple_slices.build_key(checkout, "a" * 64))
+            self.assertNotEqual(baseline, apple_slices.build_key(checkout, "b" * 64))
+            os.environ["CARGO_PROFILE_RELEASE_OPT_LEVEL"] = "1"
+            self.assertNotEqual(baseline, apple_slices.build_key(checkout, "a" * 64))
+            del os.environ["CARGO_PROFILE_RELEASE_OPT_LEVEL"]
+            os.environ["SQLITE_MAX_VARIABLE_NUMBER"] = "25000"
+            self.assertNotEqual(baseline, apple_slices.build_key(checkout, "a" * 64))
+            del os.environ["SQLITE_MAX_VARIABLE_NUMBER"]
+            os.environ["CRATE_CC_NO_DEFAULTS"] = "1"
+            self.assertNotEqual(baseline, apple_slices.build_key(checkout, "a" * 64))
+            self.assertTrue({"mise.toml", "mise.lock"} <= set(apple_slices.BUILD_INPUTS))
+
+    def test_different_apple_compiler_version_cannot_reuse_slices(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(apple_slices, "require_standard_cargo_config"),
+            patch.object(apple_slices.shutil, "which", side_effect=lambda tool: f"/usr/bin/{tool}"),
+            patch.object(
+                apple_slices.subprocess,
+                "check_output",
+                side_effect=[
+                    b"tree",
+                    "Apple clang 17",
+                    "Apple clang 17",
+                    "rustc",
+                    "cargo",
+                    b"tree",
+                    "Apple clang 18",
+                    "Apple clang 18",
+                    "rustc",
+                    "cargo",
+                ],
+            ),
+        ):
+            self.assertNotEqual(
+                apple_slices.build_key("a" * 40, "b" * 64),
+                apple_slices.build_key("a" * 40, "b" * 64),
+            )
+
+    def test_compiler_shadowed_on_path_forces_fresh_build(self):
+        for compiler in ("cc", "clang"):
+            with (
+                self.subTest(compiler=compiler),
+                patch.object(
+                    apple_slices.shutil,
+                    "which",
+                    side_effect=lambda tool, shadowed=compiler: (
+                        f"/opt/local/bin/{tool}" if tool == shadowed else f"/usr/bin/{tool}"
+                    ),
+                ),
+                self.assertRaisesRegex(ValueError, f"requires the Apple system {compiler}$"),
+            ):
+                apple_slices.apple_compiler_versions()
+
+    def test_rust_object_cache_key_changes_with_the_apple_compiler(self):
+        with (
+            patch.object(apple_slices, "require_bundled_inputs"),
+            patch.object(
+                apple_slices,
+                "apple_compiler_versions",
+                side_effect=[
+                    {"cc": "Apple clang 17"},
+                    {"cc": "Apple clang 17"},
+                    {"cc": "Apple clang 18"},
+                ],
+            ),
+        ):
+            before = apple_slices.apple_compiler_key()
+            self.assertEqual(before, apple_slices.apple_compiler_key())
+            self.assertNotEqual(before, apple_slices.apple_compiler_key())
 
 
 if __name__ == "__main__":

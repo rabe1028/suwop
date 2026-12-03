@@ -92,22 +92,8 @@ final class OrganizationUITests: XCTestCase {
         XCTAssertFalse(person.exists)
         revealForCapture(app.staticTexts["organizationPeopleError"], in: app)
         attach(app, name: "organization-people-error-\(large ? "AX3" : "normal")")
-        guard fixtureAction("fixturePeopleHold", in: app) else { return }
-        reach(load, in: app)
-        enabledTap(load, in: app)
-        expectation(for: NSPredicate(format: "label == 'held'"), evaluatedWith: app.staticTexts["fixturePeoplePage"])
-        waitForExpectations(timeout: 10)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["見つける"].waitUntilAbsent(timeout: 10))
-        openOrganizationBrowser(in: app)
-        XCTAssertTrue(load.waitUntilPresent(timeout: 10))
-        XCTAssertFalse(person.exists)
-        guard fixtureAction("fixturePeopleRelease", in: app) else { return }
-        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: load)
-        waitForExpectations(timeout: 10)
-        XCTAssertFalse(person.exists, "A held reply from the closed screen must not reinstall names after reopening")
+        guard rejectHeldPeopleReply(load: load, person: person, in: app) else { return }
         let reads = app.staticTexts["fixturePeopleReads"]
-        XCTAssertEqual(reads.label, "3")
         attach(app, name: "organization-people-old-reply-rejected-\(large ? "AX3" : "normal")")
         guard readPeopleAfterReopening(load, reads: reads, in: app) else { return }
         guard person.waitUntilPresent(timeout: 15) else {
@@ -125,6 +111,32 @@ final class OrganizationUITests: XCTestCase {
         app.terminate()
     }
 
+    @MainActor private func rejectHeldPeopleReply(
+        load: XCUIElement, person: XCUIElement, in app: XCUIApplication
+    ) -> Bool {
+        guard fixtureAction("fixturePeopleHold", in: app) else { return false }
+        reach(load, in: app)
+        enabledTap(load, in: app)
+        let pageState = app.staticTexts["fixturePeoplePage"]
+        guard waitUntilUI(timeout: 10, condition: { pageState.exists && pageState.label == "held" }) else {
+            failTransition("The People request did not enter the held state", in: app)
+            return false
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["見つける"].waitUntilAbsent(timeout: 10))
+        openOrganizationBrowser(in: app)
+        XCTAssertTrue(load.waitUntilPresent(timeout: 10))
+        XCTAssertFalse(person.exists)
+        guard fixtureAction("fixturePeopleRelease", in: app) else { return false }
+        guard waitUntilUI(timeout: 10, condition: { load.exists && load.isEnabled }) else {
+            failTransition("People Load did not become enabled after the held reply", in: app)
+            return false
+        }
+        XCTAssertFalse(person.exists, "A held reply from the closed screen must not reinstall names after reopening")
+        XCTAssertEqual(app.staticTexts["fixturePeopleReads"].label, "3")
+        return true
+    }
+
     @MainActor private func revealForCapture(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitUntilPresent(timeout: 10))
         for _ in 0 ..< 12 {
@@ -139,10 +151,11 @@ final class OrganizationUITests: XCTestCase {
             let distance = min(max(24, missing), 120)
             let startY = movingUp ? lowerEdge - 24 : upperEdge + 24
             let endY = startY + (movingUp ? -distance : distance)
+            let appTop = app.frame.minY
             let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-            origin.withOffset(CGVector(dx: 0, dy: startY - app.frame.minY)).press(
+            origin.withOffset(CGVector(dx: 0, dy: startY - appTop)).press(
                 forDuration: 0.1,
-                thenDragTo: origin.withOffset(CGVector(dx: 0, dy: endY - app.frame.minY))
+                thenDragTo: origin.withOffset(CGVector(dx: 0, dy: endY - appTop))
             )
         }
         XCTAssertGreaterThanOrEqual(element.frame.minY, app.navigationBars.firstMatch.frame.maxY + 8)
@@ -151,8 +164,10 @@ final class OrganizationUITests: XCTestCase {
     }
 
     @MainActor private func enabledTap(_ element: XCUIElement, in app: XCUIApplication) {
-        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: element)
-        waitForExpectations(timeout: 10)
+        guard waitUntilUI(timeout: 10, condition: { element.exists && element.isEnabled }) else {
+            failTransition("People Load did not become enabled", in: app)
+            return
+        }
         tapVisible(element, in: app)
     }
 
@@ -173,11 +188,7 @@ final class OrganizationUITests: XCTestCase {
     }
 
     @MainActor private func tapWhenReady(_ element: XCUIElement, in app: XCUIApplication, name: String) -> Bool {
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
-            object: element
-        )
-        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+        guard element.waitUntilReady(timeout: 10) else {
             failTransition("\(name) did not become hittable", in: app)
             return false
         }
@@ -352,9 +363,10 @@ final class OrganizationUITests: XCTestCase {
             XCTFail("Organization control lost its reachable visible area before tapping")
             return
         }
+        let appFrame = app.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(
-            dx: visible.midX - app.frame.minX, dy: visible.midY - app.frame.minY
+            dx: visible.midX - appFrame.minX, dy: visible.midY - appFrame.minY
         )).tap()
     }
 

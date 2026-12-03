@@ -213,15 +213,36 @@ import UIKit
         var joined = false
     }
 
+    private static func repeatedVideo(_ movie: AVURLAsset) async throws -> AVMutableComposition {
+        let composition = AVMutableComposition()
+        guard let track = try await movie.loadTracks(withMediaType: .video).first,
+              let video = composition.addMutableTrack(
+                  withMediaType: .video,
+                  preferredTrackID: kCMPersistentTrackID_Invalid
+              )
+        else {
+            throw SuwopError("Repeated cancellation fixture has no video track.")
+        }
+        let range = try await track.load(.timeRange)
+        var offset = CMTime.zero
+        for _ in 0 ..< 256 {
+            try video.insertTimeRange(range, of: track, at: offset)
+            offset = CMTimeAdd(offset, range.duration)
+        }
+        return composition
+    }
+
     /// Modern cancellation requires observed native exporting progress. Legacy
     /// cancellation instead proves real submission and native callback JOIN;
     /// a fast native export may finish before cancellation reaches the encoder.
     static func cancelExport(_ source: URL, root: URL, forceLegacy: Bool = false) async throws {
         let original = try Data(contentsOf: source)
+        let movie = AVURLAsset(url: source)
+        let exportAsset: AVAsset = forceLegacy ? movie : try await repeatedVideo(movie)
         let probe = CancellationProbe()
         let task = Task { @MainActor in
             try await CurrentMediaMovie.export(
-                AVURLAsset(url: source),
+                exportAsset,
                 to: root.appendingPathComponent(forceLegacy ? "cancelled-legacy-export" : "cancelled-export"),
                 removeLocation: true,
                 forceLegacyExportForTesting: forceLegacy,

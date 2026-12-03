@@ -64,12 +64,9 @@ import SuwopShell
         stage = "Rust mixed current sharing and cancellation"
         try await NativeCurrentMediaWorkflow.run(keys: [stillKey, videoKey, liveKey], root: root)
         stage = "native export in-flight cancellation"
-        // The 12-frame import fixture can finish passthrough between progress samples.
-        // Keep the import and trim inputs short, and give this native exporter a separate movie.
-        let cancellationMovie = try await makeMovie(
-            in: root, filename: "generated-cancellation.mov", side: 640, frameCount: 900
-        )
-        try await NativeCurrentMediaWorkflow.cancelExport(cancellationMovie, root: root)
+        // Keep the real passthrough busy assembling samples without first encoding
+        // a large temporary movie. The original fixture stays byte-for-byte intact.
+        try await NativeCurrentMediaWorkflow.cancelExport(movie, root: root)
         stage = "legacy SDK export success and cancellation join"
         try await NativeCurrentMediaWorkflow.verifyLegacyExporter(movie, root: root)
         stage = "final original retention"

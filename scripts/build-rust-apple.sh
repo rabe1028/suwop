@@ -83,12 +83,32 @@ case "${1:-}" in
             retain_slice "$triple"
             uv run --no-project python scripts/apple_slices.py stamp "$triple"
         done
+        if [[ -n "${SUWOP_APPLE_SDK_IDENTITY:-}" ]]; then
+            env -u SDKROOT uv run --no-project python scripts/apple_slices.py record-build \
+                "$SUWOP_APPLE_SDK_IDENTITY"
+        fi
         exit 0
         ;;
     --package)
         [[ "$#" == 1 ]] || exit 1
         # Require all three ARM64 slices from this exact clean checkout before replacing output.
         uv run --no-project python scripts/apple_slices.py verify
+        ;;
+    --package-reuse)
+        [[ "$#" == 2 ]] || exit 1
+        env -u SDKROOT uv run --no-project python scripts/apple_slices.py verify-equivalent \
+            "$2" "${SUWOP_APPLE_SDK_IDENTITY:?Missing Apple SDK fingerprint}"
+        ;;
+    --release-input-key)
+        [[ "$#" == 1 ]] || exit 1
+        env -u SDKROOT uv run --no-project python scripts/apple_slices.py build-key \
+            "${SUWOP_APPLE_SDK_IDENTITY:?Missing Apple SDK fingerprint}"
+        exit 0
+        ;;
+    --restore-release-slices)
+        [[ "$#" == 2 ]] || exit 1
+        env -u SDKROOT uv run --no-project python scripts/restore_apple_slices.py "$2"
+        exit 0
         ;;
     "")
         for triple in "${TARGETS[@]}"; do build_slice "$triple"; done

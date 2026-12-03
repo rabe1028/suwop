@@ -20,9 +20,7 @@ final class ExternalImportUITests: XCTestCase {
         XCTAssertTrue(outcome.waitForExistence(timeout: 10))
         XCTAssertEqual(outcome.label, "not-submitted")
         let discarded = app.staticTexts["importFixtureStaging"]
-        let expected = NSPredicate(format: "label == %@", "discarded")
-        expectation(for: expected, evaluatedWith: discarded)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { discarded.exists && discarded.label == "discarded" })
     }
 
     @MainActor private func grouping(large: Bool) {
@@ -52,9 +50,7 @@ final class ExternalImportUITests: XCTestCase {
         add(capture)
         submit.tap()
         let outcome = app.staticTexts["importFixtureOutcome"]
-        let submitted = NSPredicate(format: "label == %@", "submitted:immich:1:2")
-        expectation(for: submitted, evaluatedWith: outcome)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { outcome.exists && outcome.label == "submitted:immich:1:2" })
         XCTAssertEqual(app.staticTexts["importFixtureStaging"].label, "retained")
     }
 
@@ -62,9 +58,7 @@ final class ExternalImportUITests: XCTestCase {
         // SwiftUI exposes the whole labeled row as a switch; its center can be
         // the label rather than the native switch control at the trailing edge.
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let enabled = NSPredicate(format: "value == %@", "1")
-        expectation(for: enabled, evaluatedWith: toggle)
-        waitForExpectations(timeout: 5)
+        XCTAssertTrue(waitUntilUI(timeout: 5) { toggle.exists && (toggle.value as? String) == "1" })
     }
 
     @MainActor private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {

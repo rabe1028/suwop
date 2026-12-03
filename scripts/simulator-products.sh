@@ -36,5 +36,9 @@ COMMON=(
 xcodebuild "${COMMON[@]}" -scheme SuwopVRT \
     -testLanguage ja -testRegion JP \
     SUWOP_VRT_RECORD=0 SUWOP_VRT_BASELINES=unbound SUWOP_VRT_ARTIFACTS=unbound build-for-testing
-xcodebuild "${COMMON[@]}" -scheme SuwopPhotoKit build-for-testing
-uv run --no-project python scripts/simulator_products.py stage "$OUTPUT"
+if [[ "${SUWOP_DEFER_PHOTOKIT:-0}" == 1 ]]; then
+    uv run --no-project python scripts/simulator_products.py stage-vrt "$OUTPUT"
+else
+    xcodebuild "${COMMON[@]}" -scheme SuwopPhotoKit build-for-testing
+    uv run --no-project python scripts/simulator_products.py stage "$OUTPUT"
+fi
