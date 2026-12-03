@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -19,6 +18,7 @@ from actions_jobs import carried_job
 
 MAX_ARCHIVE_BYTES = 100 * 1024**2
 MAX_UNPACKED_BYTES = 256 * 1024**2
+MAX_DISCOVERY_PAGES = 10
 
 
 def api(endpoint, *, binary=False, timeout=8):
@@ -34,22 +34,46 @@ def api(endpoint, *, binary=False, timeout=8):
     return raw if binary else json.loads(raw)
 
 
-def main_runs(lookup, prefix):
-    page = 1
-    while True:
-        runs = lookup(
-            f"{prefix}/workflows/ci.yml/runs?branch=main&event=push&per_page=30&page={page}"
-        )
-        yield from runs["workflow_runs"]
-        if len(runs["workflow_runs"]) < 30:
+def candidate_main_runs(lookup, prefix, key, current_run):
+    # A recent main release often wins in three requests, regardless of how
+    # many unrelated artifacts were uploaded afterward. Main itself skips its
+    # own run. Check both recent candidates because a reuse-only run may not
+    # have published an artifact itself.
+    recent = lookup(f"{prefix}/workflows/ci.yml/runs?branch=main&event=push&per_page=2")
+    seen = {current_run}
+    for run in recent["workflow_runs"]:
+        run_id = run["id"]
+        if type(run_id) is int and run_id > 0 and run_id not in seen:
+            seen.add(run_id)
+            yield run, run_id, run["head_sha"]
+
+    # Fall back to pages of artifacts so busy repositories need not query each
+    # main run separately. The caller still verifies each candidate's origin.
+    names = re.compile(rf"apple-release-slices-([0-9a-f]{{40}})-[1-9][0-9]*-{key}")
+    for page in range(1, MAX_DISCOVERY_PAGES + 1):
+        artifacts = lookup(f"{prefix}/artifacts?per_page=100&page={page}")["artifacts"]
+        for artifact in artifacts:
+            match = names.fullmatch(artifact["name"])
+            if not match or artifact["expired"] is not False:
+                continue
+            origin = artifact.get("workflow_run") or {}
+            run_id = origin.get("id")
+            if (
+                type(run_id) is int
+                and run_id > 0
+                and run_id not in seen
+                and origin.get("head_branch") == "main"
+                and origin.get("head_sha") == match[1]
+            ):
+                seen.add(run_id)
+                yield lookup(f"{prefix}/runs/{run_id}"), run_id, match[1]
+        if len(artifacts) < 100:
             return
-        page += 1
 
 
 def matching_artifact(repository, key, current_run):
     prefix = f"repos/{repository}/actions"
     deadline = time.monotonic() + 15
-    oldest_artifact = datetime.now(UTC) - timedelta(days=1)
 
     def lookup(endpoint):
         remaining = deadline - time.monotonic()
@@ -57,21 +81,16 @@ def matching_artifact(repository, key, current_run):
             raise ValueError("Release artifact lookup timed out")
         return api(endpoint, timeout=min(8, remaining))
 
-    for run in main_runs(lookup, prefix):
-        run_id, attempt, producer = run["id"], run["run_attempt"], run["head_sha"]
+    for run, run_id, producer in candidate_main_runs(lookup, prefix, key, current_run):
+        attempt = run["run_attempt"]
         if (
-            run_id == current_run
+            run["id"] != run_id
+            or run["head_sha"] != producer
+            or not re.fullmatch(r"[0-9a-f]{40}", producer)
             or run["head_branch"] != "main"
             or run["event"] != "push"
             or run["path"] != ".github/workflows/ci.yml"
             or run["head_repository"]["full_name"] != repository
-            or not re.fullmatch(r"[0-9a-f]{40}", producer)
-        ):
-            continue
-        # A recent partial rerun can publish for a run created much earlier.
-        if (
-            run.get("status") == "completed"
-            and datetime.fromisoformat(run["updated_at"]) < oldest_artifact
         ):
             continue
         run_api = f"{prefix}/runs/{run_id}"

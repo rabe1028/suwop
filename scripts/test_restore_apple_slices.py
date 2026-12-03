@@ -35,8 +35,16 @@ class RestoreReleaseSlicesTests(unittest.TestCase):
             "name": f"apple-release-slices-{PRODUCER}-1-{KEY}",
             "workflow_run": {"id": 11, "head_sha": PRODUCER, "head_branch": "main"},
         }
-        expired = {**run, "id": 10, "status": "completed", "updated_at": "2000-01-01T00:00:00Z"}
-        entries = {"workflow_runs": [{**run, "head_branch": "feature"}, expired, run]}
+        hints = {
+            "artifacts": [
+                {
+                    **artifact,
+                    "workflow_run": {**artifact["workflow_run"], "head_branch": "feature"},
+                },
+                {**artifact, "expired": True},
+                artifact,
+            ]
+        }
         job = {
             "name": "Apple verify",
             "run_id": 11,
@@ -54,23 +62,44 @@ class RestoreReleaseSlicesTests(unittest.TestCase):
         carried = {**job, "run_attempt": 2, "created_at": "2026-12-03T11:40:00Z"}
         artifacts = {"total_count": 1, "artifacts": [artifact]}
         jobs = {"total_count": 2, "jobs": [job, carried]}
-        with patch.object(restore, "api", side_effect=[entries, artifacts, jobs]) as api:
+        recent_empty = {"workflow_runs": []}
+        with patch.object(
+            restore, "api", side_effect=[recent_empty, hints, run, artifacts, jobs]
+        ) as api:
             self.assertEqual(restore.matching_artifact(REPO, KEY, 21), (PRODUCER, artifact))
             self.assertIn("/runs/11/jobs?filter=all", api.call_args.args[0])
-        recent_reuse_runs = [{**run, "id": run_id} for run_id in range(100, 130)]
+        current_and_previous = {"workflow_runs": [{**run, "id": 21}, run]}
+        with patch.object(
+            restore, "api", side_effect=[current_and_previous, artifacts, jobs]
+        ) as api:
+            self.assertEqual(restore.matching_artifact(REPO, KEY, 21), (PRODUCER, artifact))
+            self.assertEqual(api.call_count, 3)
+            self.assertIn("/runs/11/artifacts?per_page=100", api.call_args_list[1].args[0])
+        reused_and_producer = {"workflow_runs": [{**run, "id": 20}, run]}
+        with patch.object(
+            restore,
+            "api",
+            side_effect=[reused_and_producer, {"total_count": 0, "artifacts": []}, artifacts, jobs],
+        ) as api:
+            self.assertEqual(restore.matching_artifact(REPO, KEY, 21), (PRODUCER, artifact))
+            self.assertEqual(api.call_count, 4)
+            self.assertIn("/runs/11/artifacts?per_page=100", api.call_args_list[2].args[0])
+        unrelated = {**artifact, "name": "unrelated"}
         with patch.object(
             restore,
             "api",
             side_effect=[
-                {"workflow_runs": recent_reuse_runs},
-                *[{"total_count": 0, "artifacts": []} for _ in recent_reuse_runs],
-                {"workflow_runs": [{**run, "status": "in_progress"}]},
+                recent_empty,
+                {"artifacts": [unrelated] * 100},
+                hints,
+                {**run, "status": "in_progress"},
                 artifacts,
                 jobs,
             ],
         ) as api:
             self.assertEqual(restore.matching_artifact(REPO, KEY, 21), (PRODUCER, artifact))
-            self.assertIn("per_page=30&page=2", api.call_args_list[-3].args[0])
+            self.assertEqual(api.call_count, 6)
+            self.assertIn("/artifacts?per_page=100&page=2", api.call_args_list[2].args[0])
         failed = {
             **job,
             "run_attempt": 2,
@@ -86,10 +115,43 @@ class RestoreReleaseSlicesTests(unittest.TestCase):
         ):
             with (
                 self.subTest(artifact_page=artifact_page, job_page=job_page),
-                patch.object(restore, "api", side_effect=[entries, artifact_page, job_page]),
+                patch.object(
+                    restore, "api", side_effect=[recent_empty, hints, run, artifact_page, job_page]
+                ),
                 self.assertRaisesRegex(ValueError, "No equivalent"),
             ):
                 restore.matching_artifact(REPO, KEY, 21)
+        for untrusted in (
+            {**run, "event": "pull_request"},
+            {**run, "path": ".github/workflows/pilot.yml"},
+            {**run, "head_sha": CHECKOUT},
+            {**run, "head_repository": {"full_name": "fork/suwop"}},
+        ):
+            with (
+                self.subTest(run=untrusted),
+                patch.object(restore, "api", side_effect=[recent_empty, hints, untrusted]) as api,
+                self.assertRaisesRegex(ValueError, "No equivalent"),
+            ):
+                restore.matching_artifact(REPO, KEY, 21)
+                self.assertEqual(api.call_count, 3)
+
+    def test_cold_discovery_does_not_page_through_retained_unrelated_artifacts(self):
+        with (
+            patch.object(
+                restore,
+                "api",
+                side_effect=[
+                    {"workflow_runs": []},
+                    *[{"artifacts": [{"name": "unrelated"}] * 100}] * restore.MAX_DISCOVERY_PAGES,
+                ],
+            ) as api,
+            self.assertRaisesRegex(ValueError, "No equivalent"),
+        ):
+            restore.matching_artifact(REPO, KEY, 21)
+        self.assertEqual(api.call_count, 1 + restore.MAX_DISCOVERY_PAGES)
+        self.assertIn(
+            f"/artifacts?per_page=100&page={restore.MAX_DISCOVERY_PAGES}", api.call_args.args[0]
+        )
 
     def test_restore_keeps_provenance_and_rejects_unsafe_or_corrupt_archives(self):
         with tempfile.TemporaryDirectory() as directory:

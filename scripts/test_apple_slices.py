@@ -95,6 +95,7 @@ class AppleSlicesTests(unittest.TestCase):
             "LIBSQLITE3_FLAGS",
             "LIBSQLITE3_SYS_USE_PKG_CONFIG",
             "SDKROOT",
+            "TOOLCHAINS",
             "CFLAGS",
             "CFLAGS_aarch64_apple_ios",
             "TARGET_CPPFLAGS",
@@ -145,6 +146,7 @@ class AppleSlicesTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"CARGO_HOME": str(self.root)}, clear=True),
             patch.object(apple_slices, "require_standard_cargo_config"),
+            patch.object(apple_slices, "apple_compiler_versions", return_value={}),
             patch.object(apple_slices.shutil, "which", return_value="/fixture/rust-tool"),
             patch.object(
                 apple_slices.subprocess,
@@ -170,6 +172,48 @@ class AppleSlicesTests(unittest.TestCase):
             os.environ["CRATE_CC_NO_DEFAULTS"] = "1"
             self.assertNotEqual(baseline, apple_slices.build_key(checkout, "a" * 64))
             self.assertTrue({"mise.toml", "mise.lock"} <= set(apple_slices.BUILD_INPUTS))
+
+    def test_different_apple_compiler_version_cannot_reuse_slices(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(apple_slices, "require_standard_cargo_config"),
+            patch.object(apple_slices.shutil, "which", side_effect=lambda tool: f"/usr/bin/{tool}"),
+            patch.object(
+                apple_slices.subprocess,
+                "check_output",
+                side_effect=[
+                    b"tree",
+                    "Apple clang 17",
+                    "Apple clang 17",
+                    "rustc",
+                    "cargo",
+                    b"tree",
+                    "Apple clang 18",
+                    "Apple clang 18",
+                    "rustc",
+                    "cargo",
+                ],
+            ),
+        ):
+            self.assertNotEqual(
+                apple_slices.build_key("a" * 40, "b" * 64),
+                apple_slices.build_key("a" * 40, "b" * 64),
+            )
+
+    def test_compiler_shadowed_on_path_forces_fresh_build(self):
+        for compiler in ("cc", "clang"):
+            with (
+                self.subTest(compiler=compiler),
+                patch.object(
+                    apple_slices.shutil,
+                    "which",
+                    side_effect=lambda tool, shadowed=compiler: (
+                        f"/opt/local/bin/{tool}" if tool == shadowed else f"/usr/bin/{tool}"
+                    ),
+                ),
+                self.assertRaisesRegex(ValueError, f"requires the Apple system {compiler}$"),
+            ):
+                apple_slices.apple_compiler_versions()
 
 
 if __name__ == "__main__":

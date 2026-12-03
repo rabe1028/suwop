@@ -41,6 +41,7 @@ EXTERNAL_BUILD_INPUTS = (
     "C_INCLUDE_PATH",
     "CPLUS_INCLUDE_PATH",
     "LIBRARY_PATH",
+    "TOOLCHAINS",
 )
 EXTERNAL_COMPILER_OVERRIDES = re.compile(
     r"(?:(?:HOST|TARGET)_)?(?:CC|CXX|AR|RANLIB|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|"
@@ -124,6 +125,18 @@ def require_standard_cargo_config():
         raise ValueError("Release slice reuse requires the standard Cargo configuration")
 
 
+def apple_compiler_versions():
+    # Cargo's native dependencies resolve their default tools through PATH.
+    # The Apple system shims dispatch to the Xcode identified by the SDK key.
+    for tool in ("cc", "clang", "clang++", "ar", "ranlib", "ld", "xcrun"):
+        if shutil.which(tool) != f"/usr/bin/{tool}":
+            raise ValueError(f"Release slice reuse requires the Apple system {tool}")
+    return {
+        tool: subprocess.check_output([f"/usr/bin/{tool}", "--version"], text=True)  # noqa: S603
+        for tool in ("cc", "clang")
+    }
+
+
 def build_key(commit, sdk):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Expected a full source revision")
@@ -138,7 +151,7 @@ def build_key(commit, sdk):
     source = subprocess.check_output(  # noqa: S603 - full SHA and fixed paths
         ["/usr/bin/git", "ls-tree", "-r", "-z", commit, "--", *BUILD_INPUTS]
     )
-    versions = {}
+    versions = apple_compiler_versions()
     for tool in ("rustc", "cargo"):
         executable = shutil.which(tool)
         if not executable:
