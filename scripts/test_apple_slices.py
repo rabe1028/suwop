@@ -215,6 +215,23 @@ class AppleSlicesTests(unittest.TestCase):
             ):
                 apple_slices.apple_compiler_versions()
 
+    def test_rust_object_cache_key_changes_with_the_apple_compiler(self):
+        with (
+            patch.object(apple_slices, "require_bundled_inputs"),
+            patch.object(
+                apple_slices,
+                "apple_compiler_versions",
+                side_effect=[
+                    {"cc": "Apple clang 17"},
+                    {"cc": "Apple clang 17"},
+                    {"cc": "Apple clang 18"},
+                ],
+            ),
+        ):
+            before = apple_slices.apple_compiler_key()
+            self.assertEqual(before, apple_slices.apple_compiler_key())
+            self.assertNotEqual(before, apple_slices.apple_compiler_key())
+
 
 if __name__ == "__main__":
     unittest.main()

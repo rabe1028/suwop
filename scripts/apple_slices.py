@@ -137,17 +137,27 @@ def apple_compiler_versions():
     }
 
 
-def build_key(commit, sdk):
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError("Expected a full source revision")
-    if not re.fullmatch(r"[0-9a-f]{64}", sdk):
-        raise ValueError("Expected the Apple SDK fingerprint from this runner")
+def require_bundled_inputs():
     overrides = external_inputs(os.environ)
     if overrides:
         raise ValueError(
             "Release slice reuse requires bundled build inputs: " + ", ".join(overrides)
         )
     require_standard_cargo_config()
+
+
+def apple_compiler_key():
+    require_bundled_inputs()
+    versions = json.dumps(apple_compiler_versions(), sort_keys=True).encode()
+    return hashlib.sha256(versions).hexdigest()
+
+
+def build_key(commit, sdk):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected a full source revision")
+    if not re.fullmatch(r"[0-9a-f]{64}", sdk):
+        raise ValueError("Expected the Apple SDK fingerprint from this runner")
+    require_bundled_inputs()
     source = subprocess.check_output(  # noqa: S603 - full SHA and fixed paths
         ["/usr/bin/git", "ls-tree", "-r", "-z", commit, "--", *BUILD_INPUTS]
     )
@@ -197,6 +207,9 @@ def verify_equivalent(root, checkout, producer, sdk):
 
 
 def main():
+    if sys.argv[1:] == ["compiler-key"]:
+        print(apple_compiler_key())
+        return
     root = Path("Generated/RustSlices")
     commit = revision()
     if len(sys.argv) == 3 and sys.argv[1] == "stamp":
@@ -211,8 +224,8 @@ def main():
         verify_equivalent(root, commit, sys.argv[2], sys.argv[3])
     else:
         raise ValueError(
-            "Usage: apple_slices.py stamp TARGET | verify | build-key SDK | record-build SDK |"
-            " verify-equivalent PRODUCER SDK"
+            "Usage: apple_slices.py stamp TARGET | verify | compiler-key | build-key SDK |"
+            " record-build SDK | verify-equivalent PRODUCER SDK"
         )
 
 

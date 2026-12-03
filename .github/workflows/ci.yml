@@ -179,6 +179,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
+          apple-compiler-cache: 'true'
       - name: Build release slices
         id: release-slices
         timeout-minutes: 105
