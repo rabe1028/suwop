@@ -1,9 +1,9 @@
 {
-  "xcode": "26.4.1",
-  "xcode_build": "17E202",
-  "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-26-4",
-  "runtime_version": "26.4.1",
-  "runtime_build": "23E254a",
+  "xcode": "27.2",
+  "xcode_build": "27B52",
+  "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+  "runtime_version": "27.2",
+  "runtime_build": "24B8117",
   "device": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
   "simslim": "0.12.2"
 }

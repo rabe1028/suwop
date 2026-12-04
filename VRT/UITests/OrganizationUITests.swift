@@ -142,32 +142,6 @@ final class OrganizationUITests: XCTestCase {
         return true
     }
 
-    @MainActor private func revealForCapture(_ element: XCUIElement, in app: XCUIApplication) {
-        XCTAssertTrue(element.waitUntilPresent(timeout: 10))
-        for _ in 0 ..< 12 {
-            let upperEdge = app.navigationBars.firstMatch.frame.maxY + 8
-            let lowerEdge = app.tabBars.firstMatch.frame.minY - 8
-            let target = element.frame
-            if target.minY >= upperEdge && target.maxY <= lowerEdge && element.isHittable {
-                return
-            }
-            let movingUp = target.maxY > lowerEdge
-            let missing = movingUp ? target.maxY - lowerEdge : upperEdge - target.minY
-            let distance = min(max(24, missing), 120)
-            let startY = movingUp ? lowerEdge - 24 : upperEdge + 24
-            let endY = startY + (movingUp ? -distance : distance)
-            let appTop = app.frame.minY
-            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-            origin.withOffset(CGVector(dx: 0, dy: startY - appTop)).press(
-                forDuration: 0.1,
-                thenDragTo: origin.withOffset(CGVector(dx: 0, dy: endY - appTop))
-            )
-        }
-        XCTAssertGreaterThanOrEqual(element.frame.minY, app.navigationBars.firstMatch.frame.maxY + 8)
-        XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY - 8)
-        XCTAssertTrue(element.isHittable)
-    }
-
     @MainActor private func enabledTap(_ element: XCUIElement, in app: XCUIApplication) {
         guard waitUntilUI(timeout: 10, condition: { element.exists && element.isEnabled }) else {
             failTransition("People Load did not become enabled", in: app)
@@ -409,5 +383,35 @@ extension OrganizationUITests {
             return false
         }
         return true
+    }
+}
+
+private extension OrganizationUITests {
+    @MainActor func revealForCapture(_ element: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(element.waitUntilPresent(timeout: 10))
+        for _ in 0 ..< 12 {
+            let upperEdge = app.navigationBars.firstMatch.frame.maxY + 8
+            let lowerEdge = app.tabBars.firstMatch.frame.minY - 8
+            let target = element.frame
+            if target.minY >= upperEdge && target.maxY <= lowerEdge && element.isHittable {
+                return
+            }
+            let movingUp = target.maxY > lowerEdge
+            let missing = movingUp ? target.maxY - lowerEdge : upperEdge - target.minY
+            let distance = min(max(24, missing), 120)
+            let startY = movingUp ? lowerEdge - 24 : upperEdge + 24
+            let endY = startY + (movingUp ? -distance : distance)
+            let appTop = app.frame.minY
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            origin.withOffset(CGVector(dx: 0, dy: startY - appTop)).press(
+                forDuration: 0.1,
+                thenDragTo: origin.withOffset(CGVector(dx: 0, dy: endY - appTop)),
+                withVelocity: .slow,
+                thenHoldForDuration: 0.2
+            )
+        }
+        XCTAssertGreaterThanOrEqual(element.frame.minY, app.navigationBars.firstMatch.frame.maxY + 8)
+        XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY - 8)
+        XCTAssertTrue(element.isHittable)
     }
 }

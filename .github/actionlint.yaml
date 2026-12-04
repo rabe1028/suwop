@@ -1,0 +1,4 @@
+# xcode-27 is GitHub's hosted macOS 27 image (actions/runner-images#15397); actionlint 1.7.12 predates it.
+self-hosted-runner:
+  labels:
+    - xcode-27

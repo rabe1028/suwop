@@ -246,7 +246,7 @@ jobs:
   # iOS Simulator → test build, parallel lanes, and final evidence gate.
   ios-test-build:
     name: iOS test build
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       actions: read
@@ -254,7 +254,7 @@ jobs:
     outputs:
       simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       MISE_AUTO_INSTALL: 'false'
@@ -343,7 +343,7 @@ jobs:
   ios-test-lanes:
     name: ${{ matrix.label }}
     needs: ios-test-build
-    runs-on: macos-26
+    runs-on: xcode-27
     # Within this job, the host lane compares snapshots on two owned simulators.
     # After their shutdown, PhotoKit acceptance uses its own simulator profile.
     strategy:
@@ -361,7 +361,7 @@ jobs:
             label: VRT + PhotoKit
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}

@@ -17,18 +17,24 @@ import vrt_lanes as lanes
 import vrt_test_inventory as inventory
 
 FIXTURES = Path(__file__).parent / "fixtures/vrt26"
+FIXTURE_ENVIRONMENT = vrt.CONFIG | {
+    "xcode": "26.4.1",
+    "xcode_build": "17E202",
+    "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-26-4",
+    "runtime_version": "26.4.1",
+    "runtime_build": "23E254a",
+}
 
 
 class LocalEnvironmentTests(unittest.TestCase):
-    def test_local_report_records_local_xcode_with_the_shared_simulator_environment(self):
+    def test_local_report_records_the_pinned_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             artifacts = Path(directory)
             (artifacts / "stages.tsv").touch()
             with patch.object(vrt, "hashes", return_value={}):
                 vrt.finish(artifacts, "0", "1", "simulator")
             environment = json.loads((artifacts / "report.json").read_text())["environment"]
-        self.assertEqual(environment, vrt.CONFIG | {"xcode": "27.2", "xcode_build": "27B52"})
-        self.assertEqual((vrt.CONFIG["xcode"], vrt.CONFIG["xcode_build"]), ("26.4.1", "17E202"))
+        self.assertEqual(environment, vrt.CONFIG)
 
 
 class InventoryTests(unittest.TestCase):
@@ -37,7 +43,7 @@ class InventoryTests(unittest.TestCase):
         self.summary = json.loads((FIXTURES / "summary.json").read_text())
 
     def parsed(self):
-        return inventory.executed_inventory(self.tests, self.summary, vrt.CONFIG)
+        return inventory.executed_inventory(self.tests, self.summary, FIXTURE_ENVIRONMENT)
 
     def test_real_completed_bundle_inventory_keeps_all_ids_and_runtime_warnings(self):
         result = self.parsed()
@@ -157,10 +163,23 @@ class InventoryTests(unittest.TestCase):
                 inventory.enumerate_inventory(raw)
 
 
+def on_pinned_runtime(tests, summary):
+    pinned = {
+        "osVersion": vrt.CONFIG["runtime_version"],
+        "osBuildNumber": vrt.CONFIG["runtime_build"],
+    }
+    tests["devices"][0].update(pinned)
+    for configuration in summary["devicesAndConfigurations"]:
+        configuration["device"].update(pinned)
+    return tests, summary
+
+
 class LaneTests(unittest.TestCase):
     def setUp(self):
-        self.tests = json.loads((FIXTURES / "tests.json").read_text())
-        self.summary = json.loads((FIXTURES / "summary.json").read_text())
+        self.tests, self.summary = on_pinned_runtime(
+            json.loads((FIXTURES / "tests.json").read_text()),
+            json.loads((FIXTURES / "summary.json").read_text()),
+        )
         self.registered = inventory.executed_inventory(self.tests, self.summary, vrt.CONFIG)
         self.bound = {
             "head": "a" * 40,
