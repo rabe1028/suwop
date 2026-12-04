@@ -436,16 +436,27 @@ jobs:
           mise-tools: uv
       - name: Require passing Simulator lanes
         run: test "$SIMULATOR_RESULT" = success
-      - name: Resolve the latest successful job for each simulator lane
+      - name: Resolve VRT artifacts
         id: lane-evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           api_path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          gh api --paginate --slurp "$api_path/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/vrt-jobs.json"
-          gh api --paginate --slurp "$api_path/artifacts?per_page=100" > "$RUNNER_TEMP/vrt-artifacts.json"
-          artifact_ids="$(uv run --no-project python scripts/vrt_lanes.py resolve \
-            "$RUNNER_TEMP/vrt-jobs.json" "$RUNNER_TEMP/vrt-artifacts.json" "$RUNNER_TEMP/vrt-attempts.json")"
+          resolver=(uv run --no-project python scripts/vrt_lanes.py resolve
+            "$RUNNER_TEMP/vrt-artifacts.json" "$RUNNER_TEMP/vrt-attempts.json")
+          resolve_evidence() {
+            local job_files=()
+            gh api --paginate --slurp "$api_path/artifacts?per_page=100" > "$RUNNER_TEMP/vrt-artifacts.json" || return
+            # On the first attempt the passing matrix covers all four lanes in this attempt.
+            if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+              gh api --paginate --slurp -H 'X-GitHub-Api-Version: 2022-11-28' \
+                "$api_path/jobs?filter=all&per_page=5" > "$RUNNER_TEMP/vrt-jobs.json" || return
+              job_files+=("$RUNNER_TEMP/vrt-jobs.json")
+            fi
+            "${resolver[@]}" "${job_files[@]}"
+          }
+          # A page can change while jobs or their artifacts are still becoming visible.
+          artifact_ids="$(resolve_evidence || resolve_evidence)"
           echo "artifact-ids=$artifact_ids" >> "$GITHUB_OUTPUT"
       - name: Read the selected host and UI shard VRT lane artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

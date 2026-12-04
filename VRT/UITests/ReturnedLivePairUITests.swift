@@ -117,19 +117,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         XCTAssertTrue(thumbnail.waitUntilPresent(timeout: 30))
         expectPixels("thumbnail", in: app)
         app.buttons["returnedPairHoldOriginals"].tap()
-        let records = app.buttons["recordsMenu"]
-        let menu = app.buttons["表示と操作"]
-        XCTAssertTrue(menu.waitUntilPresent(timeout: 10))
-        // A touch during the first AX3 layout pass can be absorbed; retry only the menu opening.
-        for _ in 0 ..< 3 where !records.exists {
-            menu.tap()
-            _ = records.waitUntilPresent(timeout: 3)
-        }
-        guard app.tapNativeMenuItem(records, nearerBottom: true),
-              app.tapNativeMenuItem(app.buttons["ordinaryLivePairHistory"], nearerBottom: true)
-        else {
-            return
-        }
+        guard app.openRecord("ordinaryLivePairHistory", retryOpening: true) else { return }
         let play = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "playOrdinaryLive-"))
             .firstMatch
         reveal(play, in: app)

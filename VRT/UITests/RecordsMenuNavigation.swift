@@ -3,7 +3,7 @@ import XCTest
 extension XCUIApplication {
     /// Opens the gallery options menu and its records submenu. Large text turns both
     /// into scrolling native menus, so each entry is revealed in its clipping viewport.
-    @MainActor @discardableResult func openRecordsMenu() -> Bool {
+    @MainActor @discardableResult func openRecordsMenu(retryOpening: Bool = false) -> Bool {
         let menu = buttons["galleryOptions"]
         // While the viewer is dismissing, the gallery toolbar can exist behind it.
         let ready = XCTNSPredicateExpectation(
@@ -18,14 +18,15 @@ extension XCUIApplication {
         return tapNativeMenuItem(
             buttons["recordsMenu"],
             nearerBottom: true,
-            presentationLabels: ["並べ替え", "新しい順", "古い順", "名前順"]
+            presentationLabels: ["並べ替え", "新しい順", "古い順", "名前順"],
+            reopeningFrom: retryOpening ? menu : nil
         )
     }
 
     /// Opens a record or guidance screen from the records submenu.
-    @MainActor @discardableResult func openRecord(_ identifier: String) -> Bool {
+    @MainActor @discardableResult func openRecord(_ identifier: String, retryOpening: Bool = false) -> Bool {
         let nearerBottom = identifier == "immichLockedPhotosHistory" || identifier == "ordinaryLivePairHistory"
-        return openRecordsMenu() && tapNativeMenuItem(
+        return openRecordsMenu(retryOpening: retryOpening) && tapNativeMenuItem(
             buttons[identifier],
             nearerBottom: nearerBottom,
             presentationLabels: ["取り込み・複製の記録"]
@@ -36,12 +37,26 @@ extension XCUIApplication {
     @MainActor func tapNativeMenuItem(
         _ item: XCUIElement,
         nearerBottom: Bool = false,
-        presentationLabels: [String] = []
+        presentationLabels: [String] = [],
+        reopeningFrom opener: XCUIElement? = nil
     ) -> Bool {
         if !presentationLabels.isEmpty {
             let shown = buttons.matching(NSPredicate(format: "label IN %@", presentationLabels))
-            let menuReady = waitUntilUI(timeout: 5) {
+            let presented = {
                 item.exists || shown.allElementsBoundByIndex.contains(where: \.isHittable)
+            }
+            var menuReady = waitUntilUI(timeout: opener == nil ? 5 : 3, condition: presented)
+            if let opener {
+                // The first tap can be absorbed during AX3 layout. Only retry opening the menu.
+                for _ in 0 ..< 2 where !menuReady {
+                    if presented() {
+                        menuReady = true
+                        break
+                    }
+                    guard opener.isEnabled, opener.isHittable else { break }
+                    opener.tap()
+                    menuReady = waitUntilUI(timeout: 3, condition: presented)
+                }
             }
             guard menuReady else {
                 XCTFail("The current native menu did not expose its initial actions")
