@@ -31,7 +31,7 @@ import SuwopShell
     var liveKeepConfirmationCurrent: (@MainActor (LiveKeepPrompt) async throws -> Bool)?
     let privateMediaBatchScope = PrivateMediaConsumerRegistry.BatchWriteScope()
     var livePlacementConfirmationCurrent: (@MainActor (LivePlacementPrompt) async throws -> Bool)?
-    private let photoReversion = ApplePhotoReversion()
+    let photoReversion = ApplePhotoReversion()
     let presentationEpoch = ContentPresentationEpoch()
     let protectedAccess = ProtectedNativeAccess()
     let immichLockedAccess: ImmichLockedNativeAccess
@@ -228,7 +228,13 @@ extension AppleShell {
         case "appleReversionInspect", "appleEditInspect":
             return try await inspectEditing(type, data: data, context: context)
         case "appleRevert":
-            return try await .from(photoReversion.revert(data["asset"].decode(StoredAsset.self)))
+            let asset = try data["asset"].decode(StoredAsset.self)
+            let directory = try URL(fileURLWithPath: requiredString(data, "directory"))
+            _ = try await ordinaryContent.validate(keys: [asset.key], context: context)
+            let permit = try NativeMutationSubmission.permit(
+                context: context, owner: presentationEpoch, gate: amazonSubmission
+            )
+            return try await .from(photoReversion.revert(asset, to: directory, context: context, permit: permit))
         case "confirmReversion":
             return try await .from(confirmation.revertImage(
                 data["prompt"].decode(ReversionPrompt.self),
@@ -362,7 +368,15 @@ private extension AppleShell {
         case "appleTrashApply":
             let assets = try data["assets"].decode([StoredAsset].self)
             guard let first = assets.first else { throw SuwopError("写真を選択してください。") }
-            return try await .from(appleStore(scope: first.key.scope).ordinaryTrash(assets))
+            let permit: NativeSubmissionPermit
+            do {
+                permit = try NativeMutationSubmission.permit(
+                    context: context, owner: presentationEpoch, gate: amazonSubmission
+                )
+            } catch is CancellationError {
+                return try .from(AppleTrashResult(applied: false, error: "削除を開始する前に停止しました。"))
+            }
+            return try await .from(appleStore(scope: first.key.scope).ordinaryTrash(assets, permit: permit))
         case "appleTrashInspect": return try .from(appleStore(scope: requiredString(data, "scope"))
                 .inspectTrash(data["keys"].decode([AssetKey].self)))
         default: throw SuwopError("未知の Apple 削除入出力です。")

@@ -19,6 +19,23 @@ enum NativeMutationSubmission {
 }
 
 extension NativeMutationSubmission {
+    static func performOutcome<Value: Sendable>(
+        permit: NativeSubmissionPermit,
+        changes: @escaping @Sendable () -> Value,
+        submit: @escaping @Sendable (
+            @escaping @Sendable () -> Void, @escaping @Sendable (Bool, Error?) -> Void
+        ) -> Void
+    ) async -> NativeChangeOutcome<Value> {
+        let lease = MutationSubmissionLease(permit: permit)
+        return await withTaskCancellationHandler {
+            await NativeChange.performOutcome(changes: changes) { changes, completion in
+                do { try lease.submit { submit(changes, completion) } } catch { completion(false, error) }
+            }
+        } onCancel: {
+            lease.cancel()
+        }
+    }
+
     /// Local task cancellation races only this submission. After native submission
     /// wins, cancellation does not complete the await: PhotoKit's callback does.
     static func perform<Value: Sendable>(

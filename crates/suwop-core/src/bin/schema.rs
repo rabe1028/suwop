@@ -97,6 +97,7 @@ struct Protocol {
     upload_intent_forget_prompt: suwop_core::immich::UploadIntentForgetPrompt,
 
     apple_reversion_facts: suwop_core::editing::AppleReversionFacts,
+    apple_reversion_result: suwop_core::editing::AppleReversionResult,
     reversion_prompt: suwop_core::editing::ReversionPrompt,
     apple_trash_prompt: suwop_core::trash::AppleTrashPrompt,
     apple_trash_inspection: suwop_core::trash::AppleTrashInspection,

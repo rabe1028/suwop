@@ -22,7 +22,9 @@ pub use color::{
 };
 pub use draft::{EditCommand, EditCommandKind, ImageEditDraft, ImageEditState};
 pub use remote::read_immich_transform;
-pub use reversion::{AppleReversionFacts, ReversionPrompt, verify_reversion_input};
+pub use reversion::{
+    AppleReversionFacts, AppleReversionResult, ReversionPrompt, verify_reversion_input,
+};
 pub use targets::{EditingAccess, EditingTarget, targets};
 pub use verification::verify_edited_originals;
 
