@@ -457,6 +457,54 @@ class LaneTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expired lane artifact"):
                 lanes.lane_sources(jobs, unavailable, "a" * 40, "123", "2")
 
+    def test_resolve_inventory_requires_every_unique_record_from_a_consistent_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "inventory.json"
+            for kind in ("jobs", "artifacts"):
+                first = {"total_count": 2, kind: [{"id": 1}]}
+                second = {"total_count": 2, kind: [{"id": 2}]}
+                lanes.write(path, [first, second])
+                self.assertEqual(lanes.resolve_inventory(path, kind), [{"id": 1}, {"id": 2}])
+                for pages in ([first], [first, first], [{**first, "total_count": 1}, second]):
+                    lanes.write(path, pages)
+                    with self.assertRaisesRegex(ValueError, f"Incomplete simulator {kind}"):
+                        lanes.resolve_inventory(path, kind)
+
+    def test_first_attempt_requires_exact_lane_artifacts_without_a_job_inventory(self):
+        head = "a" * 40
+        artifacts = [
+            {"name": f"vrt-ci-{suite}-{head}-123-1", "id": number, "expired": False}
+            for number, suite in enumerate(("host", "ui-1", "ui-2", "ui-3"), start=1)
+        ]
+        attempts, selected = lanes.lane_sources(None, artifacts, head, "123", "1")
+        self.assertEqual(attempts, dict.fromkeys(lanes.SCOPES, "1"))
+        self.assertEqual(selected, ["1", "2", "3", "4"])
+        for name in (
+            f"vrt-ci-ui-3-{head}-123-2",
+            f"vrt-ci-ui-3-{head}-124-1",
+            f"vrt-ci-ui-3-{'b' * 40}-123-1",
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(ValueError, "expired lane artifact"),
+            ):
+                lanes.lane_sources(
+                    None, [*artifacts[:-1], {**artifacts[-1], "name": name}], head, "123", "1"
+                )
+        for invalid in (
+            artifacts[:-1],
+            [*artifacts, artifacts[-1]],
+            [*artifacts[:-1], {**artifacts[-1], "expired": True}],
+        ):
+            with self.assertRaisesRegex(ValueError, "expired lane artifact"):
+                lanes.lane_sources(None, invalid, head, "123", "1")
+        with self.assertRaisesRegex(ValueError, "Duplicate lane artifact IDs"):
+            lanes.lane_sources(
+                None, [*artifacts[:-1], {**artifacts[-1], "id": 1}], head, "123", "1"
+            )
+        with self.assertRaisesRegex(ValueError, "requires the simulator job inventory"):
+            lanes.lane_sources(None, artifacts, head, "123", "2")
+
     def test_wrong_ids_with_equal_counts_dropped_new_tests_and_ui_screen_claim_fail(self):
         for mutation in ("id", "registered", "screens", "record", "partial", "status", "stage"):
             reports = self.reports()

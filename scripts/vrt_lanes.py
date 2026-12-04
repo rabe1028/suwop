@@ -338,26 +338,52 @@ def complete(root, artifacts, scope, status, passed):
     return 0 if result["lane_passed"] else 1
 
 
+def resolve_inventory(path, kind):
+    pages = read(path)
+    items = [item for page in pages for item in page[kind]]
+    require(
+        pages
+        and all(page["total_count"] == len(items) for page in pages)
+        and len({item["id"] for item in items}) == len(items),
+        f"Incomplete simulator {kind} inventory",
+    )
+    return items
+
+
 def lane_sources(jobs, artifacts, head, run_id, attempt):
-    """Select evidence using GitHub job attempts before looking at any artifacts."""
+    if jobs is None:
+        require(attempt == "1", "Re-run evidence requires the simulator job inventory")
+        attempts = dict.fromkeys(SCOPES, attempt)
+    else:
+        attempts = latest_lane_attempts(jobs, run_id, attempt)
+    return attempts, lane_artifact_ids(artifacts, head, run_id, attempts)
+
+
+def latest_lane_attempts(jobs, run_id, attempt):
     attempts = {}
-    artifact_ids = []
     for scope, job_name in LANE_JOB_NAMES.items():
-        suite = "vrt-ci-host" if scope == "host-snapshots" else f"vrt-ci-{scope}"
         matches = [job for job in jobs if job["name"] == job_name and not carried_job(job)]
-        require(matches, f"Missing simulator job for {suite}")
+        require(matches, f"Missing simulator job for {job_name}")
         latest = max(job["run_attempt"] for job in matches)
         current = [job for job in matches if job["run_attempt"] == latest]
-        require(len(current) == 1, f"Duplicate simulator job for {suite} attempt {latest}")
+        require(len(current) == 1, f"Duplicate simulator job for {job_name} attempt {latest}")
         job = current[0]
         require(
             str(job["run_id"]) == run_id
             and 1 <= latest <= int(attempt)
             and job["status"] == "completed"
             and job["conclusion"] == "success",
-            f"Latest simulator job for {suite} attempt {latest} did not succeed",
+            f"Latest simulator job for {job_name} attempt {latest} did not succeed",
         )
-        name = f"{suite}-{head}-{run_id}-{latest}"
+        attempts[scope] = str(latest)
+    return attempts
+
+
+def lane_artifact_ids(artifacts, head, run_id, attempts):
+    artifact_ids = []
+    for scope, attempt in attempts.items():
+        suite = "vrt-ci-host" if scope == "host-snapshots" else f"vrt-ci-{scope}"
+        name = f"{suite}-{head}-{run_id}-{attempt}"
         results = [artifact for artifact in artifacts if artifact["name"] == name]
         require(
             len(results) == 1 and results[0]["expired"] is False,
@@ -366,9 +392,8 @@ def lane_sources(jobs, artifacts, head, run_id, attempt):
         artifact_id = results[0]["id"]
         require(type(artifact_id) is int and artifact_id > 0, f"Invalid artifact ID for {name}")
         artifact_ids.append(str(artifact_id))
-        attempts[scope] = str(latest)
     require(len(set(artifact_ids)) == len(SCOPES), "Duplicate lane artifact IDs")
-    return attempts, artifact_ids
+    return artifact_ids
 
 
 def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
@@ -494,10 +519,18 @@ def main():
     elif operation == "report":
         return complete(root, Path(args[0]), *args[1:])
     elif operation == "resolve":
-        jobs, artifacts, output = map(Path, args)
+        require(
+            os.environ["SIMULATOR_RESULT"] == "success",
+            "Screenshot/UI/PhotoKit matrix did not succeed",
+        )
+        artifacts, output, *job_files = map(Path, args)
+        jobs = None
+        if job_files:
+            (jobs_file,) = job_files
+            jobs = resolve_inventory(jobs_file, "jobs")
         attempts, artifact_ids = lane_sources(
-            [job for page in read(jobs) for job in page["jobs"]],
-            [artifact for page in read(artifacts) for artifact in page["artifacts"]],
+            jobs,
+            resolve_inventory(artifacts, "artifacts"),
             os.environ["GITHUB_SHA"],
             os.environ["GITHUB_RUN_ID"],
             os.environ["GITHUB_RUN_ATTEMPT"],
