@@ -26,6 +26,9 @@ import SuwopShell
     }
 
     private var requests: [String: Request] = [:]
+    private var sceneCloses: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    private var runtimeGeneration = UUID()
+    private var runtimeAvailable = true
     private var runtime: RustRuntime?
     private var shell: AppleShell?
     private var run: (@MainActor ([String: JSONValue], ContentPresentationContext) async throws -> Void)?
@@ -62,7 +65,30 @@ import SuwopShell
         requests = requests.filter { $0.value.scene != sceneID }
         images.removeAll { $0.sceneID == sceneID }
         sceneEpochs.removeValue(forKey: sceneID)
-        send(["type": .string("closeOrdinarySelectedScene"), "sceneID": .string(sceneID)])
+        guard let run, let shell, runtimeAvailable else { return }
+        let id = UUID()
+        let generation = runtimeGeneration
+        let context = shell.beginWorkflow()
+        let prior = sceneCloses[sceneID]?.task
+        let task = Task {
+            await prior?.value
+            if runtimeGeneration == generation {
+                try? await run(["type": .string("closeOrdinarySelectedScene"), "sceneID": .string(sceneID)], context)
+            }
+            if sceneCloses[sceneID]?.id == id {
+                sceneCloses.removeValue(forKey: sceneID)
+            }
+        }
+        sceneCloses[sceneID] = (id, task)
+    }
+
+    func retireCommands() {
+        runtimeGeneration = UUID()
+        runtimeAvailable = false
+    }
+
+    func resumeCommands() {
+        runtimeAvailable = true
     }
 
     func invalidate() {
@@ -95,7 +121,7 @@ import SuwopShell
             shell?.ordinarySelectedAccess.cancel(sceneID: request.scene, requestID: id)
             requests.removeValue(forKey: id)
         }
-        images = fresh.ordinarySelectedImages
+        images = fresh.ordinarySelectedImages.filter { requests[$0.requestID]?.scene == $0.sceneID }
     }
 
     #if SUWOP_VRT
@@ -139,8 +165,14 @@ import SuwopShell
     func load(
         key: AssetKey, sceneID: String, requestID: String, kind: OrdinarySelectedImageKind
     ) async throws -> OrdinarySelectedRenderedImage {
-        guard !blocked, activeScenes.contains(sceneID), let proof = descriptor(for: key),
-              let shell, let runtime, let run else { throw CancellationError() }
+        guard runtimeAvailable, !blocked, let sceneEpoch = sceneEpochs[sceneID],
+              let proof = descriptor(for: key), let shell, let runtime, let run else { throw CancellationError() }
+        let context = shell.beginWorkflow()
+        let epoch = presentationEpoch
+        // Scene-wide close must reach Rust before a reactivated scene submits new requests.
+        await sceneCloses[sceneID]?.task.value
+        try Task.checkCancellation()
+        guard sceneEpochs[sceneID] == sceneEpoch, presentationEpoch == epoch else { throw CancellationError() }
         let replaced = requests.filter { _, old in
             old.scene == sceneID && old.kind == kind && (kind == .preview || old.key == key)
         }
@@ -161,7 +193,6 @@ import SuwopShell
             requestID: requestID,
             generation: proof.generation
         )
-        let context = shell.beginWorkflow()
         do {
             return try await withTaskCancellationHandler {
                 guard requests[requestID] != nil, activeScenes.contains(sceneID), !blocked else {
@@ -179,10 +210,15 @@ import SuwopShell
                 guard isCurrent(access) else { throw CancellationError() }
                 return OrdinarySelectedRenderedImage(image: image, access: access)
             } onCancel: {
-                Task { @MainActor [weak self] in self?.cancel(sceneID: sceneID, requestID: requestID) }
+                Task { @MainActor [weak self] in
+                    guard let self, sceneEpochs[sceneID] == sceneEpoch, presentationEpoch == epoch else { return }
+                    cancel(sceneID: sceneID, requestID: requestID)
+                }
             }
         } catch {
-            cancel(sceneID: sceneID, requestID: requestID)
+            if sceneEpochs[sceneID] == sceneEpoch, presentationEpoch == epoch {
+                cancel(sceneID: sceneID, requestID: requestID)
+            }
             throw error
         }
     }
@@ -200,9 +236,13 @@ import SuwopShell
     }
 
     private func send(_ event: [String: JSONValue]) {
-        guard let run, let shell else { return }
+        guard let run, let shell, runtimeAvailable else { return }
+        let generation = runtimeGeneration
         let context = shell.beginWorkflow()
-        // Cleanup drains independently of the disappearing UI task.
-        Task { try? await run(event, context) }
+        // Exact request cleanup must not wait behind the disappearing read it revokes.
+        Task {
+            guard runtimeGeneration == generation else { return }
+            try? await run(event, context)
+        }
     }
 }

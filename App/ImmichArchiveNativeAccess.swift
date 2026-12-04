@@ -6,6 +6,7 @@ import SuwopShell
     private var phases: [String: ProtectionScenePhase] = [:]
     private var gates: [String: NativeSubmissionGate] = [:]
     private var generation: Int64?
+    private var closedScenes: Set<String> = []
     #if SUWOP_VRT
         var confirmationEffect: (@MainActor (ImmichArchivePrompt, ContentPresentationContext) async throws -> Bool)?
     #endif
@@ -17,12 +18,21 @@ import SuwopShell
     func sceneChanged(sceneID: String, phase: ProtectionScenePhase) {
         phases[sceneID] = phase
         if phase != .active {
-            gates[sceneID]?.invalidate()
+            close(sceneID: sceneID)
         }
     }
 
     func close(sceneID: String) {
+        closedScenes.insert(sceneID)
         gates[sceneID]?.invalidate()
+    }
+
+    func activate(sceneID: String) {
+        closedScenes.remove(sceneID)
+    }
+
+    func isClosed(sceneID: String) -> Bool {
+        closedScenes.contains(sceneID)
     }
 
     func receive(_ snapshot: RuntimeSnapshot) {
@@ -67,12 +77,12 @@ import SuwopShell
     }
 
     private func fresh(sceneID: String) async throws -> (ImmichArchiveView, NativeSubmissionPermit) {
-        guard phases[sceneID] == .active, let runtime else { throw CancellationError() }
+        guard phases[sceneID] == .active, !isClosed(sceneID: sceneID), let runtime else { throw CancellationError() }
         let gate = gates[sceneID] ?? NativeSubmissionGate()
         gates[sceneID] = gate
         let permit = gate.permit(.epochOnly)
         let view = try await runtime.snapshot().view.immichArchiveView
-        guard phases[sceneID] == .active else { throw CancellationError() }
+        guard phases[sceneID] == .active, !isClosed(sceneID: sceneID) else { throw CancellationError() }
         try permit.submit {}
         return (view, permit)
     }

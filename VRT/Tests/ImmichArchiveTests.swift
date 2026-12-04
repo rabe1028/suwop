@@ -3,6 +3,35 @@ import SuwopShell
 import XCTest
 
 final class ImmichArchiveTests: XCTestCase {
+    @MainActor func testOpenRequestedWhileBusyDoesNotTakeOwnershipAfterConfirmation() async throws {
+        let fixture = try ImmichArchivePhotoFixture()
+        let session = try await fixture.start().immichArchive
+        let owner = ImmichArchivePhotoFixture.sceneID
+        let other = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
+        defer {
+            fixture.releaseHeld()
+            session.close(sceneID: owner)
+            session.close(sceneID: other)
+        }
+
+        fixture.holdConfirmation = true
+        fixture.accept = false
+        fixture.prepare(.archive)
+        try await fixture.settle { fixture.heldConfirmation != nil }
+        XCTAssertTrue(session.busy)
+        session.sceneChanged(sceneID: other, phase: .active)
+        session.open(sceneID: other)
+        fixture.releaseHeld()
+        try await fixture.settle { !session.busy }
+
+        XCTAssertEqual(session.projection?.sceneID, owner)
+        XCTAssertNil(session.view(for: other))
+        session.open(sceneID: other)
+        try await fixture.settle { session.view(for: other) != nil && !session.busy }
+        XCTAssertNil(session.view(for: owner))
+        XCTAssertEqual(fixture.server.mutationAttempts, 0)
+    }
+
     @MainActor func testVideoOrdinaryRoundtripRetainsOriginalFactsAndNeverAcquiresPINAuthority() async throws {
         let fixture = try ImmichArchivePhotoFixture(video: true)
         let model = try await fixture.start()

@@ -1,6 +1,14 @@
 import Foundation
 import SuwopShell
 
+struct ImmichLockedTimer: Sendable {
+    let expiry: Bool
+    let grantID: String
+    let generation: Int64
+    let leaseID: Int64
+    let deadline: NativeSubmissionGate.AnchoredDeadline
+}
+
 extension AppleShell {
     func immichLockedEffect(
         _ operation: ShellOperation,

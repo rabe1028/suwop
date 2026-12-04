@@ -6,12 +6,12 @@ import SuwopShell
     @Published private(set) var projection: ImmichArchiveView?
     @Published private(set) var busy = false
     @Published private(set) var connected = false
+    private let commands = SessionCommandLane()
     private var runtime: RustRuntime?
     private var shell: AppleShell?
     private var phases: [String: ProtectionScenePhase] = [:]
     private var publish: (@MainActor (RuntimeSnapshot) -> Void)?
     private var revision: UInt64 = 0
-    private var commandEpochs: [String: UUID] = [:]
     private var pendingCommands = 0
     private var coreBusy = false
     #if SUWOP_VRT
@@ -40,7 +40,8 @@ import SuwopShell
         if let generation = projection?.generation, generation != snapshot.view.immichArchiveView.generation {
             shell?.archiveConfirmation.invalidate()
         }
-        projection = snapshot.view.immichArchiveView
+        let fresh = snapshot.view.immichArchiveView
+        projection = fresh.sceneID.flatMap { shell?.archiveAccess.isClosed(sceneID: $0) } == true ? nil : fresh
         shell?.archiveAccess.receive(snapshot)
     }
 
@@ -48,38 +49,47 @@ import SuwopShell
         phases[sceneID] = phase
         shell?.archiveAccess.sceneChanged(sceneID: sceneID, phase: phase)
         if phase != .active {
-            commandEpochs[sceneID] = UUID()
+            commands.invalidate(sceneID: sceneID)
             shell?.archiveConfirmation.invalidate(sceneID: sceneID)
         }
-        send([
-            "type": .string("immichArchiveSceneChanged"),
-            "sceneID": .string(sceneID),
-            "phase": .string(phase.rawValue),
-        ])
+        let event: [String: JSONValue] = [
+            "type": .string("immichArchiveSceneChanged"), "sceneID": .string(sceneID), "phase": .string(phase.rawValue),
+        ]
+        send(event, sceneID: sceneID, revocation: true)
     }
 
     func open(sceneID: String) {
+        guard !busy else { return }
         command(nil, sceneID: sceneID)
     }
 
     func close(sceneID: String) {
-        commandEpochs[sceneID] = UUID()
+        commands.invalidate(sceneID: sceneID)
         shell?.archiveAccess.close(sceneID: sceneID)
         shell?.archiveConfirmation.invalidate(sceneID: sceneID)
-        send(["type": .string("closeImmichArchive"), "sceneID": .string(sceneID)])
+        if projection?.sceneID == sceneID {
+            projection = nil
+        }
+        send(["type": .string("closeImmichArchive"), "sceneID": .string(sceneID)], sceneID: sceneID, revocation: true)
     }
 
     func revokeForConnectionChange(retiredAt: UInt64? = nil) {
         if let retiredAt {
+            commands.retire()
             revision = max(revision, retiredAt)
+        } else {
+            commands.invalidate()
         }
         connected = false
         projection = nil
-        for sceneID in commandEpochs.keys {
-            commandEpochs[sceneID] = UUID()
+        for sceneID in phases.keys {
+            shell?.archiveAccess.close(sceneID: sceneID)
         }
-        shell?.archiveAccess.revokeAll()
         shell?.archiveConfirmation.invalidate()
+    }
+
+    func resumeCommands() {
+        commands.resume()
     }
 
     func prepare(key: AssetKey, to: ImmichArchiveDestination, sceneID: String) {
@@ -115,66 +125,63 @@ import SuwopShell
 
     private func command(_ event: [String: JSONValue]?, sceneID: String) {
         guard phases[sceneID] == .active, let shell else { return }
-        let epoch = commandEpochs[sceneID] ?? UUID()
-        commandEpochs[sceneID] = epoch
         let context = shell.beginWorkflow()
         pendingCommands += 1
         busy = true
-        Task {
+        commands.enqueue(sceneID: sceneID) { [self] command in
             defer { pendingCommands -= 1
                 busy = coreBusy || pendingCommands > 0
             }
-            guard commandEpochs[sceneID] == epoch, phases[sceneID] == .active, context.permits() else { return }
+            guard command.isCurrent(), phases[sceneID] == .active, context.permits() else { return }
             #if SUWOP_VRT
                 await beforeCommand?()
-                guard commandEpochs[sceneID] == epoch, phases[sceneID] == .active, context.permits() else { return }
+                guard command.isCurrent(), phases[sceneID] == .active, context.permits() else { return }
             #endif
-            await run(
-                event ?? ["type": .string("openImmichArchive"), "sceneID": .string(sceneID)],
-                context: context
-            )
+            shell.archiveAccess.activate(sceneID: sceneID)
+            let open: [String: JSONValue] = ["type": .string("openImmichArchive"), "sceneID": .string(sceneID)]
+            await run(event ?? open, context: context, command: command)
         }
     }
 
-    private func send(_ event: [String: JSONValue]) {
+    private func send(_ event: [String: JSONValue], sceneID: String, revocation: Bool) {
         guard let shell else { return }
         let context = shell.beginWorkflow()
-        Task { await run(event, context: context) }
+        commands.enqueue(sceneID: sceneID, revocation: revocation) { [self] command in
+            await run(event, context: context, command: command)
+        }
     }
 
-    private func run(_ event: [String: JSONValue], context: ContentPresentationContext) async {
-        guard let runtime, let shell else { return }
+    private func run(
+        _ event: [String: JSONValue],
+        context: ContentPresentationContext,
+        command: SessionCommandLane.Command
+    ) async {
+        guard command.mayStart, let runtime, let shell else { return }
         do {
             var requests = try await runtime.update(.object(event))
-            await synchronize()
+            await synchronize(command)
             while !requests.isEmpty {
                 let request = requests.removeFirst()
-                try await runtime.requireCurrent(request)
-                guard let operation = request.effect["Io"] else { throw CancellationError() }
-                let value: JSONValue?
-                let failure: ShellFailure?
-                do {
+                requests += try await command.resolve(
+                    request,
+                    runtime: runtime,
+                    failureMessage: "archive operation unavailable"
+                ) { operation in
                     #if SUWOP_VRT
                         if let executeEffect {
-                            value = try await executeEffect(operation, context)
-                        } else {
-                            value = try await shell.execute(operation, context: context)
+                            return try await executeEffect(operation, context)
                         }
-                    #else
-                        value = try await shell.execute(operation, context: context)
                     #endif
-                    failure = nil
-                } catch { value = nil
-                    failure = error is CancellationError ? .cancelled : .failed("archive operation unavailable")
+                    return try await shell.execute(operation, context: context)
                 }
-                requests += try await runtime.resolve(request, value: value, error: failure)
-                await synchronize()
+                await synchronize(command)
             }
-        } catch { await synchronize() }
+        } catch { await synchronize(command) }
     }
 
-    private func synchronize() async {
-        guard let runtime, let snapshot = try? await runtime.snapshot() else { return }
+    private func synchronize(_ command: SessionCommandLane.Command) async {
+        guard command.isCurrent(), let runtime, let snapshot = try? await runtime.snapshot(),
+              command.isCurrent() else { return }
         publish?(snapshot)
         receive(snapshot)
     }

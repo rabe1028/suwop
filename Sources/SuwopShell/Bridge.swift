@@ -281,8 +281,11 @@ public struct ShellOperation: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case type, data }
 
-    public func checkCancellation() throws {
+    public func checkCancellation(revoked: Bool = false) throws {
         if !Self.completionEffects.contains(type) {
+            if revoked {
+                throw CancellationError()
+            }
             try Task.checkCancellation()
         }
     }

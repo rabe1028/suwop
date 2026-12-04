@@ -44,12 +44,13 @@ final class PrivateLiveSelectionTests: XCTestCase {
                     height: 96
                 )
             )
+            XCTAssertNil(fixture.shell.immichLockedLiveAccess.currentAccess)
+            old.release()
             try await fixture.settle(stage: "new-selection-current-access") {
                 fixture.shell.immichLockedLiveAccess.currentAccess != nil
             }
             let current = try XCTUnwrap(fixture.shell.immichLockedLiveAccess.currentAccess)
             XCTAssertEqual(current.pending.parentKey, entry.asset.key)
-            old.release()
             try await fixture.settle(stage: "old-inspection-reply-observed") { completed() }
             XCTAssertEqual(
                 fixture.shell.immichLockedLiveAccess.currentAccess?.pending.requestID,

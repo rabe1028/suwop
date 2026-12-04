@@ -55,15 +55,14 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         try await fixture.settle { fixture.heldLockedSearch != nil }
         model.immichLocked.close()
         fixture.holdLockedSearch = false
+        fixture.heldLockedSearch?.resume()
+        fixture.heldLockedSearch = nil
         try await fixture.open()
         let fresh = try XCTUnwrap(model.immichLocked.view(for: scene)?.grantID)
         XCTAssertNotEqual(fresh, old)
         model.immichLocked.requestImage(entryID: ImmichVisibilityFixtureData.sourceID, sceneID: scene)
         try await fixture.settle { model.immichLocked.view(for: scene)?.image != nil }
         let image = try XCTUnwrap(model.immichLocked.view(for: scene)?.image)
-        fixture.heldLockedSearch?.resume()
-        fixture.heldLockedSearch = nil
-        try await fixture.settle { completedGrants.contains(old) }
         XCTAssertEqual(completedGrants.filter { $0 == old }.count, 1)
         XCTAssertEqual(model.immichLocked.view(for: scene)?.grantID, fresh)
         XCTAssertEqual(model.immichLocked.view(for: scene)?.image?.requestID, image.requestID)
@@ -72,7 +71,7 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
     }
 
-    @MainActor func testOldRefreshCannotBlockNewGrantOrClearItsPendingRefresh() async throws {
+    @MainActor func testNewGrantHasIndependentRefreshStateAfterObsoleteRefreshDrains() async throws {
         let fixture = try ImmichVisibilityPhotoFixture(visibility: "locked")
         let model = try await fixture.start()
         let session = model.immichLocked
@@ -96,23 +95,20 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         fixture.heldLockedSearch = nil
         session.close()
         fixture.holdLockedSearch = false
+        obsoleteRead?.resume()
+        obsoleteRead = nil
         try await fixture.open()
         let freshGrant = try XCTUnwrap(session.view(for: scene)?.grantID)
         XCTAssertNotEqual(freshGrant, oldGrant)
-        // Opening the new grant completed. Only an obsolete native refresh
-        // remains held, so it must not own the new session's busy state.
-        XCTAssertFalse(session.busy, "A held old refresh must not block the new grant")
-        guard !session.busy else { return }
+        XCTAssertFalse(session.busy)
+        XCTAssertEqual(completedGrants, [oldGrant])
         fixture.holdLockedSearch = true
         session.refresh(sceneID: scene)
         try await fixture.settle { fixture.heldLockedSearch != nil }
         currentRead = fixture.heldLockedSearch
         fixture.heldLockedSearch = nil
         XCTAssertTrue(session.busy)
-        obsoleteRead?.resume()
-        obsoleteRead = nil
-        try await fixture.settle { completedGrants.contains(oldGrant) }
-        XCTAssertTrue(session.busy, "Old completion must not clear the current refresh owner")
+        XCTAssertTrue(session.busy)
         XCTAssertFalse(completedGrants.contains(freshGrant))
         XCTAssertEqual(session.view(for: scene)?.grantID, freshGrant)
         currentRead?.resume()

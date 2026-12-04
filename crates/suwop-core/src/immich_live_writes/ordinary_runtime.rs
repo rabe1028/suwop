@@ -115,10 +115,11 @@ pub(crate) fn progress(model: &Model) -> Option<OrdinaryLiveReadProgress> {
     Some(OrdinaryLiveReadProgress {
         request_id: work.request_id.clone(),
         phase: phase.into(),
-        can_cancel: matches!(
-            work.phase,
-            Phase::Refreshing | Phase::Acquiring | Phase::Playing
-        ),
+        can_cancel: !work.stopped
+            && matches!(
+                work.phase,
+                Phase::Refreshing | Phase::Acquiring | Phase::Playing
+            ),
     })
 }
 

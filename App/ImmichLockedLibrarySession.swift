@@ -2,14 +2,6 @@ import Combine
 import Foundation
 import SuwopShell
 
-struct ImmichLockedTimer: Sendable {
-    let expiry: Bool
-    let grantID: String
-    let generation: Int64
-    let leaseID: Int64
-    let deadline: NativeSubmissionGate.AnchoredDeadline
-}
-
 /// Shares the ordinary runtime without installing a password session in the
 /// ordinary API-key connection. The form's secrets are passed once to Rust.
 @MainActor final class ImmichLockedLibrarySession: ObservableObject {
@@ -28,6 +20,7 @@ struct ImmichLockedTimer: Sendable {
     @Published private(set) var ordinaryLiveProgress: OrdinaryLiveReadProgress?
     @Published private(set) var ordinaryLiveActions: [OrdinaryLivePairAction] = []
     @Published private(set) var privateMediaCleanup: [PrivateMediaCleanupView] = []
+    private let commands = SessionCommandLane()
     private var runtime: RustRuntime?
     private var shell: AppleShell?
     private var publish: (@MainActor (RuntimeSnapshot) -> Void)?
@@ -117,26 +110,29 @@ struct ImmichLockedTimer: Sendable {
 
     func open(sceneID: String, email: String, password: String, pinCode: String) {
         guard phases[sceneID] == .active, serverAddress != nil, let shell else { return }
+        commands.invalidate()
         shield(preservePending: true)
         ownerSceneID = sceneID
         connecting = true
         let id = UUID().uuidString
         expectedGrantID = id
         error = nil
-        shell.immichLockedAccess.activate(sceneID: sceneID)
-        shell.immichLockedVideoAccess.activate(sceneID: sceneID)
-        shell.immichLockedLiveAccess.activate(sceneID: sceneID)
         let context = shell.beginWorkflow()
-        Task {
-            await run([
+        commands.enqueue { [self] command in
+            let active: [String: JSONValue] = [
                 "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
-            ], context: context)
-            guard expectedGrantID == id, phases[sceneID] == .active else { return }
-            await run([
+            ]
+            await start(active, context: context, command: command)?()
+            guard command.isCurrent(), expectedGrantID == id, phases[sceneID] == .active else { return }
+            shell.immichLockedAccess.activate(sceneID: sceneID)
+            shell.immichLockedVideoAccess.activate(sceneID: sceneID)
+            shell.immichLockedLiveAccess.activate(sceneID: sceneID)
+            let event: [String: JSONValue] = [
                 "type": .string("openImmichLocked"), "sceneID": .string(sceneID), "requestID": .string(id),
                 "email": .string(email), "password": .string(password), "pinCode": .string(pinCode),
-            ], context: context)
-            if expectedGrantID == id {
+            ]
+            await start(event, context: context, command: command)?()
+            if command.isCurrent(), expectedGrantID == id {
                 connecting = false
                 visibility.preparePending(sceneID: sceneID)
                 preparePendingPair(sceneID: sceneID)
@@ -147,9 +143,7 @@ struct ImmichLockedTimer: Sendable {
     func close(sceneID: String? = nil) {
         guard sceneID == nil || sceneID == ownerSceneID else { return }
         discardRuntimePresentation()
-        guard let shell else { return }
-        let context = shell.beginWorkflow()
-        Task { await run(["type": .string("closeImmichLocked")], context: context) }
+        enqueue(["type": .string("closeImmichLocked")], revocation: true)
     }
 
     func sceneChanged(sceneID: String, phase: ProtectionScenePhase) {
@@ -159,16 +153,14 @@ struct ImmichLockedTimer: Sendable {
         shell.immichLockedVideoAccess.sceneChanged(sceneID: sceneID, phase: phase)
         shell.immichLockedLiveAccess.sceneChanged(sceneID: sceneID, phase: phase)
         if phase != .active {
+            commands.invalidate()
             shield()
             expectedGrantID = nil
         }
-        let context = shell.beginWorkflow()
-        Task {
-            await run([
-                "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID),
-                "phase": .string(phase.rawValue),
-            ], context: context)
-        }
+        enqueue([
+            "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID),
+            "phase": .string(phase.rawValue),
+        ], revocation: phase != .active)
     }
 
     func refresh(sceneID: String) {
@@ -177,18 +169,19 @@ struct ImmichLockedTimer: Sendable {
         pendingRefresh = (refreshID, grant)
         busy = true
         let context = shell.beginWorkflow()
-        Task {
+        commands.enqueue { [self] command in
             defer {
                 if pendingRefresh?.id == refreshID {
                     pendingRefresh = nil
+                    busy = coreBusy
                 }
-                busy = coreBusy || pendingRefresh != nil
             }
             guard pendingRefresh?.id == refreshID, pendingRefresh?.grantID == grant,
                   view(for: sceneID)?.grantID == grant else { return }
-            await run([
+            let event: [String: JSONValue] = [
                 "type": .string("refreshImmichLocked"), "grantID": .string(grant), "sceneID": .string(sceneID),
-            ], context: context)
+            ]
+            await start(event, context: context, command: command)?()
             #if SUWOP_VRT
                 refreshCompleted?(grant)
             #endif
@@ -209,7 +202,6 @@ struct ImmichLockedTimer: Sendable {
         projection?.videoPending = nil
         shell?.immichLockedVideoAccess.invalidate()
         projection?.image = nil
-        shell?.immichLockedAccess.expectImageRequest(id)
         send([
             "type": .string("requestImmichLockedImage"), "entryID": .string(entryID),
             "grantID": .string(grant), "requestID": .string(id),
@@ -264,7 +256,7 @@ struct ImmichLockedTimer: Sendable {
         livePlacementHistory = mayRender ? snapshot.view.livePlacementHistory : LivePlacementHistory()
         ordinaryLiveActions = snapshot.view.ordinaryLiveActions
         ordinaryLiveProgress = snapshot.view.ordinaryLiveProgress
-        error = fresh.error
+        error = ownerSceneID == nil ? nil : fresh.error
         visibility.receive(snapshot, sceneID: mayRender ? ownerSceneID : nil)
         if mayRender, let ownerSceneID {
             visibility.preparePending(sceneID: ownerSceneID)
@@ -298,8 +290,11 @@ struct ImmichLockedTimer: Sendable {
         else { return }
         if timer.expiry {
             // The local display lease closes before any fallible runtime I/O.
+            commands.invalidate()
             shield()
             expectedGrantID = nil
+            // A held lease check can renew Rust's lease before this close reaches the lane.
+            enqueue(["type": .string("closeImmichLocked")], revocation: true)
         } else {
             guard let runtime, let snapshot = try? await runtime.snapshot() else { return }
             let live = snapshot.view.immichLockedView
@@ -309,73 +304,102 @@ struct ImmichLockedTimer: Sendable {
                   live.generation == timer.generation, live.leaseID == timer.leaseID,
                   live.state == .open, live.grantID == timer.grantID, live.sceneID == ownerSceneID
             else { return }
+            send([
+                "type": .string("checkImmichLockedSession"),
+                "grantID": .string(timer.grantID), "generation": .number(Double(timer.generation)),
+                "leaseID": .number(Double(timer.leaseID)),
+            ])
         }
-        send([
-            "type": .string(timer.expiry ? "expireImmichLocked" : "checkImmichLockedSession"),
-            "grantID": .string(timer.grantID), "generation": .number(Double(timer.generation)),
-            "leaseID": .number(Double(timer.leaseID)),
-        ])
-    }
-
-    func send(_ event: [String: JSONValue]) {
-        guard let shell else { return }
-        let context = shell.beginWorkflow()
-        Task { await run(event, context: context) }
-    }
-
-    private func run(_ event: [String: JSONValue], context: ContentPresentationContext) async {
-        guard let runtime, let shell else { return }
-        do {
-            var requests = try await runtime.update(.object(event))
-            await synchronize()
-            while !requests.isEmpty {
-                let request = requests.removeFirst()
-                try await runtime.requireCurrent(request)
-                guard let operation = request.effect["Io"] else { throw CancellationError() }
-                let value: JSONValue?
-                let failure: ShellFailure?
-                do {
-                    #if SUWOP_VRT
-                        if let executeEffect {
-                            value = try await executeEffect(operation, context)
-                        } else {
-                            value = try await shell.execute(operation, context: context)
-                        }
-                    #else
-                        value = try await shell.execute(operation, context: context)
-                    #endif
-                    failure = nil
-                } catch {
-                    value = nil
-                    failure = error is CancellationError ? .cancelled : .failed("locked session unavailable")
-                }
-                requests += try await runtime.resolve(request, value: value, error: failure)
-                await synchronize()
-            }
-            #if SUWOP_VRT
-                if event["type"]?.string == "inspectImmichLiveResources", let id = event["requestID"]?.string {
-                    drainedLiveInspectionsForTesting.insert(id)
-                }
-            #endif
-        } catch { self.error = "ロックされた写真の確認を完了できませんでした。" }
-    }
-
-    private func synchronize() async {
-        guard let runtime, let snapshot = try? await runtime.snapshot() else { return }
-        publish?(snapshot)
-        receive(snapshot)
     }
 }
 
-/// Live request APIs remain separate from future drawable surface controls.
 extension ImmichLockedLibrarySession {
+    func send(_ event: [String: JSONValue]) {
+        enqueue(event)
+    }
+
+    @discardableResult
+    private func enqueue(_ event: [String: JSONValue], revocation: Bool = false) -> Task<Void, Never>? {
+        guard let shell else { return nil }
+        let context = shell.beginWorkflow()
+        if Self.drainsIndependently(event["type"]?.string, hasMedia: expectedVideoID != nil || expectedLiveID != nil) {
+            return commands.enqueueIndependent { [self] command in
+                await start(event, context: context, command: command)
+            }
+        }
+        return commands.enqueue(revocation: revocation) { [self] command in
+            await start(event, context: context, command: command)?()
+        }
+    }
+
+    private func start(
+        _ event: [String: JSONValue],
+        context: ContentPresentationContext,
+        command: SessionCommandLane.Command
+    ) async -> (@MainActor () async -> Void)? {
+        guard command.mayStart, let runtime, let shell,
+              shell.immichLockedAccess.prepareSelection(
+                  event,
+                  imageID: expectedImageID,
+                  videoID: expectedVideoID,
+                  liveID: expectedLiveID
+              )
+        else { return nil }
+        do {
+            let requests = try await runtime.update(.object(event))
+            await synchronize(command)
+            return { [self] in
+                do {
+                    try await command.drain(
+                        requests, runtime: runtime, failureMessage: "locked session unavailable"
+                    ) { operation in
+                        #if SUWOP_VRT
+                            if let executeEffect {
+                                return try await executeEffect(operation, context)
+                            }
+                        #endif
+                        return try await shell.execute(operation, context: context)
+                    } synchronize: { await synchronize(command) }
+                    #if SUWOP_VRT
+                        if event["type"]?.string == "inspectImmichLiveResources", let id = event["requestID"]?.string {
+                            drainedLiveInspectionsForTesting.insert(id)
+                        }
+                    #endif
+                } catch { reportFailure(command) }
+            }
+        } catch {
+            reportFailure(command)
+            return nil
+        }
+    }
+
+    private func reportFailure(_ command: SessionCommandLane.Command) {
+        if command.isCurrent() {
+            error = "ロックされた写真の確認を完了できませんでした。"
+        }
+    }
+
+    private func synchronize(_ command: SessionCommandLane.Command) async {
+        guard command.isCurrent(), let runtime, let snapshot = try? await runtime.snapshot(),
+              command.isCurrent() else { return }
+        publish?(snapshot)
+        receive(snapshot)
+    }
+
     func discardRuntimePresentation(at revision: UInt64? = nil) {
         if let revision {
+            commands.retire()
             self.revision = max(self.revision, revision)
+        } else {
+            commands.invalidate()
         }
         shield()
         ownerSceneID = nil
         expectedGrantID = nil
+    }
+
+    func resumeCommands() {
+        commands.resume()
     }
 
     func requestLive(planID: String, sceneID: String, targetSize: CGSize) {
@@ -385,7 +409,6 @@ extension ImmichLockedLibrarySession {
         let id = UUID().uuidString
         // Shield immediately; retained owners/tasks are joined by cancelOtherMedia before new I/O.
         shell.immichLockedVideoAccess.invalidate()
-        shell.immichLockedAccess.invalidate()
         do {
             try shell.immichLockedLiveAccess.expect(requestID: id, targetSize: targetSize)
         } catch { return }
@@ -441,7 +464,6 @@ extension ImmichLockedLibrarySession {
         expectedImageID = nil
         projection?.image = nil
         projection?.video = nil
-        shell.immichLockedAccess.invalidate()
         shell.immichLockedVideoAccess.expect(requestID: id)
         send([
             "type": .string("requestImmichLockedVideo"), "entryID": .string(entryID),
@@ -482,6 +504,7 @@ extension ImmichLockedLibrarySession {
         }
         expectedLiveID = nil
         expectedVideoID = nil
+        let retireRaster = expectedImageID != nil
         expectedImageID = nil
         projection?.live = nil
         projection?.livePending = nil
@@ -490,19 +513,19 @@ extension ImmichLockedLibrarySession {
         projection?.image = nil
         shell.immichLockedLiveAccess.invalidate()
         shell.immichLockedVideoAccess.invalidate()
-        shell.immichLockedAccess.invalidate()
-        let prior = liveSelectionRetirement?.task
-        guard !stops.isEmpty else { return prior }
+        guard retireRaster || !stops.isEmpty else { return liveSelectionRetirement?.task }
         let id = UUID(), context = shell.beginWorkflow()
-        let task = Task { @MainActor [self] in
+        let task = commands.enqueue { [self] command in
             defer {
                 if liveSelectionRetirement?.id == id {
                     liveSelectionRetirement = nil
                 }
             }
-            await prior?.value
+            if command.isCurrent(), retireRaster {
+                shell.immichLockedAccess.invalidate()
+            }
             for stop in stops {
-                await run(stop, context: context)
+                await start(stop, context: context, command: command)?()
             }
         }
         liveSelectionRetirement = (id, task)
@@ -513,9 +536,9 @@ extension ImmichLockedLibrarySession {
         liveSelection.configure(
             runtime: runtime,
             current: { [weak self] in self?.view(for: $0) },
-            inspect: { [weak self, weak shell] event in
-                guard let self, let shell else { throw CancellationError() }
-                await run(event, context: shell.beginWorkflow())
+            inspect: { [weak self] event in
+                guard let task = self?.enqueue(event) else { throw CancellationError() }
+                await task.value
             },
             begin: { [weak self] sceneID in self?.retireLiveSelection(sceneID: sceneID) },
             request: { [weak self] planID, sceneID, size in
@@ -573,19 +596,5 @@ extension ImmichLockedLibrarySession {
         } else {
             checkTask = (timer.leaseID, task)
         }
-    }
-}
-
-extension ImmichLockedLibrarySession {
-    func retryPrivateMediaCleanup(_ recovery: PrivateMediaCleanupView) {
-        guard recovery.state == .needsAttention, let id = recovery.recoveryID,
-              let attempt = Int64(exactly: Double(recovery.expectedAttempt)), attempt == recovery.expectedAttempt,
-              privateMediaCleanup
-              .contains(where: { $0.recoveryID == id && $0.expectedAttempt == attempt && $0.state == .needsAttention })
-        else { return }
-        send([
-            "type": .string("retryPrivateMediaCleanup"), "recoveryID": .string(id),
-            "expectedAttempt": .number(Double(attempt)),
-        ])
     }
 }
