@@ -4,7 +4,7 @@ import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
 
-final class PrivateVideoRenewalOrderingTests: XCTestCase {
+final class PrivateVideoRenewalOrderingTests: IsolatedHostFixtureTestCase {
     @MainActor func testEarlyGenuineCheckRenewsBeforeFirstReadWithinOriginalFreshQuote() async throws {
         try await withFixture { fixture, model in
             fixture.omitAcquisitionSchedules = true
@@ -303,7 +303,8 @@ final class PrivateVideoRenewalOrderingTests: XCTestCase {
                 model.immichLocked.timerEffect = nil
             }
             try await body(fixture, model)
-            await fixture.close()
+            let cleaned = await fixture.closeVerifyingCleanup()
+            XCTAssertTrue(cleaned, "The video fixture retained unfinished native cleanup")
         } catch {
             await fixture.close()
             throw error

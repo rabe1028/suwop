@@ -95,7 +95,7 @@ import SwiftUI
         init(
             runtime: RustRuntime,
             shell: AppleShell,
-            initialAppleAuthorization: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite),
+            initialAppleAuthorization: PHAuthorizationStatus = PhotoObserverRegistration.initialLibraryAuthorization(),
             initiallyStarted: Bool = true,
             observeNativePhotoChanges: (@MainActor (Bool) -> Void)? = nil,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,

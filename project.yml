@@ -127,6 +127,12 @@ targets:
     deploymentTarget: '26.4'
     sources:
       - path: VRT/Tests
+        # Timer-bound fixture classes need no Simulator; SuwopHostLogicTests runs them on macOS.
+        excludes:
+          - OrdinaryLivePairPlaybackJoinTests.swift
+          - PrivateVideoRenewalCancellationTests.swift
+          - PrivateVideoRenewalOrderingTests.swift
+          - PrivateVideoRenewalQuiescenceTests.swift
       - path: NativeAcceptance/PrivateLiveTests/PrivateLiveSurfaceTests.swift
     dependencies:
       - target: SuwopVRTHost
@@ -143,6 +149,16 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: VRT/Host/InteractiveSemanticHost.swift
+      - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/ImmichLockedTimerBarrier.swift
+      - path: VRT/Host/ImmichVisibilityFixtureData.swift
+      - path: VRT/Host/ImmichVisibilityFixtureServer.swift
+      - path: VRT/Host/PrivateVideoFixture.swift
+      - path: VRT/Host/PrivateVideoHTTPServer.swift
+      - path: Tests/fixtures/private_video/synthetic-private-video.mp4
+        buildPhase: resources
+      - path: Tests/fixtures/private_video/synthetic-private-video.mov
+        buildPhase: resources
     dependencies:
       - package: SuwopShell
         product: SuwopShell
@@ -152,7 +168,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.hostlogic.support
         # Share the existing @testable import without editing the test sources.
         PRODUCT_NAME: SuwopVRTHost
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_VRT'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_VRT SUWOP_HOST_LOGIC'
   SuwopHostLogicTests:
     type: bundle.unit-test
     platform: macOS
@@ -166,11 +182,13 @@ targets:
       - path: VRT/Tests/ImportCaptureDateTests.swift
       - path: VRT/Tests/ImportObserverOrderingTests.swift
       - path: VRT/Tests/ImportSubmissionTests.swift
+      - path: VRT/Tests/IsolatedHostFixtureTestCase.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift
       - path: VRT/Tests/MetadataSubmissionTests.swift
       - path: VRT/Tests/NativeSubmissionGateTests.swift
+      - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
@@ -180,6 +198,10 @@ targets:
       - path: VRT/Tests/PrivateMediaRenameTests.swift
       - path: VRT/Tests/PrivateVideoInspectionOwnershipTests.swift
       - path: VRT/Tests/PrivateVideoNamespaceTests.swift
+      - path: VRT/Tests/PrivateVideoRenewalCancellationTests.swift
+      - path: VRT/Tests/PrivateVideoRenewalOrderingTests.swift
+      - path: VRT/Tests/PrivateVideoRenewalQuiescenceTests.swift
+      - path: VRT/Tests/PrivateVideoRenewalTests.swift
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
@@ -694,7 +716,15 @@ schemes:
         SuwopHostLogicTests: [test]
     test:
       gatherCoverageData: false
-      targets: [SuwopHostLogicTests]
+      targets:
+        - name: SuwopHostLogicTests
+          # The launcher runs these fixture classes with per-worker isolation.
+          skippedTests:
+            - OrdinaryLivePairPlaybackJoinTests
+            - PrivateVideoRenewalCancellationTests
+            - PrivateVideoRenewalOrderingTests
+            - PrivateVideoRenewalQuiescenceTests
+            - PrivateVideoRenewalTests
   SuwopiOS:
     build:
       targets:

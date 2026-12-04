@@ -8,7 +8,7 @@ import XCTest
 
 /// Actual scoped owner + actual SystemPlayback joined loader + actual PhotoKit
 /// request state machine. The driver is synthetic; no photo or server is read.
-final class OrdinaryLivePairPlaybackJoinTests: XCTestCase {
+final class OrdinaryLivePairPlaybackJoinTests: IsolatedHostFixtureTestCase {
     @MainActor private final class Probe {
         var callback: PrivateLivePhotoKitRequest.Handler?
         var cancelled = false
@@ -126,7 +126,16 @@ final class OrdinaryLivePairPlaybackJoinTests: XCTestCase {
         ]).decode(PairPresentation.self)
         let scenario = Scenario(requestID: requestID)
         scenario.access.configure { [presentation] }
-        try FileManager.default.createDirectory(at: scenario.directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: scenario.directory, withIntermediateDirectories: false)
+        #if os(macOS)
+            // The synthetic driver has no native reader. Keep retention assertions before teardown.
+            let workspace = scenario.directory
+            addTeardownBlock {
+                if FileManager.default.fileExists(atPath: workspace.path) {
+                    try FileManager.default.removeItem(at: workspace)
+                }
+            }
+        #endif
         _ = try await scenario.access.begin(
             scopeID: scenario.scopeID,
             keys: keys,
