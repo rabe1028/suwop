@@ -35,19 +35,10 @@ private struct LibrarySceneRoot: View {
                 if phase == .active {
                     model.sceneBecameActive()
                 }
-                let value: ProtectionScenePhase = switch phase {
-                case .active: .active
-                case .inactive: .inactive
-                case .background: .background
-                @unknown default: .background
-                }
                 model.semanticSearch?.scene(id: sceneID, active: phase == .active)
-                model.protection.sceneChanged(sceneID: sceneID, phase: value)
-                model.immichLocked.sceneChanged(sceneID: sceneID, phase: value)
-                model.immichArchive.sceneChanged(sceneID: sceneID, phase: value)
-                model.ordinarySelected.sceneChanged(sceneID: sceneID, phase: value)
-                model.ordinaryLivePairImages.sceneChanged(sceneID: sceneID, phase: value)
+                registerRuntimeScene()
             }
+            .onChange(of: model.runtimeSceneEpoch) { _, _ in registerRuntimeScene() }
             .onChange(of: model.semanticSearch != nil) { _, ready in
                 if ready {
                     model.semanticSearch?.scene(id: sceneID, active: phase == .active)
@@ -61,5 +52,19 @@ private struct LibrarySceneRoot: View {
                 model.ordinarySelected.close(sceneID: sceneID)
                 model.ordinaryLivePairImages.close(sceneID: sceneID)
             }
+    }
+
+    private func registerRuntimeScene() {
+        let value: ProtectionScenePhase = switch phase {
+        case .active: .active
+        case .inactive: .inactive
+        case .background: .background
+        @unknown default: .background
+        }
+        model.protection.sceneChanged(sceneID: sceneID, phase: value)
+        model.immichLocked.sceneChanged(sceneID: sceneID, phase: value)
+        model.immichArchive.sceneChanged(sceneID: sceneID, phase: value)
+        model.ordinarySelected.sceneChanged(sceneID: sceneID, phase: value)
+        model.ordinaryLivePairImages.sceneChanged(sceneID: sceneID, phase: value)
     }
 }

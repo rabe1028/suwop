@@ -20,6 +20,13 @@ public struct BridgeInputRejected: Error, LocalizedError, Sendable {
     }
 }
 
+public struct BridgeRuntimeRetired: Error, LocalizedError, Sendable {
+    public let message: String
+    public var errorDescription: String? {
+        "写真ライブラリの操作を中止しました。自動で再実行はしません。"
+    }
+}
+
 #if DEBUG
     public enum JSONDecodeDiagnostic {
         @TaskLocal public static var failure: (@Sendable (Data, String, any Error, [String]) -> Void)?
@@ -125,6 +132,13 @@ public final class CoreBridge {
     }
 
     deinit { suwop_drop(handle) }
+
+    #if DEBUG
+        func retireForTesting() {
+            suwop_drop(handle)
+        }
+    #endif
+
     public func call(_ action: UInt32, input: JSONValue = .null) throws -> JSONValue {
         try Self.invoke(handle: handle, action: action, input: input)
     }
@@ -220,7 +234,7 @@ public final class CoreBridge {
 
 private struct BridgeEnvelope<Value: Decodable>: Decodable {
     let value: Value
-    private enum CodingKeys: String, CodingKey { case value, failure, error, inputRejected }
+    private enum CodingKeys: String, CodingKey { case value, failure, error, inputRejected, runtimeRetired }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -228,6 +242,9 @@ private struct BridgeEnvelope<Value: Decodable>: Decodable {
             throw CancellationError()
         }
         if let error = try container.decodeIfPresent(String.self, forKey: .error) {
+            if try container.decodeIfPresent(Bool.self, forKey: .runtimeRetired) == true {
+                throw BridgeRuntimeRetired(message: error)
+            }
             if try container.decodeIfPresent(Bool.self, forKey: .inputRejected) == true {
                 throw BridgeInputRejected(message: error)
             }
@@ -238,8 +255,10 @@ private struct BridgeEnvelope<Value: Decodable>: Decodable {
 }
 
 public struct EffectRequest: Decodable, Sendable {
-    public var id: UInt32
-    public var effect: [String: ShellOperation]
+    public let id: UInt32
+    public let effect: [String: ShellOperation]
+    var runtimeGeneration: UUID?
+    private enum CodingKeys: String, CodingKey { case id, effect }
 }
 
 public struct ShellOperation: Decodable, Sendable {

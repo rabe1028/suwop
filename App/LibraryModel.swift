@@ -9,6 +9,8 @@ import SwiftUI
     private(set) var presentationIndex: LibraryPresentationIndex?
     private var effectViewVersion: String?
     @Published var errorMessage: String?
+    @Published private(set) var runtimeRecovery = LibraryRuntimeRecovery.idle
+    @Published private(set) var runtimeSceneEpoch: UInt64 = 0
     @Published var showSettings = false
     @Published var showTransfers = false
     @Published var showTrash = false
@@ -133,7 +135,10 @@ import SwiftUI
                 return
             }
         #endif
-        do { runtime = try RustRuntime()
+        do {
+            runtime = try RustRuntime { [weak self] revision, error in
+                Task { @MainActor in await self?.recoverRuntime(after: revision, error: error) }
+            }
             let nativeShell = try AppleShell()
             shell = nativeShell
             semanticSearch = .connected(to: nativeShell, library: self)
@@ -207,7 +212,7 @@ import SwiftUI
     }
 
     func browse(query: String, filter: PhotoFilter, sort: PhotoSort, presence: Presence?, provider: Provider? = nil) {
-        guard let runtime else { return }
+        guard runtimeRecovery == .idle, let runtime else { return }
         browseWork?.cancel()
         browseGeneration &+= 1
         let generation = browseGeneration
@@ -250,7 +255,7 @@ import SwiftUI
     /// Selection is ephemeral Core state, not a native operation. Preserve rapid
     /// clicks in order instead of dropping them through the workflow busy guard.
     private func queueGallerySelection(_ event: [String: JSONValue]) {
-        guard let runtime else { return }
+        guard runtimeRecovery == .idle, let runtime else { return }
         gallerySelectionPending = true
         let previous = gallerySelectionWork
         gallerySelectionSequence &+= 1
@@ -264,35 +269,41 @@ import SwiftUI
                 }
             }
             do {
+                try Task.checkCancellation()
                 #if SUWOP_VRT
                     try beforeGallerySelection?()
                 #endif
                 let requests = try await runtime.update(.object(event))
                 try await readView()
                 try await resolveRequests(requests, context: shell?.beginWorkflow())
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
     }
 
     /// Navigation events have no native IO and must overtake a held people page.
     /// Their own short queue preserves leave/reopen order without waiting for that page.
     func queueOrganizationNavigation(_ event: [String: JSONValue]) {
-        guard let runtime else { return }
+        guard runtimeRecovery == .idle, let runtime else { return }
         let previous = organizationNavigationWork
         organizationNavigationWork = Task {
             await previous?.value
             do {
+                try Task.checkCancellation()
                 let requests = try await runtime.update(.object(event))
                 try await publish(runtime.snapshot())
                 if !requests.isEmpty {
                     try await resolveRequests(requests, context: shell?.beginWorkflow())
                 }
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
-    }
-
-    func operationKeys(_ photo: UnifiedPhoto) -> [AssetKey] {
-        photo.assets.map(\.key).filter { presentationIndex?.operationKeys.contains($0) == true }
     }
 
     func choosePreview(_ photo: UnifiedPhoto, key: AssetKey, chosen: @escaping @MainActor (AssetKey) -> Void) {
@@ -315,12 +326,19 @@ import SwiftUI
         }
     }
 
+    func start() {
+        guard !started else { return }
+        started = true
+        pendingInitialization = true
+        resumeDeferredWork()
+    }
+
     func send(
         _ event: [String: JSONValue],
         preservingError: Bool = false,
         completion: (@MainActor (Bool) -> Void)? = nil
     ) {
-        guard !hasLaneWork, let runtime, executeEffect != nil else {
+        guard runtimeRecovery == .idle, !hasLaneWork, let runtime, executeEffect != nil else {
             completion?(false)
             return
         }
@@ -367,7 +385,7 @@ extension LibraryModel {
     }
 
     func publish(_ snapshot: RuntimeSnapshot) {
-        guard snapshot.revision >= publishedRevision else { return }
+        guard runtimeRecovery == .idle, snapshot.revision >= publishedRevision else { return }
         PerformanceTrace.recordSnapshot(snapshot)
         let span = PerformanceTrace.begin(.publish)
         defer { PerformanceTrace.end(span) }
@@ -452,72 +470,99 @@ private extension LibraryModel {
     }
 
     func configurePrivateSessions(runtime: RustRuntime, shell: AppleShell) {
-        shell.ordinaryContent.configure(runtime: runtime)
-        shell.ordinaryLivePairEffects.configure(currentPresentations: {
-            try await runtime.snapshot().view.ordinaryLivePairs
-        })
-        ordinaryLivePairImages.configure(
-            runtime: runtime,
-            access: shell.ordinaryLivePairImages,
-            beginWorkflow: { shell.beginWorkflow() },
-            run: { [weak self] event, context in
-                guard let self,
-                      let runtime = self.runtime else { throw CancellationError() }
-                let requests = try await runtime.update(.object(event))
-                try await readView()
-                try await resolveRequests(requests, context: context)
-            }
-        )
-        ordinarySelected.configure(runtime: runtime, shell: shell) { [weak self] event, context in
-            guard let self, let runtime = self.runtime else { throw CancellationError() }
+        configurePrivateSessions(runtime: runtime, shell: shell) { [weak self] event, context in
+            guard let self, runtimeRecovery == .idle else { throw CancellationError() }
             let requests = try await runtime.update(.object(event))
             try await readView()
             try await resolveRequests(requests, context: context)
         }
-        protection.configure(
-            runtime: runtime,
-            shell: shell,
-            invalidateImages: { [weak self] in
-                self?.invalidateThumbnails()
-                self?.redactErrorAfterAccessChange()
-            },
-            publish: { [weak self] in self?.publish($0) }
-        )
-        immichLocked.configure(runtime: runtime, shell: shell) { [weak self] in self?.publish($0) }
-        immichArchive.configure(runtime: runtime, shell: shell) { [weak self] in self?.publish($0) }
     }
 
-    func resolveRequests(_ initial: [EffectRequest], context: ContentPresentationContext?) async throws {
-        guard let runtime, let executeEffect else { throw SuwopError("入出力が利用できません。") }
-        PerformanceTrace.startMonitoring()
-        let refreshSpan = PerformanceTrace.begin(.refresh)
-        defer {
-            PerformanceTrace.end(refreshSpan)
-            PerformanceTrace.export()
-        }
-        try await EffectBatch.drain(initial, context: context, execute: executeEffect) { [self] reply in
-            let span = PerformanceTrace.begin(.resolve)
-            let requests: [EffectRequest]
+    func recoverRuntime(after revision: UInt64, error: BridgeRuntimeRetired) async {
+        guard runtimeRecovery == .idle, let runtime, let executeEffect else { return }
+        runtimeRecovery = .opening
+        let previous = observerWork.last ?? work
+        stop()
+        deferredRefreshes = LibraryDeferredRefreshes()
+        pendingInitialization = false
+        retirePresentation(at: revision)
+        errorMessage = error.localizedDescription
+        releaseAppleBarriers(appleAuthorizationBarriers)
+
+        // An in-flight effect can still finish a durable write after cancellation.
+        await previous?.value
+        let context = shell?.beginWorkflow()
+        work = Task {
+            defer {
+                work = nil
+                resumeDeferredWork()
+            }
             do {
-                requests = try await runtime.resolve(id: reply.id, value: reply.value, error: reply.failure)
-                PerformanceTrace.end(span)
+                let snapshot = try await runtime.reopen(
+                    scope: UUID().uuidString,
+                    execute: { try await executeEffect($0, context) },
+                    reconnect: { @MainActor in
+                        let requests = try await runtime.update(.object(Self.refreshEvent()))
+                        try await self.resolveRequests(requests, context: context, publishing: false)
+                    }
+                )
+                started = true
+                pendingInitialization = false
+                runtimeRecovery = .idle
+                if appleAuthorizationBarriers.isEmpty {
+                    publish(snapshot)
+                } else {
+                    notifyPhotoChange()
+                }
+                runtimeSceneEpoch &+= 1
+                errorMessage = error.localizedDescription
             } catch {
-                PerformanceTrace.end(span)
-                throw error
+                runtimeRecovery = .unavailable
+                errorMessage = "写真ライブラリの操作を中止しました。再起動できなかったため、アプリを開き直してください。"
             }
-            let progress = try await runtime.progress()
-            self.progress.value = progress.progress
-            if effectViewVersion != progress.version {
-                try await readView()
-            }
-            return requests
         }
+    }
+
+    func retirePresentation(at revision: UInt64) {
+        browseWork?.cancel()
+        gallerySelectionWork?.cancel()
+        organizationNavigationWork?.cancel()
+        previewWork?.cancel()
+        publishedRevision = max(publishedRevision, revision)
+        view = nil
+        presentationIndex = nil
+        progress.value = nil
+        effectViewVersion = nil
+        timelineSectionCache = TimelineSectionCache()
+        retireSessionPresentations(at: revision)
+    }
+
+    func releaseAppleBarriers(_ barriers: Set<UUID>) {
+        for token in barriers {
+            shell?.presentationEpoch.resumeContentAdmission(token)
+            appleAuthorizationBarriers.remove(token)
+        }
+    }
+
+    func resolveRequests(
+        _ initial: [EffectRequest], context: ContentPresentationContext?, publishing: Bool = true
+    ) async throws {
+        guard let runtime, let executeEffect else { throw SuwopError("入出力が利用できません。") }
+        try await EffectBatch.drainRuntime(initial, runtime: runtime, context: context, execute: executeEffect) {
+            guard publishing else { return }
+            let current = try await runtime.progress()
+            self.progress.value = current.progress
+            if self.effectViewVersion != current.version {
+                try await self.readView()
+            }
+        }
+        guard publishing else { return }
         guard try await runtime.progress().version == effectViewVersion else { return try await readView() }
         progress.value = nil // Count-only progress keeps the version; clear it as publish would.
     }
 
     private func notifyPhotoChange() {
-        guard let runtime, executeEffect != nil else { return }
+        guard runtimeRecovery == .idle, let runtime, executeEffect != nil else { return }
         let previous = observerWork.last ?? work
         let barriers = appleAuthorizationBarriers
         let notificationContext = shell?.beginWorkflow()
@@ -533,10 +578,7 @@ private extension LibraryModel {
                 let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
                 // Reopen native admission only after Rust revoked old catalog
                 // authority. New reads still require the subsequent fresh scan.
-                for token in barriers {
-                    shell?.presentationEpoch.resumeContentAdmission(token)
-                    appleAuthorizationBarriers.remove(token)
-                }
+                releaseAppleBarriers(barriers)
                 let context = barriers.isEmpty ? notificationContext : shell?.beginWorkflow()
                 // Rust revocation cannot wait for work. Issued cleanup cannot be dropped on stop.
                 await previous?.value
@@ -552,41 +594,5 @@ private extension LibraryModel {
                 await previous?.value
             }
         })
-    }
-}
-
-extension LibraryModel {
-    func refreshTrash(preservingError: Bool = true) {
-        if isBusy {
-            deferredRefreshes.trash = true
-        } else {
-            send(
-                ["type": .string("refreshTrash"), "now": .number(Date().timeIntervalSince1970)],
-                preservingError: preservingError
-            )
-        }
-    }
-
-    func start() {
-        guard !started else { return }
-        started = true
-        pendingInitialization = true
-        resumeDeferredWork()
-    }
-
-    func refreshAfterAppleTrash() {
-        deferredRefreshes.library = true
-    }
-
-    func refreshAfterAppleVisibility() {
-        deferredRefreshes.library = true
-    }
-
-    func refresh(requestPermission: Bool = false, preservingError: Bool = false) {
-        send([
-            "type": .string("refresh"),
-            "permission": .bool(requestPermission),
-            "now": .number(Date().timeIntervalSince1970),
-        ], preservingError: preservingError)
     }
 }

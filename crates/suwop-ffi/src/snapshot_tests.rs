@@ -85,12 +85,14 @@ fn bridge_bytes(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String
         .map_err(|e| e.to_string())?;
         Ok(output)
     })
+    .map_err(CallFailure::into_message)
 }
 
 fn query_is_clear(handle: u64) -> Result<bool, String> {
     with_runtime(handle, |runtime| {
         Ok(runtime.query.lock().map_err(|_| "query lock")?.is_none())
     })
+    .map_err(CallFailure::into_message)
 }
 
 fn parse(text: &str) -> Result<Value, String> {
@@ -169,7 +171,7 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
     let handle = install(model(1))?;
     assert_eq!(
         call(u64::MAX, 2, "")?,
-        r#"{"error":"Invalid core handle","inputRejected":false}"#
+        r#"{"error":"Invalid core handle","inputRejected":false,"runtimeRetired":true}"#
     );
     assert_eq!(
         call(handle, 99, "")?,
@@ -177,7 +179,7 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
     );
     assert_eq!(
         call(u64::MAX, 99, "")?,
-        r#"{"error":"Invalid core handle","inputRejected":false}"#
+        r#"{"error":"Invalid core handle","inputRejected":false,"runtimeRetired":true}"#
     );
     let rejected = parse(&call(handle, 16, "not json")?)?;
     assert_eq!(rejected["inputRejected"], false);
@@ -212,7 +214,8 @@ fn update_effects_still_record_bulk_replies() -> Result<(), String> {
             .flatten()
             .any(|effect| effect["effect"]["Io"]["type"] == kind)
     };
-    let recorded = with_runtime(handle, |runtime| Ok(runtime.bulk_replies.clone()))?;
+    let recorded = with_runtime(handle, |runtime| Ok(runtime.bulk_replies.clone()))
+        .map_err(CallFailure::into_message)?;
     assert!(
         issued("readState"),
         "initialize must issue the bulk state read"
@@ -509,7 +512,7 @@ fn compact_selection_resets_and_keeps_action_two_unchanged() -> Result<(), Strin
     assert_eq!(call(handle, 2, "")?, before);
     assert_eq!(
         call(u64::MAX, 18, "")?,
-        r#"{"error":"Invalid core handle","inputRejected":false}"#
+        r#"{"error":"Invalid core handle","inputRejected":false,"runtimeRetired":true}"#
     );
     suwop_drop(handle);
     Ok(())

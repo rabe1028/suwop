@@ -69,7 +69,10 @@ import SuwopShell
         send(["type": .string("closeImmichArchive"), "sceneID": .string(sceneID)])
     }
 
-    func revokeForConnectionChange() {
+    func revokeForConnectionChange(retiredAt: UInt64? = nil) {
+        if let retiredAt {
+            revision = max(revision, retiredAt)
+        }
         connected = false
         projection = nil
         for sceneID in commandEpochs.keys {
@@ -146,6 +149,7 @@ import SuwopShell
             await synchronize()
             while !requests.isEmpty {
                 let request = requests.removeFirst()
+                try await runtime.requireCurrent(request)
                 guard let operation = request.effect["Io"] else { throw CancellationError() }
                 let value: JSONValue?
                 let failure: ShellFailure?
@@ -163,7 +167,7 @@ import SuwopShell
                 } catch { value = nil
                     failure = error is CancellationError ? .cancelled : .failed("archive operation unavailable")
                 }
-                requests += try await runtime.resolve(id: request.id, value: value, error: failure)
+                requests += try await runtime.resolve(request, value: value, error: failure)
                 await synchronize()
             }
         } catch { await synchronize() }

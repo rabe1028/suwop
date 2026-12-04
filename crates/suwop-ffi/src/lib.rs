@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{CStr, CString, c_char},
     io::Read,
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -131,28 +131,59 @@ pub extern "C" fn suwop_drop(handle: u64) {
     drop(retired);
 }
 
+const BRIDGE_FAILURE: &str = "Rust bridge failed. No operation will be retried automatically.";
+
+enum CallFailure {
+    Shell(ShellFailure),
+    Retired(&'static str),
+}
+
+impl From<String> for CallFailure {
+    fn from(message: String) -> Self {
+        Self::Shell(message.into())
+    }
+}
+
+impl From<ShellFailure> for CallFailure {
+    fn from(failure: ShellFailure) -> Self {
+        Self::Shell(failure)
+    }
+}
+
+impl CallFailure {
+    #[cfg(test)]
+    fn into_message(self) -> String {
+        match self {
+            Self::Shell(failure) => failure.into(),
+            Self::Retired(message) => message.into(),
+        }
+    }
+}
+
 fn with_runtime<T>(
     handle: u64,
     work: impl FnOnce(&mut Runtime) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<T, CallFailure> {
+    const INVALID_HANDLE: CallFailure = CallFailure::Retired("Invalid core handle");
     let slot = cores()
         .lock()
-        .map_err(|_| "Rust bridge lock failed")?
+        .map_err(|_| "Rust bridge lock failed".to_owned())?
         .get(&handle)
         .cloned()
-        .ok_or("Invalid core handle")?;
-    let mut slot = slot.lock().map_err(|_| "Rust runtime lock failed")?;
-    let runtime = slot.as_mut().ok_or("Invalid core handle")?;
-    match catch_unwind(AssertUnwindSafe(|| work(runtime))) {
-        Ok(result) => result,
-        Err(payload) => {
-            // Don't release the lock with a live model that an already queued call could reuse.
-            let retired = slot.take();
-            drop(slot);
-            suwop_drop(handle);
-            drop(retired);
-            resume_unwind(payload);
-        }
+        .ok_or(INVALID_HANDLE)?;
+    let mut slot = slot
+        .lock()
+        .map_err(|_| "Rust runtime lock failed".to_owned())?;
+    let runtime = slot.as_mut().ok_or(INVALID_HANDLE)?;
+    if let Ok(result) = catch_unwind(AssertUnwindSafe(|| work(runtime))) {
+        result.map_err(Into::into)
+    } else {
+        // Don't release the lock with a live model that an already queued call could reuse.
+        let retired = slot.take();
+        drop(slot);
+        suwop_drop(handle);
+        drop(retired);
+        Err(CallFailure::Retired(BRIDGE_FAILURE))
     }
 }
 
@@ -175,15 +206,16 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
     });
     let envelope = match result {
         Ok(Ok(value)) => value_envelope(&value),
-        Ok(Err(failure @ ShellFailure::Cancelled)) => {
+        Ok(Err(CallFailure::Shell(failure @ ShellFailure::Cancelled))) => {
             json!({"failure": failure}).to_string().into_bytes()
         }
-        Ok(Err(ShellFailure::Failed(error))) => error_envelope(&error),
-        Err(_) => {
-            json!({"error":"Rust bridge failed. No operation will be retried automatically."})
+        Ok(Err(CallFailure::Shell(ShellFailure::Failed(error)))) => error_envelope(&error),
+        Ok(Err(CallFailure::Retired(error))) => {
+            json!({"error":error,"inputRejected":false,"runtimeRetired":true})
                 .to_string()
                 .into_bytes()
         }
+        Err(_) => json!({"error":BRIDGE_FAILURE}).to_string().into_bytes(),
     };
     CString::new(envelope).map_or(std::ptr::null_mut(), CString::into_raw)
 }
@@ -202,12 +234,12 @@ fn error_envelope(error: &str) -> Vec<u8> {
         .to_string()
         .into_bytes()
 }
-fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, ShellFailure> {
+fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure> {
     let value = match action {
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
         3..=15 | 20..=24 => execute(action, input)?,
-        _ => return execute_core(handle, action, input).map_err(Into::into),
+        _ => return execute_core(handle, action, input),
     };
     serde_json::to_vec(&value).map_err(|e| e.to_string().into())
 }
@@ -312,7 +344,7 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
     }
     Err("Unknown bridge action".into())
 }
-fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, String> {
+fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure> {
     with_runtime(handle, |runtime| execute_runtime(runtime, action, input))
 }
 
