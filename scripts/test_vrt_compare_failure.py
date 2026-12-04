@@ -105,7 +105,7 @@ uv() {
     esac
 }
 xcodebuild() {
-    if [[ "$1" == -version ]]; then printf 'Xcode 26.4.1\nBuild version 17E202\n'; return; fi
+    if [[ "$1" == -version ]]; then printf 'Xcode 27.2\nBuild version 27B52\n'; return; fi
     local enumeration="$MOCK_ENUMERATION"
     while [[ $# -gt 0 ]]; do
         case "$1" in

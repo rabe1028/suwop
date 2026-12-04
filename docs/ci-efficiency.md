@@ -137,8 +137,8 @@ The workflow now has these macOS jobs:
 | Job | Runner | Work |
 | --- | --- | --- |
 | **Apple verify** | macos-15 | Three ARM64 release slices, Rust-to-Swift bridge tests, iOS/macOS app builds, and macOS sharing/private media tests |
-| **iOS test build** | macos-26 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
-| **iOS UI 1–3**, **VRT + PhotoKit** | macos-26 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
+| **iOS test build** | xcode-27 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
+| **iOS UI 1–3**, **VRT + PhotoKit** | xcode-27 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
 
 The local `setup-ci` action owns tool setup and the main-only cache save policy.
 Apple verify uses a cache key that includes the Xcode build and all three SDK

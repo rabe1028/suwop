@@ -27,10 +27,26 @@ extension XCUIApplication {
     @MainActor @discardableResult func openRecord(_ identifier: String, retryOpening: Bool = false) -> Bool {
         let nearerBottom = identifier == "immichLockedPhotosHistory" || identifier == "ordinaryLivePairHistory"
         return openRecordsMenu(retryOpening: retryOpening) && tapNativeMenuItem(
-            buttons[identifier],
+            recordsMenuItem(identifier),
             nearerBottom: nearerBottom,
             presentationLabels: ["取り込み・複製の記録"]
         )
+    }
+
+    /// iOS 27 publishes buttons inside a SwiftUI `Menu` by title only; the `Menu` keeps its identifier.
+    @MainActor private func recordsMenuItem(_ identifier: String) -> XCUIElement {
+        let titles = [
+            "appleVisibilityHistory": "Apple Photos の非表示変更と再表示案内",
+            "protectedPhotosHistory": "このアプリで保護した写真",
+            "immichArchiveHistory": "Immich のアーカイブ変更記録",
+            "ordinaryLivePairHistory": "Live Photo の通常再生",
+            "immichLockedPhotosHistory": "Immich のロック写真",
+        ]
+        guard let title = titles[identifier] else {
+            XCTFail("\(identifier) has no records menu title")
+            return buttons[identifier]
+        }
+        return buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, title)).firstMatch
     }
 
     /// Taps an open native-menu item after revealing it inside the menu's clipping viewport.
