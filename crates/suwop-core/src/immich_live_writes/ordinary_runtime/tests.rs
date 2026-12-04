@@ -425,6 +425,7 @@ fn actual_core_product_refresh_to_owned_originals_playback_and_cleanup_join() ->
         Event::SetFavorite {
             keys: vec![fixture::key(1)],
             value: true,
+            expected_apple: vec![],
         },
     )?;
     shell.run(

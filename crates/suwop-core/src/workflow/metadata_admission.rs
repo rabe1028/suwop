@@ -6,7 +6,6 @@ use crate::{
 pub(super) fn blocked(event: &Event, state: &SavedLibrary) -> bool {
     let keys: Vec<AssetKey> = match event {
         Event::SetFavorite { keys, .. }
-        | Event::SetMetadata { keys, .. }
         | Event::EditMetadata { keys, .. }
         | Event::Copy { keys, .. }
         | Event::CopyTo { keys, .. }

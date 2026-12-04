@@ -74,8 +74,8 @@ public extension ShellOperation.Kind {
             .externalImport
         case .sharingWorkspace, .workspace, .cleanup, .copyFile, .shareFiles, .playMedia: .file
         case .appleScan, .appleExport, .appleImport, .appleTrash, .appleFavorite, .appleCurrentImage,
-             .appleCurrentMedia, .prepareCurrentLive, .prepareCurrentMovie, .inspectCurrentMediaFile, .appleMetadata,
-             .appleMetadataObserve, .appleMetadataVerified, .appleMetadataBatchVerified:
+             .appleCurrentMedia, .prepareCurrentLive, .prepareCurrentMovie, .inspectCurrentMediaFile,
+             .appleMetadataObserve, .appleMetadataBatchVerified:
             .photo
         case .appleAlbums, .appleAlbumCreate, .appleAlbumEdit, .appleCollectionEdit: .album
         case .hashFile: .hashFile

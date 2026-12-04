@@ -400,6 +400,7 @@ impl FavoriteWrite for AmazonBackend {
         io: ReadIo<'a>,
         keys: &'a [AssetKey],
         value: bool,
+        _expected_apple: &'a [crate::apple_write::AppleFavoriteWitness],
     ) -> Io<'a, Vec<StoredAsset>> {
         Box::pin(async move {
             let mut records = Vec::new();

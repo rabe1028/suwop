@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
+    apple_write::{AppleFavoriteWitness, STALE_FAVORITE},
     domain::{AssetKey, Provider, ScanAccess, StoredAsset},
     provider::{Ability, PROVIDERS},
 };
@@ -12,6 +13,7 @@ impl Runtime<'_> {
         &mut self,
         keys: &[AssetKey],
         value: bool,
+        expected_apple: &[AppleFavoriteWitness],
     ) -> Result<String, String> {
         let keys: BTreeSet<_> = keys.iter().cloned().collect();
         if keys.is_empty() {
@@ -35,17 +37,41 @@ impl Runtime<'_> {
         for (_, group) in &groups {
             self.check_keys(group)?;
         }
-        if keys.iter().any(|key| {
-            !self.state.snapshots.iter().any(|s| {
-                s.access == ScanAccess::Full
-                    && s.provider == key.provider
-                    && s.scope == key.scope
-                    && s.assets.iter().any(|a| a.key == *key)
+        let mut apple_witnesses = BTreeMap::new();
+        for witness in expected_apple {
+            if witness.key.provider != Provider::Apple
+                || !keys.contains(&witness.key)
+                || apple_witnesses.insert(&witness.key, witness).is_some()
+            {
+                return Err(STALE_FAVORITE.into());
+            }
+        }
+        let selected = &keys;
+        let current: BTreeMap<_, _> = self
+            .state
+            .snapshots
+            .iter()
+            .filter(|snapshot| snapshot.access == ScanAccess::Full)
+            .flat_map(|snapshot| {
+                snapshot.assets.iter().filter(move |a| {
+                    a.key.provider == snapshot.provider
+                        && a.key.scope == snapshot.scope
+                        && selected.contains(&a.key)
+                })
             })
-        }) {
-            return Err(
-                "選択した写真を確認できません。一覧とアクセス権を確認してください。".into(),
-            );
+            .map(|asset| (&asset.key, asset))
+            .collect();
+        for key in &keys {
+            let asset = current
+                .get(key)
+                .ok_or("選択した写真を確認できません。一覧とアクセス権を確認してください。")?;
+            if key.provider == Provider::Apple
+                && apple_witnesses
+                    .get(key)
+                    .is_none_or(|witness| !witness.matches(asset))
+            {
+                return Err(STALE_FAVORITE.into());
+            }
         }
         // Every selected library must offer the ability before the first write.
         let registry = self.registry();
@@ -58,7 +84,13 @@ impl Runtime<'_> {
         }
         for (writer, group) in writers {
             for batch in group.chunks(writer.batch_size().max(1)) {
-                let result = writer.set_favorite(self.read_io(), batch, value).await;
+                let expected: Vec<_> = batch
+                    .iter()
+                    .filter_map(|key| apple_witnesses.get(key).map(|witness| (*witness).clone()))
+                    .collect();
+                let result = writer
+                    .set_favorite(self.read_io(), batch, value, &expected)
+                    .await;
                 self.save_favorite_result(batch, value, result).await?;
                 self.progress(writer.saved_status());
             }

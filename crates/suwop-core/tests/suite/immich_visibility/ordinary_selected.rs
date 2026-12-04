@@ -378,6 +378,7 @@ fn forged_operation_events_remain_denied_while_photo_is_present() -> Result<(), 
         Event::SetFavorite {
             keys: vec![key()],
             value: true,
+            expected_apple: vec![],
         },
     )?;
     shell.run(
@@ -955,6 +956,7 @@ fn prohibited_events() -> Vec<Event> {
         Event::SetFavorite {
             keys: vec![key()],
             value: true,
+            expected_apple: vec![],
         },
         Event::Share {
             keys: vec![key()],
@@ -1018,15 +1020,13 @@ fn prohibited_events() -> Vec<Event> {
                 keys: vec![key()],
             },
         },
-        Event::SetMetadata {
+        Event::EditMetadata {
             keys: vec![key()],
-            input: suwop_core::metadata::MetadataInput {
-                action: suwop_core::metadata::MetadataAction::RemoveLocation,
-                captured_at: None,
-                time_zone: None,
-                latitude: None,
-                longitude: None,
+            edit: suwop_core::metadata::MetadataEdit::Location {
+                latitude: "1".into(),
+                longitude: "2".into(),
             },
+            id: uuid(6000),
         },
         Event::PrepareImmichArchive {
             key: key(),

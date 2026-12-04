@@ -215,6 +215,7 @@ fn reject_privileged(
             Event::SetFavorite {
                 keys: vec![fixture.key()],
                 value: true,
+                expected_apple: vec![],
             },
         ),
     ] {

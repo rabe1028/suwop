@@ -36,38 +36,57 @@ import Testing
         #expect(target.disabledReason == nil)
         #expect(target.canRemoveLocation)
         let date = Date(timeIntervalSince1970: 1_730_615_400.125)
-        let write = try update([
-            "type": .string("setMetadata"), "keys": .from(target.keys),
-            "input": .from(MetadataInput(action: .setCapturedAt, capturedAt: date, timeZone: "Asia/Tokyo")),
+        let observe = try update([
+            "type": .string("editMetadata"), "keys": .from(target.keys),
+            "edit": .from(MetadataEdit.capturedAt(.init(local: "2024-11-03T15:30:00.125", zone: "Asia/Tokyo"))),
+            "id": .string("00000000-0000-4000-8000-000000000001"),
         ])
-        #expect(write.effect["Io"]?.type == "appleMetadata")
-        let change = try #require(write.effect["Io"]?.data)["change"].decode(MetadataChange.self)
-        #expect(change.action == .setCapturedAt)
-        #expect(change.capturedAt == date)
-        #expect(change.location == nil)
+        #expect(observe.effect["Io"]?.type == "appleMetadataObserve")
+        let intent = try #require(resolve(observe, value: .from([asset])).first)
+        #expect(intent.effect["Io"]?.type == "persist")
+        let intentState = try #require(intent.effect["Io"]?.data).decode(SavedLibrary.self)
+        #expect(intentState.metadataOperations.first?.outcome == .submittedUnknown)
+        let recheck = try #require(resolve(intent, value: .null).first)
+        #expect(recheck.effect["Io"]?.type == "appleMetadataObserve")
+        let finalRead = try #require(resolve(recheck, value: .from([asset])).first)
+        #expect(finalRead.effect["Io"]?.type == "appleMetadataObserve")
+        let write = try #require(resolve(finalRead, value: .from([asset])).first)
+        #expect(write.effect["Io"]?.type == "appleMetadataBatchVerified")
+        let members = try #require(write.effect["Io"]?.data)["members"].decode([AppleMetadataMember].self)
+        let member = try #require(members.first)
+        #expect(member.before.revision == "before")
+        #expect(member.change.action == .setCapturedAt)
+        #expect(member.change.capturedAt == date)
+        #expect(member.change.location == nil)
         asset.capturedAt = date
         asset.revision = "after"
-        let persist = try #require(resolve(write, value: .from(saved ? [asset] : [])).first)
-        #expect(persist.effect["Io"]?.type == "persist")
-        let canonical = try #require(persist.effect["Io"]?.data).decode(SavedLibrary.self)
-        #expect(canonical.receipts.isEmpty)
-        #expect(canonical.snapshots.first?.assets.first?.latitude == 1)
-        #expect(canonical.snapshots.first?.assets.first?.longitude == 2)
-        _ = try resolve(persist, value: .null)
+        let replies = try resolve(write, value: .from(saved ? [asset] : []))
+        if saved {
+            let persist = try #require(replies.first)
+            #expect(persist.effect["Io"]?.type == "persist")
+            let canonical = try #require(persist.effect["Io"]?.data).decode(SavedLibrary.self)
+            #expect(canonical.receipts.isEmpty)
+            #expect(canonical.snapshots.first?.assets.first?.latitude == 1)
+            #expect(canonical.snapshots.first?.assets.first?.longitude == 2)
+            _ = try resolve(persist, value: .null)
+        } else {
+            #expect(replies.isEmpty)
+        }
         let finished = try bridge.call(2).decode(ViewModel.self)
         #expect(!finished.busy)
         #expect(finished.state.receipts.isEmpty)
-        if saved {
-            #expect(finished.error == nil)
-            #expect(finished.photos.count == 1)
-            #expect(finished.state.snapshots.first?.assets.first?.capturedAt == date)
-        } else {
-            #expect(finished.error != nil)
-            #expect(canonical.snapshots.first?.assets.first?.capturedAt == Date(timeIntervalSince1970: 10))
-            #expect(canonical.snapshots.first?.assets.first?.revision == "before")
-            #expect(finished.photos.isEmpty)
-            #expect(finished.state.snapshots.first?.assets.isEmpty == true)
-            #expect(finished.state.snapshots.first?.access == .unavailable)
-        }
+        #expect((finished.error == nil) == saved)
+        #expect(finished.metadataOperations.first?.outcome == (saved ? .verifiedApplied : .submittedUnknown))
+    }
+}
+
+@Test func retiredMetadataEventCannotReachTheCoreWorkflow() throws {
+    let bridge = try CoreBridge()
+    #expect(throws: SuwopError.self) {
+        _ = try bridge.call(0, input: .object([
+            "type": .string("setMetadata"),
+            "keys": .array([]),
+            "input": .object(["action": .string("removeLocation")]),
+        ]))
     }
 }

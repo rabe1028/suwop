@@ -153,6 +153,11 @@ final class AppleTrashCompletionTests: XCTestCase {
         XCTAssertEqual(pending.outcome, .unknown)
         let favorite: [String: JSONValue] = try [
             "type": .string("setFavorite"), "keys": .from([effects.asset.key]), "value": .bool(false),
+            "expectedApple": .from([
+                AppleFavoriteWitness(
+                    isFavorite: effects.asset.isFavorite, key: effects.asset.key, revision: effects.asset.revision
+                ),
+            ]),
         ]
         model.send(favorite)
         try await waitUntil { !model.isBusy && model.errorMessage?.contains("可視性を確認") == true }

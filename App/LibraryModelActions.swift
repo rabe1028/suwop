@@ -41,10 +41,15 @@ extension LibraryModel {
 
     func favorite(_ photos: [UnifiedPhoto], value: Bool) {
         do {
+            let keys = Set(photos.flatMap { operationKeys($0) })
+            let expectedApple = photos.flatMap(\.assets)
+                .filter { $0.key.provider == .apple && keys.contains($0.key) }
+                .map { AppleFavoriteWitness(isFavorite: $0.isFavorite, key: $0.key, revision: $0.revision) }
             try send([
                 "type": .string("setFavorite"),
-                "keys": .from(Array(Set(photos.flatMap { operationKeys($0) }))),
+                "keys": .from(Array(keys)),
                 "value": .bool(value),
+                "expectedApple": .from(expectedApple),
             ])
         } catch { errorMessage = error.localizedDescription }
     }
@@ -69,19 +74,6 @@ extension LibraryModel {
 
     func previewIdentifier(_ photo: UnifiedPhoto) -> String {
         "\(thumbnailGeneration)|\(displayedSource(photo)?.cacheId ?? "unavailable")"
-    }
-
-    func setMetadata(_ target: MetadataTarget, input: MetadataInput, completion: @escaping @MainActor (Bool) -> Void) {
-        do {
-            try send([
-                "type": .string("setMetadata"),
-                "keys": .from(target.keys),
-                "input": .from(input),
-            ], completion: completion)
-        } catch {
-            errorMessage = error.localizedDescription
-            completion(false)
-        }
     }
 
     var pendingUploads: [PendingUpload] {
