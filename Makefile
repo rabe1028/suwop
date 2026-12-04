@@ -3,6 +3,7 @@ export PATH := $(shell mise bin-paths 2>/dev/null | tr '\n' ':')$(PATH)
 export CARGO_BUILD_JOBS ?= 2
 APPLE_RUST_BUILD_ARGS ?=
 APPLE_PACKAGE_CACHE := $(CURDIR)/DerivedData/SourcePackages
+APPLE_IOS_BUILD = xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopiOS -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOS CODE_SIGNING_ALLOWED=NO build
 export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
 export MACOSX_DEPLOYMENT_TARGET ?= 14.0
 export IPHONEOS_DEPLOYMENT_TARGET ?= 17.0
@@ -51,9 +52,14 @@ test:
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) test-swift; fi
 
 # The real Rust-to-Swift bridge; Apple-only.
-.PHONY: test-swift
-test-swift:
-	bash scripts/build-rust-apple.sh --host
+.PHONY: test-swift test-swift-package
+SWIFT_TEST_RUST_BUILD_ARGS ?= --host
+
+test-swift: test-swift-package
+	bash scripts/test-external-import-mac.sh
+
+test-swift-package:
+	bash scripts/build-rust-apple.sh $(SWIFT_TEST_RUST_BUILD_ARGS)
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	swift test -Xswiftc -warnings-as-errors
 
@@ -88,8 +94,16 @@ apple-core:
 
 apple-build: apple-core
 	xcodegen generate
-	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopiOS -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOS CODE_SIGNING_ALLOWED=NO build
+	$(APPLE_IOS_BUILD)
 	xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopmacOS -destination 'generic/platform=macOS' -derivedDataPath "$${SUWOP_MACOS_DERIVED_DATA:-DerivedData/macOS}" CODE_SIGNING_ALLOWED=NO build
+
+.PHONY: apple-ci-verify
+# Build both apps from the slices already packaged for the Swift bridge suite.
+apple-ci-verify:
+	$(MAKE) test-swift-package SWIFT_TEST_RUST_BUILD_ARGS="$(APPLE_RUST_BUILD_ARGS)"
+	xcodegen generate
+	$(APPLE_IOS_BUILD)
+	bash scripts/test-mac-verification.sh
 
 integration:
 	bash scripts/immich-integration-test.sh

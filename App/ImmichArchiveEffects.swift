@@ -1,12 +1,15 @@
 import SuwopShell
 
 extension AppleShell {
-    func submissionPermit(for request: HttpRequest) async throws -> NativeSubmissionPermit? {
+    func submissionPermit(
+        for request: HttpRequest, receivedAt receipt: ShellOperation.Receipt?
+    ) async throws -> NativeSubmissionPermit? {
         guard request.immichVisibilityAuthorization == nil || request.immichArchiveAuthorization == nil else {
             throw CancellationError()
         }
         if let authorization = request.immichVisibilityAuthorization {
-            return try await immichLockedAccess.visibilitySubmission(authorization)
+            guard let receipt else { throw CancellationError() }
+            return try await immichLockedAccess.visibilitySubmission(authorization, receivedAt: receipt)
         }
         if let authorization = request.immichArchiveAuthorization {
             return try await archiveAccess.submission(authorization, request: request)

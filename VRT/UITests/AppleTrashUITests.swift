@@ -20,15 +20,20 @@ final class AppleTrashUITests: XCTestCase {
 
     @MainActor func testAppleOnlyPhotoInfoExposesDestinationSpecificDeletionAndDisablesWhenBusy() {
         let app = XCUIApplication()
-        for arguments in [[], ["--busy"], ["--multiple"]] {
-            app.launchArguments = ["--trash-fixture"] + arguments
-            app.launch()
-            let title = arguments.contains("--multiple") ? "Apple 側のすべての 2 件を削除" : "Apple Photos から削除"
-            let deletion = app.buttons[title]
-            XCTAssertTrue(deletion.waitForExistence(timeout: 10))
-            XCTAssertEqual(deletion.isEnabled, !arguments.contains("--busy"))
-            XCTAssertFalse(app.buttons["Immich のゴミ箱に移す"].exists)
-            app.terminate()
-        }
+        app.launchArguments = ["--trash-fixture", "--cycle-trash-states"]
+        app.launch()
+        defer { app.terminate() }
+        assertDeletion(in: app, busy: false, multiple: false)
+        app.buttons["trashFixtureBusy"].tap()
+        assertDeletion(in: app, busy: true, multiple: false)
+        app.buttons["trashFixtureMultiple"].tap()
+        assertDeletion(in: app, busy: false, multiple: true)
+    }
+
+    @MainActor private func assertDeletion(in app: XCUIApplication, busy: Bool, multiple: Bool) {
+        let deletion = app.buttons[multiple ? "Apple 側のすべての 2 件を削除" : "Apple Photos から削除"]
+        XCTAssertTrue(deletion.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntilUI(timeout: 10) { deletion.isEnabled == !busy })
+        XCTAssertFalse(app.buttons["Immich のゴミ箱に移す"].exists)
     }
 }

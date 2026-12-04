@@ -192,7 +192,11 @@ import UIKit
             Text(fixture.heldPage ? "held" : "ready").font(.caption).accessibilityIdentifier("fixturePeoplePage")
             Text("\(fixture.peopleReads)").font(.caption).accessibilityIdentifier("fixturePeopleReads")
             if let model = fixture.model {
-                GalleryView(model: model)
+                if CommandLine.arguments.contains("--start-at-organization-browser") {
+                    GalleryView(organizationFixtureModel: model)
+                } else {
+                    GalleryView(model: model)
+                }
             } else if let failure = fixture.failure {
                 Text(failure).accessibilityIdentifier("peopleFixtureFailure")
             } else {

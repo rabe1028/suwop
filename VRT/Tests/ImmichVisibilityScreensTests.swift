@@ -32,8 +32,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
             let host = try VisibilityScreenHost(view: view)
             defer { host.close() }
             try await host.settle()
-            let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-            try SnapshotComparison.verify(image, named: name)
+            try await SnapshotComparison.verify(named: name) { host.image() }
         }
     }
 
@@ -71,8 +70,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         try await host.settle()
         try await host.scrollToHistory(largeText: largeText)
         let name = largeText ? "immich-selected-observation-large-text" : "immich-selected-observation"
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(named: name) { host.image() }
     }
 
     @MainActor private func confirmation(largeText: Bool) async throws {
@@ -88,7 +86,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         defer { fixture.shell.invalidateProtectedPresentations()
             host.close()
         }
-        try await host.settle()
+        try await host.waitForPresenter()
         fixture.prepare(.locked, operationID: "66666666-6666-4666-8666-666666666666")
         try await fixture.settle {
             guard let alert = host.controller.presentedViewController as? ImmichVisibilityConfirmationController
@@ -98,14 +96,14 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
         let name = largeText ? "immich-visibility-lock-confirmation-large-text" : "immich-visibility-lock-confirmation"
-        let image = try await SnapshotComparison.stabilizedImage(named: name) { host.image() }
-        try SnapshotComparison.verify(image, named: name)
+        try await SnapshotComparison.verify(named: name) { host.image() }
     }
 }
 
 @MainActor private final class VisibilityScreenHost {
     let window: UIWindow
     let controller: UIViewController
+    private let mount: SnapshotMount
     private let sceneTraits: SceneCaptureTraits
 
     init(view: some View, largeText: Bool = false) throws {
@@ -113,6 +111,8 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         XCTAssertEqual(scene.screen.bounds.size, CGSize(width: 402, height: 874))
         XCTAssertEqual(scene.screen.scale, 3)
         sceneTraits = SceneCaptureTraits(scene: scene, category: largeText ? .accessibilityExtraLarge : .large)
+        let mount = SnapshotMount()
+        self.mount = mount
         let root = view
             .background(NativeScenePresentationAnchor(sceneID: ImmichLockedFixtureData.sceneID))
             .environment(\.colorScheme, .light)
@@ -121,6 +121,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
             .environment(\.timeZone, TimeZone(secondsFromGMT: 0) ?? .gmt)
             .environment(\.calendar, Calendar(identifier: .gregorian))
             .environment(\.dynamicTypeSize, largeText ? .accessibility3 : .large)
+            .onAppear { mount.appeared = true }
         controller = UIHostingController(rootView: root)
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -135,25 +136,36 @@ final class ImmichVisibilityScreensTests: XCTestCase {
     }
 
     func settle() async throws {
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(600))
-        controller.view.layoutIfNeeded()
+        try await mount.wait(for: controller)
+    }
+
+    func waitForPresenter() async throws {
+        try await mount.waitForPresenter(controller, window: window, sceneID: ImmichLockedFixtureData.sceneID)
     }
 
     /// ImmichLockedPhotosView appends the Live Photo read and Live Photo history sections
     /// after the visibility history. Anchor the visibility history itself, never the list end.
     private static let trailingLiveSections = 2
 
-    func scrollToHistory(largeText: Bool) async throws {
-        let list = try XCTUnwrap(collectionView(in: controller.view))
+    private func historyBounds(in list: UICollectionView) -> (IndexPath, IndexPath)? {
         let final = list.numberOfSections - 1
-        let section = final - Self.trailingLiveSections
-        XCTAssertGreaterThanOrEqual(section, 0)
-        let last = IndexPath(item: list.numberOfItems(inSection: section) - 1, section: section)
-        XCTAssertGreaterThanOrEqual(last.item, 0)
-        let record = IndexPath(item: max(0, last.item - 1), section: section)
-        let finalItem = IndexPath(item: list.numberOfItems(inSection: final) - 1, section: final)
+        let history = final - Self.trailingLiveSections
+        guard history >= 0, (history ... final).allSatisfy({ list.numberOfItems(inSection: $0) > 0 })
+        else { return nil }
+        return (
+            IndexPath(item: list.numberOfItems(inSection: history) - 1, section: history),
+            IndexPath(item: list.numberOfItems(inSection: final) - 1, section: final)
+        )
+    }
+
+    func scrollToHistory(largeText: Bool) async throws {
+        try await mount.wait(for: controller) {
+            guard let list = collectionView(in: controller.view) else { return false }
+            return historyBounds(in: list) != nil
+        }
+        let list = try XCTUnwrap(collectionView(in: controller.view))
+        let (last, finalItem) = try XCTUnwrap(historyBounds(in: list))
+        let record = IndexPath(item: max(0, last.item - 1), section: last.section)
         // Realize the lazy self-sizing record before deriving an offset from contentSize estimates.
         list.scrollToItem(at: record, at: .top, animated: false)
         controller.view.layoutIfNeeded()

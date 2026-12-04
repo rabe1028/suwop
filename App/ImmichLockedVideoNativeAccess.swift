@@ -42,7 +42,7 @@ import SuwopShell
     var expectedRequestID: String?
     var active = false
     var epoch = UUID()
-    private let submission = NativeSubmissionGate()
+    private let submission: NativeSubmissionGate
     var stages: [String: Stage] = [:]
     var quotes: [String: PrivateVideoFiles.Quote] = [:]
     private var acquisitionAnchors: [String: ContinuousClock.Instant] = [:]
@@ -59,8 +59,8 @@ import SuwopShell
     var prepareBinding: PrivateVideoBinding?
     var prepareLeaseID: String?
     private var prepareOperationID: UUID?
-    var displayDeadline: Int64 = 0
     private var displayLeaseID: Int64?
+    private var displaySubmissionDeadline: (leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline)?
     var currentGrantID: String?
     var currentGeneration: Int64?
     var currentAccess: ImmichLockedVideoAccess?
@@ -106,9 +106,14 @@ import SuwopShell
         }
     #endif
 
-    init(files: PrivateVideoFiles? = nil, consumerRegistry: PrivateMediaConsumerRegistry = .shared) {
+    init(
+        files: PrivateVideoFiles? = nil,
+        consumerRegistry: PrivateMediaConsumerRegistry = .shared,
+        submission: NativeSubmissionGate = NativeSubmissionGate()
+    ) {
         injectedFiles = files
         self.consumerRegistry = consumerRegistry
+        self.submission = submission
     }
 
     func configure(runtime: RustRuntime) {
@@ -121,7 +126,7 @@ import SuwopShell
         currentGrantID = nil
         currentGeneration = nil
         displayLeaseID = nil
-        displayDeadline = 0
+        displaySubmissionDeadline = nil
         active = true
     }
 
@@ -132,10 +137,25 @@ import SuwopShell
         capturedPendingRetirements.removeAll { $0.requestID != requestID }
     }
 
-    func deadline(grantID: String, generation: Int64, leaseID: Int64, milliseconds: Int64) {
+    func deadline(
+        grantID: String, generation: Int64, leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline
+    ) {
         guard active, currentGrantID == grantID, currentGeneration == generation,
               displayLeaseID == leaseID else { return }
-        displayDeadline = milliseconds
+        if displaySubmissionDeadline?.leaseID != leaseID {
+            displaySubmissionDeadline = (leaseID, deadline)
+        }
+    }
+
+    func displaySubmissionPermit() throws -> NativeSubmissionPermit {
+        guard let displaySubmissionDeadline else { throw CancellationError() }
+        return submission.permit(.lockedExpiring(displaySubmissionDeadline.deadline))
+    }
+
+    func displayDeadlineIsCurrent(expectedLeaseID: Int64? = nil) -> Bool {
+        guard let timer = displaySubmissionDeadline, timer.leaseID == displayLeaseID,
+              expectedLeaseID == nil || expectedLeaseID == timer.leaseID else { return false }
+        return submission.isMonotonicCurrent(timer.deadline)
     }
 
     func receive(_ view: ImmichLockedView) {
@@ -209,7 +229,12 @@ import SuwopShell
         retireConsumers(Array(consumerOwners.values))
     }
 
-    func inspect(_ pending: ImmichLockedVideoPending) async throws -> ImmichLockedVideoStorageFacts {
+    func inspect(
+        _ pending: ImmichLockedVideoPending, receivedAt: ShellOperation.Receipt
+    ) async throws -> ImmichLockedVideoStorageFacts {
+        let freshness = NativeSubmissionGate.AnchoredDeadline(
+            unixMilliseconds: receivedAt.unixMilliseconds + 10000, receivedAt: receivedAt
+        )
         let operation = try beginOperation(pending)
         defer { finishOperation(operation) }
         let captured = epoch
@@ -222,13 +247,11 @@ import SuwopShell
         }
         try await validate(pending, epoch: captured)
         let files = try files.get()
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        // Feasibility freshness only; it never limits or renews Rust's acquisition authorization.
         let acquisitionAnchor = ContinuousClock.now
         let owner = try operationOwner(operation)
         owner.inspectionNeedsCleanup = true
         let quote = try files.inspect(
-            binding: owner.binding, freshnessDeadline: now + 10000, inspectionOwnerID: owner.id
+            binding: owner.binding, freshnessDeadline: freshness, inspectionOwnerID: owner.id
         )
         owner.inspectionNeedsCleanup = false
         owner.quotes[quote.leaseID] = quote
@@ -243,7 +266,7 @@ import SuwopShell
                 allocationUnitBytes: quote.volume.allocationUnitBytes,
                 availableBytes: quote.volume.availableBytes,
                 capacityClass: quote.volume.capacityClass == .importantUsage ? .importantUsage : .available,
-                deadlineUnixMilliseconds: quote.deadline,
+                deadlineUnixMilliseconds: quote.freshness.unixMilliseconds,
                 leaseID: quote.leaseID,
                 measurementNonce: quote.nonce,
                 otherUnallocatedBytes: files.otherUnallocated(excluding: quote.leaseID)
@@ -282,7 +305,7 @@ import SuwopShell
             #if SUWOP_VRT
                 download.setHashBarrier(hashBarrier)
             #endif
-            let permit = submission.permit(deadline: displayDeadline)
+            let permit = try displaySubmissionPermit()
             let task = Task { try await download.run(request: request, permit: permit) }
             let operationID = UUID()
             readOperationID = operationID

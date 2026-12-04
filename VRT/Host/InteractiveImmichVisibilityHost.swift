@@ -3,9 +3,9 @@ import SwiftUI
 
 /// Actual Gallery/viewer/session navigation backed by one disposable C2 server.
 @MainActor struct InteractiveImmichVisibilityHost: View {
-    private static let opensVideoLockConfirmation = CommandLine.arguments.contains("--start-at-video-lock-confirmation")
+    private static let opensLockConfirmation = CommandLine.arguments.contains("--start-at-lock-confirmation")
     @State private var fixture: ImmichVisibilityPhotoFixture?
-    @State private var showLockedPhotos = opensVideoLockConfirmation ||
+    @State private var showLockedPhotos = opensLockConfirmation ||
         CommandLine.arguments.contains("--start-at-locked-history")
     @Environment(\.scenePhase) private var phase
 
@@ -17,11 +17,11 @@ import SwiftUI
                         ImmichLockedPhotosView(
                             session: model.immichLocked,
                             sceneID: ImmichLockedFixtureData.sceneID,
-                            lockingSource: Self.opensVideoLockConfirmation
+                            lockingSource: Self.opensLockConfirmation
                                 ? ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID) : nil
                         ).task {
-                            if Self.opensVideoLockConfirmation {
-                                await openVideoLockConfirmation(fixture)
+                            if Self.opensLockConfirmation {
+                                await openLockConfirmation(fixture)
                             }
                         }
                     }
@@ -71,7 +71,7 @@ import SwiftUI
             }
     }
 
-    private func openVideoLockConfirmation(_ fixture: ImmichVisibilityPhotoFixture) async {
+    private func openLockConfirmation(_ fixture: ImmichVisibilityPhotoFixture) async {
         do {
             try await fixture.settle {
                 guard let window = NativeScenePresentationAnchors.shared.window(for: ImmichLockedFixtureData.sceneID),
@@ -80,7 +80,7 @@ import SwiftUI
                     && sheet.transitionCoordinator == nil
             }
             try await fixture.open()
-        } catch { print("IMMICH_VIDEO_LOCK_CONFIRMATION_FIXTURE_FAILED") }
+        } catch { print("IMMICH_LOCK_CONFIRMATION_FIXTURE_FAILED") }
     }
 
     private func sourceKind() -> ImmichVisibilityFixtureServer.SourceKind {

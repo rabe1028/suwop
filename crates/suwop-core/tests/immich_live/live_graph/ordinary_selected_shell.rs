@@ -1,9 +1,8 @@
 //! Real HTTP + opaque fixture stages. This does not claim Swift raster/cache/UI acceptance.
 use super::*;
+use crate::common::full_snapshot;
 use std::collections::BTreeMap;
-use suwop_core::{
-    domain::LibrarySnapshot, domain::ScanAccess, ordinary_selected::OrdinarySelectedImageTicket,
-};
+use suwop_core::ordinary_selected::OrdinarySelectedImageTicket;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
     Initialize,
@@ -116,7 +115,12 @@ impl<'a> Shell<'a> {
                 for id in revoked_ids { if let Some(stage) = self.stages.remove(&id) { std::fs::remove_file(stage.path).map_err(|_| "stage generation release")?; self.released.push(id); } }
                 Ok(Value::Null)
             }
-            ShellOperation::AppleScan {scope,..} => serde_json::to_value(LibrarySnapshot {provider:Provider::Apple,scope:scope.clone(),assets:vec![],access:ScanAccess::Full,scanned_at:Some(crate::visibility::scan_now()?)}).map_err(|_| "scan encode".into()),
+            ShellOperation::AppleScan { scope, .. } => {
+                serde_json::to_value(full_snapshot(
+                    Provider::Apple, scope.clone(), crate::visibility::scan_now()?,
+                ))
+                .map_err(|_| "scan encode".into())
+            }
             ShellOperation::AppleAlbums {scope} => Ok(json!({"provider":"apple","scope":scope,"albums":[],"access":"full"})),
             ShellOperation::ReleaseImmichLockedImage {..} | ShellOperation::ReleaseImmichLockedImages {..}
             | ShellOperation::ScheduleImmichLockedCheck {..} | ShellOperation::ScheduleImmichLockedExpiry {..}

@@ -176,6 +176,7 @@ targets:
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
       - path: VRT/Tests/PrivateMediaConsumerCleanupTests.swift
       - path: VRT/Tests/PrivateMediaConsumerRegistryTests.swift
+      - path: VRT/Tests/PrivateMediaDeadlineTests.swift
       - path: VRT/Tests/PrivateMediaRenameTests.swift
       - path: VRT/Tests/PrivateVideoInspectionOwnershipTests.swift
       - path: VRT/Tests/PrivateVideoNamespaceTests.swift
@@ -468,6 +469,23 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.os-sharing.mac.tests
         TEST_TARGET_NAME: SuwopOSSharingMacHost
+  SuwopExternalImportMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: '14.0'
+    sources:
+      - path: App/AppleFileHash.swift
+      - path: App/ExternalImportInspection.swift
+      - path: App/ExternalImportStaging.swift
+      - path: VRT/Tests/ExternalImportStagingTests.swift
+      - path: NativeAcceptance/ExternalImportMacTests
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.external-import.mac.tests
   SuwopPrivateVideoMacTests:
     type: bundle.unit-test
     platform: macOS
@@ -685,6 +703,16 @@ schemes:
     build:
       targets:
         SuwopmacOS: all
+  SuwopMacVerify:
+    build:
+      targets:
+        SuwopmacOS: all
+        SuwopExternalImportMacTests: [test]
+        SuwopSharingTests: [test]
+        SuwopPrivateVideoMacTests: [test]
+    test:
+      gatherCoverageData: false
+      targets: [SuwopExternalImportMacTests, SuwopSharingTests, SuwopPrivateVideoMacTests]
   SuwopVRT:
     build:
       targets:
@@ -763,6 +791,12 @@ schemes:
     test:
       gatherCoverageData: false
       targets: [SuwopOSSharingMacTests]
+  SuwopExternalImportMac:
+    build:
+      targets:
+        SuwopExternalImportMacTests: [test]
+    test:
+      targets: [SuwopExternalImportMacTests]
   SuwopPrivateVideoMac:
     build:
       targets:

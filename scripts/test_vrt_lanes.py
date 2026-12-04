@@ -1,6 +1,8 @@
 """Real Xcode JSON fixtures and fail-closed partial-lane/union counterexamples."""
 
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
@@ -95,6 +97,25 @@ class InventoryTests(unittest.TestCase):
         raw = json.loads((FIXTURES / "enumeration.json").read_text())
         self.assertEqual(inventory.enumerate_inventory(raw), self.parsed())
 
+    def test_ui_target_enumeration_rejects_missing_ui_or_unexpected_host_bundle(self):
+        full = json.loads((FIXTURES / "enumeration.json").read_text())
+        ui = copy.deepcopy(full)
+        plan = ui["values"][0]
+        plan["enabledTests"] = [
+            row for row in plan["enabledTests"] if row["identifier"].startswith("SuwopVRTUI/")
+        ]
+        self.assertEqual(
+            inventory.enumerate_inventory(ui, bundles=inventory.UI_BUNDLES),
+            {"SuwopVRTUI": self.parsed()["SuwopVRTUI"]},
+        )
+        with self.assertRaises(ValueError):
+            inventory.enumerate_inventory(ui)
+        with self.assertRaises(ValueError):
+            inventory.enumerate_inventory(full, bundles=inventory.UI_BUNDLES)
+        plan["enabledTests"].clear()
+        with self.assertRaises(ValueError):
+            inventory.enumerate_inventory(ui, bundles=inventory.UI_BUNDLES)
+
     def test_enumeration_errors_disabled_duplicate_parameterized_and_partial_plan_fail(self):
         original = json.loads((FIXTURES / "enumeration.json").read_text())
         for mutation in (
@@ -186,6 +207,83 @@ class LaneTests(unittest.TestCase):
         ]
         return tests, summary
 
+    def test_host_workers_cover_whole_classes_on_distinct_devices(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            artifacts = Path(temporary)
+            taken = set()
+            for index, (name, selected) in enumerate(
+                zip(lanes.HOST_WORKERS, lanes.host_worker_selection(self.registered), strict=True)
+            ):
+                classes = {test.split("/")[1] for test in selected}
+                self.assertFalse(taken & classes)
+                if index > 0:
+                    self.assertFalse(classes & lanes.SNAPSHOT_CLASSES)
+                taken |= classes
+                worker = artifacts / name
+                worker.mkdir()
+                (worker / "only-testing.txt").write_text("".join(f"{test}\n" for test in selected))
+                tests, summary = self.restricted("SuwopVRT", selected)
+                summary.update(passedTests=len(selected), totalTestCount=len(selected))
+                stats = summary["devicesAndConfigurations"][0]
+                stats.update(passedTests=len(selected))
+                stats["device"]["deviceId"] = f"device-{index}"
+                tests["devices"][0]["deviceId"] = f"device-{index}"
+                lanes.write(worker / "test-inventory.log", tests)
+                lanes.write(worker / "test-summary.log", summary)
+                profile = ("verify-profile.log", "second-profile.json")[index]
+                lanes.write(artifacts / profile, {"udid": f"device-{index}", "ok": True})
+            self.assertEqual(
+                lanes.host_worker_results(artifacts, "host-snapshots", self.registered),
+                {"SuwopVRT": self.registered["SuwopVRT"]},
+            )
+            profile = artifacts / "second-profile.json"
+            for value in ({"udid": "device-0", "ok": True}, {"udid": "device-1", "ok": False}):
+                lanes.write(profile, value)
+                with self.assertRaisesRegex(ValueError, "its verified simulator"):
+                    lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+            lanes.write(profile, {"udid": "device-1", "ok": True})
+            second = artifacts / lanes.HOST_WORKERS[1]
+            for filename in ("new-screen-actual.png", "new-screen-diff.png"):
+                misplaced = second / filename
+                misplaced.touch()
+                with self.assertRaisesRegex(ValueError, "primary simulator"):
+                    lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+                misplaced.unlink()
+            (second / "only-testing.txt").write_text("SuwopVRT/Missing/testNoSuchCase\n")
+            with self.assertRaisesRegex(ValueError, "wrong test IDs"):
+                lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+            second.rename(artifacts / "missing")
+            with self.assertRaisesRegex(ValueError, "Missing or extra host worker"):
+                lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+
+    def test_malformed_first_worker_does_not_hide_a_failed_case_in_the_second(self):
+        case = {
+            "nodeType": "Test Case",
+            "nodeIdentifier": "VisualRegressionTests/testFailed()",
+            "nodeIdentifierURL": "test://com.apple.xcode/Suwop/SuwopVRT/VisualRegressionTests/testFailed",
+            "result": "Failed",
+        }
+        suite = {"nodeType": "Unit test bundle", "name": "SuwopVRT", "children": [case]}
+        usable = {"testNodes": [{"nodeType": "Test Plan", "children": [suite]}]}
+        raw = iter([{"testNodes": None}, usable])
+
+        def extract_result(_command, *, stdout, **_kwargs):
+            stdout.write(json.dumps(next(raw)).encode())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifacts = Path(temporary)
+            for name in lanes.HOST_WORKERS:
+                (artifacts / name / "Tests.xcresult").mkdir(parents=True)
+            output, diagnostics = io.StringIO(), io.StringIO()
+            with (
+                patch.object(lanes.subprocess, "run", side_effect=extract_result),
+                contextlib.redirect_stdout(output),
+                contextlib.redirect_stderr(diagnostics),
+            ):
+                lanes.report_compare_failure(artifacts, "")
+        self.assertIn("SuwopVRT/VisualRegressionTests/testFailed", output.getvalue())
+        self.assertIn("host-worker-1", diagnostics.getvalue())
+
     def test_ui_shards_are_a_deterministic_balanced_exact_partition(self):
         registered = self.registered
         shards = [lanes.selection(registered, s) for s in lanes.SCOPES if s != "host-snapshots"]
@@ -265,6 +363,21 @@ class LaneTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.aggregate(reports, status)
 
+    def test_ui_target_reports_must_match_the_independent_full_host_inventory(self):
+        reports = self.reports()
+        ui_reports = [row for scope, row in reports.items() if scope != "host-snapshots"]
+        for report in ui_reports:
+            del report["evidence"]["registered"]["SuwopVRT"]
+        self.assertEqual(self.aggregate(list(reports.values()))["registered"], self.registered)
+        for report in ui_reports:
+            evidence = report["evidence"]
+            del evidence["registered"]["SuwopVRTUI"][0]
+            evidence["executed"]["SuwopVRTUI"] = lanes.selection(
+                evidence["registered"], report["scope"]
+            )
+        with self.assertRaisesRegex(ValueError, "inventories differ"):
+            self.aggregate(list(reports.values()))
+
     def test_missing_duplicate_unknown_and_legacy_full_pass_are_rejected(self):
         lanes_ = self.reports()
         host, ui = lanes_["host-snapshots"], lanes_["ui-1"]
@@ -343,6 +456,54 @@ class LaneTests(unittest.TestCase):
         for unavailable in (artifacts[:-1], [*artifacts[:-1], {**artifacts[-1], "expired": True}]):
             with self.assertRaisesRegex(ValueError, "expired lane artifact"):
                 lanes.lane_sources(jobs, unavailable, "a" * 40, "123", "2")
+
+    def test_resolve_inventory_requires_every_unique_record_from_a_consistent_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "inventory.json"
+            for kind in ("jobs", "artifacts"):
+                first = {"total_count": 2, kind: [{"id": 1}]}
+                second = {"total_count": 2, kind: [{"id": 2}]}
+                lanes.write(path, [first, second])
+                self.assertEqual(lanes.resolve_inventory(path, kind), [{"id": 1}, {"id": 2}])
+                for pages in ([first], [first, first], [{**first, "total_count": 1}, second]):
+                    lanes.write(path, pages)
+                    with self.assertRaisesRegex(ValueError, f"Incomplete simulator {kind}"):
+                        lanes.resolve_inventory(path, kind)
+
+    def test_first_attempt_requires_exact_lane_artifacts_without_a_job_inventory(self):
+        head = "a" * 40
+        artifacts = [
+            {"name": f"vrt-ci-{suite}-{head}-123-1", "id": number, "expired": False}
+            for number, suite in enumerate(("host", "ui-1", "ui-2", "ui-3"), start=1)
+        ]
+        attempts, selected = lanes.lane_sources(None, artifacts, head, "123", "1")
+        self.assertEqual(attempts, dict.fromkeys(lanes.SCOPES, "1"))
+        self.assertEqual(selected, ["1", "2", "3", "4"])
+        for name in (
+            f"vrt-ci-ui-3-{head}-123-2",
+            f"vrt-ci-ui-3-{head}-124-1",
+            f"vrt-ci-ui-3-{'b' * 40}-123-1",
+        ):
+            with (
+                self.subTest(name=name),
+                self.assertRaisesRegex(ValueError, "expired lane artifact"),
+            ):
+                lanes.lane_sources(
+                    None, [*artifacts[:-1], {**artifacts[-1], "name": name}], head, "123", "1"
+                )
+        for invalid in (
+            artifacts[:-1],
+            [*artifacts, artifacts[-1]],
+            [*artifacts[:-1], {**artifacts[-1], "expired": True}],
+        ):
+            with self.assertRaisesRegex(ValueError, "expired lane artifact"):
+                lanes.lane_sources(None, invalid, head, "123", "1")
+        with self.assertRaisesRegex(ValueError, "Duplicate lane artifact IDs"):
+            lanes.lane_sources(
+                None, [*artifacts[:-1], {**artifacts[-1], "id": 1}], head, "123", "1"
+            )
+        with self.assertRaisesRegex(ValueError, "requires the simulator job inventory"):
+            lanes.lane_sources(None, artifacts, head, "123", "2")
 
     def test_wrong_ids_with_equal_counts_dropped_new_tests_and_ui_screen_claim_fail(self):
         for mutation in ("id", "registered", "screens", "record", "partial", "status", "stage"):

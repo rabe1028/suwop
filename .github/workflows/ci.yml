@@ -144,54 +144,14 @@ jobs:
           CURRENT_RESULT: ${{ needs.immich-current.result }}
         run: test "$LEGACY_RESULT" = success && test "$CURRENT_RESULT" = success
 
-  # Apple release slices → app builds and native acceptance.
-  # Keep slices parallel. A cold slice alone can take 40 minutes on macos-15.
-  apple-rust-slices:
-    name: Rust ${{ matrix.platform }}
-    runs-on: macos-15
-    timeout-minutes: 105
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            platform: macOS
-          - target: aarch64-apple-ios
-            platform: iOS
-          - target: aarch64-apple-ios-sim
-            platform: iOS Sim
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Start CI resource metrics
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: start
-      - uses: ./.github/actions/setup-ci
-        with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-release-${{ matrix.target }}-apple-rust
-      - name: Build one release slice
-        env:
-          APPLE_TARGET: ${{ matrix.target }}
-        run: bash scripts/build-rust-apple.sh --slice "$APPLE_TARGET"
-      - name: Retain the revision-bound release slice
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: rust-slice-${{ matrix.target }}
-          path: Generated/RustSlices/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Stop CI resource metrics
-        if: always()
-        uses: ./.github/actions/ci-metrics
-        with:
-          mode: stop
-          name: apple-rust-${{ matrix.target }}
-
+  # Reuse one macOS allocation for release slices and native acceptance.
   apple-verify:
     name: Apple verify
-    needs: apple-rust-slices
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 165
+    permissions:
+      actions: read
+      contents: read
     env:
       SUWOP_MACOS_DERIVED_DATA: DerivedData/macOS
     steps:
@@ -200,24 +160,73 @@ jobs:
         uses: ./.github/actions/ci-metrics
         with:
           mode: start
+      - name: Identify Apple SDKs
+        id: apple-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+          xcode_version="$(xcodebuild -version)"
+          test -n "$xcode_version"
+          toolchain=("$xcode_version")
+          for sdk in macosx iphoneos iphonesimulator; do
+            sdk_build="$(xcrun --sdk "$sdk" --show-sdk-build-version)"
+            test -n "$sdk_build"
+            toolchain+=("$sdk=$sdk_build")
+          done
+          identity="$(printf '%s\n' "${toolchain[@]}" | shasum -a 256)"
+          printf 'identity=%s\n' "${identity%% *}" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-ci
         with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-host-tests-apple
-      - name: Test the real Rust-to-Swift bridge
-        run: make test-swift
-      - name: Download this run's three ARM64 release slices
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
+          apple-compiler-cache: 'true'
+      - name: Build release slices
+        id: release-slices
+        timeout-minutes: 105
+        env:
+          CARGO_BUILD_JOBS: '3'
+          GH_TOKEN: ${{ github.token }}
+          SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
+        run: |
+          set -euo pipefail
+          if ! key="$(bash scripts/build-rust-apple.sh --release-input-key)"; then
+            key=
+            unset SUWOP_APPLE_SDK_IDENTITY
+          fi
+          if [[ -n "$key" ]] && producer="$(bash scripts/build-rust-apple.sh --restore-release-slices "$key")"; then
+            printf 'Using equivalent Rust slices built at %s\n' "$producer"
+            printf 'producer=%s\npackage-args=--package-reuse %s\n' "$producer" "$producer" >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/build-rust-apple.sh --slices
+            printf 'package-args=--package\n' >> "$GITHUB_OUTPUT"
+            # Later runs only restore verified slices from main pushes.
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && -n "$key" &&
+                -s Generated/RustSlices/build-inputs.json ]]; then
+              printf 'artifact-name=apple-release-slices-%s-%s-%s\n' \
+                "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$key" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Retain the revision-bound release slices
+        if: steps.release-slices.outputs.artifact-name != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          pattern: rust-slice-*
-          path: Generated/RustSlices
-          merge-multiple: true
-      - name: Build iOS and macOS apps from the revision-bound slices
-        run: make apple-build APPLE_RUST_BUILD_ARGS=--package
-      - name: Verify native sharing source invalidation and selected-service leases
-        run: make sharing-test
-      - name: Verify private VIDEO playback and exact owner cleanup on macOS
-        run: make private-video-mac-test
-      - name: Verify protected Live playback and exact owner cleanup on macOS
+          name: ${{ steps.release-slices.outputs.artifact-name }}
+          path: Generated/RustSlices/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Build apps and test Swift
+        env:
+          PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
+          SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
+        run: |
+          make apple-ci-verify APPLE_RUST_BUILD_ARGS="$PACKAGE_ARGS"
+          # The pinned rust-cache post hook reads this flag after the job.
+          # Set it only after the release slices and build/test verification succeed.
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo 'CACHE_ON_FAILURE=true' >> "$GITHUB_ENV"
+          fi
+      - name: Test protected Live Photos
+        timeout-minutes: 60
         run: make private-live-mac-test
       - name: Preserve protected Live macOS playback evidence
         if: always()
@@ -239,12 +248,16 @@ jobs:
     name: iOS test build
     runs-on: macos-26
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
     outputs:
       simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
+      MISE_AUTO_INSTALL: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Start CI resource metrics
@@ -254,6 +267,8 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+          apple-compiler-cache: 'true'
+          mise-tools: uv xcodegen
       - name: Configure Swift cache
         id: swift-cache
         shell: bash
@@ -277,9 +292,13 @@ jobs:
           path: ${{ runner.temp }}/swift-cache
           key: ${{ steps.swift-cache.outputs.key }}
           restore-keys: ${{ steps.swift-cache.outputs.fallback }}
-      - name: Build simulator test products
+      - name: Build simulator tests
+        id: build-simulator-tests
         env:
+          GH_TOKEN: ${{ github.token }}
           XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+          SUWOP_DEFER_PHOTOKIT: '1'
+          SUWOP_SIMULATOR_RUST_REUSE: '1'
         run: make simulator-products
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
@@ -293,6 +312,20 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      - name: Retain simulator Rust from main
+        id: retain-simulator-rust
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.build-simulator-tests.outputs.rust-artifact != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.build-simulator-tests.outputs.rust-artifact }}
+          path: Generated/SimulatorRustReuse/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+      - name: Confirm simulator Rust publication
+        if: steps.retain-simulator-rust.outcome == 'success' && steps.retain-simulator-rust.outputs.artifact-id != ''
+        run: echo 'Simulator Rust cache artifact published.'
       # Each week main seeds a fresh store to avoid carrying forward stale compiler objects.
       - name: Save Swift cache
         if: github.ref == 'refs/heads/main' && steps.restore-swift.outputs.cache-hit != 'true'
@@ -311,8 +344,8 @@ jobs:
     name: ${{ matrix.label }}
     needs: ios-test-build
     runs-on: macos-26
-    # Lanes only run prebuilt products. The host lane runs PhotoKit acceptance after
-    # its screenshots, so PhotoKit service changes never precede a comparison.
+    # Within this job, the host lane compares snapshots on two owned simulators.
+    # After their shutdown, PhotoKit acceptance uses its own simulator profile.
     strategy:
       fail-fast: false
       matrix:
@@ -329,6 +362,7 @@ jobs:
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
     steps:
@@ -338,6 +372,8 @@ jobs:
         with:
           mode: start
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv github:MobAI-App/simslim ${{ matrix.suite == 'vrt-ci-host' && 'xcodegen' || '' }}
       - name: Require the producer's simulator artifact ID
         run: |
           if [[ ! "$SUWOP_SIMULATOR_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
@@ -357,9 +393,10 @@ jobs:
         id: lane
         env:
           SUITE: ${{ matrix.suite }}
+          SUWOP_VRT_HOST_WORKERS: ${{ matrix.suite == 'vrt-ci-host' && '2' || '1' }}
         run: make "$SUITE"
       - name: Verify unchanged PhotoKit acceptance after the screenshots
-        if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outcome != 'skipped' }}
+        if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outputs.simulators-stopped == 'true' }}
         run: make apple-native-test
       - name: Preserve screenshots, pixel diffs, timing, profile and native test results
         if: always()
@@ -389,23 +426,37 @@ jobs:
       contents: read
     if: always()
     env:
+      MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       SIMULATOR_RESULT: ${{ needs.ios-test-lanes.result }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
       - name: Require passing Simulator lanes
         run: test "$SIMULATOR_RESULT" = success
-      - name: Resolve the latest successful job for each simulator lane
+      - name: Resolve VRT artifacts
         id: lane-evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           api_path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          gh api --paginate --slurp "$api_path/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/vrt-jobs.json"
-          gh api --paginate --slurp "$api_path/artifacts?per_page=100" > "$RUNNER_TEMP/vrt-artifacts.json"
-          artifact_ids="$(uv run --no-project python scripts/vrt_lanes.py resolve \
-            "$RUNNER_TEMP/vrt-jobs.json" "$RUNNER_TEMP/vrt-artifacts.json" "$RUNNER_TEMP/vrt-attempts.json")"
+          resolver=(uv run --no-project python scripts/vrt_lanes.py resolve
+            "$RUNNER_TEMP/vrt-artifacts.json" "$RUNNER_TEMP/vrt-attempts.json")
+          resolve_evidence() {
+            local job_files=()
+            gh api --paginate --slurp "$api_path/artifacts?per_page=100" > "$RUNNER_TEMP/vrt-artifacts.json" || return
+            # On the first attempt the passing matrix covers all four lanes in this attempt.
+            if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+              gh api --paginate --slurp -H 'X-GitHub-Api-Version: 2022-11-28' \
+                "$api_path/jobs?filter=all&per_page=5" > "$RUNNER_TEMP/vrt-jobs.json" || return
+              job_files+=("$RUNNER_TEMP/vrt-jobs.json")
+            fi
+            "${resolver[@]}" "${job_files[@]}"
+          }
+          # A page can change while jobs or their artifacts are still becoming visible.
+          artifact_ids="$(resolve_evidence || resolve_evidence)"
           echo "artifact-ids=$artifact_ids" >> "$GITHUB_OUTPUT"
       - name: Read the selected host and UI shard VRT lane artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

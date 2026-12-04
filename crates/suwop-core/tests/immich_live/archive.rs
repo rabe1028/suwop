@@ -1,15 +1,13 @@
 //! PIN-unset, API-key-only ordinary archive acceptance against the isolated server.
 use super::{execute, fixture_metadata, live_response};
+use crate::common::full_snapshot;
 use base64::Engine;
 use crux_core::{Command, Core};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use suwop_core::{
     app::{Context, Effect, Event, SavedLibrary, ShellOperation, Suwop},
-    domain::{
-        AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
-        ScanAccess, TransferFile,
-    },
+    domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
     immich::{self, HttpResponse, Session},
     immich_archive::ImmichArchiveDestination,
     protection::ProtectionScenePhase,
@@ -801,14 +799,10 @@ impl ArchiveShell<'_> {
             ShellOperation::ReadState => {
                 serde_json::to_value(read_state(self.directory)?).map_err(|_| "read state".into())
             }
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
-                provider: Provider::Apple,
-                scope: scope.clone(),
-                assets: vec![],
-                access: ScanAccess::Full,
-                scanned_at: Some(now()?),
-            })
-            .map_err(|_| "scan".into()),
+            ShellOperation::AppleScan { scope, .. } => {
+                serde_json::to_value(full_snapshot(Provider::Apple, scope.clone(), now()?))
+                    .map_err(|_| "scan".into())
+            }
             ShellOperation::Wait { milliseconds } => {
                 std::thread::sleep(Duration::from_millis(u64::from(*milliseconds)));
                 Ok(Value::Null)

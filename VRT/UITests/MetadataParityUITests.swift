@@ -23,22 +23,17 @@ final class MetadataParityUITests: XCTestCase {
         save.tap()
         let persisted = app.staticTexts["metadataPersistedDescription"]
         XCTAssertTrue(waitForElement(persisted, timeout: 10))
-        let written = NSPredicate(format: "label == %@", "generated caption")
-        expectation(for: written, evaluatedWith: persisted)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "generated caption" })
         XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
         app.buttons["restartMetadataFixture"].tap()
         guard ready(app) else { return }
         XCTAssertTrue(waitForElement(save, timeout: 5))
-        expectation(for: written, evaluatedWith: persisted)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "generated caption" })
         let undo = app.buttons["undoMetadata"].firstMatch
         guard reveal(undo, app) else { return }
         capture(app, name: "metadata-description-history")
         undo.tap()
-        let empty = NSPredicate(format: "label == %@", "")
-        expectation(for: empty, evaluatedWith: persisted)
-        waitForExpectations(timeout: 10)
+        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label.isEmpty })
         XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
     }
 
@@ -65,9 +60,8 @@ final class MetadataParityUITests: XCTestCase {
         capture(app, name: "metadata-selected-place-AX3")
         XCTAssertTrue(save.isHittable)
         save.tap()
-        let predicate = NSPredicate(format: "label == %@", "nativeWrites=1")
-        expectation(for: predicate, evaluatedWith: app.staticTexts["metadataNativeWrites"])
-        waitForExpectations(timeout: 10)
+        let writes = app.staticTexts["metadataNativeWrites"]
+        XCTAssertTrue(waitUntilUI(timeout: 10) { writes.exists && writes.label == "nativeWrites=1" })
     }
 
     @MainActor private func capture(_ app: XCUIApplication, name: String) {
@@ -121,34 +115,48 @@ final class MetadataParityUITests: XCTestCase {
     }
 
     @MainActor private func replace(_ field: XCUIElement, with text: String, _ app: XCUIApplication) -> Bool {
-        guard reveal(field, app) else { return false }
-        field.tap()
-        let focused = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "hasKeyboardFocus == true"),
-            object: field
-        )
-        guard XCTWaiter.wait(for: [focused], timeout: 5) == .completed else {
-            XCTFail("Metadata field did not acquire keyboard focus: \(field.identifier)")
-            return false
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0 ..< 2 {
+            guard reveal(field, app) else { return false }
+            if !focused.evaluate(with: field) {
+                field.tap()
+                let ready = XCTNSPredicateExpectation(predicate: focused, object: field)
+                guard XCTWaiter.wait(for: [ready], timeout: 5) == .completed else {
+                    XCTFail("Metadata field did not acquire keyboard focus: \(field.identifier)")
+                    return false
+                }
+            }
+            // Retry just the local edit if the simulator missed Select All while the keyboard settled.
+            app.typeKey("a", modifierFlags: .command)
+            app.typeText(text)
+            if field.value as? String == text {
+                return true
+            }
         }
-        // Send the shortcut to the focused field even if the keyboard has resized the Form.
-        app.typeKey("a", modifierFlags: .command)
-        app.typeText(text)
-        let actual = field.value as? String
-        XCTAssertEqual(actual, text)
-        return actual == text
+        XCTAssertEqual(field.value as? String, text)
+        return false
     }
 
     @MainActor private func selectField(_ title: String, _ app: XCUIApplication, towardTop: Bool = false) -> Bool {
         let field = app.segmentedControls["metadataField"].buttons[title]
-        guard reveal(field, app, towardTop: towardTop) else { return false }
-        field.tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: field)
-        guard XCTWaiter.wait(for: [selected], timeout: 5) == .completed else {
-            XCTFail("Metadata field selection did not settle: \(title)")
-            return false
+        // Retry the same segment selection if the Form consumes the first touch while settling.
+        for timeout: TimeInterval in [2, 5] {
+            guard reveal(field, app, towardTop: towardTop) else { return false }
+            guard field.waitUntilReady(timeout: 5) else {
+                XCTFail("Metadata field is not ready for selection: \(title)")
+                return false
+            }
+            if field.isSelected {
+                return true
+            }
+            field.tap()
+            if waitUntilUI(timeout: timeout, condition: { field.exists && field.isSelected }) {
+                return true
+            }
         }
-        return true
+        capture(app, name: "metadata-field-selection-stalled")
+        XCTFail("Metadata field selection did not settle: \(title)")
+        return false
     }
 
     @MainActor private func reveal(_ element: XCUIElement, _ app: XCUIApplication, towardTop: Bool = false) -> Bool {

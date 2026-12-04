@@ -20,7 +20,7 @@ final class PrivateMediaDownloadTests: XCTestCase {
             acquisition: acquisition
         )
         let result = try await download.run(
-            request: request(server), permit: NativeSubmissionGate().permit(deadline: deadline())
+            request: request(server), permit: NativeSubmissionGate().permit(for: .seconds(10))
         )
         XCTAssertEqual(try Data(contentsOf: result.url), bytes)
         XCTAssertEqual(result.signature.bytes, Int64(bytes.count))
@@ -54,7 +54,7 @@ final class PrivateMediaDownloadTests: XCTestCase {
         }
         let work = Task { try await download.run(
             request: request(server),
-            permit: NativeSubmissionGate().permit(deadline: deadline())
+            permit: NativeSubmissionGate().permit(for: .seconds(10))
         ) }
         await fulfillment(of: [entered], timeout: 5)
         work.cancel()
@@ -103,7 +103,7 @@ final class PrivateMediaDownloadTests: XCTestCase {
             await held.wait()
         }
         let work = Task { try await download.run(
-            request: request(server), permit: NativeSubmissionGate().permit(deadline: deadline())
+            request: request(server), permit: NativeSubmissionGate().permit(for: .seconds(10))
         ) }
         await fulfillment(of: [captured], timeout: 5)
         try acquisition.renew(previousID: 1, successorID: 2, extensionMilliseconds: 1000)
@@ -140,7 +140,7 @@ final class PrivateMediaDownloadTests: XCTestCase {
             XCTAssertEqual(leaseID, 2, "Worker captures the successor that exists at actual completion")
         }
         let work = Task { try await download.run(
-            request: request(server), permit: NativeSubmissionGate().permit(deadline: deadline())
+            request: request(server), permit: NativeSubmissionGate().permit(for: .seconds(10))
         ) }
         await fulfillment(of: [beforeHash], timeout: 5)
         try acquisition.renew(previousID: 1, successorID: 2, extensionMilliseconds: 1000)
@@ -158,10 +158,6 @@ final class PrivateMediaDownloadTests: XCTestCase {
         request.setValue("Bearer synthetic-only", forHTTPHeaderField: "Authorization")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         return request
-    }
-
-    private func deadline() -> Int64 {
-        Int64(Date().timeIntervalSince1970 * 1000) + 10000
     }
 }
 

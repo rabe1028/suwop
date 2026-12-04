@@ -16,13 +16,23 @@ baselines and artifacts, with recording off. Lanes then run
 packages nor XcodeGen. Run locally without `SUWOP_SIMULATOR_PRODUCTS`, a lane
 builds its own products first.
 
-Every lane first enumerates the entire unfiltered built scheme. The `select` stage then
-derives the lane's method IDs: the whole host bundle, or one shard of the UI
-bundle. Shards are assigned longest-first from the measured seconds in
+The host lane enumerates the entire built scheme. Each UI lane enumerates the UI
+target using `-only-testing:SuwopVRTUI`. The `select` stage derives the whole
+host bundle or one shard of the UI bundle. Shards are assigned longest-first from the measured seconds in
 `VRT/ui-test-durations.json`; a test missing from that file counts as the
 median, so new tests are always selected exactly once. Each lane must execute
 exactly its selected IDs once, pass with zero skips, and retain the pinned
 device/configuration. A lane report always says `full_suite_passed: false`.
+
+The host job uses two simulators on the same runner. Whole test classes stay on
+one simulator, with the screenshot classes on the first device. Each worker's
+XCResult must match the simulator that passed its profile verification.
+The two inventories must cover the full host bundle exactly once, and a
+capture from the secondary simulator fails validation. PhotoKit
+acceptance starts after confirmed simulator teardown, even if a comparison
+failed. To run the same host partition locally, set `SUWOP_VRT_HOST_WORKERS=2`
+for `make vrt-ci-host`. The next two-worker run reclaims a remaining worker
+from the same checkout before creating a fresh one.
 
 UI tests dominate VRT time (61 tests took 2,732s serially in run
 39049104153), so three shards run on separate macOS runners. The host lane runner
@@ -48,8 +58,9 @@ pass. Lane artifacts are retained for 14 days.
 
 All raw lane results must match the aggregate checkout, workflow run,
 producer artifact ID, environment, and baseline hashes. The aggregate
-recomputes every shard from its registered inventory and durations and
-requires the shards to cover the full UI bundle exactly once. It also requires
+recomputes every shard from its registered inventory and durations. Each UI lane
+must agree with the host lane's independent full enumeration, and the union of
+executed IDs must cover the full UI bundle exactly once. The aggregate requires
 the simulator matrix to succeed, including the PhotoKit phase and outcome
 checks.
 
@@ -57,9 +68,9 @@ checks.
 
 The xcresult parser uses real completed Xcode 26.4.1 JSON fixtures. Unfiltered
 flat enumeration was captured after a matching Rust simulator build and normal
-build-for-testing: 168 host and 61 UI method IDs. The adapter rejects disabled,
-unknown, duplicate and malformed registrations. The fixture records schema and
-IDs, not a permanent count; every lane enumerates its current built scheme.
+build-for-testing and contains 168 host and 61 UI method IDs. The adapter rejects
+disabled, unknown, duplicate and malformed registrations. Each lane enumerates
+the relevant targets in its current build.
 
 Complete native lane runs and aggregate CI acceptance remain separate gates.
 Pure Python checks and enumeration alone do not establish native success.

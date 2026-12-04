@@ -3,18 +3,29 @@ import SwiftUI
 
 /// Actual ordinary Gallery/viewer/session UI; no journal is seeded for a workflow.
 @MainActor struct InteractiveImmichArchiveHost: View {
+    private static let startsAtLiveParentCancellation = CommandLine.arguments.contains(
+        "--start-at-live-parent-cancellation"
+    )
+
     @State private var fixture: ImmichArchivePhotoFixture?
+    @State private var preparedInitialCancellation = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
             if let fixture, let model = fixture.model {
+                let startsAtCancellation = Self.startsAtLiveParentCancellation && fixture.server.liveParent
                 ArchiveFixtureContent(
                     fixture: fixture,
                     model: model,
                     server: fixture.server,
-                    session: model.immichArchive
-                )
+                    session: model.immichArchive,
+                    initialViewer: startsAtCancellation ? ImmichArchiveFixtureServer.key : nil
+                ).task {
+                    if startsAtCancellation {
+                        await openLiveParentCancellation(fixture, model: model)
+                    }
+                }
             } else {
                 ProgressView("Fixture loading")
             }
@@ -50,6 +61,29 @@ import SwiftUI
             }
     }
 
+    private func openLiveParentCancellation(_ fixture: ImmichArchivePhotoFixture, model: LibraryModel) async {
+        guard !preparedInitialCancellation else { return }
+        let sceneID = ImmichArchivePhotoFixture.sceneID
+        do {
+            try await fixture.settle {
+                guard let window = NativeScenePresentationAnchors.shared.window(for: sceneID),
+                      window.windowScene?.activationState == .foregroundActive,
+                      let root = window.rootViewController,
+                      let viewer = root.presentedViewController
+                else { return false }
+                return root.viewIfLoaded?.window === window && root.transitionCoordinator == nil
+                    && viewer.viewIfLoaded?.window === window && viewer.presentedViewController == nil
+                    && !viewer.isBeingPresented && !viewer.isBeingDismissed && viewer.transitionCoordinator == nil
+                    && !model.immichArchive.busy
+                    && model.immichArchive.view(for: sceneID) != nil
+            }
+            // SwiftUI can restart the presentation task. Seed the prompt once per fixture.
+            guard !Task.isCancelled, !preparedInitialCancellation else { return }
+            preparedInitialCancellation = true
+            model.immichArchive.prepare(key: ImmichArchiveFixtureServer.key, to: .archive, sceneID: sceneID)
+        } catch { print("IMMICH_ARCHIVE_CANCELLATION_FIXTURE_FAILED") }
+    }
+
     private var largeText: Bool {
         CommandLine.arguments.contains("--large-text")
     }
@@ -60,11 +94,15 @@ import SwiftUI
     @ObservedObject var model: LibraryModel
     @ObservedObject var server: ImmichArchiveFixtureServer
     @ObservedObject var session: ImmichArchiveSession
+    let initialViewer: AssetKey?
 
     var body: some View {
         VStack {
-            GalleryView(model: model, sceneID: ImmichArchivePhotoFixture.sceneID)
-                .environment(\.protectionSceneID, ImmichArchivePhotoFixture.sceneID)
+            GalleryView(
+                archiveFixtureModel: model,
+                sceneID: ImmichArchivePhotoFixture.sceneID,
+                initialViewer: initialViewer
+            ).environment(\.protectionSceneID, ImmichArchivePhotoFixture.sceneID)
             HStack {
                 Text("writes=\(fixture.writes)").accessibilityIdentifier("archiveFixtureWrites")
                 Text("attempts=\(server.mutationAttempts)").accessibilityIdentifier("archiveFixtureAttempts")

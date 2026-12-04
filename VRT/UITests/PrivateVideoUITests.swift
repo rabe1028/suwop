@@ -130,7 +130,10 @@ final class PrivateVideoUITests: XCTestCase {
                     // title, which snapped back on release; control and bar geometry were exactly unchanged.
                     // Such an absorbed gesture may be followed once by one that also spans the measured bar.
                     let absorbed = !absorbedOnce && !navigation.isEmpty
-                        && frame.equalTo(previous.frame) && navigation.equalTo(previous.navigation)
+                        && sameScrollGeometry(frame, previous.frame) && sameScrollGeometry(
+                            navigation,
+                            previous.navigation
+                        )
                     guard absorbed else {
                         attachGeometry(
                             "private-video-nonconverging-scroll",
@@ -160,6 +163,15 @@ final class PrivateVideoUITests: XCTestCase {
         let deficit: CGFloat
         let frame: CGRect
         let navigation: CGRect
+    }
+
+    private func sameScrollGeometry(_ first: CGRect, _ second: CGRect) -> Bool {
+        // Accessibility frames can differ by floating-point rounding after the List snaps back.
+        let roundingTolerance: CGFloat = 0.001
+        return abs(first.minX - second.minX) < roundingTolerance
+            && abs(first.minY - second.minY) < roundingTolerance
+            && abs(first.width - second.width) < roundingTolerance
+            && abs(first.height - second.height) < roundingTolerance
     }
 
     @MainActor private func navigationFrame(in app: XCUIApplication) -> CGRect {

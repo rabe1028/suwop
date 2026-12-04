@@ -2,22 +2,43 @@ import SuwopShell
 import SwiftUI
 
 @MainActor struct InteractiveAppleTrashHost: View {
-    private let model: LibraryModel?
+    @State private var model: LibraryModel?
 
     init() {
-        model = try? Self.fixture()
+        _model = State(initialValue: try? Self.fixture(
+            busy: CommandLine.arguments.contains("--busy"),
+            multiple: CommandLine.arguments.contains("--multiple")
+        ))
     }
 
     var body: some View {
         Group {
-            if let model, CommandLine.arguments.contains("--pending") {
-                AppleTrashView(model: model)
-            } else if let model, let photo = model.photos.first {
-                PhotoInfo(photo: photo, model: model)
+            if CommandLine.arguments.contains("--cycle-trash-states") {
+                content.safeAreaInset(edge: .top) {
+                    HStack {
+                        Button("Busy fixture") {
+                            model = try? Self.fixture(busy: true, multiple: false)
+                        }.accessibilityIdentifier("trashFixtureBusy")
+                        Button("Multiple fixture") {
+                            model = try? Self.fixture(busy: false, multiple: true)
+                        }.accessibilityIdentifier("trashFixtureMultiple")
+                    }
+                }
             } else {
-                Text("Fixture failed")
+                content
             }
-        }.environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        }
+        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let model, CommandLine.arguments.contains("--pending") {
+            AppleTrashView(model: model)
+        } else if let model, let photo = model.photos.first {
+            PhotoInfo(photo: photo, model: model)
+        } else {
+            Text("Fixture failed")
+        }
     }
 
     private static func pendingState(_ asset: StoredAsset) -> SavedLibrary {
@@ -31,7 +52,7 @@ import SwiftUI
         return SavedLibrary(appleScope: "fixture", pendingAppleTrash: [operation], schemaVersion: 11)
     }
 
-    private static func fixture() throws -> LibraryModel {
+    private static func fixture(busy: Bool, multiple: Bool) throws -> LibraryModel {
         let asset = StoredAsset(
             appleVisibility: .visible,
             key: AssetKey(provider: .apple, scope: "fixture", assetID: "one"),
@@ -58,7 +79,7 @@ import SwiftUI
             effects = try resolve(bridge, effect, value: value)
         }
         var assets = [asset]
-        if CommandLine.arguments.contains("--multiple") {
+        if multiple {
             var copy = asset
             copy.key.assetID = "two"
             copy.name = "生成写真のコピー.JPG"
@@ -73,7 +94,7 @@ import SwiftUI
             effects = try resolve(bridge, effect, value: value)
         }
         var view = try bridge.call(2).decode(ViewModel.self)
-        view.busy = CommandLine.arguments.contains("--busy")
+        view.busy = busy
         return LibraryModel(snapshotView: view, images: [:])
     }
 

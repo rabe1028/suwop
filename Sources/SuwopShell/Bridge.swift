@@ -262,8 +262,24 @@ public struct EffectRequest: Decodable, Sendable {
 }
 
 public struct ShellOperation: Decodable, Sendable {
+    public struct Receipt: Sendable {
+        public let monotonic: ContinuousClock.Instant
+        public let unixMilliseconds: Int64
+
+        public init(
+            monotonic: ContinuousClock.Instant = .now,
+            unixMilliseconds: Int64 = Int64((Date().timeIntervalSince1970 * 1000).rounded(.up))
+        ) {
+            self.monotonic = monotonic
+            self.unixMilliseconds = unixMilliseconds
+        }
+    }
+
     public var type: String
     public var data: JSONValue?
+    public let receipt = Receipt()
+
+    private enum CodingKeys: String, CodingKey { case type, data }
 
     public func checkCancellation() throws {
         if !Self.completionEffects.contains(type) {

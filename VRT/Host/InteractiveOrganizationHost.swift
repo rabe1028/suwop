@@ -5,7 +5,7 @@ import UIKit
 /// The actual Gallery and Rust catalog run against a finite synthetic native inventory.
 /// No user library, network service or native mutation is accessed.
 @MainActor final class OrganizationUIFixture: ObservableObject {
-    enum Inventory { case separate, merged, split, revoked }
+    enum Inventory: String { case separate, merged, split, revoked }
     static let scope = "organization-ui-fixture"
     @Published var inventory: Inventory = .separate
     @Published private(set) var favoriteKeys = "none"
@@ -13,6 +13,8 @@ import UIKit
     @Published private(set) var failure: String?
     @Published private(set) var model: LibraryModel?
     @Published private(set) var nativeContentSize = "pending"
+    private(set) var fullScanCount = 0
+    private(set) var previewScanCount = 0
     private var journal: JSONValue = .null
     private var favorites: Set<String> = []
     private var previewRevoked = false
@@ -91,7 +93,13 @@ import UIKit
         case "readState": return journal
         case "persist": journal = operation.data ?? .null
             return .null
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScan":
+            if case .null = (operation.data ?? .null)["previewLimit"] {
+                fullScanCount += 1
+            } else {
+                previewScanCount += 1
+            }
+            return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: Self.scope,
                 assets: assets,
@@ -124,17 +132,32 @@ import UIKit
 }
 
 @MainActor struct InteractiveOrganizationHost: View {
+    private static let selectionTransitions: [OrganizationUIFixture.Inventory] = [
+        .merged, .split, .merged, .split, .revoked, .separate,
+    ]
+    private let usesSelectionTransitions = CommandLine.arguments.contains("--gallery-selection-transitions")
     @StateObject private var fixture = OrganizationUIFixture()
+    @State private var selectionTransitionIndex = 0
+    @State private var selectionTransitionReceipt = ""
+    @State private var advancingSelectionTransition = false
 
     var body: some View {
         VStack(spacing: 0) {
-            Menu("検証の操作") {
-                Button("原本を一致") { fixture.change(.merged) }.accessibilityIdentifier("fixtureMerge")
-                Button("原本を分離") { fixture.change(.split) }.accessibilityIdentifier("fixtureSplit")
-                Button("権限を取消") { fixture.change(.revoked) }.accessibilityIdentifier("fixtureRevoke")
-                Button("権限を復元") { fixture.change(.separate) }.accessibilityIdentifier("fixtureRestore")
-            }.accessibilityIdentifier("organizationFixtureActions")
-            Text(fixture.nativeContentSize).font(.caption).accessibilityIdentifier("fixtureNativeContentSize")
+            if usesSelectionTransitions, selectionTransitionIndex < Self.selectionTransitions.count {
+                Button("検証の操作", action: advanceSelectionTransition)
+                    .accessibilityIdentifier("fixtureAdvanceSelectionInventory")
+                    .disabled(fixture.model == nil || advancingSelectionTransition)
+            } else {
+                Menu("検証の操作") {
+                    Button("原本を一致") { fixture.change(.merged) }.accessibilityIdentifier("fixtureMerge")
+                    Button("原本を分離") { fixture.change(.split) }.accessibilityIdentifier("fixtureSplit")
+                    Button("権限を取消") { fixture.change(.revoked) }.accessibilityIdentifier("fixtureRevoke")
+                    Button("権限を復元") { fixture.change(.separate) }.accessibilityIdentifier("fixtureRestore")
+                }.accessibilityIdentifier("organizationFixtureActions")
+            }
+            Text(fixture.nativeContentSize).font(.caption)
+                .accessibilityIdentifier("fixtureNativeContentSize")
+                .accessibilityValue(selectionTransitionReceipt, isEnabled: usesSelectionTransitions)
             Text(fixture.favoriteKeys).font(.caption).accessibilityIdentifier("fixtureFavoriteKeys")
             Text("\(fixture.favoriteWrites)").font(.caption).accessibilityIdentifier("fixtureFavoriteWrites")
             if let model = fixture.model {
@@ -148,6 +171,32 @@ import UIKit
         .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
         .task { await fixture.start() }
     }
+
+    private func advanceSelectionTransition() {
+        guard !advancingSelectionTransition, let model = fixture.model,
+              selectionTransitionIndex < Self.selectionTransitions.count else { return }
+        let inventory = Self.selectionTransitions[selectionTransitionIndex]
+        let receipt = "\(selectionTransitionIndex + 1):\(inventory.rawValue)"
+        advancingSelectionTransition = true
+        Task {
+            await model.untilSettled()
+            guard !Task.isCancelled else { return }
+            let previousScans = fixture.fullScanCount
+            let previousPreviews = fixture.previewScanCount
+            fixture.change(inventory)
+            await model.untilSettled()
+            let fullScans = fixture.fullScanCount - previousScans
+            let previews = fixture.previewScanCount - previousPreviews
+            let details = "\(receipt):full=\(fullScans):preview=\(previews)"
+            guard !Task.isCancelled, model.errorMessage == nil, fullScans == 1 else {
+                selectionTransitionReceipt = "failed:\(details)"
+                return
+            }
+            selectionTransitionIndex += 1
+            selectionTransitionReceipt = details
+            advancingSelectionTransition = false
+        }
+    }
 }
 
 private struct OrganizationFixtureGallery: View {
@@ -155,7 +204,11 @@ private struct OrganizationFixtureGallery: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(model.isBusy ? "busy" : "ready").font(.caption).accessibilityIdentifier("fixtureStatus")
-            GalleryView(model: model)
+            if CommandLine.arguments.contains("--start-at-organization-browser") {
+                GalleryView(organizationFixtureModel: model)
+            } else {
+                GalleryView(model: model)
+            }
         }
     }
 }

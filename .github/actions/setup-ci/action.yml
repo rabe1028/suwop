@@ -7,6 +7,12 @@ inputs:
   rust-components:
     description: Comma-separated extra Rust components.
     default: ''
+  apple-compiler-cache:
+    description: Restore compiled Rust objects only for the current Apple compiler.
+    default: 'false'
+  mise-tools:
+    description: Space-separated pinned tools for jobs that need only a subset.
+    default: ''
   save-cache:
     description: Allow this job to save caches when running on main.
     default: 'true'
@@ -22,6 +28,7 @@ runs:
       uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
       with:
         version: 2026.7.5
+        install_args: ${{ inputs.mise-tools }}
         cache_save: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
     - name: Isolate the pinned Rust toolchain
       if: inputs.rust-cache-key != ''
@@ -36,12 +43,21 @@ runs:
           args+=(--component "$RUST_COMPONENTS")
         fi
         RUSTUP_HOME="$suwop_rustup_dir" rustup toolchain install 1.100.1 "${args[@]}"
+    - name: Identify Apple compiler
+      id: apple-compiler
+      if: inputs.apple-compiler-cache == 'true'
+      shell: bash
+      run: |
+        export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+        if identity="$(uv run --no-project python -B scripts/apple_slices.py compiler-key)"; then
+          printf 'identity=-%s\n' "$identity" >> "$GITHUB_OUTPUT"
+        fi
     - name: Restore Rust cache
-      if: inputs.rust-cache-key != ''
+      if: inputs.rust-cache-key != '' && (inputs.apple-compiler-cache != 'true' || steps.apple-compiler.outputs.identity != '')
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       with:
         # Keep the same prefix across job ID changes. Only main writes caches.
-        shared-key: ${{ inputs.rust-cache-key }}
+        shared-key: ${{ inputs.rust-cache-key }}${{ steps.apple-compiler.outputs.identity }}
         cache-bin: false
         env-vars: DEVELOPER_DIR SDKROOT
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
