@@ -63,6 +63,10 @@ test-swift-package:
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	swift test -Xswiftc -warnings-as-errors
 
+.PHONY: mac-verification-probe
+mac-verification-probe:
+	bash scripts/mac-verification-probe.sh
+
 check: lint
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	$(MAKE) test
