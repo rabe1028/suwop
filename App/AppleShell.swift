@@ -70,7 +70,7 @@ import SuwopShell
 
     func invalidateImmichLockedPresentations() {
         amazonSubmission.invalidate()
-        immichLockedAccess.invalidate()
+        immichLockedAccess.deactivate()
         immichLockedVideoAccess.invalidate()
         immichLockedLiveAccess.invalidate()
         confirmation.invalidateForContentChange()

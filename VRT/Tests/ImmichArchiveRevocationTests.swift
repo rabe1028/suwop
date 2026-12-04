@@ -35,10 +35,9 @@ final class ImmichArchiveRevocationTests: XCTestCase {
             }
             let sheet = try XCTUnwrap(host.root.presentedViewController as? ImmichArchiveConfirmationController)
             XCTAssertTrue(model.immichArchive.busy)
-            let beforeOtherCommands = try await fixture.runtime.snapshot().revision
             model.immichArchive.sceneChanged(sceneID: other, phase: .active)
             model.immichArchive.open(sceneID: other)
-            try await waitForUpdates(fixture.runtime, revision: beforeOtherCommands + 2)
+            await Task.yield()
             XCTAssertEqual(model.immichArchive.projection?.sceneID, owner)
             XCTAssertTrue(host.root.presentedViewController === sheet)
             XCTAssertFalse(sheet.isBeingDismissed)

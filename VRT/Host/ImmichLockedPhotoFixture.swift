@@ -1,5 +1,9 @@
 import Combine
+import Foundation
 import SuwopShell
+#if os(macOS)
+    @testable import SuwopVRTHost
+#endif
 
 @MainActor final class ImmichLockedTimerBarrier {
     private(set) var timers: [ImmichLockedTimer] = []
@@ -94,7 +98,15 @@ import SuwopShell
         if holdRaster {
             await withCheckedContinuation { heldRaster = $0 }
         }
-        return ProtectedPhotoFixture.raster()
+        return Self.raster()
+    }
+
+    static func raster() -> PlatformImage {
+        #if os(macOS)
+            return PlatformImage(size: CGSize(width: 360, height: 240))
+        #else
+            return ProtectedPhotoFixture.raster()
+        #endif
     }
 
     func start() async throws -> LibraryModel {

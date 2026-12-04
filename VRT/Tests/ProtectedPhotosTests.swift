@@ -44,10 +44,6 @@ final class ProtectedPhotosTests: XCTestCase {
         try await fixture.settle { probe.held != nil }
         session.requestImage(entryID: ProtectedPhotoFixture.secondEntryID, sceneID: ProtectedPhotoFixture.sceneID)
         session.requestImage(entryID: ProtectedPhotoFixture.lastEntryID, sceneID: ProtectedPhotoFixture.sceneID)
-        try await fixture.settle {
-            fixture.submittedImageRequests.last?.entryID == ProtectedPhotoFixture.lastEntryID
-                && fixture.shell.protectedAccess.latestRequestID == fixture.submittedImageRequests.last?.requestID
-        }
         XCTAssertEqual(probe.inFlight, 1)
         XCTAssertEqual(probe.tickets.count, 1, "A cancelled provider callback must finish before another raster fetch")
         probe.release()
@@ -80,7 +76,6 @@ final class ProtectedPhotosTests: XCTestCase {
         session.requestImage(entryID: ProtectedPhotoFixture.entryID, sceneID: ProtectedPhotoFixture.sceneID)
         try await fixture.settle { probe.held != nil }
         session.requestImage(entryID: ProtectedPhotoFixture.lastEntryID, sceneID: ProtectedPhotoFixture.sceneID)
-        try await fixture.settle { fixture.submittedImageRequests.last?.entryID == ProtectedPhotoFixture.lastEntryID }
         session.close()
         XCTAssertTrue(session.shielded)
         XCTAssertNil(session.view(for: ProtectedPhotoFixture.sceneID))
@@ -91,6 +86,7 @@ final class ProtectedPhotosTests: XCTestCase {
         XCTAssertEqual(probe.maximumInFlight, 1)
         XCTAssertEqual(probe.inFlight, 0)
         XCTAssertEqual(probe.tickets.map(\.entryID), [ProtectedPhotoFixture.entryID])
+        XCTAssertEqual(fixture.submittedImageRequests.map(\.entryID), [ProtectedPhotoFixture.entryID])
         XCTAssertEqual(fixture.shell.protectedAccess.stagingCount, 0)
         XCTAssertNil(session.projection?.image)
         print("PROTECTION_SINGLE_FLIGHT_LOCK_PASS pending-skipped joined no-image")
@@ -195,17 +191,33 @@ final class ProtectedPhotosTests: XCTestCase {
         let fixture = try ProtectedPhotoFixture()
         let model = try await fixture.start()
         let session = model.protection
+        let sceneID = ProtectedPhotoFixture.sceneID
+        defer { session.close() }
         fixture.holdAuthentication = true
-        session.begin(sceneID: ProtectedPhotoFixture.sceneID, purpose: .view)
+        session.begin(sceneID: sceneID, purpose: .view)
         try await fixture.settle { fixture.authenticationReply != nil }
-        session.sceneChanged(sceneID: ProtectedPhotoFixture.sceneID, phase: .inactive)
-        fixture.authenticationReply?(true)
-        try await fixture.settle { session.projection?.state == .authenticating }
-        XCTAssertNil(session.view(for: ProtectedPhotoFixture.sceneID))
-        session.sceneChanged(sceneID: ProtectedPhotoFixture.sceneID, phase: .active)
-        try await fixture.settle { session.view(for: ProtectedPhotoFixture.sceneID) != nil }
+        let reply = try XCTUnwrap(fixture.authenticationReply)
+        let prompting = try await fixture.runtime.snapshot()
+        session.sceneChanged(sceneID: sceneID, phase: .inactive)
+        let inactiveEventAndRelease = prompting.revision + 2
+        try await fixture.settle {
+            try await fixture.runtime.snapshot().revision >= inactiveEventAndRelease
+        }
+        let inactive = try await fixture.runtime.snapshot()
+
+        reply(true)
+        try await fixture.settle { try await fixture.runtime.snapshot().revision > inactive.revision }
+        let completed = try await fixture.runtime.snapshot().view.protectedView
+        XCTAssertEqual(completed.state, .authenticating)
+        XCTAssertNil(completed.grantID)
+        XCTAssertNil(session.view(for: sceneID))
+
+        session.sceneChanged(sceneID: sceneID, phase: .active)
+        try await fixture.settle { session.view(for: sceneID)?.grantID != nil }
+        let opened = try await fixture.runtime.snapshot().view.protectedView
+        XCTAssertEqual(opened.state, .open)
+        XCTAssertEqual(opened.grantID, session.view(for: sceneID)?.grantID)
         XCTAssertEqual(fixture.reads, 0)
-        session.close()
         print("PROTECTION_AUTH_PASS inactive-held active-owner-only")
     }
 }

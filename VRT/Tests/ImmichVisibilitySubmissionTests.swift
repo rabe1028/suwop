@@ -25,9 +25,10 @@ final class ImmichVisibilitySubmissionTests: XCTestCase {
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
         model.immichLocked.close()
         XCTAssertNil(model.immichLocked.view(for: ImmichLockedFixtureData.sceneID))
-        try await fixture.settle { model.immichLocked.projection?.remoteLockConfirmed == true }
+        XCTAssertTrue(model.immichLocked.shielded)
         fixture.heldQueuedVisibilityPUT?.resume()
         fixture.heldQueuedVisibilityPUT = nil
+        try await fixture.settle { model.immichLocked.projection?.remoteLockConfirmed == true }
         try await idle(fixture)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
         XCTAssertEqual(fixture.server.record["visibility"].string, "timeline")
@@ -57,9 +58,10 @@ final class ImmichVisibilitySubmissionTests: XCTestCase {
         XCTAssertEqual(fixture.server.record["visibility"].string, "locked")
         model.immichLocked.close()
         XCTAssertNil(model.immichLocked.view(for: ImmichLockedFixtureData.sceneID))
-        try await fixture.settle { model.immichLocked.projection?.remoteLockConfirmed == true }
+        XCTAssertTrue(model.immichLocked.shielded)
         fixture.heldSubmittedVisibilityResponse?.resume()
         fixture.heldSubmittedVisibilityResponse = nil
+        try await fixture.settle { model.immichLocked.projection?.remoteLockConfirmed == true }
         try await idle(fixture)
         XCTAssertEqual(fixture.completedVisibilityStatuses, [204], "Submitted completion must survive grant revocation")
         XCTAssertEqual(fixture.server.mutationAttempts, 1, "Closing must never replay a submitted write")

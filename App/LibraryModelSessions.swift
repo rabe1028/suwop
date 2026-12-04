@@ -36,8 +36,16 @@ extension LibraryModel {
         immichArchive.configure(runtime: runtime, shell: shell) { [weak self] in self?.publish($0) }
     }
 
+    func resumeSessionCommands() {
+        protection.resumeCommands()
+        immichLocked.resumeCommands()
+        immichArchive.resumeCommands()
+        ordinarySelected.resumeCommands()
+    }
+
     func retireSessionPresentations(at revision: UInt64) {
         shell?.invalidateContentPresentations()
+        ordinarySelected.retireCommands()
         protection.discardRuntimePresentation(at: revision)
         immichLocked.discardRuntimePresentation(at: revision)
         immichArchive.revokeForConnectionChange(retiredAt: revision)

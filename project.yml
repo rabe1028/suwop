@@ -158,6 +158,9 @@ targets:
     platform: macOS
     deploymentTarget: '14.0'
     sources:
+      - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/ImmichLockedFixtureServer.swift
+      - path: VRT/Host/ImmichLockedPhotoFixture.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift
@@ -166,6 +169,8 @@ targets:
       - path: VRT/Tests/ImportCaptureDateTests.swift
       - path: VRT/Tests/ImportObserverOrderingTests.swift
       - path: VRT/Tests/ImportSubmissionTests.swift
+      - path: VRT/Tests/ImmichLockedCommandOrderingTests.swift
+      - path: VRT/Tests/ImmichLockedPhotosTests.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift

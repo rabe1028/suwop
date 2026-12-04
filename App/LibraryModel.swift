@@ -509,6 +509,7 @@ private extension LibraryModel {
                 started = true
                 pendingInitialization = false
                 runtimeRecovery = .idle
+                resumeSessionCommands()
                 if appleAuthorizationBarriers.isEmpty {
                     publish(snapshot)
                 } else {

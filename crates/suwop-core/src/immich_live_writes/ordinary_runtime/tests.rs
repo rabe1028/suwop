@@ -491,12 +491,25 @@ fn cancel_while_original_pending_seals_owner_then_late_result_cannot_play() -> R
         );
     }
     let mut held = held.ok_or("pending original")?;
-    shell.run(
-        &core,
-        Event::CancelOrdinaryLivePair {
-            request_id: "play-1".into(),
-        },
-    )?;
+    let progress = core
+        .view()
+        .ordinary_live_progress
+        .ok_or("pending progress")?;
+    assert!(progress.can_cancel);
+
+    let stop = core.process_event(Event::CancelOrdinaryLivePair {
+        request_id: "play-1".into(),
+    });
+    let progress = core
+        .view()
+        .ordinary_live_progress
+        .ok_or("stopped progress")?;
+    assert_eq!(progress.request_id, "play-1");
+    assert!(
+        !progress.can_cancel,
+        "Stop must be published before native cleanup"
+    );
+    shell.drain(&core, stop)?;
     assert_eq!(shell.ends, 1);
     let reply = match shell.respond(&held.operation) {
         Ok(value) => ShellResponse {
