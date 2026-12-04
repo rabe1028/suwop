@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Synthetic confirmation content only. No runtime, provider or photo-library effects.
 struct InteractiveImmichLiveKeepHost: View {
+    private static let confirmed = "CLOSED NOT STARTED; UNKNOWN RETAINED"
     @State private var outcome = ""
     @State private var prompt: LiveKeepPrompt?
     @State private var failure = ""
@@ -12,12 +13,15 @@ struct InteractiveImmichLiveKeepHost: View {
             if let prompt, outcome.isEmpty {
                 ImmichLiveKeepConfirmationSheet(
                     prompt: prompt,
-                    answer: { outcome = $0 ? "CLOSED NOT STARTED; UNKNOWN RETAINED" : "CANCELLED" },
+                    answer: { outcome = $0 ? Self.confirmed : "CANCELLED" },
                     ready: true
                 )
             } else {
-                Text(failure.isEmpty ? outcome : failure)
-                    .accessibilityIdentifier("liveKeepSyntheticOutcome")
+                SyntheticLiveFixtureOutcome(
+                    label: failure.isEmpty ? outcome : failure,
+                    identifier: "liveKeepSyntheticOutcome",
+                    reset: outcome == Self.confirmed ? { outcome = "" } : nil
+                )
             }
         }
         .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
