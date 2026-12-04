@@ -96,8 +96,12 @@ impl Native {
     }
     fn handle(&mut self, operation: ShellOperation) -> Result<Value, String> {
         match operation {
-            ShellOperation::AppleFavorite { keys, value } => {
-                assert_eq!(keys, vec![self.apple.key.clone()]);
+            ShellOperation::AppleFavorite { expected, value } => {
+                suwop_core::apple_write::AppleWriteCheck::Favorite {
+                    expected,
+                    observed: vec![self.apple.clone()],
+                }
+                .validate()?;
                 self.apple_writes += 1;
                 self.apple.is_favorite = value;
                 self.apple.revision = "after".into();
@@ -195,6 +199,11 @@ fn favorite_event(providers: &[Provider]) -> Event {
     Event::SetFavorite {
         keys: providers.iter().map(|p| asset(*p).key).collect(),
         value: true,
+        expected_apple: providers
+            .iter()
+            .filter(|&&p| p == Provider::Apple)
+            .map(|&p| (&asset(p)).into())
+            .collect(),
     }
 }
 
@@ -311,7 +320,14 @@ fn favorite_rejects_stale_scopes_and_insufficient_access_before_any_write() -> R
                 .collect();
             let core = core(state);
             let mut native = Native::new(Fault::None);
-            native.run(&core, Event::SetFavorite { keys, value: true })?;
+            native.run(
+                &core,
+                Event::SetFavorite {
+                    keys,
+                    value: true,
+                    expected_apple: vec![(&asset(Provider::Apple)).into()],
+                },
+            )?;
             assert!(core.view().error.is_some());
             assert_eq!(native.apple_writes + native.remote_writes, 0);
             assert_eq!(native.persist_calls, 0);
@@ -353,9 +369,23 @@ fn uncertain_or_invalid_favorite_results_disable_writes_until_refresh() -> Resul
             },
         )?;
         assert!(core.view().error.is_none());
-        native.run(&core, favorite_event(&[Provider::Apple]))?;
+        let refreshed = core.view();
+        let seen = &refreshed.photos[0]
+            .assets
+            .iter()
+            .find(|a| a.key.provider == Provider::Apple)
+            .ok_or("missing refreshed Apple asset")?;
+        native.run(
+            &core,
+            Event::SetFavorite {
+                keys: vec![seen.key.clone()],
+                value: false,
+                expected_apple: vec![(*seen).into()],
+            },
+        )?;
         assert!(core.view().error.is_none());
         assert_eq!(native.apple_writes, 2);
+        assert!(!native.apple.is_favorite);
     }
     Ok(())
 }
@@ -415,5 +445,106 @@ fn uncertain_remote_favorite_preserves_the_verified_apple_result() -> Result<(),
     native.run(&core, favorite_event(&[Provider::Apple, Provider::Immich]))?;
     assert_eq!(native.apple_writes, 1);
     assert_eq!(native.remote_writes, 1);
+    Ok(())
+}
+
+#[test]
+fn stale_ui_favorite_intent_does_not_submit_a_write() -> Result<(), String> {
+    let core = core(state());
+    let mut native = Native::new(Fault::None);
+    let apple = asset(Provider::Apple);
+    let event = serde_json::from_value(json!({
+        "type": "setFavorite", "keys": [apple.key], "value": true,
+        "expectedApple": [{"key": apple.key, "revision": apple.revision, "isFavorite": true}]
+    }))
+    .map_err(|e| e.to_string())?;
+    native.run(&core, event)?;
+    assert_eq!(native.apple_writes, 0);
+    assert!(
+        core.view()
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("一覧を更新"))
+    );
+    Ok(())
+}
+
+#[test]
+fn apple_favorite_decision_rejects_any_stale_member_in_the_native_batch() {
+    use suwop_core::apple_write::{AppleFavoriteWitness, AppleWriteCheck};
+    let first = asset(Provider::Apple);
+    let mut second = first.clone();
+    second.key.asset_id = "second".into();
+    let expected = vec![
+        AppleFavoriteWitness::from(&first),
+        AppleFavoriteWitness::from(&second),
+    ];
+    for (observed, accepted) in [
+        (vec![second.clone(), first.clone()], true),
+        (vec![first.clone(), second.clone(), first.clone()], false),
+        (vec![first.clone()], false),
+        (vec![first.clone(), first.clone()], false),
+        (
+            vec![
+                first.clone(),
+                StoredAsset {
+                    is_favorite: !second.is_favorite,
+                    ..second.clone()
+                },
+            ],
+            false,
+        ),
+        (
+            vec![
+                first.clone(),
+                StoredAsset {
+                    revision: "new revision".into(),
+                    ..second.clone()
+                },
+            ],
+            false,
+        ),
+        (
+            vec![
+                first,
+                StoredAsset {
+                    apple_visibility: suwop_core::domain::AppleVisibility::Hidden,
+                    ..second
+                },
+            ],
+            false,
+        ),
+    ] {
+        let result = AppleWriteCheck::Favorite {
+            expected: expected.clone(),
+            observed,
+        }
+        .validate();
+        if accepted {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert!(result.is_err_and(|message| message.contains("一覧を更新")));
+        }
+    }
+}
+
+#[test]
+fn stale_native_favorite_is_reported_without_automatic_retry() -> Result<(), String> {
+    let core = core(state());
+    let mut native = Native::new(Fault::None);
+    native.apple.is_favorite = true;
+    native.run(&core, favorite_event(&[Provider::Apple]))?;
+    assert_eq!(native.apple_writes, 0);
+    assert_eq!(native.persist_calls, 1);
+    assert!(
+        core.view()
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("一覧を更新"))
+    );
+    assert_eq!(
+        core.view().state.snapshots[0].access,
+        ScanAccess::Unavailable
+    );
     Ok(())
 }

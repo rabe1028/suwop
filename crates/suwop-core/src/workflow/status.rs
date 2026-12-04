@@ -19,7 +19,6 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         }
         Event::SetFavorite { value: true, .. } => "お気に入りに追加中…",
         Event::SetFavorite { value: false, .. } => "お気に入りから解除中…",
-        Event::SetMetadata { .. } => "写真の情報を更新中…",
         Event::EditImage { .. } => "編集用の画像を準備中…",
         Event::CopyPhotoEdits { .. } => "写真の編集内容をコピー中…",
         Event::PastePhotoEdits { .. } | Event::PasteSelectedPhotoEdits { .. } => {
@@ -186,14 +185,16 @@ mod tests {
         assert_eq!(
             initial_status(&Event::SetFavorite {
                 keys: vec![],
-                value: true
+                value: true,
+                expected_apple: vec![]
             }),
             "お気に入りに追加中…"
         );
         assert_eq!(
             initial_status(&Event::SetFavorite {
                 keys: vec![],
-                value: false
+                value: false,
+                expected_apple: vec![]
             }),
             "お気に入りから解除中…"
         );

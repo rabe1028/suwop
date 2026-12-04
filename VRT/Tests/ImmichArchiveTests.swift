@@ -130,6 +130,9 @@ final class ImmichArchiveTests: XCTestCase {
             JSONValue.object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]),
             .object([
                 "type": .string("setFavorite"), "keys": .from(fixture.appleAssets.map(\.key)),
+                "expectedApple": .from(fixture.appleAssets.map {
+                    AppleFavoriteWitness(isFavorite: $0.isFavorite, key: $0.key, revision: $0.revision)
+                }),
                 "value": .bool(true),
             ]),
         ] {
@@ -200,6 +203,9 @@ final class ImmichArchiveTests: XCTestCase {
             .object([
                 "type": .string("setFavorite"),
                 "keys": .from(fixture.appleAssets.map(\.key)),
+                "expectedApple": .from(fixture.appleAssets.map {
+                    AppleFavoriteWitness(isFavorite: $0.isFavorite, key: $0.key, revision: $0.revision)
+                }),
                 "value": .bool(true),
             ]),
         ] {

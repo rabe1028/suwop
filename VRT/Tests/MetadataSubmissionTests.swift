@@ -7,7 +7,7 @@ import XCTest
 /// Exercises product dispatch, not InteractiveMetadataHost's synthetic adapter.
 final class MetadataSubmissionTests: XCTestCase {
     private let routes = [
-        "appleMetadataBatchVerified", "appleMetadataObserve", "appleMetadataVerified", "appleMetadata",
+        "appleMetadataBatchVerified", "appleMetadataObserve",
         "appleCurrentImage",
         "appleCurrentMedia",
     ]

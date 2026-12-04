@@ -206,7 +206,7 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, ShellFailur
     let value = match action {
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
-        3..=15 | 20..=23 => execute(action, input)?,
+        3..=15 | 20..=24 => execute(action, input)?,
         _ => return execute_core(handle, action, input).map_err(Into::into),
     };
     serde_json::to_vec(&value).map_err(|e| e.to_string().into())
@@ -228,6 +228,12 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             );
         }
         23 => return verify_current_media_input(input),
+        24 => {
+            let check: suwop_core::apple_write::AppleWriteCheck =
+                serde_json::from_str(input).map_err(|error| error.to_string())?;
+            check.validate()?;
+            return Ok(Value::Bool(true));
+        }
         22 => {
             #[derive(serde::Deserialize)]
             struct Check {

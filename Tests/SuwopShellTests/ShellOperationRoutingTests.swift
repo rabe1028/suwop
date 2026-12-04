@@ -73,7 +73,7 @@ private let expectedRoutes: [AppleShellRoute: [String]] = [
     .photo: [
         "appleScan", "appleExport", "appleImport", "appleTrash", "appleFavorite", "appleCurrentImage",
         "appleCurrentMedia", "prepareCurrentLive", "prepareCurrentMovie", "inspectCurrentMediaFile",
-        "appleMetadata", "appleMetadataObserve", "appleMetadataVerified", "appleMetadataBatchVerified",
+        "appleMetadataObserve", "appleMetadataBatchVerified",
     ],
     .album: [
         "appleAlbums", "appleAlbumCreate", "appleAlbumEdit", "appleCollectionEdit",

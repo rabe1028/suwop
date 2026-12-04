@@ -34,7 +34,6 @@ mod external_import;
 mod favorites;
 pub(crate) mod journal;
 mod media;
-mod metadata;
 mod metadata_admission;
 mod metadata_extended;
 #[cfg(test)]
@@ -471,17 +470,16 @@ impl Runtime<'_> {
             Event::ForgetUploadIntent { scope, token } => {
                 Box::pin(async move { self.forget_upload_intent(&scope, &token).await })
             }
-            Event::SetFavorite { keys, value } => {
-                Box::pin(async move { self.favorite(&keys, value).await })
-            }
+            Event::SetFavorite {
+                keys,
+                value,
+                expected_apple,
+            } => Box::pin(async move { self.favorite(&keys, value, &expected_apple).await }),
             event @ (Event::EditMetadata { .. }
             | Event::InspectMetadata { .. }
             | Event::RestoreMetadata { .. }) => self.execute_metadata_event(event),
             Event::EditCollection { provider, edit } => {
                 Box::pin(async move { self.edit_collection(provider, &edit).await })
-            }
-            Event::SetMetadata { keys, input } => {
-                Box::pin(async move { self.change_metadata(&keys, &input).await })
             }
             Event::EditImage { key, id } => {
                 Box::pin(async move { self.edit_image(&key, &id).await })
@@ -1715,7 +1713,6 @@ fn metadata_event(event: &Event) -> bool {
     matches!(
         event,
         Event::SetFavorite { .. }
-            | Event::SetMetadata { .. }
             | Event::EditMetadata { .. }
             | Event::RestoreMetadata { .. }
             | Event::CreateAlbum { .. }

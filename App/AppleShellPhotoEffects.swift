@@ -7,9 +7,7 @@ extension AppleShell {
     ) async throws -> JSONValue {
         let metadataTypes = [
             "appleMetadataBatchVerified",
-            "appleMetadataVerified",
             "appleMetadataObserve",
-            "appleMetadata",
         ]
         if metadataTypes.contains(type) {
             return try await metadataEffect(type, data: data, context: context)
@@ -67,8 +65,7 @@ extension AppleShell {
     ) async throws -> JSONValue {
         try context.requireCurrent()
         let batch = type == "appleMetadataBatchVerified" ? try data["members"].decode([AppleMetadataMember].self) : nil
-        let before = type == "appleMetadataVerified" ? try data["before"].decode([StoredAsset].self) : nil
-        let keys = try batch?.map(\.before.key) ?? before?.map(\.key) ?? data["keys"].decode([AssetKey].self)
+        let keys = try batch?.map(\.before.key) ?? data["keys"].decode([AssetKey].self)
         guard let first = keys.first,
               keys.allSatisfy({ $0.provider == .apple && $0.scope == first.scope })
         else { throw SuwopError("写真の保存先が一致しません。") }
@@ -79,13 +76,8 @@ extension AppleShell {
         let permit = try NativeMutationSubmission.permit(
             context: context, owner: presentationEpoch, gate: amazonSubmission
         )
-        let result: [StoredAsset] = if let batch {
-            try await appleStore(scope: first.scope).setMetadataBatch(batch, permit: permit)
-        } else {
-            try await appleStore(scope: first.scope).setMetadata(
-                keys, change: data["change"].decode(MetadataChange.self), expected: before, permit: permit
-            )
-        }
+        guard let batch else { throw SuwopError("メタデータの対象がありません。") }
+        let result = try await appleStore(scope: first.scope).setMetadataBatch(batch, permit: permit)
         try context.requireProtectionCurrent()
         return try .from(result)
     }
@@ -107,10 +99,10 @@ extension AppleShell {
             try await apple.trash(assets)
             return .null
         case "appleFavorite":
-            let keys = try data["keys"].decode([AssetKey].self)
-            guard let first = keys.first else { throw SuwopError("写真を選択してください。") }
-            return try await .from(appleStore(scope: first.scope).setFavorite(
-                keys,
+            let expected = try data["expected"].decode([AppleFavoriteWitness].self)
+            guard let first = expected.first else { throw SuwopError("写真を選択してください。") }
+            return try await .from(appleStore(scope: first.key.scope).setFavorite(
+                expected,
                 value: data["value"].decode(Bool.self)
             ))
         default: throw SuwopError("未知の PhotoKit 入出力です。")
@@ -140,7 +132,11 @@ extension AppleShell {
             )))
         case "appleAlbumEdit":
             let key = try data["key"].decode(AlbumKey.self)
-            try await appleStore(scope: key.scope).editAlbum(key, edit: data["edit"].decode(AlbumEdit.self))
+            try await appleStore(scope: key.scope).editAlbum(
+                key,
+                edit: data["edit"].decode(AlbumEdit.self),
+                expectedMembership: data["expectedMembership"].decode(AlbumMembershipExpectation?.self)
+            )
             return .null
         default: throw SuwopError("未知のアルバム入出力です。")
         }

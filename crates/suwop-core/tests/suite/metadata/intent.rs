@@ -278,16 +278,15 @@ fn unreadable_initial_save_keeps_nonpersistent_holds_across_refresh_and_mutators
             Event::SetFavorite {
                 keys: vec![key.clone()],
                 value: true,
+                expected_apple: vec![],
             },
-            Event::SetMetadata {
+            Event::EditMetadata {
                 keys: vec![key.clone()],
-                input: MetadataInput {
-                    action: MetadataAction::SetLocation,
-                    captured_at: None,
-                    time_zone: None,
-                    latitude: Some("1".into()),
-                    longitude: Some("2".into()),
+                edit: MetadataEdit::Location {
+                    latitude: "1".into(),
+                    longitude: "2".into(),
                 },
+                id: "00000000-0000-4000-8000-000000000002".into(),
             },
             Event::TrashApple {
                 keys: vec![key.clone()],

@@ -185,7 +185,7 @@ import UIKit
             guard requested.allSatisfy(keys.contains) else { throw SuwopError("Refusing a non-fixture export.") }
         }
         try shareFence(operation)
-        guard !["appleTrash", "appleImport", "appleFavorite", "appleMetadata", "http"].contains(operation.type) else {
+        guard !["appleTrash", "appleImport", "appleFavorite", "http"].contains(operation.type) else {
             throw SuwopError("Unrequested native mutation / network operation.")
         }
     }

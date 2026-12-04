@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{
     AlbumCreator, AlbumEditor, AlbumReader, CatalogListing, CreatedCopies, DeletionOutcome,
     ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io, ListRequest, ListResult,
-    Listing, ListingRange, MetadataWrite, OriginalExport, OriginalImport, ReadIo, SourceDeletion,
+    Listing, ListingRange, OriginalExport, OriginalImport, ReadIo, SourceDeletion,
     authorize_deletion, authorize_import, submit_deletion,
 };
 use crate::{
@@ -14,7 +14,6 @@ use crate::{
     domain::{
         AssetKey, LibrarySnapshot, ScanAccess, StoredAsset, TransferBundle, apple_import_plan,
     },
-    metadata::MetadataChange,
     transfer_lifecycle::DeletionAttempt,
     workflow::journal::DurableStage,
 };
@@ -168,35 +167,16 @@ impl FavoriteWrite for AppleBackend {
     fn set_favorite<'a>(
         &'a self,
         io: ReadIo<'a>,
-        keys: &'a [AssetKey],
+        _keys: &'a [AssetKey],
         value: bool,
+        expected_apple: &'a [crate::apple_write::AppleFavoriteWitness],
     ) -> Io<'a, Vec<StoredAsset>> {
         Box::pin(async move {
             shell::<Vec<StoredAsset>>(
                 io.ctx(),
                 ShellOperation::AppleFavorite {
-                    keys: keys.to_vec(),
+                    expected: expected_apple.to_vec(),
                     value,
-                },
-            )
-            .await
-        })
-    }
-}
-
-impl MetadataWrite for AppleBackend {
-    fn change_metadata<'a>(
-        &'a self,
-        io: ReadIo<'a>,
-        keys: &'a [AssetKey],
-        change: &'a MetadataChange,
-    ) -> Io<'a, Vec<StoredAsset>> {
-        Box::pin(async move {
-            shell::<Vec<StoredAsset>>(
-                io.ctx(),
-                ShellOperation::AppleMetadata {
-                    keys: keys.to_vec(),
-                    change: change.clone(),
                 },
             )
             .await
@@ -268,6 +248,7 @@ impl AlbumEditor for AppleBackend {
                 ShellOperation::AppleAlbumEdit {
                     key: key.clone(),
                     edit: edit.clone(),
+                    expected_membership: edit.action.expected_membership(),
                 },
             )
             .await

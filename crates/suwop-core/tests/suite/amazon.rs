@@ -953,6 +953,7 @@ fn favorite_updates_are_read_back_from_amazon() -> Result<(), String> {
         Event::SetFavorite {
             keys: vec![key],
             value: true,
+            expected_apple: vec![],
         },
     )?;
     assert_eq!(shell.patches, 1);

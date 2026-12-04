@@ -9,7 +9,9 @@ use suwop_core::{
         TransferReceipt, catalog, verify_source,
     },
     immich::{Asset, HttpResponse, Session, Version},
-    metadata::{MetadataAction, MetadataChange, MetadataInput, normalize, prepare, targets},
+    metadata::{
+        MetadataAction, MetadataChange, MetadataEdit, MetadataInput, normalize, prepare, targets,
+    },
 };
 
 const USER: &str = "22222222-2222-4222-8222-222222222222";
@@ -93,16 +95,7 @@ fn invalid_metadata_cannot_become_a_native_write() {
     input.latitude = Some("0".into());
     inputs.push(input);
     for input in inputs {
-        let core = core(Provider::Apple, ScanAccess::Full);
-        assert!(
-            core.process_event(Event::SetMetadata {
-                keys: vec![asset(Provider::Apple).key],
-                input
-            })
-            .is_empty()
-        );
-        assert!(core.view().error.is_some());
-        assert_eq!(core.view().state.snapshots[0].access, ScanAccess::Full);
+        assert!(normalize(&input).is_err());
     }
     assert!(
         serde_json::from_value::<MetadataInput>(
@@ -233,20 +226,12 @@ struct Native {
 impl Native {
     fn handle(&mut self, operation: &ShellOperation) -> Result<Value, String> {
         match operation {
-            ShellOperation::AppleMetadata { keys, change } => {
-                self.writes += 1;
-                if matches!(self.fault, Fault::Write) {
-                    return Err("unknown native write result".into());
-                }
-                let record = self.apple_record(change);
-                assert_eq!(keys, &vec![record.key.clone()]);
-                let records = match self.fault {
-                    Fault::Missing => vec![],
-                    Fault::Duplicate => vec![record.clone(), record],
-                    _ => vec![record],
-                };
-                serde_json::to_value(records).map_err(|e| e.to_string())
+            ShellOperation::AppleMetadataObserve { keys } => {
+                let before = self.apple_before();
+                assert_eq!(keys, std::slice::from_ref(&before.key));
+                serde_json::to_value([before]).map_err(|e| e.to_string())
             }
+            ShellOperation::AppleMetadataBatchVerified { members } => self.apply_apple(members),
             ShellOperation::AppleScan { scope, .. } => {
                 assert_eq!(scope, "apple");
                 let input = self.input.as_ref().ok_or("missing input")?;
@@ -257,9 +242,17 @@ impl Native {
                 })
                 .map_err(|e| e.to_string())
             }
+            ShellOperation::Wait { .. } => Ok(Value::Null),
+            ShellOperation::ReadStateVersioned => {
+                Ok(json!({"revision":"fixture-only","state":self.saved}))
+            }
             ShellOperation::Persist(state) => {
                 self.persists += 1;
-                if matches!(self.fault, Fault::Persist) {
+                if matches!(self.fault, Fault::Persist)
+                    && state.metadata_operations.last().is_some_and(|op| {
+                        op.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
+                    })
+                {
                     Err("journal failed".into())
                 } else {
                     self.saved = Some(state.clone());
@@ -321,11 +314,41 @@ impl Native {
         }
     }
 
-    fn apple_record(&self, change: &MetadataChange) -> StoredAsset {
+    fn apply_apple(
+        &mut self,
+        members: &[suwop_core::metadata::AppleMetadataMember],
+    ) -> Result<Value, String> {
+        let [member] = members else {
+            return Err("unexpected native batch".into());
+        };
+        assert_eq!(member.before, self.apple_before());
+        self.writes += 1;
+        if matches!(self.fault, Fault::Write) {
+            return Err("unknown native write result".into());
+        }
+        let record = self.apple_record(&member.change);
+        let records = match self.fault {
+            Fault::Missing => vec![],
+            Fault::Duplicate => vec![record.clone(), record],
+            _ => vec![record],
+        };
+        serde_json::to_value(records).map_err(|e| e.to_string())
+    }
+
+    fn apple_before(&self) -> StoredAsset {
         let mut record = self
             .apple_asset
             .clone()
             .unwrap_or_else(|| asset(Provider::Apple));
+        for resource in &mut record.resources {
+            resource.sha1 = None;
+            resource.bytes = None;
+        }
+        record
+    }
+
+    fn apple_record(&self, change: &MetadataChange) -> StoredAsset {
+        let mut record = self.apple_before();
         if !matches!(self.fault, Fault::Value) {
             match change.action {
                 MetadataAction::SetCapturedAt => record.captured_at = change.captured_at,
@@ -336,10 +359,6 @@ impl Native {
             }
         }
         record.revision = "after".into();
-        for resource in &mut record.resources {
-            resource.sha1 = None;
-            resource.bytes = None;
-        }
         match self.fault {
             Fault::Manifest => record.resources[0].id = "changed".into(),
             Fault::Inventory => record.inventory_complete = false,
@@ -360,10 +379,30 @@ fn run(
     provider: Provider,
     input: MetadataInput,
 ) -> Result<(), String> {
-    native.input = Some(input.clone());
-    let mut requests = core.process_event(Event::SetMetadata {
+    let edit = match input.action {
+        MetadataAction::SetCapturedAt => {
+            let zone = input.time_zone.clone().ok_or("missing zone")?;
+            let (local, occurrence) = suwop_core::metadata::time_zone::local(
+                input.captured_at.ok_or("missing date")?,
+                &zone,
+            )?;
+            MetadataEdit::CapturedAt {
+                local,
+                zone,
+                occurrence,
+            }
+        }
+        MetadataAction::SetLocation => MetadataEdit::Location {
+            latitude: input.latitude.clone().ok_or("missing latitude")?,
+            longitude: input.longitude.clone().ok_or("missing longitude")?,
+        },
+        MetadataAction::RemoveLocation => MetadataEdit::RemoveLocation,
+    };
+    native.input = Some(input);
+    let mut requests = core.process_event(Event::EditMetadata {
         keys: vec![asset(provider).key],
-        input,
+        edit,
+        id: "00000000-0000-4000-8000-000000000001".into(),
     });
     while !requests.is_empty() {
         let Effect::Io(mut request) = requests.remove(0);
@@ -398,7 +437,7 @@ fn native_metadata_changes_only_the_selected_field_and_preserves_transfer_histor
         run(&core, &mut native, Provider::Apple, input)?;
         assert!(core.view().error.is_none());
         assert_eq!(native.writes, 1);
-        assert_eq!(native.persists, 1);
+        assert_eq!(native.persists, 2);
         assert_eq!(
             serde_json::to_value(&core.view().state.receipts).map_err(|e| e.to_string())?,
             receipts
@@ -444,24 +483,26 @@ fn uncertain_incomplete_or_unpersisted_native_metadata_disables_writes_without_r
         };
         run(&core, &mut native, Provider::Apple, date_input())?;
         assert_eq!(native.writes, 1);
-        assert_eq!(native.persists, 1);
-        assert!(core.view().error.is_some());
-        assert!(core.view().status.contains("保存済み"));
         assert_eq!(
-            core.view().state.snapshots[0].access,
-            ScanAccess::Unavailable
+            native.persists,
+            if matches!(fault, Fault::Persist) {
+                2
+            } else {
+                1
+            }
         );
-        if matches!(fault, Fault::Persist) {
-            assert!(native.saved.is_none());
-        } else {
-            let saved = native.saved.as_ref().ok_or("invalidation not persisted")?;
-            assert_eq!(saved.snapshots[0].access, ScanAccess::Unavailable);
-            assert_eq!(saved.snapshots[0].assets, [asset(Provider::Apple)]);
-        }
+        assert!(core.view().error.is_some());
+        let saved = native.saved.as_ref().ok_or("missing durable intent")?;
+        assert_eq!(
+            saved.metadata_operations[0].outcome,
+            suwop_core::metadata::MetadataOutcome::SubmittedUnknown
+        );
+        assert_eq!(saved.snapshots[0].assets, [asset(Provider::Apple)]);
         assert!(
-            core.process_event(Event::SetMetadata {
+            core.process_event(Event::EditMetadata {
                 keys: vec![asset(Provider::Apple).key],
-                input: date_input()
+                edit: MetadataEdit::RemoveLocation,
+                id: "00000000-0000-4000-8000-000000000002".into(),
             })
             .is_empty()
         );
@@ -553,8 +594,7 @@ fn metadata_and_normal_refresh_preserve_unified_identity_but_not_the_old_deletio
 }
 
 #[test]
-fn metadata_never_reuses_fingerprints_for_changed_or_incomplete_inventories() -> Result<(), String>
-{
+fn metadata_rejects_changed_or_incomplete_inventories() -> Result<(), String> {
     for fault in [
         Fault::Manifest,
         Fault::Inventory,
@@ -568,23 +608,17 @@ fn metadata_never_reuses_fingerprints_for_changed_or_incomplete_inventories() ->
             ..Native::default()
         };
         run(&core, &mut native, Provider::Apple, date_input())?;
-        assert!(core.view().error.is_none());
-        let record = &core.view().state.snapshots[0].assets[0];
-        assert_eq!(record.revision, "after");
-        if matches!(fault, Fault::FreshFingerprint) {
-            assert_eq!(
-                record.resources[0].sha1.as_deref(),
-                Some("2".repeat(40).as_str())
-            );
-            assert_eq!(record.resources[0].bytes, Some(99));
-        } else {
-            assert!(
-                record
-                    .resources
-                    .iter()
-                    .all(|r| r.sha1.is_none() && r.bytes.is_none())
-            );
-        }
+        assert!(core.view().error.is_some());
+        assert_eq!(native.writes, 1);
+        let saved = native.saved.as_ref().ok_or("missing durable intent")?;
+        assert_eq!(
+            saved.metadata_operations[0].outcome,
+            suwop_core::metadata::MetadataOutcome::SubmittedUnknown
+        );
+        assert_eq!(
+            core.view().state.snapshots[0].assets,
+            [asset(Provider::Apple)]
+        );
     }
     Ok(())
 }
@@ -662,10 +696,15 @@ fn remote_metadata_verifies_ids_ownership_values_and_timezone() -> Result<(), St
             );
         } else {
             assert!(core.view().error.is_some());
-            assert_eq!(
-                core.view().state.snapshots[0].access,
-                ScanAccess::Unavailable
-            );
+            let view = core.view();
+            if writes == 0 {
+                assert!(view.metadata_operations.is_empty());
+            } else {
+                assert_eq!(
+                    view.metadata_operations[0].outcome,
+                    suwop_core::metadata::MetadataOutcome::SubmittedUnknown
+                );
+            }
         }
         assert_eq!(core.view().state.receipts.len(), 1);
     }

@@ -357,9 +357,9 @@ impl Runtime<'_> {
                 }
             } else if let Some(change) = member.change()? {
                 let registry = self.registry();
-                let writer = registry
-                    .metadata(provider)
-                    .ok_or("変更経路がありません。")?;
+                let writer = registry.metadata(provider).ok_or_else(|| {
+                    registry.missing(provider, crate::provider::Ability::Metadata)
+                })?;
                 *submitted = true;
                 writer
                     .change_metadata(self.read_io(), std::slice::from_ref(key), &change)

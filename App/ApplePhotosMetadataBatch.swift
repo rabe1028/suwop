@@ -48,14 +48,15 @@ extension ApplePhotosStore {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
             throw SuwopError("メタデータ変更にはフルアクセスが必要です。")
         }
-        return try members.map { member in
-            let asset = try fetch(member.before.key.assetID)
-            let observed = try describe(asset, scope: scope, fullAccess: true)
-            guard !asset.isHidden, asset.canPerform(.properties),
-                  member.before.appleVisibility == .visible,
-                  observed.key == member.before.key, observed.revision == member.before.revision
-            else { throw SuwopError("写真が変更されたためメタデータを書き換えません。") }
-            return asset
+        let assets = members.compactMap { try? fetch($0.before.key.assetID) }
+        _ = try CoreBridge.utility(24, input: .object([
+            "type": .string("metadata"),
+            "expected": .from(members.map(\.before)),
+            "observed": .from(assets.map { try describe($0, scope: scope, fullAccess: true) }),
+        ]))
+        guard assets.allSatisfy({ $0.canPerform(.properties) }) else {
+            throw SuwopError("選択した写真のメタデータを変更できません。")
         }
+        return assets
     }
 }
