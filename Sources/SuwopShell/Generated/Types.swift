@@ -21,10 +21,8 @@ extension ShellOperation {
         case `appleImport`
         case `appleImportReadback`
         case `appleImportStaged`
-        case `appleMetadata`
         case `appleMetadataBatchVerified`
         case `appleMetadataObserve`
-        case `appleMetadataVerified`
         case `appleReversionInspect`
         case `appleRevert`
         case `appleScan`
@@ -240,6 +238,11 @@ public struct AlbumKey: Codable, Sendable {
     }
 }
 
+public enum AlbumMembershipExpectation: String, Codable, CaseIterable, Sendable {
+    case `absent`
+    case `present`
+}
+
 public enum AlbumMembershipObservation: String, Codable, CaseIterable, Sendable {
     case `notChecked`
     case `noAccessibleMemberships`
@@ -442,6 +445,15 @@ public struct AppleAdjustment: Codable, Sendable {
     }
 }
 
+public struct AppleAlbumMemberObservation: Codable, Sendable {
+    public var isMember: Bool
+    public var key: AssetKey
+    public init(isMember: Bool, key: AssetKey) {
+        self.isMember = isMember
+        self.key = key
+    }
+}
+
 public struct AppleEditInput: Codable, Sendable {
     public var adjustment: AppleAdjustment?
     public var asset: StoredAsset
@@ -490,6 +502,17 @@ public struct AppleFacts: Codable, Sendable {
         self.fullAccess = fullAccess
         self.live = live
         self.shared = shared
+    }
+}
+
+public struct AppleFavoriteWitness: Codable, Sendable {
+    public var isFavorite: Bool
+    public var key: AssetKey
+    public var revision: String
+    public init(isFavorite: Bool = false, key: AssetKey, revision: String) {
+        self.isFavorite = isFavorite
+        self.key = key
+        self.revision = revision
     }
 }
 
@@ -2654,21 +2677,6 @@ public enum MetadataEdit: Codable, Sendable {
             try values.encode("description", forKey: .type)
             try values.encode(data, forKey: .data)
         }
-    }
-}
-
-public struct MetadataInput: Codable, Sendable {
-    public var action: MetadataAction
-    public var capturedAt: Date?
-    public var latitude: String?
-    public var longitude: String?
-    public var timeZone: String?
-    public init(action: MetadataAction, capturedAt: Date? = nil, latitude: String? = nil, longitude: String? = nil, timeZone: String? = nil) {
-        self.action = action
-        self.capturedAt = capturedAt
-        self.latitude = latitude
-        self.longitude = longitude
-        self.timeZone = timeZone
     }
 }
 

@@ -486,11 +486,6 @@ pub enum ShellOperation {
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PlayMedia { plan: crate::media::PlaybackPlan },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    AppleMetadataVerified {
-        before: Vec<crate::domain::StoredAsset>,
-        change: crate::metadata::MetadataChange,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleMetadataBatchVerified {
         members: Vec<crate::metadata::AppleMetadataMember>,
     },
@@ -565,13 +560,8 @@ pub enum ShellOperation {
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleFavorite {
-        keys: Vec<crate::domain::AssetKey>,
+        expected: Vec<crate::apple_write::AppleFavoriteWitness>,
         value: bool,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    AppleMetadata {
-        keys: Vec<crate::domain::AssetKey>,
-        change: crate::metadata::MetadataChange,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleEditOpen {
@@ -607,6 +597,8 @@ pub enum ShellOperation {
     AppleAlbumEdit {
         key: crate::albums::AlbumKey,
         edit: crate::albums::AlbumEdit,
+        #[serde(rename = "expectedMembership")]
+        expected_membership: Option<crate::albums::AlbumMembershipExpectation>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ImportHttp { request: HttpRequest },
@@ -1216,10 +1208,6 @@ pub enum Event {
         provider: Provider,
         edit: crate::albums::CollectionEdit,
     },
-    SetMetadata {
-        keys: Vec<crate::domain::AssetKey>,
-        input: crate::metadata::MetadataInput,
-    },
     Play {
         keys: Vec<crate::domain::AssetKey>,
         id: String,
@@ -1310,6 +1298,8 @@ pub enum Event {
     SetFavorite {
         keys: Vec<crate::domain::AssetKey>,
         value: bool,
+        #[serde(default, rename = "expectedApple")]
+        expected_apple: Vec<crate::apple_write::AppleFavoriteWitness>,
     },
     Initialize {
         scope: String,

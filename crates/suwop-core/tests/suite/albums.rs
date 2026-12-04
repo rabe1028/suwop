@@ -2,7 +2,10 @@ use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    albums::{AlbumAction, AlbumEdit, AlbumKey, AlbumPermissions, AlbumSnapshot, StoredAlbum},
+    albums::{
+        AlbumAction, AlbumEdit, AlbumKey, AlbumMembershipExpectation, AlbumPermissions,
+        AlbumSnapshot, StoredAlbum,
+    },
     app::{
         ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
         Suwop,
@@ -126,7 +129,19 @@ impl Native {
                         self.snapshot.albums.push(created.clone());
                         serde_json::to_value(created)
                     }
-                    ShellOperation::AppleAlbumEdit { key, edit } => {
+                    ShellOperation::AppleAlbumEdit {
+                        key,
+                        edit,
+                        expected_membership,
+                    } => {
+                        assert_eq!(
+                            *expected_membership,
+                            match edit.action {
+                                AlbumAction::Add => Some(AlbumMembershipExpectation::Absent),
+                                AlbumAction::Remove => Some(AlbumMembershipExpectation::Present),
+                                AlbumAction::Rename | AlbumAction::Delete => None,
+                            }
+                        );
                         self.writes += 1;
                         if !self.ignore_write {
                             if matches!(edit.action, AlbumAction::Delete) {
@@ -806,4 +821,79 @@ fn indexed_album_large_library_comparison() -> Result<(), std::io::Error> {
         .to_string(),
     )?;
     Ok(())
+}
+
+#[test]
+fn stale_apple_album_add_does_not_submit_a_write() -> Result<(), String> {
+    let core = core();
+    let mut native = Native::new();
+    native.snapshot.albums[0].members.push(photo_key());
+    native.run(&core, edit(AlbumAction::Add, vec![photo_key()], None))?;
+    assert_eq!(
+        native.writes, 0,
+        "adding a photo already in the album must not submit"
+    );
+    assert!(
+        core.view()
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("一覧を更新"))
+    );
+    Ok(())
+}
+
+#[test]
+fn apple_album_membership_decision_requires_current_album_asset_and_membership() {
+    use suwop_core::apple_write::{AppleAlbumMemberObservation, AppleWriteCheck};
+    let album = album().key;
+    let key = photo_key();
+    let mut wrong_album = album.clone();
+    wrong_album.album_id = "replaced".into();
+    let mut wrong_key = key.clone();
+    wrong_key.asset_id = "replaced".into();
+    for expected_member in [false, true] {
+        let observation = |key, is_member| vec![AppleAlbumMemberObservation { key, is_member }];
+        for (observed_album, observed, accepted) in [
+            (
+                Some(album.clone()),
+                observation(key.clone(), expected_member),
+                true,
+            ),
+            (
+                Some(album.clone()),
+                observation(key.clone(), !expected_member),
+                false,
+            ),
+            (Some(album.clone()), vec![], false),
+            (None, observation(key.clone(), expected_member), false),
+            (
+                Some(wrong_album.clone()),
+                observation(key.clone(), expected_member),
+                false,
+            ),
+            (
+                Some(album.clone()),
+                observation(wrong_key.clone(), expected_member),
+                false,
+            ),
+        ] {
+            let result = AppleWriteCheck::AlbumMembership {
+                album: album.clone(),
+                observed_album,
+                keys: vec![key.clone()],
+                expected_membership: if expected_member {
+                    AlbumMembershipExpectation::Present
+                } else {
+                    AlbumMembershipExpectation::Absent
+                },
+                observed,
+            }
+            .validate();
+            if accepted {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert!(result.is_err_and(|message| message.contains("一覧を更新")));
+            }
+        }
+    }
 }

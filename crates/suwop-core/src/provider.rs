@@ -330,6 +330,7 @@ pub(crate) trait FavoriteWrite: Send + Sync {
         io: ReadIo<'a>,
         keys: &'a [AssetKey],
         value: bool,
+        expected_apple: &'a [crate::apple_write::AppleFavoriteWitness],
     ) -> Io<'a, Vec<StoredAsset>>;
 }
 
@@ -395,7 +396,7 @@ impl Abilities {
             import: Some(b.clone() as Arc<dyn OriginalImport>),
             deletion: Some(b.clone() as Arc<dyn SourceDeletion>),
             favorite: Some(b.clone() as Arc<dyn FavoriteWrite>),
-            metadata: Some(b.clone() as Arc<dyn MetadataWrite>),
+            metadata: None,
             album_read: Some(b.clone() as Arc<dyn AlbumReader>),
             album_create: Some(b.clone() as Arc<dyn AlbumCreator>),
             album_edit: Some(b as Arc<dyn AlbumEditor>),
@@ -586,7 +587,9 @@ mod tests {
             Ability::OriginalImport => registry.import(provider).is_some(),
             Ability::SourceDeletion => registry.deletion(provider).is_some(),
             Ability::Favorite => registry.favorites(provider).is_some(),
-            Ability::Metadata => registry.metadata(provider).is_some(),
+            Ability::Metadata => {
+                provider == Provider::Apple || registry.metadata(provider).is_some()
+            }
             Ability::AlbumRead => registry.album_reader(provider).is_some(),
             Ability::AlbumCreate => registry.album_creator(provider).is_some(),
             Ability::AlbumEdit => registry.album_editor(provider).is_some(),

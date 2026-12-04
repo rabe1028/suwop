@@ -59,6 +59,30 @@ pub enum AlbumAction {
     Delete,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum AlbumMembershipExpectation {
+    Absent,
+    Present,
+}
+
+impl AlbumMembershipExpectation {
+    pub(crate) fn matches(self, is_member: bool) -> bool {
+        is_member == (self == Self::Present)
+    }
+}
+
+impl AlbumAction {
+    pub(crate) fn expected_membership(&self) -> Option<AlbumMembershipExpectation> {
+        match self {
+            Self::Add => Some(AlbumMembershipExpectation::Absent),
+            Self::Remove => Some(AlbumMembershipExpectation::Present),
+            Self::Rename | Self::Delete => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -107,7 +131,9 @@ pub fn validate_edit(album: &StoredAlbum, edit: &AlbumEdit) -> Result<(), String
             {
                 return Err("アルバムと写真の保存先が異なります。".into());
             }
-            if matches!(edit.action, AlbumAction::Remove)
+            if album.key.provider == Provider::Apple {
+                crate::apple_write::validate_album_intent(album, edit)?;
+            } else if matches!(edit.action, AlbumAction::Remove)
                 && edit.keys.iter().any(|key| !album.members.contains(key))
             {
                 return Err("アルバムの所属が変わっています。一覧を更新してください。".into());

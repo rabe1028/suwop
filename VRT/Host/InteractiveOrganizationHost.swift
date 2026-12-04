@@ -107,7 +107,7 @@ import UIKit
             ))
         case "appleAlbums": return try .from(AlbumSnapshot(access: .full, provider: .apple, scope: Self.scope))
         case "appleFavorite":
-            let keys = try (operation.data ?? .null)["keys"].decode([AssetKey].self)
+            let keys = try (operation.data ?? .null)["expected"].decode([AppleFavoriteWitness].self).map(\.key)
             let value = try (operation.data ?? .null)["value"].decode(Bool.self)
             favoriteWrites += 1
             favoriteKeys = keys.map(\.assetID).sorted().joined(separator: ",")

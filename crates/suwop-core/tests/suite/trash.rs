@@ -751,6 +751,7 @@ fn refreshing_a_pending_restore_does_not_unlock_favorites_or_album_membership() 
         Event::SetFavorite {
             keys: vec![key()],
             value: false,
+            expected_apple: vec![],
         },
         Event::EditAlbum {
             key: AlbumKey {

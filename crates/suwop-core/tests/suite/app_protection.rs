@@ -1006,6 +1006,7 @@ fn ambiguous_actual_protect_write_cannot_be_overwritten_by_unrelated_work_before
         Event::SetFavorite {
             keys: vec![unrelated_key.clone()],
             value: true,
+            expected_apple: vec![],
         },
         Event::Copy {
             keys: vec![unrelated_key],

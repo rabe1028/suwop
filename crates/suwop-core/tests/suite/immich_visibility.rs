@@ -610,6 +610,7 @@ fn ambiguous_initial_persist_fences_every_ordinary_mutation_until_recovery() -> 
         Event::SetFavorite {
             keys: vec![key()],
             value: true,
+            expected_apple: vec![],
         },
     )?;
     assert_eq!(shell.ordinary_writes, 0);

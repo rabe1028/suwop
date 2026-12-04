@@ -124,9 +124,9 @@ impl Shell {
             } else {
                 "44444444-4444-4444-8444-444444444444"
             })),
-            ShellOperation::AppleFavorite { keys, value } => {
+            ShellOperation::AppleFavorite { expected, value } => {
                 for a in &mut self.source.assets {
-                    if keys.contains(&a.key) {
+                    if expected.iter().any(|witness| witness.key == a.key) {
                         a.is_favorite = value;
                         a.revision = "favorite-changed".into();
                     }
@@ -1129,7 +1129,14 @@ fn favorite_updates_the_native_library_and_persists_without_deleting() -> Result
         },
     )?;
     let keys = shell.source.assets.iter().map(|a| a.key.clone()).collect();
-    shell.run(&core, Event::SetFavorite { keys, value: true })?;
+    shell.run(
+        &core,
+        Event::SetFavorite {
+            keys,
+            value: true,
+            expected_apple: shell.source.assets.iter().map(Into::into).collect(),
+        },
+    )?;
     assert!(core.view().error.is_none());
     assert!(shell.source.assets[0].is_favorite);
     assert!(core.view().photos[0].assets[0].is_favorite);
@@ -1253,7 +1260,8 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
         assert!(
             core.process_event(Event::SetFavorite {
                 keys: vec![saved.key.clone()],
-                value: true
+                value: true,
+                expected_apple: vec![(&saved).into()]
             })
             .is_empty()
         );
@@ -1376,6 +1384,7 @@ fn favorite_checks_all_scopes_before_any_mutation() -> Result<(), String> {
         Event::SetFavorite {
             keys: vec![shell.source.assets[0].key.clone(), missing],
             value: true,
+            expected_apple: vec![(&shell.source.assets[0]).into()],
         },
     )?;
     assert!(core.view().error.is_some());

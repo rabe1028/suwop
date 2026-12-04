@@ -44,3 +44,98 @@ final class CollectionSubmissionTests: XCTestCase {
         ))
     }
 }
+
+final class AppleWriteSubmissionTests: XCTestCase {
+    @MainActor func testFavoriteRefetchRejectsAStaleMemberBeforeAnyWrite() async throws {
+        let first = photo("first")
+        let second = photo("second")
+        let expected = [first, second].map {
+            AppleFavoriteWitness(isFavorite: $0.isFavorite, key: $0.key, revision: $0.revision)
+        }
+        var changed = second
+        changed.isFavorite = true
+        try await assertChange(
+            expected: true, before: [first, changed], inBlock: [first, second]
+        ) { observed in
+            try .object(["type": .string("favorite"), "expected": .from(expected), "observed": .from(observed)])
+        }
+        try await assertChange(
+            expected: false, before: [first, second], inBlock: [first, changed]
+        ) { observed in
+            try .object(["type": .string("favorite"), "expected": .from(expected), "observed": .from(observed)])
+        }
+    }
+
+    @MainActor func testAlbumRefetchRejectsStaleMembershipAndMissingObjects() async throws {
+        let key = photo("first").key
+        let album = AlbumKey(provider: .apple, scope: key.scope, albumID: "album")
+        for expectedMember in [false, true] {
+            let matches = AlbumFacts(
+                album: album,
+                members: [AppleAlbumMemberObservation(isMember: expectedMember, key: key)]
+            )
+            let stale = AlbumFacts(
+                album: album,
+                members: [AppleAlbumMemberObservation(isMember: !expectedMember, key: key)]
+            )
+            for (facts, accepted) in [
+                (matches, true), (stale, false), (AlbumFacts(album: nil, members: matches.members), false),
+                (AlbumFacts(album: album, members: []), false),
+            ] {
+                try await assertChange(expected: accepted, before: matches, inBlock: facts) { observed in
+                    try .object([
+                        "type": .string("albumMembership"), "album": .from(album),
+                        "observedAlbum": .from(observed.album),
+                        "keys": .from([key]),
+                        "expectedMembership": .from(expectedMember ? AlbumMembershipExpectation.present : .absent),
+                        "observed": .from(observed.members),
+                    ])
+                }
+            }
+        }
+    }
+
+    private struct AlbumFacts: Sendable {
+        let album: AlbumKey?
+        let members: [AppleAlbumMemberObservation]
+    }
+
+    private func photo(_ id: String) -> StoredAsset {
+        StoredAsset(
+            appleVisibility: .visible,
+            key: AssetKey(provider: .apple, scope: "fixture", assetID: id),
+            name: "photo.jpg",
+            revision: "seen",
+            resources: []
+        )
+    }
+
+    @MainActor private func assertChange<Facts: Sendable>(
+        expected: Bool, before: Facts, inBlock: Facts, check: @escaping @Sendable (Facts) throws -> JSONValue
+    ) async throws {
+        let facts = OSAllocatedUnfairLock(initialState: before)
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        do {
+            try await ApplePhotosStore.performWitnessedChange {
+                events.withLock { $0.append("refetch") }
+                return try ((), check(facts.withLock { $0 }))
+            } apply: { _ in
+                events.withLock { $0.append("write") }
+            } submit: { changes, completion in
+                events.withLock { $0.append("submit") }
+                facts.withLock { $0 = inBlock }
+                changes()
+                events.withLock { $0.append("complete") }
+                completion(true, nil)
+            }
+            XCTAssertTrue(expected, "stale mutation must return an error")
+        } catch {
+            XCTAssertFalse(expected, "current mutation failed: \(error)")
+            XCTAssertTrue(error.localizedDescription.contains("一覧を更新"), "unexpected error: \(error)")
+        }
+        XCTAssertEqual(
+            events.withLock { $0 },
+            expected ? ["submit", "refetch", "write", "complete"] : ["submit", "refetch", "complete"]
+        )
+    }
+}

@@ -336,6 +336,7 @@ fn callback_loss_and_outcome_persist_failure_survive_restart_without_replay_or_a
             Event::SetFavorite {
                 keys: vec![photo("one").key],
                 value: false,
+                expected_apple: vec![(&photo("one")).into()],
             },
         )?;
         assert!(restarted.view().error.is_some());
@@ -435,6 +436,7 @@ fn pending_journal_fences_counterparts_but_allows_unrelated_keys_and_rejects_cor
         Event::SetFavorite {
             keys: vec![remote],
             value: false,
+            expected_apple: vec![],
         },
     )?;
     assert!(
@@ -448,6 +450,7 @@ fn pending_journal_fences_counterparts_but_allows_unrelated_keys_and_rejects_cor
     let effects = unrelated.process_event(Event::SetFavorite {
         keys: vec![photo("two").key],
         value: false,
+        expected_apple: vec![(&photo("two")).into()],
     });
     assert!(effects.iter().any(|e| matches!(e, Effect::Io(r) if matches!(r.operation, ShellOperation::AppleFavorite { .. }))));
     for mode in 0..4 {
