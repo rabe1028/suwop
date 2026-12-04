@@ -14,6 +14,8 @@ TARGETS = (
     "aarch64-apple-ios",
     "aarch64-apple-ios-sim",
 )
+CI_WORKFLOW = ".github/workflows/ci.yml"
+ACTION_MANIFEST = re.compile(rb"\.github/actions/[A-Za-z0-9][A-Za-z0-9_.-]*/action\.ya?ml")
 BUILD_INPUTS = (
     "Cargo.toml",
     "Cargo.lock",
@@ -26,7 +28,7 @@ BUILD_INPUTS = (
     "scripts/build-rust-apple.sh",
     "scripts/apple_slices.py",
     ".github/actions/setup-ci/action.yml",
-    ".github/workflows/ci.yml",
+    CI_WORKFLOW,
 )
 BUILD_RECEIPT = "build-inputs.json"
 EXTERNAL_BUILD_INPUTS = (
@@ -152,15 +154,64 @@ def apple_compiler_key():
     return hashlib.sha256(versions).hexdigest()
 
 
-def build_key(commit, sdk, *, additional_inputs=(), targets=TARGETS):
+def release_workflow_identity(commit, source):
+    paths = [CI_WORKFLOW]
+    for entry in source.split(b"\0"):
+        _, _, path = entry.partition(b"\t")
+        if ACTION_MANIFEST.fullmatch(path):
+            paths.append(path.decode("ascii"))
+
+    # The optional system parser belongs to the identified macOS runner image.
+    # A missing or incompatible parser must leave the normal compile path available.
+    try:
+        documents = {
+            path: subprocess.check_output(  # noqa: S603 - full SHA and fixed path patterns
+                ["/usr/bin/git", "show", f"{commit}:{path}"]
+            ).decode("utf-8")
+            for path in paths
+        }
+        return subprocess.check_output(  # noqa: S603 - fixed system parser and tracked program
+            ["/usr/bin/ruby", str(Path(__file__).with_name("apple-release-workflow.rb"))],
+            input=json.dumps(documents).encode("utf-8"),
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            timeout=5,
+        )
+    except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
+        return None
+
+
+def build_key(commit, sdk, *, additional_inputs=(), targets=TARGETS, release=False):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Expected a full source revision")
     if not re.fullmatch(r"[0-9a-f]{64}", sdk):
         raise ValueError("Expected the Apple SDK fingerprint from this runner")
     require_bundled_inputs()
-    source = subprocess.check_output(  # noqa: S603 - full SHA and fixed paths
-        ["/usr/bin/git", "ls-tree", "-r", "-z", commit, "--", *BUILD_INPUTS, *additional_inputs]
-    )
+    command = ["/usr/bin/git", "ls-tree", "-r", "-z", commit]
+    workflow = None
+    if release:
+        inputs = [path for path in BUILD_INPUTS if path != CI_WORKFLOW]
+        # Include manifests and scripts for all local composites in the tracked action directory.
+        command.extend(
+            (
+                "--",
+                *inputs,
+                ".github/actions",
+                "scripts/apple-release-workflow.rb",
+                *additional_inputs,
+            )
+        )
+    else:
+        command.extend(("--", *BUILD_INPUTS, *additional_inputs))
+    source = subprocess.check_output(command)  # noqa: S603 - validated SHA and fixed paths
+    if release and any(
+        entry.startswith((b"120000 ", b"160000 ")) and b"\t.github/actions" in entry
+        for entry in source.split(b"\0")
+    ):
+        raise ValueError("Release slice reuse requires self-contained local actions")
+    if release:
+        workflow = release_workflow_identity(commit, source)
+        if not workflow:
+            raise ValueError("Release slice reuse requires a supported pinned workflow")
     versions = apple_compiler_versions()
     for tool in ("rustc", "cargo"):
         executable = shutil.which(tool)
@@ -184,14 +235,28 @@ def build_key(commit, sdk, *, additional_inputs=(), targets=TARGETS):
             )
         },
     }
+    if workflow:
+        context["release_workflow"] = hashlib.sha256(workflow).hexdigest()
     digest = hashlib.sha256(source + b"\0" + json.dumps(context, sort_keys=True).encode())
     return digest.hexdigest()
 
 
 def record_build(root, commit, sdk):
     digests = verify(root, commit)
-    receipt = {"producer": commit, "inputs": build_key(commit, sdk), "slices": digests}
-    (root / BUILD_RECEIPT).write_text(json.dumps(receipt) + "\n")
+    path = root / BUILD_RECEIPT
+    path.unlink(missing_ok=True)
+    try:
+        key = build_key(commit, sdk, release=True)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Exact-revision packaging still uses the verified libraries and slice manifests.
+        return False
+    receipt = {
+        "producer": commit,
+        "inputs": key,
+        "slices": digests,
+    }
+    path.write_text(json.dumps(receipt) + "\n")
+    return True
 
 
 def verify_equivalent(root, checkout, producer, sdk):
@@ -200,7 +265,12 @@ def verify_equivalent(root, checkout, producer, sdk):
         raise ValueError("Expected the original main build SHA")
     digests = verify(root, producer)
     receipt = json.loads((root / BUILD_RECEIPT).read_text())
-    if receipt != {"producer": producer, "inputs": build_key(checkout, sdk), "slices": digests}:
+    expected = {
+        "producer": producer,
+        "inputs": build_key(checkout, sdk, release=True),
+        "slices": digests,
+    }
+    if receipt != expected:
         raise ValueError(
             "Release slice build inputs differ from this checkout or slice digests changed"
         )
@@ -217,9 +287,13 @@ def main():
     elif sys.argv[1:] == ["verify"]:
         verify(root, commit)
     elif len(sys.argv) == 3 and sys.argv[1] == "record-build":
-        record_build(root, commit, sys.argv[2])
+        if not record_build(root, commit, sys.argv[2]):
+            print(
+                "::warning::Release cache receipt unavailable for the freshly built slices.",
+                file=sys.stderr,
+            )
     elif len(sys.argv) == 3 and sys.argv[1] == "build-key":
-        print(build_key(commit, sys.argv[2]))
+        print(build_key(commit, sys.argv[2], release=True))
     elif len(sys.argv) == 4 and sys.argv[1] == "verify-equivalent":
         verify_equivalent(root, commit, sys.argv[2], sys.argv[3])
     else:

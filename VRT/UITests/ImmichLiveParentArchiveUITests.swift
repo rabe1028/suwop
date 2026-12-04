@@ -11,21 +11,39 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
 
     @MainActor private func exerciseParent(largeText: Bool) {
         let app = XCUIApplication()
+        // Set the override to 0 to run the original entry journey.
+        let opensCancellation = largeText
+            && ProcessInfo.processInfo.environment["SUWOP_TEST_LIVE_PARENT_CANCEL"] != "0"
         // Closing the viewer and reopening a gallery photo needs UIKit's animated
         // dismissal; without animations the gallery once stayed unhittable.
-        app
-            .launchArguments = ["--immich-archive-fixture", "--archive-live-parent", "--ui-test-animations"] +
-            (largeText ? ["--large-text"] : [])
+        app.launchArguments = ["--immich-archive-fixture", "--archive-live-parent", "--ui-test-animations"]
+            + (largeText ? ["--large-text"] : [])
+            + (opensCancellation ? ["--start-at-live-parent-cancellation"] : [])
         app.launch()
-        openChange(in: app, destination: "アーカイブ")
-        assertDisclosure(in: app, largeText: largeText)
+        if !opensCancellation {
+            openChange(in: app, destination: "アーカイブ")
+        }
+        assertDisclosure(in: app, destination: "アーカイブ", largeText: largeText, captureTitle: largeText)
         app.buttons["cancelImmichArchive"].tap()
         XCTAssertTrue(app.buttons["confirmImmichArchive"].waitForNonExistence(timeout: 10))
-        app.buttons["写真を閉じる"].tap()
+        let closeViewer = app.buttons["写真を閉じる"]
+        guard closeViewer.waitUntilReady(timeout: 10) else {
+            XCTFail("Cancelling the prompt must return to a closable photo viewer")
+            return
+        }
+        closeViewer.tap()
+        XCTAssertTrue(closeViewer.waitUntilAbsent(timeout: 10))
+        let busy = app.staticTexts["archiveFixtureBusy"]
+        guard waitUntilUI(timeout: 10, condition: { busy.exists && busy.label == "busy=0" }) else {
+            XCTFail("Cancelling the confirmation must finish before checking the archive state")
+            return
+        }
         expect("attempts=0", id: "archiveFixtureAttempts", in: app)
+        expect("writes=0", id: "archiveFixtureWrites", in: app)
+        expect("source=timeline", id: "archiveFixtureSource", in: app)
         for (destination, count) in [("アーカイブ", 1), ("タイムライン", 2)] {
             openChange(in: app, destination: destination)
-            assertDisclosure(in: app, largeText: largeText)
+            assertDisclosure(in: app, destination: destination, largeText: largeText)
             let action = app.buttons["confirmImmichArchive"]
             XCTAssertEqual(action.label, destination + "へ変更")
             action.tap()
@@ -90,13 +108,28 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         XCTAssertTrue(app.frame.contains(element.frame))
     }
 
-    @MainActor private func assertDisclosure(in app: XCUIApplication, largeText: Bool) {
+    @MainActor private func assertDisclosure(
+        in app: XCUIApplication, destination: String, largeText: Bool, captureTitle: Bool = false
+    ) {
         let text = app.staticTexts["immichArchiveSelectedItemDisclosure"]
         XCTAssertTrue(text.existsOrWait(timeout: 10))
         XCTAssertTrue(text.label.contains("選択した項目の Immich の表示先だけを変更します。"))
         XCTAssertTrue(text.label.contains("関連する写真や動画の表示先は変わりません。"))
         if largeText {
-            app.scrollViews.firstMatch.swipeUp()
+            let scroll = app.scrollViews.firstMatch
+            let title = app.staticTexts["immichArchiveConfirmationTitle"]
+            XCTAssertTrue(title.existsOrWait(timeout: 10))
+            let titleFrame = title.frame
+            XCTAssertFalse(titleFrame.isEmpty)
+            XCTAssertTrue(title.isHittable && app.frame.contains(titleFrame))
+            XCTAssertEqual(title.label, destination + "へ変更しますか？")
+            if captureTitle {
+                let image = XCTAttachment(screenshot: app.screenshot())
+                image.name = "selected-Live-parent-AX3-titleBeforeScroll"
+                image.lifetime = .keepAlways
+                add(image)
+            }
+            scroll.swipeUp()
         }
         for id in ["confirmImmichArchive", "cancelImmichArchive"] {
             let button = app.buttons[id]

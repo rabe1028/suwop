@@ -200,7 +200,8 @@ jobs:
             bash scripts/build-rust-apple.sh --slices
             printf 'package-args=--package\n' >> "$GITHUB_OUTPUT"
             # Later runs only restore verified slices from main pushes.
-            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && -n "$key" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && -n "$key" &&
+                -s Generated/RustSlices/build-inputs.json ]]; then
               printf 'artifact-name=apple-release-slices-%s-%s-%s\n' \
                 "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$key" >> "$GITHUB_OUTPUT"
             fi
