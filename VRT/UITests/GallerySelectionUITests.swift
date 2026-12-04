@@ -11,7 +11,8 @@ final class GallerySelectionUITests: XCTestCase {
 
     @MainActor private func selectionTransitions(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-fixture"] + (large ? ["--large-text"] : [])
+        app.launchArguments = ["--organization-fixture", "--gallery-selection-transitions"]
+            + (large ? ["--large-text"] : [])
         app.launch()
         defer { app.terminate() }
         let first = app.buttons["photo-a"]
@@ -23,11 +24,11 @@ final class GallerySelectionUITests: XCTestCase {
         count(1, in: app)
         selected(first, true)
 
-        guard fixtureAction("fixtureMerge", in: app) else { return }
+        guard advanceInventory(in: app, expecting: "1:merged") else { return }
         assertPresence(second, expected: false)
         count(0, in: app)
         selected(first, false)
-        guard fixtureAction("fixtureSplit", in: app) else { return }
+        guard advanceInventory(in: app, expecting: "2:split") else { return }
         assertPresence(second)
         count(0, in: app)
         selected(first, false)
@@ -52,21 +53,22 @@ final class GallerySelectionUITests: XCTestCase {
         selected(second, false)
         favorite(in: app, expected: "a")
 
-        guard fixtureAction("fixtureMerge", in: app) else { return }
+        guard advanceInventory(in: app, expecting: "3:merged") else { return }
         assertPresence(second, expected: false)
         count(0, in: app)
         first.tap() // An explicit action may select every current physical member.
         count(1, in: app)
         favorite(in: app, expected: "a,b")
-        guard fixtureAction("fixtureSplit", in: app) else { return }
+        guard advanceInventory(in: app, expecting: "4:split") else { return }
         assertPresence(second)
         count(2, in: app)
         selected(first, true)
         selected(second, true)
-        guard fixtureAction("fixtureRevoke", in: app) else { return }
+        guard advanceInventory(in: app, expecting: "5:revoked") else { return }
         assertPresence(first, expected: false)
         count(0, in: app)
-        guard fixtureAction("fixtureRestore", in: app) else { return }
+        // With access restored, Refresh requests a preview before the full catalog.
+        guard advanceInventory(in: app, expecting: "6:separate", previews: 1) else { return }
         assertPresence(first)
         selected(first, false)
         selected(second, false)
@@ -77,31 +79,26 @@ final class GallerySelectionUITests: XCTestCase {
         add(evidence)
     }
 
-    @MainActor private func fixtureAction(_ identifier: String, in app: XCUIApplication) -> Bool {
-        let menu = app.buttons["organizationFixtureActions"]
-        let button = app.buttons[identifier]
-        guard menu.waitUntilReady(timeout: 10) else {
-            XCTFail("The organization fixture menu did not become hittable")
-            return false
-        }
-        menu.tap()
-        var previousFrame: CGRect?
-        let ready = waitUntilUI(timeout: 10) {
-            guard button.exists, button.isEnabled, button.isHittable else {
-                previousFrame = nil
-                return false
-            }
-            let frame = button.frame
-            defer { previousFrame = frame }
-            return !frame.isEmpty && previousFrame == frame
-        }
-        guard ready else {
-            XCTFail("The organization fixture action \(identifier) did not settle")
+    @MainActor private func advanceInventory(
+        in app: XCUIApplication,
+        expecting receipt: String,
+        previews: Int = 0
+    ) -> Bool {
+        let expected = "\(receipt):full=1:preview=\(previews)"
+        let button = app.buttons["fixtureAdvanceSelectionInventory"]
+        guard button.waitUntilReady(timeout: 10) else {
+            XCTFail("The Gallery selection fixture could not start transition \(receipt)")
             return false
         }
         button.tap()
-        guard button.waitUntilAbsent(timeout: 10) else {
-            XCTFail("The organization fixture menu did not dismiss after tapping \(identifier)")
+        let witness = app.staticTexts["fixtureNativeContentSize"]
+        var received: String?
+        let finished = waitUntilUI(timeout: 10) {
+            received = witness.value as? String
+            return received == expected || received?.hasPrefix("failed:") == true
+        }
+        guard finished, received == expected else {
+            XCTFail("Expected Gallery selection fixture receipt \(expected), got \(received ?? "none")")
             return false
         }
         return true

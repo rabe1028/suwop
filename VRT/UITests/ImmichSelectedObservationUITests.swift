@@ -12,13 +12,15 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func exerciseSelectedObservation(largeText: Bool) async throws {
-        let app = launch(lost: true, largeText: largeText, selectedLinked: true)
+        let app = launch(lost: true, largeText: largeText, selectedLinked: true, startAtLockConfirmation: true)
         defer { app.terminate() }
-        startLockFromViewer(app)
-        authenticate(app)
         confirm(app, destination: "ロック", lock: true)
         let list = app.collectionViews["immichLockedContentList"]
         let unknown = list.staticTexts[unknownOperation]
+        if !unknown.exists, list.waitUntilPresent(timeout: 10) {
+            // The directly opened AX3 sheet can start above the first history row.
+            _ = revealObservationElements([unknown], in: list, app: app)
+        }
         guard unknown.waitForExistence(timeout: 10) else {
             XCTFail("The original operation's unknown result did not appear")
             return
@@ -96,6 +98,7 @@ extension ImmichVisibilityUITests {
         }
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("mutations=1", element: app.staticTexts["visibilityFixtureMutations"])
+        XCTAssertTrue(app.tabBars.buttons["ライブラリ"].waitUntilReady(timeout: 10))
     }
 
     @MainActor private func stableInspectionFrame(

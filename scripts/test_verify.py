@@ -286,6 +286,19 @@ class RegistryRetryTests(unittest.TestCase):
     def test_persistent_throttling_is_bounded(self):
         self.assertEqual(self.run_pull(10, "429 Too Many Requests"), (9, 5))
 
+    def test_registry_retry_after_message_is_retried_with_the_existing_limit(self):
+        message = "error from registry: retry-after: 1.29503ms, allowed: 44000/minute"
+        microseconds = "error from registry: retry-after: 583.41µs, allowed: 44000/minute"
+        with patch.dict(os.environ, {"LC_ALL": "C"}):
+            self.assertEqual(self.run_pull(1, message), (0, 2))
+            self.assertEqual(
+                self.run_pull(1, f"Error response from daemon: {microseconds}"), (0, 2)
+            )
+            self.assertEqual(self.run_pull(10, message), (9, 5))
+            self.assertEqual(
+                self.run_pull(10, f"failed to parse manifest annotation: {message}"), (9, 1)
+            )
+
     def test_ghcr_manifest_eof_recovers_before_tests(self):
         for prefix, method, image in (
             ("Error response from daemon: failed to resolve reference", "Head", "immich-server"),
