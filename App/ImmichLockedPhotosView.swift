@@ -37,6 +37,27 @@ struct ImmichLockedPhotosView: View {
         _lockingSource = State(initialValue: lockingSource)
     }
 
+    #if SUWOP_VRT && os(iOS)
+        struct FixtureAuthenticationFields {
+            let email: String
+            let password: String
+            let pinCode: String
+        }
+
+        init(
+            fixtureSession session: ImmichLockedLibrarySession,
+            sceneID: String,
+            initialAuthenticationFields: FixtureAuthenticationFields?
+        ) {
+            self.init(session: session, sceneID: sceneID)
+            if let initialAuthenticationFields {
+                _email = State(initialValue: initialAuthenticationFields.email)
+                _password = State(initialValue: initialAuthenticationFields.password)
+                _pinCode = State(initialValue: initialAuthenticationFields.pinCode)
+            }
+        }
+    #endif
+
     var body: some View {
         NavigationStack {
             Group {

@@ -24,7 +24,11 @@ import UIKit
         Group {
             if let fixture, let model = fixture.model {
                 VStack(spacing: 2) {
-                    ImmichLockedPhotosView(session: model.immichLocked, sceneID: sceneID)
+                    ImmichLockedPhotosView(
+                        fixtureSession: model.immichLocked,
+                        sceneID: sceneID,
+                        initialAuthenticationFields: fixture.initialAuthenticationFields
+                    ).onAppear { fixture.markInitialAuthenticationFormPresented() }
                     HStack {
                         Text(large ? "type=AX3" : "type=large").accessibilityIdentifier("privateLiveUITrait")
                         Text(evidence.playing ? "live=playing" : "live=stopped")
@@ -33,6 +37,7 @@ import UIKit
                             .accessibilityIdentifier("privateLiveUIInspectionsFinished")
                         Text("originals=\(fixture.transport.requests)")
                             .accessibilityIdentifier("privateLiveUIOriginals")
+                            .accessibilityValue(fixture.authenticationEvidence)
                         Text("mutations=\(fixture.server.mutationAttempts)")
                             .accessibilityIdentifier("privateLiveUIMutations")
                         Text(evidence.motion ? "motion=verified" : "motion=pending")
