@@ -50,10 +50,14 @@ import SwiftUI
     var body: some View {
         if let model = fixture.source.model {
             VStack(spacing: 2) {
-                ImmichLockedPhotosView(session: model.immichLocked, sceneID: sceneID)
+                ImmichLockedPhotosView(
+                    fixtureSession: model.immichLocked,
+                    sceneID: sceneID,
+                    initialAuthenticationFields: fixture.source.initialAuthenticationFields
+                ).onAppear { fixture.source.markInitialAuthenticationFormPresented() }
                 Text(fixture.evidence).font(.system(size: 8))
                     .accessibilityIdentifier("cleanupActualEvidence")
-                    .accessibilityValue(fixture.evidence)
+                    .accessibilityValue(fixture.evidence + ";" + fixture.source.authenticationEvidence)
                 Button("遅延した旧操作を配送") { Task { await fixture.deliverStaleCommands() } }
                     .font(.caption2).accessibilityIdentifier("cleanupDeliverStale")
                 if fixture.failed {
