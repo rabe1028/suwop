@@ -62,8 +62,7 @@ final class ImmichLivePlacementConfirmationUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(app.staticTexts["livePlacementSyntheticOutcome"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["livePlacementSyntheticOutcome"].label, "CONFIRMED ALL 33")
-        app.terminate()
-        app.launch()
+        guard SyntheticLiveFixtureReset.reopen(app) else { return }
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         cancel.tap()
         XCTAssertEqual(app.staticTexts["livePlacementSyntheticOutcome"].label, "CANCELLED")

@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Synthetic confirmation content only. No runtime, provider or photo-library effects.
 struct InteractiveImmichLivePlacementHost: View {
+    private static let confirmed = "CONFIRMED ALL 33"
     @State private var outcome = ""
     @State private var prompt: LivePlacementPrompt?
     @State private var failure = ""
@@ -12,12 +13,15 @@ struct InteractiveImmichLivePlacementHost: View {
             if let prompt, outcome.isEmpty {
                 ImmichLivePlacementConfirmationSheet(
                     prompt: prompt,
-                    answer: { outcome = $0 ? "CONFIRMED ALL 33" : "CANCELLED" },
+                    answer: { outcome = $0 ? Self.confirmed : "CANCELLED" },
                     ready: true
                 )
             } else {
-                Text(failure.isEmpty ? outcome : failure)
-                    .accessibilityIdentifier("livePlacementSyntheticOutcome")
+                SyntheticLiveFixtureOutcome(
+                    label: failure.isEmpty ? outcome : failure,
+                    identifier: "livePlacementSyntheticOutcome",
+                    reset: outcome == Self.confirmed ? { outcome = "" } : nil
+                )
             }
         }
         .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
