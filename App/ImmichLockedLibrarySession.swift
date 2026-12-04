@@ -31,8 +31,8 @@ struct ImmichLockedTimer: Sendable {
     private var runtime: RustRuntime?
     private var shell: AppleShell?
     private var publish: (@MainActor (RuntimeSnapshot) -> Void)?
-    private var phases: [String: ProtectionScenePhase] = [:]
-    private var expectedGrantID: String?
+    private(set) var phases: [String: ProtectionScenePhase] = [:]
+    private(set) var expectedGrantID: String?
     private var expectedImageID: String?
     private var expectedVideoID: String?
     private var expectedLiveID: String?
@@ -113,18 +113,6 @@ struct ImmichLockedTimer: Sendable {
                 "generation": .number(Double(pending.generation)), "leaseID": .number(Double(leaseID)),
             ])
         }
-    }
-
-    func view(for sceneID: String) -> ImmichLockedView? {
-        guard !shielded, phases[sceneID] == .active, ownerSceneID == sceneID,
-              projection?.state == .open, projection?.sceneID == sceneID,
-              expectedGrantID != nil, projection?.grantID == expectedGrantID
-        else { return nil }
-        return projection
-    }
-
-    func isConnecting(in sceneID: String) -> Bool {
-        ownerSceneID == sceneID && connecting
     }
 
     func open(sceneID: String, email: String, password: String, pinCode: String) {
