@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{AssetKey, Provider, StoredAsset};
+use crate::domain::{AssetKey, Provider, StoredAsset, TransferBundle};
 
 /// Native facts only: no pixel decoding, render plan or adjustment parser is
 /// needed to explicitly discard all edits, including edits made by other apps.
@@ -11,6 +11,14 @@ pub struct AppleReversionFacts {
     pub asset: StoredAsset,
     pub can_edit: bool,
     pub has_adjustments: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppleReversionResult {
+    pub facts: AppleReversionFacts,
+    pub originals: TransferBundle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

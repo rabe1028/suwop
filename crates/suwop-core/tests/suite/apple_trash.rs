@@ -95,6 +95,8 @@ enum Fault {
     NativeRejected,
     LostCallback,
     ExportCancelled,
+    GenerationAfterJournal,
+    GenerationAfterConfirm,
 }
 #[derive(Default)]
 struct Native {
@@ -107,6 +109,35 @@ struct Native {
     effects: Vec<String>,
 }
 impl Native {
+    fn apply(&mut self, assets: &[StoredAsset]) -> Result<Value, String> {
+        self.effects.push("delete".into());
+        self.writes += 1;
+        let saved = self.saved.as_ref().ok_or("mutation before journal")?;
+        assert_eq!(
+            saved.pending_apple_trash[0].outcome,
+            AppleTrashOutcome::Unknown
+        );
+        assert_eq!(saved.pending_apple_trash[0].assets.len(), assets.len());
+        assert!(saved.snapshots.iter().any(|snapshot| {
+            snapshot.provider == Provider::Apple
+                && snapshot.scope == assets[0].key.scope
+                && snapshot.access == ScanAccess::Full
+        }));
+        self.absent = !matches!(self.fault, Fault::NativeRejected);
+        if matches!(self.fault, Fault::LostCallback) {
+            Err("lost callback".into())
+        } else {
+            serde_json::to_value(AppleTrashResult {
+                applied: self.absent,
+                error: if self.absent {
+                    None
+                } else {
+                    Some("native cancelled/rejected".into())
+                },
+            })
+            .map_err(|e| e.to_string())
+        }
+    }
     fn persist(&mut self, s: &SavedLibrary) -> Result<Value, String> {
         self.persists += 1;
         if (matches!(self.fault, Fault::StartSave) && self.persists == 1)
@@ -152,6 +183,9 @@ impl Native {
                 ShellOperation::ConfirmAppleTrash { prompt } => {
                     assert_eq!(prompt.scope, "apple");
                     assert_ne!(prompt.names, [] as [String; 0]);
+                    if matches!(self.fault, Fault::GenerationAfterConfirm) {
+                        assert!(core.process_event(Event::AppleChanged).is_empty());
+                    }
                     Ok(json!(!matches!(self.fault, Fault::Cancel)))
                 }
                 ShellOperation::Workspace { .. } => Ok(json!("/tmp/trash-test")),
@@ -176,30 +210,15 @@ impl Native {
                     }
                 }
                 ShellOperation::Cleanup { .. } => Ok(Value::Null),
-                ShellOperation::Persist(s) => self.persist(s).map_err(Into::into),
-                ShellOperation::AppleTrashApply { assets } => {
-                    self.effects.push("delete".into());
-                    self.writes += 1;
-                    let saved = self.saved.as_ref().ok_or("mutation before journal")?;
-                    assert_eq!(
-                        saved.pending_apple_trash[0].outcome,
-                        AppleTrashOutcome::Unknown
-                    );
-                    assert_eq!(saved.pending_apple_trash[0].assets.len(), assets.len());
-                    self.absent = !matches!(self.fault, Fault::NativeRejected);
-                    if matches!(self.fault, Fault::LostCallback) {
-                        Err("lost callback".into())
-                    } else {
-                        serde_json::to_value(AppleTrashResult {
-                            applied: self.absent,
-                            error: if self.absent {
-                                None
-                            } else {
-                                Some("native cancelled/rejected".into())
-                            },
-                        })
-                        .map_err(|e| e.to_string().into())
+                ShellOperation::Persist(s) => {
+                    let result = self.persist(s).map_err(Into::into);
+                    if matches!(self.fault, Fault::GenerationAfterJournal) && self.persists == 1 {
+                        assert!(core.process_event(Event::AppleChanged).is_empty());
                     }
+                    result
+                }
+                ShellOperation::AppleTrashApply { assets } => {
+                    self.apply(assets).map_err(Into::into)
                 }
                 unexpected => return Err(format!("unexpected {unexpected:?}")),
             };
@@ -220,6 +239,33 @@ fn delete(keys: Vec<AssetKey>) -> Event {
         keys,
         id: OP.into(),
     }
+}
+
+#[test]
+fn observed_access_change_during_confirmation_or_journal_save_fences_native_delete()
+-> Result<(), String> {
+    for fault in [Fault::GenerationAfterConfirm, Fault::GenerationAfterJournal] {
+        let core = core(state());
+        let mut native = Native {
+            fault,
+            ..Native::default()
+        };
+        native.run(&core, delete(vec![photo("one").key]))?;
+        assert_eq!(native.writes, 0);
+        if matches!(fault, Fault::GenerationAfterJournal) {
+            let pending = &native
+                .saved
+                .as_ref()
+                .ok_or("missing journal")?
+                .pending_apple_trash;
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].outcome, AppleTrashOutcome::Unknown);
+        } else {
+            assert_eq!(native.persists, 0);
+        }
+        assert!(core.view().error.is_some());
+    }
+    Ok(())
 }
 #[test]
 fn normal_delete_is_independent_of_move_preserves_counterpart_and_other_records()

@@ -117,9 +117,26 @@ import UIKit
     }
 
     private static func revert(_ driver: AcceptanceDriver, _ manifest: FixtureManifest) async throws {
-        for key in manifest.keys {
-            _ = try await driver.event("revertImage", identity(key))
+        guard let last = manifest.keys.last, let runtime = driver.runtime, let shell = driver.shell else {
+            throw SuwopError("Missing reversion fixture.")
         }
+        // Force the observer ordering between native commit and readback.
+        var observed = false
+        shell.photoReversion.afterNativeCommit = { key in
+            guard key == last else { return }
+            shell.invalidateContentPresentations()
+            let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
+            guard requests.isEmpty else { throw SuwopError("Unexpected effects after Apple Photos changed.") }
+            observed = true
+        }
+        defer { shell.photoReversion.afterNativeCommit = nil }
+        for key in manifest.keys {
+            let view = try await driver.event("revertImage", identity(key))
+            guard view.status == "この保存先の写真を原本へ戻しました。" else {
+                throw SuwopError("Native reversion did not report success.")
+            }
+        }
+        guard observed else { throw SuwopError("Reversion was not tested with Apple Photos changes.") }
     }
 
     private static func seed(_ driver: AcceptanceDriver, _ manifest: FixtureManifest) async throws {

@@ -47,15 +47,12 @@ private func reversionConfirmation(_ abi: EditingABI) throws -> (EffectRequest, 
     saved.revision = "original again"
     saved.modifiedAt = Date(timeIntervalSince1970: 30)
     saved.resources.removeAll { !$0.role.isOriginal }
-    let after = try abi.next(
-        revert,
-        value: .from(AppleReversionFacts(asset: saved, canEdit: true, hasAdjustments: false)),
-        type: "appleExport"
+    let resultFolder = try #require(revert.effect["Io"]?.data?["directory"].string)
+    let result = try AppleReversionResult(
+        facts: AppleReversionFacts(asset: saved, canEdit: true, hasAdjustments: false),
+        originals: editingBundle(saved, directory: resultFolder)
     )
-    let resultFolder = try #require(after.effect["Io"]?.data?["directory"].string)
-    let persist = try abi.next(
-        after, value: .from(editingBundle(saved, directory: resultFolder)), type: "persist"
-    )
+    let persist = try abi.next(revert, value: .from(result), type: "persist")
     let state = try #require(persist.effect["Io"]?.data).decode(SavedLibrary.self)
     let recorded = try #require(state.snapshots.first?.assets.first)
     #expect(recorded.key == asset.key && recorded.revision == "original again")
