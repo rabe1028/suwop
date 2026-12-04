@@ -233,28 +233,91 @@ class LaneTests(unittest.TestCase):
                 profile = ("verify-profile.log", "second-profile.json")[index]
                 lanes.write(artifacts / profile, {"udid": f"device-{index}", "ok": True})
             self.assertEqual(
-                lanes.host_worker_results(artifacts, "host-snapshots", self.registered),
+                lanes.worker_results(artifacts, "host-snapshots", self.registered),
                 {"SuwopVRT": self.registered["SuwopVRT"]},
             )
             profile = artifacts / "second-profile.json"
             for value in ({"udid": "device-0", "ok": True}, {"udid": "device-1", "ok": False}):
                 lanes.write(profile, value)
                 with self.assertRaisesRegex(ValueError, "its verified simulator"):
-                    lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+                    lanes.worker_results(artifacts, "host-snapshots", self.registered)
             lanes.write(profile, {"udid": "device-1", "ok": True})
             second = artifacts / lanes.HOST_WORKERS[1]
             for filename in ("new-screen-actual.png", "new-screen-diff.png"):
                 misplaced = second / filename
                 misplaced.touch()
                 with self.assertRaisesRegex(ValueError, "primary simulator"):
-                    lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+                    lanes.worker_results(artifacts, "host-snapshots", self.registered)
                 misplaced.unlink()
             (second / "only-testing.txt").write_text("SuwopVRT/Missing/testNoSuchCase\n")
             with self.assertRaisesRegex(ValueError, "wrong test IDs"):
-                lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+                lanes.worker_results(artifacts, "host-snapshots", self.registered)
             second.rename(artifacts / "missing")
             with self.assertRaisesRegex(ValueError, "Missing or extra host worker"):
-                lanes.host_worker_results(artifacts, "host-snapshots", self.registered)
+                lanes.worker_results(artifacts, "host-snapshots", self.registered)
+
+    def test_ui_workers_require_their_exact_cases_and_verified_distinct_devices(self):
+        scope = "ui-1"
+        bundle = "SuwopVRTUI"
+        registered = {bundle: self.registered[bundle]}
+        primary = (
+            "SuwopVRTUI/AppleVisibilityUITests/"
+            "testOpenInfoRemovesNamesLocationAndResourcesAfterHiddenRefresh"
+        )
+        secondary = "SuwopVRTUI/EditCopyUITests/testExcludeCategoriesAndCopyOnlyGeometry"
+        selected = sorted((primary, secondary))
+        assignments = [[primary], [secondary]]
+        plan = {"sha256": lanes.AUDITED_UI_PLAN_SHA256, "workers": 2}
+
+        with (
+            patch.object(lanes, "audited_ui_workers", return_value=assignments),
+            tempfile.TemporaryDirectory() as temporary,
+        ):
+            artifacts = Path(temporary)
+            receipts = []
+            for index, (name, selection) in enumerate(
+                zip(lanes.UI_WORKERS, assignments, strict=True)
+            ):
+                worker = artifacts / name
+                worker.mkdir()
+                tests, summary = self.restricted(bundle, selection)
+                summary.update(passedTests=len(selection), totalTestCount=len(selection))
+                stats = summary["devicesAndConfigurations"][0]
+                stats.update(passedTests=len(selection))
+                profile = artifacts / ("verify-profile.log", "second-profile.json")[index]
+                device = f"device-{index}"
+                stats["device"]["deviceId"] = tests["devices"][0]["deviceId"] = device
+                (worker / "only-testing.txt").write_text("\n".join(selection) + "\n")
+                lanes.write(worker / "test-inventory.log", tests)
+                lanes.write(worker / "test-summary.log", summary)
+                lanes.write(profile, {"udid": device, "ok": True})
+                receipts.append((worker, tests, summary, profile))
+            self.assertEqual(
+                lanes.worker_results(artifacts, scope, registered, plan),
+                {bundle: selected},
+            )
+            with self.assertRaisesRegex(ValueError, "worker evidence does not match"):
+                lanes.worker_results(artifacts, scope, registered)
+
+            worker, tests, summary, profile = receipts[1]
+            summary["devicesAndConfigurations"][0]["device"]["deviceId"] = "device-0"
+            tests["devices"][0]["deviceId"] = "device-0"
+            lanes.write(worker / "test-inventory.log", tests)
+            lanes.write(worker / "test-summary.log", summary)
+            lanes.write(profile, {"udid": "device-0", "ok": True})
+            with self.assertRaisesRegex(ValueError, "same simulator"):
+                lanes.worker_results(artifacts, scope, registered, plan)
+
+            (worker / "only-testing.txt").write_text("\n".join(assignments[1][1:]) + "\n")
+            with self.assertRaisesRegex(ValueError, "wrong test IDs"):
+                lanes.worker_results(artifacts, scope, registered, plan)
+
+    def test_standard_ui_dispatch_rejects_two_workers_without_a_plan(self):
+        with (
+            patch.dict(os.environ, {"SUWOP_VRT_UI_PLAN": "", "SUWOP_VRT_UI_WORKERS": "2"}),
+            self.assertRaisesRegex(ValueError, "Two UI workers require"),
+        ):
+            lanes.requested_ui_plan()
 
     def test_malformed_first_worker_does_not_hide_a_failed_case_in_the_second(self):
         case = {
@@ -362,6 +425,74 @@ class LaneTests(unittest.TestCase):
         for status in ("failure", "cancelled", "skipped", ""):
             with self.assertRaises(ValueError):
                 self.aggregate(reports, status)
+
+    def audited_plan_reports(self):
+        rows = lanes.read(lanes.AUDITED_UI_PLAN)
+        self.registered["SuwopVRTUI"] = sorted(row["id"] for row in rows)
+        reports = self.reports()
+        for scope, report in reports.items():
+            plan = {"sha256": lanes.AUDITED_UI_PLAN_SHA256, "workers": 1}
+            report["identity"]["ui_plan"] = plan
+            report["evidence"]["executed"][lanes.SCOPES[scope]] = lanes.selection(
+                self.registered, scope, plan
+            )
+        return reports
+
+    def test_audited_plan_keeps_exact_lane_ids_with_either_worker_count(self):
+        reports = self.audited_plan_reports()
+        secondaries = []
+        for scope, report in reports.items():
+            if scope == "host-snapshots":
+                continue
+            plan = report["identity"]["ui_plan"]
+            primary, secondary = lanes.worker_selection(self.registered, scope, plan)
+            self.assertEqual(
+                sorted(primary + secondary), lanes.selection(self.registered, scope, plan)
+            )
+            self.assertEqual(
+                lanes.selection(self.registered, scope, {**plan, "workers": 2}),
+                report["evidence"]["executed"]["SuwopVRTUI"],
+            )
+            secondaries.extend(secondary)
+        self.assertEqual(len(set(secondaries)), 17)
+        self.assertTrue(self.aggregate(list(reports.values()))["passed"])
+        for report in reports.values():
+            report["identity"]["ui_plan"]["workers"] = 2
+        self.assertTrue(self.aggregate(list(reports.values()))["passed"])
+
+    def test_audited_plan_rejects_missing_ids_unapproved_modes_and_mixed_receipts(self):
+        reports = self.audited_plan_reports()
+        plan = reports["ui-1"]["identity"]["ui_plan"]
+        incomplete = {"SuwopVRTUI": self.registered["SuwopVRTUI"][1:]}
+        with self.assertRaisesRegex(ValueError, "complete UI inventory"):
+            lanes.selection(incomplete, "ui-1", plan)
+        with (
+            patch.dict(os.environ, {"SUWOP_VRT_UI_PLAN": "unapproved-23"}),
+            self.assertRaisesRegex(ValueError, "Unknown VRT UI plan"),
+        ):
+            lanes.requested_ui_plan()
+        with tempfile.TemporaryDirectory() as temporary:
+            altered = Path(temporary) / "altered.json"
+            rows = lanes.read(lanes.AUDITED_UI_PLAN)
+            rows[0]["worker"] = 2
+            lanes.write(altered, rows)
+            with (
+                patch.object(lanes, "AUDITED_UI_PLAN", altered),
+                self.assertRaisesRegex(ValueError, "differs from the known plan"),
+            ):
+                lanes.selection(self.registered, "ui-1", plan)
+            with self.assertRaisesRegex(ValueError, "worker evidence does not match"):
+                lanes.worker_results(
+                    Path(temporary), "ui-1", self.registered, {**plan, "workers": 2}
+                )
+        reports["ui-2"]["identity"]["ui_plan"]["sha256"] = "f" * 64
+        with self.assertRaisesRegex(ValueError, "Unknown audited VRT UI plan identity"):
+            self.aggregate(list(reports.values()))
+        reports["ui-2"]["identity"]["ui_plan"] = {**plan, "workers": 2}
+        with self.assertRaisesRegex(
+            ValueError, "Lane source/environment/baseline identity differs"
+        ):
+            self.aggregate(list(reports.values()))
 
     def test_ui_target_reports_must_match_the_independent_full_host_inventory(self):
         reports = self.reports()

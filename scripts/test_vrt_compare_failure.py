@@ -10,6 +10,7 @@ import time
 import unittest
 from contextlib import suppress
 from pathlib import Path
+from unittest.mock import patch
 
 import vrt
 import vrt_lanes as lanes
@@ -21,6 +22,27 @@ CASE_HEADER = "VRT: Failed XCTest cases:"
 UNAVAILABLE = "VRT: Failed XCTest identifiers unavailable."
 ASSERTION = "synthetic assertion must stay in the artifact"
 CORRUPT = "synthetic corrupt xcresult value"
+WORKER_XCODEBUILD = """#!/bin/bash
+set -eu
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -destination) printf '%s\\n' "$2"; shift ;;
+        -only-testing:*)
+            if [[ "$MOCK_RESULT" == parallel-timing ]]; then
+                identifier="${1#-only-testing:SuwopVRTUI/}"
+                printf "Test Case '-[SuwopVRTUI.%s %s]' passed (1.000 seconds).\\n" \
+                    "${identifier%/*}" "${identifier##*/}"
+            else
+                printf '%s\\n' "${1#-only-testing:}"
+            fi
+            ;;
+        -resultBundlePath) mkdir "$2"; shift ;;
+    esac
+    shift
+done
+if [[ "$MOCK_RESULT" == parallel-timing ]]; then exit 0; fi
+exit 65
+"""
 SHIMS = r"""
 uname() { case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac; }
 mise() { :; }
@@ -237,11 +259,21 @@ def failure_tree(identifiers):
 
 
 class CompareFailureTests(unittest.TestCase):
+    def set_audited_inventory(self, environment, rows):
+        enumeration = Path(environment["MOCK_UI_ENUMERATION"])
+        raw = lanes.read(enumeration)
+        raw["values"][0]["enabledTests"] = [{"identifier": row["id"] + "()"} for row in rows]
+        lanes.write(enumeration, raw)
+
     def fixture(self, root, scenario, payload):
         commands = root / "bin"
         commands.mkdir()
         (commands / "xcrun").write_text(XCRUN)
         (commands / "xcrun").chmod(0o755)
+        # run_worker uses exec, which bypasses the shell function below.
+        command = commands / "xcodebuild"
+        command.write_text(WORKER_XCODEBUILD)
+        command.chmod(0o755)
         (root / "shims").write_text(SHIMS)
         (root / "tests.json").write_text(payload)
         ui_enumeration = lanes.read(ENUMERATION)
@@ -264,6 +296,8 @@ class CompareFailureTests(unittest.TestCase):
             "MOCK_INVENTORY": str(root / "tests.json"),
             "MOCK_RESULT": scenario,
             "SUWOP_SIMULATOR_PRODUCTS": str(root / "prebuilt"),
+            "SUWOP_VRT_UI_PLAN": "",
+            "SUWOP_VRT_UI_WORKERS": "1",
         }
 
     def run_failure(self, root, scenario, payload):
@@ -286,6 +320,88 @@ class CompareFailureTests(unittest.TestCase):
         self.assertEqual((artifacts / "shutdown.log").read_text(), "shutdown MOCK-VRT-DEVICE\n")
         self.assertFalse((root / "DerivedData/VRT.lock").exists())
         return result.stdout + result.stderr, artifacts
+
+    def test_parallel_ui_failure_collects_both_workers_and_tears_down_their_simulators(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script, env = self.fixture(root, "missing", "{}")
+            self.set_audited_inventory(env, lanes.read(lanes.AUDITED_UI_PLAN))
+            output = root / "github-output"
+            result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                ["/bin/bash", str(script), "--ci-lane", SCOPE],
+                cwd=root,
+                env={
+                    **env,
+                    "SUWOP_VRT_UI_PLAN": "audited-17",
+                    "SUWOP_VRT_UI_WORKERS": "2",
+                    "GITHUB_OUTPUT": str(output),
+                },
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+            for name, device in zip(
+                lanes.UI_WORKERS, ("MOCK-VRT-DEVICE", "MOCK-SECOND-DEVICE"), strict=True
+            ):
+                worker = artifacts / name
+                log = (worker / "compare.log").read_text().splitlines()
+                self.assertEqual(log[0], f"platform=iOS Simulator,id={device}")
+                self.assertEqual(log[1:], (worker / "only-testing.txt").read_text().splitlines())
+            stages = (artifacts / "stages.tsv").read_text().splitlines()
+            self.assertRegex(stages[-1], r"^compare\t\d+\t65$")
+            self.assertFalse(lanes.read(artifacts / "lane-report.json")["lane_passed"])
+            self.assertEqual((artifacts / "shutdown.log").read_text(), "shutdown MOCK-VRT-DEVICE\n")
+            self.assertTrue((artifacts / "second-shutdown.log").exists())
+            self.assertTrue((artifacts / "second-delete.log").exists())
+            self.assertFalse((root / "worker-installed").exists())
+            self.assertFalse((root / "DerivedData/VRT.lock").exists())
+            self.assertFalse(output.exists())
+
+    def test_audited_plan_normal_shell_entry_selects_the_same_cases_in_both_modes(self):
+        rows = lanes.read(lanes.AUDITED_UI_PLAN)
+        expected = {row["id"] for row in rows if row["lane"] == 3}
+        for workers in (1, 2):
+            with self.subTest(workers=workers), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                scenario = "parallel-timing" if workers == 2 else "missing"
+                script, environment = self.fixture(root, scenario, "{}")
+                self.set_audited_inventory(environment, rows)
+                result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
+                    ["/bin/bash", str(script), "--ci-lane", SCOPE],
+                    cwd=root,
+                    env={
+                        **environment,
+                        "SUWOP_VRT_UI_PLAN": "audited-17",
+                        "SUWOP_VRT_UI_WORKERS": str(workers),
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                stages = (artifacts / "stages.tsv").read_text().splitlines()
+                if workers == 2:
+                    self.assertTrue(
+                        any(line.endswith("\t0") for line in stages if line.startswith("compare\t"))
+                    )
+                    compare_log = artifacts / "compare.log"
+                    durations = root / "durations.json"
+                    with (
+                        patch.object(lanes, "DURATIONS", durations),
+                        patch.object(sys, "argv", ["vrt_lanes.py", "durations", str(compare_log)]),
+                    ):
+                        self.assertEqual(lanes.main(), 0)
+                    self.assertEqual(lanes.read(durations)["seconds"], dict.fromkeys(expected, 1))
+                else:
+                    self.assertRegex(stages[-1], r"^compare\t\d+\t65$")
+                lists = sorted(artifacts.rglob("only-testing.txt"))
+                self.assertEqual(len(lists), workers)
+                selected = [case for listing in lists for case in listing.read_text().splitlines()]
+                self.assertEqual(sorted(selected), sorted(expected))
+                self.assertFalse((root / "DerivedData/VRT.lock").exists())
 
     def test_exited_worker_does_not_leave_child_running_during_shutdown(self):
         self.check_exited_worker("orphan")

@@ -70,6 +70,14 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(set(newest.parent.iterdir()), {newest, middle})
         self.assertFalse(oldest.exists())
 
+    def test_ui_vrt_cancellation_grace_covers_two_worker_creation_and_cleanup(self):
+        make_command = ["make", "vrt-ci-ui-2"]
+        shell_command = ["bash", "scripts/vrt.sh", "--ci-lane", "ui-2"]
+        for command in (make_command, [*make_command, "SUWOP_VRT_UI_WORKERS:=2"], shell_command):
+            with self.subTest(command=command):
+                self.assertEqual(verify.cleanup_grace(command), verify.PARALLEL_VRT_CLEANUP_GRACE)
+        self.assertEqual(verify.cleanup_grace(["make", "vrt"]), verify.SINGLE_VRT_CLEANUP_GRACE)
+
     def test_prune_zero_removes_only_completed_owned_runs(self):
         completed = self.completed_run(100)
         running = self.completed_run(200)

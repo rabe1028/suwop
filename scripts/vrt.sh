@@ -23,6 +23,11 @@ if [[ ( "$RECORD" == 1 || "$CAPTURE" == 1 ) && -n "${CI:-}" ]]; then
     echo 'Baseline recording and incomplete-baseline capture are forbidden in CI.' >&2
     exit 1
 fi
+if [[ -n "${SUWOP_VRT_UI_PLAN:-}" && -z "$LANE" ]]; then
+    echo 'The audited UI plan requires a CI VRT lane.' >&2
+    exit 1
+fi
+if [[ -n "$LANE" ]]; then uv run --no-project python scripts/vrt_lanes.py ui-plan-check; fi
 mkdir -p DerivedData
 # Atomic, per-checkout lock prevents simultaneous builds/profile changes. A stale lock fails visibly.
 mkdir DerivedData/VRT.lock || { echo 'Another VRT run owns DerivedData/VRT.lock.' >&2; exit 1; }
@@ -43,14 +48,16 @@ if [[ "$(simslim --version)" != "simslim $SIMSLIM_VERSION" ]]; then
     exit 1
 fi
 if [[ "$RECORD" == 0 && "$CAPTURE" == 0 ]]; then uv run --no-project python scripts/vrt.py baseline-check; fi
-HOST_WORKER_COUNT=1
-if [[ "$LANE" == host-snapshots ]]; then
-    HOST_WORKER_COUNT="${SUWOP_VRT_HOST_WORKERS:-1}"
-    case "$HOST_WORKER_COUNT" in
-        1|2) ;;
-        *) echo 'SUWOP_VRT_HOST_WORKERS must be 1 or 2.' >&2; exit 1 ;;
-    esac
-fi
+WORKER_COUNT=1
+WORKER_PREFIX=host
+case "$LANE" in
+    host-snapshots) WORKER_COUNT="${SUWOP_VRT_HOST_WORKERS:-1}" ;;
+    ui-*) WORKER_COUNT="${SUWOP_VRT_UI_WORKERS:-1}"; WORKER_PREFIX=ui ;;
+esac
+case "$WORKER_COUNT" in
+    1|2) ;;
+    *) echo "VRT worker count for $LANE must be 1 or 2." >&2; exit 1 ;;
+esac
 SECOND_DEVICE=""
 SECOND_DEVICE_NAME=""
 SECOND_CREATE_PENDING=0
@@ -273,7 +280,7 @@ verify_profiles() {
     simslim verify "$UDID" --profile VRT/simslim.json --json || return
     simslim verify "$SECOND_DEVICE" --profile VRT/simslim.json --json > "$ARTIFACTS/second-profile.json"
 }
-if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
+if [[ "$WORKER_COUNT" == 2 ]]; then
     stage slim boot_workers
     stage verify-profile verify_profiles
     simslim measure "$SECOND_DEVICE" --json > "$ARTIFACTS/second-memory.json"
@@ -312,7 +319,7 @@ else
     )
     stage build xcodebuild "${ARGS[@]}" build-for-testing
 fi
-run_host_worker() {
+run_worker() {
     local worker=$1 device=$2 run=$3 selected
     local only=()
     test -s "$worker/only-testing.txt" || return
@@ -322,27 +329,31 @@ run_host_worker() {
         -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
         "${only[@]}" -resultBundlePath "$worker/Tests.xcresult" test-without-building
 }
-compare_host_workers() {
+compare_workers() {
+    local first="$ARTIFACTS/$WORKER_PREFIX-worker-1" second="$ARTIFACTS/$WORKER_PREFIX-worker-2"
     local primary_run secondary_run
     primary_run="$(cat "$ARTIFACTS/xctestrun.txt")" || return
     secondary_run="$(uv run --no-project python scripts/simulator_products.py prepare-vrt \
-        "$SUWOP_SIMULATOR_PRODUCTS" "$ARTIFACTS/host-worker-2" host-worker-2.xctestrun)" || return
+        "$SUWOP_SIMULATOR_PRODUCTS" "$second" "$WORKER_PREFIX-worker-2.xctestrun")" || return
     begin_worker_launch
-    run_host_worker "$ARTIFACTS/host-worker-1" "$UDID" "$primary_run" > "$ARTIFACTS/host-worker-1/compare.log" 2>&1 &
+    run_worker "$first" "$UDID" "$primary_run" > "$first/compare.log" 2>&1 &
     FIRST_WORKER_PID=$!
-    run_host_worker "$ARTIFACTS/host-worker-2" "$SECOND_DEVICE" "$secondary_run" > "$ARTIFACTS/host-worker-2/compare.log" 2>&1 &
+    run_worker "$second" "$SECOND_DEVICE" "$secondary_run" > "$second/compare.log" 2>&1 &
     SECOND_WORKER_PID=$!
     finish_worker_launch
     local status=0
     wait_for_workers || status=$?
     if [[ "$status" != 0 ]]; then
-        tail -30 "$ARTIFACTS"/host-worker-*/compare.log
+        tail -30 "$first/compare.log" "$second/compare.log"
+    elif [[ "$WORKER_PREFIX" == ui ]]; then
+        # Keep the documented duration refresh usable with the lane-level log.
+        awk '/^Test Case .* passed \([0-9.]+ seconds\)\./' "$first/compare.log" "$second/compare.log"
     fi
     return "$status"
 }
-collect_host_workers() {
+collect_workers() {
     local query=$1 name=$2 worker
-    for worker in "$ARTIFACTS"/host-worker-1 "$ARTIFACTS"/host-worker-2; do
+    for worker in "$ARTIFACTS/$WORKER_PREFIX-worker-1" "$ARTIFACTS/$WORKER_PREFIX-worker-2"; do
         xcrun xcresulttool get test-results "$query" --path "$worker/Tests.xcresult" --compact > "$worker/$name" || return
     done
 }
@@ -357,9 +368,9 @@ if [[ -n "$LANE" ]]; then
         "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json" "$LANE"
     # UI lanes enumerate the entire UI target; organization/selection classes each have one
     # explicit owner and remaining tests balance deterministically by duration.
-    if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
-        stage select uv run --no-project python scripts/vrt_lanes.py select-host-workers "$ARTIFACTS"
-        stage compare compare_host_workers
+    if [[ "$WORKER_COUNT" == 2 ]]; then
+        stage select uv run --no-project python scripts/vrt_lanes.py select-workers "$ARTIFACTS" "$LANE"
+        stage compare compare_workers
     else
         stage select uv run --no-project python scripts/vrt_lanes.py select "$ARTIFACTS" "$LANE"
         ONLY=()
@@ -371,9 +382,9 @@ else
     stage compare xcodebuild "${ARGS[@]}" -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
 fi
 if [[ -n "$LANE" ]]; then
-    if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
-        stage test-inventory collect_host_workers tests test-inventory.log
-        stage test-summary collect_host_workers summary test-summary.log
+    if [[ "$WORKER_COUNT" == 2 ]]; then
+        stage test-inventory collect_workers tests test-inventory.log
+        stage test-summary collect_workers summary test-summary.log
     else
         stage test-inventory xcrun xcresulttool get test-results tests --path "$ARTIFACTS/Tests.xcresult" --compact
         stage test-summary xcrun xcresulttool get test-results summary --path "$ARTIFACTS/Tests.xcresult" --compact

@@ -17,7 +17,7 @@ from pathlib import Path
 
 VERIFICATION_DIR = Path(".tools/verification")
 DEFAULT_KEEP = 20
-HOST_VRT_CLEANUP_GRACE = 60
+PARALLEL_VRT_CLEANUP_GRACE = 60
 SINGLE_VRT_CLEANUP_GRACE = 15
 
 
@@ -160,12 +160,17 @@ def run_check(root, label, command):
 
 def cleanup_grace(command):
     # Allow the 25s worker creation, up to five 5s simctl calls, and the receipt.
-    if "vrt-ci-host" in command or tuple(command[-2:]) == ("--ci-lane", "host-snapshots"):
-        return HOST_VRT_CLEANUP_GRACE
+    lane = tuple(command[-2:])
     if any(
-        argument in {"vrt", "vrt-capture", "vrt-record"}
-        or argument.startswith("vrt-ci-ui-")
-        or Path(argument).name == "vrt.sh"
+        argument == "vrt-ci-host" or argument.startswith("vrt-ci-ui-") for argument in command
+    ) or (
+        len(lane) == 2
+        and lane[0] == "--ci-lane"
+        and (lane[1] == "host-snapshots" or lane[1].startswith("ui-"))
+    ):
+        return PARALLEL_VRT_CLEANUP_GRACE
+    if any(
+        argument in {"vrt", "vrt-capture", "vrt-record"} or Path(argument).name == "vrt.sh"
         for argument in command
     ):
         return SINGLE_VRT_CLEANUP_GRACE
@@ -198,6 +203,8 @@ def record_check(root, label, command, requested):
                 "CARGO_PROFILE_TEST_DEBUG",
                 "SUWOP_CLEAN_CHECK",
                 "SUWOP_VRT_HOST_WORKERS",
+                "SUWOP_VRT_UI_PLAN",
+                "SUWOP_VRT_UI_WORKERS",
             )
             if key in os.environ
         },

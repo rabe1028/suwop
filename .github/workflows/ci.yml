@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      vrt_ui_workers:
+        description: Compare UI worker counts on the audited test assignment
+        type: choice
+        default: standard
+        options: [standard, one, two]
 
 permissions:
   contents: read
@@ -394,6 +400,8 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
           SUWOP_VRT_HOST_WORKERS: ${{ matrix.suite == 'vrt-ci-host' && '2' || '1' }}
+          SUWOP_VRT_UI_PLAN: ${{ (inputs.vrt_ui_workers == 'one' || inputs.vrt_ui_workers == 'two') && 'audited-17' || '' }}
+          SUWOP_VRT_UI_WORKERS: ${{ inputs.vrt_ui_workers == 'two' && '2' || '1' }}
         run: make "$SUITE"
       - name: Verify unchanged PhotoKit acceptance after the screenshots
         if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outputs.simulators-stopped == 'true' }}
@@ -464,6 +472,9 @@ jobs:
           artifact-ids: ${{ steps.lane-evidence.outputs.artifact-ids }}
           path: DerivedData/VRTLanes
       - name: Verify exact-run VRT evidence
+        env:
+          SUWOP_VRT_UI_PLAN: ${{ (inputs.vrt_ui_workers == 'one' || inputs.vrt_ui_workers == 'two') && 'audited-17' || '' }}
+          SUWOP_VRT_UI_WORKERS: ${{ inputs.vrt_ui_workers == 'two' && '2' || '1' }}
         run: |
           uv run --no-project python scripts/vrt_lanes.py aggregate \
             DerivedData/VRTLanes "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SIMULATOR_RESULT" \

@@ -36,12 +36,47 @@ LANE_JOB_NAMES = {
 }
 DURATIONS = vrt.ROOT / "VRT/ui-test-durations.json"
 HOST_DURATIONS = vrt.ROOT / "VRT/host-test-durations.json"
+AUDITED_UI_PLAN = vrt.ROOT / "VRT/ui-worker-plan-17.json"
+AUDITED_UI_PLAN_SHA256 = "58f30149deca9f663feebc814a7afd6fdd3e1fcf1c981c0e94808a9517e4c70e"
 SNAPSHOT_CLASSES = {
     "VisualRegressionTests",
     "ImmichArchiveScreensTests",
     "ImmichVisibilityScreensTests",
 }
 HOST_WORKERS = ("host-worker-1", "host-worker-2")
+UI_WORKERS = ("ui-worker-1", "ui-worker-2")
+# These fixture routes keep state in the test app, or use a unique temp file in
+# the Editor fixture. New methods keep their entire class on the primary device
+# until their state and system-service dependencies have been checked.
+INDEPENDENT_UI_CASES = {
+    "EditCopyUITests": {"testExcludeCategoriesAndCopyOnlyGeometry"},
+    "EditorUITests": {
+        "testCancelClosesWithoutReturningADraft",
+        "testSliderUndoRedoFilterAndConfirmedDraft",
+    },
+    "ImmichLiveKeepConfirmationUITests": {
+        "testAX3FullPhysicalBatchRemainsScrollableWithStableActions",
+        "testFullPhysicalBatchRemainsScrollableWithStableActions",
+    },
+    "ImmichLivePlacementConfirmationUITests": {
+        "testAX3FullPhysicalBatchRemainsScrollableWithStableActions",
+        "testFullPhysicalBatchRemainsScrollableWithStableActions",
+    },
+    "LivePlacementCleanupUITests": {
+        "testAX3RetryForwardsOnlyRetainedCaptureAndNeverPromisesWriteResume",
+        "testRetryForwardsOnlyRetainedCaptureAndNeverPromisesWriteResume",
+    },
+    "LivePlacementHistoryUITests": {
+        "testAX3HistoryAndOrdinaryActionsRemainReachable",
+        "testAX3NewIntentDraftIncludesEveryPhysicalResourceAfterDismissal",
+        "testAX3OutsidePINCanExplicitlyStopRead",
+        "testAX3OutsidePINShowsOnlyGenericDiscoveryThenFreshProof",
+        "testHistoryDistinguishesUnknownFromCurrentAndSelectsExactKeepTargets",
+        "testNewIntentDraftIncludesEveryPhysicalResourceAfterDismissal",
+        "testOutsidePINCanExplicitlyStopRead",
+        "testOutsidePINShowsOnlyGenericDiscoveryThenFreshProof",
+    },
+}
 STAGES = {
     "begin",
     "slim",
@@ -74,11 +109,22 @@ def lane_inventory(data, scope):
     return registered_inventory(data, bundles=UI_BUNDLES if ui_only else BUNDLES)
 
 
+def requested_ui_plan():
+    name = os.environ.get("SUWOP_VRT_UI_PLAN")
+    workers = os.environ.get("SUWOP_VRT_UI_WORKERS") or "1"
+    if not name:
+        require(workers == "1", "Two UI workers require the audited VRT UI plan")
+        return None
+    require(name == "audited-17", "Unknown VRT UI plan")
+    require(workers in ("1", "2"), "Audited VRT UI plan requires one or two workers")
+    return {"sha256": AUDITED_UI_PLAN_SHA256, "workers": int(workers)}
+
+
 def identity(root):
     head = verify.capture(["git", "rev-parse", "HEAD"], root)
     expected = os.environ.get("GITHUB_SHA", head)
     require(head == expected, "Checkout does not match requested CI head")
-    return {
+    bound = {
         "head": head,
         "source": verify.fingerprint(root),
         "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
@@ -91,6 +137,10 @@ def identity(root):
         ).hexdigest(),
         "baselines": vrt.hashes(),
     }
+    plan = requested_ui_plan()
+    if plan is not None:
+        bound["ui_plan"] = plan
+    return bound
 
 
 def durations():
@@ -104,12 +154,61 @@ def durations():
     return seconds
 
 
-def selection(registered, scope):
+def audited_ui_workers(registered, scope, plan):
+    require(
+        isinstance(plan, dict)
+        and set(plan) == {"sha256", "workers"}
+        and plan["sha256"] == AUDITED_UI_PLAN_SHA256
+        and type(plan["workers"]) is int
+        and plan["workers"] in (1, 2),
+        "Unknown audited VRT UI plan identity",
+    )
+    rows = read(AUDITED_UI_PLAN)
+    canonical = json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n"
+    require(
+        hashlib.sha256(canonical.encode()).hexdigest() == AUDITED_UI_PLAN_SHA256,
+        "Audited VRT UI manifest differs from the known plan",
+    )
+    listed = [row["id"] for row in rows]
+    require(
+        len(listed) == len(set(listed)) and sorted(listed) == registered["SuwopVRTUI"],
+        "Audited VRT UI plan must match the complete UI inventory exactly",
+    )
+    secondary = set()
+    for row in rows:
+        _, group, method = row["id"].split("/")
+        lane, worker = row["lane"], row["worker"]
+        require(lane in range(1, UI_SHARDS + 1) and worker in (1, 2), "Invalid UI plan placement")
+        if group in PINNED_UI_CLASSES:
+            require((lane, worker) == (PINNED_UI_CLASSES[group] + 1, 1), "Wrong pinned UI owner")
+        if worker == 2:
+            secondary.add((group, method))
+    require(
+        secondary
+        == {
+            (group, method) for group, methods in INDEPENDENT_UI_CASES.items() for method in methods
+        },
+        "Audited VRT UI plan must use exactly the approved secondary cases",
+    )
+    lane = int(scope.removeprefix("ui-"))
+    assigned = [
+        sorted(row["id"] for row in rows if (row["lane"], row["worker"]) == (lane, worker))
+        for worker in (1, 2)
+    ]
+    require(all(assigned), "Empty audited VRT UI worker")
+    return assigned
+
+
+def selection(registered, scope, plan=None):
     """Deterministic longest-first UI shards; the host lane selects its whole bundle."""
     require(scope in SCOPES, "Unknown lane")
     tests = registered[SCOPES[scope]]
     if scope == "host-snapshots":
         return tests
+    if plan is not None:
+        return sorted(
+            test for worker in audited_ui_workers(registered, scope, plan) for test in worker
+        )
     seconds = durations()
     # Unmeasured new tests count as a typical test until durations are refreshed.
     default = sorted(seconds.values())[len(seconds) // 2]
@@ -162,10 +261,25 @@ def host_worker_selection(registered):
     return [sorted(tests) for tests in assigned]
 
 
-def only_testing(registered, scope):
+def worker_names(scope):
+    return HOST_WORKERS if scope == "host-snapshots" else UI_WORKERS
+
+
+def worker_folders(artifacts):
+    return sorted([*artifacts.glob("host-worker-*"), *artifacts.glob("ui-worker-*")])
+
+
+def worker_selection(registered, scope, plan=None):
+    if scope == "host-snapshots":
+        return host_worker_selection(registered)
+    require(plan is not None, "Two UI workers require the audited VRT UI plan")
+    return audited_ui_workers(registered, scope, plan)
+
+
+def only_testing(registered, scope, plan=None):
     if scope == "host-snapshots":
         return [SCOPES[scope]]
-    return selection(registered, scope)
+    return selection(registered, scope, plan)
 
 
 def failed_result_identifiers(artifacts):
@@ -193,7 +307,7 @@ def failed_result_identifiers(artifacts):
 
 
 def report_compare_failure(artifacts, scope):
-    folders = sorted(artifacts.glob("host-worker-*")) or [artifacts]
+    folders = worker_folders(artifacts) or [artifacts]
     failures = set()
     for folder in folders:
         if not (folder / "Tests.xcresult").is_dir():
@@ -216,7 +330,8 @@ def report_compare_failure(artifacts, scope):
     if scope:
         registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
         require(
-            set(identifiers) <= set(selection(registered, scope)), "Unexpected failed case in lane"
+            set(identifiers) <= set(selection(registered, scope, requested_ui_plan())),
+            "Unexpected failed case in lane",
         )
     limit = 8
     print("VRT: Failed XCTest cases:")
@@ -239,48 +354,61 @@ def stages(artifacts, *, final):
     return validate_stages(values, final=final)
 
 
-def host_worker_results(artifacts, scope, registered):
-    workers = sorted(artifacts.glob("host-worker-*"))
+def worker_results(artifacts, scope, registered, plan=None):
+    workers = worker_folders(artifacts)
+    if scope != "host-snapshots":
+        split = plan is not None and plan["workers"] == 2
+        require(
+            len(workers) == (2 if split else 0),
+            "UI worker evidence does not match the audited plan mode",
+        )
     if not workers:
         return executed_inventory(
             read(artifacts / "test-inventory.log"), read(artifacts / "test-summary.log"), vrt.CONFIG
         )
-    require(scope == "host-snapshots", "Only the host VRT lane may run split results")
-    require(tuple(path.name for path in workers) == HOST_WORKERS, "Missing or extra host worker")
+    host = scope == "host-snapshots"
+    kind = "host" if host else "UI"
+    bundle = SCOPES[scope]
     require(
-        not any(workers[1].glob("*-actual.png")) and not any(workers[1].glob("*-diff.png")),
-        "Snapshots must come from the primary simulator",
+        tuple(path.name for path in workers) == worker_names(scope),
+        f"Missing or extra {kind} worker",
+    )
+    require(
+        not any(
+            any(worker.glob(pattern))
+            for worker in workers
+            for pattern in ("*-actual.png", "*-diff.png")
+        ),
+        "Snapshots must come from the primary simulator and be stored at the lane root",
     )
     devices = set()
-    classes = set()
     actual = []
     profiles = ("verify-profile.log", "second-profile.json")
-    for worker, profile_name in zip(workers, profiles, strict=True):
+    assignments = worker_selection(registered, scope, plan)
+    for worker, profile_name, assigned in zip(workers, profiles, assignments, strict=True):
         expected = (worker / "only-testing.txt").read_text().splitlines()
-        require(expected == sorted(set(expected)) and expected, "Invalid host worker selection")
         tests = read(worker / "test-inventory.log")
         summary = read(worker / "test-summary.log")
         executed = executed_inventory(tests, summary, vrt.CONFIG)
-        require(executed == {"SuwopVRT": expected}, "Host worker executed the wrong test IDs")
-        selected_classes = {test.split("/")[1] for test in expected}
-        require(not selected_classes & classes, "A host test class was split across devices")
-        if worker != workers[0]:
-            require(not selected_classes & SNAPSHOT_CLASSES, "Snapshots ran on multiple devices")
-        classes.update(selected_classes)
+        require(
+            expected == assigned and executed == {bundle: assigned},
+            f"{kind} worker executed the wrong test IDs",
+        )
         device = summary["devicesAndConfigurations"][0]["device"].get("deviceId")
-        require(isinstance(device, str) and device, "Missing host worker simulator identity")
+        require(isinstance(device, str) and device, f"Missing {kind} worker simulator identity")
         profile = read(artifacts / profile_name)
         require(
             profile.get("ok") is True and profile.get("udid") == device,
             f"{worker.name} did not run on its verified simulator",
         )
-        require(device not in devices, "Host workers ran on the same simulator")
+        require(device not in devices, f"{kind} workers ran on the same simulator")
         devices.add(device)
-        actual.extend(executed["SuwopVRT"])
+        actual.extend(executed[bundle])
     require(
-        sorted(actual) == registered["SuwopVRT"], "Host workers did not execute the full bundle"
+        sorted(actual) == selection(registered, scope, plan),
+        f"{kind} workers did not execute the full lane",
     )
-    return {"SuwopVRT": sorted(actual)}
+    return {bundle: sorted(actual)}
 
 
 def validate_lane(artifacts, scope, before, after):
@@ -290,9 +418,10 @@ def validate_lane(artifacts, scope, before, after):
         set(before["baselines"]) == {name + ".png" for name in vrt.SCREENS}, "Baseline set changed"
     )
     registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
-    actual = host_worker_results(artifacts, scope, registered)
+    plan = before.get("ui_plan")
+    actual = worker_results(artifacts, scope, registered, plan)
     require(
-        actual == {SCOPES[scope]: selection(registered, scope)},
+        actual == {SCOPES[scope]: selection(registered, scope, plan)},
         "Executed IDs differ from the complete lane selection",
     )
     captures = {p.name.removesuffix("-actual.png") for p in artifacts.glob("*-actual.png")}
@@ -305,7 +434,7 @@ def validate_lane(artifacts, scope, before, after):
 
 def validate_shutdown(artifacts):
     require((artifacts / "shutdown.log").exists(), "Missing owned shutdown evidence")
-    if any(artifacts.glob("host-worker-*")):
+    if worker_folders(artifacts):
         require(
             (artifacts / "second-shutdown.log").exists(),
             "Missing second simulator shutdown evidence",
@@ -425,7 +554,9 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
         evidence = report["evidence"]
         registered = lane_inventory({"schema_version": 1, "bundles": evidence["registered"]}, scope)
         require(
-            evidence["executed"] == {SCOPES[scope]: selection(registered, scope)}, "Wrong lane IDs"
+            evidence["executed"]
+            == {SCOPES[scope]: selection(registered, scope, bound.get("ui_plan"))},
+            "Wrong lane IDs",
         )
         require(
             evidence["screens"] == sorted(vrt.SCREENS if scope == "host-snapshots" else []),
@@ -471,6 +602,8 @@ def main():
     root = vrt.ROOT
     if operation == "begin":
         write(Path(args[0]) / "before.json", identity(root))
+    elif operation == "ui-plan-check":
+        requested_ui_plan()
     elif operation == "inventory":
         source, output, *requested_scope = args
         scope = requested_scope[0] if requested_scope else "host-snapshots"
@@ -498,12 +631,16 @@ def main():
         artifacts, scope = Path(args[0]), args[1]
         registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
         (artifacts / "only-testing.txt").write_text(
-            "".join(f"{item}\n" for item in only_testing(registered, scope))
+            "".join(f"{item}\n" for item in only_testing(registered, scope, requested_ui_plan()))
         )
-    elif operation == "select-host-workers":
-        artifacts = Path(args[0])
-        registered = registered_inventory(read(artifacts / "registered-tests.json"))
-        for name, selected in zip(HOST_WORKERS, host_worker_selection(registered), strict=True):
+    elif operation == "select-workers":
+        artifacts, scope = Path(args[0]), args[1]
+        registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
+        for name, selected in zip(
+            worker_names(scope),
+            worker_selection(registered, scope, requested_ui_plan()),
+            strict=True,
+        ):
             worker = artifacts / name
             worker.mkdir()
             (worker / "only-testing.txt").write_text("".join(f"{test}\n" for test in selected))
