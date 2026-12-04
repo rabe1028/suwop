@@ -132,15 +132,21 @@ def signal_group(process, signum):
     return True
 
 
-def wait_check(process, requested, *, grace_seconds=5):
+def wait_check(process, requested, *, grace_seconds=5, timeout_seconds=None):
+    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    timed_out = False
     while not requested:
         try:
             code = process.wait(timeout=0.1)
         except subprocess.TimeoutExpired:
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+                break
             continue
         if not requested:
             return code
-    signal_group(process, requested[0])
+    signum = requested[0] if requested else signal.SIGTERM
+    signal_group(process, signum)
     deadline = time.monotonic() + grace_seconds
     # Reap the leader, but also give its descendants time to finish cleanup.
     while time.monotonic() < deadline:
@@ -150,7 +156,7 @@ def wait_check(process, requested, *, grace_seconds=5):
         time.sleep(0.05)
     signal_group(process, signal.SIGKILL)
     process.wait()
-    return 128 + requested[0]
+    return 124 if timed_out else 128 + signum
 
 
 def run_check(root, label, command):

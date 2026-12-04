@@ -24,18 +24,4 @@ xcodebuild -clonedSourcePackagesDirPath "$PWD/DerivedData/SourcePackages" \
     tail -60 "$result/build.log" >&2
     exit 1
 }
-products="$derived/Build/Products/Debug"
-DYLD_FRAMEWORK_PATH="$products:$products/PackageFrameworks" \
-    xcrun xctest "$products/SuwopHostLogicTests.xctest" > "$result/tests.log" 2>&1 || {
-    tail -45 "$result/tests.log" >&2
-    exit 1
-}
-# Native XCTest may exit successfully on an empty suite; require unique actual completions.
-summary="$(grep -E 'Executed [1-9][0-9]* tests?, with 0 failures' "$result/tests.log" | tail -1)"
-cases="$(grep -Ec "^Test Case '.+' passed " "$result/tests.log")"
-unique="$(grep -E "^Test Case '.+' passed " "$result/tests.log" | cut -d "'" -f 2 | sort -u | wc -l | tr -d ' ')"
-[[ "$cases" == "$unique" && "$summary" == *"Executed $cases test"* && "$cases" -gt 0 ]] || {
-    echo 'Native host logic did not record a complete, unique passing suite.' >&2
-    exit 1
-}
-printf 'Native host logic: %s\n' "$summary"
+exec bash scripts/run-host-logic-tests.sh "$derived/Build/Products/Debug" "$result"

@@ -23,7 +23,9 @@ import Network
 
     init(bytes: Data) throws {
         self.bytes = bytes
-        listener = try NWListener(using: .tcp, on: .any)
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
     }
 
     var endpoint: String? {

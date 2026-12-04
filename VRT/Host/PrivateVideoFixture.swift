@@ -10,6 +10,7 @@ import SuwopShell
     let server: ImmichVisibilityFixtureServer
     let transport: PrivateVideoHTTPServer
     let timerBarrier = ImmichLockedTimerBarrier()
+    private let fixtureRoot: URL?
     private(set) var model: LibraryModel?
     private var saved: SavedLibrary
     private(set) var safeEffectTrace: [String] = []
@@ -42,10 +43,15 @@ import SuwopShell
         files: PrivateVideoFiles? = nil
     ) throws {
         runtime = try RustRuntime()
-        shell = try AppleShell()
-        if let files {
-            shell.immichLockedVideoAccess.installFilesForTesting(files)
+        let root = try Self.makeFixtureRoot()
+        var initialized = false
+        defer {
+            if !initialized, let root {
+                _ = Self.removeFixtureRoot(root)
+            }
         }
+        fixtureRoot = root
+        shell = try Self.makeShell(videoFiles: files, fixtureRoot: root)
         let mediaURL = try Self.mediaURL(container: container)
         let media = try Data(contentsOf: mediaURL)
         transport = try PrivateVideoHTTPServer(bytes: media)
@@ -57,10 +63,79 @@ import SuwopShell
             ? .object(["fileSizeInByte": .number(Double(media.count))]) : .object([:])
         server = try ImmichVisibilityFixtureServer(visibility: "locked", kind: .video, customRecord: .object(fields))
         saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 11)
+        initialized = true
+    }
+
+    private static func makeFixtureRoot() throws -> URL? {
+        #if os(macOS)
+            // The host XCTest runs outside the iOS app sandbox.
+            guard let parent = ProcessInfo.processInfo.environment["SUWOP_HOST_FIXTURE_ROOT"] else {
+                throw SuwopError("Run make host-logic-test to supply the native fixture directory.")
+            }
+            let root = URL(fileURLWithPath: parent, isDirectory: true)
+                .appendingPathComponent("suwop-private-video-fixture-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+            )
+            return root
+        #else
+            return nil
+        #endif
+    }
+
+    private static func makeShell(videoFiles: PrivateVideoFiles?, fixtureRoot: URL?) throws -> AppleShell {
+        guard let fixtureRoot else {
+            let shell = try AppleShell()
+            if let videoFiles {
+                shell.immichLockedVideoAccess.installFilesForTesting(videoFiles)
+            }
+            return shell
+        }
+        let workspaces = try OperationWorkspaces(
+            root: fixtureRoot.appendingPathComponent("Workspaces", isDirectory: true)
+        )
+        let shell = try AppleShell(
+            root: fixtureRoot.appendingPathComponent("Library", isDirectory: true),
+            workspaceParent: fixtureRoot,
+            operationWorkspaces: workspaces
+        )
+        let ledger = PrivateMediaAllocationLedger()
+        // The renewal tests use small local clips and exercise lease timing independently of purgeable space.
+        let availableBytes: @Sendable (PrivateVideoVolume.Measurement) -> Int64 = { _ in 1024 * 1024 * 1024 }
+        let files = try videoFiles ?? PrivateVideoFiles(
+            testingRoot: fixtureRoot.appendingPathComponent("PrivateVideo", isDirectory: true),
+            ledger: ledger,
+            availableBytes: availableBytes
+        )
+        shell.immichLockedVideoAccess.installFilesForTesting(files)
+        shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
+            testingRoot: fixtureRoot.appendingPathComponent("PrivateLive", isDirectory: true),
+            ledger: ledger,
+            availableBytes: availableBytes
+        )
+        return shell
+    }
+
+    private static func removeFixtureRoot(_ root: URL) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: root)
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // The fixture has already been closed.
+            return true
+        } catch {
+            print("Private VIDEO fixture could not remove its temporary root.")
+            return false
+        }
     }
 
     static func mediaURL(container: String = "mp4") throws -> URL {
-        guard let url = Bundle.main.url(forResource: "synthetic-private-video", withExtension: container) else {
+        #if os(macOS)
+            let bundle = Bundle(for: Self.self)
+        #else
+            let bundle = Bundle.main
+        #endif
+        guard let url = bundle.url(forResource: "synthetic-private-video", withExtension: container) else {
             throw SuwopError("Missing synthetic private VIDEO fixture")
         }
         return url
@@ -236,11 +311,25 @@ import SuwopShell
     }
 
     func close() async {
+        _ = await closeVerifyingCleanup()
+    }
+
+    func closeVerifyingCleanup() async -> Bool {
         model?.immichLocked.close(sceneID: ImmichLockedFixtureData.sceneID)
         await shell.immichLockedVideoAccess.joinCleanup()
         transport.releaseResponses()
         transport.stop()
         timerBarrier.releaseAll()
+        guard let fixtureRoot else { return true }
+        let video = shell.immichLockedVideoAccess
+        guard video.stagedVideoCount == 0, video.quotedVideoCount == 0,
+              video.consumerOwners.values.allSatisfy(\.released),
+              shell.immichLockedLiveAccess.owners.values.allSatisfy(\.released)
+        else {
+            print("Private VIDEO fixture retained its temporary root because native cleanup is pending.")
+            return false
+        }
+        return Self.removeFixtureRoot(fixtureRoot)
     }
 
     /// Static effect names, booleans and counts only: never include provider data or credentials.

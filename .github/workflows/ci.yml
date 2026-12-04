@@ -228,6 +228,9 @@ jobs:
       - name: Test protected Live Photos
         timeout-minutes: 60
         run: make private-live-mac-test
+      - name: Test Simulator-free host logic
+        timeout-minutes: 30
+        run: make host-logic-test
       - name: Preserve protected Live macOS playback evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
