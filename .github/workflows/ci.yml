@@ -230,6 +230,9 @@ jobs:
         run: make private-live-mac-test
       - name: Test Simulator-free host logic
         timeout-minutes: 30
+        env:
+          # Not the job's default Xcode 16.4: the shared VRT test sources need the Xcode 26 toolchain the iOS lanes use.
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: make host-logic-test
       - name: Preserve protected Live macOS playback evidence
         if: always()

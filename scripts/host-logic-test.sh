@@ -21,6 +21,7 @@ xcodebuild -clonedSourcePackagesDirPath "$PWD/DerivedData/SourcePackages" \
     -project Suwop.xcodeproj -scheme SuwopHostLogic -destination 'platform=macOS' \
     -derivedDataPath "$derived" -configuration Debug \
     CODE_SIGNING_ALLOWED=NO build-for-testing > "$result/build.log" 2>&1 || {
+    grep -E ': error: ' "$result/build.log" | sort -u | head -40 >&2 || true
     tail -60 "$result/build.log" >&2
     exit 1
 }
