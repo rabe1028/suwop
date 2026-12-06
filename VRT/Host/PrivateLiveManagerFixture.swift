@@ -18,6 +18,27 @@ import SuwopShell
     private(set) var preparationFileObservations: [[String: String]] = []
     private(set) var deliveryFailures: [String] = []
     private(set) var persistedWrites = 0
+    private var presentedInitialAuthenticationForm = false
+
+    var initialAuthenticationFields: ImmichLockedPhotosView.FixtureAuthenticationFields? {
+        guard CommandLine.arguments.contains("--prefill-private-media-auth-fixture"),
+              !presentedInitialAuthenticationForm, server.logins == 0, server.pinSubmissions == 0
+        else { return nil }
+        return .init(
+            email: ImmichLockedFixtureData.email,
+            password: ImmichLockedFixtureData.password,
+            pinCode: ImmichLockedFixtureData.pin
+        )
+    }
+
+    var authenticationEvidence: String {
+        "authLogins=\(server.logins);authPINs=\(server.pinSubmissions)"
+    }
+
+    func markInitialAuthenticationFormPresented() {
+        presentedInitialAuthenticationForm = true
+    }
+
     #if DEBUG
         var joinDiagnostic: (@MainActor (String) -> Void)?
     #endif

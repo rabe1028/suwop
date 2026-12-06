@@ -68,9 +68,10 @@ final class PrivateLiveUITests: XCTestCase {
     @MainActor private func exercise(large: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["--private-live-fixture"] + (large ? ["--large-text"] : [])
+            + (large ? [PrivateMediaInitialAuth.launchArgument] : [])
         app.launch()
         defer { app.terminate() }
-        guard authenticate(app) else { return }
+        guard authenticate(app, prefilled: large, verifyRequests: large) else { return }
         expect(large ? "type=AX3" : "type=large", in: app.staticTexts["privateLiveUITrait"])
         let check = app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"]
         guard reveal(check, in: app) else { return }
@@ -158,18 +159,29 @@ final class PrivateLiveUITests: XCTestCase {
         return observation
     }
 
-    @MainActor private func authenticate(_ app: XCUIApplication) -> Bool {
-        guard enter("fixture@example.invalid", into: app.textFields["immichLockedEmail"], app: app),
-              enter("C1-ONLY-SYNTHETIC-PASSWORD", into: app.secureTextFields["immichLockedPassword"], app: app),
-              enter("135790", into: app.secureTextFields["immichLockedPIN"], app: app) else { return false }
+    @MainActor private func authenticate(
+        _ app: XCUIApplication, prefilled: Bool = false, verifyRequests: Bool = false
+    ) -> Bool {
+        if verifyRequests, !PrivateMediaInitialAuth.requireLocked(app) {
+            return false
+        }
+        if !prefilled {
+            guard enter("fixture@example.invalid", into: app.textFields["immichLockedEmail"], app: app),
+                  enter("C1-ONLY-SYNTHETIC-PASSWORD", into: app.secureTextFields["immichLockedPassword"], app: app),
+                  enter("135790", into: app.secureTextFields["immichLockedPIN"], app: app) else { return false }
+        }
         let authenticate = app.buttons["openImmichLocked"]
         guard reveal(authenticate, in: app) else { return false }
+        let evidence = app.staticTexts["privateLiveUIOriginals"]
+        if verifyRequests, !PrivateMediaInitialAuth.requireRequests(0, in: evidence) {
+            return false
+        }
         XCTAssertTrue(authenticate.isEnabled)
         authenticate.tap()
         let opened = app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"]
             .waitForExistence(timeout: 15)
         XCTAssertTrue(opened)
-        return opened
+        return opened && (!verifyRequests || PrivateMediaInitialAuth.requireRequests(1, in: evidence))
     }
 
     @MainActor private func capture(_ app: XCUIApplication, name: String) {

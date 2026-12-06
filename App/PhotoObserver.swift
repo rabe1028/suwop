@@ -20,8 +20,8 @@ final class PhotoObserver: NSObject, PHPhotoLibraryChangeObserver, Sendable {
 /// can raise a system prompt while read/write access is still undetermined.
 @MainActor final class PhotoObserverRegistration {
     static func initialLibraryAuthorization() -> PHAuthorizationStatus {
-        #if SUWOP_GALLERY_PERFORMANCE
-            // Its fixture injects authorization alongside the generated inventory.
+        #if SUWOP_GALLERY_PERFORMANCE || SUWOP_HOST_LOGIC
+            // These fixtures supply the library state without opening the system Photos library.
             .notDetermined
         #else
             PHPhotoLibrary.authorizationStatus(for: .readWrite)

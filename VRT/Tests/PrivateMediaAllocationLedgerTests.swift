@@ -355,7 +355,7 @@ private final class LedgerFixture: Sendable {
             contract: .init(
                 totalReceived: total,
                 diskCeiling: diskUnits * unit,
-                headroom: 256 * 1024 * 1024,
+                headroom: Int64(256 * 1024 * 1024),
                 representations: reservations
             ),
             limits: files.map { .init(fileID: $0.id, maximum: total, mode: known ? .fullUpfront : .incremental) },

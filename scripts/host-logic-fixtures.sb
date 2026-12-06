@@ -1,0 +1,10 @@
+(version 1)
+(allow default)
+
+; Synthetic XCTest fixtures must not consult the Mac user's Contacts or Photos libraries.
+(deny mach-lookup
+    (global-name "com.apple.contactsd")
+    (global-name "com.apple.contactsd.persistence"))
+(deny file-read* file-write*
+    (regex #"^/Users/[^/]+/Library/Application Support/AddressBook(/|$)")
+    (regex #"^/Users/[^/]+/Pictures/[^/]+[.]photoslibrary(/|$)"))

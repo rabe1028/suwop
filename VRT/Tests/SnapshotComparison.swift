@@ -74,19 +74,19 @@ import XCTest
     private static func stabilizedFrame(
         named name: String, render: @MainActor () -> UIImage
     ) async throws -> CapturedFrame {
-        var accepted = try captureFrame(render())
+        var accepted = try rasterSample(render())
         var stable = 0
         var samples = 1
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(200))
-            let current = try captureFrame(render())
+            let current = try rasterSample(render())
             stable = accepted.pixels.count == current.pixels.count && changedPixels(accepted.pixels, current.pixels)
                 .isEmpty ? stable + 1 : 0
             accepted = current
             samples += 1
             if stable == 3 {
-                return accepted
+                return try encodedFrame(accepted.image)
             }
         }
         try diagnostic(accepted.image, named: name + "-render-unstable")
@@ -96,7 +96,16 @@ import XCTest
 
     private enum RenderReadinessError: Error { case unstable }
 
-    private static func captureFrame(_ image: UIImage) throws -> CapturedFrame {
+    private struct RasterSample {
+        let image: UIImage
+        let pixels: [UInt8]
+    }
+
+    private static func rasterSample(_ image: UIImage) throws -> RasterSample {
+        try RasterSample(image: image, pixels: pixels(XCTUnwrap(image.cgImage)))
+    }
+
+    private static func encodedFrame(_ image: UIImage) throws -> CapturedFrame {
         let png = try XCTUnwrap(image.pngData())
         let decoded = try XCTUnwrap(UIImage(data: png)?.cgImage)
         let normalized = try pixels(decoded)

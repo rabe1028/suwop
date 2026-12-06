@@ -100,7 +100,8 @@ import SuwopShell
     init(
         root overrideRoot: URL? = nil,
         workspaceParent: URL = FileManager.default.temporaryDirectory,
-        immichLockedAccess: ImmichLockedNativeAccess = ImmichLockedNativeAccess()
+        immichLockedAccess: ImmichLockedNativeAccess = ImmichLockedNativeAccess(),
+        operationWorkspaces: OperationWorkspaces? = nil
     ) throws {
         self.workspaceParent = workspaceParent
         self.immichLockedAccess = immichLockedAccess
@@ -114,7 +115,7 @@ import SuwopShell
             isDirectory: true
         )
         importStaging = ExternalImportStaging(root: root)
-        operationWorkspaces = try OperationWorkspaces()
+        self.operationWorkspaces = try operationWorkspaces ?? OperationWorkspaces()
         localStore = try LocalStore(root: root)
         try FileManager.default.createDirectory(
             at: root,

@@ -3,7 +3,7 @@ import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
 
-final class PrivateVideoRenewalCancellationTests: XCTestCase {
+final class PrivateVideoRenewalCancellationTests: IsolatedHostFixtureTestCase {
     @MainActor func testMissingScheduleAndExpiryBeforeRegistrationStillJoinBeforeUnlink() async throws {
         let fixture = try PrivateVideoFixture()
         fixture.omitAcquisitionSchedules = true
@@ -72,7 +72,8 @@ final class PrivateVideoRenewalCancellationTests: XCTestCase {
             XCTAssertEqual(manager.stagedVideoCount, 0)
             XCTAssertEqual(manager.quotedVideoCount, 0)
             XCTAssertEqual(fixture.server.mutationAttempts, 0)
-            await fixture.close()
+            let cleaned = await fixture.closeVerifyingCleanup()
+            XCTAssertTrue(cleaned, "The video fixture retained unfinished native cleanup")
         } catch {
             await fixture.close()
             throw error
