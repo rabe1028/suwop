@@ -73,8 +73,9 @@ private struct PhotoAuthorizationSettingsControls: View {
     @State private var sceneID = UUID().uuidString
 
     var body: some View {
-        Button("Preview Red") {
-            do { try fixture.previewGenerated("red-landscape") } catch { fixture.fail(error) }
+        HStack {
+            Button("Preview Blue") { showPreview("blue-portrait") }
+            Button("Preview Red") { showPreview("red-landscape") }
         }
         Button("Open App Settings") { run(fixture.openFixtureSettings) }
         Button("Verify Settings Denial") { run(fixture.verifySettingsDenial) }
@@ -82,6 +83,10 @@ private struct PhotoAuthorizationSettingsControls: View {
             PhotoViewer(model: fixture.model, key: key, sceneID: sceneID)
                 .id(key)
         }
+    }
+
+    private func showPreview(_ marker: String) {
+        do { try fixture.previewGenerated(marker) } catch { fixture.fail(error) }
     }
 
     private func run(_ action: @escaping @MainActor () async throws -> Void) {

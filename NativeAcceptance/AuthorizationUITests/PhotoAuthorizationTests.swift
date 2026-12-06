@@ -1,6 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 import XCTest
 
 final class PhotoAuthorizationTests: XCTestCase {
@@ -68,7 +66,7 @@ final class PhotoAuthorizationTests: XCTestCase {
     @MainActor func testLimitedMembership() throws {
         let app = XCUIApplication(bundleIdentifier: bundleID)
         let initial = try openFreshHost(app)
-        try answerPermission(app, labels: ["Limit Access", "Limit Access…", "アクセスを制限…"])
+        try answerPermission(app, labels: ["Limit Access", "Limit Access…", "アクセスを制限…", "Select Photos", "写真を選択"])
         try choosePhoto(app, marker: "red-landscape", title: "Initial Limited picker")
         let limited = try verifyAndPublish(app)
         assertSameProcessAndScene(initial, limited)
@@ -182,15 +180,7 @@ final class PhotoAuthorizationTests: XCTestCase {
     }
 
     @MainActor func testSettingsDenialAndRegrantPreserveIsolation() throws {
-        let app = XCUIApplication(bundleIdentifier: bundleID)
-        let run = UUID()
-        app.launchEnvironment["SUWOP_PHOTO_AUTHORIZATION_SETTINGS_RUN_ID"] = run.uuidString
-        let initial = try openFreshHost(app)
-        XCTAssertEqual(initial.settingsRunID, run)
-        try answerPermission(app, labels: ["Allow Full Access", "フルアクセスを許可", "すべての写真"])
-        let full = try verifyAndPublish(app)
-        XCTAssertEqual(full.authorization, "authorized")
-        assertSameProcessAndScene(initial, full)
+        let (app, full) = try grantInitialSettingsAccess()
         let red = try XCTUnwrap(full.nativeAssets.first { $0.marker == "red-landscape" })
         let blue = try XCTUnwrap(full.nativeAssets.first { $0.marker == "blue-portrait" })
         try openProductPreview(app, label: "Preview Red", filename: "red-landscape.png")
@@ -210,6 +200,37 @@ final class PhotoAuthorizationTests: XCTestCase {
             app, transition: grantedReturn, hiddenPreview: red.id, expectedGeneratedIDs: [red.id, blue.id]
         )
         assertProductPreview(app, filename: "red-landscape.png", title: "Real red product preview after regrant")
+    }
+
+    @MainActor func testSettingsLimitedSelectionReadback() throws {
+        let (app, full) = try grantInitialSettingsAccess(limitedReadback: true)
+        let red = try XCTUnwrap(full.nativeAssets.first { $0.marker == "red-landscape" })
+        let blue = try XCTUnwrap(full.nativeAssets.first { $0.marker == "blue-portrait" })
+        try openProductPreview(app, label: "Preview Blue", filename: "blue-portrait.png")
+        let transition = try changeSettings(.limited, app: app, previous: full, readBackSelection: true)
+        try verifySettingsPublication(
+            app, transition: transition, hiddenPreview: blue.id, expectedGeneratedIDs: [red.id]
+        )
+        XCTAssertFalse(productPreview(in: app).exists)
+        try openProductPreview(app, label: "Preview Red", filename: "red-landscape.png")
+    }
+
+    @MainActor private func grantInitialSettingsAccess(
+        limitedReadback: Bool = false
+    ) throws -> (XCUIApplication, Evidence) {
+        let app = XCUIApplication(bundleIdentifier: bundleID)
+        let run = UUID()
+        app.launchEnvironment["SUWOP_PHOTO_AUTHORIZATION_SETTINGS_RUN_ID"] = run.uuidString
+        if limitedReadback {
+            app.launchEnvironment["SUWOP_PHOTO_AUTHORIZATION_LIMITED_READBACK"] = "1"
+        }
+        let initial = try openFreshHost(app)
+        XCTAssertEqual(initial.settingsRunID, run)
+        try answerPermission(app, labels: ["Allow Full Access", "フルアクセスを許可", "すべての写真"])
+        let full = try verifyAndPublish(app)
+        XCTAssertEqual(full.authorization, "authorized")
+        assertSameProcessAndScene(initial, full)
+        return (app, full)
     }
 
     @MainActor func openFreshHostWithFullAccess(launchArguments: [String]) throws -> XCUIApplication {
@@ -236,13 +257,17 @@ final class PhotoAuthorizationTests: XCTestCase {
 
     @MainActor private func answerPermission(_ app: XCUIApplication, labels: [String]) throws {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for surface in [springboard, app] {
-            let alert = permissionAlert(surface)
-            let button = alert.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
-            if button.waitForExistence(timeout: 5) {
-                attachPicker("Initial authorization prompt", surface)
-                button.tap()
-                return
+        // iOS 27 renders photo previews before presenting the prompt, which can exceed a 5 second wait per surface.
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            for surface in [springboard, app] {
+                let button = permissionAlert(surface).buttons
+                    .matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+                if button.waitForExistence(timeout: 1) {
+                    attachPicker("Initial authorization prompt", surface)
+                    button.tap()
+                    return
+                }
             }
         }
         attachPicker("Authorization prompt unavailable", springboard)
@@ -255,68 +280,29 @@ final class PhotoAuthorizationTests: XCTestCase {
         return app.alerts.containing(title).firstMatch
     }
 
-    @MainActor private func choosePhoto(
-        _ app: XCUIApplication, marker: String, previouslySelected: Bool = false, title: String
+    @MainActor func choosePhoto(
+        _ app: XCUIApplication,
+        marker: String,
+        previouslySelected: Bool = false,
+        title: String,
+        recordSelection: Bool = false
     ) throws {
-        let cells = app.images.matching(identifier: "PXGGridLayout-Info")
-        guard cells.firstMatch.waitForExistence(timeout: 8) else {
-            attachPicker(title, app)
-            throw PhotoAuthorizationFailure("Missing native thumbnail images in \(title)")
-        }
-        attachPicker(title, app)
-        let screenshot = XCUIScreen.main.screenshot()
-        let source = try XCTUnwrap(CGImageSourceCreateWithData(screenshot.pngRepresentation as CFData, nil))
-        let pixels = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let bounds = app.frame
-        let scale = CGAffineTransform(
-            scaleX: CGFloat(pixels.width) / bounds.width,
-            y: CGFloat(pixels.height) / bounds.height
-        )
-        let matches = cells.allElementsBoundByIndex.filter { cell in
-            guard cell.isSelected == previouslySelected else { return false }
-            let rect = cell.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY).applying(scale).integral
-            guard let thumbnail = pixels.cropping(to: rect) else { return false }
-            return fixtureMarker(thumbnail) == marker
+        let matches = try generatedPickerTiles(in: app, title: title).filter {
+            $0.marker == marker && $0.element.isSelected == previouslySelected
         }
         XCTAssertEqual(matches.count, 1, "Expected one exact generated thumbnail for \(marker).")
-        let photo = try XCTUnwrap(matches.first)
+        let photo = try XCTUnwrap(matches.first?.element)
+        let bounds = app.frame
         // The photo overlay exposes the raster's frame but no accessible hit point.
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: photo.frame.midX - bounds.minX, dy: photo.frame.midY - bounds.minY
         )).tap()
+        if recordSelection {
+            attachPicker("Generated \(marker) before confirming · AX \(previouslySelected) → \(photo.isSelected)", app)
+        }
         let done = app.buttons["Update"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
-    }
-
-    /// Photos exposes thumbnails using OS-specific labels. Match the distinctive
-    /// generated raster in the native picker, then confirm native ID and dimensions.
-    private func fixtureMarker(_ image: CGImage) -> String? {
-        guard let sample = CGContext(
-            data: nil,
-            width: 12,
-            height: 12,
-            bitsPerComponent: 8,
-            bytesPerRow: 48,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ),
-            let pixels = sample.data?.assumingMemoryBound(to: UInt8.self)
-        else { return nil }
-        sample.draw(image, in: CGRect(x: 0, y: 0, width: 12, height: 12))
-        let grid = stride(from: 0, to: 12 * 48, by: 4)
-        let light = grid.count { min(pixels[$0], pixels[$0 + 1], pixels[$0 + 2]) > 180 }
-        guard light >= 30 else { return nil }
-        // Relative channel contrast survives the dimming when a tile is selected.
-        let red = grid.count { Int(pixels[$0]) - Int(max(pixels[$0 + 1], pixels[$0 + 2])) > 40 }
-        let blue = grid.count { Int(pixels[$0 + 2]) - Int(max(pixels[$0], pixels[$0 + 1])) > 40 }
-        if red >= 28, red > blue * 2 {
-            return "red-landscape"
-        }
-        if blue >= 28, blue > red * 2 {
-            return "blue-portrait"
-        }
-        return nil
     }
 
     @MainActor private func verifyAndPublish(_ app: XCUIApplication) throws -> Evidence {
@@ -443,10 +429,13 @@ extension PhotoAuthorizationTests {
     private func assertExpectedSettingsMembership(_ evidence: Evidence, expected: Set<String>) {
         let generated = evidence.nativeAssets.filter { $0.marker != nil }
         XCTAssertEqual(Set(generated.map(\.id)), expected)
+        if evidence.authorization == "limited" {
+            XCTAssertEqual(Set(evidence.nativeAssets.map(\.id)), expected)
+        }
     }
 
     @MainActor private func changeSettings(
-        _ desired: SettingsAccess, app: XCUIApplication, previous: Evidence
+        _ desired: SettingsAccess, app: XCUIApplication, previous: Evidence, readBackSelection: Bool = false
     ) throws -> SettingsReturn {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         let ui = PhotoAuthorizationSettingsUI(bundleID: bundleID, fixtureName: fixtureName) { name, surface in
@@ -460,6 +449,12 @@ extension PhotoAuthorizationTests {
             )
         }
         try ui.select(desired, in: settings)
+        if desired == .limited {
+            try chooseSettingsLimitedPhoto(settings, ui: ui)
+            if readBackSelection {
+                try verifyCommittedLimitedSelection(in: settings, ui: ui)
+            }
+        }
         attachPicker("System Settings changed to \(desired.rawValue)", settings)
         let beforeReturn = app.state
         attachLifecycle(desired, before: previous, background: background, beforeReturn: beforeReturn)
