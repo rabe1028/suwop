@@ -29,6 +29,8 @@ import UIKit
         let scenePhases: [String]
         let savedGeneratedIDsAtLaunch: [String]
         let previewAssetID: String?
+        let systemUptime: TimeInterval
+        let knownNativeIDs: [String]?
     }
 
     @Published private(set) var step = "starting"
@@ -50,6 +52,7 @@ import UIKit
     private var knownKeys: Set<AssetKey> = []
     private var priorFixtureID: UUID?
     private var savedGeneratedIDsAtLaunch: [String] = []
+    private var expectedReadbackID: String?
 
     init() throws {
         let settingsRun = try PhotoAuthorizationSettingsRun()
@@ -171,9 +174,15 @@ import UIKit
 
     func verifyBeforePublication() async throws {
         do {
-            try await wait { probe.heldSnapshot != nil && settingsSceneIsActive }
+            if let expectedReadbackID {
+                try await wait { settingsSceneIsActive }
+                try await verifyLimitedReadback(expectedID: expectedReadbackID)
+            } else {
+                try await wait { probe.heldSnapshot != nil && settingsSceneIsActive }
+            }
         } catch {
-            if settingsRun != nil, let sample = try? capture("before-publication-timeout") {
+            let stage = expectedReadbackID == nil ? "before-publication-timeout" : "limited-readback-failed"
+            if settingsRun != nil, let sample = try? capture(stage) {
                 try? record(sample)
             }
             throw error
@@ -215,6 +224,13 @@ import UIKit
         probe.holdScanReplies = false
         try await wait { model.settled && Set(catalogIDs) == Set(snapshot.assets.map(\.key.assetID)) }
         let sample = try capture("published")
+        if let expectedReadbackID {
+            try requireAuthorizationEvidence(
+                sample.authorization == "limited" && sample.knownNativeIDs == [expectedReadbackID] &&
+                    sample.nativeAssets.map(\.id) == [expectedReadbackID] && sample.heldScanIDs == [expectedReadbackID],
+                "The committed Settings selection must still authorize exactly the red asset after publication."
+            )
+        }
         try requireAuthorizationEvidence(
             sample.galleryIDs == sample.ordinaryIDs &&
                 sample.galleryIDs == sample.nativeAssets.map(\.id).sorted(),
@@ -227,10 +243,11 @@ import UIKit
         if settingsRun != nil {
             let saved = try await readSettingsCatalog(requiring: knownKeys)
             try requireAuthorizationEvidence(
-                saved.access == .full && saved.scope == snapshot.scope &&
+                saved.access == (sample.authorization == "authorized" ? .full : .limited) &&
+                    saved.scope == snapshot.scope &&
                     saved.assets.map(\.key.assetID).sorted() == sample.nativeAssets.map(\.id) &&
                     saved.assets.allSatisfy { $0.key.provider == .apple && $0.key.scope == saved.scope },
-                "The saved Full catalog did not match the fresh native roster."
+                "The saved catalog did not match the fresh native roster and access."
             )
         }
         let generatedIDs = Set(sample.nativeAssets.filter { $0.marker != nil }.map(\.id))
@@ -292,7 +309,9 @@ import UIKit
             priorFixtureID: priorFixtureID,
             scenePhases: scenePhases,
             savedGeneratedIDsAtLaunch: savedGeneratedIDsAtLaunch,
-            previewAssetID: previewKey?.assetID
+            previewAssetID: previewKey?.assetID,
+            systemUptime: ProcessInfo.processInfo.systemUptime,
+            knownNativeIDs: expectedReadbackID == nil ? nil : knownNativeIDs()
         )
     }
 
@@ -357,10 +376,21 @@ extension PhotoAuthorizationFixture {
         }
         try requireAuthorizationEvidence(model.settled, "The library has not settled before opening Settings.")
         let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        let generatedIDs = Set(PhotoAuthorizationAsset.fetch(current).filter { $0.marker != nil }.map(\.id))
+        let generated = PhotoAuthorizationAsset.fetch(current).filter { $0.marker != nil }
+        let generatedIDs = Set(generated.map(\.id))
         let keys = Set((model.view?.ordinaryContentKeys ?? []).filter {
             $0.provider == .apple && generatedIDs.contains($0.assetID)
         })
+        if settingsRun.readsSettingsSelection {
+            guard generated.count == 2, let red = generated.first(where: { $0.marker == "red-landscape" }),
+                  generated.contains(where: { $0.marker == "blue-portrait" })
+            else { throw SuwopError("Both distinct generated Photos must be visible before Settings readback.") }
+            try requireAuthorizationEvidence(
+                Set(keys.map(\.assetID)) == generatedIDs,
+                "Settings readback requires both generated keys from the published Full catalog."
+            )
+            expectedReadbackID = red.id
+        }
         knownKeys.formUnion(keys)
         beforeIDs = Set(keys.map(\.assetID))
         previousContext = probe.shell.beginWorkflow()
@@ -369,7 +399,8 @@ extension PhotoAuthorizationFixture {
             knownKeys: knownKeys,
             publishedKeys: keys,
             previewKey: previewKey,
-            priorFixtureID: fixtureID
+            priorFixtureID: fixtureID,
+            expectedReadbackID: expectedReadbackID
         ))
         settingsOpeningPhaseCount = scenePhases.count
         do {
@@ -428,6 +459,7 @@ extension PhotoAuthorizationFixture {
         knownKeys = checkpoint.knownKeys
         beforeIDs = Set(checkpoint.publishedKeys.map(\.assetID))
         priorFixtureID = checkpoint.priorFixtureID
+        expectedReadbackID = checkpoint.expectedReadbackID
         // Restore the harness's anchor so XCTest can inspect the real viewer after restart.
         // The product model still owns publication and the viewer owns the actual raster.
         previewKey = checkpoint.previewKey
@@ -435,5 +467,48 @@ extension PhotoAuthorizationFixture {
         model.start()
         try await wait { settingsSceneIsActive }
         try publish(capture("settings-relaunch"), step: "settings-relaunched")
+    }
+}
+
+extension PhotoAuthorizationFixture {
+    private func knownNativeIDs() -> [String] {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: knownKeys.map(\.assetID), options: nil)
+        return (0 ..< assets.count).map { assets.object(at: $0).localIdentifier }.sorted()
+    }
+
+    private func verifyLimitedReadback(expectedID: String) async throws {
+        var exposedRed = false
+        for attempt in 0 ... 8 {
+            let observed = try capture("limited-readback-observation-\(attempt)")
+            try record(observed)
+            try requireAuthorizationEvidence(
+                observed.authorization == "limited" && observed.galleryIDs.isEmpty && observed.ordinaryIDs.isEmpty,
+                "Settings readback did not stay Limited with Rust read authority closed."
+            )
+            for key in knownKeys {
+                try await assertCoreDenied(key)
+            }
+            if observed.knownNativeIDs == [expectedID], observed.nativeAssets.map(\.id) == [expectedID] {
+                exposedRed = true
+                if let heldIDs = observed.heldScanIDs {
+                    try requireAuthorizationEvidence(
+                        heldIDs == [expectedID],
+                        "PhotoKit sees the selected red asset, but the first held production scan has different membership."
+                    )
+                    return
+                }
+            }
+            if attempt < 8 {
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        if exposedRed {
+            throw SuwopError(
+                "PhotoKit exposed the selected red asset without a matching production scan during observation."
+            )
+        }
+        throw SuwopError(
+            "Settings selected red, but PhotoKit did not expose the exact red roster within the observation window."
+        )
     }
 }

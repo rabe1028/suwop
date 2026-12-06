@@ -3,11 +3,13 @@ import XCTest
 
 @MainActor struct PhotoAuthorizationSettingsUI {
     enum Access: String {
+        case limited
         case denied
         case authorized
 
         var labels: [String] {
             switch self {
+            case .limited: ["Limited Access", "制限付きアクセス", "アクセスを制限"]
             case .denied: ["None", "なし", "許可しない"]
             case .authorized: ["Full Access", "フルアクセス", "すべての写真"]
             }
@@ -26,33 +28,22 @@ import XCTest
     }
 
     func openFixturePhotosSettings(_ settings: XCUIApplication, app: XCUIApplication) throws {
-        app.buttons["Open App Settings"].tap()
         let fixtureHeader = settings.navigationBars.matching(settingsLabels([fixtureName])).firstMatch
-        let apps = ["Apps", "アプリ"]
         let photos = ["Photos", "写真"]
         let photosHeader = settings.navigationBars.matching(settingsLabels(photos)).firstMatch
         let backToFixture = photosHeader.buttons.matching(
             NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", fixtureName)
         ).firstMatch
-        if !fixtureHeader.waitForExistence(timeout: 3) {
+        app.buttons["Open App Settings"].tap()
+        if !fixtureHeader.waitForExistence(timeout: 8) {
             if backToFixture.exists {
                 attachPicker("Settings reopened the fixture’s Photos page", settings)
                 return
             }
-            let root = settings.navigationBars.matching(settingsLabels(["Settings", "設定"])).firstMatch
-            if root.exists {
-                attachPicker("Settings opened at root", settings)
-                try tapSettingsRow(settings, labels: apps, title: "Find Apps from Settings root", maximumSwipes: 8)
-            }
-            let appsHeader = settings.navigationBars.matching(settingsLabels(apps)).firstMatch
-            if appsHeader.waitForExistence(timeout: 2) {
-                try tapSettingsRow(
-                    settings, labels: [bundleID], title: "Find only the fixture app in Apps", maximumSwipes: 8
-                )
-            }
+            attachPicker("Settings opened at root", settings)
+            try openFixtureFromAppsList(settings, fixtureHeader: fixtureHeader)
         }
-        guard fixtureHeader.waitForExistence(timeout: 4) else {
-            attachPicker("App-specific Settings link did not open", settings)
+        guard fixtureHeader.exists else {
             throw PhotoAuthorizationFailure("Could not establish that Settings belongs to the test fixture app.")
         }
         attachPicker("Settings for \(fixtureName)", settings)
@@ -63,11 +54,43 @@ import XCTest
         }
     }
 
+    /// iOS 27 opens the Settings root for the app link and fills its Apps list some time after it appears.
+    private func openFixtureFromAppsList(_ settings: XCUIApplication, fixtureHeader: XCUIElement) throws {
+        let appsLabels = ["Apps", "アプリ"]
+        let appsHeader = settings.navigationBars.matching(settingsLabels(appsLabels)).firstMatch
+        let fixtureRow = settings.cells.matching(NSPredicate(format: "label CONTAINS %@", fixtureName)).firstMatch
+        for attempt in 1 ... 3 {
+            if !appsHeader.exists {
+                try tapSettingsRow(settings, labels: appsLabels, title: "Settings Apps row", maximumSwipes: 6)
+            }
+            guard appsHeader.waitForExistence(timeout: 5) else { continue }
+            for _ in 0 ... 8 where !fixtureRow.isHittable {
+                if fixtureRow.waitForExistence(timeout: 2), fixtureRow.isHittable {
+                    break
+                }
+                settings.swipeUp()
+            }
+            if fixtureRow.isHittable {
+                fixtureRow.tap()
+                if fixtureHeader.waitForExistence(timeout: 5) {
+                    return
+                }
+            }
+            attachPicker("Settings Apps list attempt \(attempt) without the fixture", settings)
+            settings.navigationBars.buttons.matching(identifier: "BackButton").firstMatch.tap()
+        }
+    }
+
+    /// iOS 27 nests each staged-alert action inside a second button with the same label and frame.
+    private func distinctFrames(_ query: XCUIElementQuery) -> Int {
+        Set(query.allElementsBoundByIndex.map { "\($0.frame)" }).count
+    }
+
     private func settingsLabels(_ labels: [String]) -> NSPredicate {
         NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
     }
 
-    private func tapSettingsRow(
+    func tapSettingsRow(
         _ settings: XCUIApplication, labels: [String], title: String, maximumSwipes: Int = 0
     ) throws {
         let predicate = settingsLabels(labels)
@@ -110,7 +133,7 @@ import XCTest
         let approvals = alert.buttons.matching(settingsLabels(["Allow Full Access", "フルアクセスを許可"]))
         let cancel = alert.buttons.matching(settingsLabels(["Cancel", "キャンセル"]))
         attachPicker("System Full regrant confirmation for \(fixtureName)", springboard)
-        guard approvals.count == 1, approvals.firstMatch.isHittable, cancel.count == 1 else {
+        guard distinctFrames(approvals) == 1, approvals.firstMatch.isHittable, distinctFrames(cancel) == 1 else {
             throw PhotoAuthorizationFailure("The fixture’s Full-access confirmation has unexpected actions.")
         }
         approvals.firstMatch.tap()

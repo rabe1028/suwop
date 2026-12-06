@@ -7,8 +7,9 @@ case "${1:-}" in
     denied) SCENARIO=testInitialDenial ;;
     interrupted) SCENARIO=testInterruptsRealPhotoKitScanAndRequiresFreshAuthority ;;
     settings-denial) SCENARIO=testSettingsDenialAndRegrantPreserveIsolation ;;
+    settings-limited-readback) SCENARIO=testSettingsLimitedSelectionReadback ;;
     duplicates) SCENARIO=testRealOriginalIndexEnablesReadOnlyDuplicateReview ;;
-    *) echo 'Choose full, limited, denied, interrupted, settings-denial or duplicates.' >&2; exit 2 ;;
+    *) echo 'Choose full, limited, denied, interrupted, settings-denial, settings-limited-readback or duplicates.' >&2; exit 2 ;;
 esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 if command -v mise >/dev/null; then PATH="$(mise bin-paths | tr '\n' ':')$PATH"; fi
