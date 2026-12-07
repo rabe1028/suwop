@@ -11,14 +11,6 @@ final class PrivateLiveUITests: XCTestCase {
         exercise(large: true)
     }
 
-    private func skipUnreliableReplayRendering() throws {
-        // Not retried: a second replay would let a broken Replay pass by chance.
-        try XCTSkipIf(
-            ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
-            "PHLivePhotoView replay on the iOS 27 simulator often ends after one frame change (#198)."
-        )
-    }
-
     @MainActor func testCancelledActualInspectionCannotResumeFromLateReply() {
         let app = XCUIApplication()
         app.launchArguments = ["--private-live-fixture", "--hold-live-inspect"]
@@ -371,5 +363,15 @@ final class PrivateLiveUITests: XCTestCase {
             object: element
         )
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed)
+    }
+}
+
+private extension PrivateLiveUITests {
+    func skipUnreliableReplayRendering() throws {
+        // Not retried: a second replay would let a broken Replay pass by chance.
+        try XCTSkipIf(
+            ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
+            "PHLivePhotoView replay on the iOS 27 simulator often ends after one frame change (#198)."
+        )
     }
 }
