@@ -1,29 +1,9 @@
 import Combine
+import Foundation
 import SuwopShell
-
-@MainActor final class ImmichLockedTimerBarrier {
-    private(set) var timers: [ImmichLockedTimer] = []
-    private var pending: [Int: CheckedContinuation<Void, Never>] = [:]
-
-    func wait(_ timer: ImmichLockedTimer) async {
-        let index = timers.count
-        timers.append(timer)
-        // Cancellation-insensitive so tests can deliver an old timer callback.
-        await withCheckedContinuation { pending[index] = $0 }
-    }
-
-    func release(_ index: Int) {
-        pending.removeValue(forKey: index)?.resume()
-    }
-
-    func releaseAll() {
-        let continuations = pending.values
-        pending.removeAll()
-        for continuation in continuations {
-            continuation.resume()
-        }
-    }
-}
+#if os(macOS)
+    @testable import SuwopVRTHost
+#endif
 
 /// Real core/session/native staging with only server responses and durable I/O
 /// replaced. The server never calls device-owner authentication.
@@ -94,7 +74,15 @@ import SuwopShell
         if holdRaster {
             await withCheckedContinuation { heldRaster = $0 }
         }
-        return ProtectedPhotoFixture.raster()
+        return Self.raster()
+    }
+
+    static func raster() -> PlatformImage {
+        #if os(macOS)
+            return PlatformImage(size: CGSize(width: 360, height: 240))
+        #else
+            return ProtectedPhotoFixture.raster()
+        #endif
     }
 
     func start() async throws -> LibraryModel {

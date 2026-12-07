@@ -147,9 +147,9 @@ import UIKit
         }
     }
 
-    func settle(_ condition: @MainActor () -> Bool) async throws {
+    func settle(_ condition: @MainActor () async throws -> Bool) async throws {
         for _ in 0 ..< 300 {
-            if condition() {
+            if try await condition() {
                 return
             }
             try await Task.sleep(for: .milliseconds(10))

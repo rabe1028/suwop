@@ -17,9 +17,11 @@ final class PrivateMediaCleanupUITests: XCTestCase {
     @MainActor private func exercise(kind: String, large: Bool, retryLocked: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["--private-media-cleanup-fixture", "--cleanup-" + kind] + (large ? ["--large-text"] : [])
+            + [PrivateMediaInitialAuth.launchArgument]
         app.launch()
         defer { app.terminate() }
-        guard authenticate(app), acquire(app, video: kind == "video", fresh: false) else { return }
+        guard authenticate(app, prefilled: true, previousRequests: 0),
+              acquire(app, video: kind == "video", fresh: false) else { return }
         let trigger = kind == "capture"
             ? app.buttons["showImmichTimeline-66666666-6666-4666-8666-666666666666"]
             : app.buttons[kind == "video" ? "stopImmichLockedVideo" : "stopImmichLockedLive"]
@@ -47,7 +49,7 @@ final class PrivateMediaCleanupUITests: XCTestCase {
             "writes": "0", "mutations": "0",
         ], in: app) else { return }
         XCTAssertFalse(retry.exists)
-        if retryLocked, !authenticate(app) {
+        if retryLocked, !authenticate(app, prefilled: false, previousRequests: 1) {
             return
         }
         guard acquire(app, video: kind == "video", fresh: true) else { return }
@@ -142,27 +144,39 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         return true
     }
 
-    @MainActor private func authenticate(_ app: XCUIApplication) -> Bool {
-        guard app.collectionViews["immichLockedAuthenticationForm"].waitForExistence(timeout: 15) else {
-            XCTFail("The asynchronously loaded real authentication Form did not appear")
+    @MainActor private func authenticate(_ app: XCUIApplication, prefilled: Bool, previousRequests: Int) -> Bool {
+        guard PrivateMediaInitialAuth.requireLocked(app) else { return false }
+        let evidence = app.staticTexts["cleanupActualEvidence"]
+        let button = app.buttons["openImmichLocked"]
+        if !prefilled, !typeCredentials(in: app, expectCleared: previousRequests > 0) {
             return false
         }
-        for (identifier, text, secure) in [
-            ("immichLockedEmail", "fixture@example.invalid", false),
-            ("immichLockedPassword", "C1-ONLY-SYNTHETIC-PASSWORD", true), ("immichLockedPIN", "135790", true),
-        ] {
-            let field = secure ? app.secureTextFields[identifier] : app.textFields[identifier]
-            guard reveal(field, in: app) else { return false }
-            field.tap()
-            field.typeText(text)
+        guard reveal(button, in: app), PrivateMediaInitialAuth.requireRequests(previousRequests, in: evidence) else {
+            return false
         }
-        let button = app.buttons["openImmichLocked"]
-        guard reveal(button, in: app) else { return false }
         XCTAssertTrue(button.isEnabled)
         button.tap()
         let opened = app.collectionViews["immichLockedContentList"].waitForExistence(timeout: 15)
         XCTAssertTrue(opened)
-        return opened
+        return opened && PrivateMediaInitialAuth.requireRequests(previousRequests + 1, in: evidence)
+    }
+
+    @MainActor private func typeCredentials(in app: XCUIApplication, expectCleared: Bool) -> Bool {
+        for (identifier, text, secure, placeholder) in [
+            ("immichLockedEmail", "fixture@example.invalid", false, "メールアドレス"),
+            ("immichLockedPassword", "C1-ONLY-SYNTHETIC-PASSWORD", true, "パスワード"),
+            ("immichLockedPIN", "135790", true, "Immich の PIN"),
+        ] {
+            let field = secure ? app.secureTextFields[identifier] : app.textFields[identifier]
+            guard reveal(field, in: app) else { return false }
+            guard !expectCleared || field.value as? String == placeholder else {
+                XCTFail("Relock must clear the initial fixture field \(identifier) before reauthentication")
+                return false
+            }
+            field.tap()
+            field.typeText(text)
+        }
+        return true
     }
 
     @MainActor private func expectEvidence(_ expected: [String: String], in app: XCUIApplication) -> Bool {

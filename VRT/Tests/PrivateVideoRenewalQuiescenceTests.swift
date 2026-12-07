@@ -3,7 +3,7 @@ import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
 
-final class PrivateVideoRenewalQuiescenceTests: XCTestCase {
+final class PrivateVideoRenewalQuiescenceTests: IsolatedHostFixtureTestCase {
     @MainActor func testActualSelectedWriteWaitsForRenewedPreparationJoinBeforeIntentAndPUT() async throws {
         try await withFixture { fixture, model in
             let manager = fixture.shell.immichLockedVideoAccess
@@ -153,6 +153,7 @@ final class PrivateVideoRenewalQuiescenceTests: XCTestCase {
         } catch { await fixture.close()
             throw error
         }
-        await fixture.close()
+        let cleaned = await fixture.closeVerifyingCleanup()
+        XCTAssertTrue(cleaned, "The video fixture retained unfinished native cleanup")
     }
 }

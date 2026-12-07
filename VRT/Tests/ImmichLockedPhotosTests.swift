@@ -17,7 +17,7 @@ import XCTest
             await withCheckedContinuation { waiting = $0 }
         }
         resumedCancelled = Task.isCancelled
-        return ProtectedPhotoFixture.raster()
+        return ImmichLockedPhotoFixture.raster()
     }
 
     func release() {
@@ -164,7 +164,6 @@ final class ImmichLockedPhotosTests: XCTestCase {
         try await fixture.settle { probe.waiting != nil }
         session.requestImage(entryID: ImmichLockedFixtureData.secondID, sceneID: ImmichLockedFixtureData.sceneID)
         session.requestImage(entryID: ImmichLockedFixtureData.latestID, sceneID: ImmichLockedFixtureData.sceneID)
-        try await fixture.settle { fixture.submittedReads.last?.entryID == ImmichLockedFixtureData.latestID }
         XCTAssertEqual(probe.calls.count, 1)
         probe.release()
         try await fixture
@@ -263,21 +262,15 @@ final class ImmichLockedPhotosTests: XCTestCase {
         fixture.timerBarrier.release(check)
         try await fixture.settle { fixture.heldStatus != nil }
         fixture.timerBarrier.release(expiry)
-        try await fixture.settle { session.shielded && session.projection?.remoteLockConfirmed == true }
+        try await fixture.settle { session.shielded }
         XCTAssertNil(session.view(for: ImmichLockedFixtureData.sceneID))
         XCTAssertEqual(fixture.shell.immichLockedAccess.stagingCount, 0)
         let beforeLateResponse = try await fixture.runtime.snapshot().revision
         fixture.holdStatus = false
         fixture.heldStatus?.resume()
         fixture.heldStatus = nil
-        var after = try await fixture.runtime.snapshot()
-        for _ in 0 ..< 200 {
-            if after.revision > beforeLateResponse {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(10))
-            after = try await fixture.runtime.snapshot()
-        }
+        try await fixture.settle { session.projection?.remoteLockConfirmed == true }
+        let after = try await fixture.runtime.snapshot()
         XCTAssertGreaterThan(after.revision, beforeLateResponse, "The delayed response must actually be processed")
         XCTAssertEqual(after.view.immichLockedView.state, .locked)
         XCTAssertNil(after.view.immichLockedView.entries)

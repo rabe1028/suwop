@@ -84,6 +84,12 @@ import SuwopShell
         phase = .active
     }
 
+    func deactivate() {
+        sceneID = nil
+        phase = .background
+        invalidate()
+    }
+
     func sceneChanged(sceneID: String, phase: ProtectionScenePhase) {
         guard self.sceneID == sceneID else { return }
         self.phase = phase
@@ -98,6 +104,29 @@ import SuwopShell
         readTask?.cancel()
         latestReadID = nil
         staged.removeAll()
+    }
+
+    func prepareSelection(
+        _ event: [String: JSONValue],
+        imageID: String?,
+        videoID: String?,
+        liveID: String?
+    ) -> Bool {
+        // Cancelling a still-current Rust raster is treated as a grant failure.
+        let id = event["requestID"]?.string
+        switch event["type"]?.string {
+        case "requestImmichLockedImage":
+            guard let id, id == imageID else { return false }
+            expectImageRequest(id)
+        case "requestImmichLockedVideo":
+            guard let id, id == videoID else { return false }
+            invalidate()
+        case "requestImmichLockedLive":
+            guard let id, id == liveID else { return false }
+            invalidate()
+        default: break
+        }
+        return true
     }
 
     func expectImageRequest(_ id: String) {

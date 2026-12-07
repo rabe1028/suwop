@@ -5,6 +5,7 @@ import SuwopShell
 /// One session shares the canonical runtime across windows. Only the scene named
 /// by Rust's current grant may render its protected projection.
 @MainActor final class ProtectedLibrarySession: ObservableObject {
+    private static let operationUnavailable = "protected operation unavailable"
     @Published private(set) var projection: ProtectedView?
     @Published private(set) var shielded = true
     @Published private(set) var ownerSceneID: String?
@@ -12,6 +13,7 @@ import SuwopShell
     @Published private(set) var isMutating = false
     @Published private(set) var persistenceUncertain = false
     private var phases: [String: ProtectionScenePhase] = [:]
+    private let commands = SessionCommandLane()
     private var runtime: RustRuntime?
     private var shell: AppleShell?
     private var publish: (@MainActor (RuntimeSnapshot) -> Void)?
@@ -51,6 +53,7 @@ import SuwopShell
 
     func begin(sceneID: String, purpose: ProtectedPurpose) {
         guard phases[sceneID] == .active, let shell else { return }
+        commands.invalidate()
         shielded = true
         projection = nil
         expectedImageRequestID = nil
@@ -64,56 +67,57 @@ import SuwopShell
         shell.protectedAccess.invalidate(cancelAuthentication: true)
         shell.protectedAccess.prepareChallenge(id: id, sceneID: sceneID)
         let context = shell.beginWorkflow()
-        Task {
-            await run([
+        commands.enqueue { [self] command in
+            let active: [String: JSONValue] = [
                 "type": .string("protectedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
-            ], context: context)
-            guard ownerSceneID == sceneID, phases[sceneID] == .active else { return }
-            await run([
+            ]
+            await run(active, context: context, command: command)
+            guard command.isCurrent(), expectedChallengeID == id else { return }
+            let event: [String: JSONValue] = [
                 "type": .string("beginProtectedAccess"), "sceneID": .string(sceneID),
                 "challengeID": .string(id), "purpose": .string(purpose.rawValue),
-            ], context: context)
+            ]
+            await run(event, context: context, command: command)
         }
     }
 
     func sceneChanged(sceneID: String, phase: ProtectionScenePhase) {
+        let preserveChallenge = phase == .inactive && openingChallenge
         phases[sceneID] = phase
         guard ownerSceneID == sceneID, let shell else { return }
         if phase != .active {
             shielded = true
             projection = nil
             expectedImageRequestID = nil
-            if phase == .background || !openingChallenge {
+            if !preserveChallenge {
+                commands.invalidate()
                 expectedChallengeID = nil
                 openingChallenge = false
             }
             invalidateImages?()
             shell.invalidateProtectedPresentations()
-            shell.protectedAccess.sceneChanged(id: sceneID, phase: phase)
-        } else {
-            shell.protectedAccess.sceneChanged(id: sceneID, phase: phase)
         }
-        let context = shell.beginWorkflow()
-        Task {
-            await run([
-                "type": .string("protectedSceneChanged"), "sceneID": .string(sceneID),
-                "phase": .string(phase.rawValue),
-            ], context: context)
-        }
+        shell.protectedAccess.sceneChanged(id: sceneID, phase: phase)
+        send([
+            "type": .string("protectedSceneChanged"), "sceneID": .string(sceneID),
+            "phase": .string(phase.rawValue),
+        ], revocation: true)
     }
 
     func close(sceneID: String? = nil) {
         guard sceneID == nil || ownerSceneID == sceneID else { return }
         discardRuntimePresentation()
-        guard let shell else { return }
-        let context = shell.beginWorkflow()
-        Task { await run(["type": .string("lockProtectedAccess")], context: context) }
+        send(["type": .string("lockProtectedAccess")], revocation: true)
     }
 
     func discardRuntimePresentation(at revision: UInt64? = nil) {
         if let revision {
+            commands.retire()
             publishedRevision = max(publishedRevision, revision)
+        } else {
+            commands.invalidate()
         }
+        error = nil
         shielded = true
         projection = nil
         expectedImageRequestID = nil
@@ -125,19 +129,24 @@ import SuwopShell
         shell?.protectedAccess.invalidate(cancelAuthentication: true)
     }
 
+    func resumeCommands() {
+        commands.resume()
+    }
+
     func protect(keys: [AssetKey], sceneID: String) {
         guard !isMutating, let grant = view(for: sceneID), grant.purpose == .protect,
               let id = grant.grantID else { return }
         guard let shell else { return }
         isMutating = true
         let context = shell.beginWorkflow()
-        Task {
+        commands.enqueue { [self] command in
             defer { isMutating = false }
-            await run([
+            let event: [String: JSONValue] = [
                 "type": .string("protectPhotos"), "keys": (try? .from(keys)) ?? .null,
                 "operationID": .string(UUID().uuidString), "grantID": .string(id),
-            ], context: context)
-            if error == nil {
+            ]
+            await run(event, context: context, command: command)
+            if command.isCurrent(), error == nil {
                 close(sceneID: sceneID)
             }
         }
@@ -147,12 +156,13 @@ import SuwopShell
         guard !isMutating, let grant = view(for: sceneID), let id = grant.grantID, let shell else { return }
         isMutating = true
         let context = shell.beginWorkflow()
-        Task {
+        commands.enqueue { [self] command in
             defer { isMutating = false }
-            await run([
+            let event: [String: JSONValue] = [
                 "type": .string("unprotectPhotos"), "ids": .array([.string(entryID)]),
                 "operationID": .string(UUID().uuidString), "grantID": .string(id),
-            ], context: context)
+            ]
+            await run(event, context: context, command: command)
         }
     }
 
@@ -161,11 +171,12 @@ import SuwopShell
               let id = grant.grantID, let shell else { return }
         isMutating = true
         let context = shell.beginWorkflow()
-        Task {
+        commands.enqueue { [self] command in
             defer { isMutating = false }
-            await run([
+            let event: [String: JSONValue] = [
                 "type": .string("reconcileProtectedState"), "grantID": .string(id),
-            ], context: context)
+            ]
+            await run(event, context: context, command: command)
         }
     }
 
@@ -188,51 +199,106 @@ import SuwopShell
         return image
     }
 
-    private func send(_ event: [String: JSONValue]) {
+    private func send(_ event: [String: JSONValue], revocation: Bool = false) {
         guard let shell else { return }
         let context = shell.beginWorkflow()
-        Task { await run(event, context: context) }
+        commands.enqueue(revocation: revocation) { [self] command in
+            await run(event, context: context, command: command)
+        }
     }
 
-    private func run(_ event: [String: JSONValue], context: ContentPresentationContext) async {
-        guard let runtime, let shell else { return }
+    private func run(
+        _ event: [String: JSONValue],
+        context: ContentPresentationContext,
+        command: SessionCommandLane.Command
+    ) async {
+        guard command.mayStart, let runtime else { return }
+        await drain(context: context, command: command) { try await runtime.update(.object(event)) }
+    }
+
+    private func drain(
+        context: ContentPresentationContext,
+        command: SessionCommandLane.Command,
+        start: @MainActor () async throws -> [EffectRequest]
+    ) async {
+        guard command.runtimeIsCurrent(), let runtime, let shell else { return }
         do {
-            var requests = try await runtime.update(.object(event))
-            await synchronize()
+            var requests = try await start()
+            await synchronize(command)
             while !requests.isEmpty {
                 let request = requests.removeFirst()
-                try await runtime.requireCurrent(request)
-                guard let operation = request.effect["Io"] else { throw SuwopError("未知の保護された写真の入出力です。") }
-                let value: JSONValue?
-                let failure: ShellFailure?
-                do {
-                    #if SUWOP_VRT
-                        if let executeEffect {
-                            value = try await executeEffect(operation, context)
-                        } else {
-                            value = try await shell.execute(operation, context: context)
-                        }
-                    #else
-                        value = try await shell.execute(operation, context: context)
-                    #endif
-                    failure = nil
-                } catch {
-                    value = nil
-                    failure = error is CancellationError ? .cancelled : .failed("protected operation unavailable")
+                if let operation = request.effect["Io"], operation.kind == .authenticateProtected {
+                    authenticate(request, operation: operation, context: context, command: command)
+                    continue
                 }
-                requests += try await runtime.resolve(request, value: value, error: failure)
-                await synchronize()
+                requests += try await command.resolve(
+                    request,
+                    runtime: runtime,
+                    failureMessage: Self.operationUnavailable
+                ) { operation in
+                    try await execute(operation, context: context, shell: shell)
+                }
+                await synchronize(command)
             }
-        } catch { self.error = "保護された写真の操作を完了できませんでした。" }
+        } catch {
+            if command.isCurrent() {
+                self.error = "保護された写真の操作を完了できませんでした。"
+            }
+        }
     }
 
-    private func synchronize() async {
-        guard let runtime else { return }
+    private func authenticate(
+        _ request: EffectRequest,
+        operation: ShellOperation,
+        context: ContentPresentationContext,
+        command: SessionCommandLane.Command
+    ) {
+        guard let runtime, let shell else { return }
+        // Waiting for the native prompt in the lane would block Rust's scene events.
+        Task {
+            let result: Result<JSONValue, Error>
+            do {
+                try await runtime.requireCurrent(request)
+                guard command.isCurrent() else { throw CancellationError() }
+                result = try await .success(execute(operation, context: context, shell: shell))
+            } catch {
+                result = .failure(error)
+            }
+            commands.enqueue { [self] _ in
+                await drain(context: context, command: command) {
+                    try await command.resolve(
+                        request,
+                        runtime: runtime,
+                        failureMessage: Self.operationUnavailable
+                    ) { _ in try result.get() }
+                }
+            }
+        }
+    }
+
+    private func execute(
+        _ operation: ShellOperation, context: ContentPresentationContext, shell: AppleShell
+    ) async throws -> JSONValue {
+        #if SUWOP_VRT
+            if let executeEffect {
+                return try await executeEffect(operation, context)
+            }
+        #endif
+        return try await shell.execute(operation, context: context)
+    }
+
+    private func synchronize(_ command: SessionCommandLane.Command) async {
+        guard command.isCurrent(), let runtime else { return }
         do {
             let snapshot = try await runtime.snapshot()
+            guard command.isCurrent() else { return }
             publish?(snapshot)
             receive(snapshot)
-        } catch { shielded = true }
+        } catch {
+            if command.isCurrent() {
+                shielded = true
+            }
+        }
     }
 
     /// Ordinary refresh and workflow progress use the same projection boundary.
@@ -252,7 +318,7 @@ import SuwopShell
             && fresh.state == .open && fresh.sceneID == ownerSceneID
             && expectedChallengeID != nil && fresh.grantID == expectedChallengeID
         projection = fresh.state == .open && !mayRender ? nil : fresh
-        error = fresh.error
+        error = ownerSceneID == nil ? nil : fresh.error
         shielded = !mayRender
         if mayRender {
             openingChallenge = false
