@@ -219,7 +219,7 @@ final class MetadataParityUITests: XCTestCase {
         }
         let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.4))
         let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.9))
-        start.press(forDuration: 0.05, thenDragTo: end)
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         guard app.keyboards.firstMatch.waitForNonExistence(timeout: 5) else {
             XCTFail("Metadata keyboard remained after Form dismissal gesture: \(app.debugDescription)")
             return false

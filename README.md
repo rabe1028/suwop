@@ -55,7 +55,7 @@ make apple-native-test # 同じ専用 Simulator で実 PhotoKit の保存・再�
 
 Linux では `make setup` と `make check` で Rust／スクリプトを確認できます。Apple ビルドと Swift の FFI テストは macOS で行います。
 
-ローカルの VRT は Apple Silicon / Xcode 27.2 / iOS 26.4.1 を固定し、専用 Simulator とビルド成果物を再利用します。
+VRT は Apple Silicon / Xcode 27.2 / iOS 27.2 を固定し、専用 Simulator とビルド成果物を再利用します。
 実写真や通信を使わず、明暗・大きな文字も含めて表示を比較します。差分確認と明示的な基準画像更新は [VRT](docs/vrt.md) を参照してください。
 
 Docker テストは `suwop-rust-test` という専用プロジェクトと localhost:2289 を使い、終了時にそのコンテナと volume を削除します。実際のアップロード、日時・タイムゾーン・位置情報・お気に入りの反映、一覧、原本ダウンロード、スタック、XMP sidecar、ゴミ箱への移動を確認します。調査用に残す場合は `KEEP_IMMICH_TEST_ENV=1 make integration` を使います。プロジェクト名とポートは `IMMICH_TEST_PROJECT` / `IMMICH_TEST_PORT` で変更できます。

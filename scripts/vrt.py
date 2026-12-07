@@ -8,7 +8,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = json.loads((ROOT / "VRT/environment.json").read_text())
-LOCAL_CONFIG = CONFIG | json.loads((ROOT / "VRT/local-xcode.json").read_text())
 BASELINES = ROOT / "VRT/Baselines"
 SCREENS = {
     "semantic-search",
@@ -123,7 +122,7 @@ def finish(artifacts, record, passed, udid):
         stage, elapsed, code = line.split("\t")
         stages.append({"stage": stage, "seconds": int(elapsed), "exit_code": int(code)})
     report = {
-        "environment": LOCAL_CONFIG,
+        "environment": CONFIG,
         "simulator": udid,
         "record": record == "1",
         "stages": stages,
@@ -138,8 +137,6 @@ if __name__ == "__main__":
     operation = args[0]
     if operation == "config":
         print(CONFIG[args[1]])
-    elif operation == "local-config":
-        print(LOCAL_CONFIG[args[1]])
     elif operation == "name":
         print(owned_device_name())
     elif operation == "worker-name":
