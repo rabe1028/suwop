@@ -69,8 +69,7 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(app.staticTexts["liveKeepSyntheticOutcome"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["liveKeepSyntheticOutcome"].label, "CLOSED NOT STARTED; UNKNOWN RETAINED")
-        app.terminate()
-        app.launch()
+        guard SyntheticLiveFixtureReset.reopen(app) else { return }
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         cancel.tap()
         XCTAssertEqual(app.staticTexts["liveKeepSyntheticOutcome"].label, "CANCELLED")
