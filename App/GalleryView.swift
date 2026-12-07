@@ -13,7 +13,8 @@ struct GalleryView: View {
     @State private var showImmichArchive = false
     @State private var tab = 0
     @State private var filter: PhotoFilter = .all
-    @State private var destination: GalleryDestinationFilter = .all
+    @State private var destination: GalleryDestinationKey?
+    @State private var originalMatch: OriginalMatchFilter?
     @State private var sort: PhotoSort = .newest
     @State private var query = ""
     @State private var contentSearch = false
@@ -79,7 +80,8 @@ struct GalleryView: View {
         }
         .onChange(of: query) { _, _ in updateBrowse() }
         .onChange(of: filter) { _, _ in updateBrowse() }
-        .onChange(of: destination) { _, _ in updateBrowse() }
+        .onChange(of: activeDestination) { _, _ in updateBrowse() }
+        .onChange(of: originalMatch) { _, _ in updateBrowse() }
         .onChange(of: sort) { _, _ in
             if sort == .name {
                 timeline = .all
@@ -254,22 +256,27 @@ struct GalleryView: View {
     private var controls: some View {
         HStack {
             Menu {
+                Menu("保存先") {
+                    if destinations.isEmpty {
+                        Button("接続設定を開く") { model.showSettings = true }
+                    } else {
+                        Picker("保存先", selection: destinationSelection) {
+                            Text("すべての保存先").tag(GalleryDestinationKey?.none)
+                            ForEach(destinations, id: \.key) { Text($0.title).tag(Optional($0.key)) }
+                        }
+                    }
+                }
                 Picker("表示", selection: $filter) {
                     ForEach(PhotoFilter.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
                 }
-                Picker("保存先", selection: $destination) {
-                    Text(GalleryDestinationFilter.all.title).tag(GalleryDestinationFilter.all)
-                    ForEach([Provider.apple, .immich], id: \.self) {
-                        let option = GalleryDestinationFilter.provider($0)
-                        Text(option.title).tag(option)
-                    }
-                    ForEach(Presence.allCases, id: \.self) {
-                        let option = GalleryDestinationFilter.presence($0)
-                        Text(option.title).tag(option)
+                Menu("原本の照合状態") {
+                    Picker("原本の照合状態", selection: $originalMatch) {
+                        Text("すべての照合状態").tag(OriginalMatchFilter?.none)
+                        ForEach(OriginalMatchFilter.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
                     }
                 }
             } label: {
-                Label(destination == .all ? "絞り込み" : destination.title, systemImage: "line.3.horizontal.decrease")
+                Label(filterTitle, systemImage: "line.3.horizontal.decrease")
             }
             .accessibilityIdentifier("galleryFilter")
             Spacer()
@@ -345,13 +352,36 @@ struct GalleryView: View {
     }
 
     private func updateBrowse() {
-        model.browse(
-            query: query,
+        model.browse(BrowserOptions(
+            destination: activeDestination,
             filter: filter,
+            originalMatch: originalMatch,
+            query: query,
             sort: sort,
-            presence: destination.presenceFilter,
-            provider: destination.providerFilter
-        )
+            timeZone: TimeZone.current.identifier
+        ))
+    }
+}
+
+private extension GalleryView {
+    var destinations: [GalleryDestination] {
+        model.view?.galleryDestinations ?? []
+    }
+
+    var activeDestination: GalleryDestinationKey? {
+        guard let destination, destinations.contains(where: { $0.key == destination }) else { return nil }
+        return destination
+    }
+
+    var destinationSelection: Binding<GalleryDestinationKey?> {
+        Binding(get: { activeDestination }, set: { destination = $0 })
+    }
+
+    var filterTitle: String {
+        if let selected = destinations.first(where: { $0.key == activeDestination }) {
+            return selected.title
+        }
+        return originalMatch?.title ?? "絞り込み"
     }
 }
 
@@ -422,7 +452,8 @@ private extension GalleryView {
 
     func collectionRow(_ value: PhotoFilter, count: Int64) -> some View {
         Button { query = ""
-            destination = .all
+            destination = nil
+            originalMatch = nil
             filter = value
             tab = 0
         } label: {
@@ -435,34 +466,19 @@ private extension GalleryView {
     }
 }
 
-private enum GalleryDestinationFilter: Hashable {
-    case all
-    case provider(Provider)
-    case presence(Presence)
+private extension GalleryDestination {
+    var title: String {
+        guard key.provider == .immich, let host else { return key.provider.title }
+        return "\(key.provider.title)（\(host)）"
+    }
+}
 
+private extension OriginalMatchFilter {
     var title: String {
         switch self {
-        case .all: "すべての保存先"
-        case let .provider(provider): "\(provider.title) にある"
-        case .presence(.appleOnly): "Apple のみ（照合済み）"
-        case .presence(.immichOnly): "Immich のみ（照合済み）"
-        case let .presence(presence): presence.title
-        }
-    }
-
-    var providerFilter: Provider? {
-        if case let .provider(provider) = self {
-            provider
-        } else {
-            nil
-        }
-    }
-
-    var presenceFilter: Presence? {
-        if case let .presence(presence) = self {
-            presence
-        } else {
-            nil
+        case .matchingCopies: "複数の保存先で一致"
+        case .noMatch: "照合済み・一致なし"
+        case .needsReview: "照合未完了"
         }
     }
 }

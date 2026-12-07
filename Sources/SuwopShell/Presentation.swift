@@ -26,6 +26,17 @@ public extension ResourceRole {
     }
 }
 
+extension GalleryDestinationKey: Hashable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.provider == rhs.provider && lhs.scope == rhs.scope
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(provider)
+        hasher.combine(scope)
+    }
+}
+
 extension AssetKey: Hashable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.provider == rhs.provider && lhs.scope == rhs.scope && lhs.assetID == rhs.assetID

@@ -204,6 +204,12 @@ pub struct LibrarySnapshot {
     pub scanned_at: Option<f64>,
 }
 impl LibrarySnapshot {
+    pub(crate) fn gallery_includes(&self, asset: &StoredAsset) -> bool {
+        asset.content_visible()
+            && asset.key.provider == self.provider
+            && asset.key.scope == self.scope
+    }
+
     #[must_use]
     pub fn completely_indexed(&self) -> bool {
         self.access == ScanAccess::Full
@@ -314,10 +320,7 @@ fn catalog_assets(snapshots: &[LibrarySnapshot]) -> Vec<StoredAsset> {
     let mut by_key = BTreeMap::new();
     for snapshot in snapshots {
         for asset in &snapshot.assets {
-            if asset.content_visible()
-                && asset.key.provider == snapshot.provider
-                && asset.key.scope == snapshot.scope
-            {
+            if snapshot.gallery_includes(asset) {
                 by_key.insert(asset.key.clone(), asset.clone());
             }
         }
