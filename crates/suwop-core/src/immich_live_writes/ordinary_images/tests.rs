@@ -60,11 +60,17 @@ fn model(shared: bool) -> Result<Model, String> {
         ordinary_content_guard: None,
         ordinary_content_context: None,
     };
-    state.connection = Some(ConnectionSettings {
+    let settings = ConnectionSettings {
         address: session.endpoint.clone(),
         allow_http: false,
         credential_id: "synthetic-only".into(),
-    });
+    };
+    state.immich_connections = vec![crate::connections::ImmichConnection {
+        scope: session.scope.clone(),
+        settings: settings.clone(),
+        version: session.version.clone(),
+    }];
+    state.connection = Some(settings);
     Ok(Model {
         state,
         session: Some(session),

@@ -40,7 +40,7 @@ import XCTest
     }
 
     func start() async throws -> LibraryModel {
-        let saved = SavedLibrary(appleScope: "observer-generated", schemaVersion: 11)
+        let saved = SavedLibrary(appleScope: "observer-generated", schemaVersion: 12)
         try await shell.localStore.persist(.from(saved))
         let library = LibraryModel(runtime: runtime, shell: shell) { [weak self] operation, context in
             guard let self else { throw CancellationError() }

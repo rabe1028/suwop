@@ -13,11 +13,14 @@ impl Runtime<'_> {
     ) -> Result<String, String> {
         self.ensure_connections([provider]).await?;
         self.reload_albums(provider).await?;
+        let scope = self
+            .current_album_scope(provider)
+            .ok_or("保存先のアカウントを確認できません。")?;
         let before = self
             .state
             .albums
             .iter()
-            .find(|s| s.provider == provider && s.access == ScanAccess::Full)
+            .find(|s| s.provider == provider && s.scope == scope && s.access == ScanAccess::Full)
             .cloned()
             .ok_or("保存先のコレクションを確認できません。")?;
         validate_collection_edit(&before, edit)?;
@@ -37,7 +40,7 @@ impl Runtime<'_> {
             .state
             .albums
             .iter()
-            .find(|s| s.provider == provider)
+            .find(|s| s.provider == provider && s.scope == scope)
             .ok_or("再取得できません。")?;
         if !verify_collection_change(&before, after, edit) {
             self.invalidate_albums(provider);

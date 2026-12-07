@@ -868,6 +868,61 @@ fn protected_and_hidden_photos_never_enter_analysis_and_stale_results_fail() -> 
 }
 
 #[test]
+fn inference_input_resolves_the_exact_registered_account_independently_of_active_selection()
+-> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = state(1);
+    let settings = suwop_core::app::ConnectionSettings {
+        address: "https://photos.example/api".into(),
+        credential_id: "account-a".into(),
+        allow_http: false,
+    };
+    let scope = "https://photos.example/api#11111111-1111-4111-8111-111111111111";
+    library.snapshots[0].provider = Provider::Immich;
+    library.snapshots[0].scope = scope.into();
+    library.snapshots[0].assets[0].key.provider = Provider::Immich;
+    library.snapshots[0].assets[0].key.scope = scope.into();
+    let asset = library.snapshots[0].assets[0].clone();
+    let mut other = settings.clone();
+    other.credential_id = "account-b".into();
+    let version = suwop_core::immich::Version {
+        major: 3,
+        minor: 2,
+        patch: 0,
+    };
+    library.connection = Some(other.clone());
+    library.immich_connections = vec![
+        suwop_core::connections::ImmichConnection {
+            scope: scope.into(),
+            settings: settings.clone(),
+            version: version.clone(),
+        },
+        suwop_core::connections::ImmichConnection {
+            scope: "https://photos.example/api#33333333-3333-4333-8333-333333333333".into(),
+            settings: other.clone(),
+            version,
+        },
+    ];
+    store.persist(&library)?;
+    store.validate_embedding_input(&asset, &asset, Some(&settings))?;
+    assert!(
+        store
+            .validate_embedding_input(&asset, &asset, Some(&other))
+            .is_err()
+    );
+    library.immich_connections[0].scope =
+        "https://photos.example/api#22222222-2222-4222-8222-222222222222".into();
+    store.persist(&library)?;
+    assert!(
+        store
+            .validate_embedding_input(&asset, &asset, Some(&settings))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
@@ -877,7 +932,19 @@ fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result 
         credential_id: "first-account".into(),
         allow_http: false,
     };
+    let roster = |settings: &suwop_core::app::ConnectionSettings| {
+        vec![suwop_core::connections::ImmichConnection {
+            scope: "https://photos.example/api#user".into(),
+            settings: settings.clone(),
+            version: suwop_core::immich::Version {
+                major: 3,
+                minor: 2,
+                patch: 0,
+            },
+        }]
+    };
     library.connection = Some(connection.clone());
+    library.immich_connections = roster(&connection);
     library.snapshots[0].provider = Provider::Immich;
     library.snapshots[0].scope = "https://photos.example/api#user".into();
     library.snapshots[0].assets[0].key.provider = Provider::Immich;
@@ -893,6 +960,7 @@ fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result 
     let mut replacement = connection.clone();
     replacement.credential_id = "new-account".into();
     library.connection = Some(replacement.clone());
+    library.immich_connections = roster(&replacement);
     store.persist(&library)?;
     assert!(
         store
@@ -901,6 +969,7 @@ fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result 
     );
     replacement.address = "https://other.example/api".into();
     library.connection = Some(replacement.clone());
+    library.immich_connections = roster(&replacement);
     store.persist(&library)?;
     assert!(
         store
@@ -1823,5 +1892,28 @@ fn live_held_immich_original_never_enters_analysis() -> Result {
     assert!(with_journal.contains(&"0000ffff-0000-4000-8000-000000000000".to_string()));
     // Control: the same original is analysed once no Live record holds it.
     assert!(analysed(false)?.contains(&held.asset_id));
+    Ok(())
+}
+
+#[test]
+fn persisting_a_connection_roster_violation_is_rejected_and_keeps_the_stored_row() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = state(1);
+    store.persist(&library)?;
+    let before = store.read_versioned()?.revision;
+    library.connection = Some(suwop_core::app::ConnectionSettings {
+        address: "https://photos.example/api".into(),
+        credential_id: "unregistered".into(),
+        allow_http: false,
+    });
+    assert!(store.persist(&library).is_err());
+    assert!(store.persist_if_current(&before, &library).is_err());
+    assert_eq!(store.read_versioned()?.revision, before);
+    assert!(
+        store
+            .read()?
+            .is_some_and(|saved| saved.connection.is_none())
+    );
     Ok(())
 }

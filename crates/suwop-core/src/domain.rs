@@ -257,8 +257,20 @@ fn group_presence(group: &[StoredAsset], snapshots: &[LibrarySnapshot]) -> Prese
     let complete = group.iter().all(StoredAsset::fingerprints_complete);
     let amazon_indexed =
         !snapshots.iter().any(|s| s.provider == Provider::Amazon) || indexed(Provider::Amazon);
+    let scopes: BTreeSet<_> = group
+        .iter()
+        .map(|a| (a.key.provider, a.key.scope.as_str()))
+        .collect();
+    let several_accounts = scopes.len()
+        > scopes
+            .iter()
+            .map(|(provider, _)| provider)
+            .collect::<BTreeSet<_>>()
+            .len();
     if group.iter().any(|a| a.is_offline) {
         Presence::Unverified
+    } else if several_accounts {
+        scoped_presence(group, snapshots, &scopes)
     } else if group.iter().any(|a| a.key.provider == Provider::Amazon) {
         let providers: BTreeSet<_> = group.iter().map(|a| a.key.provider).collect();
         if !current(Provider::Amazon) {
@@ -299,6 +311,47 @@ fn group_presence(group: &[StoredAsset], snapshots: &[LibrarySnapshot]) -> Prese
         && amazon_indexed
     {
         Presence::ImmichOnly
+    } else {
+        Presence::Unverified
+    }
+}
+
+fn scoped_presence(
+    group: &[StoredAsset],
+    snapshots: &[LibrarySnapshot],
+    scopes: &BTreeSet<(Provider, &str)>,
+) -> Presence {
+    let scoped_current = scopes.iter().all(|(provider, scope)| {
+        let mut matching = snapshots
+            .iter()
+            .filter(|s| s.provider == *provider && s.scope == *scope);
+        matching
+            .next()
+            .is_some_and(|s| s.access != ScanAccess::Unavailable && s.scanned_at.is_some())
+            && matching.next().is_none()
+    });
+    let mut inventories = scopes.iter().map(|(provider, scope)| {
+        let mut counts = BTreeMap::new();
+        for asset in group
+            .iter()
+            .filter(|a| a.key.provider == *provider && a.key.scope == *scope)
+        {
+            for checksum in asset
+                .originals()
+                .filter_map(|r| normalize_sha1(r.sha1.as_deref()))
+            {
+                *counts.entry(checksum).or_insert(0usize) += 1;
+            }
+        }
+        counts
+    });
+    let originals = inventories.next().unwrap_or_default();
+    if scoped_current
+        && group.iter().all(StoredAsset::fingerprints_complete)
+        && !originals.is_empty()
+        && inventories.all(|inventory| inventory == originals)
+    {
+        Presence::Multiple
     } else {
         Presence::Unverified
     }

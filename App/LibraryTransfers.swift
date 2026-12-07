@@ -21,7 +21,7 @@ extension LibraryModel {
 
     var libraryReady: Bool {
         // Mirrors Rust `immich_live_writes::CURRENT_SCHEMA_VERSION`; Rust still gates every write.
-        view?.state.schemaVersion == 11
+        view?.state.schemaVersion == 12
     }
 
     func copy(_ photo: UnifiedPhoto, from provider: Provider, to destination: Provider? = nil, move: Bool = false) {

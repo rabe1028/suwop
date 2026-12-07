@@ -25,7 +25,7 @@ impl<'a> RecoveryShell<'a> {
         host.save(raw)?;
         Ok(host)
     }
-    fn save(&self, value: &Value) -> Result<(), String> {
+    pub fn save(&self, value: &Value) -> Result<(), String> {
         let temporary = self.directory.join("journal.tmp");
         std::fs::write(
             &temporary,
@@ -120,6 +120,10 @@ impl<'a> RecoveryShell<'a> {
             ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. } => {
                 self.trace.push("schedule".into());
+                Ok(Value::Null)
+            }
+            ShellOperation::RemoveCredential { .. } => {
+                self.trace.push("retire-credential".into());
                 Ok(Value::Null)
             }
             _ => Err(

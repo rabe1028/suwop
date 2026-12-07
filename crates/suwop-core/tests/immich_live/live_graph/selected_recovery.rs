@@ -43,6 +43,21 @@ fn real_legacy_image_inspect_records_linked_selected_state_without_replay() -> R
     std::fs::remove_dir_all(root).map_err(|_| "recovery cleanup")?;
     Ok(())
 }
+/// Migration detaches the Immich account, so a legacy fixture registers the
+/// fixture account in the migrated journal and the core reloads it.
+pub(super) fn register_connection(raw: &mut Value, session: &Session) {
+    let settings = json!({
+        "address": session.endpoint,
+        "allowHTTP": true,
+        "credentialID": "fixture",
+    });
+    raw["connection"] = settings.clone();
+    raw["immichConnections"] = json!([{
+        "scope": session.scope,
+        "settings": settings,
+        "version": session.version,
+    }]);
+}
 fn fresh_core(session: &Session) -> Core<Suwop> {
     Core::new_with(
         Suwop,
@@ -158,7 +173,16 @@ fn exercise(
             scope: "apple".into(),
         },
     )?;
-    assert_eq!(host.raw()?["schemaVersion"], 11);
+    assert_eq!(host.raw()?["schemaVersion"], 12);
+    let mut registered = host.raw()?;
+    register_connection(&mut registered, &fixture.elevated.ordinary);
+    host.save(&registered)?;
+    host.run(
+        &core,
+        Event::Initialize {
+            scope: "apple".into(),
+        },
+    )?;
     assert_eq!(host.operation()?, old);
     evidence(&format!("{outcome}-migrated-before"), &host.raw()?)?;
     host.authenticate(&core, &fixture.email, GRANT)?;

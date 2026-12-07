@@ -111,8 +111,17 @@ fn start<'a>(
             scope: "apple".into(),
         },
     )?;
+    let mut migrated = host.raw().clone();
+    assert_eq!(migrated["schemaVersion"], 12);
+    selected_recovery::register_connection(&mut migrated, session);
+    host.replace_raw(migrated);
+    host.run(
+        &core,
+        Event::Initialize {
+            scope: "apple".into(),
+        },
+    )?;
     let journal = host.raw().clone();
-    assert_eq!(journal["schemaVersion"], 11);
     write_json(&directory.join("journal-before.json"), &journal)?;
     Ok((core, host, journal))
 }

@@ -188,11 +188,28 @@ pub fn validate_membership(state: &SavedLibrary) -> Result<(), String> {
     }
     Ok(())
 }
+/// Every persisted connection reference, including the active selection.
+/// Contains opaque credential IDs only, never Keychain secrets. A server
+/// version is observed state, not identity.
+pub(crate) fn connection_identity(state: &SavedLibrary) -> serde_json::Value {
+    let immich: Vec<_> = state
+        .immich_connections
+        .iter()
+        .map(|c| (&c.scope, &c.settings))
+        .collect();
+    serde_json::json!({
+        "apple": state.apple_scope,
+        "immichActive": state.connection,
+        "immichRoster": immich,
+        "amazonActive": state.amazon_connection,
+        "amazonRoster": state.amazon_connections,
+    })
+}
+
 fn scope(model: &Model) -> String {
     serde_json::to_string(&(
-        &model.state.apple_scope,
+        connection_identity(&model.state),
         model.session.as_ref().map(|s| &s.scope),
-        model.state.amazon_connection.as_ref().map(|c| &c.scope),
     ))
     .unwrap_or_default()
 }
@@ -904,8 +921,7 @@ fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::E
         return Command::done();
     }
     model.busy = true;
-    let expected_scope = model.state.apple_scope.clone();
-    let expected_connection = serde_json::to_value(&model.state.connection).ok();
+    let expected_connections = connection_identity(&model.state);
     Command::new(move |ctx| async move {
         let read: Result<serde_json::Value, _> = io(&ctx, ShellOperation::ReadState).await;
         let state = read
@@ -915,10 +931,7 @@ fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::E
                     == Some(u64::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION))
             })
             .and_then(|value| crate::workflow::migrate(value).ok())
-            .filter(|state| {
-                state.apple_scope == expected_scope
-                    && serde_json::to_value(&state.connection).ok() == expected_connection
-            });
+            .filter(|state| connection_identity(state) == expected_connections);
         ctx.send_event(Event::ProtectedReconciled { state });
     })
 }
@@ -995,5 +1008,86 @@ mod snapshot_borrow_tests {
         let persisted = ordinary_state_view(&model);
         assert!(matches!(persisted, std::borrow::Cow::Borrowed(_)));
         assert_eq!(persisted.protected_entries[0].id, "persisted");
+    }
+}
+
+#[cfg(test)]
+mod connection_revocation_tests {
+    use super::*;
+
+    #[test]
+    fn changing_a_connection_reference_closes_existing_protected_grants() -> Result<(), String> {
+        // Owner scopes stay fixed: changing a credential reference alone must
+        // revoke an already granted view, including for secondary accounts.
+        for (field, value) in [
+            (
+                "connection",
+                serde_json::json!({"address":"https://immich.test", "allowHTTP":false, "credentialID":"new-key"}),
+            ),
+            (
+                "immichConnections",
+                serde_json::json!([{"scope":"remote", "settings":{"address":"https://immich.test", "allowHTTP":false, "credentialID":"new-key"}, "version":{"major":2,"minor":0,"patch":0}}]),
+            ),
+            (
+                "amazonConnection",
+                serde_json::json!({"credentialID":"new-cookie", "ownerId":"owner", "scope":"amazon.co.jp|owner", "rootId":"root"}),
+            ),
+            (
+                "amazonConnections",
+                serde_json::json!([{"credentialID":"new-cookie", "ownerId":"owner", "scope":"amazon.co.jp|owner", "rootId":"root"}]),
+            ),
+        ] {
+            let mut model = Model::default();
+            let mut initial = serde_json::to_value(&model.state).map_err(|e| e.to_string())?;
+            initial[field] = serde_json::from_str(&value.to_string().replace("new-", "old-"))
+                .map_err(|e| e.to_string())?;
+            model.state = serde_json::from_value(initial).map_err(|e| e.to_string())?;
+            model.protection.phase = ProtectionScenePhase::Active;
+            model.protection.scene_id = Some("scene".into());
+            model.protection.grant = Some(ProtectedChallenge {
+                challenge_id: "grant".into(),
+                scene_id: "scene".into(),
+                purpose: ProtectedPurpose::View,
+                scope: scope(&model),
+                generation: generation(&model),
+            });
+            assert_eq!(view(&model).state, ProtectedViewState::Open);
+            let mut saved = serde_json::to_value(&model.state).map_err(|e| e.to_string())?;
+            saved[field] = value;
+            model.state = serde_json::from_value(saved).map_err(|e| e.to_string())?;
+            assert_eq!(view(&model).state, ProtectedViewState::Locked, "{field}");
+            let _ = reconcile(&mut model);
+            assert!(model.protection.grant.is_none(), "{field}");
+            assert_eq!(generation(&model), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_server_version_observation_does_not_revoke_a_granted_view() -> Result<(), String> {
+        let state = serde_json::from_value(serde_json::json!({
+            "schemaVersion": 12, "appleScope": "apple",
+            "connection": null,
+            "immichConnections": [{"scope":"remote", "settings":{"address":"https://immich.test", "allowHTTP":false, "credentialID":"key"}, "version":{"major":2,"minor":0,"patch":0}}]
+        }))
+        .map_err(|e| e.to_string())?;
+        let mut model = Model {
+            state,
+            ..Model::default()
+        };
+        model.protection.phase = ProtectionScenePhase::Active;
+        model.protection.scene_id = Some("scene".into());
+        model.protection.grant = Some(ProtectedChallenge {
+            challenge_id: "grant".into(),
+            scene_id: "scene".into(),
+            purpose: ProtectedPurpose::View,
+            scope: scope(&model),
+            generation: generation(&model),
+        });
+        model.state.immich_connections[0].version.minor = 3;
+        assert_eq!(view(&model).state, ProtectedViewState::Open);
+        let _ = reconcile(&mut model);
+        assert!(model.protection.grant.is_some());
+        Ok(())
     }
 }

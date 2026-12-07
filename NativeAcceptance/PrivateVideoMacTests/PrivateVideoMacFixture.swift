@@ -10,7 +10,7 @@ import SuwopShell
     let playback = ImmichLockedVideoPlayer()
     let server: ImmichVisibilityFixtureServer
     let transport: PrivateVideoHTTPServer
-    private var saved = SavedLibrary(appleScope: "mac-private-video-fixture", schemaVersion: 11)
+    private var saved = SavedLibrary(appleScope: "mac-private-video-fixture", schemaVersion: 12)
     private var projection: ImmichLockedView?
     private var timers: [UUID: Task<Void, Never>] = [:]
     private(set) var effectTypes: [String] = []
@@ -51,6 +51,13 @@ import SuwopShell
         try await transport.start()
         guard let endpoint = transport.endpoint else { throw SuwopError("Missing Mac fixture endpoint") }
         saved.connection = ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "mac-private-video-key")
+        saved.immichConnections = [
+            ImmichConnection(
+                scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "mac-private-video-key"),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ]
         try await send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
         try await send([
             "type": .string("refresh"), "permission": .bool(false),

@@ -422,6 +422,7 @@ mod tests {
                 snapshot(Provider::Apple, "apple", apple),
                 snapshot(Provider::Amazon, &connection.scope, amazon),
             ],
+            amazon_connections: vec![connection.clone()],
             amazon_connection: Some(connection),
             ..SavedLibrary::default()
         };

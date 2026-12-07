@@ -138,7 +138,18 @@ private struct UploadRecoveryABI {
     var driver = try UploadRecoveryABI(state: SavedLibrary(
         appleScope: "library",
         connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        schemaVersion: 11
+        immichConnections: [
+            ImmichConnection(
+                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
+                settings: ConnectionSettings(
+                    address: "https://photos.example/api",
+                    allowHTTP: false,
+                    credentialID: "key"
+                ),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ],
+        schemaVersion: 12
     ))
     try driver.initializeAndRefresh()
     try driver.run([
@@ -199,7 +210,18 @@ private func uploadNative(id: String, owner: String) -> JSONValue {
     let state = SavedLibrary(
         appleScope: "library",
         connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        schemaVersion: 11
+        immichConnections: [
+            ImmichConnection(
+                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
+                settings: ConnectionSettings(
+                    address: "https://photos.example/api",
+                    allowHTTP: false,
+                    credentialID: "key"
+                ),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ],
+        schemaVersion: 12
     )
     let copy: [String: JSONValue] = try [
         "type": .string("copy"),
@@ -234,7 +256,18 @@ private func uploadNative(id: String, owner: String) -> JSONValue {
     var first = try UploadRecoveryABI(state: SavedLibrary(
         appleScope: "library",
         connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        schemaVersion: 11
+        immichConnections: [
+            ImmichConnection(
+                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
+                settings: ConnectionSettings(
+                    address: "https://photos.example/api",
+                    allowHTTP: false,
+                    credentialID: "key"
+                ),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ],
+        schemaVersion: 12
     ))
     let copy: [String: JSONValue] = try [
         "type": .string("copy"), "keys": .from([uploadFixture().key]),
@@ -270,7 +303,18 @@ private func uploadNative(id: String, owner: String) -> JSONValue {
     var driver = try UploadRecoveryABI(state: SavedLibrary(
         appleScope: "library",
         connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        schemaVersion: 11
+        immichConnections: [
+            ImmichConnection(
+                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
+                settings: ConnectionSettings(
+                    address: "https://photos.example/api",
+                    allowHTTP: false,
+                    credentialID: "key"
+                ),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ],
+        schemaVersion: 12
     ))
     try driver.initializeAndRefresh()
     driver.failCreatedJournal = true

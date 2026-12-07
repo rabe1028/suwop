@@ -13,10 +13,10 @@ impl Runtime<'_> {
             &self.state.receipts,
             keys,
         )?;
-        if key.provider == Provider::Immich {
+        if key.provider == Provider::Immich && self.state.immich_connections.is_empty() {
             self.ensure_session().await?;
         }
-        self.check_keys(std::slice::from_ref(&key))?;
+        self.check_catalog_source(std::slice::from_ref(&key))?;
         self.workspace(id).await?;
         self.progress("再生用の原本を取得中…");
         let bundle = self

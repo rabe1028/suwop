@@ -62,7 +62,7 @@ import SuwopShell
         fields["exifInfo"] = expectedBytesKnown
             ? .object(["fileSizeInByte": .number(Double(media.count))]) : .object([:])
         server = try ImmichVisibilityFixtureServer(visibility: "locked", kind: .video, customRecord: .object(fields))
-        saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 11)
+        saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 12)
         initialized = true
     }
 
@@ -145,6 +145,13 @@ import SuwopShell
         try await transport.start()
         guard let endpoint = transport.endpoint else { throw SuwopError("Missing loopback fixture endpoint") }
         saved.connection = ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "private-video-key")
+        saved.immichConnections = [
+            ImmichConnection(
+                scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "private-video-key"),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ]
         shell.httpTransportEffect = { [weak self] request in
             guard let self else { throw CancellationError() }
             var mapped = request

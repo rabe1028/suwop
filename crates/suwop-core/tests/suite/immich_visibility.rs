@@ -60,6 +60,15 @@ fn model_denials(
             allow_http: false,
             credential_id: "ordinary-credential".into(),
         }),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: session.scope.clone(),
+            settings: ConnectionSettings {
+                address: session.endpoint.clone(),
+                allow_http: false,
+                credential_id: "ordinary-credential".into(),
+            },
+            version: session.version.clone(),
+        }],
         protected_entries: if protected {
             vec![PersistentProtectedEntry {
                 id: "55555555-5555-4555-8555-555555555555".into(),
@@ -1405,6 +1414,19 @@ fn same_session_refresh_recovers_known_unsubmitted_failure_but_not_unknown() -> 
             allow_http: false,
             credential_id: "ordinary-credential".into(),
         }),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: format!("https://fixture.example/api#{OWNER}"),
+            settings: ConnectionSettings {
+                address: "https://fixture.example/api".into(),
+                allow_http: false,
+                credential_id: "ordinary-credential".into(),
+            },
+            version: Version {
+                major: 3,
+                minor: 2,
+                patch: 4,
+            },
+        }],
         ..SavedLibrary::default()
     };
     shell.disk = Some(serde_json::to_value(before).map_err(|_| "before")?);

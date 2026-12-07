@@ -43,7 +43,7 @@ import SwiftUI
         if !restarting {
             let saved = SavedLibrary(
                 appleScope: asset.key.scope,
-                schemaVersion: 11,
+                schemaVersion: 12,
                 snapshots: [
                     LibrarySnapshot(
                         provider: .apple,

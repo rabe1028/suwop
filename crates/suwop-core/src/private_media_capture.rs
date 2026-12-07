@@ -121,9 +121,8 @@ struct DrainReceipt {
 }
 fn cancellation(event: &Event, scene: &str, model: &Model) -> bool {
     match event {
-        Event::Disconnect
-        | Event::Configure { .. }
-        | Event::CloseImmichLocked
+        event if event.changes_connections() => true,
+        Event::CloseImmichLocked
         | Event::Finished { .. }
         | Event::ProtectedPersisted { .. }
         | Event::ProtectedReconciled { .. }

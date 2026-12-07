@@ -119,7 +119,7 @@ import SuwopShell
         transport.memberBytes[secondParentID] = parent
         transport.memberBytes[imageID] = parent
         transport.memberBytes[videoID] = motion
-        saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 11)
+        saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 12)
     }
 
     private static func bytes(_ name: String, _ suffix: String) throws -> Data {
@@ -139,6 +139,13 @@ import SuwopShell
         }
         guard let endpoint = transport.endpoint else { throw CancellationError() }
         saved.connection = .init(address: endpoint, allowHTTP: true, credentialID: "live-fixture-key")
+        saved.immichConnections = [
+            ImmichConnection(
+                scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "live-fixture-key"),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ]
         shell.httpTransportEffect = { [self] request in
             guard request.url.hasPrefix(endpoint + "/") else { throw CancellationError() }
             var mapped = request

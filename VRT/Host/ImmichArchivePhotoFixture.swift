@@ -58,12 +58,23 @@ import SuwopShell
             connection: ConnectionSettings(
                 address: ImmichArchiveFixtureServer.endpoint, allowHTTP: false, credentialID: "ordinary-archive-key"
             ),
+            immichConnections: [
+                ImmichConnection(
+                    scope: ImmichArchiveFixtureServer.scope,
+                    settings: ConnectionSettings(
+                        address: ImmichArchiveFixtureServer.endpoint,
+                        allowHTTP: false,
+                        credentialID: "ordinary-archive-key"
+                    ),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ],
             protectedEntries: protectedSource ? [
                 PersistentProtectedEntry(
                     id: "77777777-7777-4777-8777-777777777777", key: ImmichArchiveFixtureServer.key
                 ),
             ] : [],
-            schemaVersion: 11
+            schemaVersion: 12
         )
         rawJournal = try .from(journal)
     }

@@ -170,10 +170,7 @@ pub(crate) fn prompt(model: &Model) -> Option<LivePlacementPrompt> {
     (!work.cancelled && prepared.authority.valid().is_ok()).then(|| prepared.prompt.clone())
 }
 pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect, Event>> {
-    if matches!(
-        event,
-        Event::Disconnect | Event::Configure { .. } | Event::CloseImmichLocked
-    ) {
+    if event.changes_connections() || matches!(event, Event::CloseImmichLocked) {
         model.live_placement.epoch.fetch_add(1, Ordering::SeqCst);
         if let Some(work) = &mut model.live_placement.work {
             work.cancelled = true;

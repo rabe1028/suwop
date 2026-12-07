@@ -3,7 +3,8 @@ use crate::{
     amazon::{Connection, UploadRecord, UploadRecordPhase},
     app::{Event, ShellOperation, io},
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess},
-    provider::{ListRequest, ListResult},
+    provider::{AmazonBackend, CatalogListing, ListRequest, ListResult},
+    transport::OrdinarySessionGuard,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -18,6 +19,23 @@ impl Runtime<'_> {
             Event::ConfigureAmazon { credential_id, now } => {
                 Box::pin(async move { self.configure_amazon(&credential_id, now).await })
             }
+            Event::AddAmazonConnection { credential_id, now } => {
+                Box::pin(async move { self.add_amazon_connection(&credential_id, now).await })
+            }
+            Event::ActivateAmazonConnection { scope } => {
+                Box::pin(async move { self.activate_amazon_connection(&scope).await })
+            }
+            Event::DisconnectAmazonConnection { scope } => {
+                Box::pin(async move { self.disconnect_amazon_connection(&scope).await })
+            }
+            Event::ReconnectAmazonConnection {
+                scope,
+                credential_id,
+                now,
+            } => Box::pin(async move {
+                self.reconnect_amazon_connection(&scope, &credential_id, now)
+                    .await
+            }),
             Event::DisconnectAmazon => Box::pin(async move { self.disconnect_amazon().await }),
             Event::ResolveAmazonUploads { id } => {
                 Box::pin(async move { self.resolve_amazon_uploads(&id).await })
@@ -36,17 +54,98 @@ impl Runtime<'_> {
         }
     }
 
+    /// The active field is an alias of one roster entry; routing by scope
+    /// never uses it as authority for a different account.
+    pub(super) fn amazon_connection_for_scope(&self, scope: &str) -> Result<&Connection, String> {
+        let mut matching = self
+            .state
+            .amazon_connections
+            .iter()
+            .filter(|c| c.scope == scope);
+        let saved = matching.next();
+        if matching.next().is_some() {
+            return Err(
+                "Amazon Photosの接続先が重複しています。接続設定を確認してください。".into(),
+            );
+        }
+        saved.ok_or_else(|| "このAmazon Photosアカウントへ再接続してください。".into())
+    }
+
+    fn amazon_scopes(&self) -> BTreeSet<String> {
+        self.state
+            .amazon_connections
+            .iter()
+            .map(|c| c.scope.clone())
+            .collect()
+    }
+
+    pub(super) fn amazon_backend_for_scope(&self, scope: &str) -> Result<AmazonBackend, String> {
+        Ok(AmazonBackend::new(
+            self.amazon_connection_for_scope(scope)?.clone(),
+            self.ordinary_revision.clone(),
+            OrdinarySessionGuard {
+                generation: self.ordinary_generation.clone(),
+                expected: self.started_ordinary_generation,
+            },
+        ))
+    }
+
     pub(super) fn amazon_session(
         &self,
         keys: &[AssetKey],
         purpose: crate::transport::OrdinaryContentPurpose,
     ) -> Result<Connection, String> {
-        Ok(self.amazon_backend()?.session(keys, purpose))
+        let first = keys.first().ok_or("写真が選択されていません。")?;
+        if keys
+            .iter()
+            .any(|k| k.provider != Provider::Amazon || k.scope != first.scope)
+        {
+            return Err("Amazon Photosのアカウントが一致しません。".into());
+        }
+        Ok(self
+            .amazon_backend_for_scope(&first.scope)?
+            .session(keys, purpose))
     }
+
     pub(super) async fn configure_amazon(
         &mut self,
         credential_id: &str,
         now: f64,
+    ) -> Result<String, String> {
+        self.adopt_amazon_connection(credential_id, now, None, true)
+            .await
+    }
+
+    pub(super) async fn add_amazon_connection(
+        &mut self,
+        credential_id: &str,
+        now: f64,
+    ) -> Result<String, String> {
+        self.adopt_amazon_connection(credential_id, now, None, false)
+            .await
+    }
+
+    pub(super) async fn reconnect_amazon_connection(
+        &mut self,
+        scope: &str,
+        credential_id: &str,
+        now: f64,
+    ) -> Result<String, String> {
+        if let Err(error) = self.amazon_connection_for_scope(scope) {
+            self.discard_provisional_amazon_credential(credential_id)
+                .await;
+            return Err(error);
+        }
+        self.adopt_amazon_connection(credential_id, now, Some(scope), false)
+            .await
+    }
+
+    async fn adopt_amazon_connection(
+        &mut self,
+        credential_id: &str,
+        now: f64,
+        expected_scope: Option<&str>,
+        replace_active: bool,
     ) -> Result<String, String> {
         let mut connection = Connection::provisional(credential_id)?;
         if let Err(error) = connection.connect(self.ctx).await {
@@ -54,61 +153,107 @@ impl Runtime<'_> {
                 .await;
             return Err(error);
         }
-        let old = self.state.clone();
-        self.state.amazon_connection = Some(connection);
-        self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Amazon);
-        self.invalidate_amazon();
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        if self
+            .state
+            .amazon_connections
+            .iter()
+            .any(|saved| saved.credential_id == credential_id && saved.scope != connection.scope)
+        {
+            return Err("Amazon Photosの保存済み認証の所有者が変わりました。別のログインで接続してください。".into());
+        }
+        if expected_scope.is_some_and(|scope| scope != connection.scope) {
             self.discard_provisional_amazon_credential(credential_id)
                 .await;
+            return Err("再接続するAmazon Photosのアカウントが違います。元のアカウントでログインしてください。".into());
+        }
+        let old = self.state.clone();
+        let scope = connection.scope.clone();
+        if replace_active && let Some(active) = &old.amazon_connection {
+            self.forget_amazon_connection(&active.scope);
+        }
+        self.state.amazon_connections.retain(|c| c.scope != scope);
+        self.state.amazon_connections.push(connection.clone());
+        if replace_active
+            || old
+                .amazon_connection
+                .as_ref()
+                .is_none_or(|active| active.scope == scope)
+        {
+            self.state.amazon_connection = Some(connection);
+        }
+        self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
+        self.invalidate_amazon_scope(&scope);
+        if let Err(error) = self.persist().await {
+            self.state = old;
+            // A failed response can follow a committed save. Preserve both
+            // credentials so a restart can use whichever settings are durable.
             return Err(error);
         }
-        // The connection is durable now; a later refresh failure keeps it.
-        if let Some(previous) = old
-            .amazon_connection
-            .filter(|c| c.credential_id != credential_id)
-        {
-            let _: Result<Value, _> = io(
-                self.ctx,
-                ShellOperation::RemoveAmazonCredential {
-                    account: previous.credential_id,
-                },
-            )
-            .await;
+        for previous in old.amazon_connections {
+            self.discard_provisional_amazon_credential(&previous.credential_id)
+                .await;
         }
-        let warning = self.refresh_amazon(now).await?;
+        let warning = self.refresh_amazon_scope(&scope, now).await;
+        if warning.is_err() {
+            self.invalidate_amazon_scope(&scope);
+        }
         self.persist().await?;
-        if let Some(warning) = warning {
+        if let Some(warning) = warning? {
             return Err(warning);
         }
         Ok("Amazon Photosに接続しました。".into())
     }
 
+    pub(super) async fn activate_amazon_connection(
+        &mut self,
+        scope: &str,
+    ) -> Result<String, String> {
+        let connection = self.amazon_connection_for_scope(scope)?.clone();
+        let old = self.state.clone();
+        self.state.amazon_connection = Some(connection);
+        if let Err(error) = self.persist().await {
+            self.state = old;
+            return Err(error);
+        }
+        Ok("Amazon Photosの操作先を切り替えました。".into())
+    }
+
+    fn forget_amazon_connection(&mut self, scope: &str) {
+        self.state.amazon_connections.retain(|c| c.scope != scope);
+        self.state
+            .connection_names
+            .retain(|entry| entry.key.provider != Provider::Amazon || entry.key.scope != scope);
+        self.state
+            .snapshots
+            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
+        self.state
+            .albums
+            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
+    }
+
     /// A connected account without a current inventory is Unavailable, never
     /// absent: absence would let Apple/Immich-only claims ignore Amazon.
     pub(super) fn invalidate_amazon(&mut self) {
-        self.invalidate(Provider::Amazon);
-        let Some(scope) = self
-            .state
-            .amazon_connection
-            .as_ref()
-            .map(|c| c.scope.clone())
-        else {
-            return;
-        };
-        if !self
+        for scope in self.amazon_scopes() {
+            self.invalidate_amazon_scope(&scope);
+        }
+    }
+
+    fn invalidate_amazon_scope(&mut self, scope: &str) {
+        let mut found = false;
+        for snapshot in self
             .state
             .snapshots
-            .iter()
-            .any(|s| s.provider == Provider::Amazon && s.scope == scope)
+            .iter_mut()
+            .filter(|s| s.provider == Provider::Amazon && s.scope == scope)
         {
+            snapshot.access = ScanAccess::Unavailable;
+            found = true;
+        }
+        if !found {
             self.state.snapshots.push(LibrarySnapshot {
                 provider: Provider::Amazon,
-                scope,
+                scope: scope.into(),
                 assets: vec![],
                 access: ScanAccess::Unavailable,
                 scanned_at: None,
@@ -116,14 +261,15 @@ impl Runtime<'_> {
         }
     }
 
-    /// Remove a login reference that was never durably adopted. The current
-    /// connection's credential is never removed, including when it was reused.
+    /// Remove a login reference that was never durably adopted. A credential
+    /// still referenced by any account is never removed.
     async fn discard_provisional_amazon_credential(&self, credential_id: &str) {
         if self
             .state
-            .amazon_connection
-            .as_ref()
-            .is_some_and(|c| c.credential_id == credential_id)
+            .amazon_connections
+            .iter()
+            .chain(self.state.amazon_connection.iter())
+            .any(|c| c.credential_id == credential_id)
         {
             return;
         }
@@ -137,37 +283,67 @@ impl Runtime<'_> {
     }
 
     pub(super) async fn disconnect_amazon(&mut self) -> Result<String, String> {
+        let scope = self
+            .state
+            .amazon_connection
+            .as_ref()
+            .ok_or("Amazon Photosに接続してください。")?
+            .scope
+            .clone();
+        self.disconnect_amazon_connection(&scope).await
+    }
+
+    pub(super) async fn disconnect_amazon_connection(
+        &mut self,
+        scope: &str,
+    ) -> Result<String, String> {
+        let connection = self.amazon_connection_for_scope(scope)?.clone();
         let old = self.state.clone();
-        self.state.amazon_connection = None;
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Amazon);
-        self.state.albums.retain(|s| s.provider != Provider::Amazon);
+        self.forget_amazon_connection(scope);
+        if self
+            .state
+            .amazon_connection
+            .as_ref()
+            .is_some_and(|c| c.scope == scope)
+        {
+            self.state.amazon_connection = None;
+        }
         if let Err(error) = self.persist().await {
             self.state = old;
             return Err(error);
         }
-        if let Some(connection) = old.amazon_connection {
-            let _: Value = io(
-                self.ctx,
-                ShellOperation::RemoveAmazonCredential {
-                    account: connection.credential_id,
-                },
-            )
-            .await?;
-        }
+        self.discard_provisional_amazon_credential(&connection.credential_id)
+            .await;
         Ok("Amazon Photosの接続を解除しました。転送履歴は保持しています。".into())
     }
 
     /// Records are only placed in the workflow state; publication belongs to the
     /// caller's final result (for `Refresh`, after its generation admission).
-    /// `Ok(Some(_))` reports a Limited partial catalog at the unofficial page cap.
+    /// Each account fails independently; a failure never erases another inventory.
+    /// `Ok(Some(_))` reports Limited partial catalogs at the unofficial page cap.
     pub(super) async fn refresh_amazon(&mut self, now: f64) -> Result<Option<String>, String> {
-        let registry = self.registry();
-        let Some(listing) = registry.listing(Provider::Amazon) else {
-            return Ok(None);
-        };
-        let listing = listing
+        let mut warnings = Vec::new();
+        for scope in self.amazon_scopes() {
+            match self.refresh_amazon_scope(&scope, now).await {
+                Ok(Some(warning)) => warnings.push(warning),
+                Ok(None) => {}
+                Err(error) => {
+                    self.invalidate_amazon_scope(&scope);
+                    warnings.push(error);
+                }
+            }
+        }
+        self.read_io().check_ordinary()?;
+        Ok((!warnings.is_empty()).then(|| warnings.join("\n")))
+    }
+
+    async fn refresh_amazon_scope(
+        &mut self,
+        scope: &str,
+        now: f64,
+    ) -> Result<Option<String>, String> {
+        let backend = self.amazon_backend_for_scope(scope)?;
+        let listing = backend
             .list(
                 self.read_io(),
                 ListRequest {
@@ -182,13 +358,18 @@ impl Runtime<'_> {
         };
         let (mut snapshot, warning) = listing.into_snapshot();
         self.preserve_original_fingerprints(&mut snapshot.assets);
-        self.replace(snapshot);
+        self.state
+            .snapshots
+            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
+        self.state.snapshots.push(snapshot);
         Ok(warning)
     }
 
     /// Find the one node a lost POST may have created, by reads only.
     async fn find_uploaded_node(&self, saved: &UploadRecord) -> Result<String, String> {
-        let connection = self.amazon_backend()?.listing_session();
+        let connection = self
+            .amazon_backend_for_scope(&saved.scope)?
+            .listing_session();
         // A lost POST response must only trigger reads. Require one
         // candidate, then verify its actual bytes before clearing the fence.
         let mut offset = 0;

@@ -465,6 +465,16 @@ impl Registry {
         )
     }
 
+    pub(crate) fn with_immich(mut self, backend: ImmichBackend) -> Self {
+        self.immich = Some(Abilities::immich(backend));
+        self
+    }
+
+    pub(crate) fn with_amazon(mut self, backend: AmazonBackend) -> Self {
+        self.amazon = Some(Abilities::amazon(backend));
+        self
+    }
+
     fn table(&self, provider: Provider) -> Option<&Abilities> {
         match provider {
             Provider::Apple => Some(&self.apple),

@@ -171,7 +171,13 @@ import XCTest
             revision: "synthetic-fixture-v1",
             resources: [resource]
         )
-        state = SavedLibrary(amazonConnection: connection, appleScope: scope, schemaVersion: 11, snapshots: [])
+        state = SavedLibrary(
+            amazonConnection: connection,
+            amazonConnections: [connection],
+            appleScope: scope,
+            schemaVersion: 12,
+            snapshots: []
+        )
         let snapshot = LibrarySnapshot(
             provider: .apple,
             scope: scope,

@@ -81,7 +81,18 @@ import UIKit
         let state = SavedLibrary(
             appleScope: "returned-pair-generated",
             connection: .init(address: endpoint, allowHTTP: true, credentialID: "returned-generated-key"),
-            schemaVersion: 11
+            immichConnections: [
+                ImmichConnection(
+                    scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                    settings: ConnectionSettings(
+                        address: endpoint,
+                        allowHTTP: true,
+                        credentialID: "returned-generated-key"
+                    ),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ],
+            schemaVersion: 12
         )
         try await shell.localStore.persist(.from(state))
         installTransport(endpoint: endpoint)

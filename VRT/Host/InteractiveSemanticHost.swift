@@ -7,7 +7,7 @@ import SwiftUI
     @State private var failure: String?
 
     static let failedPhoto = """
-    {"schemaVersion":11,"appleScope":"test","connection":null,
+    {"schemaVersion":12,"appleScope":"test","connection":null,
      "metadataOperations":[],"externalImports":[],
      "immichLiveOperations":[],"immichLiveUnstartedClosures":[],"immichLiveLegacyReconciliations":[],
      "snapshots":[{

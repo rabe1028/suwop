@@ -31,6 +31,17 @@ import UIKit
             journal = try .from(SavedLibrary(
                 appleScope: "organization-people-apple",
                 connection: ConnectionSettings(address: Self.address, allowHTTP: false, credentialID: "generated"),
+                immichConnections: [
+                    ImmichConnection(
+                        scope: Self.endpoint + "#" + Self.owner,
+                        settings: ConnectionSettings(
+                            address: Self.address,
+                            allowHTTP: false,
+                            credentialID: "generated"
+                        ),
+                        version: Version(major: 2, minor: 0, patch: 0)
+                    ),
+                ],
                 protectedEntries: [
                     PersistentProtectedEntry(
                         id: "66666666-6666-4666-8666-666666666666",
@@ -41,7 +52,7 @@ import UIKit
                         )
                     ),
                 ],
-                schemaVersion: 11
+                schemaVersion: 12
             ))
             let library = try LibraryModel(
                 runtime: RustRuntime(),

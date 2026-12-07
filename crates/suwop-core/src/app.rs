@@ -42,6 +42,17 @@ pub struct SavedLibrary {
     #[serde(default)]
     pub amazon_connection: Option<crate::amazon::Connection>,
     #[serde(default)]
+    pub amazon_connections: Vec<crate::amazon::Connection>,
+    #[serde(default)]
+    pub immich_connections: Vec<crate::connections::ImmichConnection>,
+    #[serde(default)]
+    pub connection_names: Vec<crate::connections::ConnectionName>,
+    /// Credential references that migration detached from the saved state and
+    /// that initialize removes once, best effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "swift-schema", schemars(skip))]
+    pub retired_credentials: Vec<String>,
+    #[serde(default)]
     pub amazon_uploads: Vec<crate::amazon::UploadRecord>,
     #[serde(default)]
     pub immich_visibility_operations: Vec<crate::immich_visibility::ImmichVisibilityOperation>,
@@ -755,6 +766,32 @@ pub enum Event {
         now: f64,
     },
     DisconnectAmazon,
+    AddAmazonConnection {
+        credential_id: String,
+        now: f64,
+    },
+    ActivateAmazonConnection {
+        scope: String,
+    },
+    ReconnectAmazonConnection {
+        scope: String,
+        credential_id: String,
+        now: f64,
+    },
+    DisconnectAmazonConnection {
+        scope: String,
+    },
+    SetConnectionName {
+        destination: crate::browser::GalleryDestinationKey,
+        name: String,
+    },
+    CopyToConnection {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        intent: TransferIntent,
+        id: String,
+        now: f64,
+    },
     ResolveAmazonUploads {
         id: String,
     },
@@ -1320,6 +1357,17 @@ pub enum Event {
         now: f64,
     },
     Disconnect,
+    AddImmichConnection {
+        settings: ConnectionSettings,
+        key: crate::immich_locked::Secret,
+        now: f64,
+    },
+    ActivateImmichConnection {
+        scope: String,
+    },
+    DisconnectImmichConnection {
+        scope: String,
+    },
     Index {
         id: String,
     },
@@ -1488,6 +1536,25 @@ pub struct ViewModel {
     pub pending_apple_count: usize,
     pub move_blockers: std::collections::BTreeMap<String, Vec<String>>,
 }
+impl Event {
+    pub(crate) fn changes_connections(&self) -> bool {
+        matches!(
+            self,
+            Self::Configure { .. }
+                | Self::Disconnect
+                | Self::AddImmichConnection { .. }
+                | Self::ActivateImmichConnection { .. }
+                | Self::DisconnectImmichConnection { .. }
+                | Self::ConfigureAmazon { .. }
+                | Self::DisconnectAmazon
+                | Self::AddAmazonConnection { .. }
+                | Self::ActivateAmazonConnection { .. }
+                | Self::ReconnectAmazonConnection { .. }
+                | Self::DisconnectAmazonConnection { .. }
+        )
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Suwop;
 impl crux_core::App for Suwop {
@@ -1595,14 +1662,14 @@ impl Suwop {
         if let Some(command) = crate::immich_live_resources::update(&event, model) {
             return command;
         }
-        if crate::ordinary_selected::security_progress_changed(&event, model)
+        let connection_changed = event.changes_connections()
+            || matches!(&event, Event::Finished { session, .. }
+                if model.session.as_ref().map(|s| &s.scope) != session.as_ref().map(|s| &s.scope));
+        if connection_changed
+            || crate::ordinary_selected::security_progress_changed(&event, model)
             || matches!(
                 event,
-                Event::Disconnect
-                    | Event::DisconnectAmazon
-                    | Event::ConfigureAmazon { .. }
-                    | Event::Configure { .. }
-                    | Event::ProtectedPersisted { .. }
+                Event::ProtectedPersisted { .. }
                     | Event::ProtectedReconciled { .. }
                     | Event::Finished { .. }
             )
@@ -1610,14 +1677,6 @@ impl Suwop {
             model
                 .ordinary_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let connection_changed = matches!(
-                event,
-                Event::Disconnect
-                    | Event::Configure { .. }
-                    | Event::DisconnectAmazon
-                    | Event::ConfigureAmazon { .. }
-            ) || matches!(&event, Event::Finished { session, .. }
-                    if model.session.as_ref().map(|s| &s.scope) != session.as_ref().map(|s| &s.scope));
             if connection_changed {
                 model.immich_archive.scene_id = None;
             }
@@ -1980,13 +2039,6 @@ fn organization_view(
     view
 }
 
-fn amazon_scope(model: &Model) -> Option<&str> {
-    model
-        .state
-        .amazon_connection
-        .as_ref()
-        .map(|c| c.scope.as_str())
-}
 fn pending_apple_count(public: &crate::privacy::PublishedLibrary) -> usize {
     public
         .snapshots
@@ -2112,17 +2164,8 @@ fn choose_preview(
         .iter()
         .find(|p| p.assets.iter().any(|a| a.key == *anchor))
         .ok_or("表示する写真を確認できません。一覧を更新してください。")?;
-    let choices = crate::media::PreviewAccess::with_amazon(
-        &public.snapshots,
-        &model.state.apple_scope,
-        model.session.as_ref(),
-        model
-            .state
-            .amazon_connection
-            .as_ref()
-            .map(|c| c.scope.as_str()),
-    )
-    .choices(photo, &model.preview_preferences);
+    let choices = crate::media::PreviewAccess::with_connections(&public, model.session.as_ref())
+        .choices(photo, &model.preview_preferences);
     let choice = choices
         .iter()
         .find(|c| c.key == key)
@@ -2249,7 +2292,10 @@ fn ordinary_event_denied(model: &Model, event: &Event) -> bool {
 
 fn can_transfer(model: &Model) -> bool {
     model.ready
-        && (model.session.is_some() || model.state.amazon_connection.is_some())
+        && (model.session.is_some()
+            || !model.state.immich_connections.is_empty()
+            || !model.state.amazon_connections.is_empty()
+            || model.state.amazon_connection.is_some())
         && !model.busy
         && !model.protection.membership_uncertain
         && !model.immich_visibility.persistence_uncertain
@@ -2293,12 +2339,8 @@ fn photo_preview_choices(
     public: &crate::privacy::PublishedLibrary,
     photos: &[UnifiedPhoto],
 ) -> std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>> {
-    let preview_access = crate::media::PreviewAccess::with_amazon(
-        &public.snapshots,
-        &model.state.apple_scope,
-        model.session.as_ref(),
-        amazon_scope(model),
-    );
+    let preview_access =
+        crate::media::PreviewAccess::with_connections(public, model.session.as_ref());
     let choices: std::collections::BTreeMap<_, _> = photos
         .iter()
         .map(|p| {

@@ -65,13 +65,24 @@ import SuwopShell
             connection: ConnectionSettings(
                 address: ImmichLockedFixtureData.endpoint, allowHTTP: false, credentialID: "ordinary-key"
             ),
+            immichConnections: [
+                ImmichConnection(
+                    scope: ImmichLockedFixtureData.endpoint + "#" + ImmichLockedFixtureData.ownerID,
+                    settings: ConnectionSettings(
+                        address: ImmichLockedFixtureData.endpoint,
+                        allowHTTP: false,
+                        credentialID: "ordinary-key"
+                    ),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ],
             protectedEntries: protectedSource ? [
                 PersistentProtectedEntry(
                     id: "77777777-7777-4777-8777-777777777777",
                     key: ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)
                 ),
             ] : [],
-            schemaVersion: 11
+            schemaVersion: 12
         )
         rawJournal = try .from(journal)
         fixture = self

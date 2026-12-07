@@ -65,10 +65,7 @@ pub(crate) fn reconcile_model(model: &mut Model) {
 /// Do not reinterpret a delayed select-all as a wildcard over a newer catalog.
 pub(crate) fn update(event: &Event, model: &mut Model) -> bool {
     match event {
-        Event::Configure { .. }
-        | Event::ConfigureAmazon { .. }
-        | Event::Disconnect
-        | Event::DisconnectAmazon => {
+        event if event.changes_connections() => {
             model.gallery_selection_keys.clear();
             false
         }

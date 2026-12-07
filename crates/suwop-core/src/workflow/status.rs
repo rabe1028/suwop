@@ -45,10 +45,21 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         } => "写真をゴミ箱から復元中…",
         Event::CreateAlbum { .. } => "アルバムを作成中…",
         Event::EditAlbum { .. } => "アルバムを更新中…",
-        Event::ConfigureAmazon { .. } => "Amazon Photosへの接続を確認中…",
-        Event::DisconnectAmazon => "Amazon Photosの接続を解除中…",
+        Event::ConfigureAmazon { .. }
+        | Event::AddAmazonConnection { .. }
+        | Event::ReconnectAmazonConnection { .. } => "Amazon Photosへの接続を確認中…",
+        Event::DisconnectAmazon | Event::DisconnectAmazonConnection { .. } => {
+            "Amazon Photosの接続を解除中…"
+        }
+        Event::ActivateAmazonConnection { .. } => "Amazon Photosの操作先を切り替え中…",
+        Event::AddImmichConnection { .. } => "Immich の接続先を確認中…",
+        Event::ActivateImmichConnection { .. } => "Immich の接続先を切り替え中…",
+        Event::DisconnectImmichConnection { .. } => "Immich の接続先を解除中…",
+        Event::SetConnectionName { .. } => "保存先の表示名を保存中…",
         Event::ResolveAmazonUploads { .. } => "Amazon Photosの保存結果を照合中…",
-        Event::Copy { .. } | Event::CopyTo { .. } => "写真の転送元を確認中…",
+        Event::Copy { .. } | Event::CopyTo { .. } | Event::CopyToConnection { .. } => {
+            "写真の転送元を確認中…"
+        }
         Event::CompleteMove { .. } => "移動の検証と転送元の削除を進めています…",
         Event::HideApple { .. } => "Apple Photos の非表示変更を準備中…",
         Event::UnhideApple { .. } => "Apple Photos の再表示を準備中…",

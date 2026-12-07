@@ -166,7 +166,7 @@ pub fn update(event: &Event, model: &mut Model) -> Option<Command<crate::app::Ef
             }
             Some(Command::done())
         }
-        Event::EndOrganizationBrowse | Event::Disconnect | Event::Configure { .. } => {
+        event if matches!(event, Event::EndOrganizationBrowse) || event.changes_connections() => {
             clear(model);
             None
         }

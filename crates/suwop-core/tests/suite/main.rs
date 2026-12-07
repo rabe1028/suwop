@@ -12,6 +12,7 @@ mod browser;
 mod browser_dates;
 mod browser_live;
 mod common;
+mod connections;
 mod current_media;
 mod current_render_plan;
 mod current_sharing;

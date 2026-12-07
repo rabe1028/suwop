@@ -145,6 +145,19 @@ fn model(shared: bool) -> Result<Model, String> {
             allow_http: false,
             credential_id: "synthetic-only".into(),
         }),
+        immich_connections: vec![crate::connections::ImmichConnection {
+            scope: scope(),
+            settings: ConnectionSettings {
+                address: "https://fixture.invalid".into(),
+                allow_http: false,
+                credential_id: "synthetic-only".into(),
+            },
+            version: crate::immich::Version {
+                major: 3,
+                minor: 3,
+                patch: 3,
+            },
+        }],
         immich_live_operations: vec![fixture::batch(shared, 0)?],
         ..SavedLibrary::default()
     };

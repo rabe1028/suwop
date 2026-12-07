@@ -866,6 +866,15 @@ public struct ColorControlSpec: Codable, Sendable {
     }
 }
 
+public struct ConnectionName: Codable, Sendable {
+    public var key: GalleryDestinationKey
+    public var name: String
+    public init(key: GalleryDestinationKey, name: String) {
+        self.key = key
+        self.name = name
+    }
+}
+
 public struct ConnectionSettings: Codable, Sendable {
     public var address: String
     public var allowHTTP: Bool
@@ -1230,9 +1239,11 @@ public enum Forward: Codable, Sendable {
 public struct GalleryDestination: Codable, Sendable {
     public var host: String?
     public var key: GalleryDestinationKey
-    public init(host: String? = nil, key: GalleryDestinationKey) {
+    public var label: String?
+    public init(host: String? = nil, key: GalleryDestinationKey, label: String? = nil) {
         self.host = host
         self.key = key
+        self.label = label
     }
 }
 
@@ -1481,6 +1492,17 @@ public struct ImmichArchiveView: Codable, Sendable {
         self.persistenceUncertain = persistenceUncertain
         self.sceneID = sceneID
         self.status = status
+    }
+}
+
+public struct ImmichConnection: Codable, Sendable {
+    public var scope: String
+    public var settings: ConnectionSettings
+    public var version: Version
+    public init(scope: String, settings: ConnectionSettings, version: Version) {
+        self.scope = scope
+        self.settings = settings
+        self.version = version
     }
 }
 
@@ -3664,11 +3686,14 @@ public enum Provider: String, Codable, CaseIterable, Sendable {
 public struct PublishedLibrary: Codable, Sendable {
     public var albums: [AlbumSnapshot]
     public var amazonConnection: AmazonConnection?
+    public var amazonConnections: [AmazonConnection]
     public var amazonUploads: [AmazonUploadRecord]
     public var appleScope: String
     public var appleVisibilityOperations: [AppleVisibilitySummary]
     public var connection: ConnectionSettings?
+    public var connectionNames: [ConnectionName]
     public var editClipboard: EditClipboard?
+    public var immichConnections: [ImmichConnection]
     public var pendingAppleTrash: [AppleTrashOperation]
     public var pendingEditPastes: [PendingEditPaste]
     public var pendingTrash: [TrashOperation]
@@ -3678,14 +3703,17 @@ public struct PublishedLibrary: Codable, Sendable {
     public var snapshots: [LibrarySnapshot]
     public var trash: TrashSnapshot?
     public var uploadIntents: [UploadIntent]
-    public init(albums: [AlbumSnapshot] = [], amazonConnection: AmazonConnection? = nil, amazonUploads: [AmazonUploadRecord] = [], appleScope: String, appleVisibilityOperations: [AppleVisibilitySummary] = [], connection: ConnectionSettings? = nil, editClipboard: EditClipboard? = nil, pendingAppleTrash: [AppleTrashOperation] = [], pendingEditPastes: [PendingEditPaste] = [], pendingTrash: [TrashOperation] = [], pendingUploads: [PendingUpload] = [], receipts: [TransferReceipt] = [], schemaVersion: Int64, snapshots: [LibrarySnapshot] = [], trash: TrashSnapshot? = nil, uploadIntents: [UploadIntent] = []) {
+    public init(albums: [AlbumSnapshot] = [], amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], amazonUploads: [AmazonUploadRecord] = [], appleScope: String, appleVisibilityOperations: [AppleVisibilitySummary] = [], connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], editClipboard: EditClipboard? = nil, immichConnections: [ImmichConnection] = [], pendingAppleTrash: [AppleTrashOperation] = [], pendingEditPastes: [PendingEditPaste] = [], pendingTrash: [TrashOperation] = [], pendingUploads: [PendingUpload] = [], receipts: [TransferReceipt] = [], schemaVersion: Int64, snapshots: [LibrarySnapshot] = [], trash: TrashSnapshot? = nil, uploadIntents: [UploadIntent] = []) {
         self.albums = albums
         self.amazonConnection = amazonConnection
+        self.amazonConnections = amazonConnections
         self.amazonUploads = amazonUploads
         self.appleScope = appleScope
         self.appleVisibilityOperations = appleVisibilityOperations
         self.connection = connection
+        self.connectionNames = connectionNames
         self.editClipboard = editClipboard
+        self.immichConnections = immichConnections
         self.pendingAppleTrash = pendingAppleTrash
         self.pendingEditPastes = pendingEditPastes
         self.pendingTrash = pendingTrash
@@ -3786,12 +3814,15 @@ public enum Role: String, Codable, CaseIterable, Sendable {
 public struct SavedLibrary: Codable, Sendable {
     public var albums: [AlbumSnapshot]
     public var amazonConnection: AmazonConnection?
+    public var amazonConnections: [AmazonConnection]
     public var amazonUploads: [AmazonUploadRecord]
     public var appleScope: String
     public var appleVisibilityOperations: [AppleVisibilityOperation]
     public var connection: ConnectionSettings?
+    public var connectionNames: [ConnectionName]
     public var editClipboard: EditClipboard?
     public var externalImports: [ImportJournal]
+    public var immichConnections: [ImmichConnection]
     public var immichLiveLegacyReconciliations: [LegacyReconciliation]
     public var immichLiveOperations: [Batch]
     public var immichLiveUnstartedClosures: [UnstartedClosure]
@@ -3807,15 +3838,18 @@ public struct SavedLibrary: Codable, Sendable {
     public var snapshots: [LibrarySnapshot]
     public var trash: TrashSnapshot?
     public var uploadIntents: [UploadIntent]
-    public init(albums: [AlbumSnapshot] = [], amazonConnection: AmazonConnection? = nil, amazonUploads: [AmazonUploadRecord] = [], appleScope: String, appleVisibilityOperations: [AppleVisibilityOperation] = [], connection: ConnectionSettings? = nil, editClipboard: EditClipboard? = nil, externalImports: [ImportJournal] = [], immichLiveLegacyReconciliations: [LegacyReconciliation] = [], immichLiveOperations: [Batch] = [], immichLiveUnstartedClosures: [UnstartedClosure] = [], immichVisibilityOperations: [ImmichVisibilityOperation] = [], metadataOperations: [MetadataRecord] = [], pendingAppleTrash: [AppleTrashOperation] = [], pendingEditPastes: [PendingEditPaste] = [], pendingTrash: [TrashOperation] = [], pendingUploads: [PendingUpload] = [], protectedEntries: [PersistentProtectedEntry] = [], receipts: [TransferReceipt] = [], schemaVersion: Int64, snapshots: [LibrarySnapshot] = [], trash: TrashSnapshot? = nil, uploadIntents: [UploadIntent] = []) {
+    public init(albums: [AlbumSnapshot] = [], amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], amazonUploads: [AmazonUploadRecord] = [], appleScope: String, appleVisibilityOperations: [AppleVisibilityOperation] = [], connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], editClipboard: EditClipboard? = nil, externalImports: [ImportJournal] = [], immichConnections: [ImmichConnection] = [], immichLiveLegacyReconciliations: [LegacyReconciliation] = [], immichLiveOperations: [Batch] = [], immichLiveUnstartedClosures: [UnstartedClosure] = [], immichVisibilityOperations: [ImmichVisibilityOperation] = [], metadataOperations: [MetadataRecord] = [], pendingAppleTrash: [AppleTrashOperation] = [], pendingEditPastes: [PendingEditPaste] = [], pendingTrash: [TrashOperation] = [], pendingUploads: [PendingUpload] = [], protectedEntries: [PersistentProtectedEntry] = [], receipts: [TransferReceipt] = [], schemaVersion: Int64, snapshots: [LibrarySnapshot] = [], trash: TrashSnapshot? = nil, uploadIntents: [UploadIntent] = []) {
         self.albums = albums
         self.amazonConnection = amazonConnection
+        self.amazonConnections = amazonConnections
         self.amazonUploads = amazonUploads
         self.appleScope = appleScope
         self.appleVisibilityOperations = appleVisibilityOperations
         self.connection = connection
+        self.connectionNames = connectionNames
         self.editClipboard = editClipboard
         self.externalImports = externalImports
+        self.immichConnections = immichConnections
         self.immichLiveLegacyReconciliations = immichLiveLegacyReconciliations
         self.immichLiveOperations = immichLiveOperations
         self.immichLiveUnstartedClosures = immichLiveUnstartedClosures

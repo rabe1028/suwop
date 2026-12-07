@@ -5,6 +5,7 @@ pub mod app;
 pub mod apple_visibility;
 pub mod apple_write;
 pub mod browser;
+pub mod connections;
 pub mod domain;
 pub mod editing;
 pub mod external_import;

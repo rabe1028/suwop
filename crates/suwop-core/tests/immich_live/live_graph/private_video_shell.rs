@@ -54,6 +54,9 @@ impl<'a> Shell<'a> {
     pub fn raw(&self) -> &Value {
         &self.raw
     }
+    pub fn replace_raw(&mut self, raw: Value) {
+        self.raw = raw;
+    }
     pub fn stage_count(&self) -> usize {
         self.leases.len()
     }
@@ -172,6 +175,10 @@ impl<'a> Shell<'a> {
             | ShellOperation::ReleaseProtectedImage { .. }
             | ShellOperation::ReleaseProtectedImages { .. } => {
                 self.trace.push("cleanup-or-timer".into());
+                Ok(Value::Null)
+            }
+            ShellOperation::RemoveCredential { .. } => {
+                self.trace.push("retire-credential".into());
                 Ok(Value::Null)
             }
             _ => Err(

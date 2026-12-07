@@ -42,7 +42,7 @@ import XCTest
             try await shell.localStore.persist(.from(SavedLibrary(
                 appleScope: key.scope,
                 protectedEntries: [PersistentProtectedEntry(id: entryID, key: protectedAsset.key)],
-                schemaVersion: 11
+                schemaVersion: 12
             )))
         }
         let model = LibraryModel(runtime: runtime, shell: shell) { [weak self] operation, context in
