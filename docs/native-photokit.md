@@ -70,10 +70,10 @@ make apple-photo-authorization-test PHOTO_AUTHORIZATION_CASE=denied
 make apple-photo-authorization-test PHOTO_AUTHORIZATION_CASE=limited
 ```
 
-ソースのハッシュを含む検証記録を残す場合は、各コマンドを `scripts/verify.py` で実行する。
+ソースのハッシュを含む検証記録を残す場合は、各コマンドを `scripts/lib/verify.py` で実行する。
 
 ```sh
-uv run --no-project python scripts/verify.py run --label photokit-authorization-limited -- \
+uv run --no-project python -m scripts.lib.verify run --label photokit-authorization-limited -- \
     make apple-photo-authorization-test PHOTO_AUTHORIZATION_CASE=limited
 ```
 

@@ -49,7 +49,7 @@ runs:
       shell: bash
       run: |
         export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-        if identity="$(uv run --no-project python -B scripts/apple_slices.py compiler-key)"; then
+        if identity="$(uv run --no-project python -B -m scripts.apple.apple_slices compiler-key)"; then
           printf 'identity=-%s\n' "$identity" >> "$GITHUB_OUTPUT"
         fi
     - name: Restore Rust cache

@@ -21,7 +21,7 @@ is included. Instruments recordings can contain process/environment details;
 keep real-library recordings local and inspect before sharing.
 
 ```sh
-uv run --no-project python scripts/performance_report.py after.json \
+uv run --no-project python -m scripts.perf.performance_report after.json \
   --before before.json --max-ui-delay-p95-ms 100 --max-preview-p95-ms 1000
 ```
 
@@ -72,14 +72,14 @@ From a Suwop checkout with the pinned tools, Xcode and Simulator runtime in
 `VRT/environment.json`, run the opt-in benchmark on Apple Silicon.
 
 ```sh
-uv run --no-project python scripts/verify.py run --label gallery-performance -- make gallery-performance
+uv run --no-project python -m scripts.lib.verify run --label gallery-performance -- make gallery-performance
 ```
 
 The driver builds the Release Swift host and Release Rust simulator slice.
 The Rust target and locked Cargo dependencies must already be available
 locally. For one independent run, replace `make gallery-performance` with
-`bash scripts/gallery-performance.sh 10000` or
-`bash scripts/gallery-performance.sh 100000`. It archives its Rust simulator slice and
+`bash scripts/perf/gallery-performance.sh 10000` or
+`bash scripts/perf/gallery-performance.sh 100000`. It archives its Rust simulator slice and
 restores the checkout’s prior XCFramework after the run. It waits for a fresh
 Simulator of the pinned device type to finish booting before XCTest runs.
 The driver shuts down that Simulator at the end. Each size launches the app

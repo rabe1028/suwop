@@ -16,19 +16,19 @@ MISE_INSTALL = mise install --locked $$(mise ls --local --no-header 2>/dev/null 
 
 setup:
 	$(MISE_INSTALL)
-	bash scripts/install-hooks.sh
+	bash scripts/repo/install-hooks.sh
 
 lint-common:
-	bash scripts/check-tools.sh
+	bash scripts/repo/check-tools.sh
 	env cargo fmt --all -- --check
 	env cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 	env ruff check scripts
 	env ruff format --check scripts
-	env shellcheck scripts/*.sh .githooks/*
+	env shellcheck $$(git ls-files 'scripts/*.sh') .githooks/*
 	env actionlint
-	uv run --no-project python scripts/check-architecture.py
+	uv run --no-project python -m scripts.repo.check_architecture
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
-	bash scripts/check-generated.sh
+	bash scripts/codegen/check-generated.sh
 
 lint-swift:
 	env swiftformat App Sources Tests VRT NativeAcceptance --lint --config .swiftformat
@@ -45,8 +45,8 @@ format:
 
 test:
 	$(MAKE) test-infra
-	bash scripts/test-tools.sh
-	bash scripts/test-hooks.sh
+	bash scripts/repo/test-tools.sh
+	bash scripts/repo/test-hooks.sh
 	$(MAKE) test-rust
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) test-swift; fi
@@ -56,10 +56,10 @@ test:
 SWIFT_TEST_RUST_BUILD_ARGS ?= --host
 
 test-swift: test-swift-package
-	bash scripts/test-external-import-mac.sh
+	bash scripts/acceptance/test-external-import-mac.sh
 
 test-swift-package:
-	bash scripts/build-rust-apple.sh $(SWIFT_TEST_RUST_BUILD_ARGS)
+	bash scripts/apple/build-rust-apple.sh $(SWIFT_TEST_RUST_BUILD_ARGS)
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	swift test -Xswiftc -warnings-as-errors
 
@@ -70,24 +70,24 @@ check: lint
 
 .PHONY: check-transfer-model
 check-transfer-model:
-	uv run --no-project python -B scripts/check-transfer-model.py
+	uv run --no-project python -B -m scripts.repo.check_transfer_model
 
 generate-types:
 	@set -e; \
 		temp="$$(mktemp -d)"; \
 		trap 'rm -rf "$$temp"' EXIT; \
 		cargo run --locked --quiet -p suwop-core --features swift-schema --bin schema > "$$temp/schema.json"; \
-		uv run --no-project python scripts/generate-swift.py Sources/SuwopShell/Generated/Types.swift < "$$temp/schema.json"
+		uv run --no-project python -m scripts.codegen.generate_swift Sources/SuwopShell/Generated/Types.swift < "$$temp/schema.json"
 
 check-generated:
-	bash scripts/check-generated.sh
+	bash scripts/codegen/check-generated.sh
 
 # Release apps must bundle these; other builds run with content search unavailable.
 coreml-models:
-	bash scripts/coreml-models.sh
+	bash scripts/codegen/coreml-models.sh
 
 apple-core:
-	bash scripts/build-rust-apple.sh $(APPLE_RUST_BUILD_ARGS)
+	bash scripts/apple/build-rust-apple.sh $(APPLE_RUST_BUILD_ARGS)
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then \
 		cargo clean && rm -rf Generated/RustSlices; \
 	fi
@@ -103,40 +103,40 @@ apple-ci-verify:
 	$(MAKE) test-swift-package SWIFT_TEST_RUST_BUILD_ARGS="$(APPLE_RUST_BUILD_ARGS)"
 	xcodegen generate
 	$(APPLE_IOS_BUILD)
-	bash scripts/test-mac-verification.sh
+	bash scripts/acceptance/test-mac-verification.sh
 
 integration:
-	bash scripts/immich-integration-test.sh
+	bash scripts/immich/immich-integration-test.sh
 
 # simslim is a macOS entry in mise.toml.
 setup-vrt:
 	$(MISE_INSTALL)
 
 vrt-capture:
-	bash scripts/vrt.sh --capture
+	bash scripts/vrt/vrt.sh --capture
 
 vrt:
-	bash scripts/vrt.sh
+	bash scripts/vrt/vrt.sh
 
 vrt-record:
-	bash scripts/vrt.sh --record
+	bash scripts/vrt/vrt.sh --record
 
 .PHONY: gallery-performance
 gallery-performance:
-	bash scripts/gallery-performance.sh
+	bash scripts/perf/gallery-performance.sh
 
 .PHONY: immich-provider-config-test
 immich-provider-config-test:
-	bash scripts/immich-provider-config-test.sh
+	bash scripts/acceptance/immich-provider-config-test.sh
 
 .PHONY: apple-native-test
 apple-native-test:
-	bash scripts/apple-native-test.sh
+	bash scripts/acceptance/apple-native-test.sh
 
 .PHONY: apple-photo-authorization-test
 PHOTO_AUTHORIZATION_CASE ?= full
 apple-photo-authorization-test:
-	bash scripts/apple-photo-authorization-test.sh "$(PHOTO_AUTHORIZATION_CASE)"
+	bash scripts/acceptance/apple-photo-authorization-test.sh "$(PHOTO_AUTHORIZATION_CASE)"
 
 .PHONY: sharing-test
 sharing-test:
@@ -154,29 +154,29 @@ test-rust:
 # Simulator test products shared by CI's simulator lanes (SUWOP_SIMULATOR_PRODUCTS).
 .PHONY: simulator-products
 simulator-products:
-	bash scripts/simulator-products.sh DerivedData/SimulatorProducts/current
+	bash scripts/apple/simulator-products.sh DerivedData/SimulatorProducts/current
 
 .PHONY: test-infra
 test-infra:
-	uv run --no-project python -B -m unittest discover -s scripts -p 'test_*.py' -v
+	uv run --no-project python -B -m unittest discover -s scripts -t . -p 'test_*.py' -v
 
 .PHONY: private-video-mac-test
 private-video-mac-test:
-	bash scripts/private-video-mac-test.sh
+	bash scripts/acceptance/private-video-mac-test.sh
 
 .PHONY: private-live-mac-test
 private-live-mac-test:
-	bash scripts/private-live-mac-test.sh
+	bash scripts/acceptance/private-live-mac-test.sh
 
 .PHONY: vrt-ci-host
 vrt-ci-host:
-	bash scripts/vrt.sh --ci-lane host-snapshots
+	bash scripts/vrt/vrt.sh --ci-lane host-snapshots
 
 # One of the duration-balanced UI shards, e.g. make vrt-ci-ui-2.
 vrt-ci-ui-%:
-	bash scripts/vrt.sh --ci-lane ui-$*
+	bash scripts/vrt/vrt.sh --ci-lane ui-$*
 
 # Simulator-free subset of the VRT host tests; existing iOS gates stay intact.
 .PHONY: host-logic-test
 host-logic-test:
-	bash scripts/host-logic-test.sh
+	bash scripts/acceptance/host-logic-test.sh

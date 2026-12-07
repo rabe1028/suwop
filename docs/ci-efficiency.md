@@ -24,10 +24,10 @@ not measurements of this change.
   not evidence of a Docker Hub account quota.
 - `make test-infra` exercises the validation runner and acquisition retries
   without Xcode, Rust compilation or a live server. It is also in `make test`.
-- `scripts/verify.py run --label check -- make check` stores full logs plus
+- `scripts/lib/verify.py run --label check -- make check` stores full logs plus
   command, source fingerprint, selected environment, duration and exit status.
   It makes room for the new run in `.tools/verification/`, retaining 20 runs
-  by default. `uv run --no-project python scripts/verify.py prune --keep N`
+  by default. `uv run --no-project python -m scripts.lib.verify prune --keep N`
   removes older completed runs without touching active or foreign directories.
   Copy evidence needed long-term elsewhere.
   `ci RUN_ID --expected-head SHA` provides compact exact-head CI snapshots.
@@ -108,7 +108,7 @@ Changes:
   the debug build, and Linux jobs use four Cargo jobs.
 - Offline `suwop-core` integration tests are modules of one `tests/suite`
   binary. `immich_live` stays separate for `make integration`.
-  `scripts/check-architecture.py` rejects a suite file not declared in
+  `scripts/repo/check_architecture.py` rejects a suite file not declared in
   `suite/main.rs`, so a new test file cannot silently stop running.
 - Only `main` saves Rust caches. On 2026-10-22 the repository held 11.0 GB
   of caches against the 10 GB limit: every PR merge ref saved its own
@@ -187,7 +187,7 @@ background (Linux `/proc` every 2s, macOS `top` frames) and uploads them as
 `ci-metrics-<job>-<attempt>`. To see each step's use:
 
 ```sh
-uv run --no-project python scripts/ci_metrics.py RUN_ID [--attempt N]
+uv run --no-project python -m scripts.perf.ci_metrics RUN_ID [--attempt N]
 ```
 
 The first warm run, [39895970992](https://github.com/rabe1028/suwop/actions/runs/39895970992),
