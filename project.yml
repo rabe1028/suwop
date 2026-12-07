@@ -231,6 +231,26 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.vrt.ui
         TEST_TARGET_NAME: SuwopVRTHost
+  SuwopMacVerification:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: '14.0'
+    sources:
+      - path: App/AppleFileHash.swift
+      - path: App/ExternalImportInspection.swift
+      - path: App/ExternalImportStaging.swift
+      - path: App/LibraryProgress.swift
+      - path: App/PhotoOperationStatusContent.swift
+      - path: VRT/Host/ViewerProgressFixture.swift
+      - path: VRT/Tests/ExternalImportStagingTests.swift
+      - path: VRT/MacTests
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.vrt.mac.probe
   SuwopGalleryPerformanceHost:
     type: application
     platform: iOS
@@ -771,6 +791,13 @@ schemes:
       config: Release
       gatherCoverageData: false
       targets: [SuwopGalleryPerformanceUI]
+  SuwopMacVerification:
+    build:
+      targets:
+        SuwopMacVerification: [test]
+    test:
+      gatherCoverageData: false
+      targets: [SuwopMacVerification]
   SuwopPhotoKit:
     build:
       targets:
