@@ -588,7 +588,10 @@ pub enum ShellOperation {
         prompt: crate::editing::ReversionPrompt,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    AppleRevert { asset: crate::domain::StoredAsset },
+    AppleRevert {
+        asset: crate::domain::StoredAsset,
+        directory: String,
+    },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleAlbums { scope: String },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]

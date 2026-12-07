@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 impl Runtime<'_> {
     async fn inspect_apple_trash(&self, keys: &[AssetKey]) -> Result<AppleTrashInspection, String> {
+        self.check_content_generation(keys)?;
         let snapshot: AppleTrashInspection = io(
             self.ctx,
             ShellOperation::AppleTrashInspect {
@@ -21,6 +22,7 @@ impl Runtime<'_> {
             },
         )
         .await?;
+        self.check_content_generation(keys)?;
         if snapshot.scope != self.state.apple_scope
             || !snapshot.full_access
             || snapshot
@@ -83,6 +85,7 @@ impl Runtime<'_> {
             },
         )
         .await?;
+        self.check_content_generation(keys)?;
         if !confirmed {
             return Ok("Apple Photos の削除をキャンセルしました。".into());
         }
@@ -93,6 +96,7 @@ impl Runtime<'_> {
         );
         self.workspace(id).await?;
         let bundle = self.export(keys, "trash-originals").await?;
+        self.check_content_generation(keys)?;
         validate_apple_trash(&expected, &bundle.assets)?;
         if bundle.assets.iter().any(|a| !a.fingerprints_complete()) {
             return Err("原本の識別情報を取得できません。削除は開始しません。".into());
@@ -107,19 +111,15 @@ impl Runtime<'_> {
         };
         let before = self.state.clone();
         self.state.pending_apple_trash.push(operation);
-        self.invalidate(Provider::Apple);
         if let Err(e) = self.persist().await {
             self.state = before;
             return Err(e);
         }
+        // A saved intent is not authority to submit after access or the Apple
+        // library changed while its storage acknowledgement was outstanding.
+        self.check_content_generation(keys)?;
         // Any error/cancellation from this point is ambiguous and retains the fence.
-        let result: AppleTrashResult = io(
-            self.ctx,
-            ShellOperation::AppleTrashApply {
-                assets: expected.clone(),
-            },
-        )
-        .await?;
+        let result = self.apply_apple_trash(&expected).await?;
         let uncertain = self.state.clone();
         let pending = self
             .state
@@ -146,6 +146,22 @@ impl Runtime<'_> {
             "Apple Photos が {} 件の削除を受け付けました。復元は Apple Photos の「最近削除した項目」で確認してください。",
             keys.len()
         ))
+    }
+    async fn apply_apple_trash(
+        &mut self,
+        assets: &[StoredAsset],
+    ) -> Result<AppleTrashResult, String> {
+        let result = io(
+            self.ctx,
+            ShellOperation::AppleTrashApply {
+                assets: assets.to_vec(),
+            },
+        )
+        .await;
+        // Keep the admitted presentation valid until the native submission
+        // boundary. The durable journal already fences overlapping writes.
+        self.invalidate(Provider::Apple);
+        result
     }
     async fn finish_apple_trash(&mut self, id: &str) -> Result<(), String> {
         let operation = self

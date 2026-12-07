@@ -554,6 +554,15 @@ public struct AppleReversionFacts: Codable, Sendable {
     }
 }
 
+public struct AppleReversionResult: Codable, Sendable {
+    public var facts: AppleReversionFacts
+    public var originals: TransferBundle
+    public init(facts: AppleReversionFacts, originals: TransferBundle) {
+        self.facts = facts
+        self.originals = originals
+    }
+}
+
 public struct AppleTrashInspection: Codable, Sendable {
     public var assets: [AppleFacts]
     public var fullAccess: Bool

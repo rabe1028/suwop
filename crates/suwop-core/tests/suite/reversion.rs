@@ -7,7 +7,7 @@ use suwop_core::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
     },
-    editing::AppleReversionFacts,
+    editing::{AppleReversionFacts, AppleReversionResult},
 };
 
 fn asset() -> StoredAsset {
@@ -168,9 +168,11 @@ impl Native {
             }
             ShellOperation::AppleExport { keys, directory } => {
                 assert_eq!(keys, vec![asset().key]);
-                self.export(&directory)
+                self.operations.push("export");
+                serde_json::to_value(self.export(&directory)).map_err(|e| e.to_string())
             }
-            ShellOperation::AppleRevert { asset } => {
+            ShellOperation::AppleRevert { asset, directory } => {
+                assert_eq!(directory, "/tmp/reversion/revert-after");
                 assert_eq!(asset.key, self.current.key);
                 assert_eq!(asset.revision, "edited");
                 self.operations.push("revert");
@@ -186,7 +188,11 @@ impl Native {
                 if matches!(self.fault, Fault::WrongKey) {
                     facts.asset.key.asset_id = "other".into();
                 }
-                serde_json::to_value(facts).map_err(|e| e.to_string())
+                serde_json::to_value(AppleReversionResult {
+                    facts,
+                    originals: self.export(&directory),
+                })
+                .map_err(|e| e.to_string())
             }
             ShellOperation::Persist(_) => {
                 self.operations.push("persist");
@@ -213,8 +219,7 @@ impl Native {
             has_adjustments: self.writes == 0,
         }
     }
-    fn export(&mut self, directory: &str) -> Result<Value, String> {
-        self.operations.push("export");
+    fn export(&self, directory: &str) -> TransferBundle {
         let mut result = bundle(&self.current, directory);
         if self.writes == 0 && matches!(self.fault, Fault::StaleExport) {
             result.assets[0].revision = "edit after consent".into();
@@ -234,9 +239,17 @@ impl Native {
                 _ => {}
             }
         }
-        serde_json::to_value(result).map_err(|e| e.to_string())
+        result
     }
     fn run(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+        self.run_with(core, |_, _| {})
+    }
+
+    fn run_with(
+        &mut self,
+        core: &Core<Suwop>,
+        after_effect: impl Fn(&Core<Suwop>, &ShellOperation),
+    ) -> Result<(), String> {
         let mut requests = core.process_event(Event::RevertImage {
             key: asset().key,
             id: "11111111-1111-4111-8111-111111111111".into(),
@@ -256,6 +269,7 @@ impl Native {
                     error: Some(error.into()),
                 },
             };
+            after_effect(core, &request.operation);
             requests.extend(
                 core.resolve(&mut request, response)
                     .map_err(|e| e.to_string())?,
@@ -285,7 +299,6 @@ fn explicit_reversion_discards_foreign_edits_but_preserves_raw_jpeg_and_metadata
             "workspace",
             "export",
             "revert",
-            "export",
             "persist",
             "cleanup"
         ]
@@ -436,5 +449,41 @@ fn stale_scopes_limited_access_duplicate_inventories_and_video_never_request_nat
         assert!(core.view().error.is_some());
         assert_eq!(native.operations, [] as [&str; 0]);
     }
+    Ok(())
+}
+
+#[test]
+fn completed_reversion_survives_apple_change_without_reopening_the_catalog() -> Result<(), String> {
+    let core = core(state());
+    let mut native = Native::new(Fault::None);
+    native.run_with(&core, |core, operation| {
+        if matches!(operation, ShellOperation::AppleRevert { .. }) {
+            assert!(core.process_event(Event::AppleChanged).is_empty());
+        }
+        if let ShellOperation::Persist(persisted) = operation {
+            assert_eq!(persisted.snapshots[0].access, ScanAccess::Unavailable);
+            assert_eq!(persisted.snapshots[0].assets[0].revision, "original again");
+        }
+    })?;
+    let view = core.view();
+    assert_eq!(native.writes, 1);
+    assert_eq!(view.error, None);
+    assert_eq!(view.status, "この保存先の写真を原本へ戻しました。");
+    assert_eq!(view.state.snapshots[0].access, ScanAccess::Unavailable);
+    Ok(())
+}
+
+#[test]
+fn apple_change_during_input_export_stops_reversion_before_write() -> Result<(), String> {
+    let core = core(state());
+    let mut native = Native::new(Fault::None);
+    native.run_with(&core, |core, operation| {
+        if matches!(operation, ShellOperation::AppleExport { .. }) {
+            assert!(core.process_event(Event::AppleChanged).is_empty());
+        }
+    })?;
+    assert_eq!(native.writes, 0);
+    assert!(core.view().error.is_some());
+    assert!(core.view().status.contains("写真は変更していません"));
     Ok(())
 }

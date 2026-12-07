@@ -36,13 +36,9 @@ extension ApplePhotosStore {
         )
     }
 
-    func ordinaryTrash(_ assets: [StoredAsset]) async throws -> AppleTrashResult {
-        // Cancellation observed before submission proves no native mutation started.
-        if Task.isCancelled {
-            return AppleTrashResult(applied: false, error: "削除を開始する前に停止しました。")
-        }
+    func ordinaryTrash(_ assets: [StoredAsset], permit: NativeSubmissionPermit) async throws -> AppleTrashResult {
         let scope = scope
-        let outcome: NativeChangeOutcome<String?> = await NativeChange.performOutcome {
+        let outcome: NativeChangeOutcome<String?> = await NativeMutationSubmission.performOutcome(permit: permit) {
             do {
                 let natives = try Self.fetchAll(assets.map(\.key.assetID))
                 let facts = try (0 ..< natives.count).map { try Self.trashFacts(natives.object(at: $0), scope: scope) }
