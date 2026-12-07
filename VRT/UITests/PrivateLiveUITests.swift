@@ -1,12 +1,22 @@
 import XCTest
 
 final class PrivateLiveUITests: XCTestCase {
-    @MainActor func testActualLiveInspectAuthenticationPlaybackStopAndClose() {
+    @MainActor func testActualLiveInspectAuthenticationPlaybackStopAndClose() throws {
+        try skipUnreliableReplayRendering()
         exercise(large: false)
     }
 
-    @MainActor func testActualAX3LiveInspectAuthenticationPlaybackStopAndClose() {
+    @MainActor func testActualAX3LiveInspectAuthenticationPlaybackStopAndClose() throws {
+        try skipUnreliableReplayRendering()
         exercise(large: true)
+    }
+
+    private func skipUnreliableReplayRendering() throws {
+        // Not retried: a second replay would let a broken Replay pass by chance.
+        try XCTSkipIf(
+            ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
+            "PHLivePhotoView replay on the iOS 27 simulator often ends after one frame change (#198)."
+        )
     }
 
     @MainActor func testCancelledActualInspectionCannotResumeFromLateReply() {
