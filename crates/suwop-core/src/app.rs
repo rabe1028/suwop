@@ -1471,6 +1471,7 @@ pub struct ViewModel {
     pub media: std::collections::BTreeMap<String, crate::media::PlaybackKind>,
     pub albums: Vec<crate::albums::AlbumView>,
     pub organization: crate::organization::OrganizationView,
+    pub gallery_destinations: Vec<crate::browser::GalleryDestination>,
     pub gallery_selection: crate::gallery_selection::GallerySelection,
     pub browser: crate::browser::BrowserView,
     pub state: crate::privacy::PublishedLibrary,
@@ -1880,6 +1881,7 @@ impl Suwop {
             ordinary_selected_pending: crate::ordinary_selected::pending(model),
             ordinary_selected_generation: crate::ordinary_selected::generation(model),
             organization: organization_view(model, &operation_public, &ordinary_content_keys),
+            gallery_destinations: crate::browser::gallery_destinations(&public),
             gallery_selection: crate::gallery_selection::reconcile(
                 &photos,
                 &ordinary_content_keys,

@@ -1,8 +1,11 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::domain::{Presence, Provider, ResourceRole, UnifiedPhoto};
+use crate::{
+    domain::{LibrarySnapshot, Presence, Provider, ResourceRole, ScanAccess, UnifiedPhoto},
+    privacy::PublishedLibrary,
+};
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -25,6 +28,26 @@ pub enum PhotoSort {
     Oldest,
     Name,
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum OriginalMatchFilter {
+    MatchingCopies,
+    NoMatch,
+    NeedsReview,
+}
+impl OriginalMatchFilter {
+    fn matches(self, presence: Presence) -> bool {
+        match self {
+            Self::MatchingCopies => matches!(presence, Presence::Both | Presence::Multiple),
+            Self::NoMatch => matches!(presence, Presence::AppleOnly | Presence::ImmichOnly),
+            Self::NeedsReview => matches!(
+                presence,
+                Presence::Amazon | Presence::Partial | Presence::Unverified
+            ),
+        }
+    }
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -33,9 +56,68 @@ pub struct BrowserOptions {
     pub filter: PhotoFilter,
     pub sort: PhotoSort,
     pub presence: Option<Presence>,
+    pub original_match: Option<OriginalMatchFilter>,
     /// Match membership in the already projected gallery. Presence stays independent.
     pub provider: Option<Provider>,
+    /// Filter the existing unified rows by exact storage membership.
+    pub destination: Option<GalleryDestinationKey>,
     pub time_zone: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryDestinationKey {
+    pub provider: Provider,
+    pub scope: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryDestination {
+    pub key: GalleryDestinationKey,
+    pub host: Option<String>,
+}
+/// A cached store stays a choice exactly while it contributes a gallery member,
+/// even without current access.
+pub(crate) fn gallery_destinations(library: &PublishedLibrary) -> Vec<GalleryDestination> {
+    library
+        .snapshots
+        .iter()
+        .filter(|snapshot| {
+            (snapshot.provider != Provider::Apple || snapshot.scope == library.apple_scope)
+                && gallery_destination_available(snapshot)
+        })
+        .map(|snapshot| (snapshot.provider, snapshot.scope.as_str()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|(provider, scope)| GalleryDestination {
+            key: GalleryDestinationKey {
+                provider,
+                scope: scope.into(),
+            },
+            host: (provider == Provider::Immich)
+                .then(|| immich_host(scope))
+                .flatten(),
+        })
+        .collect()
+}
+fn gallery_destination_available(snapshot: &LibrarySnapshot) -> bool {
+    snapshot.access != ScanAccess::Unavailable
+        || snapshot
+            .assets
+            .iter()
+            .any(|asset| snapshot.gallery_includes(asset))
+}
+fn immich_host(scope: &str) -> Option<String> {
+    let (address, user_id) = scope.rsplit_once('#')?;
+    crate::immich::valid_id(user_id).ok()?;
+    let endpoint = crate::immich::endpoint(address, true).ok()?;
+    let url = url::Url::parse(&endpoint).ok()?;
+    let host = url.host_str()?;
+    Some(
+        url.port()
+            .map_or_else(|| host.into(), |port| format!("{host}:{port}")),
+    )
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -171,11 +253,20 @@ pub fn browse_with_descriptions(
         .iter()
         .filter(|photo| {
             options.presence.is_none_or(|p| p == photo.presence)
+                && options
+                    .original_match
+                    .is_none_or(|filter| filter.matches(photo.presence))
                 && options.provider.is_none_or(|provider| {
                     photo
                         .assets
                         .iter()
                         .any(|asset| asset.key.provider == provider)
+                })
+                && options.destination.as_ref().is_none_or(|destination| {
+                    photo.assets.iter().any(|asset| {
+                        asset.key.provider == destination.provider
+                            && asset.key.scope == destination.scope
+                    })
                 })
                 && match options.filter {
                     PhotoFilter::All => true,

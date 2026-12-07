@@ -184,7 +184,7 @@ final class AppleScanPreviewTests: XCTestCase {
         XCTAssertEqual(model.snapshots.first?.access, .full)
         XCTAssertEqual(model.errorMessage, diagnostic)
 
-        model.browse(query: "", filter: .all, sort: .newest, presence: .immichOnly)
+        model.browse(BrowserOptions(filter: .all, presence: .immichOnly, query: "", sort: .newest))
         try await waitUntil { model.visiblePhotos.isEmpty }
         XCTAssertEqual(model.photos.count, 1)
         XCTAssertEqual(model.galleryPhotoCount, "0 枚の写真・ビデオ")

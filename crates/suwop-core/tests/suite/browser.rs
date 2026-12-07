@@ -294,3 +294,191 @@ fn provider_filter_selects_projected_members_without_changing_verified_presence(
     assert_eq!(presence(shared), Some(Presence::Both));
     Ok(())
 }
+
+fn destinations_of(
+    snapshots: Vec<suwop_core::domain::LibrarySnapshot>,
+) -> Vec<(Provider, String, Option<String>)> {
+    use crux_core::Core;
+    use suwop_core::app::{Model, SavedLibrary, Suwop};
+    let core = Core::new_with(
+        Suwop,
+        Model {
+            state: SavedLibrary {
+                schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+                apple_scope: "library".into(),
+                snapshots,
+                ..SavedLibrary::default()
+            },
+            ..Model::default()
+        },
+    );
+    core.view()
+        .gallery_destinations
+        .into_iter()
+        .map(|d| (d.key.provider, d.key.scope, d.host))
+        .collect()
+}
+fn snapshot_of(
+    provider: Provider,
+    scope: &str,
+    access: suwop_core::domain::ScanAccess,
+    ids: &[&str],
+) -> suwop_core::domain::LibrarySnapshot {
+    suwop_core::domain::LibrarySnapshot {
+        provider,
+        scope: scope.into(),
+        assets: ids
+            .iter()
+            .map(|id| {
+                common::stored_asset(AssetKey {
+                    provider,
+                    scope: scope.into(),
+                    asset_id: (*id).into(),
+                })
+            })
+            .collect(),
+        access,
+        scanned_at: Some(1.0),
+    }
+}
+const USER: &str = "11111111-2222-3333-4444-555555555555";
+
+#[test]
+fn destinations_are_sorted_unique_and_apple_is_limited_to_the_current_scope() {
+    use suwop_core::domain::ScanAccess::Full;
+    let immich_b = format!("https://b.example:2283#{USER}");
+    let immich_a = format!("https://a.example#{USER}");
+    let listed = destinations_of(vec![
+        snapshot_of(Provider::Immich, &immich_b, Full, &["x"]),
+        snapshot_of(Provider::Apple, "stale-library", Full, &["old"]),
+        snapshot_of(Provider::Apple, "library", Full, &["a"]),
+        snapshot_of(Provider::Immich, &immich_a, Full, &["y"]),
+        snapshot_of(Provider::Immich, &immich_a, Full, &["z"]),
+    ]);
+    assert_eq!(
+        listed,
+        vec![
+            (Provider::Apple, "library".into(), None),
+            (Provider::Immich, immich_a, Some("a.example".into())),
+            (Provider::Immich, immich_b, Some("b.example:2283".into())),
+        ]
+    );
+}
+
+#[test]
+fn unavailable_destinations_remain_only_while_they_contribute_gallery_members() {
+    use suwop_core::domain::ScanAccess::{Full, Unavailable};
+    let kept = format!("https://kept.example#{USER}");
+    let dropped = format!("https://dropped.example#{USER}");
+    let listed = destinations_of(vec![
+        snapshot_of(Provider::Apple, "library", Full, &["a"]),
+        snapshot_of(Provider::Immich, &kept, Unavailable, &["cached"]),
+        snapshot_of(Provider::Immich, &dropped, Unavailable, &[]),
+        snapshot_of(Provider::Amazon, "amazon", Unavailable, &[]),
+    ]);
+    assert_eq!(
+        listed.iter().map(|d| d.1.as_str()).collect::<Vec<_>>(),
+        vec!["library", kept.as_str()]
+    );
+}
+
+#[test]
+fn malformed_immich_scopes_have_no_host() {
+    use suwop_core::domain::ScanAccess::Full;
+    let listed = destinations_of(vec![snapshot_of(
+        Provider::Immich,
+        "not-a-scope",
+        Full,
+        &["a"],
+    )]);
+    assert_eq!(listed, vec![(Provider::Immich, "not-a-scope".into(), None)]);
+}
+
+#[test]
+fn original_match_filter_groups_presence_values() {
+    use suwop_core::browser::OriginalMatchFilter::{MatchingCopies, NeedsReview, NoMatch};
+    let presences = [
+        Presence::Both,
+        Presence::Multiple,
+        Presence::AppleOnly,
+        Presence::ImmichOnly,
+        Presence::Amazon,
+        Presence::Partial,
+        Presence::Unverified,
+    ];
+    let photos: Vec<_> = presences
+        .iter()
+        .enumerate()
+        .map(|(i, presence)| {
+            let mut item = photo(
+                &format!("p{i}"),
+                Some(100.0 - f64::from(u8::try_from(i).unwrap_or_default())),
+                ResourceRole::Image,
+                false,
+            );
+            item.presence = *presence;
+            item
+        })
+        .collect();
+    for (filter, indices) in [
+        (MatchingCopies, vec![0, 1]),
+        (NoMatch, vec![2, 3]),
+        (NeedsReview, vec![4, 5, 6]),
+    ] {
+        let view = browse(
+            &photos,
+            &BrowserOptions {
+                original_match: Some(filter),
+                ..BrowserOptions::default()
+            },
+        );
+        assert_eq!(
+            view.photo_ids,
+            indices
+                .into_iter()
+                .map(|i| photo_id(&photos[i]))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn destination_filter_matches_exact_provider_and_scope() {
+    use suwop_core::browser::GalleryDestinationKey;
+    let mut shared = photo("shared", Some(3.0), ResourceRole::Image, false);
+    let mut copy = shared.assets[0].clone();
+    copy.key.provider = Provider::Immich;
+    copy.key.scope = "server-a".into();
+    shared.assets.push(copy);
+    let mut other = photo("other", Some(2.0), ResourceRole::Image, false);
+    other.assets[0].key.provider = Provider::Immich;
+    other.assets[0].key.scope = "server-b".into();
+    let apple_only = photo("local", Some(1.0), ResourceRole::Image, false);
+    let photos = vec![shared, other, apple_only];
+    let select = |provider, scope: &str| {
+        browse(
+            &photos,
+            &BrowserOptions {
+                destination: Some(GalleryDestinationKey {
+                    provider,
+                    scope: scope.into(),
+                }),
+                ..BrowserOptions::default()
+            },
+        )
+        .photo_ids
+    };
+    assert_eq!(
+        select(Provider::Immich, "server-a"),
+        vec![photo_id(&photos[0])]
+    );
+    assert_eq!(
+        select(Provider::Immich, "server-b"),
+        vec![photo_id(&photos[1])]
+    );
+    assert_eq!(
+        select(Provider::Apple, "library"),
+        vec![photo_id(&photos[0]), photo_id(&photos[2])]
+    );
+    assert_eq!(select(Provider::Immich, "server-c"), [] as [String; 0]);
+}
