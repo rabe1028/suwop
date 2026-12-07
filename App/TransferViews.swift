@@ -7,6 +7,8 @@ struct PhotoInfo: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pendingSource: Provider?
     @State private var pendingDestination: Provider?
+    @State private var pendingKeys: [AssetKey] = []
+    @State private var pendingConnection: GalleryDestinationKey?
     @State private var wantsMove = false
     @State private var pendingMetadata: MetadataTarget?
     init(photo: UnifiedPhoto, model: LibraryModel) {
@@ -57,7 +59,11 @@ struct PhotoInfo: View {
             ) {
                 if let source = pendingSource {
                     Button(wantsMove ? "コピーして移動を準備" : "コピーを開始") {
-                        model.copy(photo, from: source, to: pendingDestination, move: wantsMove)
+                        if let pendingConnection {
+                            model.copy(keys: pendingKeys, to: pendingConnection, move: wantsMove)
+                        } else {
+                            model.copy(photo, from: source, to: pendingDestination, move: wantsMove)
+                        }
                         dismiss()
                     }
                 }
@@ -66,6 +72,74 @@ struct PhotoInfo: View {
         #if os(macOS)
         .frame(minWidth: 580, minHeight: 640)
         #endif
+    }
+
+    private func sourceGroups(_ assets: [StoredAsset]) -> [(key: GalleryDestinationKey, assets: [StoredAsset])] {
+        Dictionary(grouping: assets) { GalleryDestinationKey(provider: $0.key.provider, scope: $0.key.scope) }
+            .map { (key: $0.key, assets: $0.value) }
+            .sorted { $0.key.scope < $1.key.scope }
+    }
+
+    @ViewBuilder
+    private func transferButtons(
+        provider: Provider,
+        group: (key: GalleryDestinationKey, assets: [StoredAsset]),
+        showsSource: Bool,
+        blocked: Bool
+    ) -> some View {
+        let keys = group.assets.map(\.key)
+        let prefix = showsSource ? "\(model.contextualConnectionTitle(group.key)) から " : ""
+        let movable = provider != .amazon && model.isActiveConnection(group.key)
+            && group.assets.allSatisfy(\.deletionBlockers.isEmpty)
+        ForEach(model.copyDestinations.filter { $0.id != group.key }) { destination in
+            let title = model.contextualConnectionTitle(destination.id)
+            Button("\(prefix)\(title) にコピー") {
+                beginTransfer(provider: provider, keys: keys, destination: destination.id, move: false)
+            }.disabled(!model.canTransfer || blocked)
+            if movable, destination.id.provider != .amazon, model.isActiveConnection(destination.id) {
+                Button("\(prefix)\(title) へ移動") {
+                    beginTransfer(provider: provider, keys: keys, destination: destination.id, move: true)
+                }.disabled(!model.canTransfer || blocked)
+            }
+        }
+        unconnectedTransferButtons(provider: provider, keys: keys, blocked: blocked)
+    }
+
+    private func unconnectedTransferButtons(provider: Provider, keys: [AssetKey], blocked: Bool) -> some View {
+        ForEach(
+            [Provider.immich, .amazon].filter { $0 != provider && !model.hasConnection($0) },
+            id: \.self
+        ) { destination in
+            Button("\(destination.title) にコピー") {
+                beginProviderTransfer(provider: provider, destination: destination, keys: keys, move: false)
+            }.disabled(!model.canTransfer || blocked)
+            if provider != .amazon, destination != .amazon {
+                Button("\(destination.title) へ移動") {
+                    beginProviderTransfer(provider: provider, destination: destination, keys: keys, move: true)
+                }.disabled(!model.canTransfer || blocked)
+            }
+        }
+    }
+
+    private func beginProviderTransfer(provider: Provider, destination: Provider, keys: [AssetKey], move: Bool) {
+        wantsMove = move
+        pendingSource = provider
+        pendingKeys = keys
+        pendingConnection = nil
+        pendingDestination = destination
+    }
+
+    private func beginTransfer(provider: Provider, keys: [AssetKey], destination: GalleryDestinationKey, move: Bool) {
+        wantsMove = move
+        pendingSource = provider
+        pendingKeys = keys
+        if destination.provider == .apple {
+            pendingConnection = nil
+            pendingDestination = .apple
+        } else {
+            pendingConnection = destination
+            pendingDestination = nil
+        }
     }
 
     private var details: some View {
@@ -125,21 +199,13 @@ struct PhotoInfo: View {
                             Button("日時・位置情報を変更") { pendingMetadata = target }
                                 .disabled(model.isBusy || !canOperate)
                         }
-                        ForEach(Provider.allCases.filter { $0 != provider }, id: \.self) { destination in
-                            Button("\(destination.title) にコピー") {
-                                wantsMove = false
-                                pendingDestination = destination
-                                pendingSource = provider
-                            }.disabled(!model.canTransfer || !canOperate)
-                            if provider != .amazon, destination != .amazon {
-                                Button("\(destination.title) へ移動") {
-                                    wantsMove = true
-                                    pendingDestination = destination
-                                    pendingSource = provider
-                                }
-                                .disabled(!model.canTransfer || !canOperate || assets
-                                    .contains { !$0.deletionBlockers.isEmpty })
-                            }
+                        ForEach(sourceGroups(assets), id: \.key) { group in
+                            transferButtons(
+                                provider: provider,
+                                group: group,
+                                showsSource: sourceGroups(assets).count > 1,
+                                blocked: !canOperate
+                            )
                         }
                         if provider == .apple {
                             Button(
@@ -159,151 +225,6 @@ struct PhotoInfo: View {
                 Text("コピーはすべての原本を対象にします。RAW＋JPEGは両方を検証します。編集履歴・アルバム・人物認識などのサービス固有情報は移しません。")
                 Text("移動はコピー → 転送先の原本検証 → 確認画面 → 両方を再検証 → 元の削除の順です。検証失敗時は元データを削除しません。")
             }.font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct ConnectionView: View {
-    @ObservedObject var model: LibraryModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var key = ""
-    @State private var allowHTTP = false
-    @State private var showAmazonLogin = false
-    @State private var loadingSavedKey = false
-    @State private var loadingAmazon = false
-    @State private var amazonError: String?
-    @State private var keyError: String?
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Amazon Photos（日本）") {
-                    Button("Amazon Photosにログイン") { showAmazonLogin = true }
-                        .disabled(model.isBusy).accessibilityIdentifier("connectAmazonPhotos")
-                    #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
-                        .disabled(true)
-                    #endif
-                    if model.view?.state.amazonConnection == nil {
-                        Button("保存済みのAmazon認証で再接続") { reconnectAmazon() }
-                            .disabled(model.isBusy || loadingAmazon)
-                            .accessibilityIdentifier("reconnectSavedAmazonPhotos")
-                        #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
-                            .disabled(true)
-                        #endif
-                    }
-                    if let amazonError {
-                        Text(amazonError).foregroundStyle(.red)
-                    }
-                    if model.view?.state.amazonConnection != nil {
-                        Text("接続済み・CookieはKeychainに保存されています。")
-                        Button("アップロード結果を再確認") {
-                            model.send(["type": .string("resolveAmazonUploads"), "id": .string(UUID().uuidString)])
-                        }.disabled(model.isBusy)
-                        Button("Amazon Photosの接続を解除", role: .destructive) {
-                            model.send(["type": .string("disconnectAmazon")])
-                        }.disabled(model.isBusy)
-                    }
-                    Text("原本の閲覧・コピーとお気に入りに対応します。非対応形式は変換せず停止し、元の原本を残します。Live Photoの組や補助データはAmazon側での保持を確認できるまで転送しません。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Immich") {
-                    TextField("https://immich.example.com", text: $address)
-                    #if os(iOS)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    #endif
-                    SecureField("API キー", text: $key)
-                    if let settings = model.connection, key.isEmpty {
-                        Button(loadingSavedKey ? "保存済みのキーを読込中…" : "保存済みのImmich APIキーを読み込む") {
-                            loadSavedKey(settings.credentialID)
-                        }.disabled(loadingSavedKey || model.isBusy)
-                        #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
-                            .disabled(true)
-                        #endif
-                    }
-                    if let keyError {
-                        Text(keyError).font(.caption).foregroundStyle(.red)
-                    }
-                    Toggle("HTTP 接続を許可（暗号化なし）", isOn: $allowHTTP)
-                    if allowHTTP {
-                        Text("HTTP では API キーと写真が暗号化されません。信頼できるネットワークでのみ使用してください。")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                    Button("接続を確認して保存") { model.configure(address: address, apiKey: key, allowHTTP: allowHTTP) }
-                        .disabled(model.isBusy || address.isEmpty || key.isEmpty)
-                    if let version = model.serverVersion {
-                        Text("接続中: Immich \(version)").font(.caption)
-                    }
-                }
-                Section {
-                    Button("写真へのアクセスを許可・一覧を更新") { model.refresh(requestPermission: true) }.disabled(model.isBusy)
-                    #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
-                        .disabled(true)
-                    #endif
-                } header: {
-                    Text("Apple Photos")
-                } footer: {
-                    Text("この端末の写真ライブラリを参照します。iCloud へのログインは不要です。初回はメタデータのみ取得し、原本照合はメニューから実行します。")
-                }
-                DisclosureGroup("必要な権限と保存先") {
-                    Group {
-                        Text(
-                            "API キーには写真の検索・表示・原本取得、ユーザー情報・サーバーバージョン参照の権限が必要です。コピーにはアップロードとメタデータ更新の権限も必要です。"
-                        )
-                        Text("Immich からの移動には削除と assetFile.read の権限も必要です。assetFile.read がない場合はコピーのみです。")
-                        Text("Immichの編集後の画像を共有するには、原本取得に加えて編集系列の参照権限が必要です。画像と撮影日時・位置をPNGへ書き出します。")
-                        Text("Immich 3.2以降のゴミ箱操作には、写真の参照・削除・検索とユーザー設定の参照権限が必要です。保持設定を確認できない場合は削除を止めます。")
-                        Text("API キーは Keychain、照合結果と転送記録はアプリ内に保存します。RAW・JPEG・動画は原本のまま転送します。")
-                        Text("Live Photo、編集・補助データ付き、バースト、Immich External Library はコピーのみです。永久削除は行いません。")
-                    }.font(.caption).foregroundStyle(.secondary)
-                }
-                if model.connection != nil {
-                    Section {
-                        Button("Immich の接続を解除", role: .destructive) { model.disconnect()
-                            key = ""
-                        }
-                        .disabled(model.isBusy)
-                    }
-                }
-            }
-            .formStyle(.grouped).navigationTitle("接続設定")
-            .sheet(isPresented: $showAmazonLogin) {
-                AmazonLoginView { account in
-                    model.configureAmazon(account)
-                }
-            }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
-            .onAppear {
-                if let settings = model.connection {
-                    address = settings.address
-                    allowHTTP = settings.allowHTTP
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 540, minHeight: 600)
-        #endif
-    }
-
-    private func reconnectAmazon() {
-        loadingAmazon = true
-        amazonError = nil
-        Task {
-            defer { loadingAmazon = false }
-            do {
-                let account = try await NativeKeychainRead.run { try AmazonCredentials.unambiguousSavedAccount() }
-                model.configureAmazon(account)
-            } catch { amazonError = error.localizedDescription }
-        }
-    }
-
-    private func loadSavedKey(_ account: String) {
-        loadingSavedKey = true
-        keyError = nil
-        Task {
-            defer { loadingSavedKey = false }
-            do {
-                key = try await NativeKeychainRead.run { try Credentials.read(account) }
-            } catch { keyError = error.localizedDescription }
         }
     }
 }

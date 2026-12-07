@@ -39,7 +39,7 @@ import SwiftUI
     private(set) var started = false
     var pendingInitialization = false
     var deferredRefreshes = LibraryDeferredRefreshes()
-    var pendingAmazonAccount: String?
+    var pendingConnectionEvents: [[String: JSONValue]] = []
     private(set) var albumsRequested = false
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
@@ -326,12 +326,16 @@ import SwiftUI
         resumeDeferredWork()
     }
 
+    var canStartWork: Bool {
+        runtimeRecovery == .idle && !hasLaneWork && runtime != nil && executeEffect != nil
+    }
+
     func send(
         _ event: [String: JSONValue],
         preservingError: Bool = false,
         completion: (@MainActor (Bool) -> Void)? = nil
     ) {
-        guard runtimeRecovery == .idle, !hasLaneWork, let runtime, executeEffect != nil else {
+        guard canStartWork, let runtime else {
             completion?(false)
             return
         }

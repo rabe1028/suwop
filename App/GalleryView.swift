@@ -262,7 +262,7 @@ struct GalleryView: View {
                     } else {
                         Picker("保存先", selection: destinationSelection) {
                             Text("すべての保存先").tag(GalleryDestinationKey?.none)
-                            ForEach(destinations, id: \.key) { Text($0.title).tag(Optional($0.key)) }
+                            ForEach(model.galleryStorageChoices) { Text($0.title).tag(Optional($0.id)) }
                         }
                     }
                 }
@@ -378,7 +378,7 @@ private extension GalleryView {
     }
 
     var filterTitle: String {
-        if let selected = destinations.first(where: { $0.key == activeDestination }) {
+        if let selected = model.galleryStorageChoices.first(where: { $0.id == activeDestination }) {
             return selected.title
         }
         return originalMatch?.title ?? "絞り込み"
@@ -463,13 +463,6 @@ private extension GalleryView {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
             }
         }.foregroundStyle(.primary)
-    }
-}
-
-private extension GalleryDestination {
-    var title: String {
-        guard key.provider == .immich, let host else { return key.provider.title }
-        return "\(key.provider.title)（\(host)）"
     }
 }
 

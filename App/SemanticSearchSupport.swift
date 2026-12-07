@@ -9,7 +9,8 @@ extension SemanticSearchModel {
             // Immich photos need the stored connection and the session refresh establishes.
             await library?.untilSettled()
             try Task.checkCancellation()
-            return try await shell.embeddingImage(job, connection: library?.connection, version: library?.remoteVersion)
+            let immich = library?.view?.state.immichConnections.first { $0.scope == job.asset.key.scope }
+            return try await shell.embeddingImage(job, immich: immich)
         }
         shell.catalogChanged = { [weak search] in search?.wake() }
         #if os(iOS)
