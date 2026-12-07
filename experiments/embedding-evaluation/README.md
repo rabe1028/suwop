@@ -12,7 +12,7 @@ tools, Python 3.10+, `curl`. This downloads public COCO fixtures; it never reads
 user's photo library. Results and photos are ignored by Git.
 
 1. From the repository root, build the host bridge:
-   `bash scripts/build-rust-apple.sh --host`.
+   `bash scripts/apple/build-rust-apple.sh --host`.
 2. Create `experiments/embedding-evaluation/results/`. Download
    `http://images.cocodataset.org/annotations/annotations_trainval2017.zip` to
    `results/annotations.zip`, then run `uv run --no-project python prepare.py` from this directory.

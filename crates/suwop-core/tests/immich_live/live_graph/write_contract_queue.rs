@@ -60,7 +60,7 @@ fn queue_snapshot(container: &str) -> Result<Value, String> {
         .args(["exec", container])
         .args(["redis-cli", "--raw", "EVAL_RO"])
         .arg(include_str!(
-            "../../../../../scripts/immich-queue-observation.lua"
+            "../../../../../scripts/immich/immich-queue-observation.lua"
         ))
         .arg("0")
         .stderr(std::process::Stdio::null())

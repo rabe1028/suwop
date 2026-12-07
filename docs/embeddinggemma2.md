@@ -23,7 +23,7 @@ existing vectors. Rebuild retains the previous active generation until publicati
   UI scheduling.
 - Text+vision 440M checkpoint `google/embeddinggemma-2` revision
   `914f7f89142e33e77833254d9c9b90c3cef7303b`, converted by `make coreml-models`
-  (`scripts/coreml/convert.py`) into VisionEncoder (fp16 activations, Neural Engine),
+  (`scripts/codegen/coreml/convert.py`) into VisionEncoder (fp16 activations, Neural Engine),
   VisionHead (fp32; its activations exceed the fp16 range), Tokens (CPU) and Encoder
   (fp16, Neural Engine). Conversion is deterministic; the script verifies the output
   identity pinned as `COREML_MODEL_SHA256`. Model weights are not in Git.
@@ -214,7 +214,7 @@ The following counts and archived hashes describe the **initial 2026-10-15
 implementation only**. They predate review fixes, schema 4 and newer main-branch
 screens. They do not establish acceptance of the current source tree.
 Current validation is tied to the exact PR HEAD in [PR #26 checks](https://github.com/rabe1028/suwop/pull/26/checks).
-Local gates use `uv run --no-project python scripts/verify.py run --label NAME -- make TARGET`;
+Local gates use `uv run --no-project python -m scripts.lib.verify run --label NAME -- make TARGET`;
 the result records the command, HEAD, full source hashes, exit status and log.
 Do not reuse a result with `source_changed` or compare an archived file hash to a
 later checkout as evidence of a pass.

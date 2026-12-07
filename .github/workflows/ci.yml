@@ -189,15 +189,15 @@ jobs:
           SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
         run: |
           set -euo pipefail
-          if ! key="$(bash scripts/build-rust-apple.sh --release-input-key)"; then
+          if ! key="$(bash scripts/apple/build-rust-apple.sh --release-input-key)"; then
             key=
             unset SUWOP_APPLE_SDK_IDENTITY
           fi
-          if [[ -n "$key" ]] && producer="$(bash scripts/build-rust-apple.sh --restore-release-slices "$key")"; then
+          if [[ -n "$key" ]] && producer="$(bash scripts/apple/build-rust-apple.sh --restore-release-slices "$key")"; then
             printf 'Using equivalent Rust slices built at %s\n' "$producer"
             printf 'producer=%s\npackage-args=--package-reuse %s\n' "$producer" "$producer" >> "$GITHUB_OUTPUT"
           else
-            bash scripts/build-rust-apple.sh --slices
+            bash scripts/apple/build-rust-apple.sh --slices
             printf 'package-args=--package\n' >> "$GITHUB_OUTPUT"
             # Later runs only restore verified slices from main pushes.
             if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && -n "$key" &&
@@ -448,7 +448,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           api_path="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          resolver=(uv run --no-project python scripts/vrt_lanes.py resolve
+          resolver=(uv run --no-project python -m scripts.vrt.vrt_lanes resolve
             "$RUNNER_TEMP/vrt-artifacts.json" "$RUNNER_TEMP/vrt-attempts.json")
           resolve_evidence() {
             local job_files=()
@@ -471,7 +471,7 @@ jobs:
           path: DerivedData/VRTLanes
       - name: Verify exact-run VRT evidence
         run: |
-          uv run --no-project python scripts/vrt_lanes.py aggregate \
+          uv run --no-project python -m scripts.vrt.vrt_lanes aggregate \
             DerivedData/VRTLanes "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$SIMULATOR_RESULT" \
             "$RUNNER_TEMP/vrt-attempts.json"
       - name: Preserve complete VRT union receipt

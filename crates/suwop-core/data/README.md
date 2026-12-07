@@ -7,7 +7,7 @@ tokenizer (vocabulary and BPE merge list); no other changes were made to its con
 
 Source `tokenizer.json` SHA-256:
 `4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4` (also stored in the
-binary header). Regenerate with `scripts/generate-gemma-tokenizer.py`; the binary format
+binary header). Regenerate with `scripts/codegen/generate_gemma_tokenizer.py`; the binary format
 is documented in that script's docstring.
 
 # Core ML canary embedding

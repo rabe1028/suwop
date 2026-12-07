@@ -42,7 +42,7 @@ Vは独立動画、PとP2は同じMをlivePhotoVideoIdで参照し、P/Qはstack
 （`/tmp/suwop-live-graph-integration-20261015-4.log`、24.89秒）。
 API観測は `/tmp/suwop-live-graph-api-report-20261015-4.json` に保持する。
 
-`scripts/live-graph-readonly.py` はDBへ接続せず、ownerを限定した静的SQLの出力と結果照合を行う。
+`scripts/immich/live_graph_readonly.py` はDBへ接続せず、ownerを限定した静的SQLの出力と結果照合を行う。
 隔離DBでBEGIN READ ONLY・5秒のstatement timeout付きクエリを実行し、
 Mの逆参照が正確にP/P2の2件、Vの逆参照0件、親のIMAGE型、M/Vのforward null、
 APIとDBの最終visibility一致を確認した。

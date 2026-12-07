@@ -39,7 +39,7 @@ UI tests dominate VRT time (61 tests took 2,732s serially in run
 then runs `make apple-native-test` with the same products. PhotoKit service
 changes therefore always follow that runner's screenshot comparisons. When tests are added
 or change cost, refresh the durations from every UI shard's `compare.log`:
-`uv run --no-project python scripts/vrt_lanes.py durations ui-*/compare.log`.
+`uv run --no-project python -m scripts.vrt.vrt_lanes durations ui-*/compare.log`.
 Stale durations only affect balance, never coverage.
 
 Each simulator job downloads the artifact ID published by its build
@@ -49,7 +49,7 @@ and its dependents.
 
 **VRT gate** selects the latest GitHub job for
 each lane by its displayed name before looking up its result artifact. Update
-the names in both `ci.yml` and `scripts/vrt_lanes.py` when renaming a lane.
+the names in both `ci.yml` and `scripts/vrt/vrt_lanes.py` when renaming a lane.
 Each selected job must have succeeded. On a partial rerun,
 lanes that did not rerun can contribute their earlier successful result from
 the same run and build. The receipt records each lane's original attempt. A

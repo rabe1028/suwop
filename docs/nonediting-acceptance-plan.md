@@ -95,7 +95,7 @@ its source-bound receipt; visible badges alone are not operation-key evidence.
 Run the opt-in native case with the pinned Xcode and Simulator runtime.
 
 ```sh
-uv run --no-project python scripts/verify.py run --label provider-config -- make immich-provider-config-test
+uv run --no-project python -m scripts.lib.verify run --label provider-config -- make immich-provider-config-test
 ```
 
 A dedicated fixture Simulator hosts the production Gallery and connection form
@@ -130,7 +130,7 @@ bounded route and transport error categories without request values.
 ## Performance and accessibility
 
 Use the existing signposts, bounded local trace exporter and
-`scripts/performance_report.py` described in [performance.md](performance.md).
+`scripts/perf/performance_report.py` described in [performance.md](performance.md).
 The existing 50,000-key lookup benchmark does not represent a 50,000-photo
 catalog. Use generated 10,000-photo and separate 100,000-photo stress cases.
 Record machine/OS, optimization settings, fixture
@@ -191,7 +191,7 @@ VoiceOver pass separately on the selected devices.
 Inspect one explicit built app without selecting an account or changing signing:
 
 ```sh
-uv run --no-project python scripts/release_preflight.py /explicit/path/Suwop.app \
+uv run --no-project python -m scripts.perf.release_preflight /explicit/path/Suwop.app \
   --resource Contents/Resources --codesign
 ```
 

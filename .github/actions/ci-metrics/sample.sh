@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Background resource sampler for CI jobs. Records raw counters only; deltas,
-# per-step attribution and reports come from scripts/ci_metrics.py.
+# per-step attribution and reports come from scripts/perf/ci_metrics.py.
 #   sample.sh start DIR   start samplers that write into DIR
 #   sample.sh stop DIR    stop them and record final disk usage
 set -euo pipefail

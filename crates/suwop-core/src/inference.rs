@@ -3,7 +3,7 @@ use crate::analysis::AnalysisModel;
 use serde::{Deserialize, Serialize};
 
 /// Identity of the bundled Core ML models produced by `make coreml-models`
-/// (`scripts/coreml/convert.py` verifies its output against this value).
+/// (`scripts/codegen/coreml/convert.py` verifies its output against this value).
 pub const COREML_MODEL_SHA256: &str =
     "333a3a9037bc45895820324b4593f66aff2060e3f2f160d7c1f6ed8ca8a6f7e9";
 /// App bundle folder holding the compiled `.mlmodelc` directories.

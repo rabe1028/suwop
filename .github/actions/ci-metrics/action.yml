@@ -2,7 +2,7 @@ name: CI resource metrics
 description: >-
   Sample CPU, memory, swap, disk, network and the busiest processes during a job.
   Start it right after checkout and stop it in a final `if: always()` step.
-  `uv run --no-project python scripts/ci_metrics.py RUN_ID` reports each step.
+  `uv run --no-project python -m scripts.perf.ci_metrics RUN_ID` reports each step.
 inputs:
   mode:
     description: start or stop

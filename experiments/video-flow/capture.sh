@@ -30,7 +30,9 @@ device="$(xcrun simctl create "Suwop video flow $(uuidgen)" "$model" "$runtime")
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b > "$work/boot.log"
 xcrun simctl status_bar "$device" override --time '9:41'
-bash scripts/build-rust-apple.sh --simulator
+build_rust=scripts/apple/build-rust-apple.sh
+[[ -f "$build_rust" ]] || build_rust=scripts/build-rust-apple.sh
+bash "$build_rust" --simulator
 xcodegen generate
 xcodebuild -project Suwop.xcodeproj -scheme SuwopVRT \
     -clonedSourcePackagesDirPath "$PWD/DerivedData/SourcePackages" \
