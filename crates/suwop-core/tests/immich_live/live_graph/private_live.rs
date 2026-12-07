@@ -103,6 +103,15 @@ fn start<'a>(
             allow_http: true,
             credential_id: "private-live-fixture".into(),
         }),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: fixture.elevated.ordinary.scope.clone(),
+            settings: ConnectionSettings {
+                address: fixture.elevated.ordinary.endpoint.clone(),
+                allow_http: true,
+                credential_id: "private-live-fixture".into(),
+            },
+            version: fixture.elevated.ordinary.version.clone(),
+        }],
         ..SavedLibrary::default()
     };
     let core = Core::new_with(

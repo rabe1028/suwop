@@ -1,13 +1,10 @@
 use crate::{
-    app::{
-        AppleScanPreview, ConnectionSettings, Context, Event, SavedLibrary, ShellFailure,
-        ShellOperation, io,
-    },
+    app::{AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, io},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferIntent, TransferPhase, TransferReceipt,
     },
-    immich::{Asset, Session, connect},
+    immich::{Asset, Session},
     provider::{
         Ability, AmazonBackend, AppleBackend, CreatedCopies, DeletionOutcome, ExportRequest,
         ImmichBackend, ImportRequest, ListRequest, ListResult, Listing, OriginalImport, ReadIo,
@@ -32,6 +29,7 @@ mod edit_paste;
 mod editing;
 mod external_import;
 mod favorites;
+mod immich_connections;
 pub(crate) mod journal;
 mod media;
 mod metadata_admission;
@@ -80,6 +78,7 @@ struct Runtime<'a> {
     session: Option<Session>,
     workspace: Option<String>,
     editing_token: Option<String>,
+    scoped_import: Option<crate::browser::GalleryDestinationKey>,
     /// Abilities installed in place of the real services (test seam).
     injected_registry: Option<Registry>,
 }
@@ -154,6 +153,7 @@ pub async fn run_guarded(
         session,
         workspace: None,
         editing_token: None,
+        scoped_import: None,
         injected_registry: None,
     };
     let metadata_change = metadata_event(&event);
@@ -290,33 +290,11 @@ impl Runtime<'_> {
             trash.verified = false;
         }
         self.recover_imports().await?;
+        for account in std::mem::take(&mut self.state.retired_credentials) {
+            self.remove_unused_immich_credential(account).await;
+        }
         self.persist().await?;
         Ok("写真ライブラリを接続してください。".into())
-    }
-
-    async fn disconnect(&mut self) -> Result<String, String> {
-        let old = self.state.clone();
-        self.state.trash = None;
-        self.state.albums.retain(|s| s.provider != Provider::Immich);
-        self.state.connection = None;
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Immich);
-        if let Err(e) = self.persist().await {
-            self.state = old;
-            return Err(e);
-        }
-        self.session = None;
-        if let Some(connection) = old.connection {
-            let _: Result<Value, _> = io(
-                self.ctx,
-                ShellOperation::RemoveCredential {
-                    account: connection.credential_id,
-                },
-            )
-            .await;
-        }
-        Ok("接続を解除しました。転送履歴は保持しています。".into())
     }
 
     /// Select one directly awaited operation future, rather than one generator containing
@@ -430,6 +408,49 @@ impl Runtime<'_> {
         }
     }
 
+    fn execute_scoped_connection_event(
+        &mut self,
+        event: Event,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + '_>>
+    {
+        match event {
+            Event::Configure {
+                address,
+                key,
+                allow_http,
+                id,
+                now,
+            } => {
+                Box::pin(async move { self.configure(&address, &key.0, allow_http, id, now).await })
+            }
+            Event::Disconnect => Box::pin(async move { self.disconnect().await }),
+            Event::AddImmichConnection { settings, key, now } => {
+                Box::pin(async move { self.add_immich_credential(settings, key.0, now).await })
+            }
+            Event::ActivateImmichConnection { scope } => {
+                Box::pin(async move { self.activate_immich_connection(&scope).await })
+            }
+            Event::DisconnectImmichConnection { scope } => {
+                Box::pin(async move { self.disconnect_immich_connection(&scope).await })
+            }
+            Event::SetConnectionName { destination, name } => {
+                Box::pin(async move { self.set_connection_name(destination, &name).await })
+            }
+            Event::CopyToConnection {
+                keys,
+                destination,
+                intent,
+                id,
+                now,
+            } => Box::pin(async move {
+                self.copy_to_scoped(&keys, &destination, intent, &id, now)
+                    .await?;
+                Ok("選択した保存先へのコピーを検証しました。".into())
+            }),
+            _ => Box::pin(async { Err("不正な操作です。".into()) }),
+        }
+    }
+
     fn execute_ready(
         &mut self,
         event: Event,
@@ -438,6 +459,10 @@ impl Runtime<'_> {
         match event {
             event @ (Event::ConfigureAmazon { .. }
             | Event::DisconnectAmazon
+            | Event::AddAmazonConnection { .. }
+            | Event::ActivateAmazonConnection { .. }
+            | Event::ReconnectAmazonConnection { .. }
+            | Event::DisconnectAmazonConnection { .. }
             | Event::ResolveAmazonUploads { .. }
             | Event::CopyTo { .. }) => self.execute_provider_event(event),
             Event::HideApple { keys, id } => {
@@ -453,16 +478,13 @@ impl Runtime<'_> {
                 self.refresh(permission, now).await?;
                 Ok("一覧を更新しました。".into())
             }),
-            Event::Configure {
-                address,
-                key,
-                allow_http,
-                id,
-                now,
-            } => {
-                Box::pin(async move { self.configure(&address, &key.0, allow_http, id, now).await })
-            }
-            Event::Disconnect => Box::pin(async move { self.disconnect().await }),
+            event @ (Event::Configure { .. }
+            | Event::Disconnect
+            | Event::AddImmichConnection { .. }
+            | Event::ActivateImmichConnection { .. }
+            | Event::DisconnectImmichConnection { .. }
+            | Event::SetConnectionName { .. }
+            | Event::CopyToConnection { .. }) => self.execute_scoped_connection_event(event),
             Event::Index { id } => Box::pin(async move { self.index(&id).await }),
             Event::ForgetUploadRecord { key } => {
                 Box::pin(async move { self.forget_upload_record(&key).await })
@@ -568,9 +590,19 @@ impl Runtime<'_> {
             }
         }
     }
+    fn invalidate_key_accounts(&mut self, keys: &[AssetKey]) {
+        for snapshot in &mut self.state.snapshots {
+            if keys
+                .iter()
+                .any(|key| key.provider == snapshot.provider && key.scope == snapshot.scope)
+            {
+                snapshot.access = ScanAccess::Unavailable;
+            }
+        }
+    }
     async fn finish_verified_write(
         &mut self,
-        provider: Provider,
+        keys: &[AssetKey],
         result: Result<Vec<StoredAsset>, String>,
     ) -> Result<(), String> {
         match result {
@@ -578,66 +610,18 @@ impl Runtime<'_> {
                 self.preserve_original_fingerprints(&mut fresh);
                 self.replace_records(fresh);
                 if let Err(error) = self.persist().await {
-                    self.invalidate(provider);
+                    self.invalidate_key_accounts(keys);
                     return Err(error);
                 }
                 Ok(())
             }
             Err(error) => {
                 // A lost response may follow a committed write, so do not retry.
-                self.invalidate(provider);
+                self.invalidate_key_accounts(keys);
                 self.persist().await?;
                 Err(error)
             }
         }
-    }
-    async fn configure(
-        &mut self,
-        address: &str,
-        key: &str,
-        allow_http: bool,
-        id: String,
-        now: f64,
-    ) -> Result<String, String> {
-        let session = connect(self.ctx, address, key.trim(), allow_http).await?;
-        let settings = ConnectionSettings {
-            address: session.endpoint.clone(),
-            allow_http,
-            credential_id: id.clone(),
-        };
-        let _: Value = io(
-            self.ctx,
-            ShellOperation::SaveCredential {
-                account: id.clone(),
-                key: key.trim().into(),
-            },
-        )
-        .await?;
-        let old = self.state.clone();
-        self.state.albums.retain(|s| s.provider != Provider::Immich);
-        self.state.trash = None;
-        self.state.connection = Some(settings);
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Immich);
-        if let Err(error) = self.persist().await {
-            self.state = old;
-            let _: Result<Value, _> =
-                io(self.ctx, ShellOperation::RemoveCredential { account: id }).await;
-            return Err(error);
-        }
-        if let Some(connection) = old.connection {
-            let _: Result<Value, _> = io(
-                self.ctx,
-                ShellOperation::RemoveCredential {
-                    account: connection.credential_id,
-                },
-            )
-            .await;
-        }
-        self.session = Some(session);
-        self.refresh(false, now).await?;
-        Ok("Immich に接続しました。".into())
     }
     async fn index(&mut self, id: &str) -> Result<String, String> {
         self.workspace(id).await?;
@@ -710,34 +694,6 @@ impl Runtime<'_> {
             "{}/{name}",
             self.workspace.as_deref().ok_or("作業領域がありません。")?
         ))
-    }
-    async fn ensure_session(&mut self) -> Result<(), String> {
-        if self.session.is_some() {
-            return Ok(());
-        }
-        if let Some(connection) = &self.state.connection {
-            let key: String = io(
-                self.ctx,
-                ShellOperation::ReadCredential {
-                    account: connection.credential_id.clone(),
-                },
-            )
-            .await?;
-            let mut session =
-                connect(self.ctx, &connection.address, &key, connection.allow_http).await?;
-            self.check_ordinary_generation()?;
-            session.ordinary_content_guard = Some(crate::immich::OrdinarySessionGuard {
-                generation: self.ordinary_generation.clone(),
-                expected: self.started_ordinary_generation,
-            });
-            session.ordinary_content_context = Some(crate::immich::OrdinaryContentAuthorization {
-                source_keys: vec![],
-                expected_revision: self.ordinary_revision.clone(),
-                purpose: crate::immich::OrdinaryContentPurpose::Read,
-            });
-            self.session = Some(session);
-        }
-        Ok(())
     }
     async fn list_apple(
         &self,
@@ -880,22 +836,22 @@ impl Runtime<'_> {
                 status: "接続先の一覧を確認中…".into(),
             });
         }
-        match self.ensure_session().await {
-            Ok(()) => {}
-            Err(e) => {
-                self.invalidate(Provider::Immich);
-                errors.push(e);
+        let mut failed_scope = None;
+        if let Err(e) = self.ensure_session().await {
+            self.session = None;
+            if let Ok(Some(scope)) = self.active_immich_scope() {
+                self.invalidate_immich_scope(&scope);
+                failed_scope = Some(scope);
             }
+            errors.push(e);
         }
-        self.refresh_immich(now, &mut errors).await?;
+        self.refresh_immich(now, failed_scope.as_deref(), &mut errors)
+            .await?;
         match self.refresh_amazon(now).await {
             Ok(None) => {}
             // A Limited partial catalog at the page cap is kept, not invalidated.
             Ok(Some(warning)) => errors.push(warning),
-            Err(error) => {
-                self.invalidate_amazon();
-                errors.push(error);
-            }
+            Err(error) => return Err(error),
         }
         self.check_content_generation(&[])?;
         if self.read_io().check_apple().is_err() {
@@ -914,8 +870,62 @@ impl Runtime<'_> {
             Err(errors.join("\n"))
         }
     }
-    async fn refresh_immich(&mut self, now: f64, errors: &mut Vec<String>) -> Result<(), String> {
+    async fn refresh_immich(
+        &mut self,
+        now: f64,
+        skip: Option<&str>,
+        errors: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let mut scopes: BTreeSet<String> = self
+            .state
+            .immich_connections
+            .iter()
+            .map(|c| c.scope.clone())
+            .collect();
         if let Some(session) = &self.session {
+            scopes.insert(session.scope.clone());
+        }
+        if !scopes.is_empty() {
+            self.forget_unregistered_immich_catalogs(&scopes);
+        }
+        let scopes: Vec<String> = scopes.into_iter().collect();
+        for (index, scope) in scopes.iter().enumerate() {
+            if skip == Some(scope.as_str()) {
+                continue;
+            }
+            let session = match self.immich_session_for_scope(scope).await {
+                Ok(session) => session,
+                Err(error) => {
+                    self.invalidate_immich_scope(scope);
+                    errors.push(error);
+                    continue;
+                }
+            };
+            if let Some(connection) = self
+                .state
+                .immich_connections
+                .iter_mut()
+                .find(|c| c.scope == *scope)
+            {
+                connection.version = session.version.clone();
+            }
+            if let Err(error) = self.refresh_immich_scope(&session, now, errors).await {
+                for unfinished in &scopes[index..] {
+                    self.invalidate_immich_scope(unfinished);
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    async fn refresh_immich_scope(
+        &mut self,
+        session: &Session,
+        now: f64,
+        errors: &mut Vec<String>,
+    ) -> Result<(), String> {
+        {
             match session.list(self.ctx, now).await {
                 Ok(assets) => {
                     let by_id: BTreeMap<_, _> = assets.iter().map(|a| (&a.id, a)).collect();
@@ -932,7 +942,7 @@ impl Runtime<'_> {
                     let mut partial_base = self.state.clone();
                     partial_base
                         .snapshots
-                        .retain(|s| s.provider != Provider::Immich);
+                        .retain(|s| s.provider != Provider::Immich || s.scope != session.scope);
                     let mut proofs = Vec::new();
                     let mut completed = 0;
                     let pending: Vec<_> = assets
@@ -972,7 +982,12 @@ impl Runtime<'_> {
                                 state: partial,
                                 // A session this workflow established changes the
                                 // ordinary revision that its in-flight reads carry.
-                                session: self.session_published.then(|| session.clone()),
+                                session: (self.session_published
+                                    && self
+                                        .session
+                                        .as_ref()
+                                        .is_some_and(|active| active.scope == session.scope))
+                                .then(|| session.clone()),
                                 status: "取得済みの写真を表示しています。".into(),
                                 clear_count_progress: false,
                             });
@@ -998,7 +1013,7 @@ impl Runtime<'_> {
                     });
                 }
                 Err(e) => {
-                    self.invalidate(Provider::Immich);
+                    self.invalidate_immich_scope(&session.scope);
                     errors.push(e);
                 }
             }
@@ -1167,7 +1182,7 @@ impl Runtime<'_> {
     fn replace(&mut self, snapshot: LibrarySnapshot) {
         self.state
             .snapshots
-            .retain(|s| s.provider != snapshot.provider);
+            .retain(|s| s.provider != snapshot.provider || s.scope != snapshot.scope);
         self.state.snapshots.push(snapshot);
     }
     fn invalidate(&mut self, provider: Provider) {
@@ -1213,7 +1228,7 @@ impl Runtime<'_> {
         Ok(())
     }
     // Scope, exact set and pending-write fences also apply to newly created copies.
-    fn check_identity_keys(&self, keys: &[AssetKey]) -> Result<Provider, String> {
+    fn check_key_fences<'k>(&self, keys: &'k [AssetKey]) -> Result<&'k AssetKey, String> {
         self.check_ordinary_generation()?;
         if keys.iter().any(|key| {
             self.denied_content.contains(key)
@@ -1249,6 +1264,18 @@ impl Runtime<'_> {
             return Err("ゴミ箱の操作結果を先に確認してください。書き込みは再送しません。".into());
         }
         let first = keys.first().ok_or("写真が選択されていません。")?;
+        if keys
+            .iter()
+            .any(|k| k.provider != first.provider || k.scope != first.scope)
+            || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
+        {
+            return Err("写真ライブラリまたはアカウントが一致しません。".into());
+        }
+        Ok(first)
+    }
+
+    fn check_identity_keys(&self, keys: &[AssetKey]) -> Result<Provider, String> {
+        let first = self.check_key_fences(keys)?;
         let scope = match first.provider {
             Provider::Apple => self.state.apple_scope.as_str(),
             Provider::Immich => self
@@ -1265,15 +1292,76 @@ impl Runtime<'_> {
                 .scope
                 .as_str(),
         };
-        if keys
-            .iter()
-            .any(|k| k.provider != first.provider || k.scope != scope)
-            || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
-        {
+        if first.scope != scope {
             return Err("写真ライブラリまたはアカウントが一致しません。".into());
         }
         Ok(first.provider)
     }
+    async fn set_connection_name(
+        &mut self,
+        destination: crate::browser::GalleryDestinationKey,
+        name: &str,
+    ) -> Result<String, String> {
+        let connected = match destination.provider {
+            Provider::Apple => false,
+            Provider::Immich => self
+                .state
+                .immich_connections
+                .iter()
+                .any(|c| c.scope == destination.scope),
+            Provider::Amazon => self.amazon_connection_for_scope(&destination.scope).is_ok(),
+        };
+        let name = name.trim();
+        if !connected || name.chars().count() > 60 || name.chars().any(char::is_control) {
+            return Err("接続先と表示名（60文字以内）を確認してください。".into());
+        }
+        let previous = self.state.connection_names.clone();
+        self.state
+            .connection_names
+            .retain(|entry| entry.key != destination);
+        if !name.is_empty() {
+            self.state
+                .connection_names
+                .push(crate::connections::ConnectionName {
+                    key: destination,
+                    name: name.into(),
+                });
+        }
+        if let Err(error) = self.persist().await {
+            self.state.connection_names = previous;
+            return Err(error);
+        }
+        Ok("保存先の表示名を更新しました。".into())
+    }
+
+    async fn registry_for_scope(
+        &self,
+        provider: Provider,
+        scope: &str,
+    ) -> Result<Registry, String> {
+        let registry = self.registry();
+        match provider {
+            Provider::Apple if scope == self.state.apple_scope => Ok(registry),
+            Provider::Apple => Err("Apple Photos のライブラリが一致しません。".into()),
+            Provider::Immich => {
+                let session = self.immich_session_for_scope(scope).await?;
+                Ok(if self.injected_registry.is_some() {
+                    registry
+                } else {
+                    registry.with_immich(ImmichBackend::new(session))
+                })
+            }
+            Provider::Amazon => {
+                let backend = self.amazon_backend_for_scope(scope)?;
+                Ok(if self.injected_registry.is_some() {
+                    registry
+                } else {
+                    registry.with_amazon(backend)
+                })
+            }
+        }
+    }
+
     async fn immich_record(&self, asset: &Asset) -> Result<StoredAsset, String> {
         let session = self.session.clone().ok_or("Immich に接続してください。")?;
         ImmichBackend::new(session)
@@ -1307,9 +1395,10 @@ impl Runtime<'_> {
         name: &str,
         purpose: crate::immich::OrdinaryContentPurpose,
     ) -> Result<TransferBundle, ShellFailure> {
-        let provider = self.check_identity_keys(keys)?;
+        let first = self.check_key_fences(keys)?;
+        let provider = first.provider;
         let directory = self.directory(name)?;
-        let registry = self.registry();
+        let registry = self.registry_for_scope(provider, &first.scope).await?;
         let exporter = registry
             .export(provider)
             .ok_or_else(|| registry.missing(provider, Ability::OriginalExport))?;
@@ -1354,7 +1443,10 @@ impl Runtime<'_> {
             .map(|a| a.key.clone())
             .collect();
         self.check_content_generation(&keys)?;
-        self.check_transfer_trash(&request.bundle.assets)?;
+        self.check_transfer_trash(
+            &request.bundle.assets,
+            Some((request.receipt.destination_provider, importer.scope())),
+        )?;
         let io = self.read_io();
         importer.import(io, self, request).await
     }
@@ -1422,6 +1514,88 @@ impl Runtime<'_> {
         {
             return Err(blocker);
         }
+        self.copy_with_importer(keys, destination, importer, intent, id, now)
+            .await
+    }
+
+    /// Read authority starts at one current catalog account; remote scope
+    /// and credential ownership are checked again before the export.
+    fn check_catalog_source<'k>(&self, keys: &'k [AssetKey]) -> Result<&'k AssetKey, String> {
+        self.check_content_keys(keys)?;
+        let source = self.check_key_fences(keys)?;
+        let mut matching = self
+            .state
+            .snapshots
+            .iter()
+            .filter(|s| s.provider == source.provider && s.scope == source.scope);
+        let present = matching.next().is_some_and(|s| {
+            s.access != ScanAccess::Unavailable
+                && keys.iter().all(|key| {
+                    s.assets
+                        .iter()
+                        .filter(|a| a.key == *key && a.content_visible())
+                        .count()
+                        == 1
+                })
+        }) && matching.next().is_none();
+        if !present {
+            return Err("転送元へのアクセスを確認できません。一覧を更新してください。".into());
+        }
+        Ok(source)
+    }
+
+    async fn copy_to_scoped(
+        &mut self,
+        keys: &[AssetKey],
+        target: &crate::browser::GalleryDestinationKey,
+        intent: TransferIntent,
+        id: &str,
+        now: f64,
+    ) -> Result<(), String> {
+        self.check_content_keys(keys)?;
+        if intent == TransferIntent::Move {
+            self.ensure_connections(keys.iter().map(|key| key.provider).chain([target.provider]))
+                .await?;
+            let provider = self.check_keys(keys)?;
+            let active = self.registry();
+            if let Some(error) = active.move_blocker(provider, target.provider) {
+                return Err(error);
+            }
+            if active
+                .import(target.provider)
+                .is_none_or(|importer| importer.scope() != target.scope)
+            {
+                return Err("移動先を利用中の接続に切り替えてください。".into());
+            }
+        }
+        let source = self.check_catalog_source(keys)?;
+        if source.provider == target.provider && source.scope == target.scope {
+            return Err("転送元と別の保存先を選択してください。".into());
+        }
+        let registry = self
+            .registry_for_scope(target.provider, &target.scope)
+            .await?;
+        let importer = registry
+            .import(target.provider)
+            .filter(|importer| importer.scope() == target.scope)
+            .ok_or_else(|| registry.missing(target.provider, Ability::OriginalImport))?;
+        self.scoped_import = Some(target.clone());
+        let result = self
+            .copy_with_importer(keys, target.provider, importer, intent, id, now)
+            .await;
+        self.scoped_import = None;
+        result
+    }
+
+    async fn copy_with_importer(
+        &mut self,
+        keys: &[AssetKey],
+        destination: Provider,
+        importer: &dyn OriginalImport,
+        intent: TransferIntent,
+        id: &str,
+        now: f64,
+    ) -> Result<(), String> {
         importer.admit(&*self, keys)?;
         // A saved receipt is never overwritten: its deletion safety is per ID.
         if self.state.receipts.iter().any(|r| r.id == id) {
@@ -1435,7 +1609,7 @@ impl Runtime<'_> {
         }
         self.workspace(id).await?;
         let mut bundle = self.export(keys, "source").await?;
-        self.check_transfer_trash(&bundle.assets)?;
+        self.check_transfer_trash(&bundle.assets, Some((destination, importer.scope())))?;
         bundle.block_duplicates();
         // The reducer admits the receipt; its save must complete before import.
         let step = crate::transfer_lifecycle::start(TransferReceipt {
@@ -1512,8 +1686,11 @@ impl Runtime<'_> {
                 .chain([receipt.destination_provider]),
         )
         .await?;
-        self.check_transfer_trash(&receipt.source)?;
-        self.check_transfer_trash(&receipt.destination)?;
+        self.check_transfer_trash(
+            &receipt.source,
+            Some((receipt.destination_provider, &receipt.destination_scope)),
+        )?;
+        self.check_transfer_trash(&receipt.destination, None)?;
         let destination_keys: Vec<_> = receipt.destination.iter().map(|a| a.key.clone()).collect();
         let provider = self.check_keys(&source_keys)?;
         self.check_keys(&destination_keys)?;
@@ -1650,6 +1827,9 @@ pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
     {
         return Err("旧形式に未対応の観測があります。既存ファイルは変更しません。".into());
     }
+    if version < 12 {
+        migrate_connection_roster(&mut raw);
+    }
     raw["schemaVersion"] = Value::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION);
     let state: SavedLibrary = serde_json::from_value(raw)
         .map_err(|e| format!("カタログを読み出せません。既存ファイルは変更しません。{e}"))?;
@@ -1668,7 +1848,27 @@ pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
     }
     crate::protection::validate_membership(&state)?;
     crate::immich_live_writes::validate_library(&state)?;
+    crate::connections::validate(&state)?;
     Ok(state)
+}
+
+/// The old Immich settings carry no account identity, so the user reconnects.
+/// Catalogs stay; unregistered scopes are forgotten on the next refresh.
+fn migrate_connection_roster(raw: &mut Value) {
+    let retired: Vec<&str> = raw
+        .get("connection")
+        .and_then(|connection| connection.get("credentialID"))
+        .and_then(Value::as_str)
+        .into_iter()
+        .collect();
+    raw["retiredCredentials"] = serde_json::json!(retired);
+    raw["connection"] = Value::Null;
+    raw["immichConnections"] = serde_json::json!([]);
+    raw["connectionNames"] = serde_json::json!([]);
+    raw["amazonConnections"] = match raw.get("amazonConnection") {
+        Some(connection) if !connection.is_null() => serde_json::json!([connection]),
+        _ => serde_json::json!([]),
+    };
 }
 fn convert_dates(value: &mut Value) {
     match value {

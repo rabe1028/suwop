@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, UnifiedPhoto, hex},
     immich::Session,
+    privacy::PublishedLibrary,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,7 +27,7 @@ pub struct PreviewChoice {
 #[derive(Debug)]
 pub struct PreviewAccess<'a> {
     assets: BTreeMap<&'a AssetKey, &'a StoredAsset>,
-    remote_version: Option<String>,
+    remote_versions: BTreeMap<String, String>,
 }
 impl<'a> PreviewAccess<'a> {
     /// Build membership once per catalog view, avoiding a full library scan for
@@ -37,24 +38,57 @@ impl<'a> PreviewAccess<'a> {
         apple_scope: &str,
         session: Option<&Session>,
     ) -> Self {
-        Self::with_amazon(snapshots, apple_scope, session, None)
+        let versions = session
+            .into_iter()
+            .map(|s| (s.scope.clone(), s.version.description()))
+            .collect();
+        Self::matching(snapshots, versions, |snapshot| match snapshot.provider {
+            Provider::Apple => snapshot.scope == apple_scope,
+            Provider::Immich => session.is_some_and(|s| s.scope == snapshot.scope),
+            Provider::Amazon => false,
+        })
     }
+
+    /// Every connected account of the published roster may supply a preview.
     #[must_use]
-    pub fn with_amazon(
-        snapshots: &'a [LibrarySnapshot],
-        apple_scope: &str,
+    pub(crate) fn with_connections(
+        library: &'a PublishedLibrary,
         session: Option<&Session>,
-        amazon_scope: Option<&str>,
+    ) -> Self {
+        let mut versions: BTreeMap<_, _> = library
+            .immich_connections
+            .iter()
+            .map(|c| (c.scope.clone(), c.version.description()))
+            .collect();
+        if let Some(session) = session {
+            versions.insert(session.scope.clone(), session.version.description());
+        }
+        let usable = |snapshot: &LibrarySnapshot| match snapshot.provider {
+            Provider::Apple => snapshot.scope == library.apple_scope,
+            Provider::Immich => {
+                session.is_some_and(|s| s.scope == snapshot.scope)
+                    || library
+                        .immich_connections
+                        .iter()
+                        .any(|c| c.scope == snapshot.scope)
+            }
+            Provider::Amazon => library
+                .amazon_connections
+                .iter()
+                .any(|c| c.scope == snapshot.scope),
+        };
+        Self::matching(&library.snapshots, versions, usable)
+    }
+
+    fn matching(
+        snapshots: &'a [LibrarySnapshot],
+        remote_versions: BTreeMap<String, String>,
+        current: impl Fn(&LibrarySnapshot) -> bool,
     ) -> Self {
         let mut assets = BTreeMap::new();
         let mut duplicates = BTreeSet::new();
         for snapshot in snapshots {
-            let current = match snapshot.provider {
-                Provider::Apple => snapshot.scope == apple_scope,
-                Provider::Immich => session.is_some_and(|s| s.scope == snapshot.scope),
-                Provider::Amazon => amazon_scope == Some(snapshot.scope.as_str()),
-            };
-            if !current
+            if !current(snapshot)
                 || snapshot.access == ScanAccess::Unavailable
                 || snapshots
                     .iter()
@@ -76,7 +110,7 @@ impl<'a> PreviewAccess<'a> {
         assets.retain(|key, _| !duplicates.contains(key));
         Self {
             assets,
-            remote_version: session.map(|s| s.version.description()),
+            remote_versions,
         }
     }
 
@@ -112,7 +146,7 @@ impl<'a> PreviewAccess<'a> {
         .iter()
         .map(|a| {
             let available = self.available(a);
-            let version = if a.key.provider == Provider::Immich { self.remote_version.as_deref() } else { None };
+            let version = self.remote_versions.get(&a.key.scope);
             let identity = serde_json::json!([a.key, a.revision, a.resources, version, available]).to_string();
             PreviewChoice {
                 key: a.key.clone(),

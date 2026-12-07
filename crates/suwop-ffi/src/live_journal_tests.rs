@@ -50,11 +50,17 @@ fn install(state: SavedLibrary) -> Result<Handle, String> {
         },
     };
     let mut state = state;
-    state.connection = Some(ConnectionSettings {
+    let settings = ConnectionSettings {
         address: "https://fixture.invalid/api".into(),
         allow_http: false,
         credential_id: "synthetic-only".into(),
-    });
+    };
+    state.immich_connections = vec![suwop_core::connections::ImmichConnection {
+        scope: session.scope.clone(),
+        settings: settings.clone(),
+        version: session.version.clone(),
+    }];
+    state.connection = Some(settings);
     register_core(Model {
         state,
         session: Some(session),

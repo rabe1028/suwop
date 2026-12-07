@@ -25,12 +25,14 @@ impl Runtime<'_> {
             &self.state.receipts,
             keys,
         )?;
-        if keys.iter().any(|k| k.provider == Provider::Immich) {
+        if self.state.immich_connections.is_empty()
+            && keys.iter().any(|k| k.provider == Provider::Immich)
+        {
             self.ensure_session().await?;
         }
         // Validate every scope before exporting anything.
         for key in &keys {
-            self.check_keys(std::slice::from_ref(key))?;
+            self.check_catalog_source(std::slice::from_ref(key))?;
         }
         self.sharing_workspace(id).await?;
         let mut files = Vec::new();

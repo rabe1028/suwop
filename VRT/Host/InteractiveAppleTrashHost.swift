@@ -49,7 +49,7 @@ import SwiftUI
             scope: "fixture",
             visibility: .absent
         )
-        return SavedLibrary(appleScope: "fixture", pendingAppleTrash: [operation], schemaVersion: 11)
+        return SavedLibrary(appleScope: "fixture", pendingAppleTrash: [operation], schemaVersion: 12)
     }
 
     private static func fixture(busy: Bool, multiple: Bool) throws -> LibraryModel {

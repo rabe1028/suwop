@@ -35,7 +35,7 @@ import SuwopShell
 
     private func run(count: Int) async throws {
         let files = try await stagedItems(count: count)
-        let saved = SavedLibrary(appleScope: original.scope, schemaVersion: 11)
+        let saved = SavedLibrary(appleScope: original.scope, schemaVersion: 12)
         try await shell.localStore.persist(.from(saved))
         let model = LibraryModel(runtime: runtime, shell: shell) { [weak self] operation, context in
             guard let self else { throw CancellationError() }

@@ -79,8 +79,8 @@ impl Store {
         // Source eligibility and connection are read in one SQLite snapshot. A UI
         // snapshot can lag a completed catalog commit during a server/account switch.
         let current: Option<Option<String>> = self.db.query_row(
-            "SELECT json_extract(l.json,'$.connection') FROM assets a JOIN library_state l ON l.id=1 WHERE a.id=?1 AND a.revision=?2",
-            params![crate::catalog::asset_id(expected)?, expected.revision], |row| row.get(0),
+            "SELECT CASE WHEN EXISTS(SELECT 1 FROM json_each(l.json,'$.immichConnections')) THEN (SELECT json_extract(c.value,'$.settings') FROM json_each(l.json,'$.immichConnections') c WHERE json_extract(c.value,'$.scope')=?3) ELSE json_extract(l.json,'$.connection') END FROM assets a JOIN library_state l ON l.id=1 WHERE a.id=?1 AND a.revision=?2",
+            params![crate::catalog::asset_id(expected)?, expected.revision, expected.key.scope], |row| row.get(0),
         ).optional().map_err(error)?;
         let Some(stored_connection) = current else {
             return Err("Photo is no longer available for inference".into());

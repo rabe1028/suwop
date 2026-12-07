@@ -9,6 +9,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn validate_library(state: &SavedLibrary) -> Validation {
+    crate::connections::validate(state)?;
     crate::metadata::validate_records(&state.metadata_operations)?;
     let mut ids = BTreeSet::new();
     for record in &state.external_imports {

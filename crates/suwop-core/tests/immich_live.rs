@@ -1038,6 +1038,15 @@ fn live_locked_core(session: Session) -> crux_core::Core<suwop_core::app::Suwop>
             allow_http: true,
             credential_id: "fixture".into(),
         }),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: session.scope.clone(),
+            settings: ConnectionSettings {
+                address: session.endpoint.clone(),
+                allow_http: true,
+                credential_id: "fixture".into(),
+            },
+            version: session.version.clone(),
+        }],
         ..SavedLibrary::default()
     };
     Core::new_with(

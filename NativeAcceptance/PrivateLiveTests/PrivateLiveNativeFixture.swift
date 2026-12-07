@@ -9,7 +9,7 @@ import SuwopShell
     let server: ImmichVisibilityFixtureServer
     let transport: PrivateVideoHTTPServer
     let sceneID = ImmichLockedFixtureData.sceneID
-    private var saved = SavedLibrary(appleScope: "private-live-native", schemaVersion: 11)
+    private var saved = SavedLibrary(appleScope: "private-live-native", schemaVersion: 12)
     private var projection: ImmichLockedView?
     private var timers: [UUID: Task<Void, Never>] = [:]
     private var requestID: String?
@@ -63,6 +63,13 @@ import SuwopShell
         trace("start-transport-after")
         guard let endpoint = transport.endpoint else { throw CancellationError() }
         saved.connection = .init(address: endpoint, allowHTTP: true, credentialID: "native-live-key")
+        saved.immichConnections = [
+            ImmichConnection(
+                scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "native-live-key"),
+                version: Version(major: 2, minor: 0, patch: 0)
+            ),
+        ]
         try await send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
         try await send(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
         manager.activate(sceneID: sceneID)

@@ -314,12 +314,20 @@ impl ImportWindow for Runtime<'_> {
     }
 
     fn check_destination(&self, keys: &[AssetKey]) -> Result<(), String> {
+        if let Some(destination) = &self.scoped_import {
+            self.check_content_keys(keys)?;
+            let key = self.check_key_fences(keys)?;
+            if key.provider != destination.provider || key.scope != destination.scope {
+                return Err("転送先アカウントが一致しません。".into());
+            }
+            return Ok(());
+        }
         self.check_keys(keys).map(|_| ())
     }
 
     fn check_source(&self, source: &StoredAsset) -> Result<(), String> {
         self.check_content_generation(std::slice::from_ref(&source.key))?;
-        self.check_transfer_trash(std::slice::from_ref(source))
+        self.check_transfer_trash(std::slice::from_ref(source), None)
     }
 
     fn stage(&mut self, change: JournalChange) -> Io<'_, DurableStage> {

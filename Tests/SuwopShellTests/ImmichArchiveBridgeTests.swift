@@ -35,7 +35,14 @@ private final class ArchiveABI {
         self.saved = saved ?? SavedLibrary(
             appleScope: "archive-library",
             connection: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-            schemaVersion: 11
+            immichConnections: [
+                ImmichConnection(
+                    scope: endpoint + "#11111111-1111-4111-8111-111111111111",
+                    settings: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ],
+            schemaVersion: 12
         )
         rawState = try .from(self.saved)
         self.visibility = visibility
@@ -233,7 +240,7 @@ private final class ArchiveABI {
 @Test func ordinaryArchiveABIUsesOnlyAPIKeyAndPersistsExactIntentBeforeBothDirections() throws {
     let fixture = try ArchiveABI()
     try fixture.ready()
-    #expect(fixture.saved.schemaVersion == 11)
+    #expect(fixture.saved.schemaVersion == 12)
     #expect(try fixture.view().immichArchiveActions.first?.to == .archive)
     try fixture.prepare(.archive)
     let prompt = try #require(fixture.prompts.first)

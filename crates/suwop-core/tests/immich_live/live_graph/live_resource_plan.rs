@@ -31,6 +31,15 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
     let state = SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         connection: Some(connection),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: session.scope.clone(),
+            settings: ConnectionSettings {
+                address: session.endpoint.clone(),
+                allow_http: true,
+                credential_id: "live-plan-fixture".into(),
+            },
+            version: session.version.clone(),
+        }],
         ..SavedLibrary::default()
     };
     let raw = serde_json::to_value(&state).map_err(|_| "live plan state")?;

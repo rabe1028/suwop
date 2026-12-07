@@ -27,6 +27,7 @@ fn runtime(ctx: &Context) -> Runtime<'_> {
         session: None,
         workspace: None,
         editing_token: None,
+        scoped_import: None,
         injected_registry: None,
     }
 }

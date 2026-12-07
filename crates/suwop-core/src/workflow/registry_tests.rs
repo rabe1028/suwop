@@ -178,6 +178,7 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         }),
         workspace: None,
         editing_token: None,
+        scoped_import: None,
         injected_registry: Some(registry),
     }
 }

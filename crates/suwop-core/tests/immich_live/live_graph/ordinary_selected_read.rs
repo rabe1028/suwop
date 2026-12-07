@@ -58,7 +58,7 @@ fn exercise(
     let mut host = Shell::new(agent, directory, fixture, &raw)?;
     acquire_locked_observation(&mut host, &core, fixture)?;
     let locked = host.raw()?;
-    assert_eq!(locked["schemaVersion"], 11);
+    assert_eq!(locked["schemaVersion"], 12);
     assert_eq!(locked["immichVisibilityOperations"][0]["outcome"], outcome);
     let mut old_fields = locked["immichVisibilityOperations"][0].clone();
     old_fields
@@ -131,6 +131,15 @@ fn acquire_locked_observation(
     core: &Core<Suwop>,
     fixture: &Fixture,
 ) -> Result<(), String> {
+    host.run(
+        core,
+        Event::Initialize {
+            scope: "apple".into(),
+        },
+    )?;
+    let mut registered = host.raw()?;
+    super::selected_recovery::register_connection(&mut registered, &fixture.elevated.ordinary);
+    host.save(&registered)?;
     host.run(
         core,
         Event::Initialize {

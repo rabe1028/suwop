@@ -157,6 +157,7 @@ mod selected_read_resume_tests {
                 session: Some(session.clone()),
                 workspace: None,
                 editing_token: None,
+                scoped_import: None,
                 injected_registry: None,
             };
             assert_eq!(
@@ -165,12 +166,8 @@ mod selected_read_resume_tests {
             );
             let backend = ImmichBackend::new(session);
             let io = runtime.read_io();
-            assert!(
-                backend
-                    .resume_upload(&io, &mut runtime, &file, &pending)
-                    .await
-                    .is_err()
-            );
+            let result = backend.resume_upload(&io, &mut runtime, &file, &pending);
+            assert!(result.await.is_err());
             observed.store(true, std::sync::atomic::Ordering::SeqCst);
         });
         assert_eq!(command.effects().count(), 0);

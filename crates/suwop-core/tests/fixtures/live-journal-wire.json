@@ -26,12 +26,15 @@
       "library": {
         "albums": [],
         "amazonConnection": null,
+        "amazonConnections": [],
         "amazonUploads": [],
         "appleScope": "wire-apple",
         "appleVisibilityOperations": [],
         "connection": null,
+        "connectionNames": [],
         "editClipboard": null,
         "externalImports": [],
+        "immichConnections": [],
         "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
@@ -227,7 +230,7 @@
         "pendingUploads": [],
         "protectedEntries": [],
         "receipts": [],
-        "schemaVersion": 11,
+        "schemaVersion": 12,
         "snapshots": [],
         "trash": null,
         "uploadIntents": []
@@ -238,12 +241,15 @@
       "library": {
         "albums": [],
         "amazonConnection": null,
+        "amazonConnections": [],
         "amazonUploads": [],
         "appleScope": "wire-apple",
         "appleVisibilityOperations": [],
         "connection": null,
+        "connectionNames": [],
         "editClipboard": null,
         "externalImports": [],
+        "immichConnections": [],
         "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
@@ -425,7 +431,7 @@
         "pendingUploads": [],
         "protectedEntries": [],
         "receipts": [],
-        "schemaVersion": 11,
+        "schemaVersion": 12,
         "snapshots": [],
         "trash": null,
         "uploadIntents": []
@@ -436,12 +442,15 @@
       "library": {
         "albums": [],
         "amazonConnection": null,
+        "amazonConnections": [],
         "amazonUploads": [],
         "appleScope": "wire-apple",
         "appleVisibilityOperations": [],
         "connection": null,
+        "connectionNames": [],
         "editClipboard": null,
         "externalImports": [],
+        "immichConnections": [],
         "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
@@ -602,7 +611,7 @@
         "pendingUploads": [],
         "protectedEntries": [],
         "receipts": [],
-        "schemaVersion": 11,
+        "schemaVersion": 12,
         "snapshots": [],
         "trash": null,
         "uploadIntents": []
@@ -613,12 +622,15 @@
       "library": {
         "albums": [],
         "amazonConnection": null,
+        "amazonConnections": [],
         "amazonUploads": [],
         "appleScope": "wire-apple",
         "appleVisibilityOperations": [],
         "connection": null,
+        "connectionNames": [],
         "editClipboard": null,
         "externalImports": [],
+        "immichConnections": [],
         "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
@@ -838,7 +850,7 @@
         "pendingUploads": [],
         "protectedEntries": [],
         "receipts": [],
-        "schemaVersion": 11,
+        "schemaVersion": 12,
         "snapshots": [],
         "trash": null,
         "uploadIntents": []
@@ -849,12 +861,15 @@
       "library": {
         "albums": [],
         "amazonConnection": null,
+        "amazonConnections": [],
         "amazonUploads": [],
         "appleScope": "wire-apple",
         "appleVisibilityOperations": [],
         "connection": null,
+        "connectionNames": [],
         "editClipboard": null,
         "externalImports": [],
+        "immichConnections": [],
         "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
@@ -992,7 +1007,7 @@
         "pendingUploads": [],
         "protectedEntries": [],
         "receipts": [],
-        "schemaVersion": 11,
+        "schemaVersion": 12,
         "snapshots": [],
         "trash": null,
         "uploadIntents": []
@@ -1003,12 +1018,15 @@
       "library": {
         "albums": [],
         "amazonConnection": null,
+        "amazonConnections": [],
         "amazonUploads": [],
         "appleScope": "wire-apple",
         "appleVisibilityOperations": [],
         "connection": null,
+        "connectionNames": [],
         "editClipboard": null,
         "externalImports": [],
+        "immichConnections": [],
         "immichLiveLegacyReconciliations": [
           {
             "confirmedGraph": [
@@ -1316,7 +1334,7 @@
         "pendingUploads": [],
         "protectedEntries": [],
         "receipts": [],
-        "schemaVersion": 11,
+        "schemaVersion": 12,
         "snapshots": [],
         "trash": null,
         "uploadIntents": []

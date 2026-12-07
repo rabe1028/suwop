@@ -101,7 +101,7 @@ fn independent_writers_preserve_unknown_and_applied_metadata_journal() -> Result
     Ok(())
 }
 #[test]
-fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_eleven() -> Result {
+fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_twelve() -> Result {
     let directory = tempfile::tempdir()?;
     let mut store = Store::open(directory.path())?;
     let mut raw = serde_json::to_value(empty())?;
@@ -116,7 +116,7 @@ fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_eleven() -> R
     db.execute("INSERT INTO library_state VALUES(1,?1)", [raw.to_string()])?;
     let read = store.read_versioned()?;
     let mut state = read.state.ok_or("missing migrated state")?;
-    assert_eq!(state.schema_version, 11);
+    assert_eq!(state.schema_version, 12);
     state.metadata_operations.push(record());
     assert!(store.persist_if_current(&read.revision, &state)?);
     drop(store);

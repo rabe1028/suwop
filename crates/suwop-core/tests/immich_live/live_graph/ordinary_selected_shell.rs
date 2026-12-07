@@ -46,7 +46,7 @@ impl<'a> Shell<'a> {
         shell.save(raw)?;
         Ok(shell)
     }
-    fn save(&self, value: &Value) -> Result<(), String> {
+    pub fn save(&self, value: &Value) -> Result<(), String> {
         let path = self.directory.join("journal.tmp");
         std::fs::write(
             &path,
@@ -126,6 +126,10 @@ impl<'a> Shell<'a> {
             | ShellOperation::ScheduleImmichLockedCheck {..} | ShellOperation::ScheduleImmichLockedExpiry {..}
             | ShellOperation::ReleaseProtectedImage {..} | ShellOperation::ReleaseProtectedImages {..} => {
                 self.trace.push("cleanup-or-timer".into()); Ok(Value::Null)
+            }
+            ShellOperation::RemoveCredential { .. } => {
+                self.trace.push("retire-credential".into());
+                Ok(Value::Null)
             }
             _ => Err("unexpected selected-read effect: confirmations/provider writes/original exports forbidden".into()),
         }

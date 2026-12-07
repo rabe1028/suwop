@@ -16,6 +16,12 @@ pub struct PublishedLibrary {
     #[serde(default)]
     pub amazon_connection: Option<crate::amazon::Connection>,
     #[serde(default)]
+    pub amazon_connections: Vec<crate::amazon::Connection>,
+    #[serde(default)]
+    pub immich_connections: Vec<crate::connections::ImmichConnection>,
+    #[serde(default)]
+    pub connection_names: Vec<crate::connections::ConnectionName>,
+    #[serde(default)]
     pub amazon_uploads: Vec<crate::amazon::UploadRecord>,
     pub apple_visibility_operations: Vec<crate::apple_visibility::AppleVisibilitySummary>,
     #[serde(default)]
@@ -295,6 +301,9 @@ impl PublishedLibrary {
             apple_scope: state.apple_scope,
             connection: state.connection,
             amazon_connection: state.amazon_connection,
+            amazon_connections: state.amazon_connections,
+            immich_connections: state.immich_connections,
+            connection_names: state.connection_names,
             amazon_uploads: state.amazon_uploads,
             snapshots: state.snapshots,
             receipts: state.receipts,

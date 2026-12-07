@@ -362,6 +362,15 @@ fn historical_state(
             allow_http: true,
             credential_id: "paired-fixture".into(),
         }),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: fixture.elevated.ordinary.scope.clone(),
+            settings: ConnectionSettings {
+                address: fixture.elevated.ordinary.endpoint.clone(),
+                allow_http: true,
+                credential_id: "paired-fixture".into(),
+            },
+            version: fixture.elevated.ordinary.version.clone(),
+        }],
         immich_live_operations: vec![Batch {
             format_version: 1,
             id: history_id(0x00fe_e060),
@@ -489,6 +498,15 @@ fn start<'a>(
             allow_http: true,
             credential_id: "paired-fixture".into(),
         }),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: fixture.elevated.ordinary.scope.clone(),
+            settings: ConnectionSettings {
+                address: fixture.elevated.ordinary.endpoint.clone(),
+                allow_http: true,
+                credential_id: "paired-fixture".into(),
+            },
+            version: fixture.elevated.ordinary.version.clone(),
+        }],
         ..SavedLibrary::default()
     };
     let core = Core::new_with(

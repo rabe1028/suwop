@@ -61,7 +61,7 @@ import XCTest
     ) async throws -> LibraryModel {
         self.authorization = authorization
         initialAccess = access
-        try await shell.localStore.persist(.from(SavedLibrary(appleScope: "foreground-generated", schemaVersion: 11)))
+        try await shell.localStore.persist(.from(SavedLibrary(appleScope: "foreground-generated", schemaVersion: 12)))
         let library = LibraryModel(
             coldStartRuntime: runtime,
             shell: shell,

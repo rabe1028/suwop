@@ -216,10 +216,21 @@ impl AmazonBackend {
             node_id: Some(id.to_owned()),
             ..record
         };
-        let node = connection.node(io.ctx(), id).await?;
-        node.validate(connection)?;
+        let destination = AssetKey {
+            provider: Provider::Amazon,
+            scope: connection.scope.clone(),
+            asset_id: id.to_owned(),
+        };
+        window.check_destination(std::slice::from_ref(&destination))?;
+        let readback_connection = self.session(
+            std::slice::from_ref(&destination),
+            OrdinaryContentPurpose::DestinationReadback,
+        );
+        let node = readback_connection.node(io.ctx(), id).await?;
+        node.validate(&readback_connection)?;
         let path = format!("{}/amazon-{index}", window.work_directory("readback")?);
-        let readback = connection.download(io.ctx(), &node, &path).await?;
+        let readback = readback_connection.download(io.ctx(), &node, &path).await?;
+        window.check_destination(std::slice::from_ref(&destination))?;
         if readback.signature != file.signature {
             return Err(
                 "Amazon Photosに保存された原本のSHA-256が一致しません。元の原本は残します。".into(),
@@ -403,6 +414,12 @@ impl FavoriteWrite for AmazonBackend {
         _expected_apple: &'a [crate::apple_write::AppleFavoriteWitness],
     ) -> Io<'a, Vec<StoredAsset>> {
         Box::pin(async move {
+            if keys
+                .iter()
+                .any(|key| key.provider != Provider::Amazon || key.scope != self.connection.scope)
+            {
+                return Err("Amazon Photosのアカウントが一致しません。".into());
+            }
             let mut records = Vec::new();
             for key in keys {
                 let connection =

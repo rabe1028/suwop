@@ -31,7 +31,14 @@ import Testing
         saved = SavedLibrary(
             appleScope: "library",
             connection: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-            schemaVersion: 11
+            immichConnections: [
+                ImmichConnection(
+                    scope: endpoint + "#11111111-1111-4111-8111-111111111111",
+                    settings: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ],
+            schemaVersion: 12
         )
     }
 

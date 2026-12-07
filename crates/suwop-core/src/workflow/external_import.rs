@@ -50,7 +50,11 @@ impl Runtime<'_> {
             self.export_current_media(&keys[0], 0, false).await?
         } else {
             let bundle = self.export(keys, "duplicate-originals").await?;
-            self.check_transfer_trash(&bundle.assets)?;
+            let registry = self.registry();
+            let target = registry
+                .import(destination)
+                .map(|importer| (destination, importer.scope()));
+            self.check_transfer_trash(&bundle.assets, target)?;
             bundle
                 .files
                 .into_iter()

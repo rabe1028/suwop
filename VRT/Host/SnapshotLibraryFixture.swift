@@ -21,7 +21,7 @@ import UIKit
             appleScope: "vrt",
             editClipboard: editClipboard,
             pendingEditPastes: pendingEditPastes,
-            schemaVersion: 11,
+            schemaVersion: 12,
             snapshots: [LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)]
         )
         let bridge = try CoreBridge()

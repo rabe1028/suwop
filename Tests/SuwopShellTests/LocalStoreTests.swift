@@ -7,7 +7,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try LocalStore(root: root)
     let state: JSONValue = .object([
-        "schemaVersion": .number(11),
+        "schemaVersion": .number(12),
         "metadataOperations": .array([]),
         "externalImports": .array([]),
         "immichLiveOperations": .array([]),
@@ -39,7 +39,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try LocalStore(root: root)
     let fixture = """
-    {"schemaVersion":11,
+    {"schemaVersion":12,
     "metadataOperations":[],"externalImports":[],
     "immichLiveOperations":[],"immichLiveUnstartedClosures":[],
     "immichLiveLegacyReconciliations":[],"appleScope":"test","connection":null,"snapshots":[{
@@ -107,7 +107,7 @@ import Testing
     }
     let store = try LocalStore(root: root)
     let state: JSONValue = .object([
-        "schemaVersion": .number(11),
+        "schemaVersion": .number(12),
         "metadataOperations": .array([]),
         "externalImports": .array([]),
         "immichLiveOperations": .array([]),

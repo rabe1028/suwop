@@ -76,6 +76,7 @@ pub struct GalleryDestinationKey {
 pub struct GalleryDestination {
     pub key: GalleryDestinationKey,
     pub host: Option<String>,
+    pub label: Option<String>,
 }
 /// A cached store stays a choice exactly while it contributes a gallery member,
 /// even without current access.
@@ -98,6 +99,11 @@ pub(crate) fn gallery_destinations(library: &PublishedLibrary) -> Vec<GalleryDes
             host: (provider == Provider::Immich)
                 .then(|| immich_host(scope))
                 .flatten(),
+            label: library
+                .connection_names
+                .iter()
+                .find(|entry| entry.key.provider == provider && entry.key.scope == scope)
+                .map(|entry| entry.name.clone()),
         })
         .collect()
 }

@@ -1323,11 +1323,21 @@ fn already_issued_refresh_persist_conflict_is_not_published_as_current_or_claime
 #[test]
 fn initialized_saved_connection_bootstraps_ordinary_refresh_without_pin() -> Result<(), String> {
     let mut state = seed()?;
-    state.connection = Some(suwop_core::app::ConnectionSettings {
+    let settings = suwop_core::app::ConnectionSettings {
         address: "https://fixture.example".into(),
         allow_http: false,
         credential_id: "fixture".into(),
-    });
+    };
+    state.connection = Some(settings.clone());
+    state.immich_connections = vec![suwop_core::connections::ImmichConnection {
+        scope: format!("https://fixture.example/api#{OWNER}"),
+        settings,
+        version: Version {
+            major: 3,
+            minor: 2,
+            patch: 4,
+        },
+    }];
     let c = Core::new();
     let mut shell = ReadShell {
         disk: Some(serde_json::to_value(state).map_err(|_| "encode")?),

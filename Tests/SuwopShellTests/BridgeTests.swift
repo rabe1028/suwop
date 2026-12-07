@@ -16,7 +16,7 @@ import Testing
     let persisted = try #require(next.first)
     _ = try bridge.call(1, input: .object(["id": .number(Double(persisted.id)), "response": response]))
     let view = try bridge.call(2).decode(ViewModel.self)
-    #expect(view.state.schemaVersion == 11)
+    #expect(view.state.schemaVersion == 12)
     #expect(view.state.appleScope == "test-library")
     #expect(!view.busy)
 }
@@ -83,7 +83,7 @@ func shellFailureDiscriminatorControlsApplePreviewRetry(cancelled: Bool) async t
         ]))
     }
     let view = try bridge.call(2).decode(ViewModel.self)
-    #expect(view.state.schemaVersion == 11)
+    #expect(view.state.schemaVersion == 12)
     #expect(!view.busy)
 }
 

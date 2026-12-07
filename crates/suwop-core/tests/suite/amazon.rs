@@ -54,6 +54,7 @@ fn state(name: &str) -> Result<SavedLibrary, String> {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         amazon_connection: Some(connection()?),
+        amazon_connections: vec![connection()?],
         snapshots: vec![LibrarySnapshot {
             provider: Provider::Apple,
             scope: "apple".into(),
@@ -173,6 +174,8 @@ enum Fault {
     ReleaseJournal,
     Connect,
     Persist,
+    /// The save commits but its reply is lost.
+    PersistReplyLost,
     Search,
     /// The upload succeeds, but every later metadata read of it fails.
     NodeRead,
@@ -206,10 +209,17 @@ struct Shell {
     amazon_visible_at_persist: Vec<bool>,
     /// Export a second, independent asset with identical bytes and name.
     twins: bool,
+    node_reads: usize,
+    /// Authenticated owner per credential; unlisted credentials own `owner`.
+    owners: std::collections::BTreeMap<String, String>,
+    failed_accounts: std::collections::BTreeSet<String>,
+    requested_accounts: Vec<String>,
+    uploaded_accounts: Vec<String>,
 }
 impl Shell {
     fn upload(&mut self, request: &suwop_core::amazon::Request) -> Result<Value, String> {
         self.attempts += 1;
+        self.uploaded_accounts.push(request.credential_id.clone());
         let saved = self.saved.as_ref().ok_or("missing saved journal")?;
         assert!(saved.amazon_uploads.iter().any(|r| !r.verified));
         assert!(
@@ -255,6 +265,9 @@ impl Shell {
                     return Err("journal unavailable".into());
                 }
                 self.saved = Some(state);
+                if self.fault == Fault::PersistReplyLost {
+                    return Err("reply lost".into());
+                }
                 Ok(Value::Null)
             }
             ShellOperation::Workspace { .. } => Ok(json!("/test/work")),
@@ -294,54 +307,70 @@ impl Shell {
             ShellOperation::AmazonHashFile { .. } => Ok(
                 json!({"sha1":SHA1,"md5":if self.fault == Fault::CorruptOriginal {"00000000000000000000000000000000"}else{MD5},"signature":{"sha256": if self.fault == Fault::CorruptSha256 && self.posts > 0 { "0000000000000000000000000000000000000000000000000000000000000000" } else { SHA256 },"bytes":3}}),
             ),
-            ShellOperation::AmazonHttp { request } => {
-                let url = url::Url::parse(&request.http.url).map_err(|e| e.to_string())?;
-                // Uploads must use the typed AmazonUpload effect.
-                assert_ne!(request.http.method, "POST");
-                self.methods.push(request.http.method.clone());
-                match url.path() {
-                    "/drive/v1/search" => self.searches += 1,
-                    "/drive/v1/nodes/photo/contentRedirection" => self.downloads += 1,
-                    _ => {}
-                }
-                let failing = match self.fault {
-                    Fault::Connect => (url.path() == "/drive/v1/nodes").then_some(401),
-                    Fault::Search => (url.path() == "/drive/v1/search").then_some(401),
-                    Fault::NodeRead => {
-                        (self.posts > 0 && url.path() == "/drive/v1/nodes/photo").then_some(503)
-                    }
-                    _ => None,
-                };
-                if let Some(status) = failing {
-                    return Ok(json!({"status":status,"body":null}));
-                }
-                if request.http.method == "PATCH" {
-                    self.patches += 1;
-                    self.favorite = request
-                        .http
-                        .body
-                        .as_ref()
-                        .and_then(|body| body["settings"]["favorite"].as_bool())
-                        .ok_or("missing favorite")?;
-                    return Ok(json!({"status":200,"body":node(self.favorite)}));
-                }
-                let body = match (url.path(), request.http.download_byte_limit) {
-                    ("/drive/v1/account/endpoint", None) => {
-                        json!({"uploadServiceUrl":if self.fault == Fault::Endpoint {"https://upload-photos.amazon.co.jp.evil.test/"} else {"https://upload-photos.amazon.co.jp/"}})
-                    }
-                    ("/drive/v1/nodes", None) => json!({"data":[{"ownerId":"owner","id":"root"}]}),
-                    ("/drive/v1/search", None) => json!({
-                        "count": if self.fault == Fault::HugeLibrary { 20_000 } else { 1 },
-                        "data": [node(self.favorite)],
-                    }),
-                    ("/drive/v1/nodes/photo", None) => node(self.favorite),
-                    ("/drive/v1/nodes/photo/contentRedirection", Some(3)) => Value::Null,
-                    _ => return Err("unexpected Amazon route".into()),
-                };
-                Ok(json!({"status":200,"body":body,"path":request.http.download_path}))
-            }
+            ShellOperation::AmazonHttp { request } => self.amazon_http(&request),
             _ => Err("unexpected native effect".into()),
         }
+    }
+    fn amazon_http(&mut self, request: &suwop_core::amazon::Request) -> Result<Value, String> {
+        self.requested_accounts.push(request.credential_id.clone());
+        let owner = self
+            .owners
+            .get(&request.credential_id)
+            .cloned()
+            .unwrap_or_else(|| "owner".into());
+        let account_node = |favorite| {
+            let mut value = node(favorite);
+            value["ownerId"] = json!(owner);
+            value
+        };
+        if self.failed_accounts.contains(&request.credential_id) {
+            return Ok(json!({"status":401,"body":null}));
+        }
+        let url = url::Url::parse(&request.http.url).map_err(|e| e.to_string())?;
+        // Uploads must use the typed AmazonUpload effect.
+        assert_ne!(request.http.method, "POST");
+        self.methods.push(request.http.method.clone());
+        match url.path() {
+            "/drive/v1/search" => self.searches += 1,
+            "/drive/v1/nodes/photo/contentRedirection" => self.downloads += 1,
+            "/drive/v1/nodes/photo" => self.node_reads += 1,
+            _ => {}
+        }
+        let failing = match self.fault {
+            Fault::Connect => (url.path() == "/drive/v1/nodes").then_some(401),
+            Fault::Search => (url.path() == "/drive/v1/search").then_some(401),
+            Fault::NodeRead => {
+                (self.posts > 0 && url.path() == "/drive/v1/nodes/photo").then_some(503)
+            }
+            _ => None,
+        };
+        if let Some(status) = failing {
+            return Ok(json!({"status":status,"body":null}));
+        }
+        if request.http.method == "PATCH" {
+            self.patches += 1;
+            self.favorite = request
+                .http
+                .body
+                .as_ref()
+                .and_then(|body| body["settings"]["favorite"].as_bool())
+                .ok_or("missing favorite")?;
+            return Ok(json!({"status":200,"body":account_node(self.favorite)}));
+        }
+        let body = match (url.path(), request.http.download_byte_limit) {
+            ("/drive/v1/account/endpoint", None) => {
+                json!({"uploadServiceUrl":if self.fault == Fault::Endpoint {"https://upload-photos.amazon.co.jp.evil.test/"} else {"https://upload-photos.amazon.co.jp/"}})
+            }
+            ("/drive/v1/nodes", None) => json!({"data":[{"ownerId":owner,"id":"root"}]}),
+            ("/drive/v1/search", None) => json!({
+                "count": if self.fault == Fault::HugeLibrary { 20_000 } else { 1 },
+                "data": [account_node(self.favorite)],
+            }),
+            ("/drive/v1/nodes/photo", None) => account_node(self.favorite),
+            ("/drive/v1/nodes/photo/contentRedirection", Some(3)) => Value::Null,
+            _ => return Err("unexpected Amazon route".into()),
+        };
+        Ok(json!({"status":200,"body":body,"path":request.http.download_path}))
     }
     fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
         let mut effects = core.process_event(event);
@@ -746,8 +775,9 @@ fn unsaved_release_of_a_rejected_upload_keeps_the_fence() -> Result<(), String> 
 }
 
 #[test]
-fn failed_new_connection_removes_only_its_provisional_credential() -> Result<(), String> {
-    for fault in [Fault::Connect, Fault::Persist] {
+fn connection_failure_cleans_provisional_but_persist_failure_preserves_credentials()
+-> Result<(), String> {
+    for fault in [Fault::Connect, Fault::Persist, Fault::PersistReplyLost] {
         let core = core("photo.jpg")?;
         let mut shell = Shell {
             fault,
@@ -755,7 +785,14 @@ fn failed_new_connection_removes_only_its_provisional_credential() -> Result<(),
         };
         shell.run(&core, configure_event("fresh"))?;
         assert!(core.view().error.is_some());
-        assert_eq!(shell.removed, ["fresh"]);
+        if shell.fault == Fault::Connect {
+            assert_eq!(shell.removed, ["fresh"]);
+        } else {
+            assert_eq!(shell.removed, [] as [String; 0]);
+            if shell.fault == Fault::PersistReplyLost {
+                assert_eq!(saved_credential(&shell), Some("fresh"));
+            }
+        }
         assert_eq!(
             core.view()
                 .state
@@ -1345,10 +1382,14 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
     );
-    assert_eq!(migrated.schema_version, 11);
+    assert_eq!(migrated.schema_version, 12);
     assert_eq!(
         serde_json::to_value(&migrated.amazon_connection).map_err(|e| e.to_string())?,
         expected_connection
+    );
+    assert_eq!(
+        serde_json::to_value(&migrated.amazon_connections).map_err(|e| e.to_string())?,
+        json!([expected_connection])
     );
     assert_eq!(
         serde_json::to_value(&migrated.amazon_uploads).map_err(|e| e.to_string())?,
@@ -1473,5 +1514,689 @@ fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> 
     let mut shell = Shell::default();
     shell.run(&control, copy())?;
     assert_ne!(control.view().error.as_deref(), Some(refusal));
+    Ok(())
+}
+
+fn second_connection() -> Result<Connection, String> {
+    let mut connection = connection()?;
+    connection.credential_id = "second-credential".into();
+    connection.owner_id = "second-owner".into();
+    connection.scope = "amazon.co.jp|second-owner".into();
+    Ok(connection)
+}
+
+fn roster_state() -> Result<SavedLibrary, String> {
+    let mut state = state("photo.jpg")?;
+    state.amazon_connections = vec![connection()?, second_connection()?];
+    for connection in &state.amazon_connections {
+        state.snapshots.push(LibrarySnapshot {
+            provider: Provider::Amazon,
+            scope: connection.scope.clone(),
+            assets: vec![],
+            access: ScanAccess::Full,
+            scanned_at: Some(1.0),
+        });
+    }
+    Ok(state)
+}
+
+fn roster_shell() -> Shell {
+    Shell {
+        owners: [("second-credential".into(), "second-owner".into())].into(),
+        ..Shell::default()
+    }
+}
+
+#[test]
+fn adding_amazon_account_preserves_active_account_and_its_catalog() -> Result<(), String> {
+    let mut state = state("photo.jpg")?;
+    state.snapshots.push(LibrarySnapshot {
+        provider: Provider::Amazon,
+        scope: connection()?.scope,
+        assets: vec![],
+        access: ScanAccess::Full,
+        scanned_at: Some(1.0),
+    });
+    let core = core_from(state);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::AddAmazonConnection {
+            credential_id: "second-credential".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert_eq!(
+        saved.amazon_connection.ok_or("missing active")?.scope,
+        connection()?.scope
+    );
+    assert_eq!(saved.amazon_connections.len(), 2);
+    assert_eq!(
+        saved
+            .snapshots
+            .iter()
+            .filter(|s| s.provider == Provider::Amazon)
+            .count(),
+        2
+    );
+    assert!(
+        saved
+            .snapshots
+            .iter()
+            .any(|s| s.scope == "amazon.co.jp|second-owner" && s.access == ScanAccess::Full)
+    );
+    assert_eq!(shell.removed, [] as [String; 0]);
+    Ok(())
+}
+
+#[test]
+fn adding_the_first_amazon_account_makes_it_active() -> Result<(), String> {
+    let mut state = state("photo.jpg")?;
+    state.amazon_connection = None;
+    state.amazon_connections.clear();
+    let core = core_from(state);
+    let mut shell = Shell::default();
+    shell.run(
+        &core,
+        Event::AddAmazonConnection {
+            credential_id: "credential".into(),
+            now: 2.0,
+        },
+    )?;
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert_eq!(
+        saved.amazon_connection.ok_or("missing active")?.scope,
+        connection()?.scope
+    );
+    assert_eq!(saved.amazon_connections.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn amazon_roster_refresh_isolates_failed_account() -> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.failed_accounts.insert("credential".into());
+    shell.run(&core, refresh_event())?;
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert!(
+        saved
+            .snapshots
+            .iter()
+            .any(|s| s.scope == "amazon.co.jp|owner" && s.access == ScanAccess::Unavailable)
+    );
+    assert!(
+        saved
+            .snapshots
+            .iter()
+            .any(|s| s.scope == "amazon.co.jp|second-owner"
+                && s.access == ScanAccess::Full
+                && s.assets.len() == 1)
+    );
+    assert!(
+        shell
+            .requested_accounts
+            .iter()
+            .any(|id| id == "second-credential")
+    );
+    Ok(())
+}
+
+#[test]
+fn reconnecting_amazon_account_rejects_wrong_owner_and_keeps_other_credentials()
+-> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell
+        .owners
+        .insert("fresh-wrong".into(), "second-owner".into());
+    shell.run(
+        &core,
+        Event::ReconnectAmazonConnection {
+            scope: connection()?.scope,
+            credential_id: "fresh-wrong".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(
+        core.view()
+            .error
+            .is_some_and(|e| e.contains("アカウントが違います"))
+    );
+    assert_eq!(core.view().state.amazon_connections.len(), 2);
+    assert_eq!(shell.removed, ["fresh-wrong"]);
+    assert!(shell.saved.is_none());
+    Ok(())
+}
+
+#[test]
+fn reconnecting_an_unregistered_amazon_scope_is_rejected_and_cleans_the_login() -> Result<(), String>
+{
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::ReconnectAmazonConnection {
+            scope: "amazon.co.jp|nobody".into(),
+            credential_id: "fresh".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.removed, ["fresh"]);
+    assert_eq!(shell.requested_accounts, [] as [String; 0]);
+    assert!(shell.saved.is_none());
+    Ok(())
+}
+
+#[test]
+fn reconnecting_the_active_amazon_account_replaces_its_credential_in_roster_and_alias()
+-> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::ReconnectAmazonConnection {
+            scope: connection()?.scope,
+            credential_id: "fresh".into(),
+            now: 2.0,
+        },
+    )?;
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert_eq!(
+        saved
+            .amazon_connection
+            .as_ref()
+            .map(|c| c.credential_id.as_str()),
+        Some("fresh")
+    );
+    assert_eq!(saved.amazon_connections.len(), 2);
+    let scope = connection()?.scope;
+    assert!(
+        saved
+            .amazon_connections
+            .iter()
+            .any(|c| c.scope == scope && c.credential_id == "fresh")
+    );
+    assert_eq!(shell.removed, ["credential"]);
+    Ok(())
+}
+
+#[test]
+fn disconnecting_secondary_amazon_preserves_primary_and_transfer_fences() -> Result<(), String> {
+    let mut state = roster_state()?;
+    state.amazon_uploads.push(UploadRecord {
+        receipt_id: "uncertain".into(),
+        scope: second_connection()?.scope,
+        name: "photo.jpg".into(),
+        signature: FileSignature {
+            sha256: SHA256.into(),
+            bytes: 3,
+        },
+        md5: MD5.into(),
+        node_id: None,
+        verified: false,
+    });
+    let original_journal = state.amazon_uploads.clone();
+    let core = core_from(state);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::DisconnectAmazonConnection {
+            scope: second_connection()?.scope,
+        },
+    )?;
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert_eq!(saved.amazon_connections.len(), 1);
+    assert_eq!(
+        saved.amazon_connection.ok_or("missing active")?.scope,
+        connection()?.scope
+    );
+    assert_eq!(saved.amazon_uploads, original_journal);
+    assert!(
+        saved
+            .snapshots
+            .iter()
+            .any(|s| s.scope == "amazon.co.jp|owner")
+    );
+    assert!(
+        !saved
+            .snapshots
+            .iter()
+            .any(|s| s.scope == "amazon.co.jp|second-owner")
+    );
+    assert_eq!(shell.removed, ["second-credential"]);
+    Ok(())
+}
+
+#[test]
+fn disconnecting_the_active_amazon_account_leaves_no_active_account_and_provider_copy_refuses()
+-> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::DisconnectAmazonConnection {
+            scope: connection()?.scope,
+        },
+    )?;
+    let saved = shell.saved.clone().ok_or("missing saved roster")?;
+    assert!(saved.amazon_connection.is_none());
+    assert_eq!(saved.amazon_connections.len(), 1);
+    assert_eq!(
+        saved.amazon_connections[0].scope,
+        second_connection()?.scope
+    );
+    assert_eq!(shell.removed, ["credential"]);
+    assert!(core.view().can_transfer);
+
+    shell.saved = None;
+    shell.run(
+        &core,
+        Event::CopyTo {
+            keys: vec![source("photo.jpg")?.key],
+            destination: Provider::Amazon,
+            intent: TransferIntent::Copy,
+            id: "no-active".into(),
+            now: 3.0,
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.requested_accounts, [] as [String; 0]);
+    assert_eq!((shell.attempts, shell.apple_exports), (0, 0));
+    assert!(shell.saved.is_none());
+    Ok(())
+}
+
+#[test]
+fn disconnecting_the_last_amazon_account_clears_the_active_alias() -> Result<(), String> {
+    let core = core_from(state("photo.jpg")?);
+    let mut shell = Shell::default();
+    shell.run(&core, Event::DisconnectAmazon)?;
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert!(saved.amazon_connection.is_none());
+    assert!(saved.amazon_connections.is_empty());
+    Ok(())
+}
+
+#[test]
+fn disconnecting_an_unregistered_amazon_scope_is_rejected() -> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::DisconnectAmazonConnection {
+            scope: "amazon.co.jp|nobody".into(),
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert!(shell.saved.is_none());
+    assert_eq!(shell.removed, [] as [String; 0]);
+    Ok(())
+}
+
+#[test]
+fn activating_amazon_account_is_durable_and_never_deletes_credentials() -> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::ActivateAmazonConnection {
+            scope: second_connection()?.scope,
+        },
+    )?;
+    let saved = shell.saved.ok_or("missing saved roster")?;
+    assert_eq!(
+        saved.amazon_connection.ok_or("missing active")?.scope,
+        second_connection()?.scope
+    );
+    assert_eq!(saved.amazon_connections.len(), 2);
+    assert_eq!(shell.removed, [] as [String; 0]);
+    assert_eq!(shell.requested_accounts, [] as [String; 0]);
+    Ok(())
+}
+
+#[test]
+fn failed_amazon_roster_save_keeps_all_existing_accounts_and_preserves_new_login()
+-> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.fault = Fault::Persist;
+    shell
+        .owners
+        .insert("third-credential".into(), "third-owner".into());
+    shell.run(
+        &core,
+        Event::AddAmazonConnection {
+            credential_id: "third-credential".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert_eq!(core.view().state.amazon_connections.len(), 2);
+    assert_eq!(shell.removed, [] as [String; 0]);
+    Ok(())
+}
+
+#[test]
+fn lost_amazon_roster_save_reply_preserves_the_durable_new_credential() -> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.fault = Fault::PersistReplyLost;
+    shell
+        .owners
+        .insert("third-credential".into(), "third-owner".into());
+    shell.run(
+        &core,
+        Event::AddAmazonConnection {
+            credential_id: "third-credential".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert_eq!(core.view().state.amazon_connections.len(), 2);
+    let durable = shell.saved.ok_or("missing durable save")?;
+    assert_eq!(durable.amazon_connections.len(), 3);
+    assert!(
+        durable
+            .amazon_connections
+            .iter()
+            .any(|c| c.credential_id == "third-credential")
+    );
+    assert_eq!(shell.removed, [] as [String; 0]);
+    Ok(())
+}
+
+#[test]
+fn reused_amazon_credential_cannot_change_its_authenticated_owner() -> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell
+        .owners
+        .insert("credential".into(), "different-owner".into());
+    shell.run(
+        &core,
+        Event::AddAmazonConnection {
+            credential_id: "credential".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(
+        core.view()
+            .error
+            .is_some_and(|e| e.contains("所有者が変わりました"))
+    );
+    assert_eq!(shell.removed, [] as [String; 0]);
+    assert!(shell.saved.is_none());
+    assert_eq!(core.view().state.amazon_connections.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn duplicate_amazon_scope_is_rejected_before_activation_or_network() -> Result<(), String> {
+    let mut state = roster_state()?;
+    state.amazon_connections.push(second_connection()?);
+    let core = core_from(state);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::ActivateAmazonConnection {
+            scope: second_connection()?.scope,
+        },
+    )?;
+    assert!(core.view().error.is_some_and(|e| e.contains("重複")));
+    assert_eq!(shell.requested_accounts, [] as [String; 0]);
+    assert!(shell.saved.is_none());
+    assert_eq!(
+        core.view()
+            .state
+            .amazon_connection
+            .ok_or("missing active")?
+            .scope,
+        connection()?.scope
+    );
+    Ok(())
+}
+
+#[test]
+fn amazon_created_destination_is_privacy_checked_before_any_readback() -> Result<(), String> {
+    let mut state = state("photo.jpg")?;
+    state.protected_entries.push(PersistentProtectedEntry {
+        id: "protected".into(),
+        key: amazon_key()?,
+    });
+    let core = core_from(state);
+    let mut shell = Shell::default();
+    shell.run(&core, copy_event()?)?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.posts, 1);
+    assert_eq!((shell.node_reads, shell.downloads), (0, 0));
+    let saved = shell.saved.ok_or("missing saved upload journal")?;
+    assert_eq!(saved.amazon_uploads[0].node_id.as_deref(), Some("photo"));
+    assert!(!saved.amazon_uploads[0].verified);
+    assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+    Ok(())
+}
+
+fn connection_target(scope: &str) -> suwop_core::browser::GalleryDestinationKey {
+    suwop_core::browser::GalleryDestinationKey {
+        provider: Provider::Amazon,
+        scope: scope.into(),
+    }
+}
+
+#[test]
+fn scoped_copy_to_secondary_amazon_keeps_primary_and_binds_receipt_and_readback()
+-> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::CopyToConnection {
+            intent: TransferIntent::Copy,
+            keys: vec![source("photo.jpg")?.key],
+            destination: connection_target(&second_connection()?.scope),
+            id: "secondary-copy".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
+    assert_eq!(shell.posts, 1);
+    let saved = shell.saved.ok_or("missing saved copy")?;
+    assert_eq!(
+        saved.amazon_connection.ok_or("missing active")?.scope,
+        connection()?.scope
+    );
+    assert_eq!(
+        saved.receipts[0].destination_scope,
+        second_connection()?.scope
+    );
+    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert!(saved.amazon_uploads[0].verified);
+    assert_eq!(saved.amazon_uploads[0].scope, second_connection()?.scope);
+    assert!(
+        shell
+            .requested_accounts
+            .iter()
+            .all(|id| id == "second-credential")
+    );
+    Ok(())
+}
+
+#[test]
+fn scoped_amazon_to_amazon_copy_routes_distinct_source_and_destination_accounts()
+-> Result<(), String> {
+    let mut state = roster_state()?;
+    let original = serde_json::from_value::<Node>(node(false))
+        .map_err(|e| e.to_string())?
+        .record(&connection()?);
+    let source_key = original.key.clone();
+    state
+        .snapshots
+        .iter_mut()
+        .find(|s| s.provider == Provider::Amazon && s.scope == source_key.scope)
+        .ok_or("missing source snapshot")?
+        .assets
+        .push(original);
+    let core = core_from(state);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::CopyToConnection {
+            intent: TransferIntent::Copy,
+            keys: vec![source_key],
+            destination: connection_target(&second_connection()?.scope),
+            id: "same-provider-copy".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
+    assert_eq!(shell.uploaded_accounts, ["second-credential"]);
+    assert!(shell.requested_accounts.iter().any(|id| id == "credential"));
+    assert!(
+        shell
+            .requested_accounts
+            .iter()
+            .any(|id| id == "second-credential")
+    );
+    let saved = shell.saved.ok_or("missing saved copy")?;
+    assert_eq!(saved.receipts[0].source[0].key.scope, connection()?.scope);
+    assert_eq!(
+        saved.receipts[0].destination[0].key.scope,
+        second_connection()?.scope
+    );
+    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    Ok(())
+}
+
+#[test]
+fn scoped_copy_rejections_stop_before_any_network_or_receipt() -> Result<(), String> {
+    let apple = source("photo.jpg")?.key;
+    let amazon_source = amazon_key()?;
+    let cases = [
+        (
+            "unregistered destination",
+            vec![apple.clone()],
+            connection_target("amazon.co.jp|nobody"),
+            TransferIntent::Copy,
+        ),
+        (
+            "same account as the source",
+            vec![amazon_source.clone()],
+            connection_target(&amazon_source.scope),
+            TransferIntent::Copy,
+        ),
+        (
+            "source outside the catalog",
+            vec![AssetKey {
+                asset_id: "missing".into(),
+                ..apple.clone()
+            }],
+            connection_target(&second_connection()?.scope),
+            TransferIntent::Copy,
+        ),
+        (
+            "move to a non-active account",
+            vec![apple.clone()],
+            connection_target(&second_connection()?.scope),
+            TransferIntent::Move,
+        ),
+    ];
+    for (name, keys, destination, intent) in cases {
+        let mut state = roster_state()?;
+        state
+            .snapshots
+            .iter_mut()
+            .find(|s| s.provider == Provider::Amazon && s.scope == amazon_source.scope)
+            .ok_or("snapshot")?
+            .assets
+            .push(
+                serde_json::from_value::<Node>(node(false))
+                    .map_err(|e| e.to_string())?
+                    .record(&connection()?),
+            );
+        let core = core_from(state);
+        let mut shell = roster_shell();
+        shell.run(
+            &core,
+            Event::CopyToConnection {
+                keys,
+                destination,
+                intent,
+                id: "rejected".into(),
+                now: 2.0,
+            },
+        )?;
+        assert!(core.view().error.is_some(), "{name}");
+        assert_eq!((shell.attempts, shell.posts), (0, 0), "{name}");
+        assert!(shell.saved.is_none(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_provider_only_copy_never_silently_selects_a_secondary_amazon_account()
+-> Result<(), String> {
+    let core = core_from(roster_state()?);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::CopyTo {
+            keys: vec![AssetKey {
+                provider: Provider::Amazon,
+                scope: second_connection()?.scope,
+                asset_id: "photo".into(),
+            }],
+            destination: Provider::Apple,
+            intent: TransferIntent::Copy,
+            id: "legacy-secondary".into(),
+            now: 2.0,
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.requested_accounts, [] as [String; 0]);
+    assert_eq!((shell.attempts, shell.apple_exports), (0, 0));
+    assert!(shell.saved.is_none());
+    Ok(())
+}
+
+#[test]
+fn amazon_favorites_route_to_the_keys_account_and_reject_another_scope() -> Result<(), String> {
+    let mut state = roster_state()?;
+    let second = serde_json::from_value::<Node>({
+        let mut value = node(false);
+        value["ownerId"] = json!("second-owner");
+        value
+    })
+    .map_err(|e| e.to_string())?
+    .record(&second_connection()?);
+    let key = second.key.clone();
+    state
+        .snapshots
+        .iter_mut()
+        .find(|s| s.provider == Provider::Amazon && s.scope == key.scope)
+        .ok_or("second snapshot")?
+        .assets
+        .push(second);
+    let core = core_from(state);
+    let mut shell = roster_shell();
+    shell.run(
+        &core,
+        Event::SetFavorite {
+            keys: vec![key],
+            value: true,
+            expected_apple: vec![],
+        },
+    )?;
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
+    assert_ne!(shell.requested_accounts, [] as [String; 0]);
+    assert!(
+        shell
+            .requested_accounts
+            .iter()
+            .all(|id| id == "second-credential")
+    );
     Ok(())
 }

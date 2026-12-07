@@ -36,7 +36,9 @@ impl Runtime<'_> {
         let result = self.read_albums(provider).await;
         match result {
             Ok(snapshot) => {
-                self.state.albums.retain(|s| s.provider != provider);
+                self.state
+                    .albums
+                    .retain(|s| s.provider != provider || s.scope != snapshot.scope);
                 self.state.albums.push(snapshot);
                 Ok(())
             }
@@ -48,14 +50,22 @@ impl Runtime<'_> {
     }
 
     pub(super) fn invalidate_albums(&mut self, provider: Provider) {
-        for s in self
-            .state
-            .albums
-            .iter_mut()
-            .filter(|s| s.provider == provider)
-        {
+        let scope = self.current_album_scope(provider).or_else(|| {
+            (provider == Provider::Immich)
+                .then(|| self.active_immich_scope().ok().flatten())
+                .flatten()
+        });
+        for s in self.state.albums.iter_mut().filter(|s| {
+            s.provider == provider && scope.as_ref().is_none_or(|scope| &s.scope == scope)
+        }) {
             s.access = ScanAccess::Unavailable;
         }
+    }
+
+    pub(super) fn current_album_scope(&self, provider: Provider) -> Option<String> {
+        self.registry()
+            .album_reader(provider)
+            .map(|reader| reader.album_scope().to_owned())
     }
 
     async fn read_albums(&self, provider: Provider) -> Result<AlbumSnapshot, String> {
