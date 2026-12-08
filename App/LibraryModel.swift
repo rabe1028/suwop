@@ -145,7 +145,7 @@ import SwiftUI
             installEffectExecutor { operation, context in
                 try await nativeShell.execute(operation, context: context)
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
         if let runtime, let shell {
             configurePrivateSessions(runtime: runtime, shell: shell)
             photoObservation = PhotoObserverRegistration(model: self)
@@ -223,7 +223,7 @@ import SwiftUI
                 publish(snapshot)
             } catch {
                 if !Task.isCancelled, generation == browseGeneration {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -271,7 +271,7 @@ import SwiftUI
                 try await resolveRequests(requests, context: shell?.beginWorkflow())
             } catch {
                 if !Task.isCancelled {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -293,7 +293,7 @@ import SwiftUI
                 }
             } catch {
                 if !Task.isCancelled {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -313,7 +313,7 @@ import SwiftUI
                 }
             } catch {
                 if !Task.isCancelled {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -357,7 +357,7 @@ import SwiftUI
                 completion?(view?.error == nil)
             } catch {
                 if !preservingError || errorMessage == nil {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
                 completion?(false)
             }
@@ -483,7 +483,7 @@ private extension LibraryModel {
         deferredRefreshes = LibraryDeferredRefreshes()
         pendingInitialization = false
         retirePresentation(at: revision)
-        errorMessage = error.localizedDescription
+        errorMessage = error.userFacingMessage
         releaseAppleBarriers(appleAuthorizationBarriers)
 
         // An in-flight effect can still finish a durable write after cancellation.
@@ -513,7 +513,7 @@ private extension LibraryModel {
                     notifyPhotoChange()
                 }
                 runtimeSceneEpoch &+= 1
-                errorMessage = error.localizedDescription
+                errorMessage = error.userFacingMessage
             } catch {
                 runtimeRecovery = .unavailable
                 errorMessage = "写真ライブラリの操作を中止しました。再起動できなかったため、アプリを開き直してください。"
@@ -587,7 +587,7 @@ private extension LibraryModel {
                 }
             } catch {
                 if errorMessage == nil {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
                 await previous?.value
             }

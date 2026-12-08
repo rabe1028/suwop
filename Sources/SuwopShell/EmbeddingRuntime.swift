@@ -360,7 +360,7 @@ public final class EmbeddingRuntime: @unchecked Sendable {
 
 public extension EmbeddingRuntime {
     /// Core ML returned an incompatible reference embedding, possibly from a silent fallback.
-    struct CanaryMismatch: LocalizedError {
+    struct CanaryMismatch: UserFacingError {
         public init() {}
 
         public var errorDescription: String? {

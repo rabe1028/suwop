@@ -51,7 +51,7 @@ extension LibraryModel {
                 "value": .bool(value),
                 "expectedApple": .from(expectedApple),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func share(_ photos: [UnifiedPhoto]) {
@@ -61,7 +61,7 @@ extension LibraryModel {
                 "keys": .from(Array(Set(photos.flatMap { operationKeys($0) }))),
                 "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func previewChoices(_ photo: UnifiedPhoto) -> [PreviewChoice] {
@@ -96,7 +96,7 @@ extension LibraryModel {
         do {
             try send(["type": .string("forgetUploadRecord"), "key": .from(upload.key)])
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.userFacingMessage
         }
     }
 
@@ -176,7 +176,7 @@ extension LibraryModel {
                     "key": .string(apiKey),
                     "now": .number(now),
                 ])
-            } catch { errorMessage = error.localizedDescription }
+            } catch { errorMessage = error.userFacingMessage }
         } else {
             send([
                 "type": .string("configure"),

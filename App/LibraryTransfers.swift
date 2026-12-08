@@ -149,7 +149,7 @@ extension LibraryModel {
                 "destination": .from(key),
                 "name": .string(name),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func copy(keys: [AssetKey], to destination: GalleryDestinationKey, move: Bool = false) {
@@ -163,7 +163,7 @@ extension LibraryModel {
                 "destination": .from(destination),
             ])
             showTransfers = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func copy(_ photo: UnifiedPhoto, from provider: Provider, to destination: Provider? = nil, move: Bool = false) {
@@ -181,6 +181,6 @@ extension LibraryModel {
             }
             send(event)
             showTransfers = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }

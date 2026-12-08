@@ -2,7 +2,7 @@ import Foundation
 
 /// Presentation-only transport diagnostics. Never includes server URLs, response
 /// bodies, asset identifiers or credentials.
-public enum PreviewLoadError: LocalizedError, Sendable {
+public enum PreviewLoadError: UserFacingError, Sendable {
     case http(Int)
     case missingConnection
     case invalidImage

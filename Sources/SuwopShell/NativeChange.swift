@@ -23,7 +23,7 @@
                         continuation.resume(returning: .applied(value))
                     } else if !success {
                         continuation
-                            .resume(returning: .notApplied(error?.localizedDescription ?? "PhotoKit は変更を適用しませんでした。"))
+                            .resume(returning: .notApplied(error?.userFacingMessage ?? "PhotoKit は変更を適用しませんでした。"))
                     } else {
                         continuation.resume(returning: .unknown("PhotoKit の応答が矛盾しています。削除結果を判断できません。"))
                     }

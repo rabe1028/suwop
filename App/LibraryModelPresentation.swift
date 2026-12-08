@@ -13,7 +13,7 @@ extension LibraryModel {
                 "keys": .from(photo.assets.map(\.key)),
                 "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     var snapshots: [LibrarySnapshot] {

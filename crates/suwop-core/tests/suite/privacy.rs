@@ -91,8 +91,6 @@ fn model(state: SavedLibrary) -> Model {
     Model {
         ready: true,
         state,
-        status: "Processed PRIVATE-original.jpg at 37.12345".into(),
-        error: Some("PRIVATE-resource.jpg PRIVATE-raw-revision".into()),
         ..Model::default()
     }
 }
@@ -379,8 +377,7 @@ fn private_projection_retains_counterpart_and_pending_recovery_without_mutating_
     Ok(())
 }
 #[test]
-fn journal_only_sources_are_redacted_from_state_and_stale_text()
--> Result<(), Box<dyn std::error::Error>> {
+fn journal_only_sources_are_redacted_from_state() -> Result<(), Box<dyn std::error::Error>> {
     let mut canonical = state(AppleVisibility::Visible);
     let apple = canonical.snapshots.remove(0).assets.remove(0);
     canonical.receipts.clear();
@@ -611,7 +608,7 @@ fn local_journal_disposition_confirmation_does_not_reveal_a_private_apple_source
 }
 
 #[test]
-fn visibility_journal_fence_redacts_nested_state_and_stale_error_without_hiding_counterpart()
+fn visibility_journal_fence_redacts_nested_state_without_hiding_counterpart()
 -> Result<(), Box<dyn std::error::Error>> {
     use suwop_core::apple_visibility::{
         AppleVisibilityOperation, VisibilityAction, VisibilityOutcome, VisibilityTarget,
@@ -682,7 +679,7 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation() {
 }
 
 #[test]
-fn protected_parent_lookup_token_is_redacted_from_nested_records_and_text()
+fn protected_parent_lookup_token_is_redacted_from_nested_records()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut canonical = state(AppleVisibility::Hidden);
     let token = "PRIVATE-parent-only-observation-token";
@@ -690,9 +687,7 @@ fn protected_parent_lookup_token_is_redacted_from_nested_records_and_text()
     canonical.receipts[0].source[0].immich_parent_revision = Some(token.into());
     // A retained workflow record must be redacted too, not only omitted snapshots.
     canonical.pending_apple_trash[0].assets[0] = canonical.snapshots[0].assets[0].clone();
-    let mut model = model(canonical);
-    model.status = token.into();
-    model.error = Some(token.into());
+    let model = model(canonical);
     let view = Suwop.view(&model);
     assert!(
         view.state.pending_apple_trash[0].assets[0]

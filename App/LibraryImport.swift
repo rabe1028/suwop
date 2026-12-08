@@ -18,7 +18,7 @@ extension LibraryModel {
                 "destination": .from(destination), "items": .from(items),
                 "now": .number(Date().timeIntervalSince1970),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func duplicatePhoto(from source: AssetKey, to destination: Provider, current: Bool) {
@@ -28,7 +28,7 @@ extension LibraryModel {
                 "keys": .from([source]), "destination": .from(destination), "current": .bool(current),
                 "now": .number(Date().timeIntervalSince1970),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }
 

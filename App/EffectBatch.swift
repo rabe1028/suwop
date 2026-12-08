@@ -93,7 +93,7 @@ import SuwopShell
         } catch is CancellationError {
             return Reply(request: request, value: nil, failure: .cancelled)
         } catch {
-            return Reply(request: request, value: nil, failure: .failed(error.localizedDescription))
+            return Reply(request: request, value: nil, failure: .failed(error.userFacingMessage))
         }
     }
 
@@ -113,7 +113,7 @@ import SuwopShell
                     } catch is CancellationError {
                         return Reply(request: request, value: nil, failure: .cancelled)
                     } catch {
-                        return Reply(request: request, value: nil, failure: .failed(error.localizedDescription))
+                        return Reply(request: request, value: nil, failure: .failed(error.userFacingMessage))
                     }
                 }
             }

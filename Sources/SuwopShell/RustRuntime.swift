@@ -88,7 +88,7 @@ public actor RustRuntime {
                 failure = nil
             } catch {
                 value = nil
-                failure = error is CancellationError ? .cancelled : .failed(error.localizedDescription)
+                failure = error is CancellationError ? .cancelled : .failed(error.userFacingMessage)
             }
             pending += try Self.resolve(id: request.id, value: value, error: failure, on: bridge)
         }

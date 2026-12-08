@@ -1832,7 +1832,7 @@ pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
     }
     raw["schemaVersion"] = Value::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION);
     let state: SavedLibrary = serde_json::from_value(raw)
-        .map_err(|e| format!("カタログを読み出せません。既存ファイルは変更しません。{e}"))?;
+        .map_err(|_| "カタログを読み出せません。既存ファイルは変更しません。".to_owned())?;
     let mut ids = BTreeSet::new();
     for op in &state.apple_visibility_operations {
         crate::apple_visibility::validate_operation(op, &state.apple_scope)?;

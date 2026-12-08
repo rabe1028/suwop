@@ -5,13 +5,13 @@ extension LibraryModel {
     func editImage(_ target: EditingTarget) {
         do {
             try send(["type": .string("editImage"), "key": .from(target.key), "id": .string(UUID().uuidString)])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func revertImage(_ target: EditingTarget) {
         do {
             try send(["type": .string("revertImage"), "key": .from(target.key), "id": .string(UUID().uuidString)])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func copyPhotoEdits(_ key: AssetKey, options: EditCopyOptions) {
@@ -20,7 +20,7 @@ extension LibraryModel {
                 "type": .string("copyPhotoEdits"), "key": .from(key),
                 "options": .from(options), "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func pastePhotoEdits(_ keys: [AssetKey]) {
@@ -28,7 +28,7 @@ extension LibraryModel {
             try send([
                 "type": .string("pastePhotoEdits"), "keys": .from(keys), "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func pastePhotoEdits(_ photos: [UnifiedPhoto]) {
@@ -38,7 +38,7 @@ extension LibraryModel {
                 "anchors": .from(photos.compactMap { $0.assets.first?.key }),
                 "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func resolveEditPaste(_ key: AssetKey) {
@@ -46,6 +46,6 @@ extension LibraryModel {
             try send([
                 "type": .string("resolveEditPaste"), "key": .from(key), "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }
