@@ -40,14 +40,20 @@ final class AmazonConnectionQueueTests: XCTestCase {
         model.send(["type": .string("initialize"), "scope": .string("fixture")])
         try await waitUntil { effects.firstSave != nil }
         model.configureAmazon("opaque-fixture-credential")
-        XCTAssertEqual(model.pendingAmazonAccount, "opaque-fixture-credential")
+        XCTAssertEqual(model.pendingConnectionEvents.count, 1)
+        XCTAssertEqual(try model.pendingConnectionEvents.first?["type"]?.decode(String.self), "addAmazonConnection")
+        XCTAssertEqual(
+            try model.pendingConnectionEvents.first?["credential_id"]?.decode(String.self),
+            "opaque-fixture-credential"
+        )
         XCTAssertTrue(effects.credentialIDs.isEmpty)
         effects.firstSave?.resume()
         effects.firstSave = nil
         try await waitUntil { !model.isBusy && model.view?.state.amazonConnection != nil }
-        XCTAssertNil(model.pendingAmazonAccount)
+        XCTAssertTrue(model.pendingConnectionEvents.isEmpty)
         XCTAssertEqual(effects.journal?.amazonConnection?.credentialID, "opaque-fixture-credential")
         XCTAssertEqual(effects.journal?.amazonConnection?.scope, "amazon.co.jp|owner")
+        XCTAssertEqual(effects.journal?.amazonConnections.map(\.credentialID), ["opaque-fixture-credential"])
         XCTAssertTrue(effects.credentialIDs.allSatisfy { $0 == "opaque-fixture-credential" })
         XCTAssertNil(model.errorMessage)
     }

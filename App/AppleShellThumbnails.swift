@@ -4,9 +4,8 @@ import SuwopShell
 extension AppleShell {
     func thumbnail(
         _ key: AssetKey,
-        connection: ConnectionSettings?,
+        immich: ImmichConnection?,
         amazonConnection: AmazonConnection? = nil,
-        version: Version? = nil,
         preview: Bool = false
     ) async throws -> PlatformImage {
         let context = beginWorkflow()
@@ -30,33 +29,121 @@ extension AppleShell {
             guard let image = PlatformImage(data: bytes) else { throw PreviewLoadError.invalidImage }
             return image
         }
-        guard let connection else {
+        guard let immich, immich.scope == key.scope else {
             throw PreviewLoadError.missingConnection
         }
+        let request = try await scopedImmichThumbnailRequest(
+            key,
+            binding: immich,
+            context: context,
+            revision: revision,
+            preview: preview
+        )
+        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+        let bytes = try await embeddingThumbnail(request)
+        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+        guard let image = PlatformImage(data: bytes) else { throw PreviewLoadError.invalidImage }
+        return image
+    }
+
+    func scopedImmichThumbnailRequest(
+        _ key: AssetKey,
+        binding: ImmichConnection,
+        context: ContentPresentationContext,
+        revision: String?,
+        preview: Bool
+    ) async throws -> HttpRequest {
+        let connection = binding.settings
+        let expectedScope = binding.scope
         #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
             guard let providerFixtureThumbnailCredential else { throw PreviewLoadError.missingConnection }
             let credential = try providerFixtureThumbnailCredential(connection)
         #else
             let credential = try Credentials.read(connection.credentialID)
         #endif
-        let input: JSONValue = try .object([
+        var fields: [String: JSONValue] = try [
             "address": .string(connection.address),
-            "key": .string(credential),
             "allowHTTP": .bool(connection.allowHTTP),
-            "assetID": .string(key.assetID),
+            "key": .string(credential),
+            "assetKey": .from(key),
+            "expectedScope": .string(expectedScope),
             "preview": .bool(preview),
-            "version": .from(version),
-        ])
-        let request = try CoreBridge.utility(7, input: input).decode(HttpRequest.self)
+            "version": .from(binding.version),
+            "identityProbe": .bool(true),
+        ]
+        let identityRequest = try CoreBridge.utility(7, input: .object(fields)).decode(HttpRequest.self)
+        let identity = try await immichThumbnailIdentity.response(
+            scope: expectedScope,
+            account: connection.credentialID,
+            credential: credential
+        ) { try await self.executeHTTP(identityRequest) }
+        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+        fields["identityProbe"] = .bool(false)
+        fields["identity"] = try .from(identity)
+        let request = try CoreBridge.utility(7, input: .object(fields)).decode(HttpRequest.self)
         #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
             guard request.method == "GET", request.url.hasPrefix(connection.address + "/"),
                   request.headers["x-api-key"] == credential
             else { throw SuwopError("Unexpected fixture raster request") }
         #endif
-        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
-        let bytes = try await embeddingThumbnail(request)
-        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
-        guard let image = PlatformImage(data: bytes) else { throw PreviewLoadError.invalidImage }
-        return image
+        return request
+    }
+}
+
+/// Concurrent rasters of one account share a single identity probe. Changing the
+/// credential value always forces a new probe.
+@MainActor final class ImmichThumbnailIdentityCache {
+    private struct Key: Hashable {
+        let scope: String
+        let account: String
+        let credential: String
+    }
+
+    private struct Entry {
+        let token: UUID
+        let task: Task<HttpResponse, Error>
+        var expires: ContinuousClock.Instant?
+    }
+
+    private var entries: [Key: Entry] = [:]
+
+    func invalidate() {
+        for entry in entries.values {
+            entry.task.cancel()
+        }
+        entries.removeAll()
+    }
+
+    func response(
+        scope: String,
+        account: String,
+        credential: String,
+        load: @escaping @MainActor () async throws -> HttpResponse
+    ) async throws -> HttpResponse {
+        let now = ContinuousClock.now
+        let key = Key(scope: scope, account: account, credential: credential)
+        entries = entries.filter { $0.value.expires.map { $0 > now } ?? true }
+        if let entry = entries[key] {
+            return try await entry.task.value
+        }
+        let token = UUID()
+        let task = Task { @MainActor in try await load() }
+        entries[key] = Entry(token: token, task: task, expires: nil)
+        do {
+            let response = try await task.value
+            if entries[key]?.token == token {
+                if (200 ..< 300).contains(response.status) {
+                    entries[key]?.expires = ContinuousClock.now.advanced(by: .seconds(30))
+                } else {
+                    entries.removeValue(forKey: key)
+                }
+            }
+            return response
+        } catch {
+            if entries[key]?.token == token {
+                entries.removeValue(forKey: key)
+            }
+            throw error
+        }
     }
 }

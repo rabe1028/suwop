@@ -32,7 +32,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
             !model.immichLocked.visibility.busy && fixture.journal.immichVisibilityOperations.count == 1
         }
         do {
-            _ = try await fixture.shell.embeddingImage(job, connection: nil, version: nil)
+            _ = try await fixture.shell.embeddingImage(job, immich: nil)
             XCTFail("A queued analysis read must respect the current Rust visibility fence")
         } catch is CancellationError {
             // Rejected by the current content projection before local model or photo I/O.

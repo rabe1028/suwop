@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PreviewSourceMenu: View {
     let choices: [PreviewChoice]
+    let title: (AssetKey) -> String
     let choose: @MainActor (AssetKey) -> Void
 
     var body: some View {
@@ -18,7 +19,7 @@ struct PreviewSourceMenu: View {
             }
         } label: {
             if let current = choices.first(where: \.selected) {
-                Label("表示元: \(current.key.provider.title)・\(current.name)", systemImage: "photo.on.rectangle")
+                Label("表示元: \(title(current.key))・\(current.name)", systemImage: "photo.on.rectangle")
                     .lineLimit(2)
             } else {
                 Label("表示元を選択", systemImage: "photo.on.rectangle")
@@ -27,7 +28,7 @@ struct PreviewSourceMenu: View {
     }
 
     private func label(_ choice: PreviewChoice) -> String {
-        var text = "\(choice.key.provider.title)・\(choice.name)"
+        var text = "\(title(choice.key))・\(choice.name)"
         if let modified = choice.modifiedAt {
             text += "・更新 \(modified.formatted(date: .abbreviated, time: .standard))"
         }

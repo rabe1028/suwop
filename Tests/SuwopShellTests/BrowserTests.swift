@@ -52,10 +52,17 @@ import Testing
 }
 
 @Test func previewRequestsUseTheHigherResolutionImmichVariant() throws {
+    let scope = "https://photos.example/api#22222222-2222-4222-8222-222222222222"
     let request = try CoreBridge.utility(7, input: .object([
         "address": .string("https://photos.example/api"),
         "key": .string("fixture-key"),
-        "assetID": .string("11111111-1111-4111-8111-111111111111"),
+        "assetKey": .from(AssetKey(
+            provider: .immich, scope: scope, assetID: "11111111-1111-4111-8111-111111111111"
+        )),
+        "expectedScope": .string(scope),
+        "identity": .from(HttpResponse(
+            body: .object(["id": .string("22222222-2222-4222-8222-222222222222")]), status: 200
+        )),
         "preview": .bool(true),
     ])).decode(HttpRequest.self)
     #expect(request.url.hasSuffix("/thumbnail?size=preview"))

@@ -184,7 +184,10 @@ struct PhotoViewer: View {
 
     private func actions(_ photo: UnifiedPhoto) -> some View {
         VStack(spacing: 8) {
-            PreviewSourceMenu(choices: model.previewChoices(photo)) { chosen in
+            PreviewSourceMenu(
+                choices: model.previewChoices(photo),
+                title: model.previewConnectionTitle
+            ) { chosen in
                 model.choosePreview(photo, key: chosen) { cursor.point(to: $0, in: photo) }
             }
             .disabled(model.isBusy)

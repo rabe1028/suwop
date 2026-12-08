@@ -4,15 +4,13 @@ import SuwopShell
 extension AppleShell {
     func embeddingImage(
         _ job: EmbeddingJob,
-        connection: ConnectionSettings?,
-        version: Version?
+        immich: ImmichConnection?
     ) async throws -> EmbeddingPatches {
         let context = beginWorkflow()
         let revision = try await ordinaryContent.validate(keys: [job.asset.key], context: context)
         let bytes = try await prepareEmbeddingImage(
             job,
-            connection: connection,
-            version: version,
+            immich: immich,
             context: context,
             revision: revision
         )
@@ -22,8 +20,7 @@ extension AppleShell {
 
     private func prepareEmbeddingImage(
         _ job: EmbeddingJob,
-        connection: ConnectionSettings?,
-        version: Version?,
+        immich: ImmichConnection?,
         context: ContentPresentationContext,
         revision: String?
     ) async throws -> EmbeddingPatches {
@@ -72,16 +69,18 @@ extension AppleShell {
                 return try await patches(EmbeddingImage.jpeg(image))
             #endif
         }
-        guard key.provider == .immich, let connection, let version else {
+        guard key.provider == .immich, let immich, immich.scope == key.scope else {
             throw SuwopError("保存先に再接続してください。")
         }
+        let connection = immich.settings
         try await localStore.validateEmbeddingInput(expected: job.asset, fresh: job.asset, connection: connection)
-        let credential = try Credentials.read(connection.credentialID)
-        let request = try CoreBridge.utility(7, input: .object([
-            "address": .string(connection.address), "key": .string(credential),
-            "allowHTTP": .bool(connection.allowHTTP),
-            "assetID": .string(key.assetID), "preview": .bool(true), "version": .from(version),
-        ])).decode(HttpRequest.self)
+        let request = try await scopedImmichThumbnailRequest(
+            key,
+            binding: immich,
+            context: context,
+            revision: revision,
+            preview: true
+        )
         _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
         let bytes = try await embeddingThumbnail(request)
         try await localStore.validateEmbeddingInput(expected: job.asset, fresh: job.asset, connection: connection)
