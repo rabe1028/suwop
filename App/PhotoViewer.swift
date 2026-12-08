@@ -436,11 +436,11 @@ private struct ZoomablePhoto: View {
                 // Navigation cancellation is silent. A still-current request
                 // rejected by fresh authority must not leave an endless spinner.
                 if !Task.isCancelled, identifier == model.previewIdentifier(photo) {
-                    error = PreviewLoadError.accessChanged.localizedDescription
+                    error = PreviewLoadError.accessChanged.userFacingMessage
                 }
             } catch {
                 if !Task.isCancelled {
-                    self.error = error.localizedDescription
+                    self.error = error.userFacingMessage
                 }
             }
         }

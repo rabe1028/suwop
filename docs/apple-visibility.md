@@ -8,7 +8,7 @@ Rust の `StoredAsset.appleVisibility` は Apple の物理 `AssetKey` ごとの 
 
 A-1 の保存 schema は 3、A-2 の現行 schema は 4。schema 1 / 2 / 3 から移行し、日時変換、legacy Copy 意図、既存 receipt・削除／アップロード／貼り付け記録・clipboard を保つ。schema 1 / 2 の欠落した可視性は `unknown` として読む。schema 4 は非表示変更の fence を、schema 3 の旧実装が通常の状態として受け入れないための境界でもある。現在の native scan で取得できた通常の Apple 写真が `visible` になる。可視性を既存 revision 文字列へ追加せず、Move の原本証拠を変更しない。アップロード履歴の原本比較も可視性とは分離する。
 
-保存する `SavedLibrary` と UI へ渡す `PublishedLibrary` は別型。公開 projection は canonical 状態を変更せず、receipt、未完了アップロード、編集貼り付け、削除記録の非公開原本情報を伏せる。結果不明の削除 ID・outcome・検査操作は残す。過去の status / error と履歴解除・編集貼り付けの確認文も同じ公開境界を通す。旧 clipboard の元 key がない場合は元名を伏せ、編集 recipe は保持する。
+保存する `SavedLibrary` と UI へ渡す `PublishedLibrary` は別型。公開 projection は canonical 状態を変更せず、receipt、未完了アップロード、編集貼り付け、削除記録の非公開原本情報を伏せる。結果不明の削除 ID・outcome・検査操作は残す。status / error は生成元で写真名・パス・座標を含めない。Swift は OS のエラー文を渡さず `userFacingMessage`（既知ドメインとコードのみ）にし、Rust は serde のエラー本文を埋め込まない。履歴解除・編集貼り付けの確認文は公開境界を通す。旧 clipboard の元 key がない場合は元名を伏せ、編集 recipe は保持する。
 
 ## 通常操作と遅延応答
 

@@ -1915,7 +1915,7 @@ impl Suwop {
         let (ordinary_content_keys, private_content_revision) =
             ordinary_projection(model, &operation_public);
         let descriptions = public_descriptions(model, &photos, &ordinary_content_keys);
-        let (status, error) = public_messages(model, &ordinary);
+        let (status, error) = public_messages(model);
         let metadata_operations = public_metadata(model, &ordinary_content_keys);
         ViewModel {
             apple_scan_preview: model.current_apple_scan_preview().is_some(),
@@ -2048,16 +2048,13 @@ fn pending_apple_count(public: &crate::privacy::PublishedLibrary) -> usize {
         .filter(|a| !a.fingerprints_complete())
         .count()
 }
-fn public_messages(model: &Model, ordinary: &SavedLibrary) -> (String, Option<String>) {
+fn public_messages(model: &Model) -> (String, Option<String>) {
     (
         model
             .fetch_status
             .clone()
-            .unwrap_or_else(|| crate::privacy::public_text(ordinary, &model.status)),
-        model
-            .error
-            .as_ref()
-            .map(|error| crate::privacy::public_text(ordinary, error)),
+            .unwrap_or_else(|| model.status.clone()),
+        model.error.clone(),
     )
 }
 fn apple_visibility_hide_keys(
@@ -2224,7 +2221,7 @@ pub(crate) async fn io_with_failure<T: serde::de::DeserializeOwned>(
         return Err(error);
     }
     serde_json::from_value(response.value.unwrap_or(Value::Null))
-        .map_err(|e| ShellFailure::Failed(format!("入出力の形式が不正です: {e}")))
+        .map_err(|_| ShellFailure::Failed("入出力の形式が不正です。".into()))
 }
 
 impl std::fmt::Debug for EffectFfi {

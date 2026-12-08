@@ -27,7 +27,7 @@ import SwiftUI
                 command: EditCommand(color: color, crop: crop, kind: kind), draft: state.draft
             ))).decode(ImageEditState.self)
             render()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.userFacingMessage }
     }
 
     func render() {
@@ -57,7 +57,7 @@ import SwiftUI
                 guard let image = PlatformImage(data: bytes) else { throw SuwopError("プレビューを表示できません。") }
                 self?.image = image
                 self?.previewReady = true
-            } catch is CancellationError {} catch { self?.error = error.localizedDescription }
+            } catch is CancellationError {} catch { self?.error = error.userFacingMessage }
         }
     }
 

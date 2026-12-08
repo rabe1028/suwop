@@ -12,7 +12,7 @@ extension LibraryModel {
                 "type": .string("shareCurrentImage"), "key": .from(source.key),
                 "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func shareCurrentImages(_ photos: [UnifiedPhoto], removeLocation: Bool) {
@@ -28,6 +28,6 @@ extension LibraryModel {
                 "id": .string(UUID().uuidString),
                 "removeLocation": .bool(removeLocation),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }

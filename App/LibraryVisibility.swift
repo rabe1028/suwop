@@ -24,7 +24,7 @@ extension LibraryModel {
                     }
                 }
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func inspectAppleVisibility(_ operation: AppleVisibilitySummary) {

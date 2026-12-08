@@ -39,6 +39,6 @@ extension LibraryModel {
             }
             send(event)
             showTransfers = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }

@@ -1,7 +1,7 @@
 import CSuwop
 import Foundation
 
-public struct SuwopError: Error, LocalizedError, Sendable {
+public struct SuwopError: UserFacingError, Sendable {
     public let message: String
     public var errorDescription: String? {
         message
@@ -13,14 +13,14 @@ public struct SuwopError: Error, LocalizedError, Sendable {
 }
 
 /// Rust rejected the input budget before consuming the pending effect ID.
-public struct BridgeInputRejected: Error, LocalizedError, Sendable {
+public struct BridgeInputRejected: UserFacingError, Sendable {
     public let message: String
     public var errorDescription: String? {
         message
     }
 }
 
-public struct BridgeRuntimeRetired: Error, LocalizedError, Sendable {
+public struct BridgeRuntimeRetired: UserFacingError, Sendable {
     public let message: String
     public var errorDescription: String? {
         "写真ライブラリの操作を中止しました。自動で再実行はしません。"

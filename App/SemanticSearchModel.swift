@@ -185,7 +185,7 @@ import SwiftUI
             do {
                 try await store.pauseInference(key: key)
                 try await store.setPaused(true, modelKey: key)
-            } catch { persistenceError = error.localizedDescription }
+            } catch { persistenceError = error.userFacingMessage }
         }
         await unload()
         await refresh()
@@ -257,7 +257,7 @@ import SwiftUI
             let tokens: [Int32]
             do { tokens = try await store.queryTokens(submittedQuery) } catch {
                 if !Task.isCancelled {
-                    message = error.localizedDescription
+                    message = error.userFacingMessage
                 }
                 return
             }
@@ -283,7 +283,7 @@ import SwiftUI
                 // Query failures do not change the photo journal. Rust admission
                 // already persists a pause if the shared memory budget is exceeded.
                 if !Task.isCancelled, !(error is CancellationError) {
-                    message = error.localizedDescription
+                    message = error.userFacingMessage
                 }
             }
             await releaseUnlessRetained()
@@ -296,7 +296,7 @@ import SwiftUI
         do {
             try await store.setInferenceBudget(key: key, budget: UInt64(budgetMiB) << 20)
         } catch {
-            message = error.localizedDescription
+            message = error.userFacingMessage
         }
     }
 
@@ -330,7 +330,7 @@ import SwiftUI
             guard revision == selectionRevision, task == nil, !pausing else { return }
             selectionTask = nil
             if !(error is CancellationError) {
-                message = error.localizedDescription
+                message = error.userFacingMessage
             }
         }
     }
@@ -543,7 +543,7 @@ extension SemanticSearchModel {
             if error is CancellationError {
                 throw error
             }
-            let reason = String(bytes: error.localizedDescription.utf8.prefix(480), encoding: .utf8)
+            let reason = String(bytes: error.userFacingMessage.utf8.prefix(480), encoding: .utf8)
                 ?? "写真を解析できません。"
             let paused = try await store.failInferenceJob(key: job.modelKey, jobID: job.id, reason: reason)
             await refresh()
@@ -583,11 +583,11 @@ extension SemanticSearchModel {
         }
         // The Neural Engine may be unavailable only in the background; stop without pausing.
         if background, error is EmbeddingRuntime.CanaryMismatch {
-            message = error.localizedDescription
+            message = error.userFacingMessage
             suspended = true
             return
         }
-        message = error.localizedDescription
+        message = error.userFacingMessage
         if let key = inference?.modelKey {
             try? await store.pauseInference(
                 key: key,

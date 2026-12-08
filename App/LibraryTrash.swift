@@ -15,7 +15,7 @@ extension LibraryModel {
                     self?.showAppleTrash = true
                 }
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func resolveAppleTrash(_ operation: AppleTrashOperation) {
@@ -34,7 +34,7 @@ extension LibraryModel {
                     self?.refreshTrash()
                 }
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func resolveTrash(_ operation: TrashOperation) {

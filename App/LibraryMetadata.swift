@@ -15,7 +15,7 @@ extension LibraryModel {
                 "id": .string(UUID().uuidString),
             ], completion: completion)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.userFacingMessage
             completion(false)
         }
     }

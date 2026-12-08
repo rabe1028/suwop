@@ -613,7 +613,7 @@ fn unsupported_original_stops_before_any_upload() -> Result<(), String> {
     assert!(
         core.view()
             .error
-            .is_some_and(|e| e.contains("保存できません"))
+            .is_some_and(|e| e.contains("保存できない原本があります"))
     );
     Ok(())
 }
