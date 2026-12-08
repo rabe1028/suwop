@@ -119,7 +119,7 @@ import XCTest
         }
         let preview = try await shell.thumbnail(
             destination,
-            connection: nil,
+            immich: nil,
             amazonConnection: connection,
             preview: true
         )

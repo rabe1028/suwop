@@ -235,7 +235,7 @@ import UIKit
         }
         let generatedIDs = Set(sample.nativeAssets.filter { $0.marker != nil }.map(\.id))
         for asset in snapshot.assets where generatedIDs.contains(asset.key.assetID) {
-            let image = try await probe.shell.thumbnail(asset.key, connection: nil, preview: true)
+            let image = try await probe.shell.thumbnail(asset.key, immich: nil, preview: true)
             try requireAuthorizationEvidence(!image.size.equalTo(.zero), "The authorized preview was empty")
         }
         for id in beforeIDs.subtracting(sample.galleryIDs) {
