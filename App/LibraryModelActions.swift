@@ -163,24 +163,45 @@ extension LibraryModel {
         view?.canTransfer == true && !hasLaneWork
     }
 
-    func configure(address: String, apiKey: String, allowHTTP: Bool) {
+    func configure(address: String, apiKey: String, allowHTTP: Bool, adding: Bool = false) {
         immichArchive.revokeForConnectionChange()
         immichLocked.close()
-        send([
-            "type": .string("configure"),
-            "address": .string(address),
-            "key": .string(apiKey),
-            "allowHTTP": .bool(allowHTTP),
-            "id": .string(UUID().uuidString),
-            "now": .number(Date().timeIntervalSince1970),
-        ])
+        let id = UUID().uuidString
+        let now = Date().timeIntervalSince1970
+        if adding {
+            do {
+                try send([
+                    "type": .string("addImmichConnection"),
+                    "settings": .from(ConnectionSettings(address: address, allowHTTP: allowHTTP, credentialID: id)),
+                    "key": .string(apiKey),
+                    "now": .number(now),
+                ])
+            } catch { errorMessage = error.userFacingMessage }
+        } else {
+            send([
+                "type": .string("configure"),
+                "address": .string(address),
+                "key": .string(apiKey),
+                "allowHTTP": .bool(allowHTTP),
+                "id": .string(id),
+                "now": .number(now),
+            ])
+        }
         showSettings = false
     }
 
-    func disconnect() {
+    func changeImmichConnection(_ type: String, scope: String? = nil) {
         immichArchive.revokeForConnectionChange()
         immichLocked.close()
-        send(["type": .string("disconnect")])
+        var event: [String: JSONValue] = ["type": .string(type)]
+        if let scope {
+            event["scope"] = .string(scope)
+        }
+        send(event)
+    }
+
+    func disconnect() {
+        changeImmichConnection("disconnect")
     }
 
     func indexOriginals() {
@@ -206,7 +227,7 @@ extension LibraryModel {
             pendingInitialization = false
             deferredRefreshes.library = true
             send(["type": .string("initialize"), "scope": .string(UUID().uuidString)])
-        } else if pendingAmazonAccount != nil {
+        } else if !pendingConnectionEvents.isEmpty {
             resumeAmazonConnection()
         } else if deferredRefreshes.observer || (deferredRefreshes.library && libraryReady) {
             if deferredRefreshes.observer, albumsRequested {

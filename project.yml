@@ -181,12 +181,14 @@ targets:
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift
       - path: VRT/Tests/CollectionSubmissionTests.swift
+      - path: VRT/Tests/ConnectionTitleTests.swift
       - path: VRT/Tests/EffectBatchTests.swift
       - path: VRT/Tests/ImportCaptureDateTests.swift
       - path: VRT/Tests/ImportObserverOrderingTests.swift
       - path: VRT/Tests/ImportSubmissionTests.swift
       - path: VRT/Tests/ImmichLockedCommandOrderingTests.swift
       - path: VRT/Tests/ImmichLockedPhotosTests.swift
+      - path: VRT/Tests/ImmichThumbnailIdentityTests.swift
       - path: VRT/Tests/IsolatedHostFixtureTestCase.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift

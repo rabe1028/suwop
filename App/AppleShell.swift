@@ -14,6 +14,7 @@ import SuwopShell
         var providerFixtureThumbnailCredential: (@MainActor (ConnectionSettings) throws -> String)?
     #endif
     let ordinaryContent = OrdinaryContentAccess()
+    let immichThumbnailIdentity = ImmichThumbnailIdentityCache()
     let ordinaryLivePairEffects = OrdinaryLivePairEffects()
     let ordinaryLivePairImages = OrdinaryLivePairImageAccess()
     let ordinarySelectedAccess = OrdinarySelectedNativeAccess()
@@ -51,6 +52,7 @@ import SuwopShell
         var inspectionEffect: (@MainActor (ShellOperation) async throws -> JSONValue)?
     #endif
     func invalidateContentPresentations() {
+        immichThumbnailIdentity.invalidate()
         ordinaryLivePairImages.invalidate()
         amazonSubmission.invalidate()
         ordinarySelectedAccess.invalidate()

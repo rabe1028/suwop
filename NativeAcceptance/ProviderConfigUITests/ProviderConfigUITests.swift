@@ -127,7 +127,7 @@ final class ProviderConfigUITests: XCTestCase {
     }
 
     @MainActor private func saveConnection(_ sheet: XCUIElement, in app: XCUIApplication) {
-        let submit = app.buttons["接続を確認して保存"]
+        let submit = app.buttons["immichSave"]
         guard reveal(submit, named: "Immich save button", in: app) else { return }
         guard submit.isEnabled else {
             failConnection("The Immich connection form kept Save disabled", in: app)
@@ -251,7 +251,7 @@ final class ProviderConfigUITests: XCTestCase {
             ("immichAddress", addressField(in: app)),
             ("immichSecureField", app.secureTextFields["API キー"]),
             ("immichHTTP", app.switches["HTTP 接続を許可（暗号化なし）"]),
-            ("immichSave", app.buttons["接続を確認して保存"]),
+            ("immichSave", app.buttons["immichSave"]),
             ("immichDisconnect", app.buttons["Immich の接続を解除"]),
             ("alert", app.alerts.firstMatch),
         ]

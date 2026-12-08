@@ -88,3 +88,13 @@ Photos is not implemented by this refactoring. Its selection-only inventory and
 app-created-only mutation constraints must be represented explicitly when added;
 it must not inherit a full-library or general deletion promise from another
 backend.
+
+## 接続先の識別
+
+Immich と Amazon Photos は複数のアカウントを登録できます。写真、一覧、認証情報、原本のコピー先を
+プロバイダと認証済みアカウントの組に結びつけます。サーバーが同じ Immich アカウント同士も区別します。
+サムネイルとプレビューの取得は、保存先のアカウントの認証情報で `users/me` を確認し、返ったアカウントが
+写真のスコープと一致した場合だけ Rust が資産の要求を作ります。この確認結果は短時間だけ共有し、
+認証情報の変更や表示内容の失効で破棄します。
+非公開ライブラリ、アルバム操作、移動では標準の Immich 接続を使用します。コピーは登録済みの任意のアカウントへ送れます。
+接続の名前は表示だけに使い、ルーティングには使いません。

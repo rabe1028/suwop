@@ -430,15 +430,21 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
         key: String,
         #[serde(default, rename = "allowHTTP")]
         allow_http: bool,
-        #[serde(rename = "assetID")]
-        asset_id: String,
+        #[serde(rename = "assetKey")]
+        asset_key: suwop_core::domain::AssetKey,
+        #[serde(rename = "expectedScope")]
+        expected_scope: String,
+        #[serde(default, rename = "identityProbe")]
+        identity_probe: bool,
+        #[serde(default)]
+        identity: Option<suwop_core::immich::HttpResponse>,
         #[serde(default)]
         preview: bool,
         #[serde(default)]
         version: Option<suwop_core::immich::Version>,
     }
     let request: Thumbnail = serde_json::from_str(input).map_err(|e| e.to_string())?;
-    let session = suwop_core::immich::Session::from_credentials(
+    let mut session = suwop_core::immich::Session::from_credentials(
         &request.address,
         &request.key,
         request.allow_http,
@@ -448,7 +454,33 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
             patch: 0,
         }),
     )?;
-    serde_json::to_value(session.preview_request(&request.asset_id, request.preview)?)
+    let (address, owner) = request
+        .expected_scope
+        .rsplit_once('#')
+        .ok_or("Immich account scope is missing")?;
+    suwop_core::immich::valid_id(owner)?;
+    if request.asset_key.provider != suwop_core::domain::Provider::Immich
+        || request.asset_key.scope != request.expected_scope
+        || address != session.endpoint
+    {
+        return Err("Immich thumbnail account does not match".into());
+    }
+    suwop_core::immich::valid_id(&request.asset_key.asset_id)?;
+    session.user_id = owner.into();
+    session.scope.clone_from(&request.expected_scope);
+    if request.identity_probe {
+        return serde_json::to_value(session.request("users/me", "GET", None))
+            .map_err(|e| e.to_string());
+    }
+    let identity = request
+        .identity
+        .as_ref()
+        .ok_or("Immich account must be freshly verified")?;
+    suwop_core::immich::check_status(identity.status)?;
+    if identity.body["id"].as_str() != Some(owner) {
+        return Err("Immich authenticated account does not match".into());
+    }
+    serde_json::to_value(session.preview_request(&request.asset_key.asset_id, request.preview)?)
         .map_err(|e| e.to_string())
 }
 fn hash_input(input: &str) -> Result<Value, ShellFailure> {
@@ -572,13 +604,32 @@ mod tests {
     use std::io::{self, Read};
 
     const ASSET_ID: &str = "11111111-1111-4111-8111-111111111111";
+    const OWNER_ID: &str = "22222222-2222-4222-8222-222222222222";
 
     fn thumbnail(address: &str, key: &str, allow_http: Option<bool>) -> Result<Value, String> {
-        let mut input = json!({"address": address, "key": key, "assetID": ASSET_ID});
+        let mut input = thumbnail_input(address, key);
         if let Some(allow_http) = allow_http {
             input["allowHTTP"] = json!(allow_http);
         }
         execute(7, &input.to_string())
+    }
+
+    fn without_identity(input: &mut Value) {
+        if let Some(object) = input.as_object_mut() {
+            object.remove("identity");
+        }
+    }
+
+    fn thumbnail_input(address: &str, key: &str) -> Value {
+        let endpoint = suwop_core::immich::endpoint(address, true).unwrap_or_default();
+        let scope = format!("{endpoint}#{OWNER_ID}");
+        json!({
+            "address": address,
+            "key": key,
+            "assetKey": {"provider": "immich", "scope": scope, "assetID": ASSET_ID},
+            "expectedScope": scope,
+            "identity": {"status": 200, "body": {"id": OWNER_ID}, "path": null},
+        })
     }
 
     #[test]
@@ -629,6 +680,45 @@ mod tests {
             );
             assert_eq!(request["headers"]["x-api-key"], "fixture-key");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn thumbnail_routes_require_the_exact_freshly_authenticated_account() -> Result<(), String> {
+        let address = "https://photos.example/api";
+        let base = thumbnail_input(address, "fixture-key");
+        let run = |edit: &dyn Fn(&mut Value)| {
+            let mut input = base.clone();
+            edit(&mut input);
+            execute(7, &input.to_string())
+        };
+        assert!(run(&|_| {}).is_ok());
+        let other = format!("{address}#33333333-3333-4333-8333-333333333333");
+        assert!(run(&|i| i["expectedScope"] = json!(other)).is_err());
+        assert!(run(&|i| i["assetKey"]["scope"] = json!(other)).is_err());
+        assert!(
+            run(&|i| {
+                i["expectedScope"] = json!("https://other.example/api#".to_owned() + OWNER_ID);
+                i["assetKey"]["scope"] = i["expectedScope"].clone();
+            })
+            .is_err()
+        );
+        assert!(run(&|i| i["assetKey"]["provider"] = json!("amazon")).is_err());
+        assert!(run(&|i| i["assetKey"]["assetID"] = json!("not-an-id")).is_err());
+        assert!(run(&|i| i["expectedScope"] = json!("https://photos.example/api")).is_err());
+        assert!(run(&without_identity).is_err());
+        assert!(run(&|i| i["identity"]["status"] = json!(401)).is_err());
+        assert!(
+            run(&|i| i["identity"]["body"]["id"] = json!("33333333-3333-4333-8333-333333333333"))
+                .is_err()
+        );
+        let probe = run(&|i| {
+            i["identityProbe"] = json!(true);
+            without_identity(i);
+        })?;
+        assert_eq!(probe["method"], "GET");
+        assert_eq!(probe["url"], "https://photos.example/api/users/me");
+        assert_eq!(probe["headers"]["x-api-key"], "fixture-key");
         Ok(())
     }
 
