@@ -399,7 +399,6 @@ jobs:
         id: lane
         env:
           SUITE: ${{ matrix.suite }}
-          SUWOP_VRT_HOST_WORKERS: ${{ matrix.suite == 'vrt-ci-host' && '2' || '1' }}
         run: make "$SUITE"
       - name: Verify unchanged PhotoKit acceptance after the screenshots
         if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outputs.simulators-stopped == 'true' }}
