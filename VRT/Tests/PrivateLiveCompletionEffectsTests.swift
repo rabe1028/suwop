@@ -18,7 +18,7 @@ final class PrivateLiveCompletionEffectsTests: XCTestCase {
                 sibling.activate(sceneID: pending.sceneID)
                 try sibling.expect(requestID: pending.requestID, targetSize: CGSize(width: 96, height: 96))
                 _ = try await ImmichLockedLiveEffects.execute(
-                    operation.type, data: data, access: sibling, receivedAt: operation.receipt
+                    .inspectImmichLockedLiveStorage, data: data, access: sibling, receivedAt: operation.receipt
                 )
             }
             do {
