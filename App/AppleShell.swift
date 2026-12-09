@@ -133,8 +133,7 @@ import SuwopShell
             try context.requireOwner(presentationEpoch)
             try operation.checkCancellation()
         }
-        let type = operation.type
-        guard let route else { throw SuwopError("未知の入出力要求です: \(type)") }
+        guard let route else { throw SuwopError("未知の入出力要求です。") }
         let data = operation.data ?? .null
         switch route {
         case .transferDeletion:
@@ -176,20 +175,24 @@ import SuwopShell
         case .readCredential:
             let account = try requiredString(data, "account")
             return try await .string(NativeKeychainRead.run { try Credentials.read(account) })
-        case .amazon: return try await amazonEffect(type, data: data, context: context)
-        case .livePair: return try await livePairEffect(operation, data: data, context: context)
-        case .appleJournal: return try await appleJournalEffect(type, data: data, context: context)
-        case .state: return try await stateEffect(type, data: data)
-        case .protectedPhotos: return try await protectedEffect(type, data: data)
-        case .immichLocked: return try await immichLockedEffect(operation, data: data, http: http)
-        case .ordinarySelected: return try await OrdinarySelectedEffects.execute(
+        case let .amazon(type): return try await amazonEffect(type, data: data, context: context)
+        case let .livePair(type): return try await livePairEffect(type, data: data, context: context)
+        case let .appleJournal(type): return try await appleJournalEffect(type, data: data, context: context)
+        case let .state(type): return try await stateEffect(type, data: data)
+        case let .protectedPhotos(type): return try await protectedEffect(type, data: data)
+        case let .immichLocked(type): return try await immichLockedEffect(
+                type,
+                data: data,
+                receivedAt: operation.receipt
+            )
+        case let .ordinarySelected(type): return try await OrdinarySelectedEffects.execute(
                 type, data: data, access: ordinarySelectedAccess, http: http, context: context
             )
-        case .credential: return try credentialEffect(type, data: data)
-        case .externalImport: return try await importEffect(type, data: data, context: context)
-        case .file: return try await fileEffect(type, data: data, context: context)
-        case .photo: return try await photoEffect(type, data: data, context: context)
-        case .album: return try await albumEffect(type, data: data, context: context)
+        case let .credential(type): return try credentialEffect(type, data: data)
+        case let .externalImport(type): return try await importEffect(type, data: data, context: context)
+        case let .file(type): return try await fileEffect(type, data: data, context: context)
+        case let .photo(type): return try await photoEffect(type, data: data, context: context)
+        case let .album(type): return try await albumEffect(type, data: data, context: context)
         case .hashFile: return try await .from(ApplePhotosStore.hash(URL(fileURLWithPath: requiredString(
                 data,
                 "path"
@@ -197,40 +200,48 @@ import SuwopShell
         case .http: return try await authorizedHTTP(
                 data.decode(HttpRequest.self), context: context, receivedAt: operation.receipt
             )
-        case .editing: return try await editingEffect(type, data: data, context: context)
+        case let .editing(type): return try await editingEffect(
+                type,
+                operation: operation,
+                data: data,
+                context: context
+            )
         }
     }
 }
 
 extension AppleShell {
     private func editingEffect(
-        _ type: String, data: JSONValue, context: ContentPresentationContext
+        _ type: AppleShellRoute.Editing,
+        operation: ShellOperation,
+        data: JSONValue,
+        context: ContentPresentationContext
     ) async throws -> JSONValue {
         switch type {
-        case "appleEditOpen":
+        case .appleEditOpen:
             return try await .from(photoEditing.open(
                 data["asset"].decode(StoredAsset.self),
                 directory: requiredString(data, "directory")
             ))
-        case "appleEditSave":
+        case .appleEditSave:
             return try await .from(photoEditing.save(
                 requiredString(data, "token"),
                 expected: data["asset"].decode(StoredAsset.self),
                 plan: data["plan"].decode(ImageRenderPlan.self)
             ))
-        case "appleEditClose":
+        case .appleEditClose:
             try photoEditing.close(requiredString(data, "token"))
             return .null
-        case "editImage":
+        case .editImage:
             _ = try await ordinaryContent.validate(keys: [data["key"].decode(AssetKey.self)], context: context)
             return try await .from(imageEditing.present(
                 data["presentation"].decode(ImageEditPresentation.self),
                 sourceKey: data["key"].decode(AssetKey.self),
                 context: context
             ))
-        case "appleReversionInspect", "appleEditInspect":
-            return try await inspectEditing(type, data: data, context: context)
-        case "appleRevert":
+        case .appleReversionInspect, .appleEditInspect:
+            return try await inspectEditing(operation, edits: type == .appleEditInspect, data: data, context: context)
+        case .appleRevert:
             let asset = try data["asset"].decode(StoredAsset.self)
             let directory = try URL(fileURLWithPath: requiredString(data, "directory"))
             _ = try await ordinaryContent.validate(keys: [asset.key], context: context)
@@ -238,34 +249,32 @@ extension AppleShell {
                 context: context, owner: presentationEpoch, gate: amazonSubmission
             )
             return try await .from(photoReversion.revert(asset, to: directory, context: context, permit: permit))
-        case "confirmReversion":
+        case .confirmReversion:
             return try await .from(confirmation.revertImage(
                 data["prompt"].decode(ReversionPrompt.self),
                 context: context
             ))
-        case "confirmPasteEdits":
+        case .confirmPasteEdits:
             return try await .from(confirmation.pasteEdits(
                 data["prompt"].decode(PasteEditsPrompt.self),
                 context: context
             ))
-        default: throw SuwopError("未知の写真編集入出力です。")
         }
     }
 
     private func inspectEditing(
-        _ type: String, data: JSONValue, context: ContentPresentationContext
+        _ operation: ShellOperation, edits: Bool, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
         let asset = try data["asset"].decode(StoredAsset.self)
         try context.requireCurrent(sourceKeys: [asset.key])
         #if SUWOP_VRT
             if let inspectionEffect {
-                let operation = try JSONValue.object(["type": .string(type), "data": data]).decode(ShellOperation.self)
                 let result = try await inspectionEffect(operation)
                 try context.requireCurrent(sourceKeys: [asset.key])
                 return result
             }
         #endif
-        let result = if type == "appleEditInspect" {
+        let result = if edits {
             try await JSONValue.from(photoEditing.readBack(asset))
         } else {
             try JSONValue.from(photoReversion.inspect(asset))
@@ -275,26 +284,26 @@ extension AppleShell {
     }
 
     private func fileEffect(
-        _ type: String, data: JSONValue, context: ContentPresentationContext
+        _ type: AppleShellRoute.File, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
         switch type {
-        case "copyFile":
+        case .copyFile:
             let source = try URL(fileURLWithPath: requiredString(data, "source"))
             let destination = try URL(fileURLWithPath: requiredString(data, "destination"))
             try await NativeFileCopy.copy(from: source, to: destination)
             return .null
-        case "shareFiles":
+        case .shareFiles:
             let request = try data.decode(SharePresentation.self)
             _ = try await ordinaryContent.validate(keys: request.sourceKeys ?? [], context: context)
             return try await .bool(sharing.present(request, context: context))
-        case "playMedia":
+        case .playMedia:
             let plan = try data["plan"].decode(PlaybackPlan.self)
             _ = try await ordinaryContent.validate(keys: plan.sourceKeys, context: context)
             try await playback.present(plan, context: context)
             return .null
-        case "sharingWorkspace":
+        case .sharingWorkspace:
             return try .string(operationWorkspaces.create(id: requiredString(data, "id")))
-        case "workspace":
+        case .workspace:
             let id = try requiredString(data, "id")
             guard UUID(uuidString: id) != nil else { throw SuwopError("作業領域 ID が不正です。") }
             let url = workspaceParent.standardizedFileURL.resolvingSymlinksInPath()
@@ -305,7 +314,7 @@ extension AppleShell {
                 attributes: [.posixPermissions: 0o700]
             )
             return .string(url.path)
-        case "cleanup":
+        case .cleanup:
             let path = try requiredString(data, "path")
             if operationWorkspaces.contains(path: path) {
                 try operationWorkspaces.remove(path: path)
@@ -313,62 +322,48 @@ extension AppleShell {
                 try FileManager.default.removeItem(atPath: path)
             }
             return .null
-        default: throw SuwopError("未知のファイル入出力です。")
         }
     }
 }
 
 private extension AppleShell {
-    func credentialEffect(_ type: String, data: JSONValue) throws -> JSONValue {
+    func credentialEffect(_ type: AppleShellRoute.Credential, data: JSONValue) throws -> JSONValue {
         switch type {
-        case "readCredential": return try .string(Credentials.read(requiredString(data, "account")))
-        case "saveCredential":
+        case .saveCredential:
             try Credentials.save(requiredString(data, "key"), account: requiredString(data, "account"))
             return .null
-        case "removeCredential": try Credentials.remove(requiredString(data, "account"))
+        case .removeCredential: try Credentials.remove(requiredString(data, "account"))
             return .null
-        default: throw SuwopError("未知の Keychain 入出力です。")
         }
     }
 
-    func protectedEffect(_ type: String, data: JSONValue) async throws -> JSONValue {
+    func protectedEffect(_ type: AppleShellRoute.ProtectedPhotos, data: JSONValue) async throws -> JSONValue {
         switch type {
-        case "authenticateProtected": return try await .from(protectedAccess.authenticate(
+        case .authenticateProtected: return try await .from(protectedAccess.authenticate(
                 data["challenge"].decode(ProtectedChallenge.self)
             ))
-        case "readProtectedImage": return try await .from(protectedAccess.read(
+        case .readProtectedImage: return try await .from(protectedAccess.read(
                 data["ticket"].decode(ProtectedImageTicket.self), http: http
             ))
-        case "publishProtectedImage": return try await .from(protectedAccess.publish(
+        case .publishProtectedImage: return try await .from(protectedAccess.publish(
                 data["ticket"].decode(ProtectedImageTicket.self), stagedID: requiredString(data, "stagedID")
             ))
-        case "releaseProtectedImages":
+        case .releaseProtectedImages:
             try protectedAccess.release(grantID: data["grantID"].decode(String?.self))
             return .null
-        case "releaseProtectedImage":
+        case .releaseProtectedImage:
             try protectedAccess.release(stagedID: requiredString(data, "stagedID"))
             return .null
-        default: throw SuwopError("未知の保護された写真の入出力です。")
         }
     }
 
     func appleJournalEffect(
-        _ type: String, data: JSONValue, context: ContentPresentationContext
+        _ type: AppleShellRoute.AppleJournal, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
-        let visibilityEffects = [
-            "confirmImmichArchive",
-            "confirmImmichVisibility",
-            "confirmAppleVisibility",
-            "appleVisibilityApply",
-            "appleVisibilityInspect",
-        ]
-        if visibilityEffects.contains(type) {
-            return try await appleVisibilityEffect(type, data: data, context: context)
-        }
         switch type {
-        case "confirmAppleTrash": return try await .from(confirmation
+        case .confirmAppleTrash: return try await .from(confirmation
                 .trashApple(data["prompt"].decode(AppleTrashPrompt.self), context: context))
-        case "appleTrashApply":
+        case .appleTrashApply:
             let assets = try data["assets"].decode([StoredAsset].self)
             guard let first = assets.first else { throw SuwopError("写真を選択してください。") }
             let permit: NativeSubmissionPermit
@@ -380,34 +375,25 @@ private extension AppleShell {
                 return try .from(AppleTrashResult(applied: false, error: "削除を開始する前に停止しました。"))
             }
             return try await .from(appleStore(scope: first.key.scope).ordinaryTrash(assets, permit: permit))
-        case "appleTrashInspect": return try .from(appleStore(scope: requiredString(data, "scope"))
+        case .appleTrashInspect: return try .from(appleStore(scope: requiredString(data, "scope"))
                 .inspectTrash(data["keys"].decode([AssetKey].self)))
-        default: throw SuwopError("未知の Apple 削除入出力です。")
-        }
-    }
-
-    private func appleVisibilityEffect(
-        _ type: String, data: JSONValue, context: ContentPresentationContext
-    ) async throws -> JSONValue {
-        switch type {
-        case "confirmImmichArchive":
+        case .confirmImmichArchive:
             return try await .bool(confirmImmichArchive(
                 data["prompt"].decode(ImmichArchivePrompt.self),
                 context: context
             ))
-        case "confirmImmichVisibility":
+        case .confirmImmichVisibility:
             return try await .bool(confirmImmichVisibility(
                 data["prompt"].decode(ImmichVisibilityPrompt.self),
                 context: context
             ))
-        case "confirmAppleVisibility": return try await .from(confirmation
+        case .confirmAppleVisibility: return try await .from(confirmation
                 .changeAppleVisibility(data["prompt"].decode(AppleVisibilityPrompt.self), context: context))
-        case "appleVisibilityApply":
+        case .appleVisibilityApply:
             let request = try data["request"].decode(AppleVisibilityApply.self)
             return try await .from(appleStore(scope: request.scope).applyVisibility(request))
-        case "appleVisibilityInspect": return try .from(appleStore(scope: requiredString(data, "scope"))
+        case .appleVisibilityInspect: return try .from(appleStore(scope: requiredString(data, "scope"))
                 .inspectVisibility(data["keys"].decode([AssetKey].self)))
-        default: throw SuwopError("未知の Apple 可視性入出力です。")
         }
     }
 }

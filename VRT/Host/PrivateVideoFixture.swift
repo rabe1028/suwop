@@ -184,8 +184,8 @@ import SuwopShell
         }
         safeEffectTrace.append("\(operation.type):generation=\(kind)")
         safeEffectTrace = Array(safeEffectTrace.suffix(8))
-        if ImmichLockedVideoEffects.types.contains(operation.type) {
-            return try await videoEffect(operation, context: context)
+        if case let .immichLocked(.video(route)) = operation.kind?.appleShellRoute {
+            return try await videoEffect(route, operation: operation, context: context)
         }
         observeLiveQuiescence(operation.type)
         switch operation.type {
@@ -209,34 +209,36 @@ import SuwopShell
     }
 
     private func videoEffect(
-        _ operation: ShellOperation, context: ContentPresentationContext
+        _ route: AppleShellRoute.LockedVideo, operation: ShellOperation, context: ContentPresentationContext
     ) async throws -> JSONValue {
-        switch operation.type {
-        case "inspectImmichLockedVideoStorage":
+        switch route {
+        case .inspectImmichLockedVideoStorage:
             let pending = try (operation.data ?? .null)["pending"].decode(ImmichLockedVideoPending.self)
             await videoInspectionBarrier?(pending)
             let result = try await shell.execute(operation, context: context)
             storageQuoteDeadline = try result.decode(ImmichLockedVideoStorageFacts.self).deadlineUnixMilliseconds
             await inspectionCompletionBarrier?()
             return result
-        case "scheduleImmichLockedVideoAcquisitionExpiry":
+        case .scheduleAcquisitionExpiry:
             acquisitionScheduleRequests += 1
             if omitAcquisitionSchedules {
                 return .null
             }
             return try await shell.execute(operation, context: context)
-        case "renewImmichLockedVideoAcquisition":
+        case .renewImmichLockedVideoAcquisition:
             return try await renewVideo(operation, context: context)
-        case "prepareImmichLockedVideo":
+        case .prepareImmichLockedVideo:
             preparationRequests += 1
             preparationStarted?()
             let result = try await shell.execute(operation, context: context)
             await preparationCompletionBarrier?()
             return result
-        case "readImmichLockedVideo":
+        case .readImmichLockedVideo:
             issuedOriginals += 1
             return try await readVideo(operation, context: context)
-        default: return try await shell.execute(operation, context: context)
+        case .releaseImmichLockedVideo, .releaseImmichLockedVideos, .retireImmichLockedVideoPending,
+             .quiesceImmichLockedVideo:
+            return try await shell.execute(operation, context: context)
         }
     }
 

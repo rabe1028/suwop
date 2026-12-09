@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use std::io::Write;
 use suwop_core::{
-    app::{SavedLibrary, ShellFailure, ShellOperation, ViewModel},
+    app::{Event, SavedLibrary, ShellFailure, ShellOperation, ViewModel},
     domain::{AppleFacts, AppleImportPlan, TransferBundle},
     immich::{HttpRequest, HttpResponse},
     workflow::HashResult,
@@ -132,6 +132,33 @@ fn shell_operation_tags() -> Result<(Vec<String>, Vec<String>), &'static str> {
     Ok((kinds, completion_effects))
 }
 
+fn session_drain_policy() -> Result<std::collections::BTreeMap<String, &'static str>, &'static str>
+{
+    let events = schemars::schema_for!(Event);
+    let variants = events.as_value()["oneOf"]
+        .as_array()
+        .ok_or("Expected a tagged event schema")?;
+    variants
+        .iter()
+        .filter_map(|variant| {
+            variant
+                .get("x-suwop-session-drain")
+                .map(|policy| (variant, policy))
+        })
+        .map(|(variant, policy)| {
+            let tag = variant["properties"]["type"]["const"]
+                .as_str()
+                .ok_or("Missing session command tag")?;
+            let policy = match policy.as_str() {
+                Some("independent") => "independent",
+                Some("independentWithMedia") => "independentWithMedia",
+                _ => return Err("Unknown session command drain policy"),
+            };
+            Ok((tag.to_owned(), policy))
+        })
+        .collect()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut schema = schemars::schema_for!(Protocol);
     let (kinds, completion_effects) = shell_operation_tags()?;
@@ -142,6 +169,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     schema.insert(
         "x-suwop-completion-effects".into(),
         serde_json::to_value(completion_effects)?,
+    );
+    schema.insert(
+        "x-suwop-session-drain-policy".into(),
+        serde_json::to_value(session_drain_policy()?)?,
     );
     std::io::stdout().write_all(serde_json::to_string_pretty(&schema)?.as_bytes())?;
     Ok(())

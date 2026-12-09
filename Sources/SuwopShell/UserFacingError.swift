@@ -4,6 +4,12 @@ import Foundation
 /// identifiers or server text.
 public protocol UserFacingError: LocalizedError {}
 
+public extension ShellFailure {
+    init(sessionError: any Error, failureMessage: String) {
+        self = sessionError is CancellationError ? .cancelled : .failed(failureMessage)
+    }
+}
+
 public extension Error {
     /// Text that may be shown or handed to Rust. Foundation and PhotoKit descriptions can
     /// embed file names, so foreign errors keep only their code, and their domain only

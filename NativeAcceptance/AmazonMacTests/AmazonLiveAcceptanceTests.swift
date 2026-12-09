@@ -49,7 +49,7 @@ import XCTest
         ])).decode(AmazonRequest.self)
         guard request.http.method == "GET" else { throw SuwopError("Endpoint discovery must be read-only.") }
         let response = try await shell.amazonEffect(
-            "amazonHttp", data: .object(["request": .from(request)]), context: shell.beginWorkflow()
+            .amazonHttp, data: .object(["request": .from(request)]), context: shell.beginWorkflow()
         ).decode(AmazonResponse.self)
         let url = response.body["contentUrl"].string.flatMap(URL.init(string:))
         let host = url?.host
@@ -213,9 +213,9 @@ import XCTest
 
     private func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         let data = operation.data ?? .null
-        switch operation.type {
-        case "readState": return try .from(state)
-        case "persist":
+        switch operation.kind?.appleShellRoute {
+        case .state(.readState): return try .from(state)
+        case .state(.persist):
             state = try data.decode(SavedLibrary.self)
             try Wire.encoder().encode(state).write(to: root.appendingPathComponent("journal.json"), options: .atomic)
             try FileManager.default.setAttributes(
@@ -223,14 +223,14 @@ import XCTest
                 ofItemAtPath: root.appendingPathComponent("journal.json").path
             )
             return .null
-        case "appleScan": return try .from(LibrarySnapshot(
+        case .photo(.appleScan): return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: scope,
                 assets: [source],
                 access: .full,
                 scannedAt: Date()
             ))
-        case "workspace":
+        case .file(.workspace):
             let workspace = root.appendingPathComponent("workspace", isDirectory: true)
             try FileManager.default.createDirectory(
                 at: workspace,
@@ -238,17 +238,21 @@ import XCTest
                 attributes: [.posixPermissions: 0o700]
             )
             return .string(workspace.path)
-        case "cleanup": return .null // Retain originals and readback evidence for inspection.
-        case "appleExport":
+        case .file(.cleanup): return .null // Retain originals and readback evidence for inspection.
+        case .photo(.library(.appleExport)):
             let file = try TransferFile(
                 resource: XCTUnwrap(source.resources.first),
                 path: original.path,
                 signature: hash.signature
             )
             return try .from(TransferBundle(assets: [source], files: [file]))
-        case "amazonHashFile": return try await shell.amazonEffect(operation.type, data: data, context: context)
-        case "amazonHttp": return try await amazonHTTP(data, context: context)
-        case "amazonUpload": return try await amazonUpload(data, context: context)
+        case .amazon(.amazonHashFile): return try await shell.amazonEffect(
+                .amazonHashFile,
+                data: data,
+                context: context
+            )
+        case .amazon(.amazonHttp): return try await amazonHTTP(data, context: context)
+        case .amazonUpload: return try await amazonUpload(data, context: context)
         default: throw SuwopError("Unexpected acceptance effect: \(operation.type)")
         }
     }
@@ -276,7 +280,7 @@ import XCTest
         if request.http.downloadPath != nil {
             downloads += 1
         }
-        return try await shell.amazonEffect("amazonHttp", data: data, context: context)
+        return try await shell.amazonEffect(.amazonHttp, data: data, context: context)
     }
 
     func report() throws {

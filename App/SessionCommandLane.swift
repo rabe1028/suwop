@@ -29,7 +29,7 @@ import SuwopShell
                 failure = nil
             } catch {
                 value = nil
-                failure = error is CancellationError ? .cancelled : .failed(failureMessage)
+                failure = ShellFailure(sessionError: error, failureMessage: failureMessage)
             }
             return try await runtime.resolve(request, value: value, error: failure)
         }
@@ -56,7 +56,7 @@ import SuwopShell
 
         private static func isRemoteCleanup(_ operation: ShellOperation) -> Bool {
             // A late locked-library login can still return a token that must be locked and logged out.
-            guard operation.type == "http", operation.data?["method"].string == "POST",
+            guard operation.kind == .http, operation.data?["method"].string == "POST",
                   let url = operation.data?["url"].string else { return false }
             return url.hasSuffix("/auth/session/lock") || url.hasSuffix("/auth/logout")
         }

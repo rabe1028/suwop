@@ -743,6 +743,7 @@ pub enum Event {
         #[serde(rename = "requestID")]
         request_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     PlayOrdinaryLivePair {
         #[serde(rename = "parentKey")]
         parent_key: crate::domain::AssetKey,
@@ -802,6 +803,7 @@ pub enum Event {
         id: String,
         now: f64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     InspectImmichLiveResources {
         #[serde(rename = "parentKey")]
         parent_key: crate::domain::AssetKey,
@@ -960,6 +962,7 @@ pub enum Event {
         staged_id: String,
         approved: bool,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RequestImmichLockedLive {
         #[serde(rename = "planID")]
         plan_id: String,
@@ -970,6 +973,7 @@ pub enum Event {
         #[serde(rename = "grantID")]
         grant_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RetryPrivateMediaCleanup {
         #[serde(rename = "recoveryID")]
         recovery_id: String,
@@ -1009,6 +1013,7 @@ pub enum Event {
     ImmichLockedLiveRenewed {
         completion: Box<crate::immich_locked::live::RenewalCompletion>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RequestImmichLockedVideo {
         #[serde(rename = "entryID")]
         entry_id: String,
@@ -1083,6 +1088,7 @@ pub enum Event {
         #[serde(rename = "leaseID")]
         lease_id: u64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independentWithMedia")))]
     CheckImmichLockedSession {
         #[serde(rename = "grantID")]
         grant_id: String,

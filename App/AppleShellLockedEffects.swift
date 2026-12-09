@@ -11,59 +11,45 @@ struct ImmichLockedTimer: Sendable {
 
 extension AppleShell {
     func immichLockedEffect(
-        _ operation: ShellOperation,
+        _ type: AppleShellRoute.ImmichLocked,
         data: JSONValue,
-        http: HTTPExecutor
+        receivedAt receipt: ShellOperation.Receipt
     ) async throws -> JSONValue {
-        let type = operation.type
-        if ImmichLockedLiveEffects.types.contains(type) {
-            return try await ImmichLockedLiveEffects.execute(
-                type, data: data, access: immichLockedLiveAccess, receivedAt: operation.receipt
-            )
-        }
-        if ImmichLockedVideoEffects.types.contains(type) {
-            return try await ImmichLockedVideoEffects.execute(
-                type, data: data, access: immichLockedVideoAccess, receivedAt: operation.receipt
-            )
-        }
-        if ["capturePrivateMediaKey", "drainCapturedPrivateMedia"].contains(type) {
-            return try await capturedMediaEffect(type, data: data)
-        }
         switch type {
-        case "readImmichLockedImage": return try await .from(immichLockedAccess.read(
+        case let .live(type):
+            return try await ImmichLockedLiveEffects.execute(
+                type, data: data, access: immichLockedLiveAccess, receivedAt: receipt
+            )
+        case let .video(type):
+            return try await ImmichLockedVideoEffects.execute(
+                type, data: data, access: immichLockedVideoAccess, receivedAt: receipt
+            )
+        case .readImmichLockedImage: return try await .from(immichLockedAccess.read(
                 data["ticket"].decode(ImmichLockedImageTicket.self), http: http
             ))
-        case "publishImmichLockedImage": return try await .from(immichLockedAccess.publish(
+        case .publishImmichLockedImage: return try await .from(immichLockedAccess.publish(
                 data["ticket"].decode(ImmichLockedImageTicket.self), stagedID: data["stagedID"].decode(String.self)
             ))
-        case "releaseImmichLockedImage":
+        case .releaseImmichLockedImage:
             try immichLockedAccess.release(stagedID: data["stagedID"].decode(String.self))
             return .null
-        case "releaseImmichLockedImages":
+        case .releaseImmichLockedImages:
             try immichLockedAccess.release(generation: data["generation"].decode(Int64.self))
             return .null
-        case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
+        case .scheduleImmichLockedExpiry, .scheduleImmichLockedCheck:
             try immichLockedTimerEffect?(ImmichLockedTimer(
-                expiry: type == "scheduleImmichLockedExpiry",
+                expiry: type == .scheduleImmichLockedExpiry,
                 grantID: data["grantID"].decode(String.self),
                 generation: data["generation"].decode(Int64.self),
                 leaseID: data["leaseID"].decode(Int64.self),
                 deadline: .init(
                     unixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self),
-                    receivedAt: operation.receipt,
+                    receivedAt: receipt,
                     maximumWindow: .milliseconds(data["milliseconds"].decode(Int64.self))
                 )
             ))
             return .null
-        default: throw SuwopError("未知の Immich ロック写真の入出力です。")
-        }
-    }
-}
-
-extension AppleShell {
-    private func capturedMediaEffect(_ type: String, data: JSONValue) async throws -> JSONValue {
-        switch type {
-        case "capturePrivateMediaKey":
+        case .capturePrivateMediaKey:
             try immichLockedLiveAccess.consumers.captureForSelectedWrite(
                 key: data["key"].decode(AssetKey.self),
                 captureID: data["captureID"].decode(String.self),
@@ -77,8 +63,7 @@ extension AppleShell {
                 throw failure
             }
             return .null
-        case "drainCapturedPrivateMedia": return try await drainCapturedPrivateMedia(data)
-        default: throw CancellationError()
+        case .drainCapturedPrivateMedia: return try await drainCapturedPrivateMedia(data)
         }
     }
 
