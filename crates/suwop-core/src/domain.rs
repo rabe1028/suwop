@@ -204,6 +204,56 @@ pub struct LibrarySnapshot {
     pub scanned_at: Option<f64>,
 }
 impl LibrarySnapshot {
+    pub(crate) fn unique_in_scope<'a>(
+        snapshots: &'a [Self],
+        provider: Provider,
+        scope: &str,
+    ) -> Option<&'a Self> {
+        let mut matching = snapshots
+            .iter()
+            .filter(|snapshot| snapshot.provider == provider && snapshot.scope == scope);
+        let snapshot = matching.next()?;
+        matching.next().is_none().then_some(snapshot)
+    }
+
+    pub(crate) fn full_in_scope<'a>(
+        snapshots: &'a [Self],
+        provider: Provider,
+        scope: &str,
+    ) -> Option<&'a Self> {
+        Self::unique_in_scope(snapshots, provider, scope)
+            .filter(|snapshot| snapshot.access == ScanAccess::Full)
+    }
+
+    pub(crate) fn readable_in_scope<'a>(
+        snapshots: &'a [Self],
+        provider: Provider,
+        scope: &str,
+    ) -> Option<&'a Self> {
+        Self::unique_in_scope(snapshots, provider, scope)
+            .filter(|snapshot| snapshot.access != ScanAccess::Unavailable)
+    }
+
+    pub(crate) fn unique_assets(
+        &self,
+        selected: impl Fn(&AssetKey) -> bool,
+    ) -> BTreeMap<&AssetKey, &StoredAsset> {
+        let mut assets = BTreeMap::new();
+        let mut duplicates = BTreeSet::new();
+        for asset in &self.assets {
+            let key = &asset.key;
+            if key.provider == self.provider
+                && key.scope == self.scope
+                && selected(key)
+                && assets.insert(key, asset).is_some()
+            {
+                duplicates.insert(key);
+            }
+        }
+        assets.retain(|key, _| !duplicates.contains(key));
+        assets
+    }
+
     pub(crate) fn gallery_includes(&self, asset: &StoredAsset) -> bool {
         asset.content_visible()
             && asset.key.provider == self.provider

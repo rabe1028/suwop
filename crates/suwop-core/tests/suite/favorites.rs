@@ -318,6 +318,7 @@ fn favorite_rejects_stale_scopes_and_insufficient_access_before_any_write() -> R
                 .flat_map(|s| &s.assets)
                 .map(|a| a.key.clone())
                 .collect();
+            let expected_apple = vec![(&state.snapshots[0].assets[0]).into()];
             let core = core(state);
             let mut native = Native::new(Fault::None);
             native.run(
@@ -325,13 +326,39 @@ fn favorite_rejects_stale_scopes_and_insufficient_access_before_any_write() -> R
                 Event::SetFavorite {
                     keys,
                     value: true,
-                    expected_apple: vec![(&asset(Provider::Apple)).into()],
+                    expected_apple,
                 },
             )?;
-            assert!(core.view().error.is_some());
+            let expected = if access == ScanAccess::Full {
+                "選択した写真を確認できません。一覧を更新してください。"
+            } else {
+                "選択した写真をフルアクセスの一覧で確認してください。"
+            };
+            assert_eq!(core.view().error.as_deref(), Some(expected));
             assert_eq!(native.apple_writes + native.remote_writes, 0);
             assert_eq!(native.persist_calls, 0);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn ambiguous_immich_catalog_blocks_every_selected_favorite_write() -> Result<(), String> {
+    for access in [ScanAccess::Full, ScanAccess::Unavailable] {
+        let mut state = state();
+        let mut duplicate = state.snapshots[1].clone();
+        duplicate.access = access;
+        duplicate.assets.clear();
+        state.snapshots.push(duplicate);
+        let core = core(state);
+        let mut native = Native::new(Fault::None);
+        native.run(&core, favorite_event(&[Provider::Apple, Provider::Immich]))?;
+        assert_eq!(
+            core.view().error.as_deref(),
+            Some("選択した写真を確認できません。一覧を更新してください。")
+        );
+        assert_eq!(native.apple_writes + native.remote_writes, 0);
+        assert_eq!(native.persist_calls, 0);
     }
     Ok(())
 }

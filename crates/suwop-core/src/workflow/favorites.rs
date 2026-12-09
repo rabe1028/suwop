@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     apple_write::{AppleFavoriteWitness, STALE_FAVORITE},
-    domain::{AssetKey, Provider, ScanAccess, StoredAsset},
+    domain::{AssetKey, Provider, StoredAsset},
     provider::{Ability, offers, unsupported},
 };
 
-use super::Runtime;
+use super::{CatalogAccess, Runtime, VerifiedWrite};
 
 impl Runtime<'_> {
     pub(super) async fn favorite(
@@ -31,7 +31,6 @@ impl Runtime<'_> {
         }
         // Validate every account's fences before authentication or any write.
         for group in groups.values() {
-            self.check_content_keys(group)?;
             self.check_key_fences(group)?;
         }
         let mut apple_witnesses = BTreeMap::new();
@@ -43,31 +42,17 @@ impl Runtime<'_> {
                 return Err(STALE_FAVORITE.into());
             }
         }
-        let selected = &keys;
-        let current: BTreeMap<_, _> = self
-            .state
-            .snapshots
-            .iter()
-            .filter(|snapshot| snapshot.access == ScanAccess::Full)
-            .flat_map(|snapshot| {
-                snapshot.assets.iter().filter(move |a| {
-                    a.key.provider == snapshot.provider
-                        && a.key.scope == snapshot.scope
-                        && selected.contains(&a.key)
-                })
-            })
-            .map(|asset| (&asset.key, asset))
-            .collect();
-        for key in &keys {
-            let asset = current
-                .get(key)
-                .ok_or("選択した写真を確認できません。一覧とアクセス権を確認してください。")?;
-            if key.provider == Provider::Apple
-                && apple_witnesses
-                    .get(key)
-                    .is_none_or(|witness| !witness.matches(asset))
-            {
-                return Err(STALE_FAVORITE.into());
+        for group in groups.values() {
+            let current = self.current_assets(group, CatalogAccess::Full)?;
+            self.check_content_keys(group)?;
+            for asset in current {
+                if asset.key.provider == Provider::Apple
+                    && apple_witnesses
+                        .get(&asset.key)
+                        .is_none_or(|witness| !witness.matches(asset))
+                {
+                    return Err(STALE_FAVORITE.into());
+                }
             }
         }
         // Resolve and authenticate every selected account before the first write.
@@ -120,6 +105,7 @@ impl Runtime<'_> {
             }
             Ok(fresh)
         });
-        self.finish_verified_write(keys, result).await
+        self.finish_verified_write(keys, result, VerifiedWrite::Properties)
+            .await
     }
 }

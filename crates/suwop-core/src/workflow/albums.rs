@@ -1,4 +1,4 @@
-use super::Runtime;
+use super::{CatalogAccess, Runtime};
 use crate::{
     albums::{
         AlbumAction, AlbumEdit, AlbumKey, AlbumSnapshot, validate_edit, validate_snapshot,
@@ -159,18 +159,8 @@ impl Runtime<'_> {
         validate_edit(album, edit)?;
         let mut edit = edit.clone();
         edit.title = edit.title.map(|s| s.trim().into());
-        if matches!(edit.action, AlbumAction::Add)
-            && edit.keys.iter().any(|key| {
-                !self
-                    .state
-                    .snapshots
-                    .iter()
-                    .filter(|s| s.access != ScanAccess::Unavailable)
-                    .flat_map(|s| &s.assets)
-                    .any(|a| a.key == *key)
-            })
-        {
-            return Err("選択した写真を確認できません。一覧を更新してください。".into());
+        if matches!(edit.action, AlbumAction::Add) {
+            self.current_assets(&edit.keys, CatalogAccess::Readable)?;
         }
         let result = albums.edit_album(self.read_io(), key, &edit).await;
         self.invalidate_albums(key.provider);

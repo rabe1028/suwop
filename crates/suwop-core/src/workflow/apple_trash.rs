@@ -1,4 +1,4 @@
-use super::Runtime;
+use super::{CatalogAccess, Runtime};
 use crate::{
     app::{ShellOperation, io},
     domain::{AssetKey, Provider, ScanAccess, StoredAsset},
@@ -50,29 +50,15 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         valid_id(id)?;
-        if self.check_keys(keys)? != Provider::Apple {
+        if self.check_identity_keys(keys)? != Provider::Apple {
             return Err("Apple Photos の写真を選択してください。".into());
         }
         if self.state.pending_apple_trash.iter().any(|o| o.id == id) {
             return Err("この操作の記録がすでにあります。削除は再送しません。".into());
         }
-        let expected = keys
-            .iter()
-            .map(|key| {
-                self.state
-                    .snapshots
-                    .iter()
-                    .filter(|s| {
-                        s.provider == Provider::Apple
-                            && s.scope == self.state.apple_scope
-                            && s.access == ScanAccess::Full
-                    })
-                    .flat_map(|s| &s.assets)
-                    .find(|a| a.key == *key)
-                    .cloned()
-                    .ok_or("選択した写真をフルアクセスの一覧で確認してください。")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let expected = self.current_assets(keys, CatalogAccess::Full)?;
+        self.check_content_keys(keys)?;
+        let expected: Vec<_> = expected.into_iter().cloned().collect();
         let first = self.inspect_apple_trash(keys).await?;
         validate_ordinary_apple_trash(&expected, &first.assets)?;
         let confirmed: bool = io(

@@ -13,7 +13,7 @@ pub use extended::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::{
-    AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferReceipt, UnifiedPhoto,
+    AssetKey, LibrarySnapshot, Provider, StoredAsset, TransferReceipt, UnifiedPhoto,
     normalize_sha1, same_location,
 };
 
@@ -76,23 +76,18 @@ pub fn targets(photo: &UnifiedPhoto, snapshots: &[LibrarySnapshot]) -> Vec<Metad
     MetadataAccess::new(snapshots).targets(photo)
 }
 
-/// Index each full-access snapshot separately; never combine partial inventories.
 pub(crate) struct MetadataAccess<'a> {
-    snapshots: Vec<SnapshotKeys<'a>>,
-}
-struct SnapshotKeys<'a> {
-    snapshot: &'a LibrarySnapshot,
-    keys: BTreeSet<&'a AssetKey>,
+    assets: BTreeMap<(Provider, &'a str), BTreeMap<&'a AssetKey, &'a StoredAsset>>,
 }
 impl<'a> MetadataAccess<'a> {
     pub(crate) fn new(snapshots: &'a [LibrarySnapshot]) -> Self {
         Self {
-            snapshots: snapshots
+            assets: snapshots
                 .iter()
-                .filter(|s| s.access == ScanAccess::Full)
-                .map(|snapshot| SnapshotKeys {
-                    snapshot,
-                    keys: snapshot.assets.iter().map(|a| &a.key).collect(),
+                .filter_map(|snapshot| {
+                    let scope = (snapshot.provider, snapshot.scope.as_str());
+                    LibrarySnapshot::full_in_scope(snapshots, scope.0, scope.1)
+                        .map(|snapshot| (scope, snapshot.unique_assets(|_| true)))
                 })
                 .collect(),
         }
@@ -114,11 +109,10 @@ impl<'a> MetadataAccess<'a> {
                     a.captured_at.map(f64::to_bits) != first.captured_at.map(f64::to_bits)
                 });
                 let locations_vary = assets.iter().any(|a| !same_location(first, a));
-                let accessible = self.snapshots.iter().any(|entry| {
-                    entry.snapshot.provider == provider
-                        && entry.snapshot.scope == *scope
-                        && keys.iter().all(|key| entry.keys.contains(key))
-                });
+                let accessible = self
+                    .assets
+                    .get(&(provider, scope.as_str()))
+                    .is_some_and(|assets| keys.iter().all(|key| assets.contains_key(key)));
                 MetadataTarget {
                     id: format!("{provider:?}|{scope}"),
                     provider,

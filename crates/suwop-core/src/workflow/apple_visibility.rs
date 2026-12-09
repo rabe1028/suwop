@@ -1,4 +1,4 @@
-use super::Runtime;
+use super::{CatalogAccess, Runtime};
 use crate::{
     app::{ShellOperation, io},
     apple_visibility::{
@@ -7,7 +7,7 @@ use crate::{
         VisibilityObservation, VisibilityOutcome, VisibilityTarget, valid_operation_id,
         validate_apply, validate_operation, witness,
     },
-    domain::{AssetKey, Provider, ScanAccess},
+    domain::{AssetKey, Provider},
 };
 use std::collections::BTreeSet;
 impl Runtime<'_> {
@@ -72,15 +72,11 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         self.fresh_visibility_id(id)?;
-        if self.check_keys(keys)? != Provider::Apple
-            || !self.state.snapshots.iter().any(|s| {
-                s.provider == Provider::Apple
-                    && s.scope == self.state.apple_scope
-                    && s.access == ScanAccess::Full
-            })
-        {
+        if self.check_identity_keys(keys)? != Provider::Apple {
             return Err("フルアクセスの Apple Photos から選択してください。".into());
         }
+        self.current_assets(keys, CatalogAccess::Full)?;
+        self.check_content_keys(keys)?;
         let first = self.visibility_facts(keys).await?;
         let targets = first
             .assets

@@ -103,7 +103,7 @@ impl Runtime<'_> {
         directory: &str,
         remove_location: bool,
     ) -> Result<CurrentMediaExport, String> {
-        let session = self.session.clone().ok_or("Immich に接続してください。")?;
+        let session = self.session()?;
         let before = session.asset(self.ctx, &expected.key.asset_id).await?;
         if before.is_edited != Some(false) {
             return Err("編集済み・編集状態不明の動画/Liveの現在内容は確認できません。原本の共有を選んでください。".into());

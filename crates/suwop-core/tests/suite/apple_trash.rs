@@ -319,6 +319,25 @@ fn normal_delete_is_independent_of_move_preserves_counterpart_and_other_records(
     Ok(())
 }
 #[test]
+fn apple_trash_without_a_full_catalog_reports_the_access_hint() -> Result<(), String> {
+    for access in [ScanAccess::Limited, ScanAccess::Unavailable] {
+        let mut state = state();
+        state.snapshots[0].access = access;
+        let core = core(state);
+        let mut native = Native::default();
+        native.run(&core, delete(vec![photo("one").key]))?;
+        assert_eq!(
+            core.view().error.as_deref(),
+            Some("選択した写真をフルアクセスの一覧で確認してください。")
+        );
+        assert_eq!(native.inspections, 0);
+        assert_eq!(native.writes, 0);
+        assert_eq!(native.persists, 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn preflight_failures_and_native_rejection_do_not_leave_unknown_record() -> Result<(), String> {
     for fault in [
         Fault::Cancel,

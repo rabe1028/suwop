@@ -77,15 +77,11 @@ pub(crate) struct ContentAccess {
 }
 impl ContentAccess {
     pub(crate) fn new(state: &SavedLibrary) -> Self {
-        let snapshots: Vec<_> = state
-            .snapshots
-            .iter()
-            .filter(|s| s.provider == Provider::Apple && s.scope == state.apple_scope)
-            .collect();
         let mut visible = BTreeSet::new();
         let mut hidden = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
-        if let [snapshot] = snapshots.as_slice()
+        if let Some(snapshot) =
+            LibrarySnapshot::unique_in_scope(&state.snapshots, Provider::Apple, &state.apple_scope)
             && snapshot.access != ScanAccess::Unavailable
         {
             let mut seen = BTreeSet::new();
