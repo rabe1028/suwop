@@ -213,25 +213,4 @@ impl ImageTransform {
         self.validate(size)?;
         Ok(self)
     }
-    /// Produce the canonical actions in Immich's crop-first contract. An empty
-    /// result means original geometry; removal uses a separate explicit flow.
-    pub fn immich_actions(self, size: PixelSize) -> Result<Vec<serde_json::Value>, String> {
-        self.validate(size)?;
-        if self.color != ColorAdjustments::default() {
-            return Err("Immichへの明るさ・色・フィルターの保存には未対応です。".into());
-        }
-        let mut actions = Vec::new();
-        if self.crop != PixelCrop::full(size) {
-            actions.push(serde_json::json!({"action":"crop","parameters":self.crop}));
-        }
-        if self.clockwise_quarter_turns != 0 {
-            actions.push(serde_json::json!({"action":"rotate","parameters":{
-                "angle":u32::from(self.clockwise_quarter_turns) * 90
-            }}));
-        }
-        if self.flip_horizontal {
-            actions.push(serde_json::json!({"action":"mirror","parameters":{"axis":"horizontal"}}));
-        }
-        Ok(actions)
-    }
 }

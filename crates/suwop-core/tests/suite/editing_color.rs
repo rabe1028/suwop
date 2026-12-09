@@ -1,3 +1,4 @@
+use super::fixtures::ImmichEditFixture;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use suwop_core::editing::{

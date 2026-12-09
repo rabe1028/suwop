@@ -1,6 +1,7 @@
+use super::browser::browse;
 use super::common;
 use suwop_core::{
-    browser::{BrowserOptions, browse, photo_id},
+    browser::{BrowserOptions, photo_id},
     domain::{AssetKey, Presence, Provider, StoredAsset, UnifiedPhoto},
 };
 
