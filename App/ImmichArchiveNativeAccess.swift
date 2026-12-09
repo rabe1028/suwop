@@ -62,16 +62,17 @@ import SuwopShell
         _ authorization: ImmichArchiveAuthorization,
         request: HttpRequest
     ) async throws -> NativeSubmissionPermit {
-        guard case let .object(body) = request.body, Set(body.keys) == Set(["visibility"]),
-              request.ordinaryContentAuthorization == nil, request.immichVisibilityAuthorization == nil,
-              request.url == authorization.url, request.method == "PUT",
-              request.body["visibility"].string == authorization.to.rawValue else { throw CancellationError() }
+        guard request.ordinaryContentAuthorization == nil, request.immichVisibilityAuthorization == nil,
+              request.files.isEmpty, request.fields.isEmpty, request.downloadPath == nil
+        else { throw CancellationError() }
         let (view, permit) = try await fresh(sceneID: authorization.sceneID)
         guard let active = view.activeOperation,
               active.operationID == authorization.operationID, active.sceneID == authorization.sceneID,
               active.generation == authorization.generation, view.generation == authorization.generation,
               active.scope == authorization.scope, active.key == authorization.key,
-              active.to == authorization.to, active.url == authorization.url else { throw CancellationError() }
+              active.to == authorization.to, active.url == authorization.url,
+              request.url == active.url, request.method == active.method, request.body == active.body
+        else { throw CancellationError() }
         try permit.submit {}
         return permit
     }

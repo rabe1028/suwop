@@ -652,6 +652,25 @@ fn expired_or_drifted_final_proof_cannot_emit_provisional_access() -> TestResult
 }
 
 #[test]
+fn a_mismatched_original_digest_requires_cleanup_before_preparation() -> TestResult {
+    let start = Instant::now();
+    let coordinator = fixture(start)?;
+    let ticket = begin(&coordinator, Stage::Parent, start)?;
+    let mut receipt = original(ticket, 1)?;
+    let Payload::Original { sha1, .. } = &mut receipt.payload else {
+        return Err(Error::InvalidReceipt);
+    };
+    *sha1 = "f".repeat(40);
+    assert_eq!(
+        coordinator.receive_stage(receipt, start),
+        Err(Error::InvalidReceipt)
+    );
+    assert!(coordinator.cleanup_obligation()?.is_some());
+    assert!(begin(&coordinator, Stage::Prepare, start).is_err());
+    Ok(())
+}
+
+#[test]
 fn original_receipts_must_fit_shared_t_not_just_each_m() -> TestResult {
     let start = Instant::now();
     let coordinator = PairCoordinator::start(initial_with_sizes(start, [None, None])?, start)?;

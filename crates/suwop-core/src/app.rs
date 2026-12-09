@@ -1479,7 +1479,20 @@ impl Model {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
+pub enum LibraryReadiness {
+    NotReady,
+    Ready,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct ViewModel {
+    pub library_readiness: LibraryReadiness,
+    pub content_change_independent_providers: Vec<crate::domain::Provider>,
+    pub transfer_targets: Vec<crate::transfer_presentation::TransferTarget>,
+    pub move_sources:
+        std::collections::BTreeMap<String, Vec<crate::browser::GalleryDestinationKey>>,
     pub import_notices: Vec<crate::external_import::ImportNotice>,
     pub external_imports: Vec<crate::external_import::ImportJournal>,
     pub metadata_restore_availability: Vec<crate::metadata::MetadataRestoreAvailability>,
@@ -1891,13 +1904,19 @@ impl Suwop {
         let photos = crate::display_catalog::photos(&public.snapshots, &public.receipts);
         let preview_choices = photo_preview_choices(model, &public, &photos);
         let displayed_dates = displayed_dates(&preview_choices);
-        let metadata_access = crate::metadata::MetadataAccess::new(&operation_public.snapshots);
         let (ordinary_content_keys, private_content_revision) =
             ordinary_projection(model, &operation_public);
         let descriptions = public_descriptions(model, &photos, &ordinary_content_keys);
         let (status, error) = public_messages(model);
         let metadata_operations = public_metadata(model, &ordinary_content_keys);
+        let gallery_destinations = crate::browser::gallery_destinations(&public);
+        let (transfer_targets, move_sources) =
+            crate::transfer_presentation::project(&public, &photos, &gallery_destinations);
         ViewModel {
+            library_readiness: library_readiness(model),
+            content_change_independent_providers: vec![crate::domain::Provider::Immich],
+            transfer_targets,
+            move_sources,
             apple_scan_preview: model.current_apple_scan_preview().is_some(),
             import_notices: crate::external_import::history::notices(model, &ordinary_content_keys),
             external_imports: public_imports(model, &ordinary_content_keys),
@@ -1923,7 +1942,7 @@ impl Suwop {
             ordinary_selected_pending: crate::ordinary_selected::pending(model),
             ordinary_selected_generation: crate::ordinary_selected::generation(model),
             organization: organization_view(model, &operation_public, &ordinary_content_keys),
-            gallery_destinations: crate::browser::gallery_destinations(&public),
+            gallery_destinations,
             gallery_selection: crate::gallery_selection::reconcile(
                 &photos,
                 &ordinary_content_keys,
@@ -1949,16 +1968,8 @@ impl Suwop {
             apple_visibility_hide_keys: apple_visibility_hide_keys(model, &ordinary),
             remote_version: model.session.as_ref().map(|s| s.version.clone()),
             editing_targets: public_editing_targets(model, &photos, &operation_public),
-            metadata_targets: photos
-                .iter()
-                .map(|p| (crate::browser::photo_id(p), metadata_access.targets(p)))
-                .collect(),
-            preview_sources: preview_choices
-                .iter()
-                .filter_map(|(id, choices)| {
-                    crate::media::selected_preview(choices).map(|key| (id.clone(), key))
-                })
-                .collect(),
+            metadata_targets: public_metadata_targets(&photos, &operation_public),
+            preview_sources: public_preview_sources(&preview_choices),
             preview_choices,
             media: public_media(&photos),
             albums: crate::albums::views_for_picker(
@@ -1985,6 +1996,36 @@ impl Suwop {
         }
     }
 }
+fn library_readiness(model: &Model) -> LibraryReadiness {
+    if model.ready {
+        LibraryReadiness::Ready
+    } else {
+        LibraryReadiness::NotReady
+    }
+}
+
+fn public_metadata_targets(
+    photos: &[UnifiedPhoto],
+    public: &crate::privacy::PublishedLibrary,
+) -> std::collections::BTreeMap<String, Vec<crate::metadata::MetadataTarget>> {
+    let access = crate::metadata::MetadataAccess::new(&public.snapshots);
+    photos
+        .iter()
+        .map(|photo| (crate::browser::photo_id(photo), access.targets(photo)))
+        .collect()
+}
+
+fn public_preview_sources(
+    choices: &std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>>,
+) -> std::collections::BTreeMap<String, crate::domain::AssetKey> {
+    choices
+        .iter()
+        .filter_map(|(id, choices)| {
+            crate::media::selected_preview(choices).map(|key| (id.clone(), key))
+        })
+        .collect()
+}
+
 fn public_editing_targets(
     model: &Model,
     photos: &[UnifiedPhoto],

@@ -9,10 +9,10 @@ import SwiftUI
 
 @MainActor final class SystemImageEditing {
     private var active: ImageEditWindow?
-    private var sourceKey: AssetKey?
+    private var invalidatesOnContentChange = true
 
     func invalidateForContentChange() {
-        guard sourceKey == nil || sourceKey?.provider == .apple else { return }
+        guard invalidatesOnContentChange else { return }
         active?.invalidateForContentChange()
     }
 
@@ -27,11 +27,8 @@ import SwiftUI
         guard active == nil else { throw SuwopError("写真編集がすでに進行中です。") }
         let window = ImageEditWindow()
         active = window
-        self.sourceKey = sourceKey
-        defer {
-            active = nil
-            self.sourceKey = nil
-        }
+        invalidatesOnContentChange = context.affectedByContentChange(sourceKeys: sourceKey.map { [$0] })
+        defer { active = nil }
         return try await window.present(input, sourceKey: sourceKey, context: context)
     }
 }

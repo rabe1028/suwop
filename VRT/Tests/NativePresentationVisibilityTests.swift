@@ -72,7 +72,7 @@ final class NativePresentationVisibilityTests: XCTestCase {
         await fixture.stop()
         defer { try? FileManager.default.removeItem(atPath: presentation.path) }
         let service = SystemImageEditing()
-        let epoch = ContentPresentationEpoch()
+        let epoch = try await makeEpochWithRustPolicy()
         let context = epoch.beginWorkflow()
         let appleKey = AssetKey(provider: .apple, scope: "native-visibility", assetID: "generated")
         let remoteKey = AssetKey(provider: .immich, scope: "remote", assetID: "generated")
@@ -129,7 +129,7 @@ final class NativePresentationVisibilityTests: XCTestCase {
         let movie = try await generatedMovie()
         defer { try? FileManager.default.removeItem(at: movie) }
         let service = SystemPlayback()
-        let epoch = ContentPresentationEpoch()
+        let epoch = try await makeEpochWithRustPolicy()
         let context = epoch.beginWorkflow()
         let appleKey = AssetKey(provider: .apple, scope: "native-visibility", assetID: "generated")
         let plan = PlaybackPlan(
@@ -256,6 +256,12 @@ final class NativePresentationVisibilityTests: XCTestCase {
         try await waitUntil { nextOutcome.finished && host.root.presentedViewController == nil }
         XCTAssertEqual(nextOutcome.confirmed, false)
         XCTAssertNil(nextOutcome.failure)
+    }
+
+    @MainActor private func makeEpochWithRustPolicy() async throws -> ContentPresentationEpoch {
+        let runtime = try RustRuntime()
+        let view = try await runtime.view()
+        return ContentPresentationEpoch(independentProviders: Set(view.contentChangeIndependentProviders))
     }
 
     @MainActor private func playbackTask(

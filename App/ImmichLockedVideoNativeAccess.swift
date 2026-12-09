@@ -324,7 +324,6 @@ import SuwopShell
             } onCancel: { task.cancel() }
             let current = try await validate(ticket.pending, epoch: captured, revision: ticket.expectedRevision)
             try acquisition.authorized {}
-            guard output.sha1 == ticket.expectedSha1 else { throw CancellationError() }
             let resource = current.entries?.first { $0.id == ticket.pending.entryID }?.asset.resources.first {
                 $0.id == ticket.pending.key.assetID && $0.role == .video
             }

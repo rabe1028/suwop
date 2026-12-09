@@ -140,8 +140,6 @@ extension ImmichLockedLiveNativeAccess {
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             _ = try await validate(pending, owner: owner)
             try acquisition.authorized {}
-            guard result.sha1 == member.expectedSha1,
-                  member.expectedBytes.map({ $0 == result.signature.bytes }) ?? true else { throw CancellationError() }
             owner.originals[read.role.rawValue] = result
             return .init(
                 acquisitionLeaseID: result.acquisitionLeaseID,

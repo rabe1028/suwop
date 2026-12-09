@@ -33,7 +33,7 @@ public struct BridgeRuntimeRetired: UserFacingError, Sendable {
     }
 #endif
 
-public enum JSONValue: Codable, Sendable {
+public enum JSONValue: Codable, Equatable, Sendable {
     case object([String: JSONValue])
     case array([JSONValue])
     case string(String)

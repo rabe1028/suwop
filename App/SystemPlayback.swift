@@ -18,15 +18,14 @@ import SwiftUI
     // They are quarantined rather than treating cancellation as native completion.
     // Only a timed-out request's own later terminal callback releases its entry.
     private var quarantined: [NativeMediaPresentation] = []
-    private var sourceKeys: [AssetKey] = []
+    private var invalidatesOnContentChange = true
     #if SUWOP_VRT
         var preparationBarrier: (@MainActor () async throws -> Void)?
         var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
     #endif
 
     func invalidateForContentChange() {
-        // A legacy plan without source identity cannot grant an Immich-only exception.
-        guard sourceKeys.isEmpty || sourceKeys.contains(where: { $0.provider == .apple }) else { return }
+        guard invalidatesOnContentChange else { return }
         active?.invalidateForContentChange()
     }
 
@@ -56,11 +55,8 @@ import SwiftUI
             presentation.liveRequestDriver = liveRequestDriver
         #endif
         active = presentation
-        sourceKeys = plan.sourceKeys
-        defer {
-            active = nil
-            sourceKeys = []
-        }
+        invalidatesOnContentChange = context.affectedByContentChange(sourceKeys: plan.sourceKeys)
+        defer { active = nil }
         do {
             try await presentation.present(plan, context: context)
         } catch {
