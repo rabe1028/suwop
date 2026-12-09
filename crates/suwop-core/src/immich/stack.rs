@@ -10,7 +10,7 @@ pub struct StackInventory {
 }
 impl StackInventory {
     #[must_use]
-    pub fn is_unknown(&self) -> bool {
+    pub(super) fn is_unknown(&self) -> bool {
         self.state == ImmichStackState::Unknown
     }
 }
