@@ -625,6 +625,7 @@ impl Runtime<'_> {
     }
     async fn index(&mut self, id: &str) -> Result<String, String> {
         self.workspace(id).await?;
+        let access = crate::privacy::ContentAccess::new(&self.state);
         let keys: Vec<_> = self
             .state
             .snapshots
@@ -635,12 +636,13 @@ impl Runtime<'_> {
             })
             .flat_map(|s| &s.assets)
             .filter(|a| {
-                self.state.apple_content_visible(&a.key)
+                access.visible(&a.key)
                     && !self.denied_content.contains(&a.key)
                     && !a.fingerprints_complete()
             })
             .map(|a| a.key.clone())
             .collect();
+        drop(access);
         let mut failures = 0;
         for (n, key) in keys.iter().enumerate() {
             self.ctx.send_event(Event::FetchProgress {
