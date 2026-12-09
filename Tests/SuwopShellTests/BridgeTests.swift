@@ -14,9 +14,12 @@ import Testing
         .decode([EffectRequest].self)
     #expect(next.first?.effect["Io"]?.type == "persist")
     let persisted = try #require(next.first)
+    #expect(try bridge.call(2).decode(ViewModel.self).libraryReadiness == .notReady)
     _ = try bridge.call(1, input: .object(["id": .number(Double(persisted.id)), "response": response]))
     let view = try bridge.call(2).decode(ViewModel.self)
     #expect(view.state.schemaVersion == 12)
+    #expect(view.libraryReadiness == .ready)
+    #expect(view.contentChangeIndependentProviders == [.immich])
     #expect(view.state.appleScope == "test-library")
     #expect(!view.busy)
 }
@@ -26,6 +29,7 @@ import Testing
     #expect(throws: SuwopError.self) { try bridge.call(0, input: .string("invalid")) }
     let view = try bridge.call(2).decode(ViewModel.self)
     #expect(view.state.schemaVersion == 0)
+    #expect(view.libraryReadiness == .notReady)
 }
 
 @Test func rustRejectsCrossOriginRedirect() throws {
@@ -84,6 +88,7 @@ func shellFailureDiscriminatorControlsApplePreviewRetry(cancelled: Bool) async t
     }
     let view = try bridge.call(2).decode(ViewModel.self)
     #expect(view.state.schemaVersion == 12)
+    #expect(view.libraryReadiness == .ready)
     #expect(!view.busy)
 }
 

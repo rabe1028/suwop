@@ -207,7 +207,7 @@ final class TransferSubmissionTests: XCTestCase {
     }
 
     @MainActor func testAllImmichPresentationBypassDoesNotApplyToDeletion() {
-        let epoch = ContentPresentationEpoch()
+        let epoch = ContentPresentationEpoch(independentProviders: [.immich])
         let gate = NativeSubmissionGate()
         let context = epoch.beginWorkflow()
         epoch.invalidate()
@@ -218,6 +218,27 @@ final class TransferSubmissionTests: XCTestCase {
             try TransferSubmission.permit(request: deletion(), context: context, owner: epoch, gate: gate),
             "Deletion must require the full presentation epoch"
         )
+    }
+
+    @MainActor func testOnlyKnownIndependentSourcesSurviveContentInvalidation() {
+        let epoch = ContentPresentationEpoch(independentProviders: [.immich])
+        let context = epoch.beginWorkflow()
+        let remote = immichKey()
+        let apple = AssetKey(provider: .apple, scope: "local", assetID: "one")
+        let amazon = AssetKey(provider: .amazon, scope: "remote", assetID: "two")
+        let dependent: [[AssetKey]?] = [nil, [], [apple], [amazon], [remote, apple], [remote, amazon]]
+        for keys in dependent {
+            XCTAssertTrue(context.permits(sourceKeys: keys))
+            XCTAssertTrue(context.affectedByContentChange(sourceKeys: keys))
+        }
+        epoch.invalidate()
+        for keys in dependent {
+            XCTAssertFalse(context.permits(sourceKeys: keys))
+        }
+        XCTAssertFalse(context.affectedByContentChange(sourceKeys: [remote]))
+        XCTAssertTrue(context.permits(sourceKeys: [remote]))
+        epoch.invalidateProtection()
+        XCTAssertFalse(context.permits(sourceKeys: [remote]))
     }
 
     @MainActor func testCancelledTaskIsRefusedBeforeAnyPermitEscapes() async {
@@ -278,8 +299,10 @@ final class TransferSubmissionTests: XCTestCase {
             ("form fields", deletion(fields: ["deviceAssetId": "a"])),
             ("download", deletion(downloadPath: "/tmp/original")),
             ("archive authorization", deletion(archive: ImmichArchiveAuthorization(
+                body: .object(["visibility": .string("archive")]),
                 generation: 1,
                 key: key,
+                method: "PUT",
                 operationID: "op",
                 sceneID: "scene",
                 scope: key.scope,

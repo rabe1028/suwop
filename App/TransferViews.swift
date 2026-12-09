@@ -1,15 +1,23 @@
 import SuwopShell
 import SwiftUI
 
+private extension TransferTarget {
+    var presentationID: GalleryDestinationKey {
+        connection ?? GalleryDestinationKey(provider: provider, scope: "")
+    }
+}
+
 struct PhotoInfo: View {
+    private struct PendingTransfer {
+        let keys: [AssetKey]
+        let target: TransferTarget
+        let intent: TransferIntent
+    }
+
     private let referenceKeys: Set<AssetKey>
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
-    @State private var pendingSource: Provider?
-    @State private var pendingDestination: Provider?
-    @State private var pendingKeys: [AssetKey] = []
-    @State private var pendingConnection: GalleryDestinationKey?
-    @State private var wantsMove = false
+    @State private var pendingTransfer: PendingTransfer?
     @State private var pendingMetadata: MetadataTarget?
     init(photo: UnifiedPhoto, model: LibraryModel) {
         referenceKeys = Set(photo.assets.map(\.key))
@@ -39,31 +47,31 @@ struct PhotoInfo: View {
             }
             .onChange(of: model.thumbnailGeneration) {
                 pendingMetadata = nil
-                pendingSource = nil
+                pendingTransfer = nil
             }
 
             .navigationTitle("写真の保存先")
             .sheet(item: $pendingMetadata) { PhotoMetadataEditor(target: $0, model: model) }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .confirmationDialog(
-                wantsMove ? "移動の準備を開始しますか？" : "原本をコピーしますか？",
+                pendingTransfer?.intent == .move ? "移動の準備を開始しますか？" : "原本をコピーしますか？",
                 isPresented: Binding(
-                    get: { pendingSource != nil },
+                    get: { pendingTransfer != nil },
                     set: {
                         if !$0 {
-                            pendingSource = nil
+                            pendingTransfer = nil
                         }
                     }
                 ),
                 titleVisibility: .visible
             ) {
-                if let source = pendingSource {
-                    Button(wantsMove ? "コピーして移動を準備" : "コピーを開始") {
-                        if let pendingConnection {
-                            model.copy(keys: pendingKeys, to: pendingConnection, move: wantsMove)
-                        } else {
-                            model.copy(photo, from: source, to: pendingDestination, move: wantsMove)
-                        }
+                if let pendingTransfer {
+                    Button(pendingTransfer.intent == .move ? "コピーして移動を準備" : "コピーを開始") {
+                        model.transfer(
+                            keys: pendingTransfer.keys,
+                            to: pendingTransfer.target,
+                            intent: pendingTransfer.intent
+                        )
                         dismiss()
                     }
                 }
@@ -82,63 +90,27 @@ struct PhotoInfo: View {
 
     @ViewBuilder
     private func transferButtons(
-        provider: Provider,
         group: (key: GalleryDestinationKey, assets: [StoredAsset]),
         showsSource: Bool,
         blocked: Bool
     ) -> some View {
         let keys = group.assets.map(\.key)
-        let prefix = showsSource ? "\(model.contextualConnectionTitle(group.key)) から " : ""
-        let movable = provider != .amazon && model.isActiveConnection(group.key)
-            && group.assets.allSatisfy(\.deletionBlockers.isEmpty)
-        ForEach(model.copyDestinations.filter { $0.id != group.key }) { destination in
-            let title = model.contextualConnectionTitle(destination.id)
+        let movable = model.view?.moveSources[photo.id]?.contains(group.key) == true
+        let sourcePrefix = showsSource ? "\(model.contextualConnectionTitle(group.key)) から " : ""
+        let targets = (model.view?.transferTargets ?? []).filter {
+            $0.connection.map { $0 != group.key } ?? ($0.provider != group.key.provider)
+        }
+        ForEach(targets, id: \.presentationID) { target in
+            let prefix = target.connection == nil ? "" : sourcePrefix
+            let title = target.connection.map(model.contextualConnectionTitle) ?? target.provider.title
             Button("\(prefix)\(title) にコピー") {
-                beginTransfer(provider: provider, keys: keys, destination: destination.id, move: false)
+                pendingTransfer = PendingTransfer(keys: keys, target: target, intent: .copy)
             }.disabled(!model.canTransfer || blocked)
-            if movable, destination.id.provider != .amazon, model.isActiveConnection(destination.id) {
+            if movable, target.acceptsMove {
                 Button("\(prefix)\(title) へ移動") {
-                    beginTransfer(provider: provider, keys: keys, destination: destination.id, move: true)
+                    pendingTransfer = PendingTransfer(keys: keys, target: target, intent: .move)
                 }.disabled(!model.canTransfer || blocked)
             }
-        }
-        unconnectedTransferButtons(provider: provider, keys: keys, blocked: blocked)
-    }
-
-    private func unconnectedTransferButtons(provider: Provider, keys: [AssetKey], blocked: Bool) -> some View {
-        ForEach(
-            [Provider.immich, .amazon].filter { $0 != provider && !model.hasConnection($0) },
-            id: \.self
-        ) { destination in
-            Button("\(destination.title) にコピー") {
-                beginProviderTransfer(provider: provider, destination: destination, keys: keys, move: false)
-            }.disabled(!model.canTransfer || blocked)
-            if provider != .amazon, destination != .amazon {
-                Button("\(destination.title) へ移動") {
-                    beginProviderTransfer(provider: provider, destination: destination, keys: keys, move: true)
-                }.disabled(!model.canTransfer || blocked)
-            }
-        }
-    }
-
-    private func beginProviderTransfer(provider: Provider, destination: Provider, keys: [AssetKey], move: Bool) {
-        wantsMove = move
-        pendingSource = provider
-        pendingKeys = keys
-        pendingConnection = nil
-        pendingDestination = destination
-    }
-
-    private func beginTransfer(provider: Provider, keys: [AssetKey], destination: GalleryDestinationKey, move: Bool) {
-        wantsMove = move
-        pendingSource = provider
-        pendingKeys = keys
-        if destination.provider == .apple {
-            pendingConnection = nil
-            pendingDestination = .apple
-        } else {
-            pendingConnection = destination
-            pendingDestination = nil
         }
     }
 
@@ -201,7 +173,6 @@ struct PhotoInfo: View {
                         }
                         ForEach(sourceGroups(assets), id: \.key) { group in
                             transferButtons(
-                                provider: provider,
                                 group: group,
                                 showsSource: sourceGroups(assets).count > 1,
                                 blocked: !canOperate

@@ -197,7 +197,7 @@ extension NativePresentationVisibilityTests {
     @MainActor func testStaleImmichSharingStillPresentsAndRetainsLeaseUntilActualCompletion() async throws {
         let host = try NativeVisibilityHost()
         defer { host.close() }
-        let epoch = ContentPresentationEpoch()
+        let epoch = ContentPresentationEpoch(independentProviders: [.immich])
         let context = epoch.beginWorkflow()
         epoch.invalidate()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("epoch-\(UUID().uuidString).txt")

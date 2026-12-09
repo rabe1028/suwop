@@ -51,6 +51,8 @@ pub struct ImmichArchiveAuthorization {
     pub key: AssetKey,
     pub to: ImmichArchiveDestination,
     pub url: String,
+    pub method: String,
+    pub body: serde_json::Value,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -268,8 +270,8 @@ impl OrdinaryArchiveAuthority {
         crate::immich_visibility::validate_operation(operation)?;
         let mut request = self.session.request(
             &format!("assets/{}", operation.key.asset_id),
-            "PUT",
-            Some(serde_json::json!({"visibility":operation.to})),
+            &self.permit.method,
+            Some(self.permit.body.clone()),
         );
         request.immich_archive_authorization = Some(self.permit.clone());
         let response: crate::immich::HttpResponse =
@@ -529,6 +531,8 @@ fn unowned_capture_authority(
         key,
         to,
         url,
+        method: "PUT".into(),
+        body: serde_json::json!({"visibility": to}),
     };
     Some(VisibilityAuthority::Ordinary(OrdinaryArchiveAuthority {
         session,
@@ -840,6 +844,8 @@ mod authority_races {
                     },
                 },
                 permit: ImmichArchiveAuthorization {
+                    method: "PUT".into(),
+                    body: serde_json::json!({"visibility": "archive"}),
                     operation_id: "operation".into(),
                     scene_id: "scene".into(),
                     generation: 0,

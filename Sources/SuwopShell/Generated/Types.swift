@@ -1423,16 +1423,20 @@ public struct ImmichArchiveActionHint: Codable, Sendable {
 }
 
 public struct ImmichArchiveAuthorization: Codable, Sendable {
+    public var body: JSONValue
     public var generation: Int64
     public var key: AssetKey
+    public var method: String
     public var operationID: String
     public var sceneID: String
     public var scope: String
     public var to: ImmichArchiveDestination
     public var url: String
-    public init(generation: Int64, key: AssetKey, operationID: String, sceneID: String, scope: String, to: ImmichArchiveDestination, url: String) {
+    public init(body: JSONValue, generation: Int64, key: AssetKey, method: String, operationID: String, sceneID: String, scope: String, to: ImmichArchiveDestination, url: String) {
+        self.body = body
         self.generation = generation
         self.key = key
+        self.method = method
         self.operationID = operationID
         self.sceneID = sceneID
         self.scope = scope
@@ -2362,6 +2366,11 @@ public struct LegacyRef: Codable, Sendable {
         try values.encode(operationId, forKey: .operationId)
         try values.encode(recordDigest, forKey: .recordDigest)
     }
+}
+
+public enum LibraryReadiness: String, Codable, CaseIterable, Sendable {
+    case `notReady`
+    case `ready`
 }
 
 public struct LibrarySnapshot: Codable, Sendable {
@@ -4154,6 +4163,19 @@ public struct TransferReceipt: Codable, Sendable {
     }
 }
 
+public struct TransferTarget: Codable, Sendable {
+    public var acceptsMove: Bool
+    public var connection: GalleryDestinationKey?
+    public var provider: Provider
+    public var scopedTransfer: Bool
+    public init(acceptsMove: Bool, connection: GalleryDestinationKey? = nil, provider: Provider, scopedTransfer: Bool) {
+        self.acceptsMove = acceptsMove
+        self.connection = connection
+        self.provider = provider
+        self.scopedTransfer = scopedTransfer
+    }
+}
+
 public enum TrashAction: String, Codable, CaseIterable, Sendable {
     case `trash`
     case `restore`
@@ -4330,6 +4352,7 @@ public struct ViewModel: Codable, Sendable {
     public var browser: BrowserView
     public var busy: Bool
     public var canTransfer: Bool
+    public var contentChangeIndependentProviders: [Provider]
     public var editingTargets: [String: [EditingTarget]]
     public var error: String?
     public var externalImports: [ImportJournal]
@@ -4342,6 +4365,7 @@ public struct ViewModel: Codable, Sendable {
     public var immichVisibilityActions: [ImmichVisibilityActionHint]
     public var immichVisibilityView: ImmichVisibilityView
     public var importNotices: [ImportNotice]
+    public var libraryReadiness: LibraryReadiness
     public var liveKeepPrompt: LiveKeepPrompt?
     public var livePlacementCandidates: [AssetKey]
     public var livePlacementCleanup: LivePlacementCleanup?
@@ -4352,6 +4376,7 @@ public struct ViewModel: Codable, Sendable {
     public var metadataRestoreAvailability: [MetadataRestoreAvailability]
     public var metadataTargets: [String: [MetadataTarget]]
     public var moveBlockers: [String: [String]]
+    public var moveSources: [String: [GalleryDestinationKey]]
     public var ordinaryContentKeys: [AssetKey]
     public var ordinaryLiveActions: [OrdinaryLivePairAction]
     public var ordinaryLiveImagePending: [PairImagePending]
@@ -4374,13 +4399,15 @@ public struct ViewModel: Codable, Sendable {
     public var serverVersion: String?
     public var state: PublishedLibrary
     public var status: String
-    public init(albums: [AlbumView] = [], appleScanPreview: Bool, appleVisibilityHideKeys: [AssetKey] = [], browser: BrowserView, busy: Bool, canTransfer: Bool, editingTargets: [String: [EditingTarget]] = [:], error: String? = nil, externalImports: [ImportJournal] = [], galleryDestinations: [GalleryDestination] = [], gallerySelection: GallerySelection, immichArchiveActions: [ImmichArchiveActionHint] = [], immichArchiveView: ImmichArchiveView, immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityActions: [ImmichVisibilityActionHint] = [], immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCandidates: [AssetKey] = [], livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, media: [String: PlaybackKind] = [:], metadataOperations: [MetadataRecord] = [], metadataRestoreAvailability: [MetadataRestoreAvailability] = [], metadataTargets: [String: [MetadataTarget]] = [:], moveBlockers: [String: [String]] = [:], ordinaryContentKeys: [AssetKey] = [], ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organization: OrganizationView, pendingAppleCount: Int64, photos: [UnifiedPhoto] = [], previewChoices: [String: [PreviewChoice]] = [:], previewSources: [String: AssetKey] = [:], privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, state: PublishedLibrary, status: String) {
+    public var transferTargets: [TransferTarget]
+    public init(albums: [AlbumView] = [], appleScanPreview: Bool, appleVisibilityHideKeys: [AssetKey] = [], browser: BrowserView, busy: Bool, canTransfer: Bool, contentChangeIndependentProviders: [Provider] = [], editingTargets: [String: [EditingTarget]] = [:], error: String? = nil, externalImports: [ImportJournal] = [], galleryDestinations: [GalleryDestination] = [], gallerySelection: GallerySelection, immichArchiveActions: [ImmichArchiveActionHint] = [], immichArchiveView: ImmichArchiveView, immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityActions: [ImmichVisibilityActionHint] = [], immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCandidates: [AssetKey] = [], livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, media: [String: PlaybackKind] = [:], metadataOperations: [MetadataRecord] = [], metadataRestoreAvailability: [MetadataRestoreAvailability] = [], metadataTargets: [String: [MetadataTarget]] = [:], moveBlockers: [String: [String]] = [:], moveSources: [String: [GalleryDestinationKey]] = [:], ordinaryContentKeys: [AssetKey] = [], ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organization: OrganizationView, pendingAppleCount: Int64, photos: [UnifiedPhoto] = [], previewChoices: [String: [PreviewChoice]] = [:], previewSources: [String: AssetKey] = [:], privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, state: PublishedLibrary, status: String, transferTargets: [TransferTarget] = []) {
         self.albums = albums
         self.appleScanPreview = appleScanPreview
         self.appleVisibilityHideKeys = appleVisibilityHideKeys
         self.browser = browser
         self.busy = busy
         self.canTransfer = canTransfer
+        self.contentChangeIndependentProviders = contentChangeIndependentProviders
         self.editingTargets = editingTargets
         self.error = error
         self.externalImports = externalImports
@@ -4393,6 +4420,7 @@ public struct ViewModel: Codable, Sendable {
         self.immichVisibilityActions = immichVisibilityActions
         self.immichVisibilityView = immichVisibilityView
         self.importNotices = importNotices
+        self.libraryReadiness = libraryReadiness
         self.liveKeepPrompt = liveKeepPrompt
         self.livePlacementCandidates = livePlacementCandidates
         self.livePlacementCleanup = livePlacementCleanup
@@ -4403,6 +4431,7 @@ public struct ViewModel: Codable, Sendable {
         self.metadataRestoreAvailability = metadataRestoreAvailability
         self.metadataTargets = metadataTargets
         self.moveBlockers = moveBlockers
+        self.moveSources = moveSources
         self.ordinaryContentKeys = ordinaryContentKeys
         self.ordinaryLiveActions = ordinaryLiveActions
         self.ordinaryLiveImagePending = ordinaryLiveImagePending
@@ -4425,6 +4454,7 @@ public struct ViewModel: Codable, Sendable {
         self.serverVersion = serverVersion
         self.state = state
         self.status = status
+        self.transferTargets = transferTargets
     }
 }
 

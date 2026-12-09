@@ -24,13 +24,13 @@ import SuwopShell
     }
 
     func invalidateForProtection() {
-        active?.invalidateForContentChange(includingAllProviders: true)
+        active?.invalidate()
     }
 
     func present(_ request: SharePresentation, context: ContentPresentationContext) async throws -> Bool {
         try context.requireCurrent(sourceKeys: request.sourceKeys)
         guard active == nil else { throw SuwopError("共有がすでに進行中です。") }
-        let presentation = NativeSharePresentation(sourceKeys: request.sourceKeys ?? [])
+        let presentation = NativeSharePresentation(sourceKeys: request.sourceKeys, context: context)
         #if os(macOS) && SUWOP_SHARING_TEST
             presentation.pickerTestHooks = pickerTestHooks
         #endif
@@ -39,14 +39,15 @@ import SuwopShell
         #endif
         active = presentation
         defer { active = nil }
-        return try await presentation.present(request.files, context: context)
+        return try await presentation.present(request.files)
     }
 }
 
 /// One delegate per operation prevents late callbacks from a previous service
 /// from completing a newer operation and releasing its files early.
 @MainActor private final class NativeSharePresentation: NSObject {
-    private let sourceKeys: [AssetKey]
+    private let sourceKeys: [AssetKey]?
+    private let context: ContentPresentationContext
     private var pending: CheckedContinuation<Bool, Error>?
     #if os(macOS)
         private var picker: NSSharingServicePicker?
@@ -61,17 +62,17 @@ import SuwopShell
         var localServicesForTesting: (@MainActor ([Any]) -> [NSSharingService])?
     #endif
 
-    init(sourceKeys: [AssetKey]) {
+    init(sourceKeys: [AssetKey]?, context: ContentPresentationContext) {
         self.sourceKeys = sourceKeys
+        self.context = context
     }
 
-    func invalidateForContentChange(includingAllProviders: Bool = false) {
-        // Only the actual physical read sources matter; equivalent Apple copies
-        // do not invalidate an Immich-only lease. Legacy identity is conservative.
-        guard includingAllProviders || sourceKeys.isEmpty || sourceKeys.contains(where: { $0.provider == .apple })
-        else {
-            return
-        }
+    func invalidateForContentChange() {
+        guard context.affectedByContentChange(sourceKeys: sourceKeys) else { return }
+        invalidate()
+    }
+
+    func invalidate() {
         #if os(macOS)
             guard !selectedService.withLock({ $0 }) else { return }
             // close() reports nil didChoose; only that callback releases files.
@@ -85,7 +86,7 @@ import SuwopShell
         #endif
     }
 
-    func present(_ files: [ShareFile], context: ContentPresentationContext) async throws -> Bool {
+    func present(_ files: [ShareFile]) async throws -> Bool {
         try Task.checkCancellation()
         guard pending == nil, !files.isEmpty else { throw SuwopError("共有画面を開けません。") }
         let urls = files.map { URL(fileURLWithPath: $0.path) }

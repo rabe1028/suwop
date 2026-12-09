@@ -1075,6 +1075,8 @@ mod prepared_cleanup_tests {
         model.immich_archive.working = true;
         model.immich_archive.active_operation =
             Some(crate::immich_archive::ImmichArchiveAuthorization {
+                method: "PUT".into(),
+                body: serde_json::json!({"visibility": "archive"}),
                 operation_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(),
                 scene_id: "scene".into(),
                 generation: 0,

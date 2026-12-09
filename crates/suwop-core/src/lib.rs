@@ -18,6 +18,7 @@ pub mod protection;
 pub mod sharing;
 pub mod tokenizer;
 pub mod transfer_lifecycle;
+mod transfer_presentation;
 pub mod transport;
 pub mod trash;
 pub mod workflow;

@@ -396,6 +396,7 @@ extension LibraryModel {
             }
         }
         publishedRevision = snapshot.revision
+        shell?.presentationEpoch.independentProviders = Set(snapshot.view.contentChangeIndependentProviders)
         progress.value = nil
         let previousKeys = presentationIndex?.assetKeys ?? []
         let currentKeys = snapshot.presentationIndex.assetKeys

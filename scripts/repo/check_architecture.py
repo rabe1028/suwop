@@ -11,21 +11,47 @@ FORBIDDEN = {
         r'["\'](?:/assets|assets/|/albums|albums/'
         r"|search/metadata|server/version|users/me|stacks/|asset-files(?:/|\?))"
     ),
+    "library schema comparisons": r"\bschemaVersion\s*(?:==|!=)",
+    "HTTP method literal comparisons": r'\.\s*method\s*==\s*"[^"\n]*"',
+    "expected SHA-1 comparisons": (
+        r"\bexpectedSha1\s*(?:==|!=)|(?:==|!=)\s*(?:\w+\??\.\s*)*expectedSha1\b"
+    ),
 }
-errors = []
-for directory in ("App", "Sources/SuwopShell"):
-    for path in (ROOT / directory).rglob("*.swift"):
-        if "Generated" in path.parts:
-            continue
-        source = path.read_text()
-        for label, pattern in FORBIDDEN.items():
-            if re.search(pattern, source):
-                errors.append(f"{path.relative_to(ROOT)}: {label} must live in suwop-core")
-# Offline Rust integration tests share one binary; an undeclared module never runs.
-for suite in (ROOT / "crates").glob("*/tests/suite"):
-    declared = set(re.findall(r"^mod (\w+);", (suite / "main.rs").read_text(), re.MULTILINE))
-    for path in suite.glob("*.rs"):
-        if path.name != "main.rs" and path.stem not in declared:
-            errors.append(f"{path.relative_to(ROOT)}: declare it in {suite.name}/main.rs")
-if errors:
-    raise SystemExit("\n".join(errors))
+
+# Existing native submission/read guards and the provider acceptance fixture.
+METHOD_EXCEPTIONS = {
+    "App/AmazonEffects.swift": 'request.http.method == "GET"',
+    "App/AppleShellThumbnails.swift": 'request.method == "GET"',
+    "App/OrdinaryLivePairEffects.swift": 'request.method == "GET"',
+    "App/OrdinaryLivePairRasterHTTP.swift": 'operation.method == "GET"',
+    "App/PrivateVideoResponse.swift": 'operation.method == "GET"',
+    "App/TransferSubmission.swift": 'request.method == "DELETE"',
+}
+
+
+def violations(root: Path) -> list[str]:
+    errors = []
+    for directory in ("App", "Sources/SuwopShell"):
+        for path in sorted((root / directory).rglob("*.swift")):
+            if "Generated" in path.parts:
+                continue
+            relative = path.relative_to(root).as_posix()
+            source = path.read_text()
+            exception = METHOD_EXCEPTIONS.get(relative)
+            if exception:
+                source = source.replace(exception, "", 1)
+            for label, pattern in FORBIDDEN.items():
+                if re.search(pattern, source):
+                    errors.append(f"{relative}: {label} must live in suwop-core")
+    # Offline Rust integration tests share one binary; an undeclared module never runs.
+    for suite in sorted((root / "crates").glob("*/tests/suite")):
+        declared = set(re.findall(r"^mod (\w+);", (suite / "main.rs").read_text(), re.MULTILINE))
+        for path in sorted(suite.glob("*.rs")):
+            if path.name != "main.rs" and path.stem not in declared:
+                errors.append(f"{path.relative_to(root)}: declare it in {suite.name}/main.rs")
+    return errors
+
+
+if __name__ == "__main__":
+    if errors := violations(ROOT):
+        raise SystemExit("\n".join(errors))
