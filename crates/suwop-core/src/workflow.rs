@@ -1,5 +1,8 @@
 use crate::{
-    app::{AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, io},
+    app::{
+        AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, WorkflowKind,
+        io,
+    },
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferIntent, TransferPhase, TransferReceipt,
@@ -156,14 +159,7 @@ pub async fn run_guarded(
         scoped_import: None,
         injected_registry: None,
     };
-    let metadata_change = metadata_event(&event);
-    let sharing = matches!(
-        event,
-        Event::Share { .. } | Event::ShareCurrentImage { .. } | Event::ShareCurrentImages { .. }
-    );
-    let playback = matches!(event, Event::Play { .. });
-    let reverting = matches!(event, Event::RevertImage { .. });
-    let editing = editing_event(&event);
+    let kind = event.policy().workflow;
     let mut result = runtime.execute(event).await;
     if let Some(token) = runtime.editing_token.take() {
         let close: Result<Value, _> = io(ctx, ShellOperation::AppleEditClose { token }).await;
@@ -176,7 +172,7 @@ pub async fn run_guarded(
     }
     if let Some(path) = runtime.workspace.take() {
         let cleanup: Result<Value, _> = io(ctx, ShellOperation::Cleanup { path }).await;
-        if (sharing || playback || editing)
+        if kind.reports_workspace_cleanup()
             && let Err(error) = cleanup
         {
             result = Err(format!("作業ファイルを片付けられませんでした: {error}"));
@@ -202,16 +198,22 @@ pub async fn run_guarded(
             preview_to_select: runtime.preferred_preview,
             state: runtime.state,
             session: runtime.session,
-            status: if sharing {
-                "共有処理で問題が発生しました。写真と転送履歴は変更していません。"
-            } else if playback {
-                "再生処理で問題が発生しました。写真と転送履歴は変更していません。"
-            } else if reverting && !runtime.reversion_started {
-                "原本への復元を開始できませんでした。写真は変更していません。"
-            } else if metadata_change {
-                "変更が保存済みの場合があります。一覧を更新して確認してください。"
-            } else {
-                "処理を完了できませんでした。元データと転送履歴を確認してください。"
+            status: match kind {
+                WorkflowKind::Share => {
+                    "共有処理で問題が発生しました。写真と転送履歴は変更していません。"
+                }
+                WorkflowKind::Playback => {
+                    "再生処理で問題が発生しました。写真と転送履歴は変更していません。"
+                }
+                WorkflowKind::Revert if !runtime.reversion_started => {
+                    "原本への復元を開始できませんでした。写真は変更していません。"
+                }
+                WorkflowKind::Revert | WorkflowKind::Edit | WorkflowKind::Metadata => {
+                    "変更が保存済みの場合があります。一覧を更新して確認してください。"
+                }
+                WorkflowKind::CopyEdits | WorkflowKind::Other => {
+                    "処理を完了できませんでした。元データと転送履歴を確認してください。"
+                }
             }
             .into(),
             error: Some(error),
@@ -1907,32 +1909,4 @@ fn bind_ordinary_context(
         expected_revision: revision.into(),
         purpose: crate::immich::OrdinaryContentPurpose::Read,
     });
-}
-
-fn metadata_event(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::SetFavorite { .. }
-            | Event::EditMetadata { .. }
-            | Event::RestoreMetadata { .. }
-            | Event::CreateAlbum { .. }
-            | Event::EditAlbum { .. }
-            | Event::EditImage { .. }
-            | Event::RevertImage { .. }
-            | Event::PastePhotoEdits { .. }
-            | Event::PasteSelectedPhotoEdits { .. }
-            | Event::ResolveEditPaste { .. }
-    )
-}
-
-fn editing_event(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::EditImage { .. }
-            | Event::RevertImage { .. }
-            | Event::CopyPhotoEdits { .. }
-            | Event::PastePhotoEdits { .. }
-            | Event::PasteSelectedPhotoEdits { .. }
-            | Event::ResolveEditPaste { .. }
-    )
 }

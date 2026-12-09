@@ -316,6 +316,35 @@ fn explicit_ordinary_refresh_restores_only_current_own_still_without_pin_or_jour
     Ok(())
 }
 #[test]
+fn gallery_browse_keeps_the_selected_image_but_refresh_releases_it() -> Result<(), String> {
+    let c = ordinary(seed()?);
+    let mut shell = ReadShell::default();
+    shell.refresh(&c)?;
+    shell.run(&c, image(NEXT, Kind::Preview))?;
+    assert_eq!(c.view().ordinary_selected_images.len(), 1);
+
+    shell.run(
+        &c,
+        Event::Browse {
+            options: suwop_core::browser::BrowserOptions::default(),
+        },
+    )?;
+    assert_eq!(c.view().ordinary_selected_images.len(), 1);
+    assert_eq!(shell.released, [] as [String; 0]);
+
+    let effects = c.process_event(Event::Refresh {
+        permission: false,
+        now: 1_800_000_000.0,
+    });
+    assert_eq!(
+        c.view().ordinary_selected_images,
+        [] as [suwop_core::ordinary_selected::OrdinarySelectedImageAccess; 0]
+    );
+    shell.drain(&c, effects)?;
+    assert_eq!(shell.released, vec!["raster1"]);
+    Ok(())
+}
+#[test]
 fn first_refresh_keeps_its_authorization_revision_until_finished() -> Result<(), String> {
     let c = Core::new_with(
         Suwop,

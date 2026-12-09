@@ -616,6 +616,18 @@ fn ambiguous_initial_persist_fences_every_ordinary_mutation_until_recovery() -> 
     assert!(!c.view().can_transfer);
     shell.run(
         &c,
+        Event::BrowseOrganization {
+            reference: suwop_core::organization::OrganizationDate {
+                year: 2026,
+                month: 1,
+                day: 1,
+                time_zone: "UTC".into(),
+            },
+        },
+    )?;
+    assert!(c.view().organization.reference_date.is_some());
+    shell.run(
+        &c,
         Event::SetFavorite {
             keys: vec![key()],
             value: true,

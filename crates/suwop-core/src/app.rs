@@ -10,6 +10,10 @@ use crate::{
     transport::HttpRequest,
 };
 
+mod event_policy;
+pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
+use event_policy::{OrdinaryAdmission, OrdinaryGeneration};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1536,25 +1540,6 @@ pub struct ViewModel {
     pub pending_apple_count: usize,
     pub move_blockers: std::collections::BTreeMap<String, Vec<String>>,
 }
-impl Event {
-    pub(crate) fn changes_connections(&self) -> bool {
-        matches!(
-            self,
-            Self::Configure { .. }
-                | Self::Disconnect
-                | Self::AddImmichConnection { .. }
-                | Self::ActivateImmichConnection { .. }
-                | Self::DisconnectImmichConnection { .. }
-                | Self::ConfigureAmazon { .. }
-                | Self::DisconnectAmazon
-                | Self::AddAmazonConnection { .. }
-                | Self::ActivateAmazonConnection { .. }
-                | Self::ReconnectAmazonConnection { .. }
-                | Self::DisconnectAmazonConnection { .. }
-        )
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Suwop;
 impl crux_core::App for Suwop {
@@ -1662,18 +1647,20 @@ impl Suwop {
         if let Some(command) = crate::immich_live_resources::update(&event, model) {
             return command;
         }
-        let connection_changed = event.changes_connections()
-            || matches!(&event, Event::Finished { session, .. }
-                if model.session.as_ref().map(|s| &s.scope) != session.as_ref().map(|s| &s.scope));
-        if connection_changed
-            || crate::ordinary_selected::security_progress_changed(&event, model)
-            || matches!(
-                event,
-                Event::ProtectedPersisted { .. }
-                    | Event::ProtectedReconciled { .. }
-                    | Event::Finished { .. }
-            )
-        {
+        let (advance_generation, connection_changed) = match event.policy().ordinary_generation {
+            OrdinaryGeneration::Keep => (false, false),
+            OrdinaryGeneration::Advance => (true, false),
+            OrdinaryGeneration::ConnectionChange => (true, true),
+            OrdinaryGeneration::CompareProgress(state) => (
+                crate::ordinary_selected::security_differs(&model.state, state),
+                false,
+            ),
+            OrdinaryGeneration::Finished(session) => (
+                true,
+                model.session.as_ref().map(|s| &s.scope) != session.map(|s| &s.scope),
+            ),
+        };
+        if advance_generation {
             model
                 .ordinary_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1743,11 +1730,9 @@ impl Suwop {
             .and(crate::immich_locked::live::reconcile(model))
     }
     fn update_library(event: Event, model: &mut Model) -> Command<Effect, Event> {
+        let admission = event.policy().ordinary_admission;
         if model.immich_visibility.persistence_uncertain
-            && matches!(
-                event,
-                Event::ProtectPhotos { .. } | Event::UnprotectPhotos { .. }
-            )
+            && admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
         {
             model.error = Some("非表示変更の保存状態を先に確認してください。".into());
             return Command::done();
@@ -1755,7 +1740,9 @@ impl Suwop {
         if let Some(command) = crate::protection::update(event.clone(), model) {
             return command;
         }
-        if ordinary_event_denied(model, &event) {
+        if (model.protection.membership_uncertain || model.immich_visibility.persistence_uncertain)
+            && admission != OrdinaryAdmission::AllowedWhileUncertain
+        {
             model.error = Some("保存状態を先に確認してください。変更は開始しません。".into());
             return Command::done();
         }
@@ -2268,23 +2255,6 @@ fn ordinary_keys(public: &crate::privacy::PublishedLibrary) -> Vec<crate::domain
         .collect();
 
     keys
-}
-
-fn ordinary_event_denied(model: &Model, event: &Event) -> bool {
-    (model.protection.membership_uncertain || model.immich_visibility.persistence_uncertain)
-        && !matches!(
-            event,
-            Event::AppleChanged
-                | Event::FetchProgress { .. }
-                | Event::AppleScanPreview { .. }
-                | Event::Progress { .. }
-                | Event::Finished { .. }
-                | Event::EndOrganizationBrowse
-                | Event::BrowseOrganization { .. }
-                | Event::Browse { .. }
-                | Event::BrowseAlbumCandidates { .. }
-                | Event::ChoosePreview { .. }
-        )
 }
 
 fn can_transfer(model: &Model) -> bool {
