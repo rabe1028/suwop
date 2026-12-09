@@ -183,15 +183,6 @@ pub fn validate_snapshot(
     validate_collections(snapshot)
 }
 
-#[must_use]
-pub fn views(
-    snapshots: &[AlbumSnapshot],
-    photos: &[UnifiedPhoto],
-    libraries: &[LibrarySnapshot],
-) -> Vec<AlbumView> {
-    views_for_picker(snapshots, photos, libraries, None)
-}
-
 /// Candidate inventories are materialized only for the currently open picker.
 #[must_use]
 pub fn views_for_picker(
