@@ -117,7 +117,6 @@ fn assert_schema_matches(
 
 #[test]
 fn migrated_catalogs_match_fresh_schema() -> Result<(), Box<dyn std::error::Error>> {
-    // Start from v1 so newer fixtures do not inherit objects from the fresh schema.
     let legacy_steps = [
         include_str!("../src/migration-v2.sql"),
         include_str!("../src/migration-v3.sql"),
@@ -137,7 +136,7 @@ fn migrated_catalogs_match_fresh_schema() -> Result<(), Box<dyn std::error::Erro
         let root = tempfile::tempdir()?;
         let path = root.path().join("catalog.sqlite3");
         let legacy = Connection::open(&path)?;
-        legacy.execute_batch(include_str!("fixtures/schema-v1.sql"))?;
+        legacy.execute_batch(include_str!("../src/migration-v1.sql"))?;
         for sql in legacy_steps.iter().take(prior_steps) {
             legacy.execute_batch(sql)?;
         }
@@ -147,5 +146,19 @@ fn migrated_catalogs_match_fresh_schema() -> Result<(), Box<dyn std::error::Erro
         drop(Store::open(root.path()).map_err(|err| format!("migrate v{from}: {err}"))?);
         assert_schema_matches(&fresh, &Connection::open(&path)?, from)?;
     }
+    Ok(())
+}
+
+#[test]
+fn fresh_catalog_keeps_existing_analysis_files() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let analysis = root.path().join("analysis");
+    std::fs::create_dir(&analysis)?;
+    let file = analysis.join("existing");
+    std::fs::write(&file, b"existing analysis data")?;
+
+    drop(Store::open(root.path())?);
+
+    assert_eq!(std::fs::read(file)?, b"existing analysis data");
     Ok(())
 }
