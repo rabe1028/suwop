@@ -1,5 +1,5 @@
 //! Int8 vectors in the catalog. Publication and vector writes share one transaction.
-use crate::{Result, Store, error, jobs::normalized};
+use crate::{Result, Store, error, jobs::normalized, worker::STEP_FAILURE};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::fs::File;
 use suwop_core::{
@@ -110,7 +110,7 @@ impl Store {
             Err(message) => {
                 tx.execute(
                     "UPDATE generations SET state='paused',error=?2 WHERE id=?1",
-                    params![generation, message],
+                    params![generation, STEP_FAILURE],
                 )
                 .map_err(error)?;
                 tx.commit().map_err(error)?;
@@ -146,7 +146,7 @@ impl Store {
         match self.publish(&chunk) {
             Ok(published) => Ok(published),
             Err(message) => {
-                self.db.execute("UPDATE generations SET state='paused',error=?2 WHERE id=?1 AND state='building'",params![chunk.generation,message]).map_err(error)?;
+                self.db.execute("UPDATE generations SET state='paused',error=?2 WHERE id=?1 AND state='building'",params![chunk.generation,STEP_FAILURE]).map_err(error)?;
                 Err(message)
             }
         }
