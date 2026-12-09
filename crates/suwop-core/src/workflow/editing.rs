@@ -1,13 +1,13 @@
 use crate::{
     app::{ShellOperation, io},
-    domain::{AssetKey, Provider, StoredAsset, catalog},
+    domain::{AssetKey, StoredAsset, catalog},
     editing::{
         AppleEditInput, AppleEditResult, ImageEditDraft, prepare_apple_edit, targets,
         verify_edit_source, verify_edited_originals,
     },
 };
 
-use super::Runtime;
+use super::{Runtime, VerifiedWrite};
 
 impl Runtime<'_> {
     pub(super) async fn edit_image(&mut self, key: &AssetKey, id: &str) -> Result<String, String> {
@@ -92,21 +92,13 @@ impl Runtime<'_> {
             Ok(fresh.clone())
         }
         .await;
-        match result {
-            Ok(fresh) => {
-                self.replace_records(vec![fresh]);
-                if let Err(error) = self.persist().await {
-                    self.invalidate(Provider::Apple);
-                    return Err(error);
-                }
-                self.preferred_preview = Some(key.clone());
-                Ok("写真の編集を保存しました。原本は残っています。".into())
-            }
-            Err(error) => {
-                self.invalidate(Provider::Apple);
-                self.persist().await?;
-                Err(error)
-            }
-        }
+        self.finish_verified_write(
+            std::slice::from_ref(key),
+            result.map(|fresh| vec![fresh]),
+            VerifiedWrite::AppleEdit,
+        )
+        .await?;
+        self.preferred_preview = Some(key.clone());
+        Ok("写真の編集を保存しました。原本は残っています。".into())
     }
 }

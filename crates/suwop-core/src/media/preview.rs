@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::{
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, UnifiedPhoto, hex},
@@ -86,28 +86,16 @@ impl<'a> PreviewAccess<'a> {
         current: impl Fn(&LibrarySnapshot) -> bool,
     ) -> Self {
         let mut assets = BTreeMap::new();
-        let mut duplicates = BTreeSet::new();
         for snapshot in snapshots {
             if !current(snapshot)
                 || snapshot.access == ScanAccess::Unavailable
-                || snapshots
-                    .iter()
-                    .filter(|s| s.provider == snapshot.provider && s.scope == snapshot.scope)
-                    .count()
-                    != 1
+                || LibrarySnapshot::unique_in_scope(snapshots, snapshot.provider, &snapshot.scope)
+                    .is_none()
             {
                 continue;
             }
-            for asset in &snapshot.assets {
-                if asset.key.provider == snapshot.provider
-                    && asset.key.scope == snapshot.scope
-                    && assets.insert(&asset.key, asset).is_some()
-                {
-                    duplicates.insert(&asset.key);
-                }
-            }
+            assets.extend(snapshot.unique_assets(|_| true));
         }
-        assets.retain(|key, _| !duplicates.contains(key));
         Self {
             assets,
             remote_versions,

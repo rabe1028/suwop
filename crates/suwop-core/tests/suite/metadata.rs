@@ -751,6 +751,14 @@ fn metadata_membership_does_not_join_separate_or_limited_snapshots() {
             .disabled_reason
             .is_none()
     );
+    let mut empty = joined.clone();
+    empty.assets.clear();
+    empty.access = ScanAccess::Unavailable;
+    assert!(
+        targets(&photos[0], &[joined.clone(), empty])[0]
+            .disabled_reason
+            .is_some()
+    );
     joined.access = ScanAccess::Limited;
     assert!(targets(&photos[0], &[joined])[0].disabled_reason.is_some());
 }

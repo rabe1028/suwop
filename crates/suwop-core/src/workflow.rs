@@ -48,6 +48,18 @@ mod trash_fence;
 mod upload_intents;
 mod uploads;
 
+#[derive(Clone, Copy)]
+enum VerifiedWrite {
+    Properties,
+    AppleEdit,
+    AppleReversion,
+}
+
+enum CatalogAccess {
+    Full,
+    Readable,
+}
+
 #[derive(Debug, Clone)]
 pub struct Outcome {
     pub(crate) refresh_persist_issued: bool,
@@ -600,24 +612,44 @@ impl Runtime<'_> {
             }
         }
     }
+    fn replace_property_records(&mut self, mut fresh: Vec<StoredAsset>) {
+        self.preserve_original_fingerprints(&mut fresh);
+        self.replace_records(fresh);
+    }
     async fn finish_verified_write(
         &mut self,
         keys: &[AssetKey],
         result: Result<Vec<StoredAsset>, String>,
+        write: VerifiedWrite,
     ) -> Result<(), String> {
+        let invalidate = |runtime: &mut Self| match write {
+            VerifiedWrite::Properties => runtime.invalidate_key_accounts(keys),
+            VerifiedWrite::AppleEdit | VerifiedWrite::AppleReversion => {
+                runtime.invalidate(Provider::Apple);
+            }
+        };
         match result {
-            Ok(mut fresh) => {
-                self.preserve_original_fingerprints(&mut fresh);
-                self.replace_records(fresh);
+            Ok(fresh) => {
+                match write {
+                    VerifiedWrite::Properties => self.replace_property_records(fresh),
+                    VerifiedWrite::AppleEdit | VerifiedWrite::AppleReversion => {
+                        self.replace_records(fresh);
+                    }
+                }
+                if matches!(write, VerifiedWrite::AppleReversion)
+                    && self.read_io().check_apple().is_err()
+                {
+                    invalidate(self);
+                }
                 if let Err(error) = self.persist().await {
-                    self.invalidate_key_accounts(keys);
+                    invalidate(self);
                     return Err(error);
                 }
                 Ok(())
             }
             Err(error) => {
                 // A lost response may follow a committed write, so do not retry.
-                self.invalidate_key_accounts(keys);
+                invalidate(self);
                 self.persist().await?;
                 Err(error)
             }
@@ -1201,6 +1233,46 @@ impl Runtime<'_> {
         self.check_content_keys(keys)?;
         self.check_identity_keys(keys)
     }
+    fn current_assets(
+        &self,
+        keys: &[AssetKey],
+        access: CatalogAccess,
+    ) -> Result<Vec<&StoredAsset>, String> {
+        let refresh = "選択した写真を確認できません。一覧を更新してください。";
+        let first = keys.first().ok_or(refresh)?;
+        let current = match first.provider {
+            Provider::Apple => first.scope == self.state.apple_scope,
+            Provider::Immich => {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| s.scope == first.scope)
+                    || self
+                        .state
+                        .immich_connections
+                        .iter()
+                        .any(|c| c.scope == first.scope)
+            }
+            Provider::Amazon => self.amazon_connection_for_scope(&first.scope).is_ok(),
+        };
+        if !current {
+            return Err(refresh.into());
+        }
+        let snapshot =
+            LibrarySnapshot::unique_in_scope(&self.state.snapshots, first.provider, &first.scope)
+                .ok_or(refresh)?;
+        match (access, snapshot.access) {
+            (CatalogAccess::Full, ScanAccess::Limited | ScanAccess::Unavailable) => {
+                return Err("選択した写真をフルアクセスの一覧で確認してください。".into());
+            }
+            (CatalogAccess::Readable, ScanAccess::Unavailable) => return Err(refresh.into()),
+            _ => {}
+        }
+        let selected: BTreeSet<_> = keys.iter().collect();
+        let current = snapshot.unique_assets(|key| selected.contains(key));
+        keys.iter()
+            .map(|key| current.get(key).copied().ok_or_else(|| refresh.into()))
+            .collect()
+    }
     fn check_ordinary_generation(&self) -> Result<(), String> {
         self.read_io().check_ordinary()
     }
@@ -1280,12 +1352,7 @@ impl Runtime<'_> {
         let first = self.check_key_fences(keys)?;
         let scope = match first.provider {
             Provider::Apple => self.state.apple_scope.as_str(),
-            Provider::Immich => self
-                .session
-                .as_ref()
-                .ok_or("Immich に接続してください。")?
-                .scope
-                .as_str(),
+            Provider::Immich => self.session()?.scope.as_str(),
             Provider::Amazon => self
                 .state
                 .amazon_connection
@@ -1365,7 +1432,7 @@ impl Runtime<'_> {
     }
 
     async fn immich_record(&self, asset: &Asset) -> Result<StoredAsset, String> {
-        let session = self.session.clone().ok_or("Immich に接続してください。")?;
+        let session = self.session()?.clone();
         ImmichBackend::new(session)
             .record(&self.read_io(), asset)
             .await

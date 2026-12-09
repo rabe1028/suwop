@@ -1,5 +1,5 @@
-use crate::domain::{AssetKey, LibrarySnapshot, Provider, ResourceRole, ScanAccess, UnifiedPhoto};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::domain::{AssetKey, LibrarySnapshot, Provider, ResourceRole, UnifiedPhoto};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -30,26 +30,10 @@ pub struct EditingAccess<'a> {
 impl<'a> EditingAccess<'a> {
     #[must_use]
     pub fn new(snapshots: &'a [LibrarySnapshot], apple_scope: &str) -> Self {
-        let mut assets = BTreeMap::new();
-        let mut duplicates = BTreeSet::new();
-        let mut matches = snapshots
-            .iter()
-            .filter(|s| s.provider == Provider::Apple && s.scope == apple_scope);
-        if let Some(snapshot) = matches.next()
-            && matches.next().is_none()
-            && snapshot.access == ScanAccess::Full
-        {
-            for asset in &snapshot.assets {
-                if asset.key.provider == Provider::Apple
-                    && asset.key.scope == apple_scope
-                    && assets.insert(&asset.key, asset).is_some()
-                {
-                    duplicates.insert(&asset.key);
-                }
-            }
+        Self {
+            assets: LibrarySnapshot::full_in_scope(snapshots, Provider::Apple, apple_scope)
+                .map_or_default(|snapshot| snapshot.unique_assets(|_| true)),
         }
-        assets.retain(|key, _| !duplicates.contains(key));
-        Self { assets }
     }
 
     #[must_use]

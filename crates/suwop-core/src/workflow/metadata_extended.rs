@@ -29,7 +29,7 @@ impl Runtime<'_> {
             .await?;
             result = self.apple_metadata_witnesses(keys, assets)?;
         } else {
-            let session = self.session.as_ref().ok_or("Immichに接続してください。")?;
+            let session = self.session()?;
             for key in keys {
                 let (asset, description, zone) = session
                     .metadata_observation(self.ctx, &key.asset_id)
@@ -188,9 +188,7 @@ impl Runtime<'_> {
             .position(|item| item.id == id)
             .ok_or("変更記録がありません。")?;
         self.state.metadata_operations[index] = record;
-        let mut assets: Vec<StoredAsset> = after.into_iter().map(|w| w.asset).collect();
-        self.preserve_original_fingerprints(&mut assets);
-        self.replace_records(assets);
+        self.replace_property_records(after.into_iter().map(|w| w.asset).collect());
         if let Err(error) = self.persist().await
             && !self.metadata_commit_readback(index).await
         {
@@ -349,9 +347,7 @@ impl Runtime<'_> {
             if let MetadataEdit::Description { text } = member {
                 if provider == Provider::Immich {
                     *submitted = true;
-                    self.session
-                        .as_ref()
-                        .ok_or("接続がありません。")?
+                    self.session()?
                         .write_description(self.ctx, &key.asset_id, text)
                         .await?;
                 }

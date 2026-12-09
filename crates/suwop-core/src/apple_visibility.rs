@@ -318,7 +318,6 @@ pub fn validate_apply(
 /// Known preflight constraints only: native properties capability is freshly checked later.
 #[must_use]
 pub fn hide_keys(state: &crate::app::SavedLibrary) -> Vec<AssetKey> {
-    use crate::domain::ScanAccess;
     let access = crate::privacy::ContentAccess::new(state);
     let mut ids = BTreeSet::new();
     if state
@@ -335,17 +334,19 @@ pub fn hide_keys(state: &crate::app::SavedLibrary) -> Vec<AssetKey> {
     }) {
         return vec![];
     }
-    state
-        .snapshots
+    let Some(snapshot) = crate::domain::LibrarySnapshot::full_in_scope(
+        &state.snapshots,
+        Provider::Apple,
+        &state.apple_scope,
+    ) else {
+        return vec![];
+    };
+    snapshot
+        .assets
         .iter()
-        .filter(|s| {
-            s.provider == Provider::Apple
-                && s.scope == state.apple_scope
-                && s.access == ScanAccess::Full
-        })
-        .flat_map(|s| &s.assets)
         .filter(|a| {
-            access.visible(&a.key)
+            snapshot.gallery_includes(a)
+                && access.visible(&a.key)
                 && !state.pending_edit_pastes.iter().any(|p| p.key == a.key)
                 && !state
                     .pending_trash

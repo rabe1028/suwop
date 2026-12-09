@@ -679,6 +679,21 @@ fn wrong_scope_provider_and_duplicate_keys_are_denied_before_network() -> Result
 }
 
 #[test]
+fn trash_with_ambiguous_current_snapshots_does_not_submit_or_persist() -> Result<(), String> {
+    let mut state = state(false)?;
+    let mut duplicate = state.snapshots[1].clone();
+    duplicate.assets.clear();
+    state.snapshots.push(duplicate);
+    let core = core(state);
+    let mut shell = Shell::new(false);
+    shell.run(&core, change(TrashAction::Trash))?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.writes, 0);
+    assert!(shell.persisted.is_empty());
+    Ok(())
+}
+
+#[test]
 fn bulk_trash_and_restore_validate_every_selected_owner_before_writing() -> Result<(), String> {
     const SECOND: &str = "44444444-4444-4444-8444-444444444444";
     for action in [TrashAction::Trash, TrashAction::Restore] {

@@ -96,7 +96,7 @@ impl Runtime<'_> {
         ),
         String,
     > {
-        let session = self.session.clone().ok_or("Immich に接続してください。")?;
+        let session = self.session()?.clone();
         if session.scope != record.destination_scope || session.version.major != 3 {
             return Err("取り込み先アカウントまたは対応する Immich の版を確認できません。".into());
         }

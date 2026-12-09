@@ -1,4 +1,4 @@
-use super::Runtime;
+use super::{CatalogAccess, Runtime};
 use crate::{
     app::{ShellOperation, io},
     domain::{AssetKey, Provider, ScanAccess, StoredAsset},
@@ -56,23 +56,11 @@ impl Runtime<'_> {
         if self.state.pending_apple_trash.iter().any(|o| o.id == id) {
             return Err("この操作の記録がすでにあります。削除は再送しません。".into());
         }
-        let expected = keys
-            .iter()
-            .map(|key| {
-                self.state
-                    .snapshots
-                    .iter()
-                    .filter(|s| {
-                        s.provider == Provider::Apple
-                            && s.scope == self.state.apple_scope
-                            && s.access == ScanAccess::Full
-                    })
-                    .flat_map(|s| &s.assets)
-                    .find(|a| a.key == *key)
-                    .cloned()
-                    .ok_or("選択した写真をフルアクセスの一覧で確認してください。")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let expected: Vec<_> = self
+            .current_assets(keys, CatalogAccess::Full)?
+            .into_iter()
+            .cloned()
+            .collect();
         let first = self.inspect_apple_trash(keys).await?;
         validate_ordinary_apple_trash(&expected, &first.assets)?;
         let confirmed: bool = io(
