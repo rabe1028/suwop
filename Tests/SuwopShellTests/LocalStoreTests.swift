@@ -2,6 +2,35 @@ import Foundation
 import SuwopShell
 import Testing
 
+#if os(iOS) && !targetEnvironment(simulator)
+    @Test func catalogProtectionAllowsAccessAfterFirstUnlock() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let fresh = root.appendingPathComponent("fresh", isDirectory: true)
+        let existing = root.appendingPathComponent("existing", isDirectory: true)
+        let names = ["catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm", "library-v1.json"]
+        try manager.createDirectory(at: existing, withIntermediateDirectories: true, attributes: [
+            .protectionKey: FileProtectionType.none,
+        ])
+        for name in names {
+            try Data().write(to: existing.appendingPathComponent(name), options: .noFileProtection)
+        }
+
+        let store = try LocalStore(root: fresh)
+        _ = try await store.read()
+        _ = try LocalStore(root: existing)
+
+        let checked = [fresh, fresh.appendingPathComponent("catalog.sqlite3"), existing] + names.map {
+            existing.appendingPathComponent($0)
+        }
+        for url in checked {
+            let values = try url.resourceValues(forKeys: [.fileProtectionKey])
+            #expect(values.fileProtection == .completeUntilFirstUserAuthentication)
+        }
+    }
+#endif
+
 @Test func localCatalogPersistsAcrossNativeInstancesAndSeparatesModelJobs() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

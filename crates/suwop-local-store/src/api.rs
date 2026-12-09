@@ -1,4 +1,4 @@
-use crate::{InferenceAdmission, Result, Store, error};
+use crate::{InferenceAdmission, Result, Store, catalog::UNSUPPORTED_CATALOG_VERSION, error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -122,7 +122,13 @@ pub enum Command {
     },
 }
 pub fn dispatch(request: Request) -> Result<Value> {
-    let mut store = Store::open(Path::new(&request.root))?;
+    let mut store = Store::open(Path::new(&request.root)).map_err(|message| {
+        if message == UNSUPPORTED_CATALOG_VERSION {
+            message
+        } else {
+            "Local catalog could not be opened".into()
+        }
+    })?;
     let value = execute(&mut store, request.command)?;
     // A worker-start failure must not misreport a durable metadata commit as failed.
     // Subsequent calls/startup retry. Job state remains durable in SQLite.

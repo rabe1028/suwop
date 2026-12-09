@@ -9,6 +9,8 @@ use suwop_core::{
     },
 };
 
+mod index_cost;
+
 fn asset(index: u32) -> StoredAsset {
     StoredAsset {
         key: AssetKey {

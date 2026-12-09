@@ -256,28 +256,22 @@ final class TransferSubmissionTests: XCTestCase {
         }
     }
 
-    @MainActor func testPermitIgnoresWallClockJumpsAndExpiresAtMonotonicDeadline() throws {
+    @MainActor func testPermitExpiresAtMonotonicDeadline() throws {
         let epoch = ContentPresentationEpoch()
         let issuedAt = ContinuousClock.now - .seconds(300)
         let deadline = issuedAt + .seconds(30)
         let monotonicNow = OSAllocatedUnfairLock(initialState: issuedAt)
-        let wallClockNow = OSAllocatedUnfairLock(initialState: Int64(0))
-        let gate = NativeSubmissionGate(
-            monotonicNow: { monotonicNow.withLock { $0 } },
-            wallClockNow: { wallClockNow.withLock { $0 } }
-        )
+        let gate = NativeSubmissionGate(monotonicNow: { monotonicNow.withLock { $0 } })
         let permit = try TransferSubmission.permit(
             request: deletion(), context: epoch.beginWorkflow(), owner: epoch, gate: gate
         )
         let submissions = OSAllocatedUnfairLock(initialState: 0)
         let submit: @Sendable () -> Void = { submissions.withLock { $0 += 1 } }
 
-        wallClockNow.withLock { $0 = Int64.max }
         monotonicNow.withLock { $0 = deadline - .nanoseconds(1) }
         XCTAssertNoThrow(try permit.submit(submit))
         XCTAssertEqual(submissions.withLock { $0 }, 1)
 
-        wallClockNow.withLock { $0 = 0 }
         monotonicNow.withLock { $0 = deadline }
         XCTAssertThrowsError(try permit.submit(submit)) { error in
             XCTAssertTrue(error is CancellationError)
@@ -310,10 +304,10 @@ final class TransferSubmissionTests: XCTestCase {
                 url: "\(Self.endpoint)/assets"
             ))),
             ("visibility authorization", deletion(visibility: ImmichVisibilityAuthorization(
-                deadlineUnixMilliseconds: Int64.max,
                 generation: 1,
                 grantID: "grant",
                 operationID: "op",
+                remainingMilliseconds: 30000,
                 sceneID: "scene"
             ))),
             ("ordinary read authorization", deletion(ordinary: OrdinaryContentAuthorization(

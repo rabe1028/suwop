@@ -18,6 +18,20 @@ FORBIDDEN = {
     ),
 }
 
+WALL_CLOCK = (
+    r"\b(?:timeIntervalSince1970|timeIntervalSinceNow|wallClockNow"
+    r"|\w*[Uu]nixMilliseconds|unixDeadline)\b"
+)
+WALL_DATE = r"\bDate(?:\(\)|\.now\b)"
+DEADLINE = r"\b\w*[Dd]eadline\w*\b"
+ORDERING = r"(?<![<>=])(?:<=|>=|<|>)(?![<>=])"
+OPERAND = r"[^\n;{}<>=]*"
+WALL_CLOCK_DEADLINE_COMPARISON = re.compile(
+    rf"(?:{WALL_CLOCK}{OPERAND}\s*{ORDERING}|{ORDERING}\s*{OPERAND}{WALL_CLOCK}"
+    rf"|{WALL_DATE}{OPERAND}\s*{ORDERING}\s*{OPERAND}{DEADLINE}"
+    rf"|{DEADLINE}{OPERAND}\s*{ORDERING}\s*{OPERAND}{WALL_DATE})"
+)
+
 # Existing native submission/read guards and the provider acceptance fixture.
 METHOD_EXCEPTIONS = {
     "App/AmazonEffects.swift": 'request.http.method == "GET"',
@@ -43,6 +57,8 @@ def violations(root: Path) -> list[str]:
             for label, pattern in FORBIDDEN.items():
                 if re.search(pattern, source):
                     errors.append(f"{relative}: {label} must live in suwop-core")
+            if WALL_CLOCK_DEADLINE_COMPARISON.search(source):
+                errors.append(f"{relative}: native deadline checks must use a monotonic clock")
     # Offline Rust integration tests share one binary; an undeclared module never runs.
     for suite in sorted((root / "crates").glob("*/tests/suite")):
         declared = set(re.findall(r"^mod (\w+);", (suite / "main.rs").read_text(), re.MULTILINE))

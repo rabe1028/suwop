@@ -581,10 +581,10 @@ extension ImmichLockedLibrarySession {
                     if let effect = self?.timerEffect {
                         try await effect(timer)
                     } else {
-                        try await ContinuousClock().sleep(until: timer.deadline.monotonic, tolerance: .zero)
+                        try await ContinuousClock().sleep(until: timer.deadline, tolerance: .zero)
                     }
                 #else
-                    try await ContinuousClock().sleep(until: timer.deadline.monotonic, tolerance: .zero)
+                    try await ContinuousClock().sleep(until: timer.deadline, tolerance: .zero)
                 #endif
                 try Task.checkCancellation()
                 await self?.fire(timer)

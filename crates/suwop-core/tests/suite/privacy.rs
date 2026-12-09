@@ -12,6 +12,19 @@ use suwop_core::{
     workflow::migrate,
 };
 
+fn ordinary_content_projection(model: &Model, requested: &[AssetKey]) -> (Vec<AssetKey>, String) {
+    let (keys, revision) = Suwop::ordinary_content_membership(model);
+    let keys: std::collections::BTreeSet<_> = keys.into_iter().collect();
+    (
+        requested
+            .iter()
+            .filter(|key| keys.contains(*key))
+            .cloned()
+            .collect(),
+        revision,
+    )
+}
+
 fn asset(provider: Provider, visibility: AppleVisibility) -> StoredAsset {
     StoredAsset {
         apple_visibility: visibility,
@@ -659,8 +672,7 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation() {
         for access in [ScanAccess::Full, ScanAccess::Unavailable] {
             model.state.snapshots[0].access = access;
             let full = Suwop.view(&model);
-            let (keys, revision) =
-                Suwop::ordinary_content_projection(&model, std::slice::from_ref(&key));
+            let (keys, revision) = ordinary_content_projection(&model, std::slice::from_ref(&key));
             assert_eq!(
                 keys.contains(&key),
                 full.ordinary_content_keys.contains(&key)
@@ -671,7 +683,7 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation() {
                 .ordinary_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             assert_ne!(
-                Suwop::ordinary_content_projection(&model, std::slice::from_ref(&key)).1,
+                ordinary_content_projection(&model, std::slice::from_ref(&key)).1,
                 revision
             );
         }

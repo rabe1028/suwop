@@ -43,10 +43,10 @@ final class ImmichArchiveSubmissionTests: XCTestCase {
         )
         var locked = issued
         locked.immichVisibilityAuthorization = ImmichVisibilityAuthorization(
-            deadlineUnixMilliseconds: Int64(Date().timeIntervalSince1970 * 1000) + 30000,
             generation: authority.generation,
             grantID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
             operationID: authority.operationID,
+            remainingMilliseconds: 30000,
             sceneID: authority.sceneID
         )
         for malformed in [extraField, ordinary, locked, bulk, wrongTarget, withIDs, wrongMethod, wrongBody] {

@@ -174,6 +174,8 @@ pub enum ShellOperation {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         #[serde(rename = "quoteDeadlineUnixMilliseconds")]
         quote_deadline_unix_milliseconds: u64,
+        #[serde(rename = "remainingMilliseconds")]
+        remaining_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedLiveMember {
@@ -349,8 +351,6 @@ pub enum ShellOperation {
         #[serde(rename = "leaseID")]
         lease_id: u64,
         milliseconds: u32,
-        #[serde(rename = "deadlineUnixMilliseconds")]
-        deadline_unix_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedCheck {
@@ -360,8 +360,6 @@ pub enum ShellOperation {
         #[serde(rename = "leaseID")]
         lease_id: u64,
         milliseconds: u32,
-        #[serde(rename = "deadlineUnixMilliseconds")]
-        deadline_unix_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AuthenticateProtected {
@@ -1648,24 +1646,6 @@ impl Suwop {
             &crate::protection::ordinary_state_view(model),
         );
         ordinary_projection(model, &public)
-    }
-
-    /// Fresh authority for native reads, without building the full gallery view.
-    #[must_use]
-    pub fn ordinary_content_projection(
-        model: &Model,
-        requested: &[crate::domain::AssetKey],
-    ) -> (Vec<crate::domain::AssetKey>, String) {
-        let (keys, revision) = Self::ordinary_content_membership(model);
-        let keys: std::collections::BTreeSet<_> = keys.into_iter().collect();
-        (
-            requested
-                .iter()
-                .filter(|key| keys.contains(*key))
-                .cloned()
-                .collect(),
-            revision,
-        )
     }
 
     fn update_after_capture(event: Event, model: &mut Model) -> Command<Effect, Event> {

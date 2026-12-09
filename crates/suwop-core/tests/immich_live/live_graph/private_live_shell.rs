@@ -193,7 +193,9 @@ impl<'a> Shell<'a> {
             ShellOperation::InspectImmichLockedLiveStorage {
                 pending,
                 quote_deadline_unix_milliseconds,
+                remaining_milliseconds,
             } => {
+                assert!((1..=30_000).contains(remaining_milliseconds));
                 assert_eq!(pending.parent_key, self.fixture.key());
                 assert_eq!(pending.motion_key.asset_id, self.fixture.motion);
                 self.trace.push("synthetic native quote".into());

@@ -180,6 +180,7 @@ impl PairedShell {
             ShellOperation::InspectImmichLockedLiveStorage {
                 pending,
                 quote_deadline_unix_milliseconds,
+                ..
             } => {
                 self.inspections += 1;
                 assert_eq!(pending.parent_key, key());
