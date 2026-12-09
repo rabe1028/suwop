@@ -11,7 +11,7 @@ ifeq ($(shell uname -s),Darwin)
 export SDKROOT := $(shell DEVELOPER_DIR="$(DEVELOPER_DIR)" xcrun --sdk macosx --show-sdk-path)
 endif
 
-.PHONY: setup lint lint-common lint-swift format test check generate-types check-generated apple-core apple-build integration setup-vrt vrt vrt-record vrt-capture coreml-models
+.PHONY: setup lint lint-common lint-swift format test check audit generate-types check-generated apple-core apple-build integration setup-vrt vrt vrt-record vrt-capture coreml-models
 MISE_INSTALL = mise install --locked $$(mise ls --local --no-header 2>/dev/null | awk '{print $$1}')
 
 setup:
@@ -22,6 +22,7 @@ lint-common:
 	bash scripts/repo/check-tools.sh
 	env cargo fmt --all -- --check
 	env cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+	env cargo deny --locked --all-features check bans sources
 	env ruff check scripts
 	env ruff format --check scripts
 	env shellcheck $$(git ls-files 'scripts/*.sh') .githooks/*
@@ -67,6 +68,9 @@ check: lint
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	$(MAKE) test
 	$(MAKE) check-transfer-model
+
+audit:
+	env cargo deny --locked --all-features check advisories
 
 .PHONY: check-transfer-model
 check-transfer-model:
