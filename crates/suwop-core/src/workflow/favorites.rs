@@ -31,6 +31,7 @@ impl Runtime<'_> {
         }
         // Validate every account's fences before authentication or any write.
         for group in groups.values() {
+            self.check_content_keys(group)?;
             self.check_key_fences(group)?;
         }
         let mut apple_witnesses = BTreeMap::new();
@@ -44,7 +45,6 @@ impl Runtime<'_> {
         }
         for group in groups.values() {
             let current = self.current_assets(group, CatalogAccess::Full)?;
-            self.check_content_keys(group)?;
             for asset in current {
                 if asset.key.provider == Provider::Apple
                     && apple_witnesses

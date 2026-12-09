@@ -134,12 +134,8 @@ impl Runtime<'_> {
         keys: &[AssetKey],
         action: TrashAction,
     ) -> Result<Vec<Asset>, String> {
-        let current = match action {
-            TrashAction::Trash => self.current_assets(keys, CatalogAccess::Full)?,
-            TrashAction::Restore => Vec::new(),
-        };
         let mut selected = Vec::new();
-        for (index, key) in keys.iter().enumerate() {
+        for key in keys {
             let asset = session.owned_asset(self.ctx, &key.asset_id).await?;
             if asset.is_trashed != (action == TrashAction::Restore) {
                 return Err("写真の削除状態が変わりました。一覧を更新してください。".into());
@@ -147,7 +143,8 @@ impl Runtime<'_> {
             let identity = TrashIdentity::from_asset(&session.scope, &asset)?;
             match action {
                 TrashAction::Trash => {
-                    let expected = current[index];
+                    let expected =
+                        self.current_assets(std::slice::from_ref(key), CatalogAccess::Full)?[0];
                     let original = expected
                         .resources
                         .iter()

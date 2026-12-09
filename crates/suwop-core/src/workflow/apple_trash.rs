@@ -50,15 +50,17 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         valid_id(id)?;
-        if self.check_identity_keys(keys)? != Provider::Apple {
+        if self.check_keys(keys)? != Provider::Apple {
             return Err("Apple Photos の写真を選択してください。".into());
         }
         if self.state.pending_apple_trash.iter().any(|o| o.id == id) {
             return Err("この操作の記録がすでにあります。削除は再送しません。".into());
         }
-        let expected = self.current_assets(keys, CatalogAccess::Full)?;
-        self.check_content_keys(keys)?;
-        let expected: Vec<_> = expected.into_iter().cloned().collect();
+        let expected: Vec<_> = self
+            .current_assets(keys, CatalogAccess::Full)?
+            .into_iter()
+            .cloned()
+            .collect();
         let first = self.inspect_apple_trash(keys).await?;
         validate_ordinary_apple_trash(&expected, &first.assets)?;
         let confirmed: bool = io(
