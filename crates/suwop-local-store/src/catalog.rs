@@ -7,6 +7,16 @@ use std::{
 };
 use suwop_core::{app::SavedLibrary, domain::StoredAsset};
 
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("migration-v1.sql")),
+    (2, include_str!("migration-v2.sql")),
+    (3, include_str!("migration-v3.sql")),
+    (4, include_str!("migration-v4.sql")),
+    (5, include_str!("migration-v5.sql")),
+];
+const CATALOG_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
+pub(crate) const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
+
 #[derive(Debug)]
 pub struct Store {
     pub(crate) root: PathBuf,
@@ -49,33 +59,25 @@ impl Store {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(error)?;
-        if version > 5 {
-            return Err("Unsupported local catalog version".into());
+        if version > CATALOG_VERSION {
+            return Err(UNSUPPORTED_CATALOG_VERSION.into());
         }
         if version == 0 {
             // Set this before WAL initializes the database header.
             db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")
                 .map_err(error)?;
         }
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048;").map_err(error)?;
-        if version == 0 {
-            let tx = db
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(error)?;
-            tx.execute_batch(include_str!("schema.sql"))
-                .map_err(error)?;
-            tx.commit().map_err(error)?;
-        }
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; PRAGMA secure_delete=FAST;").map_err(error)?;
+        let version = if version == 0 {
+            initialize_catalog(&mut db)?
+        } else {
+            version
+        };
         // Each step re-reads the version inside its own write transaction, so a
         // concurrent opener that already migrated is not migrated twice.
-        for (from, sql) in [
-            (1, include_str!("migration-v2.sql")),
-            (2, include_str!("migration-v3.sql")),
-            (3, include_str!("migration-v4.sql")),
-            (4, include_str!("migration-v5.sql")),
-        ] {
-            if version <= from {
-                migrate(&mut db, from, sql)?;
+        for &(to, sql) in MIGRATIONS {
+            if version < to {
+                migrate(&mut db, to - 1, sql)?;
             }
         }
         // Retried on every open until every former Lance file is gone.
@@ -341,6 +343,26 @@ fn reclaim_lance_files(directory: &Path) -> bool {
     }
     complete
 }
+fn initialize_catalog(db: &mut Connection) -> Result<i64> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let version = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(error)?;
+    if version != 0 {
+        return Ok(version);
+    }
+    for &(_, sql) in MIGRATIONS {
+        tx.execute_batch(sql).map_err(error)?;
+    }
+    // Fresh catalogs have no legacy index to reclaim. Commit this together with the schema.
+    tx.execute("DELETE FROM pending_cleanup WHERE name='lance-files'", [])
+        .map_err(error)?;
+    tx.commit().map_err(error)?;
+    Ok(CATALOG_VERSION)
+}
+
 fn migrate(db: &mut Connection, from: i64, sql: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -360,6 +382,22 @@ pub(crate) fn asset_id(asset: &StoredAsset) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_connections_use_fast_secure_delete() -> Result<()> {
+        let root = tempfile::tempdir().map_err(error)?;
+        for store in [
+            Store::open(root.path())?,
+            Store::open_existing(root.path())?,
+        ] {
+            let mode = store
+                .db
+                .pragma_query_value(None, "secure_delete", |row| row.get::<_, i64>(0))
+                .map_err(error)?;
+            assert_eq!(mode, 2);
+        }
+        Ok(())
+    }
 
     #[test]
     fn late_legacy_import_does_not_replace_a_committed_catalog() -> Result<()> {

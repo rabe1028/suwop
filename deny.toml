@@ -1,0 +1,20 @@
+[advisories]
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2024-0370", expiry = "2027-03-10", reason = "crux_core 0.20 pins a macro stack that still uses proc-macro-error 1; no patched release" },
+    { id = "RUSTSEC-2025-0141", expiry = "2027-03-10", reason = "bincode 1 is part of Crux serialization; replacing it requires a Crux upgrade" },
+    { id = "RUSTSEC-2026-0459", expiry = "2027-03-10", reason = "the bundled SQLite fix requires a semver-breaking rusqlite upgrade; catalog databases are app-managed" },
+    { id = "RUSTSEC-2026-0543", expiry = "2027-03-10", reason = "no maintained chrono release; replacing it requires migrating date handling" },
+    { id = "RUSTSEC-2026-0555", expiry = "2027-03-10", reason = "no maintained chrono-tz release; replacing it requires migrating time-zone handling" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

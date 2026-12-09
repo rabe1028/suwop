@@ -9,19 +9,17 @@ use std::{
 type Workers = BTreeMap<PathBuf, mpsc::SyncSender<()>>;
 static WORKERS: OnceLock<Mutex<Workers>> = OnceLock::new();
 // Catalog-wide failures may not belong to a generation or have a writable database.
-static FAILURES: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+static FAILURES: Mutex<BTreeMap<PathBuf, &'static str>> = Mutex::new(BTreeMap::new());
+pub(crate) const STEP_FAILURE: &str = "Analysis worker step failed";
 
-pub(crate) fn failure(root: &Path) -> Option<String> {
-    FAILURES.lock().ok()?.get(root).cloned()
+pub(crate) fn failure(root: &Path) -> Option<&'static str> {
+    FAILURES.lock().ok()?.get(root).copied()
 }
 
-fn drain(path: &Path) -> Result<()> {
-    let mut store = Store::open_existing(path)
-        .map_err(|message| format!("Analysis worker could not open catalog: {message}"))?;
-    while store
-        .step()
-        .map_err(|message| format!("Analysis worker step failed: {message}"))?
-    {}
+fn drain(path: &Path) -> std::result::Result<(), &'static str> {
+    let mut store =
+        Store::open_existing(path).map_err(|_| "Analysis worker could not open catalog")?;
+    while store.step().map_err(|_| STEP_FAILURE)? {}
     Ok(())
 }
 

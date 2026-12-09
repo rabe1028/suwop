@@ -8,6 +8,9 @@ is imported transactionally on first read and retained as a recovery copy. After
 migration the SQLite database is canonical; editing the old JSON has no effect.
 Back up SQLite using its online backup mechanism (or close the app and copy the
 DB together with any WAL); copying just a live database file is not sufficient.
+On iOS the catalog directory and existing database, sidecars and legacy JSON use
+`completeUntilFirstUserAuthentication`. New SQLite files inherit the directory's
+protection, so analysis can run while locked after the first unlock.
 
 The native adapter excludes only the `models/` and `analysis/` directories from
 Apple device/iCloud backups, including existing installations. The catalog and
@@ -123,8 +126,10 @@ provider and search screen are described in [EmbeddingGemma 2](embeddinggemma2.m
 Current content visibility is projected through Rust `ContentAccess`: hidden,
 protected, removed and unknown-visibility Apple assets are excluded. This also
 invalidates jobs/results when visibility changes. Vectors of obsolete jobs remain
-in the catalog until their shard or generation is pruned, and deleted SQLite pages
-are not overwritten immediately; hiding an asset is not secure erasure. Similarity results are candidates and never authorize deletion.
+in the catalog until their shard or generation is pruned. SQLite uses
+`secure_delete=FAST` to scrub deleted content without additional page I/O. This
+does not erase old WAL frames, freelist pages or backups. Hiding an asset is not
+secure erasure. Similarity results are candidates and never authorize deletion.
 
 ## Recovery and evidence
 

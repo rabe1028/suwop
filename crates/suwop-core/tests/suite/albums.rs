@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use suwop_core::{
     albums::{
         AlbumAction, AlbumEdit, AlbumKey, AlbumMembershipExpectation, AlbumPermissions,
-        AlbumSnapshot, StoredAlbum,
+        AlbumSnapshot, AlbumView, StoredAlbum,
     },
     app::{
         ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
@@ -12,10 +12,19 @@ use suwop_core::{
     },
     domain::{
         AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
+        UnifiedPhoto,
     },
     immich::{Asset, HttpRequest, HttpResponse, Session, Version},
     trash::{AppleTrashOperation, AppleTrashOutcome},
 };
+
+pub(super) fn views(
+    snapshots: &[AlbumSnapshot],
+    photos: &[UnifiedPhoto],
+    libraries: &[LibrarySnapshot],
+) -> Vec<AlbumView> {
+    suwop_core::albums::views_for_picker(snapshots, photos, libraries, None)
+}
 
 fn photo_key() -> AssetKey {
     AssetKey {
@@ -288,7 +297,7 @@ fn same_named_albums_remain_separate_and_unavailable_snapshots_are_read_only() -
     first.access = ScanAccess::Unavailable;
     second.scope = "different".into();
     second.albums[0].key.scope.clone_from(&second.scope);
-    let views = suwop_core::albums::views(&[first, second], &[], &[]);
+    let views = views(&[first, second], &[], &[]);
     assert_eq!(views.len(), 2);
     assert_ne!(views[0].album.key, views[1].album.key);
     assert!(views.iter().any(|a| !a.album.permissions.delete));
@@ -801,7 +810,7 @@ fn indexed_album_large_library_comparison() -> Result<(), std::io::Error> {
         .collect();
     let before_seconds = start.elapsed().as_secs_f64();
     let start = Instant::now();
-    let after = suwop_core::albums::views(&state.albums, &photos, &state.snapshots);
+    let after = views(&state.albums, &photos, &state.snapshots);
     let after_seconds = start.elapsed().as_secs_f64();
     assert_eq!(
         before,

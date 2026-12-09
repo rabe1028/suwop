@@ -744,38 +744,24 @@ fn timers(
     lease_deadline: std::time::Instant,
 ) -> Command<crate::app::Effect, Event> {
     let locked = &mut model.immich_locked;
-    let remaining = locked.hard_deadline.map_or(0, |deadline| {
-        u32::try_from(
-            deadline
-                .saturating_duration_since(std::time::Instant::now())
-                .as_millis(),
-        )
-        .unwrap_or(u32::MAX)
-    });
-    let lease_ms = u32::try_from(
-        lease_deadline
-            .saturating_duration_since(std::time::Instant::now())
-            .as_millis(),
-    )
-    .unwrap_or(u32::MAX);
-    let milliseconds = lease_ms.min(remaining).min(30_000);
+    let Some(hard_deadline) = locked.hard_deadline else {
+        return close(model);
+    };
+    let now = std::time::Instant::now();
+    let remaining = |deadline: std::time::Instant, at| {
+        u32::try_from(deadline.saturating_duration_since(at).as_millis()).unwrap_or(u32::MAX)
+    };
+    let milliseconds = remaining(lease_deadline.min(hard_deadline), now).min(30_000);
     if milliseconds == 0 {
         return close(model);
     }
     locked.lease_id = locked.lease_id.wrapping_add(1);
-    locked.lease_deadline =
-        Some(std::time::Instant::now() + std::time::Duration::from_millis(u64::from(milliseconds)));
+    let expiry = now + std::time::Duration::from_millis(u64::from(milliseconds));
+    let check = now + std::time::Duration::from_millis(u64::from(milliseconds * 2 / 3));
+    locked.lease_deadline = Some(expiry);
     let grant_id = locked.grant_id.clone().unwrap_or_default();
     let generation = epoch(locked);
     let lease_id = locked.lease_id;
-    let now_ms = u64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis(),
-    )
-    .unwrap_or(u64::MAX);
-    let deadline_unix_milliseconds = now_ms.saturating_add(u64::from(milliseconds));
     Command::new(move |ctx| async move {
         let _: Result<Value, _> = io(
             &ctx,
@@ -783,8 +769,7 @@ fn timers(
                 grant_id: grant_id.clone(),
                 generation,
                 lease_id,
-                milliseconds,
-                deadline_unix_milliseconds,
+                milliseconds: remaining(expiry, std::time::Instant::now()),
             },
         )
         .await;
@@ -794,9 +779,7 @@ fn timers(
                 grant_id,
                 generation,
                 lease_id,
-                milliseconds: milliseconds.saturating_mul(2) / 3,
-                deadline_unix_milliseconds: now_ms
-                    .saturating_add(u64::from(milliseconds.saturating_mul(2) / 3)),
+                milliseconds: remaining(check, std::time::Instant::now()),
             },
         )
         .await;
@@ -1784,14 +1767,18 @@ impl VisibilitySession {
         status(ctx, &self.generation, self.expected, &self.session).await?;
         self.valid()
     }
-    fn visibility_deadline(&self) -> Result<u64, String> {
-        let remaining = self
-            .hard_deadline
+    fn visibility_remaining(&self) -> Result<std::time::Duration, String> {
+        self.hard_deadline
             .min(self.lease_deadline)
             .checked_duration_since(std::time::Instant::now())
-            .ok_or(ERROR)?;
+            .ok_or_else(|| ERROR.into())
+    }
+    fn visibility_remaining_milliseconds(&self) -> Result<u64, String> {
+        u64::try_from(self.visibility_remaining()?.as_millis()).map_err(|_| ERROR.into())
+    }
+    fn visibility_deadline(&self) -> Result<u64, String> {
         let deadline = std::time::SystemTime::now()
-            .checked_add(remaining)
+            .checked_add(self.visibility_remaining()?)
             .ok_or(ERROR)?
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| ERROR)?
@@ -1817,7 +1804,7 @@ impl VisibilitySession {
             );
             request.immich_visibility_authorization =
                 Some(crate::immich_visibility::ImmichVisibilityAuthorization {
-                    deadline_unix_milliseconds: self.visibility_deadline()?,
+                    remaining_milliseconds: self.visibility_remaining_milliseconds()?,
                     operation_id: permit.step_id().into(),
                     grant_id: self.grant_id.clone(),
                     scene_id: self.scene_id.clone(),
@@ -1858,7 +1845,7 @@ impl VisibilitySession {
         );
         request.immich_visibility_authorization =
             Some(crate::immich_visibility::ImmichVisibilityAuthorization {
-                deadline_unix_milliseconds: self.visibility_deadline()?,
+                remaining_milliseconds: self.visibility_remaining_milliseconds()?,
                 operation_id: operation.id.clone(),
                 grant_id: self.grant_id.clone(),
                 scene_id: self.scene_id.clone(),

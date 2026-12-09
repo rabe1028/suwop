@@ -111,7 +111,11 @@ def committed_test_errors(output):
     messages = set(ERROR_LITERAL.findall(output))
     if not messages:
         return []
-    paths = [TEST_ROOT / "immich_live.rs", *(TEST_ROOT / "immich_live").rglob("*.rs")]
+    paths = [
+        TEST_ROOT / "immich_live.rs",
+        TEST_ROOT / "immich_archive/live.rs",
+        *(TEST_ROOT / "immich_live").rglob("*.rs"),
+    ]
     source = "\n".join(path.read_text() for path in paths)
     return sorted(message for message in messages if f'"{message}"' in source)[:32]
 

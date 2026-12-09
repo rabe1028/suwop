@@ -399,6 +399,7 @@ impl Shell {
                     .ok_or("visibility permit")?;
                 assert!([GRANT, NEXT].contains(&permit.grant_id.as_str()));
                 assert_eq!(permit.scene_id, SCENE);
+                assert!((1..=30_000).contains(&permit.remaining_milliseconds));
                 assert!([OP, NEXT].contains(&permit.operation_id.as_str()));
                 self.writes += 1;
                 assert!(self.disk.as_ref().is_some_and(|d| {
@@ -1923,24 +1924,25 @@ fn old_release_pin_direct_video_lock_and_unlock_never_confirm_persist_or_write()
 #[path = "immich_visibility/selected_observation.rs"]
 mod selected_observation;
 
-#[path = "immich_visibility/write_contract.rs"]
+#[path = "immich_locked/write_contract.rs"]
 mod write_contract;
 
-#[path = "immich_visibility/ordinary_selected.rs"]
+#[path = "ordinary_selected/read_proof.rs"]
 mod ordinary_selected;
 
-#[path = "immich_visibility/selected_video.rs"]
+#[path = "immich_locked/video/visibility.rs"]
 mod selected_video;
 
-#[path = "immich_visibility/live_discovery.rs"]
+#[path = "immich_locked/live/discovery.rs"]
 mod live_discovery;
-#[path = "immich_visibility/live_resources.rs"]
+#[path = "immich_live_resources/inspect.rs"]
 mod live_resources;
 
-#[path = "immich_visibility/paired_read.rs"]
+#[path = "immich_locked/live/paired_read.rs"]
 mod paired_read;
 
-#[path = "immich_visibility/private_media_capture.rs"]
+#[path = "private_media_capture/visibility.rs"]
 mod private_media_capture;
 
+#[path = "immich_live_writes/live_placement.rs"]
 mod live_placement;

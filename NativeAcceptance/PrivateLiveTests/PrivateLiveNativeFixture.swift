@@ -206,18 +206,14 @@ import SuwopShell
 
     private func schedule(_ data: JSONValue, expiry: Bool, receivedAt receipt: ShellOperation.Receipt) throws {
         let grant = try data["grantID"].decode(String.self), generation = try data["generation"].decode(Int64.self)
-        let lease = try data["leaseID"].decode(Int64.self),
-            deadline = try data["deadlineUnixMilliseconds"].decode(Int64.self)
-        let delay = try data["milliseconds"].decode(Int64.self)
-        let anchored = NativeSubmissionGate.AnchoredDeadline(
-            unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay)
-        )
+        let lease = try data["leaseID"].decode(Int64.self)
+        let deadline = try receipt.deadline(remainingMilliseconds: data["milliseconds"].decode(Int64.self))
         if expiry {
-            manager.deadline(grantID: grant, generation: generation, leaseID: lease, deadline: anchored)
+            manager.deadline(grantID: grant, generation: generation, leaseID: lease, deadline: deadline)
         }
         let id = UUID(), captured = timerEpoch
         timers[id] = Task { @MainActor [weak self] in
-            do { try await ContinuousClock().sleep(until: anchored.monotonic, tolerance: .zero) } catch { return }
+            do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) } catch { return }
             guard let self, timerEpoch == captured, !Task.isCancelled,
                   projection?.grantID == grant, projection?.generation == generation,
                   projection?.leaseID == lease else { return }

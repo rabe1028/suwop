@@ -2058,16 +2058,16 @@ public struct ImmichVisibilityActionHint: Codable, Sendable {
 }
 
 public struct ImmichVisibilityAuthorization: Codable, Sendable {
-    public var deadlineUnixMilliseconds: Int64
     public var generation: Int64
     public var grantID: String
     public var operationID: String
+    public var remainingMilliseconds: Int64
     public var sceneID: String
-    public init(deadlineUnixMilliseconds: Int64, generation: Int64, grantID: String, operationID: String, sceneID: String) {
-        self.deadlineUnixMilliseconds = deadlineUnixMilliseconds
+    public init(generation: Int64, grantID: String, operationID: String, remainingMilliseconds: Int64, sceneID: String) {
         self.generation = generation
         self.grantID = grantID
         self.operationID = operationID
+        self.remainingMilliseconds = remainingMilliseconds
         self.sceneID = sceneID
     }
 }

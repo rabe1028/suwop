@@ -11,7 +11,7 @@ use suwop_core::{
     app::SavedLibrary,
     domain::{AssetKey, PhotoResource, Provider, ResourceRole, ScanAccess},
 };
-use suwop_local_store::{Store, wake};
+use suwop_local_store::{Command, Request, Store, dispatch, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 fn observe_asset_writes(root: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let db = rusqlite::Connection::open(root.join("catalog.sqlite3"))?;
@@ -440,7 +440,7 @@ fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("CREATE TRIGGER fail_index BEFORE INSERT ON index_vectors BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
+    db.execute_batch("CREATE TRIGGER fail_index BEFORE INSERT ON index_vectors BEGIN SELECT RAISE(ABORT,'/private/catalog/IMG_1234.jpg'); END;")?;
     assert!(store.step().is_err());
     assert_eq!(
         db.query_row("SELECT count(*) FROM index_vectors", [], |r| r
@@ -449,7 +449,23 @@ fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
     );
     let status = store.status()?;
     assert_eq!(status[0].state, "paused");
-    assert!(status[0].error.is_some());
+    assert_eq!(
+        status[0].error.as_deref(),
+        Some("Analysis worker step failed")
+    );
+    assert_eq!(
+        db.query_row("SELECT error FROM generations", [], |row| row
+            .get::<_, String>(0))?,
+        "Analysis worker step failed"
+    );
+    db.execute(
+        "UPDATE generations SET error='/private/catalog/IMG_1234.jpg'",
+        [],
+    )?;
+    assert_eq!(
+        store.status()?[0].error.as_deref(),
+        Some("Analysis worker step failed")
+    );
     store.persist(&state(3))?;
     assert_eq!(
         store.read()?.ok_or("missing state")?.snapshots[0]
@@ -491,14 +507,11 @@ fn background_step_failure_is_visible_without_replaying_jobs() -> Result {
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("CREATE TRIGGER fail_claim BEFORE INSERT ON shards BEGIN SELECT RAISE(ABORT,'injected claim failure'); END;")?;
+    db.execute_batch("CREATE TRIGGER fail_claim BEFORE INSERT ON shards BEGIN SELECT RAISE(ABORT,'/private/catalog/IMG_1234.jpg'); END;")?;
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
-        status
-            .error
-            .as_deref()
-            .is_some_and(|message| message.contains("injected claim failure"))
+        status.error.as_deref() == Some("Analysis worker step failed")
     })?;
     db.execute_batch("DROP TRIGGER fail_claim;")?;
     std::thread::sleep(Duration::from_millis(100));
@@ -525,11 +538,17 @@ fn background_open_failure_is_visible_in_status() -> Result {
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
-        status
-            .error
-            .as_deref()
-            .is_some_and(|message| message.contains("no such table: pending_cleanup"))
+        status.error.as_deref() == Some("Analysis worker could not open catalog")
     })?;
+    assert_eq!(
+        dispatch(Request {
+            root: root.path().display().to_string(),
+            command: Command::Status,
+        })
+        .err()
+        .as_deref(),
+        Some("Local catalog could not be opened")
+    );
     db.execute_batch("ALTER TABLE withheld_cleanup RENAME TO pending_cleanup;")?;
     wake(root.path())?;
     wait_for_worker(&store, |status| {
@@ -716,7 +735,7 @@ fn v1_migration_preserves_queued_vectors_and_library() -> Result {
     // Also exercise an untouched v1 catalog without incremental vacuum enabled.
     let empty = tempfile::tempdir()?;
     let legacy = rusqlite::Connection::open(empty.path().join("catalog.sqlite3"))?;
-    legacy.execute_batch(include_str!("fixtures/schema-v1.sql"))?;
+    legacy.execute_batch(include_str!("../src/migration-v1.sql"))?;
     let mut migrated = Store::open(empty.path())?;
     migrated.persist(&state(1))?;
     assert_eq!(

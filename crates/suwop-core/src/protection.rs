@@ -266,11 +266,6 @@ fn current_asset<'a>(model: &'a Model, key: &AssetKey) -> Option<&'a StoredAsset
     }
     Some(*asset)
 }
-#[must_use]
-pub fn ordinary_state(model: &Model) -> SavedLibrary {
-    ordinary_state_view(model).into_owned()
-}
-
 pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLibrary> {
     // Most snapshots have no pending denial. Borrow the canonical state rather
     // than copying every asset for each read-only projection.

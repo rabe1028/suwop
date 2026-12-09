@@ -167,14 +167,6 @@ fn favorite(photo: &UnifiedPhoto) -> bool {
 fn video(photo: &UnifiedPhoto) -> bool {
     has_role(photo, ResourceRole::Video) && !has_role(photo, ResourceRole::LiveVideo)
 }
-fn date(photo: &UnifiedPhoto) -> Option<f64> {
-    photo
-        .assets
-        .iter()
-        .filter_map(|a| a.captured_at)
-        .filter(|d| d.is_finite())
-        .max_by(f64::total_cmp)
-}
 fn name(photo: &UnifiedPhoto) -> String {
     photo
         .assets
@@ -215,22 +207,8 @@ fn matches_query(
     }
     tokens.iter().all(|token| haystack.contains(token))
 }
-#[must_use]
-pub fn browse(photos: &[UnifiedPhoto], options: &BrowserOptions) -> BrowserView {
-    let dates = photos.iter().map(|p| (photo_id(p), date(p))).collect();
-    browse_with_dates(photos, options, &dates)
-}
 /// The application passes the selected copy's date, including an explicit
 /// unknown. Never borrow a different copy's date for search or sorting.
-#[must_use]
-pub fn browse_with_dates(
-    photos: &[UnifiedPhoto],
-    options: &BrowserOptions,
-    dates: &BTreeMap<String, Option<f64>>,
-) -> BrowserView {
-    browse_with_descriptions(photos, options, dates, &BTreeMap::new())
-}
-
 #[must_use]
 pub fn browse_with_descriptions(
     photos: &[UnifiedPhoto],

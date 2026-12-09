@@ -1,3 +1,4 @@
+use super::albums::views;
 use suwop_core::{
     albums::*,
     domain::{AssetKey, Provider, ScanAccess},

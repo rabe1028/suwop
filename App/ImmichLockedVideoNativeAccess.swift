@@ -60,7 +60,7 @@ import SuwopShell
     var prepareLeaseID: String?
     private var prepareOperationID: UUID?
     private var displayLeaseID: Int64?
-    private var displaySubmissionDeadline: (leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline)?
+    private var displaySubmissionDeadline: (leaseID: Int64, deadline: ContinuousClock.Instant)?
     var currentGrantID: String?
     var currentGeneration: Int64?
     var currentAccess: ImmichLockedVideoAccess?
@@ -138,24 +138,22 @@ import SuwopShell
     }
 
     func deadline(
-        grantID: String, generation: Int64, leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline
+        grantID: String, generation: Int64, leaseID: Int64, deadline: ContinuousClock.Instant
     ) {
         guard active, currentGrantID == grantID, currentGeneration == generation,
-              displayLeaseID == leaseID else { return }
-        if displaySubmissionDeadline?.leaseID != leaseID {
-            displaySubmissionDeadline = (leaseID, deadline)
-        }
+              displayLeaseID == leaseID, displaySubmissionDeadline?.leaseID != leaseID else { return }
+        displaySubmissionDeadline = (leaseID, deadline)
     }
 
     func displaySubmissionPermit() throws -> NativeSubmissionPermit {
         guard let displaySubmissionDeadline else { throw CancellationError() }
-        return submission.permit(.lockedExpiring(displaySubmissionDeadline.deadline))
+        return submission.permit(.monotonicExpiring(displaySubmissionDeadline.deadline))
     }
 
     func displayDeadlineIsCurrent(expectedLeaseID: Int64? = nil) -> Bool {
         guard let timer = displaySubmissionDeadline, timer.leaseID == displayLeaseID,
               expectedLeaseID == nil || expectedLeaseID == timer.leaseID else { return false }
-        return submission.isMonotonicCurrent(timer.deadline)
+        return submission.isCurrent(timer.deadline)
     }
 
     func receive(_ view: ImmichLockedView) {
@@ -233,7 +231,8 @@ import SuwopShell
         _ pending: ImmichLockedVideoPending, receivedAt: ShellOperation.Receipt
     ) async throws -> ImmichLockedVideoStorageFacts {
         let freshness = NativeSubmissionGate.AnchoredDeadline(
-            unixMilliseconds: receivedAt.unixMilliseconds + 10000, receivedAt: receivedAt
+            unixMilliseconds: receivedAt.unixMilliseconds + 10000,
+            monotonic: receivedAt.deadline(remainingMilliseconds: 10000)
         )
         let operation = try beginOperation(pending)
         defer { finishOperation(operation) }

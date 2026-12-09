@@ -4,10 +4,12 @@ use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
     domain::{
-        AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
-        ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent, TransferPhase,
+        AppleVisibility, AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider,
+        ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent,
+        TransferPhase,
     },
     immich::{HttpResponse, Session, Version},
+    protection::PersistentProtectedEntry,
     workflow::HashResult,
 };
 
@@ -561,22 +563,39 @@ fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), 
     Ok(())
 }
 
+fn index_assets(
+    source: &StoredAsset,
+    items: usize,
+) -> (Vec<StoredAsset>, PersistentProtectedEntry) {
+    let unindexed = |id: String| {
+        let mut asset = source.clone();
+        asset.key.asset_id = id;
+        asset.resources[0].sha1 = None;
+        asset
+    };
+    let mut assets: Vec<_> = (0..items).map(|n| unindexed(n.to_string())).collect();
+    let mut hidden = unindexed("hidden".into());
+    hidden.apple_visibility = AppleVisibility::Hidden;
+    let duplicate = unindexed("duplicate".into());
+    let protected = unindexed("protected".into());
+    let entry = PersistentProtectedEntry {
+        id: "entry".into(),
+        key: protected.key.clone(),
+    };
+    assets.extend([hidden, duplicate.clone(), duplicate, protected]);
+    (assets, entry)
+}
+
 #[test]
-fn index_publishes_full_state_only_at_durable_checkpoints() -> Result<(), String> {
+fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), String> {
     const ITEMS: usize = 45;
     let Shell { source, .. } = Shell::new();
-    let assets = (0..ITEMS)
-        .map(|n| {
-            let mut asset = source.assets[0].clone();
-            asset.key.asset_id = n.to_string();
-            asset.resources[0].sha1 = None;
-            asset
-        })
-        .collect();
+    let (assets, protected_entry) = index_assets(&source.assets[0], ITEMS);
     let mut model = Model {
         state: SavedLibrary {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
+            protected_entries: vec![protected_entry],
             snapshots: vec![LibrarySnapshot {
                 provider: Provider::Apple,
                 scope: "apple".into(),
@@ -618,6 +637,7 @@ fn index_publishes_full_state_only_at_durable_checkpoints() -> Result<(), String
                 ShellOperation::Workspace { .. } => json!("/tmp/test-workspace"),
                 ShellOperation::AppleExport { keys, .. } => {
                     assert_eq!(keys.len(), 1);
+                    assert!(keys[0].asset_id.parse::<usize>().is_ok_and(|n| n < ITEMS));
                     let mut export = source.clone();
                     export.assets[0].key = keys[0].clone();
                     serde_json::to_value(&export).map_err(|e| e.to_string())?

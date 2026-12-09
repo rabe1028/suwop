@@ -110,7 +110,7 @@ final class PrivateMediaDeadlineTests: XCTestCase {
         let pending = videoPending()
         let manager = ImmichLockedVideoNativeAccess(
             consumerRegistry: PrivateMediaConsumerRegistry(),
-            submission: NativeSubmissionGate(monotonicNow: clock.monotonicNow, wallClockNow: clock.wallNow)
+            submission: NativeSubmissionGate(monotonicNow: clock.monotonicNow)
         )
         manager.activate(sceneID: pending.sceneID)
         manager.expect(requestID: pending.requestID)
@@ -135,12 +135,17 @@ final class PrivateMediaDeadlineTests: XCTestCase {
         defer { manager.invalidate() }
 
         clock.move(to: 500, wallOffset: -60000)
-        manager.deadline(grantID: pending.grantID, generation: pending.generation, leaseID: 2, deadline: deadline)
         manager.deadline(
             grantID: pending.grantID,
             generation: pending.generation,
             leaseID: 2,
-            deadline: clock.deadline()
+            deadline: deadline.monotonic
+        )
+        manager.deadline(
+            grantID: pending.grantID,
+            generation: pending.generation,
+            leaseID: 2,
+            deadline: clock.deadline().monotonic
         )
         var attached = 0
         clock.move(to: 999, wallOffset: 60000)
@@ -183,12 +188,17 @@ final class PrivateMediaDeadlineTests: XCTestCase {
         }
         let deadline = clock.deadline()
         clock.move(to: 500, wallOffset: -60000)
-        manager.deadline(grantID: pending.grantID, generation: pending.generation, leaseID: 2, deadline: deadline)
         manager.deadline(
             grantID: pending.grantID,
             generation: pending.generation,
             leaseID: 2,
-            deadline: clock.deadline()
+            deadline: deadline.monotonic
+        )
+        manager.deadline(
+            grantID: pending.grantID,
+            generation: pending.generation,
+            leaseID: 2,
+            deadline: clock.deadline().monotonic
         )
 
         clock.move(to: 999, wallOffset: 60000)
@@ -257,7 +267,10 @@ final class PrivateMediaDeadlineTests: XCTestCase {
 extension NativeSubmissionGate.AnchoredDeadline {
     static func testDeadline(afterMilliseconds: Int64 = 10000) -> Self {
         let receipt = ShellOperation.Receipt()
-        return .init(unixMilliseconds: receipt.unixMilliseconds + afterMilliseconds, receivedAt: receipt)
+        return .init(
+            unixMilliseconds: receipt.unixMilliseconds + afterMilliseconds,
+            monotonic: receipt.deadline(remainingMilliseconds: afterMilliseconds)
+        )
     }
 }
 
@@ -273,13 +286,11 @@ private final class DeadlineClock: Sendable {
         receipt().monotonic
     }
 
-    func wallNow() -> Int64 {
-        receipt().unixMilliseconds
-    }
-
     func deadline() -> NativeSubmissionGate.AnchoredDeadline {
         let receipt = receipt()
-        return .init(unixMilliseconds: receipt.unixMilliseconds + 1000, receivedAt: receipt)
+        return .init(
+            unixMilliseconds: receipt.unixMilliseconds + 1000, monotonic: receipt.deadline(remainingMilliseconds: 1000)
+        )
     }
 
     private func receipt() -> ShellOperation.Receipt {

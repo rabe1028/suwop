@@ -12,7 +12,8 @@ import SuwopShell
                 data["pending"].decode(ImmichLockedLivePending.self),
                 deadline: .init(
                     unixMilliseconds: data["quoteDeadlineUnixMilliseconds"].decode(Int64.self),
-                    receivedAt: receivedAt
+                    monotonic: receivedAt
+                        .deadline(remainingMilliseconds: data["remainingMilliseconds"].decode(Int64.self))
                 )
             ))
         case .readImmichLockedLiveMember: return try await .from(access.read(
