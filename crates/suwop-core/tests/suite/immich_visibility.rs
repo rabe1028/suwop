@@ -399,6 +399,7 @@ impl Shell {
                     .ok_or("visibility permit")?;
                 assert!([GRANT, NEXT].contains(&permit.grant_id.as_str()));
                 assert_eq!(permit.scene_id, SCENE);
+                assert!((1..=30_000).contains(&permit.remaining_milliseconds));
                 assert!([OP, NEXT].contains(&permit.operation_id.as_str()));
                 self.writes += 1;
                 assert!(self.disk.as_ref().is_some_and(|d| {

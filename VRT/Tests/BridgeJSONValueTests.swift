@@ -12,7 +12,7 @@ final class BridgeJSONValueTests: XCTestCase {
                     {"id":1,"effect":{"Io":{"type":"releaseImmichLockedVideos","data":{"generation":\(generation)}}}},
                     {"id":2,"effect":{"Io":{"type":"scheduleImmichLockedCheck","data":{
                         "grantID":"synthetic-grant","generation":\(generation),"leaseID":1,
-                        "milliseconds":20000,"deadlineUnixMilliseconds":2000000000000
+                        "milliseconds":20000
                     }}}},
                     {"id":3,"effect":{"Io":{"type":"appleScan","data":{"scope":"synthetic","permission":false}}}},
                     {"id":4,"effect":{"Io":{"type":"appleScan","data":{"scope":"synthetic","permission":true}}}}

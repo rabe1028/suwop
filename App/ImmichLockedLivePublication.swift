@@ -19,7 +19,6 @@ extension ImmichLockedLiveNativeAccess {
               try PrivateLiveBinding.canonical(projection.lease) == PrivateLiveBinding.canonical(lease),
               previousLeaseID > 0, !overflow, lease.leaseID == successorID,
               lease.extensionMilliseconds > 0, lease.remainingMilliseconds > 0,
-              lease.deadlineUnixMilliseconds > 0,
               owner.acquisition != nil || previousLeaseID == 1 else { throw CancellationError() }
         let acquisition = try controller(owner, initial: ticket.initialAcquisitionLease)
         try acquisition.renew(

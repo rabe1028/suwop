@@ -1,24 +1,19 @@
 import Foundation
 import os
-import SuwopShell
 
 /// Serializes local revocation with the native network task's actual submission.
 final class NativeSubmissionGate: Sendable {
     enum Kind: Sendable {
         case epochOnly
         case monotonicExpiring(ContinuousClock.Instant)
-        case lockedExpiring(AnchoredDeadline)
     }
 
     struct AnchoredDeadline: Equatable, Sendable {
         let monotonic: ContinuousClock.Instant
         let unixMilliseconds: Int64
 
-        init(unixMilliseconds: Int64, receivedAt receipt: ShellOperation.Receipt, maximumWindow: Duration? = nil) {
-            let (remaining, overflow) = unixMilliseconds.subtractingReportingOverflow(receipt.unixMilliseconds)
-            let window = Duration.milliseconds(overflow ? 0 : max(0, remaining))
-            let duration = maximumWindow.map { max(.zero, min(window, $0)) } ?? window
-            monotonic = receipt.monotonic + duration
+        init(unixMilliseconds: Int64, monotonic: ContinuousClock.Instant) {
+            self.monotonic = monotonic
             self.unixMilliseconds = unixMilliseconds
         }
 
@@ -29,28 +24,21 @@ final class NativeSubmissionGate: Sendable {
 
     private let epoch = OSAllocatedUnfairLock(initialState: UUID())
     private let monotonicNow: @Sendable () -> ContinuousClock.Instant
-    private let wallClockNow: @Sendable () -> Int64
 
-    init(
-        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-        wallClockNow: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
-    ) {
+    init(monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.monotonicNow = monotonicNow
-        self.wallClockNow = wallClockNow
     }
 
     func invalidate() {
         epoch.withLock { $0 = UUID() }
     }
 
-    func requireCurrent(_ deadline: AnchoredDeadline) throws {
-        guard isMonotonicCurrent(deadline), wallClockNow() < deadline.unixMilliseconds else {
-            throw CancellationError()
-        }
+    func requireCurrent(_ deadline: ContinuousClock.Instant) throws {
+        guard isCurrent(deadline) else { throw CancellationError() }
     }
 
-    func isMonotonicCurrent(_ deadline: AnchoredDeadline) -> Bool {
-        deadline.isCurrent(at: monotonicNow())
+    func isCurrent(_ deadline: ContinuousClock.Instant) -> Bool {
+        monotonicNow() < deadline
     }
 
     func permit(for window: Duration) -> NativeSubmissionPermit {
@@ -67,8 +55,6 @@ final class NativeSubmissionGate: Sendable {
             switch kind {
             case .epochOnly: break
             case let .monotonicExpiring(deadline):
-                guard monotonicNow() < deadline else { throw CancellationError() }
-            case let .lockedExpiring(deadline):
                 try requireCurrent(deadline)
             }
             action()
