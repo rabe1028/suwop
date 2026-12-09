@@ -273,6 +273,10 @@ public struct ShellOperation: Decodable, Sendable {
             self.monotonic = monotonic
             self.unixMilliseconds = unixMilliseconds
         }
+
+        public func deadline(remainingMilliseconds: Int64) -> ContinuousClock.Instant {
+            monotonic + .milliseconds(max(0, remainingMilliseconds))
+        }
     }
 
     public var type: String

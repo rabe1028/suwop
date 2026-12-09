@@ -7,7 +7,7 @@ extension ImmichLockedLiveNativeAccess {
         let grantID: String
         let generation: Int64
         let leaseID: Int64
-        let deadline: NativeSubmissionGate.AnchoredDeadline
+        let deadline: ContinuousClock.Instant
     }
 
     struct Attachment {
@@ -19,9 +19,9 @@ extension ImmichLockedLiveNativeAccess {
 
     /// The actual C1 timer is the display lease. Acquisition deadlines never authorize display.
     func deadline(
-        grantID: String, generation: Int64, leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline
+        grantID: String, generation: Int64, leaseID: Int64, deadline: ContinuousClock.Instant
     ) {
-        guard generation >= 0, leaseID > 0, deadline.unixMilliseconds > 0 else { return }
+        guard generation >= 0, leaseID > 0 else { return }
         let stale = displayLease.map {
             $0.grantID == grantID && $0.generation == generation && $0.leaseID >= leaseID
         } ?? false
@@ -37,7 +37,7 @@ extension ImmichLockedLiveNativeAccess {
         displayExpiry = Task { @MainActor [weak self] in
             // Without zero tolerance the timer may fire late by about 7% of the wait
             // (666 ms for 10 s, measured), leaving a protected Live Photo shown after its deadline.
-            do { try await ContinuousClock().sleep(until: lease.deadline.monotonic, tolerance: .zero) } catch { return }
+            do { try await ContinuousClock().sleep(until: lease.deadline, tolerance: .zero) } catch { return }
             guard let self, displayLease == lease else { return }
             let captured = owners.values.filter {
                 $0.issued.grantID == lease.grantID && $0.issued.generation == lease.generation && !$0.retired
@@ -104,7 +104,7 @@ extension ImmichLockedLiveNativeAccess {
               try PrivateLiveBinding.canonical(receipt) == PrivateLiveBinding.canonical(access),
               let lease = displayLease, lease.grantID == access.pending.grantID,
               lease.generation == access.pending.generation, lease.leaseID == leaseID,
-              displayViewLeaseID == leaseID, lease.deadline.isCurrent(at: monotonicNow())
+              displayViewLeaseID == leaseID, monotonicNow() < lease.deadline
         else { throw CancellationError() }
     }
 }

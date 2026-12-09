@@ -8,19 +8,19 @@ final class PrivateLiveDisplayDeadlineTests: XCTestCase {
         try await withPublishedSurface { fixture, manager, view in
             let lease = try XCTUnwrap(manager.displayLease)
             XCTAssertFalse(fixture.timers.timers.isEmpty)
-            XCTAssertGreaterThan(lease.deadline.monotonic, .now)
+            XCTAssertGreaterThan(lease.deadline, .now)
             let publication = try XCTUnwrap(manager.currentAccess)
             // The production session's timer effects remain held by fixture.timers.
             // Only the native watchdog can clear this already-assigned PhotoKit object here.
-            try await ContinuousClock().sleep(until: lease.deadline.monotonic.advanced(by: .seconds(-1)))
-            XCTAssertLessThan(ContinuousClock.now, lease.deadline.monotonic)
+            try await ContinuousClock().sleep(until: lease.deadline.advanced(by: .seconds(-1)))
+            XCTAssertLessThan(ContinuousClock.now, lease.deadline)
             XCTAssertEqual(
                 try PrivateLiveBinding.canonical(XCTUnwrap(manager.currentAccess)),
                 try PrivateLiveBinding.canonical(publication)
             )
             XCTAssertNotNil(view.livePhoto)
             XCTAssertTrue(manager.displayCurrent(publication))
-            try await ContinuousClock().sleep(until: lease.deadline.monotonic.advanced(by: .milliseconds(100)))
+            try await ContinuousClock().sleep(until: lease.deadline.advanced(by: .milliseconds(100)))
             XCTAssertNil(view.livePhoto)
             XCTAssertTrue(view.isMuted)
             XCTAssertNil(manager.currentAccess)
@@ -37,14 +37,13 @@ final class PrivateLiveDisplayDeadlineTests: XCTestCase {
             try fixture.check()
             try await fixture.settle(stage: "genuine-successor-display-timer-installed") {
                 guard let lease = manager.displayLease else { return false }
-                return lease.leaseID > first.leaseID && lease.deadline.monotonic > first.deadline.monotonic
+                return lease.leaseID > first.leaseID && lease.deadline > first.deadline
             }
             let successor = try XCTUnwrap(manager.displayLease)
             XCTAssertEqual(successor.grantID, first.grantID)
             XCTAssertEqual(successor.generation, first.generation)
-            XCTAssertGreaterThan(successor.deadline.unixMilliseconds, first.deadline.unixMilliseconds)
-            try await ContinuousClock().sleep(until: first.deadline.monotonic.advanced(by: .milliseconds(100)))
-            XCTAssertLessThan(ContinuousClock.now, successor.deadline.monotonic)
+            try await ContinuousClock().sleep(until: first.deadline.advanced(by: .milliseconds(100)))
+            XCTAssertLessThan(ContinuousClock.now, successor.deadline)
             XCTAssertNotNil(view.livePhoto)
             XCTAssertEqual(
                 try PrivateLiveBinding.canonical(XCTUnwrap(manager.currentAccess)),
@@ -52,8 +51,8 @@ final class PrivateLiveDisplayDeadlineTests: XCTestCase {
             )
             XCTAssertTrue(manager.displayCurrent(publication))
             XCTAssertEqual(manager.displayLease?.leaseID, successor.leaseID)
-            try await ContinuousClock().sleep(until: successor.deadline.monotonic.advanced(by: .seconds(-1)))
-            XCTAssertLessThan(ContinuousClock.now, successor.deadline.monotonic)
+            try await ContinuousClock().sleep(until: successor.deadline.advanced(by: .seconds(-1)))
+            XCTAssertLessThan(ContinuousClock.now, successor.deadline)
             XCTAssertEqual(
                 try PrivateLiveBinding.canonical(XCTUnwrap(manager.currentAccess)),
                 try PrivateLiveBinding.canonical(publication)
@@ -61,7 +60,7 @@ final class PrivateLiveDisplayDeadlineTests: XCTestCase {
             XCTAssertNotNil(view.livePhoto)
             XCTAssertTrue(manager.displayCurrent(publication))
             XCTAssertEqual(manager.displayLease?.leaseID, successor.leaseID)
-            try await ContinuousClock().sleep(until: successor.deadline.monotonic.advanced(by: .milliseconds(100)))
+            try await ContinuousClock().sleep(until: successor.deadline.advanced(by: .milliseconds(100)))
             XCTAssertNil(view.livePhoto)
             XCTAssertTrue(view.isMuted)
             XCTAssertNil(manager.currentAccess)

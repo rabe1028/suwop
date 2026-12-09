@@ -147,7 +147,7 @@ pub struct ImmichVisibilityPrompt {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityAuthorization {
-    pub deadline_unix_milliseconds: u64,
+    pub remaining_milliseconds: u64,
     #[serde(rename = "operationID")]
     pub operation_id: String,
     #[serde(rename = "grantID")]

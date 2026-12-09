@@ -6,7 +6,7 @@ struct ImmichLockedTimer: Sendable {
     let grantID: String
     let generation: Int64
     let leaseID: Int64
-    let deadline: NativeSubmissionGate.AnchoredDeadline
+    let deadline: ContinuousClock.Instant
 }
 
 extension AppleShell {
@@ -48,11 +48,7 @@ extension AppleShell {
                 grantID: data["grantID"].decode(String.self),
                 generation: data["generation"].decode(Int64.self),
                 leaseID: data["leaseID"].decode(Int64.self),
-                deadline: .init(
-                    unixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self),
-                    receivedAt: operation.receipt,
-                    maximumWindow: .milliseconds(data["milliseconds"].decode(Int64.self))
-                )
+                deadline: operation.receipt.deadline(remainingMilliseconds: data["milliseconds"].decode(Int64.self))
             ))
             return .null
         default: throw SuwopError("未知の Immich ロック写真の入出力です。")

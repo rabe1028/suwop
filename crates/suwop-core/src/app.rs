@@ -174,6 +174,8 @@ pub enum ShellOperation {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         #[serde(rename = "quoteDeadlineUnixMilliseconds")]
         quote_deadline_unix_milliseconds: u64,
+        #[serde(rename = "remainingMilliseconds")]
+        remaining_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedLiveMember {
@@ -349,8 +351,6 @@ pub enum ShellOperation {
         #[serde(rename = "leaseID")]
         lease_id: u64,
         milliseconds: u32,
-        #[serde(rename = "deadlineUnixMilliseconds")]
-        deadline_unix_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedCheck {
@@ -360,8 +360,6 @@ pub enum ShellOperation {
         #[serde(rename = "leaseID")]
         lease_id: u64,
         milliseconds: u32,
-        #[serde(rename = "deadlineUnixMilliseconds")]
-        deadline_unix_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AuthenticateProtected {

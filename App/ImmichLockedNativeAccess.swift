@@ -208,10 +208,7 @@ import SuwopShell
         _ authorization: ImmichVisibilityAuthorization, receivedAt receipt: ShellOperation.Receipt
     ) async throws -> NativeSubmissionPermit {
         guard phase == .active, sceneID == authorization.sceneID, let currentView else { throw CancellationError() }
-        let deadline = NativeSubmissionGate.AnchoredDeadline(
-            unixMilliseconds: authorization.deadlineUnixMilliseconds,
-            receivedAt: receipt
-        )
+        let deadline = receipt.deadline(remainingMilliseconds: authorization.remainingMilliseconds)
         let captured = epoch
         let view = try await currentView()
         guard epoch == captured, phase == .active, sceneID == authorization.sceneID,
@@ -219,7 +216,7 @@ import SuwopShell
               view.grantID == authorization.grantID, view.generation == authorization.generation
         else { throw CancellationError() }
         try submissionGate.requireCurrent(deadline)
-        return submissionGate.permit(.lockedExpiring(deadline))
+        return submissionGate.permit(.monotonicExpiring(deadline))
     }
 
     func release(stagedID: String) {
