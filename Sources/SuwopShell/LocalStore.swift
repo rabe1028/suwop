@@ -8,7 +8,7 @@ public final class LocalStore: Sendable {
     private let analysis = DispatchQueue(label: "suwop.analysis-query", qos: .utility)
 
     public init(root: URL) throws {
-        try Self.prepareDerivedDirectories(root: root)
+        try Self.prepareDirectories(root: root)
         self.root = root.path
     }
 
@@ -17,10 +17,16 @@ public final class LocalStore: Sendable {
         URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent("models", isDirectory: true)
     }
 
-    /// Native backup attributes apply only to reproducible files, never the catalog root.
-    private static func prepareDerivedDirectories(root: URL) throws {
+    private static func prepareDirectories(root: URL) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        #if os(iOS) && !targetEnvironment(simulator)
+            // The catalog and new SQLite sidecars inherit this class before Rust opens the database.
+            try setCatalogProtection(at: root, mayBeAbsent: false)
+            for name in ["catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm", "library-v1.json"] {
+                try setCatalogProtection(at: root.appendingPathComponent(name), mayBeAbsent: true)
+            }
+        #endif
         for name in ["models", "analysis"] {
             var directory = root.appendingPathComponent(name, isDirectory: true)
             try manager.createDirectory(
@@ -36,6 +42,25 @@ public final class LocalStore: Sendable {
             try directory.setResourceValues(values)
         }
     }
+
+    #if os(iOS) && !targetEnvironment(simulator)
+        private static func setCatalogProtection(at target: URL, mayBeAbsent: Bool) throws {
+            var url = target
+            url.removeAllCachedResourceValues()
+            let protection = URLFileProtection.completeUntilFirstUserAuthentication
+            do {
+                if mayBeAbsent, try url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection == protection {
+                    return
+                }
+                try (url as NSURL).setResourceValue(protection, forKey: .fileProtectionKey)
+            } catch let error as CocoaError {
+                // SQLite may unlink a sidecar when another connection closes.
+                guard mayBeAbsent, error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile else {
+                    throw error
+                }
+            }
+        }
+    #endif
 
     public func read() async throws -> JSONValue {
         try await call(.object(["type": .string("read")]))

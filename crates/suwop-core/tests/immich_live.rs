@@ -504,6 +504,7 @@ async fn exercise_edited_preview(
     directory: &Path,
     now: f64,
 ) -> Result<String, String> {
+    use common::ImmichEditFixture;
     use suwop_core::editing::{ImageTransform, PixelCrop, PixelSize, read_immich_transform};
     let bytes = base64::engine::general_purpose::STANDARD.decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAFElEQVR4nGP4z8DAAMb//0MZ2DgAGRwO8lIWG74AAAAASUVORK5CYII="
@@ -1290,7 +1291,7 @@ fn live_locked_run(
 #[path = "immich_live/visibility.rs"]
 mod visibility;
 
-#[path = "immich_live/archive.rs"]
+#[path = "immich_archive/live.rs"]
 mod archive;
 
 #[path = "immich_live/live_graph.rs"]

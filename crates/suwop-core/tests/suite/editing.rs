@@ -1,3 +1,4 @@
+use super::fixtures::ImmichEditFixture;
 use serde_json::json;
 use suwop_core::editing::{
     EditCommand, EditCommandKind, ImageEditDraft, ImageTransform, PixelCrop, PixelSize,

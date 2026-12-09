@@ -1,8 +1,33 @@
 use super::common;
+use std::collections::BTreeMap;
 use suwop_core::{
-    browser::{BrowserOptions, PhotoFilter, PhotoSort, browse, photo_id},
+    browser::{
+        BrowserOptions, BrowserView, PhotoFilter, PhotoSort, browse_with_descriptions, photo_id,
+    },
     domain::{AssetKey, Presence, Provider, ResourceRole, StoredAsset, UnifiedPhoto},
 };
+
+fn date(photo: &UnifiedPhoto) -> Option<f64> {
+    photo
+        .assets
+        .iter()
+        .filter_map(|a| a.captured_at)
+        .filter(|d| d.is_finite())
+        .max_by(f64::total_cmp)
+}
+
+pub(super) fn browse(photos: &[UnifiedPhoto], options: &BrowserOptions) -> BrowserView {
+    let dates = photos.iter().map(|p| (photo_id(p), date(p))).collect();
+    browse_with_dates(photos, options, &dates)
+}
+fn browse_with_dates(
+    photos: &[UnifiedPhoto],
+    options: &BrowserOptions,
+    dates: &BTreeMap<String, Option<f64>>,
+) -> BrowserView {
+    browse_with_descriptions(photos, options, dates, &BTreeMap::new())
+}
+
 fn photo(id: &str, date: Option<f64>, role: ResourceRole, favorite: bool) -> UnifiedPhoto {
     UnifiedPhoto {
         presence: Presence::AppleOnly,

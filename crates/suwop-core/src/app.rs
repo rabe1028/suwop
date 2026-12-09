@@ -1622,24 +1622,6 @@ impl Suwop {
         ordinary_projection(model, &public)
     }
 
-    /// Fresh authority for native reads, without building the full gallery view.
-    #[must_use]
-    pub fn ordinary_content_projection(
-        model: &Model,
-        requested: &[crate::domain::AssetKey],
-    ) -> (Vec<crate::domain::AssetKey>, String) {
-        let (keys, revision) = Self::ordinary_content_membership(model);
-        let keys: std::collections::BTreeSet<_> = keys.into_iter().collect();
-        (
-            requested
-                .iter()
-                .filter(|key| keys.contains(*key))
-                .cloned()
-                .collect(),
-            revision,
-        )
-    }
-
     fn update_after_capture(event: Event, model: &mut Model) -> Command<Effect, Event> {
         if let Some(command) = crate::immich_live_writes::ordinary_runtime::update(&event, model) {
             return command;
