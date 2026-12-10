@@ -246,7 +246,7 @@ extension ApplePhotosStore {
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .exact
         options.isNetworkAccessAllowed = true
-        let gate = ImageRequestGate<ThumbnailPayload>(manager: imageManager)
+        let gate = CallbackGate<ThumbnailPayload> { [imageManager] in imageManager.cancelImageRequest($0) }
         let payload = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<

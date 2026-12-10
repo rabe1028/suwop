@@ -1,6 +1,10 @@
 import Foundation
 import SuwopShell
 
+enum PrivateMediaCaptureLimit {
+    static let pending = 64
+}
+
 /// Process-wide native lifetime ownership, not Rust admission or shared-ledger accounting.
 @MainActor final class PrivateMediaConsumerRegistry {
     static let shared = PrivateMediaConsumerRegistry()
@@ -120,7 +124,9 @@ import SuwopShell
         else {
             throw Failure.invalidCapture
         }
-        guard scope.records.values.filter({ !$0.completed }).count < 64 else { throw Failure.captureCapacity }
+        guard scope.records.values.filter({ !$0.completed }).count < PrivateMediaCaptureLimit.pending else {
+            throw Failure.captureCapacity
+        }
         scope.nonce = String(parts[0])
         scope.highWater = sequence
     }
@@ -463,13 +469,13 @@ extension PrivateMediaConsumerRegistry {
         case released(ContinuousClock.Instant)
     }
 
-    private let work: CapturedJoin
+    private let work: BoundedJoin<Error>
     private let unlink: @MainActor () throws -> Void
     private var state = UnlinkState.waiting
     private var attempt: UInt64 = 0
 
     init(_ cleanup: PrivateMediaConsumerRegistry.Cleanup) {
-        work = CapturedJoin(cleanup.joinedWork)
+        work = BoundedJoin(cleanup.joinedWork, timeout: PrivateMediaConsumerRegistry.Failure.cleanupUnconfirmed)
         unlink = cleanup.unlink
     }
 
@@ -505,65 +511,6 @@ extension PrivateMediaConsumerRegistry {
             }
             state = .failed(attempt: attempt, error)
             throw error
-        }
-    }
-}
-
-/// Retains one original cleanup task and completion observer across bounded callers/timeouts.
-@MainActor private final class CapturedJoin {
-    private let task: Task<Void, Error>
-    private var observer: Task<Void, Never>?
-    private var completion: Result<Void, Error>?
-    private var completedAt: ContinuousClock.Instant?
-    private struct Waiter {
-        let deadline: ContinuousClock.Instant
-        let continuation: CheckedContinuation<Void, Error>
-    }
-
-    private var waiters: [UUID: Waiter] = [:]
-
-    init(_ task: Task<Void, Error>) {
-        self.task = task
-        observer = Task { @MainActor [weak self] in
-            let result = await task.result
-            self?.didComplete(result)
-        }
-    }
-
-    func join(deadline: ContinuousClock.Instant) async throws {
-        if let completion, let completedAt {
-            guard completedAt <= deadline else { throw PrivateMediaConsumerRegistry.Failure.cleanupUnconfirmed }
-            return try completion.get()
-        }
-        guard ContinuousClock.now < deadline else {
-            throw PrivateMediaConsumerRegistry.Failure.cleanupUnconfirmed
-        }
-        let id = UUID()
-        let timeout = Task { @MainActor [weak self] in
-            do { try await ContinuousClock().sleep(until: deadline) } catch { return }
-            self?.waiters.removeValue(forKey: id)?.continuation.resume(
-                throwing: PrivateMediaConsumerRegistry.Failure.cleanupUnconfirmed
-            )
-        }
-        defer { timeout.cancel() }
-        try await withCheckedThrowingContinuation {
-            waiters[id] = Waiter(deadline: deadline, continuation: $0)
-        }
-    }
-
-    private func didComplete(_ result: Result<Void, Error>) {
-        let now = ContinuousClock.now
-        completion = result
-        completedAt = now
-        observer = nil
-        let pending = Array(waiters.values)
-        waiters.removeAll()
-        for waiter in pending {
-            if now <= waiter.deadline {
-                waiter.continuation.resume(with: result)
-            } else {
-                waiter.continuation.resume(throwing: PrivateMediaConsumerRegistry.Failure.cleanupUnconfirmed)
-            }
         }
     }
 }

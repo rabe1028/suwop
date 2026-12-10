@@ -4,67 +4,33 @@ import SuwopShell
 /// Native raster staging retains identity bindings, never the bearer request.
 /// Eligibility and URLs come exclusively from the live Rust capability.
 @MainActor final class ImmichLockedNativeAccess {
-    typealias RasterFetch = @MainActor (ImmichLockedImageTicket, HTTPExecutor) async throws -> PlatformImage
+    typealias RasterFetch = @MainActor (StagedImageTicket, HTTPExecutor) async throws -> PlatformImage
+    private typealias Binding = StagedRasterBinding<PrivateRasterScope>
 
-    @MainActor private final class RasterRead {
-        var image: PlatformImage?
-    }
-
-    private struct Binding {
-        let requestID: String
-        let entryID: String
-        let grantID: String
-        let sceneID: String
-        let generation: Int64
-        let key: AssetKey
-        let revision: String
-
-        init(_ ticket: ImmichLockedImageTicket) {
-            requestID = ticket.requestID
-            entryID = ticket.entryID
-            grantID = ticket.grantID
-            sceneID = ticket.sceneID
-            generation = ticket.generation
-            key = ticket.key
-            revision = ticket.expectedRevision
-        }
-    }
-
-    private struct Staged {
-        let binding: Binding
-        let image: PlatformImage
-        let epoch: UUID
-    }
-
-    private var staged: [String: Staged] = [:]
-    private var epoch = UUID()
-    private let fetchRaster: RasterFetch
+    private let raster = StagedRasterAuthority<PrivateRasterScope, Void>()
+    private let fetchRaster: RasterFetch?
     private let submissionGate: NativeSubmissionGate
     private var sceneID: String?
     private var phase: ProtectionScenePhase = .background
     private var currentView: (@MainActor () async throws -> ImmichLockedView)?
-    private var readTask: Task<Void, Error>?
     var beforeRead: (@MainActor () async throws -> Void)?
-    private var activeReadID: String?
-    private var readingGeneration: Int64?
-    private var latestReadID: String?
     #if SUWOP_VRT
         var stagingCount: Int {
-            staged.count
+            raster.stagingCount
         }
 
         var latestRequestID: String? {
-            latestReadID
+            raster.latestRequestID
         }
 
         var activeRequestID: String? {
-            activeReadID
+            raster.activeRequestID
         }
     #endif
 
     init(
         submissionGate: NativeSubmissionGate = NativeSubmissionGate(),
-        fetchRaster: @escaping RasterFetch = ImmichLockedNativeAccess.fetch
+        fetchRaster: RasterFetch? = nil
     ) {
         self.submissionGate = submissionGate
         self.fetchRaster = fetchRaster
@@ -100,10 +66,7 @@ import SuwopShell
 
     func invalidate() {
         submissionGate.invalidate()
-        epoch = UUID()
-        readTask?.cancel()
-        latestReadID = nil
-        staged.removeAll()
+        raster.invalidate()
     }
 
     func prepareSelection(
@@ -130,78 +93,57 @@ import SuwopShell
     }
 
     func expectImageRequest(_ id: String) {
-        latestReadID = id
-        readTask?.cancel()
+        raster.select(id)
     }
 
     func cancellationHandle() -> Task<Void, Error>? {
-        readTask?.cancel()
-        return readTask
+        raster.cancellationHandle()
     }
 
-    func read(_ ticket: ImmichLockedImageTicket, http: HTTPExecutor) async throws -> StagedImageResult {
-        let binding = Binding(ticket)
-        let captured = epoch
-        guard latestReadID == ticket.requestID else { throw CancellationError() }
-        if let previous = readTask {
-            previous.cancel()
-            _ = try? await previous.value
+    func read(
+        _ ticket: StagedImageTicket, authority: ImmichLockedImageAuthority, http: HTTPExecutor
+    ) async throws -> StagedImageResult {
+        let binding = Binding(ticket, scope: .init(entryID: authority.entryID, grantID: authority.grantID))
+        try raster.requireSelection(ticket.requestID)
+        let admission = StagedRasterAuthority<PrivateRasterScope, Void>.Admission.afterJoin {
+            try await self.beforeRead?()
         }
-        try await beforeRead?()
-        try await validate(binding)
-        guard epoch == captured, latestReadID == ticket.requestID else { throw CancellationError() }
-        let raster = RasterRead()
-        let task = Task {
-            try Task.checkCancellation()
-            raster.image = try await fetchRaster(ticket, http)
-            try Task.checkCancellation()
-        }
-        readTask = task
-        activeReadID = ticket.requestID
-        readingGeneration = ticket.generation
-        defer {
-            if activeReadID == ticket.requestID {
-                readTask = nil
-                activeReadID = nil
-                readingGeneration = nil
+        return try await raster.read(binding, context: (), admission: admission) {
+            _ = try await self.validate(binding)
+        } requireCurrent: { _ in
+            try raster.requireSelection(ticket.requestID)
+        } fetch: {
+            if let fetchRaster = self.fetchRaster {
+                return try await StagedRaster(image: fetchRaster(ticket, http))
             }
+            return try await StagedRaster(image: Self.fetch(authority.request, http: http))
         }
-        try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: { task.cancel() }
-        try await validate(binding)
-        guard epoch == captured, latestReadID == ticket.requestID, let image = raster.image else {
-            throw CancellationError()
-        }
-        let id = UUID().uuidString
-        staged[id] = Staged(binding: binding, image: image, epoch: captured)
-        return StagedImageResult(requestID: ticket.requestID, stagedID: id)
     }
 
-    func publish(_ ticket: ImmichLockedImageTicket, stagedID: String) async throws -> StagedImageResult {
-        let binding = Binding(ticket)
-        try await validate(binding)
-        guard let item = staged[stagedID], item.epoch == epoch,
-              item.binding.requestID == binding.requestID, item.binding.entryID == binding.entryID,
-              item.binding.grantID == binding.grantID, item.binding.sceneID == binding.sceneID,
-              item.binding.generation == binding.generation, item.binding.key == binding.key,
-              item.binding.revision == binding.revision, latestReadID == ticket.requestID
-        else { throw CancellationError() }
-        return StagedImageResult(requestID: ticket.requestID, stagedID: stagedID)
+    func publish(
+        _ ticket: StagedImageTicket, authority: ImmichLockedImageAuthority, stagedID: String
+    ) async throws -> StagedImageResult {
+        let binding = Binding(ticket, scope: .init(entryID: authority.entryID, grantID: authority.grantID))
+        return try await raster.publish(binding, stagedID: stagedID) {
+            _ = try await validate(binding)
+        } result: { stage in
+            try raster.requireSelection(ticket.requestID)
+            return stage.result(stagedID: stagedID)
+        }
     }
 
     func image(_ access: ImmichLockedImageAccess, sceneID: String) async throws -> PlatformImage {
-        guard access.sceneID == sceneID, let item = staged[access.stagedID], item.epoch == epoch,
-              item.binding.requestID == access.requestID, item.binding.entryID == access.entryID,
-              item.binding.grantID == access.grantID, item.binding.sceneID == access.sceneID,
-              item.binding.generation == access.generation, latestReadID == access.requestID
-        else { throw CancellationError() }
-        let captured = epoch
-        let view = try await validate(item.binding)
-        guard epoch == captured, view.image?.stagedID == access.stagedID,
-              view.image?.requestID == access.requestID, staged[access.stagedID] != nil
-        else { throw CancellationError() }
-        return item.image
+        guard access.sceneID == sceneID else { throw CancellationError() }
+        try raster.requireSelection(access.requestID)
+        return try await raster.image(stagedID: access.stagedID) {
+            $0.requestID == access.requestID && $0.scope.entryID == access.entryID &&
+                $0.scope.grantID == access.grantID && $0.sceneID == access.sceneID && $0.generation == access.generation
+        } validate: { stage in
+            let view = try await validate(stage.binding)
+            guard view.image?.stagedID == access.stagedID, view.image?.requestID == access.requestID else {
+                throw CancellationError()
+            }
+        }
     }
 
     func visibilitySubmission(
@@ -209,9 +151,9 @@ import SuwopShell
     ) async throws -> NativeSubmissionPermit {
         guard phase == .active, sceneID == authorization.sceneID, let currentView else { throw CancellationError() }
         let deadline = receipt.deadline(remainingMilliseconds: authorization.remainingMilliseconds)
-        let captured = epoch
+        let captured = raster.epoch
         let view = try await currentView()
-        guard epoch == captured, phase == .active, sceneID == authorization.sceneID,
+        guard raster.epoch == captured, phase == .active, sceneID == authorization.sceneID,
               view.state == .open, view.sceneID == authorization.sceneID,
               view.grantID == authorization.grantID, view.generation == authorization.generation
         else { throw CancellationError() }
@@ -220,32 +162,28 @@ import SuwopShell
     }
 
     func release(stagedID: String) {
-        staged.removeValue(forKey: stagedID)
+        raster.release(stagedID: stagedID)
     }
 
     func release(generation: Int64) {
-        // The supplied generation is revoked inclusively; newer grants remain valid.
-        staged = staged.filter { $0.value.binding.generation > generation }
-        if let readingGeneration, readingGeneration <= generation {
-            readTask?.cancel()
-        }
+        raster.revoke { $0.generation <= generation }
     }
 
     @discardableResult private func validate(_ binding: Binding) async throws -> ImmichLockedView {
         guard phase == .active, sceneID == binding.sceneID, let currentView else { throw CancellationError() }
-        let captured = epoch
+        let captured = raster.epoch
         let view = try await currentView()
-        guard epoch == captured, view.state == .open, view.sceneID == binding.sceneID,
-              view.grantID == binding.grantID, view.generation == binding.generation,
+        guard raster.epoch == captured, view.state == .open, view.sceneID == binding.sceneID,
+              view.grantID == binding.scope.grantID, view.generation == binding.generation,
               view.entries?.contains(where: {
-                  $0.id == binding.entryID && $0.asset.key == binding.key && $0.asset.revision == binding.revision
+                  $0.id == binding.scope.entryID && $0.asset.key == binding.key && $0.asset.revision == binding.revision
               }) == true
         else { throw CancellationError() }
         return view
     }
 
-    private static func fetch(_ ticket: ImmichLockedImageTicket, http: HTTPExecutor) async throws -> PlatformImage {
-        let bytes = try await http.thumbnail(ticket.request)
+    private static func fetch(_ request: HttpRequest, http: HTTPExecutor) async throws -> PlatformImage {
+        let bytes = try await http.thumbnail(request)
         guard let image = PlatformImage(data: bytes) else { throw SuwopError("写真を表示できません。") }
         return image
     }

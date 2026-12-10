@@ -1,5 +1,10 @@
+import Combine
 import SuwopShell
-import UIKit
+#if os(iOS)
+    import UIKit
+#else
+    import AppKit
+#endif
 
 /// Generated raster and fake persistence only. Authentication, authorization,
 /// staging, publish and lifecycle pass through the actual runtime and shell.
@@ -13,7 +18,7 @@ import UIKit
     private(set) var model: LibraryModel?
     @Published private(set) var writes = 0
     @Published private(set) var reads = 0
-    private(set) var submittedImageRequests: [ProtectedImageTicket] = []
+    private(set) var submittedImageEntryIDs: [String] = []
     private(set) var journal: SavedLibrary
     var authSucceeds = true
     var holdAuthentication = false
@@ -122,7 +127,7 @@ import UIKit
         case "readStagedImage":
             let ticket = try (operation.data ?? .null)["ticket"].decode(StagedImageTicket.self)
             if case let .protected(authority) = ticket.authority {
-                submittedImageRequests.append(ProtectedImageTicket(ticket: ticket, authority: authority))
+                submittedImageEntryIDs.append(authority.entryID)
             }
             return try await shell.execute(operation, context: context)
         case "appleScan": return try .from(LibrarySnapshot(
@@ -138,16 +143,20 @@ import UIKit
         try await settle { session.view(for: Self.sceneID) != nil }
     }
 
-    static func raster() -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: 360, height: 240), format: format).image { context in
-            UIColor.systemTeal.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 360, height: 240))
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 90, y: 60, width: 180, height: 120))
-        }
+    static func raster() -> PlatformImage {
+        #if os(iOS)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            return UIGraphicsImageRenderer(size: CGSize(width: 360, height: 240), format: format).image { context in
+                UIColor.systemTeal.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 360, height: 240))
+                UIColor.systemOrange.setFill()
+                context.fill(CGRect(x: 90, y: 60, width: 180, height: 120))
+            }
+        #else
+            return PlatformImage(size: CGSize(width: 360, height: 240))
+        #endif
     }
 
     func settle(_ condition: @MainActor () async throws -> Bool) async throws {

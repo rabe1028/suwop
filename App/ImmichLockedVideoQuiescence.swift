@@ -11,7 +11,7 @@ extension ImmichLockedVideoNativeAccess {
     ) throws -> Task<Void, Error> {
         let binding = PrivateVideoBinding(pending)
         if !capturedPendingRetirements.contains(binding) {
-            guard capturedPendingRetirements.count < 64
+            guard capturedPendingRetirements.count < PrivateMediaCaptureLimit.pending
             else { throw PrivateMediaConsumerRegistry.Failure.captureCapacity }
             capturedPendingRetirements.append(binding)
         }
