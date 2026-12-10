@@ -45,7 +45,7 @@ extension AppleShell {
     private func batchOwnership(_ data: JSONValue) throws -> Data {
         let live = try data["livePending"].decode([ImmichLockedLivePending].self)
         let video = try data["videoPending"].decode([ImmichLockedVideoPending].self)
-        guard live.count <= 64, video.count <= 64,
+        guard live.count <= PrivateMediaCaptureLimit.pending, video.count <= PrivateMediaCaptureLimit.pending,
               try !data["intentDigest"].decode(String.self).isEmpty else { throw CancellationError() }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

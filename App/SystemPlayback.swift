@@ -174,7 +174,7 @@ import SwiftUI
     private func loadLegacyLive(_ urls: [URL]) async throws -> NativeMediaContent {
         // Older PhotoKit SDKs do not mark PHLivePhoto Sendable. Move a
         // secure value archive across executors, then restore on MainActor.
-        let gate = ImageRequestGate<Data>()
+        let gate = CallbackGate<Data> { PHLivePhoto.cancelRequest(withRequestID: $0) }
         let archive = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in

@@ -24,7 +24,6 @@ import SuwopShell
     var heldCleanup: CheckedContinuation<Void, Never>?
     var holdRaster = false
     var heldRaster: CheckedContinuation<Void, Never>?
-    private(set) var submittedReads: [ImmichLockedImageTicket] = []
 
     init(
         multiple: Bool = false,
@@ -77,7 +76,7 @@ import SuwopShell
         fixture = self
     }
 
-    private func raster(_ ticket: ImmichLockedImageTicket) async throws -> PlatformImage {
+    private func raster(_ ticket: StagedImageTicket) async throws -> PlatformImage {
         guard server.records.contains(where: { $0["id"].string == ticket.key.assetID }) else {
             throw SuwopError("Unexpected locked fixture raster source")
         }
@@ -143,17 +142,7 @@ import SuwopShell
                 await withCheckedContinuation { heldStatus = $0 }
             }
             return try .from(response)
-        case "readStagedImage":
-            try recordRasterRead(operation.data ?? .null)
-            return try await shell.execute(operation, context: context)
         default: return try await shell.execute(operation, context: context)
-        }
-    }
-
-    private func recordRasterRead(_ data: JSONValue) throws {
-        let ticket = try data["ticket"].decode(StagedImageTicket.self)
-        if case let .immichLocked(authority) = ticket.authority {
-            submittedReads.append(ImmichLockedImageTicket(ticket: ticket, authority: authority))
         }
     }
 

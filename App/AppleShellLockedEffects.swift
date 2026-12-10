@@ -55,7 +55,7 @@ extension AppleShell {
         let pending = try data["livePending"].decode([ImmichLockedLivePending].self)
         guard pending.count <= 2 else { throw CancellationError() }
         let video = try data["videoPending"].decode([ImmichLockedVideoPending].self)
-        guard video.count <= 64 else { throw CancellationError() }
+        guard video.count <= PrivateMediaCaptureLimit.pending else { throw CancellationError() }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return try encoder.encode(JSONValue.object([

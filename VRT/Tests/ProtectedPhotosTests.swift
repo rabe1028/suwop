@@ -3,23 +3,26 @@ import SuwopShell
 import XCTest
 
 @MainActor private final class ProtectedRasterReadProbe {
-    private(set) var tickets: [ProtectedImageTicket] = []
+    private(set) var entryIDs: [String] = []
     private(set) var inFlight = 0
     private(set) var maximumInFlight = 0
     var held: CheckedContinuation<Void, Never>?
 
-    func load(_ ticket: ProtectedImageTicket, assets: [StoredAsset]) async throws -> (PlatformImage, StoredAsset?) {
-        tickets.append(ticket)
+    func load(_ ticket: StagedImageTicket, assets: [StoredAsset]) async throws -> (PlatformImage, StoredAsset?) {
+        guard case let .protected(authority) = ticket.authority else {
+            throw SuwopError("Expected a protected raster ticket")
+        }
+        entryIDs.append(authority.entryID)
         inFlight += 1
         maximumInFlight = max(maximumInFlight, inFlight)
         defer { inFlight -= 1 }
-        if tickets.count == 1 {
+        if entryIDs.count == 1 {
             // Intentionally cancellation-insensitive: the native lease must join
             // a provider callback before starting the next raster allocation.
             await withCheckedContinuation { held = $0 }
         }
         let asset = try XCTUnwrap(assets.first { $0.key == ticket.key })
-        return (SnapshotFixtures.image(index: 0), asset)
+        return (ProtectedPhotoFixture.raster(), asset)
     }
 
     func release() {
@@ -45,14 +48,14 @@ final class ProtectedPhotosTests: XCTestCase {
         session.requestImage(entryID: ProtectedPhotoFixture.secondEntryID, sceneID: ProtectedPhotoFixture.sceneID)
         session.requestImage(entryID: ProtectedPhotoFixture.lastEntryID, sceneID: ProtectedPhotoFixture.sceneID)
         XCTAssertEqual(probe.inFlight, 1)
-        XCTAssertEqual(probe.tickets.count, 1, "A cancelled provider callback must finish before another raster fetch")
+        XCTAssertEqual(probe.entryIDs.count, 1, "A cancelled provider callback must finish before another raster fetch")
         probe.release()
         try await fixture.settle {
             session.view(for: ProtectedPhotoFixture.sceneID)?.image?.entryID == ProtectedPhotoFixture.lastEntryID
         }
         XCTAssertEqual(probe.maximumInFlight, 1)
         XCTAssertEqual(probe.inFlight, 0)
-        XCTAssertEqual(probe.tickets.map(\.entryID), [ProtectedPhotoFixture.entryID, ProtectedPhotoFixture.lastEntryID])
+        XCTAssertEqual(probe.entryIDs, [ProtectedPhotoFixture.entryID, ProtectedPhotoFixture.lastEntryID])
         XCTAssertEqual(fixture.shell.protectedAccess.stagingCount, 1)
         let latest = try XCTUnwrap(session.view(for: ProtectedPhotoFixture.sceneID)?.image)
         _ = try await session.image(latest, sceneID: ProtectedPhotoFixture.sceneID)
@@ -85,8 +88,8 @@ final class ProtectedPhotosTests: XCTestCase {
         }
         XCTAssertEqual(probe.maximumInFlight, 1)
         XCTAssertEqual(probe.inFlight, 0)
-        XCTAssertEqual(probe.tickets.map(\.entryID), [ProtectedPhotoFixture.entryID])
-        XCTAssertEqual(fixture.submittedImageRequests.map(\.entryID), [ProtectedPhotoFixture.entryID])
+        XCTAssertEqual(probe.entryIDs, [ProtectedPhotoFixture.entryID])
+        XCTAssertEqual(fixture.submittedImageEntryIDs, [ProtectedPhotoFixture.entryID])
         XCTAssertEqual(fixture.shell.protectedAccess.stagingCount, 0)
         XCTAssertNil(session.projection?.image)
         print("PROTECTION_SINGLE_FLIGHT_LOCK_PASS pending-skipped joined no-image")
@@ -141,7 +144,7 @@ final class ProtectedPhotosTests: XCTestCase {
         session.requestImage(entryID: ProtectedPhotoFixture.entryID, sceneID: ProtectedPhotoFixture.sceneID)
         try await fixture.settle { fixture.imageReply != nil }
         session.close()
-        fixture.imageReply?.resume(returning: (SnapshotFixtures.image(index: 0), fixture.asset))
+        fixture.imageReply?.resume(returning: (ProtectedPhotoFixture.raster(), fixture.asset))
         fixture.imageReply = nil
         try await fixture
             .settle { fixture.shell.protectedAccess.stagingCount == 0 && session.projection?.state == .locked }
