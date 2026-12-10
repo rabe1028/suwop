@@ -78,13 +78,18 @@ pub struct Run {
 }
 
 impl Run {
-    pub(super) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
+    pub(crate) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
         let root = dir.canonicalize()?;
-        let trace: Trace = read_json(&root.join("trace.json"))?;
+        let file = root.join("trace.json");
+        let trace: Trace = read_json(&file)?;
         if trace.version != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("unsupported trace version {}", trace.version),
+                format!(
+                    "{} has trace version {}; this flowreview reads version 1",
+                    file.display(),
+                    trace.version
+                ),
             ));
         }
         let profile = spec
@@ -93,7 +98,10 @@ impl Run {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("unknown trace profile {}", trace.provenance.profile),
+                    format!(
+                        "the trace was captured on profile {}, which the flows do not declare",
+                        trace.provenance.profile
+                    ),
                 )
             })?;
         let mut run = Self {

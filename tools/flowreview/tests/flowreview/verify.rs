@@ -35,6 +35,7 @@ impl Capture {
         );
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         fs::create_dir_all(dir.join("trees")).unwrap();
+        fs::create_dir_all(dir.join("shots")).unwrap();
         let recorded: Vec<String> = arrivals
             .iter()
             .enumerate()
@@ -43,8 +44,10 @@ impl Capture {
                     || "null".to_owned(),
                     |ids| {
                         let tree = format!("trees/p01-{step}.json");
+                        let shot = format!("shots/p01-{step}.png");
                         fs::write(dir.join(&tree), tree_with(ids)).unwrap();
-                        format!(r#"{{"shot": "shots/p01-{step}.png", "tree": "{tree}"}}"#)
+                        fs::write(dir.join(&shot), ids.join(",")).unwrap();
+                        format!(r#"{{"shot": "{shot}", "tree": "{tree}"}}"#)
                     },
                 );
                 format!(r#"{{"outcome": {outcome}, "snapshot": {snapshot}}}"#)
@@ -122,7 +125,7 @@ fn passes_when_every_arrival_classifies_as_its_state() {
         "ok p01 step 0: expected home/start, arrived, reached home/start\n\
          ok p01 step 1: expected home/detail, arrived, reached home/detail\n\
          ok p01 step 2: expected home/start, arrived, reached home/start\n\
-         3 arrivals reached their states\n"
+         3 arrivals passed\n"
     );
 }
 
@@ -143,8 +146,8 @@ fn names_the_state_a_timed_out_step_reached_instead() {
         text(&output.stdout),
         "ok p01 step 0: expected home/start, arrived, reached home/start\n\
          FAIL p01 step 1: expected home/detail, timed_out, reached home/start\n\
-         FAIL p01 step 2: expected home/start, not_run\n\
-         2 of 3 arrivals did not reach their states\n"
+         FAIL p01 step 2: expected home/start, not_run, no snapshot\n\
+         2 of 3 arrivals failed\n"
     );
 }
 
@@ -234,7 +237,46 @@ fn reports_a_failed_action_without_a_snapshot() {
     assert!(
         text(&output.stdout).contains(
             "FAIL p01 step 1: expected home/detail, \
-             action_failed at action 0 (no element matches {id: open}), no snapshot\n"
+             action_failed [0]: no element matches {id: open}, no snapshot\n"
+        ),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn fails_an_arrival_that_misses_an_expectation_of_its_state() {
+    let flows = Flows::with(&[(
+        "home.yaml",
+        &HOME.replace(
+            "identify: {all: [{id: detailScreen}]}}",
+            "identify: {all: [{id: detailScreen}]}, expect: [{id: savedBadge}]}",
+        ),
+    )]);
+    let met = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen", "savedBadge"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let output = met.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    let unmet = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let output = unmet.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout).contains(
+            "FAIL p01 step 1: expected home/detail, arrived, reached home/detail, \
+             unmet expectation {\"id\":\"savedBadge\"}\n"
         ),
         "{}",
         text(&output.stdout)

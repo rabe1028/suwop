@@ -31,7 +31,7 @@ open /tmp/flowreview/review/index.html
 ```
 
 - `CONTEXT=<id>` captures one context.
-- `flowreview verify VRT/Flows --trace /tmp/flowreview/head` checks that every arrival of one capture reached its state.
+- `flowreview verify VRT/Flows --trace /tmp/flowreview/head` checks that every arrival of one capture reached its state and met its expectations.
 - `flowreview caption VRT/Flows --base … --head … --cache <dir>` asks a local ACP agent to describe each changed screen. Pass the same directory to `review` as `--captions <dir>`.
 
 On a pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures and uploads the review as the `flow-review-<profile>` artifact.

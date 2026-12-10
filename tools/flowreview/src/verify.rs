@@ -1,15 +1,12 @@
-use crate::classify::{Classification, classify};
+use crate::classify::Classification;
 use crate::diagnostic::Diagnostic;
-use crate::model::{Profile, Spec, StateRef};
+use crate::review::{Check, Run};
 use crate::spec;
-use crate::trace::{Arrival, StepOutcome, Trace, Tree};
 use std::fmt;
-use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-pub const TRACE_VERSION: u32 = 1;
 const USAGE: &str = "usage: flowreview verify <flows> --trace <dir>";
 
 pub fn verify(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
@@ -64,125 +61,55 @@ fn arguments(args: &[String]) -> Option<(&str, &str)> {
 
 fn run(flows: &Path, dir: &Path, out: &mut dyn Write) -> Result<bool, Failure> {
     let spec = spec::load(flows)?;
-    let file = dir.join("trace.json");
-    let trace: Trace = read_json(&file)?;
-    if trace.version != TRACE_VERSION {
-        return Err(Failure::Message(format!(
-            "{} has trace version {}; this flowreview reads version {TRACE_VERSION}",
-            file.display(),
-            trace.version
-        )));
-    }
-    if trace.paths.is_empty() {
+    let run = Run::load(&spec, dir).map_err(|error| Failure::Message(error.to_string()))?;
+    if run.checks.is_empty() {
         return Err(Failure::Message(format!(
             "{} records no paths",
-            file.display()
+            dir.join("trace.json").display()
         )));
     }
-    let profile = spec
-        .profiles
-        .get(&trace.provenance.profile)
-        .ok_or_else(|| {
-            Failure::Message(format!(
-                "the trace was captured on profile {}, which the flows do not declare",
-                trace.provenance.profile
-            ))
-        })?;
-    let mut verdicts = Vec::new();
-    for path in &trace.paths {
-        let arrivals = std::iter::once((&path.entry, &path.launch))
-            .chain(path.steps.iter().map(|step| (&step.edge.to, &step.arrival)));
-        for (step, (expected, arrival)) in arrivals.enumerate() {
-            verdicts.push(Verdict {
-                path: &path.id,
-                step,
-                expected,
-                outcome: &arrival.outcome,
-                reached: reached(&spec, profile, dir, arrival)?,
-            });
-        }
+    for check in &run.checks {
+        writeln!(out, "{}", Verdict(check))?;
     }
-    for verdict in &verdicts {
-        writeln!(out, "{verdict}")?;
-    }
-    let failed = verdicts.iter().filter(|v| !v.passes()).count();
+    let failed = run.checks.iter().filter(|check| !check.passed).count();
     if failed == 0 {
-        writeln!(out, "{} arrivals reached their states", verdicts.len())?;
+        writeln!(out, "{} arrivals passed", run.checks.len())?;
     } else {
-        writeln!(
-            out,
-            "{failed} of {} arrivals did not reach their states",
-            verdicts.len()
-        )?;
+        writeln!(out, "{failed} of {} arrivals failed", run.checks.len())?;
     }
     Ok(failed == 0)
 }
 
-fn reached(
-    spec: &Spec,
-    profile: &Profile,
-    dir: &Path,
-    arrival: &Arrival,
-) -> Result<Option<Classification>, Failure> {
-    let Some(snapshot) = &arrival.snapshot else {
-        return Ok(None);
-    };
-    let tree: Tree = read_json(&dir.join(&snapshot.tree))?;
-    Ok(Some(classify(spec, profile, &tree)))
-}
-
-fn read_json<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T, Failure> {
-    let bytes = fs::read(file)
-        .map_err(|error| Failure::Message(format!("cannot read {}: {error}", file.display())))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| Failure::Message(format!("cannot parse {}: {error}", file.display())))
-}
-
-struct Verdict<'a> {
-    path: &'a str,
-    step: usize,
-    expected: &'a StateRef,
-    outcome: &'a StepOutcome,
-    reached: Option<Classification>,
-}
-
-impl Verdict<'_> {
-    fn passes(&self) -> bool {
-        *self.outcome == StepOutcome::Arrived
-            && matches!(&self.reached, Some(Classification::Known { state }) if state == self.expected)
-    }
-}
+struct Verdict<'a>(&'a Check);
 
 impl fmt::Display for Verdict<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verdict = if self.passes() { "ok" } else { "FAIL" };
+        let check = self.0;
+        let verdict = if check.passed { "ok" } else { "FAIL" };
         write!(
             f,
-            "{verdict} {} step {}: expected {}, ",
-            self.path, self.step, self.expected
+            "{verdict} {} step {}: expected {}, {}",
+            check.path, check.step, check.expected, check.outcome
         )?;
-        match self.outcome {
-            StepOutcome::Arrived => f.write_str("arrived")?,
-            StepOutcome::TimedOut => f.write_str("timed_out")?,
-            StepOutcome::ActionFailed { action, message } => {
-                write!(f, "action_failed at action {action} ({message})")?;
-            }
-            StepOutcome::NotRun => return f.write_str("not_run"),
-        }
-        match &self.reached {
-            None => f.write_str(", no snapshot"),
-            Some(Classification::Known { state }) => write!(f, ", reached {state}"),
+        match &check.classification {
+            None => f.write_str(", no snapshot")?,
+            Some(Classification::Known { state }) => write!(f, ", reached {state}")?,
             Some(Classification::Ambiguous { states }) => {
                 let states: Vec<String> = states.iter().map(ToString::to_string).collect();
-                write!(f, ", reached an ambiguous screen: {}", states.join(", "))
+                write!(f, ", reached an ambiguous screen: {}", states.join(", "))?;
             }
             Some(Classification::Unknown { fingerprint }) => {
                 let pairs: Vec<String> = fingerprint
                     .pairs()
                     .map(|(role, id)| format!("{role}:{id}"))
                     .collect();
-                write!(f, ", reached an unknown screen [{}]", pairs.join(", "))
+                write!(f, ", reached an unknown screen [{}]", pairs.join(", "))?;
             }
         }
+        for matcher in &check.failed_expectations {
+            let matcher = serde_json::to_string(matcher).map_err(|_| fmt::Error)?;
+            write!(f, ", unmet expectation {matcher}")?;
+        }
+        Ok(())
     }
 }

@@ -25,7 +25,7 @@ Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache 
 | --- | --- | --- |
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
 | `flowreview plan <flows> [--context <id>] --profile <id>` | Flow directory | `plan.json` on standard output |
-| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state. |
+| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state or missed an `expect` matcher. |
 | `flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]` | Two trace directories | Offline review directory with index.html and its screenshots |
 | `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per changed state |
 
