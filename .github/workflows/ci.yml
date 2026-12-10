@@ -36,15 +36,17 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           mise-tools: uv
-      # Not the pull request's base: a stacked or retargeted pull request would hide the layers below it.
+      # Not the merge commit alone: a rerun after a retarget reuses it, so the head's own delta from the default branch counts too.
       - name: Decide whether the change can affect the app
         id: scope
         shell: bash
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          scope="$(git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD" |
-            uv run --no-project python -m scripts.repo.ci_scope)"
+          scope="$({
+            git diff --name-only --no-renames -z HEAD^1 HEAD &&
+              git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD^2"
+          } | uv run --no-project python -m scripts.repo.ci_scope)"
           echo "$scope" >> "$GITHUB_OUTPUT"
 
   # Linux checks

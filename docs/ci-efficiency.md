@@ -186,10 +186,14 @@ pilot, or Markdown at the repository root or under `docs/` cannot change what
 the app jobs build or test. Other Markdown can: the app targets bundle files
 under `App/` as resources, and fixtures cite their README.
 
-The **Change scope** job lists the paths that the pull request's merge commit
-changes since it left the default branch
-(`git diff --name-only --no-renames -z origin/main...HEAD`), and
-`scripts/repo/ci_scope.py` decides whether any of them can affect the app.
+The **Change scope** job lists two sets of paths, and
+`scripts/repo/ci_scope.py` decides whether any of them can affect the app:
+what the merge commit changes on the pull request's base
+(`git diff HEAD^1 HEAD`), and what the pull request's head changes since it
+left the default branch (`git diff origin/main...HEAD^2`). The second set
+depends only on the head and the current default branch, so it still covers
+the change that would reach main after a retarget, even on a rerun that
+reuses the old merge commit.
 When none can, the Immich, Apple verify and iOS jobs and their gates are
 skipped, and the Linux lint and test jobs still run. A stacked pull request is
 scoped together with every layer below it, so it runs the app jobs while a
@@ -201,13 +205,13 @@ environment run the app jobs, because each one feeds them.
 The app jobs skip only when Change scope succeeds and says `app=false`. The
 step writes its output only after the whole pipeline succeeds, so a diff that
 fails partway cannot leave a partial `app=false`. A push to main or a manual
-run skips Change scope itself, and a failed, skipped or cancelled Change scope
-job runs every app job.
+run skips Change scope itself, and a failed or skipped Change scope job runs
+every app job. Cancelling the workflow cancels them all.
 
 Apple verify may depend on Change scope because only its job-level `if` reads
 the result. `scripts/apple/apple-release-workflow.rb` still disables
-release-slice reuse when anything else in the job reads a `needs` output,
-since that output could reach the build.
+release-slice reuse when anything else in the job mentions `needs`, since an
+upstream output could reach the build.
 
 ## Resource metrics (2026-10)
 

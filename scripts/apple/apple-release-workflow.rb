@@ -45,7 +45,7 @@ end
 def references_needs?(node)
   case node
   when Psych::Nodes::Scalar
-    node.value.match?(/\bneeds\s*[.\[]/i)
+    node.value.match?(/\bneeds\b/i)
   when Psych::Nodes::Sequence, Psych::Nodes::Mapping
     node.children.any? { |child| references_needs?(child) }
   else

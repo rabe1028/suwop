@@ -372,6 +372,7 @@ class AppleSlicesTests(unittest.TestCase):
         for upstream_output in (
             b"    env:\n      KEY: ${{ needs.rust-lint.outputs.key }}\n",
             b"    env:\n      KEY: ${{ NEEDS['rust-lint'].outputs.key }}\n",
+            b"    env:\n      KEY: ${{ toJSON(needs) }}\n",
             b"    runs-on: ${{ needs.rust-lint.outputs.runner }}\n",
         ):
             with self.subTest(upstream_output=upstream_output):
