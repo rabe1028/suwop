@@ -14,6 +14,7 @@ struct ContextGraph<'a> {
     id: &'a ContextId,
     title: &'a str,
     differences: usize,
+    inconclusive: usize,
     graph: Layout,
 }
 
@@ -38,6 +39,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
         let mut entries = Vec::new();
         let mut edges = Vec::new();
         let mut differences = 0;
+        let mut inconclusive = 0;
         if context.launch {
             launches.push(context_ids[id]);
         }
@@ -52,6 +54,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
                 entries.push(i);
             }
             differences += usize::from(state.difference.status != Status::Same);
+            inconclusive += usize::from(state.difference.status == Status::Inconclusive);
         }
         for (i, edge) in review.transitions.iter().enumerate() {
             let key = &edge.key;
@@ -60,6 +63,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
             }
             if key.from.context == *id {
                 differences += usize::from(edge.difference.status != Status::Same);
+                inconclusive += usize::from(edge.difference.status == Status::Inconclusive);
                 if key.to.context != *id {
                     bridges.push((i, context_ids[id], context_ids[&key.to.context]));
                 }
@@ -69,6 +73,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
             id,
             title: &context.title,
             differences,
+            inconclusive,
             graph: layout(&local, &entries, &edges),
         });
     }

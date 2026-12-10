@@ -273,6 +273,10 @@ An action has a `kind` and the keys of its kind:
 
 A version 1 trace records the launch arrival and each step's arrival. When an arrival has a snapshot, the snapshot contains the relative paths `shot` and `tree`. It may also contain a boolean `settled`, which defaults to `true` when absent. The runner writes `"settled": false` when no two consecutive screenshots match within 3 seconds and it saves the last screenshot instead.
 
+Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
+
+Review reports `changed` for a tree difference or differing settled PNGs, and `inconclusive` when the trees match but either frame is unsettled, or when both sides have snapshots but never at the same position. Equal settled PNGs and matching trees give `same`. Review reports `unreached_in_base`, `unreached_in_head`, or `unreached_in_both` when the respective sides have no snapshots for the item, and `removed` for a declaration found only in `--base-flows`.
+
 ## `flowreview verify`
 
 `flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
@@ -294,5 +298,5 @@ When a snapshot has `"settled": false`, verify appends `, screenshot did not set
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every arrival passed |
-| 1 | An arrival failed, the flows or a named file could not be read, or this flowreview could not read the trace (for example, an unsupported version or a trace with no paths) |
+| 1 | An arrival failed, the flows or a named file could not be read, or the trace was unsupported, had no paths, or did not match the current flows |
 | 2 | Wrong arguments |

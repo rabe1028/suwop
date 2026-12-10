@@ -26,7 +26,8 @@ git worktree add --detach ../suwop-base origin/main
 make flowreview-capture PROFILE=iphone-ax3-ja OUT=/tmp/flowreview/head
 make flowreview-capture CHECKOUT=../suwop-base PROFILE=iphone-ax3-ja OUT=/tmp/flowreview/base
 cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-  review VRT/Flows --base /tmp/flowreview/base --head /tmp/flowreview/head --out /tmp/flowreview/review
+  review VRT/Flows --base /tmp/flowreview/base --head /tmp/flowreview/head \
+  --base-flows ../suwop-base/VRT/Flows --out /tmp/flowreview/review
 open /tmp/flowreview/review/index.html
 ```
 
@@ -34,4 +35,4 @@ open /tmp/flowreview/review/index.html
 - `flowreview verify VRT/Flows --trace /tmp/flowreview/head` checks that every arrival of one capture reached its state and met its expectations.
 - `flowreview caption VRT/Flows --base … --head … --cache <dir>` asks a local ACP agent to describe each changed screen. Pass the same directory to `review` as `--captions <dir>`.
 
-On a pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures, uploads the review and both traces as the `flow-review-<profile>` artifact, and fails when an arrival of head fails `flowreview verify`.
+On a same-repository pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures, uploads the review and both traces as the `flow-review-<profile>` artifact, and fails when an arrival of head fails `flowreview verify`. A fork's pull request runs nothing.

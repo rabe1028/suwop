@@ -1,5 +1,6 @@
 use crate::classify::{self, Classification, Fingerprint};
 use crate::model::{EdgeKey, Matcher, Profile, Spec, StateRef};
+use crate::plan::{self, Plan};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
 use serde::Serialize;
@@ -75,8 +76,45 @@ pub struct Run {
     pub plan_digest: String,
     pub provenance: Provenance,
     pub checks: Vec<Check>,
-    pub(super) states: BTreeMap<StateRef, usize>,
-    pub(super) edges: BTreeMap<EdgeKey, usize>,
+    pub(super) states: BTreeMap<StateRef, Vec<usize>>,
+    pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
+}
+
+fn matching_plan(spec: &Spec, profile: &Profile, trace: &Trace, file: &Path) -> io::Result<Plan> {
+    let all: Vec<_> = spec.contexts.values().collect();
+    for contexts in std::iter::once(all.as_slice()).chain(all.iter().map(std::slice::from_ref)) {
+        let Ok(plan) = plan::plan(spec, contexts, profile) else {
+            continue;
+        };
+        if hex_digest(&plan::render(&plan)?) != trace.plan_digest {
+            continue;
+        }
+        let paths_match = plan.paths.len() == trace.paths.len()
+            && plan
+                .paths
+                .iter()
+                .zip(&trace.paths)
+                .all(|(planned, recorded)| {
+                    planned.id == recorded.id
+                        && planned.entry == recorded.entry
+                        && planned
+                            .steps
+                            .iter()
+                            .map(|step| &step.edge)
+                            .eq(recorded.steps.iter().map(|step| &step.edge))
+                });
+        if paths_match {
+            return Ok(plan);
+        }
+        break;
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{} was captured from other flows and must be captured again",
+            file.display()
+        ),
+    ))
 }
 
 impl Run {
@@ -108,6 +146,7 @@ impl Run {
                     ),
                 )
             })?;
+        let plan = matching_plan(spec, profile, &trace, &file)?;
         let mut run = Self {
             plan_digest: trace.plan_digest,
             provenance: trace.provenance,
@@ -115,25 +154,31 @@ impl Run {
             states: BTreeMap::new(),
             edges: BTreeMap::new(),
         };
-        for path in trace.paths {
-            let arrivals = std::iter::once((None, path.launch))
-                .chain(path.steps.into_iter().map(|s| (Some(s.edge), s.arrival)));
+        for (planned, recorded) in plan.paths.into_iter().zip(trace.paths) {
+            let arrivals = std::iter::once((None, recorded.launch)).chain(
+                planned
+                    .steps
+                    .into_iter()
+                    .zip(recorded.steps)
+                    .map(|(step, recorded)| (Some(step.edge), recorded.arrival)),
+            );
             for (step, (edge, arrival)) in arrivals.enumerate() {
                 let check = inspect(
                     &root,
                     spec,
                     profile,
-                    (&path.id, step),
-                    &path.entry,
+                    (&planned.id, step),
+                    &planned.entry,
                     edge,
                     &arrival,
                 )?;
                 let index = run.checks.len();
-                if let Some(Classification::Known { state }) = &check.classification {
-                    run.states.entry(state.clone()).or_insert(index);
-                }
+                run.states
+                    .entry(check.expected.clone())
+                    .or_default()
+                    .push(index);
                 if let Some(key) = &check.edge {
-                    run.edges.entry(key.clone()).or_insert(index);
+                    run.edges.entry(key.clone()).or_default().push(index);
                 }
                 run.checks.push(check);
             }

@@ -115,11 +115,12 @@ fn artifact(dir: &Path, id: &str, label: &str, png: &[u8]) {
     .unwrap();
 }
 
-fn trace(dir: &Path, label: &str, paths: &[Value]) {
+fn trace(f: &Flows, dir: &Path, label: &str, paths: &[Value]) {
+    let digest = f.plan_digest("phone", None);
     fs::create_dir_all(dir).unwrap();
     artifact(dir, "home", "Home", b"home");
     artifact(dir, "photo", label, label.as_bytes());
-    fs::write(dir.join("trace.json"),json!({"version":1,"plan_digest":"plan","paths":paths,
+    fs::write(dir.join("trace.json"),json!({"version":1,"plan_digest":digest,"paths":paths,
         "provenance":{"app_sha":"sample","runner_sha":"runner","profile":"phone","toolchain":{"xcode":"27","runtime":"ios","device":"phone"}}}).to_string()).unwrap();
 }
 
@@ -134,57 +135,94 @@ fn state(review: &Review, id: &str) -> Status {
 }
 
 #[test]
-fn status_uses_first_observations_and_preserves_all_checks() {
-    let f = flows();
-    let spec = f.load();
-    let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "deleted"))]).load();
+fn review_pairs_all_arrivals_by_their_planned_position() {
+    let repeated = format!(
+        "{}  detail: {{title: Detail, identify: {{all: [detail]}}}}\n  archive: {{title: Archive, identify: {{all: [archive]}}}}\ntransitions:\n  - {{from: home, to: photo, name: Open, do: []}}\n  - {{from: photo, to: detail, name: Detail, do: []}}\n  - {{from: photo, to: archive, name: Archive, do: []}}\n",
+        FLOW.split_once("transitions:").unwrap().0,
+    );
+    let f = Flows::with(&[("library.yaml", &repeated)]);
     let (base, head) = (f.file("base"), f.file("head"));
-    let fail = json!({"outcome":{"kind":"not_run"}});
-    let open = step("Open", "photo", &arrival("photo"));
-    let skipped = step("Open", "photo", &fail);
-    let later = path(std::slice::from_ref(&open));
-    trace(&base, "Old", &[path(&[skipped]), later.clone()]);
-    trace(
-        &head,
-        "New",
-        &[path(&[step("Open", "photo", &arrival("home"))])],
+    let not_run = json!({"outcome":{"kind":"not_run"}});
+    let paths = |first: &Value, second: &Value| {
+        let follow = |name: &str, to: &str| {
+            let mut follow = step(name, to, &not_run);
+            follow["edge"]["from"] = "library/photo".into();
+            follow
+        };
+        let mut later = path(&[step("Open", "photo", second), follow("Archive", "archive")]);
+        later["id"] = "p02".into();
+        [
+            path(&[step("Open", "photo", first), follow("Detail", "detail")]),
+            later,
+        ]
+    };
+    let photo = arrival("photo");
+    trace(&f, &base, "Same", &paths(&not_run, &photo));
+    trace(&f, &head, "Same", &paths(&photo, &photo));
+
+    let args = [
+        "review", ".", "--base", "base", "--head", "head", "--out", "out",
+    ];
+    let inspect = |status: &str, position: usize, compared: usize, changed: usize| {
+        cli(&f, &args);
+        let data = page_data(&f);
+        for (group, field, key) in [("states", "id", "library/photo"), ("edges", "name", "Open")] {
+            let item = data[group]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| {
+                    let fields = if group == "edges" { &item["key"] } else { item };
+                    fields[field] == key
+                })
+                .unwrap();
+            let d = &item["difference"];
+            assert_eq!(d["status"], status, "{group}: {d}");
+            assert_eq!(d["base"], position, "{group}: {d}");
+            assert_eq!(d["head"], position, "{group}: {d}");
+            assert_eq!(d["compared"], compared, "{group}: {d}");
+            assert_eq!(d["changed"], changed, "{group}: {d}");
+        }
+        data
+    };
+    let data = inspect("same", 4, 1, 0);
+    assert_eq!(data["base"]["checks"].as_array().unwrap().len(), 6);
+    assert_eq!(data["base"]["checks"][1]["outcome"], "not_run");
+    assert_eq!(data["base"]["checks"][4]["path"], "p02");
+
+    trace(&f, &base, "Same", &paths(&photo, &photo));
+    let unexpected = arrival("home");
+    let mut first = photo.clone();
+    first["snapshot"]["settled"] = false.into();
+    trace(&f, &head, "Same", &paths(&photo, &first));
+    inspect("inconclusive", 1, 2, 0);
+    trace(&f, &head, "Same", &paths(&first, &unexpected));
+    let data = inspect("changed", 4, 2, 1);
+    assert_eq!(data["head"]["checks"][4]["expected"], "library/photo");
+    assert_eq!(
+        data["head"]["checks"][4]["classification"]["state"],
+        "library/home"
     );
-    let r = compare(&spec, &base, &head, Some(&old)).unwrap();
-    assert_eq!(state(&r, "home"), Status::Same);
-    assert_eq!(state(&r, "photo"), Status::UnreachedInHead);
-    assert_eq!(state(&r, "deleted"), Status::Removed);
-    let edge = r
-        .transitions
+    assert_eq!(data["head"]["checks"][4]["passed"], false);
+    let home = data["states"]
+        .as_array()
+        .unwrap()
         .iter()
-        .find(|e| e.key.to.state.as_str() == "photo")
+        .find(|state| state["id"] == "library/home")
         .unwrap();
-    assert_eq!(edge.difference.status, Status::UnreachedInBase);
-    assert_eq!(edge.difference.base, Some(1));
-    assert_eq!(r.base.checks.len(), 4);
-    assert_eq!(r.base.checks[1].outcome, "not_run");
-    assert!(!r.head.checks[1].passed);
-    assert_eq!(r.head.checks[1].expected.state.as_str(), "photo");
-    assert!(
-        r.transitions
-            .iter()
-            .any(|e| e.difference.status == Status::Removed)
-    );
-    trace(&base, "Old", &[path(&[])]);
-    let r = compare(&spec, &base, &head, None).unwrap();
-    assert_eq!(state(&r, "photo"), Status::UnreachedInBoth);
-    trace(&head, "New", &[later]);
-    let r = compare(&spec, &base, &head, None).unwrap();
-    assert_eq!(state(&r, "photo"), Status::UnreachedInBase);
-    let reverse = compare(&spec, &head, &base, None).unwrap();
-    assert_eq!(
-        reverse.transitions[0].difference.status,
-        Status::UnreachedInHead
-    );
-    let empty = compare(&spec, &base, &base, None).unwrap();
-    assert_eq!(
-        empty.transitions[0].difference.status,
-        Status::UnreachedInBoth
-    );
+    assert_eq!(home["difference"]["status"], "same");
+    assert_eq!(home["difference"]["compared"], 2);
+
+    trace(&f, &base, "Same", &paths(&photo, &not_run));
+    trace(&f, &head, "Same", &paths(&not_run, &photo));
+    inspect("inconclusive", 1, 0, 0);
+
+    trace(&f, &base, "Same", &paths(&not_run, &not_run));
+    inspect("unreached_in_base", 1, 0, 0);
+    trace(&f, &head, "Same", &paths(&not_run, &not_run));
+    inspect("unreached_in_both", 1, 0, 0);
+    trace(&f, &base, "Same", &paths(&not_run, &photo));
+    inspect("unreached_in_head", 1, 0, 0);
 }
 
 fn cli(f: &Flows, args: &[&str]) {
@@ -217,8 +255,8 @@ fn cli_reviews_changed_and_identical_traces_and_escapes_hostile_labels() {
     let f = flows();
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
     let hostile = "</script><img src=x onerror='alert(1)'>&";
-    trace(&f.file("base"), "Original", &paths);
-    trace(&f.file("head"), hostile, &paths);
+    trace(&f, &f.file("base"), "Original", &paths);
+    trace(&f, &f.file("head"), hostile, &paths);
     cli(
         &f,
         &[
@@ -262,43 +300,94 @@ fn cli_reviews_changed_and_identical_traces_and_escapes_hostile_labels() {
 }
 
 #[test]
-fn equal_png_skips_tree_diff_and_equal_trees_allow_pixel_changes() {
+fn review_reports_accessibility_changes_even_when_pixels_match() {
     let f = flows();
     let (base, head) = (f.file("base"), f.file("head"));
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&base, "Same", &paths);
-    trace(&head, "Same", &paths);
+    trace(&f, &base, "Same", &paths);
+    trace(&f, &head, "Same", &paths);
+    let args = [
+        "review", ".", "--base", "base", "--head", "head", "--out", "out",
+    ];
     artifact(&head, "photo", "New label", b"Same");
-    let spec = f.load();
-    assert_eq!(
-        state(&compare(&spec, &base, &head, None).unwrap(), "photo"),
-        Status::Same
-    );
+    cli(&f, &args);
+    let data = page_data(&f);
+    for diff in [
+        &data["states"][1]["difference"],
+        &data["edges"][0]["difference"],
+    ] {
+        assert_eq!(diff["status"], "changed");
+        assert_eq!(diff["changes"][0]["field"], "label");
+    }
     artifact(&head, "photo", "Same", b"new pixels");
-    let r = compare(&spec, &base, &head, None).unwrap();
-    assert_eq!(state(&r, "photo"), Status::Changed);
-    assert_eq!(r.states[1].difference.changes, []);
+    cli(&f, &args);
+    let data = page_data(&f);
+    assert_eq!(data["states"][1]["difference"]["status"], "changed");
+    assert_eq!(data["states"][1]["difference"]["changes"], json!([]));
 }
 
 #[test]
-fn review_preserves_the_unsettled_check_even_if_pixels_match() {
+fn review_reports_unsettled_frames_without_failing_arrival_checks() {
     let f = flows();
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&f.file("base"), "Same", &paths);
+    trace(&f, &f.file("base"), "Same", &paths);
     let mut head = paths;
     head[0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
-    trace(&f.file("head"), "Same", &head);
-    cli(
-        &f,
-        &[
-            "review", ".", "--base", "base", "--head", "head", "--out", "out",
-        ],
-    );
+    trace(&f, &f.file("head"), "Same", &head);
+    let args = [
+        "review", ".", "--base", "base", "--head", "head", "--out", "out",
+    ];
+    for pixels in [b"Same".as_slice(), b"new pixels".as_slice()] {
+        artifact(&f.file("head"), "photo", "Same", pixels);
+        cli(&f, &args);
+        let data = page_data(&f);
+        assert_eq!(data["states"][1]["difference"]["status"], "inconclusive");
+        assert_eq!(data["edges"][0]["difference"]["status"], "inconclusive");
+        assert_eq!(data["contexts"][0]["differences"], 2);
+        assert_eq!(data["contexts"][0]["inconclusive"], 2);
+        assert_eq!(data["base"]["checks"][1]["screenshot_settled"], true);
+        assert_eq!(data["head"]["checks"][1]["screenshot_settled"], false);
+        assert_eq!(data["head"]["checks"][1]["passed"], true);
+    }
+    artifact(&f.file("head"), "photo", "New label", b"Same");
+    cli(&f, &args);
     let data = page_data(&f);
-    assert_eq!(data["states"][1]["difference"]["status"], "same");
-    assert_eq!(data["base"]["checks"][1]["screenshot_settled"], true);
-    assert_eq!(data["head"]["checks"][1]["screenshot_settled"], false);
-    assert_eq!(data["head"]["checks"][1]["passed"], true);
+    assert_eq!(data["states"][1]["difference"]["status"], "changed");
+    assert_eq!(data["edges"][0]["difference"]["status"], "changed");
+    assert_eq!(data["contexts"][0]["inconclusive"], 0);
+}
+
+#[test]
+fn review_rejects_two_traces_from_other_flows_or_with_changed_paths() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &f.file("base"), "Old", &paths);
+    trace(&f, &f.file("head"), "New", &paths);
+    let stale = f.file("library.yaml");
+    fs::write(&stale, FLOW.replace("do: []", "do: [{tap: next}]")).unwrap();
+    let rejects = || {
+        let run = Command::new(env!("CARGO_BIN_EXE_flowreview"))
+            .current_dir(f.dir())
+            .args([
+                "review", ".", "--base", "base", "--head", "head", "--out", "out",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&run.stderr)
+                .contains("captured from other flows and must be captured again"),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(!f.file("out/index.html").exists());
+    };
+    rejects();
+    fs::write(stale, FLOW).unwrap();
+    let mut edited = paths;
+    edited[0]["id"] = "p02".into();
+    trace(&f, &f.file("head"), "New", &edited);
+    rejects();
 }
 
 #[cfg(unix)]
@@ -306,8 +395,8 @@ fn review_preserves_the_unsettled_check_even_if_pixels_match() {
 fn caption_caches_each_meta_and_review_reads_its_cache() {
     let f = flows();
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&f.file("base"), "Original", &paths);
-    trace(&f.file("head"), "Updated", &paths);
+    trace(&f, &f.file("base"), "Original", &paths);
+    trace(&f, &f.file("head"), "Updated", &paths);
     fs::write(
         f.file("agent.sh"),
         include_str!("../fixtures/caption-agent.sh"),
@@ -394,8 +483,8 @@ fn default_caption_session_disables_tools_and_settings_sources() {
 
     let f = flows();
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&f.file("base"), "Old", &paths);
-    trace(&f.file("head"), "New", &paths);
+    trace(&f, &f.file("base"), "Old", &paths);
+    trace(&f, &f.file("head"), "New", &paths);
     let npx = f.file("npx");
     fs::write(
         &npx,
@@ -449,9 +538,16 @@ states:
 ",
         ),
     ]);
-    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&f.file("base"), "Old", &paths);
-    trace(&f.file("head"), "New", &paths);
+    let mut bridge = path(&[step(
+        "Preferences",
+        "options",
+        &json!({"outcome":{"kind":"not_run"}}),
+    )]);
+    bridge["id"] = "p02".into();
+    bridge["steps"][0]["edge"]["to"] = "settings/options".into();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))]), bridge];
+    trace(&f, &f.file("base"), "Old", &paths);
+    trace(&f, &f.file("head"), "New", &paths);
     let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);
     cli(
         &f,
@@ -501,8 +597,8 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
     let spec = f.load();
     let (base, head) = (f.file("base"), f.file("head"));
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&base, "Same", &paths);
-    trace(&head, "Same", &paths);
+    trace(&f, &base, "Same", &paths);
+    trace(&f, &head, "Same", &paths);
     let r = compare(&spec, &base, &head, None).unwrap();
     assert_eq!(state(&r, "photo"), Status::Same);
     assert!(!r.head.checks[1].passed);
@@ -513,6 +609,7 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
     let file = head.join("trace.json");
     let mut metadata: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     metadata["provenance"]["profile"] = "mac".into();
+    metadata["plan_digest"] = f.plan_digest("mac", None).into();
     fs::write(&file, metadata.to_string()).unwrap();
     assert!(
         compare(&spec, &base, &head, None)
@@ -527,6 +624,6 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
         compare(&spec, &base, &head, None)
             .unwrap_err()
             .to_string()
-            .contains("different plans")
+            .contains("captured from other flows and must be captured again")
     );
 }

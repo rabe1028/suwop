@@ -79,7 +79,7 @@ flowreview reads YAML 1.2. A plain `9:41`, `no`, or `135790` stays a string wher
 
 A state has two predicates over the accessibility tree.
 
-- `identify` says that the screen is this state. It uses the fewest elements that stay the same across revisions. flowreview pairs base and head states with it, so a change in `identify` reads as a different screen.
+- `identify` says that the screen is this state. It uses the fewest elements that stay the same across revisions. flowreview uses it to classify each captured screen, independently of how arrivals are paired for comparison.
 - `expect` says what the screen must show. A change in an `expect` value is a reported difference. An `expect` that fails is a failed check.
 
 `identify` takes `all`, `any`, and `none` lists. At least one list is non-empty. A matcher selects elements by `id`, `role`, `label`, and `value`, and filters them by `enabled` and `hittable`. A matcher names at least one of `id`, `role`, or `label`. Prefer `id`, because `label` depends on the language. A file that uses `label` declares that language with `language`.
@@ -198,19 +198,23 @@ A fingerprint is the sorted set of `(role, id)` pairs of the elements that have 
 
 ## Comparison
 
-flowreview pairs states by `context/state` and transitions by `(from, name, to)`. Different screenshot bytes trigger the tree diff and make the state eligible for an optional caption. Checks run on every arrival.
+flowreview groups states by `context/state` and transitions by `(from, name, to)`. It compares accessibility trees whenever both arrivals have a snapshot, even if the PNGs match. A changed state is eligible for a caption. Checks run on every arrival.
 
 | Layer | Input | Result | Deterministic |
 | --- | --- | --- | --- |
-| Bytes | PNG digests | Equal screenshots skip the rest. | Yes |
-| Tree | Tree snapshots | Elements added or removed, and label, value, enabled, or frame changes | Yes |
-| Caption | Two screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
+| Tree | Both tree snapshots | Added or removed elements and changes to compared fields independently of PNG equality | Yes |
+| Pixels | Both PNG digests and settled flags | A definitive pixel verdict requires both snapshots to be settled | Yes |
+| Caption | Two representative screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
 
 A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label, scoped to their parent.
 
-Head's flow files drive classification on both traces. The two traces must name the same profile and the same plan digest, because both captures run head's plan. A state uses the first arrival that classifies as that state, in recorded path and step order. A transition uses the first step with its key, including a failed or unexecuted step. A missing screenshot pair yields unreached in base, in head, or in both according to the missing side. Different PNG bytes yield changed even if the trees match. Every launch and step retains its own check result, independently of screenshot status.
+Head's flow files drive classification on both traces. Verify and review require the trace digest and its ordered paths, entries, and transition keys to match the current plan for its profile, either for every context or for one context. Review requires the same profile and plan digest on both sides because both captures run head's plan.
 
-With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same.
+Arrivals pair by plan path and step, including step 0 for a launch. A state includes all launches at that entry and all steps that target it, regardless of classification. A transition includes all steps with its key. Every launch and step retains its own check result independently of comparison status.
+
+For a paired position, a tree difference means changed. If the trees match but either frame didn't settle, the position is inconclusive. Otherwise the position is changed or same according to its PNG digest. A state or transition is unreached on a side only if no position has a snapshot on that side. When both sides have at least one snapshot, any changed pair makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. If snapshots exist only at disjoint positions, nothing can be compared and the item is inconclusive. The detail panel counts compared and changed positions and shows the first changed pair, otherwise the first pair with both snapshots, otherwise the first position.
+
+With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same, including inconclusive items. The context map also shows how many of those differences are inconclusive.
 
 ## Captions over ACP
 

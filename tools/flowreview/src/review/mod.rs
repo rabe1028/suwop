@@ -20,6 +20,7 @@ use std::path::Path;
 pub enum Status {
     Same,
     Changed,
+    Inconclusive,
     UnreachedInBase,
     UnreachedInHead,
     UnreachedInBoth,
@@ -32,6 +33,8 @@ pub struct Difference {
     pub base: Option<usize>,
     pub head: Option<usize>,
     pub changes: Vec<Change>,
+    pub compared: usize,
+    pub changed: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -63,32 +66,83 @@ pub struct Review {
     pub transitions: Vec<EdgeReview>,
 }
 
+enum PositionDifference {
+    Neither,
+    BaseOnly,
+    HeadOnly,
+    Paired(Status, Vec<Change>),
+}
+
+fn compare_position(base: &Check, head: &Check) -> PositionDifference {
+    match (&base.capture, &head.capture) {
+        (None, None) => PositionDifference::Neither,
+        (Some(_), None) => PositionDifference::BaseOnly,
+        (None, Some(_)) => PositionDifference::HeadOnly,
+        (Some(left), Some(right)) => {
+            let changes = tree_diff(&left.tree, &right.tree);
+            let status = if !changes.is_empty() {
+                Status::Changed
+            } else if !base.screenshot_settled || !head.screenshot_settled {
+                Status::Inconclusive
+            } else if left.digest != right.digest {
+                Status::Changed
+            } else {
+                Status::Same
+            };
+            PositionDifference::Paired(status, changes)
+        }
+    }
+}
+
 fn difference(
-    base: &Run,
-    head: &Run,
-    a: Option<usize>,
-    b: Option<usize>,
+    positions: &[usize],
+    comparisons: &[PositionDifference],
     removed: bool,
 ) -> Difference {
-    let left = a.and_then(|i| base.checks[i].capture.as_ref());
-    let right = b.and_then(|i| head.checks[i].capture.as_ref());
-    let mut changes = Vec::new();
-    let status = match (left, right) {
-        _ if removed => Status::Removed,
-        (None, None) => Status::UnreachedInBoth,
-        (None, Some(_)) => Status::UnreachedInBase,
-        (Some(_), None) => Status::UnreachedInHead,
-        (Some(left), Some(right)) if left.digest != right.digest => {
-            changes = tree_diff(&left.tree, &right.tree);
-            Status::Changed
+    let (mut reached_base, mut reached_head) = (false, false);
+    let (mut paired, mut first_changed) = (None, None);
+    let (mut compared, mut mismatches) = (0, 0);
+    let mut inconclusive = false;
+    for &i in positions {
+        match &comparisons[i] {
+            PositionDifference::Neither => {}
+            PositionDifference::BaseOnly => reached_base = true,
+            PositionDifference::HeadOnly => reached_head = true,
+            PositionDifference::Paired(status, _) => {
+                (reached_base, reached_head) = (true, true);
+                paired.get_or_insert(i);
+                compared += 1;
+                if *status == Status::Changed {
+                    first_changed.get_or_insert(i);
+                    mismatches += 1;
+                }
+                inconclusive |= *status == Status::Inconclusive;
+            }
         }
-        (Some(_), Some(_)) => Status::Same,
+    }
+    let status = match (reached_base, reached_head) {
+        _ if removed => Status::Removed,
+        (false, false) => Status::UnreachedInBoth,
+        (false, true) => Status::UnreachedInBase,
+        (true, false) => Status::UnreachedInHead,
+        (true, true) if mismatches != 0 => Status::Changed,
+        (true, true) if inconclusive || compared == 0 => Status::Inconclusive,
+        (true, true) => Status::Same,
+    };
+    let representative = first_changed
+        .or(paired)
+        .or_else(|| positions.first().copied());
+    let changes = match representative.map(|i| &comparisons[i]) {
+        Some(PositionDifference::Paired(_, changes)) => changes.clone(),
+        _ => Vec::new(),
     };
     Difference {
         status,
-        base: a,
-        head: b,
+        base: representative,
+        head: representative,
         changes,
+        compared,
+        changed: mismatches,
     }
 }
 
@@ -112,6 +166,12 @@ pub fn compare(
             "base and head traces come from different plans; capture both with head's flows",
         ));
     }
+    let comparisons: Vec<_> = base
+        .checks
+        .iter()
+        .zip(&head.checks)
+        .map(|(left, right)| compare_position(left, right))
+        .collect();
     let mut contexts = BTreeMap::new();
     let mut states = BTreeMap::new();
     let mut edges = BTreeMap::new();
@@ -135,10 +195,8 @@ pub fn compare(
                 };
                 states.entry(key.clone()).or_insert_with(|| StateReview {
                     difference: difference(
-                        &base,
-                        &head,
-                        base.states.get(&key).copied(),
-                        head.states.get(&key).copied(),
+                        base.states.get(&key).map_or(&[], Vec::as_slice),
+                        &comparisons,
                         removed,
                     ),
                     id: key,
@@ -151,10 +209,8 @@ pub fn compare(
                 edges.entry(key.clone()).or_insert_with(|| EdgeReview {
                     key: key.clone(),
                     difference: difference(
-                        &base,
-                        &head,
-                        base.edges.get(key).copied(),
-                        head.edges.get(key).copied(),
+                        base.edges.get(key).map_or(&[], Vec::as_slice),
+                        &comparisons,
                         removed,
                     ),
                 });

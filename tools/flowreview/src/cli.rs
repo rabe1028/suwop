@@ -226,7 +226,6 @@ fn run_plan(
             ))
         })?;
     let plan = plan::plan(&spec, &contexts, profile)?;
-    serde_json::to_writer_pretty(&mut *out, &plan).map_err(io::Error::from)?;
-    writeln!(out)?;
+    out.write_all(&plan::render(&plan).map_err(io::Error::from)?)?;
     Ok(())
 }

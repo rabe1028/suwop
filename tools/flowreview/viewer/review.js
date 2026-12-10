@@ -4,6 +4,7 @@ const data = JSON.parse(byId("data").textContent);
 const names = {
   same: "Same",
   changed: "Changed",
+  inconclusive: "Inconclusive",
   removed: "Removed",
   unreached_in_base: "Unreached in base",
   unreached_in_head: "Unreached in head",
@@ -84,23 +85,28 @@ function graph() {
         short(key.name, 19),
       ),
     );
-    action(group, key.from + " → " + key.to + " · " + key.name, () => {
-      if (map)
-        openContext(data.contexts.find((c) => key.from.startsWith(c.id + "/")));
-      inspect("e" + link.id);
-    });
+    action(
+      group,
+      key.from + " → " + key.to + " · " + key.name + " · " + names[edge.difference.status],
+      () => {
+        if (map)
+          openContext(data.contexts.find((c) => key.from.startsWith(c.id + "/")));
+        inspect("e" + link.id);
+      },
+    );
     g.append(group);
   }
   for (const node of Object.values(layout.nodes)) {
     const item = map ? data.contexts[node.id] : data.states[node.id];
     const external = !map && !item.id.startsWith(context.id + "/");
     const status = map
-      ? item.differences
+      ? item.differences > item.inconclusive
         ? "changed"
-        : "same"
+        : item.inconclusive ? "inconclusive" : "same"
       : item.difference.status;
     const sub = map
-      ? plural(item.differences, "difference")
+      ? plural(item.differences, "difference") +
+        (item.inconclusive ? " · " + item.inconclusive + " inconclusive" : "")
       : (external ? item.id + " · " : "") + names[status];
     const group = svg("g", {
       class:
@@ -334,14 +340,22 @@ function inspect(key) {
   );
   const base = data.base.shots[d.base],
     head = data.head.shots[d.head];
-  pictures(section(panel, "Screenshots"), base, head);
+  const representative = data.base.checks[d.base];
+  const screenshots = section(panel, "Screenshots");
+  screenshots.append(el(
+    "p",
+    plural(d.compared, "position") + " compared · " + d.changed + " changed" +
+      (representative ? " · Showing " + representative.path + " / " + representative.step : ""),
+    "secondary",
+  ));
+  pictures(screenshots, base, head);
   const capIndex = state
     ? index
     : data.states.findIndex(
         (s) =>
-          s.id === data.head.checks[d.head]?.classification?.state &&
-          data.base.shots[s.difference.base] === base &&
-          data.head.shots[s.difference.head] === head,
+          s.id === item.key.to &&
+          s.difference.base === d.base &&
+          s.difference.head === d.head,
       );
   const hit = data.captions[capIndex];
   if (hit) {
@@ -368,17 +382,15 @@ function inspect(key) {
     tree.append(
       el(
         "p",
-        d.status === "changed"
-          ? "Pixels only. The compared tree fields match."
-          : d.status === "same"
-            ? "Screenshot bytes match. Tree comparison skipped."
-            : "No tree comparison available.",
+        base && head
+          ? "The compared tree fields match in the displayed pair."
+          : "No tree comparison available for the displayed position.",
         "secondary",
       ),
     );
   checks(section(panel, "Arrival checks"), (c) =>
     state
-      ? c.expected === item.id || c.classification?.state === item.id
+      ? c.expected === item.id
       : c.edge?.from === item.key.from &&
         c.edge?.to === item.key.to &&
         c.edge?.name === item.key.name,

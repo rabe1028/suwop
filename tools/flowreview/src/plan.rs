@@ -34,6 +34,12 @@ pub struct PlannedStep {
     pub arrive: Identify,
 }
 
+pub fn render(plan: &Plan) -> serde_json::Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec_pretty(plan)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
 pub fn plan(
     spec: &Spec,
     contexts: &[&Context],
