@@ -193,7 +193,16 @@ what the merge commit changes on the pull request's base
 left the default branch (`git diff origin/main...HEAD^2`). The second set
 depends only on the head and the current default branch, so it still covers
 the change that would reach main after a retarget, even on a rerun that
-reuses the old merge commit.
+reuses the old merge commit. A rerun also reuses a merge commit whose base has
+since moved, which a later merge can resolve differently, for example by
+carrying an edit into a file that main moved under `App/`. The scope is
+therefore trusted only while the merge commit's first parent is still the tip
+of the base branch, and otherwise every app job runs.
+
+Like the full suite, the scope describes the merge commit of its run. A pull
+request merged after its base moved, without a new run, lands a merge that no
+pull request run tested, with or without the scope. The push to main runs
+every job on that merge.
 When none can, the Immich, Apple verify and iOS jobs and their gates are
 skipped, and the Linux lint and test jobs still run. A stacked pull request is
 scoped together with every layer below it, so it runs the app jobs while a
