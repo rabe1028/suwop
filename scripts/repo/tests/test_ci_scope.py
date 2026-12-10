@@ -46,12 +46,19 @@ class CiScopeTest(TestCase):
     def test_an_empty_change_runs_the_app_jobs(self):
         self.assertTrue(affects_app([]))
 
-    def test_prints_the_step_output_for_git_diff_names(self):
-        run = subprocess.run(
-            [sys.executable, "-m", "scripts.repo.ci_scope"],
-            input="tools/flowreview/Cargo.toml\n\nVRT/Flows/profiles.yaml\n",
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertEqual(run.stdout, "app=false\n")
+    def test_prints_the_step_output_for_nul_separated_git_diff_names(self):
+        for names, expected in (
+            ("tools/flowreview/Cargo.toml\0docs/caf\u00e9 notes.md\0", "app=false\n"),
+            ("tools/flowreview/Cargo.toml\0App/caf\u00e9.swift\0", "app=true\n"),
+            ("", "app=true\n"),
+        ):
+            with self.subTest(names=names):
+                run = subprocess.run(
+                    [sys.executable, "-m", "scripts.repo.ci_scope"],
+                    input=names,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=True,
+                )
+                self.assertEqual(run.stdout, expected)

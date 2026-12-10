@@ -184,22 +184,30 @@ Kept on macOS deliberately:
 A pull request that changes only the flowreview tool, its flows, the video-flow
 pilot, or Markdown at the repository root or under `docs/` cannot change what
 the app jobs build or test. Other Markdown can: the app targets bundle files
-under `App/` as resources, and fixtures cite their README. The **Change scope** job lists the paths that the pull
-request's merge commit changes (`git diff --name-only --no-renames HEAD^1 HEAD`)
-and `scripts/repo/ci_scope.py` decides whether any of them can affect the app.
-When none can, the Immich, Apple verify and iOS jobs and their gates are
-skipped, and the Linux lint and test jobs still run. A push to main, a manual
-run, an empty change, and any other path run every job. The list of
-app-independent paths is short on purpose: `Makefile`, `ci.yml`, `.github/actions`,
-`scripts/vrt/vrt.py` and the VRT environment run the app jobs, because each one
-feeds them.
+under `App/` as resources, and fixtures cite their README.
 
-The app jobs skip only when the scope says `app=false`. A failed or missing
-Change scope job leaves `app` empty, and every app job runs. Apple verify may
-depend on Change scope because only its job-level `if` reads the result;
-`scripts/apple/apple-release-workflow.rb` still disables release-slice reuse
-when anything else in the job reads a `needs` output, since that output could
-reach the build.
+The **Change scope** job lists the paths that the pull request's merge commit
+changes since it left the default branch
+(`git diff --name-only --no-renames -z origin/main...HEAD`), and
+`scripts/repo/ci_scope.py` decides whether any of them can affect the app.
+When none can, the Immich, Apple verify and iOS jobs and their gates are
+skipped, and the Linux lint and test jobs still run. A stacked pull request is
+scoped together with every layer below it, so it runs the app jobs while a
+lower layer that touches the app is unmerged, and a retargeted base cannot
+hide a layer. The list of app-independent paths is short on purpose:
+`Makefile`, `ci.yml`, `.github/actions`, `scripts/vrt/vrt.py` and the VRT
+environment run the app jobs, because each one feeds them.
+
+The app jobs skip only when Change scope succeeds and says `app=false`. The
+step writes its output only after the whole pipeline succeeds, so a diff that
+fails partway cannot leave a partial `app=false`. A push to main or a manual
+run skips Change scope itself, and a failed, skipped or cancelled Change scope
+job runs every app job.
+
+Apple verify may depend on Change scope because only its job-level `if` reads
+the result. `scripts/apple/apple-release-workflow.rb` still disables
+release-slice reuse when anything else in the job reads a `needs` output,
+since that output could reach the build.
 
 ## Resource metrics (2026-10)
 

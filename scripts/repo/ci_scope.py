@@ -1,7 +1,7 @@
 """Decide whether a pull request's changed paths can affect the app.
 
-Reads one path per line on standard input and prints `app=true` or `app=false`
-for `$GITHUB_OUTPUT`.
+Reads NUL-separated paths (`git diff --name-only -z`) on standard input and
+prints `app=true` or `app=false` for `$GITHUB_OUTPUT`.
 """
 
 import sys
@@ -28,7 +28,7 @@ def affects_app(paths: list[str]) -> bool:
 
 
 def main() -> None:
-    paths = [line.strip() for line in sys.stdin if line.strip()]
+    paths = [path for path in sys.stdin.read().split("\0") if path]
     print(f"app={'true' if affects_app(paths) else 'false'}")
 
 
