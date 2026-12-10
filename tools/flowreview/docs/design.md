@@ -93,12 +93,14 @@ An action says what to do, never how to reach the element:
 | Action | Meaning |
 | --- | --- |
 | `{tap: X}` | Tap the element that matches `X`. |
-| `{type: X, text: T, secure: true}` | Focus `X` and type `T`. `secure` marks `T` as a secret but changes no behavior: the plan and XCTest's log hold `T`. |
+| `{type: X, text: T, secure: true}` | Focus `X` and type `T`. `secure` marks `T` as a secret but changes no behavior. |
 | `{swipe: up}` or `{swipe: up, on: X}` | Swipe in a direction, on the window or on `X`. |
 | `{back: true}` | Leave the screen the way a person would: the navigation back button, or a sheet dismissal. |
 | `{wait: X}` or `{wait: X, present: false}` | Wait until `X` exists, or until it is gone. |
 
 `X` is a string, which means `{id: X}`, or a matcher map.
+
+flowreview never copies the action's `text` into the review page or the caption prompt. What a field displays is captured in its screenshot and accessibility tree. Both outputs can show that content in screenshots and tree changes. iOS displays a secure text field's contents as dots, but setting `secure: true` on an action does not make a normal text field secure. The plan and XCTest's log still hold the typed text.
 
 ### Entries
 

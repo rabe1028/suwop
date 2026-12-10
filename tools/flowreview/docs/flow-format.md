@@ -131,7 +131,7 @@ An action is a map with exactly one of the keys `tap`, `type`, `swipe`, `back`, 
 
 `text` and `secure` belong only to `type`. `on` belongs only to `swipe`. `present` belongs only to `wait`.
 
-`secure` changes no behavior today. flowreview puts no typed text into the review page or the caption prompt, with or without it, and iOS shows a secure field's text as dots in screenshots and trees. The capture still holds `T`: the plan carries it to the runner, and XCTest's own log records each typed string. A capture's log directory, and the CI artifact that keeps it when a capture fails, therefore contain `T`. Use only fixture secrets in flow files.
+`secure` changes no behavior today. flowreview never copies an action's `text` into the review page or the caption prompt. What the field actually shows is captured in the screenshot and accessibility tree, and reaches both outputs through screenshots and tree changes. iOS shows the contents of a secure text field as dots. A normal text field can expose the typed value even if its flow action has `secure: true`. The plan carries `T` to the runner, and XCTest's own log records it. The capture's log directory and the CI artifact that keeps it on failure therefore contain `T`. Use only fixture secrets in flow files.
 
 ### Conditions
 
