@@ -180,7 +180,10 @@ impl BatchShell {
         }
     }
     fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
-        let mut pending = std::collections::VecDeque::from(core.process_event(event));
+        self.drain(core, core.process_event(event))
+    }
+    fn drain(&mut self, core: &Core<Suwop>, effects: Vec<Effect>) -> Result<(), String> {
+        let mut pending = std::collections::VecDeque::from(effects);
         let mut count = 0;
         while let Some(effect) = pending.pop_front() {
             count += 1;
@@ -588,14 +591,19 @@ fn explicit_new_intent_retires_unstarted_cursor_without_rewriting_old_result() -
 }
 
 const SECOND_PARENT: &str = "99999999-9999-4999-8999-999999999999";
-fn paused_shared() -> Result<
-    (
-        Core<Suwop>,
-        BatchShell,
-        Vec<suwop_core::immich_live_writes::Step>,
-    ),
-    String,
-> {
+type PausedBatch = (
+    Core<Suwop>,
+    BatchShell,
+    Vec<suwop_core::immich_live_writes::Step>,
+);
+
+fn paused_shared() -> Result<PausedBatch, String> {
+    paused_shared_with_uncertainty(None)
+}
+
+fn paused_shared_with_uncertainty(
+    reason: Option<PersistenceUncertainty>,
+) -> Result<PausedBatch, String> {
     use suwop_core::immich_live_writes::Placement;
     let (first, base) = opened(false)?;
     let mut initial = BatchShell::new(base)?;
@@ -632,6 +640,9 @@ fn paused_shared() -> Result<
     let steps = state.immich_live_operations[0].steps.clone();
     let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
     model.state = state.clone();
+    if let Some(reason) = reason {
+        model.set_persistence_uncertain(reason, true);
+    }
     let core = Core::new_with(Suwop, model);
     let mut base = Shell {
         confirmed: true,
@@ -646,6 +657,111 @@ fn paused_shared() -> Result<
     second["visibility"] = json!("timeline");
     shell.facts.insert(SECOND_PARENT.into(), second);
     Ok((core, shell, steps))
+}
+
+#[test]
+fn live_history_offers_match_dispatch_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    use suwop_core::immich_live_writes::Placement;
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, true),
+    ] {
+        let (c, mut shell, steps) = paused_shared_with_uncertainty(Some(reason))?;
+        let history = c.view().live_placement_history;
+        if reason == ProtectionMembership {
+            assert!(history.batches.is_empty());
+        } else {
+            let batch = &history.batches[0];
+            assert_eq!(batch.can_inspect, !denied, "{reason:?}");
+            assert_eq!(batch.can_new_intent, !denied, "{reason:?}");
+            assert_eq!(
+                batch.resources.iter().any(|resource| resource.can_keep),
+                !denied,
+                "{reason:?}"
+            );
+        }
+        for event in [
+            inspect_batch(),
+            keep_batch(steps[1].id.clone()),
+            explicit(
+                vec![
+                    key(),
+                    AssetKey {
+                        asset_id: SECOND_PARENT.into(),
+                        ..key()
+                    },
+                ],
+                targets(&[
+                    (ASSET, Placement::Locked),
+                    (SECOND_PARENT, Placement::Archive),
+                    (MOTION, Placement::Timeline),
+                ]),
+                Some(OP.into()),
+                vec![steps[2].id.clone()],
+            ),
+        ] {
+            let effects = c.process_event(event);
+            assert_eq!(effects.is_empty(), denied, "{reason:?}");
+            shell.drain(&c, effects)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn live_placement_candidate_matches_prepare_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    use suwop_core::domain::{LibrarySnapshot, ScanAccess};
+    let mut raw = asset();
+    raw["livePhotoVideoId"] = json!(MOTION);
+    let parent: suwop_core::immich::Asset =
+        serde_json::from_value(raw).map_err(|_| "Live parent")?;
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, true),
+    ] {
+        let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+        model.state.snapshots = vec![LibrarySnapshot {
+            provider: Provider::Immich,
+            scope: key().scope,
+            assets: vec![parent.record(&key().scope, None, None)],
+            access: ScanAccess::Full,
+            scanned_at: None,
+        }];
+        model.set_persistence_uncertain(reason, true);
+        model.busy = true;
+        assert_eq!(
+            crux_core::App::view(&Suwop, &model)
+                .live_placement_candidates
+                .contains(&key()),
+            !denied,
+            "{reason:?}, busy"
+        );
+        model.busy = false;
+        let c = Core::new_with(Suwop, model);
+        assert_eq!(
+            c.view().live_placement_candidates.contains(&key()),
+            !denied,
+            "{reason:?}"
+        );
+        Shell::default().run(&c, open(GRANT))?;
+        assert_eq!(
+            c.process_event(placement(OP, LivePlacementDestination::Locked))
+                .is_empty(),
+            denied,
+            "{reason:?}"
+        );
+    }
+    Ok(())
 }
 #[test]
 fn partial_keep_allows_fresh_remaining_intent_but_never_reuses_closed_reference()

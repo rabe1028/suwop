@@ -17,6 +17,8 @@ use event_policy::{OrdinaryAdmission, OrdinaryGeneration};
 pub(crate) use write_gate::Gate;
 pub use write_gate::{PersistenceUncertainty, WriteGate};
 
+const LIBRARY_UNCERTAIN: &str = "保存状態を先に確認してください。変更は開始しません。";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1667,7 +1669,7 @@ impl Suwop {
             return command;
         }
         if model.write_gate().blocks(Gate::library_workflow(admission)) {
-            model.error = Some("保存状態を先に確認してください。変更は開始しません。".into());
+            model.error = Some(LIBRARY_UNCERTAIN.into());
             return Command::done();
         }
         match event {
@@ -1838,15 +1840,14 @@ impl Suwop {
             apple_scan_preview: model.current_apple_scan_preview().is_some(),
             import_notices: crate::external_import::history::notices(model, &ordinary_content_keys),
             external_imports: public_imports(model, &ordinary_content_keys),
-            metadata_restore_availability: crate::metadata::restore_availability(
-                &metadata_operations,
-            ),
+            metadata_restore_availability: public_metadata_restore(model, &metadata_operations),
             metadata_operations,
             live_placement_cleanup: crate::immich_live_writes::runtime::cleanup(model),
             ordinary_live_image_pending: crate::immich_live_writes::ordinary_images::pending(model),
             ordinary_live_images: crate::immich_live_writes::ordinary_images::images(model),
             ordinary_live_progress: crate::immich_live_writes::ordinary_runtime::progress(model),
             live_placement_candidates: crate::immich_live_writes::runtime::history::candidates(
+                model,
                 &operation_public,
             ),
             ordinary_live_actions: crate::immich_live_writes::ordinary_runtime::actions(model),
@@ -1886,7 +1887,7 @@ impl Suwop {
             apple_visibility_hide_keys: apple_visibility_hide_keys(model, &ordinary),
             remote_version: model.session.as_ref().map(|s| s.version.clone()),
             editing_targets: public_editing_targets(model, &photos, &operation_public),
-            metadata_targets: public_metadata_targets(&photos, &operation_public),
+            metadata_targets: public_metadata_targets(model, &photos, &operation_public),
             preview_sources: public_preview_sources(&preview_choices),
             preview_choices,
             media: public_media(&photos),
@@ -1904,7 +1905,7 @@ impl Suwop {
             ),
             photos,
             pending_apple_count: pending_apple_count(&public),
-            state: public,
+            state: with_apple_visibility_availability(model, public),
             busy: model.busy,
             status,
             error,
@@ -1922,14 +1923,51 @@ fn library_readiness(model: &Model) -> LibraryReadiness {
     }
 }
 
+fn with_apple_visibility_availability(
+    model: &Model,
+    mut public: crate::privacy::PublishedLibrary,
+) -> crate::privacy::PublishedLibrary {
+    if model.write_gate().blocks(Gate::LibraryWorkflow) {
+        for record in &mut public.apple_visibility_operations {
+            record.can_inspect = false;
+            record.can_unhide = false;
+        }
+    }
+    public
+}
+
+fn public_metadata_restore(
+    model: &Model,
+    records: &[crate::metadata::MetadataRecord],
+) -> Vec<crate::metadata::MetadataRestoreAvailability> {
+    if model.write_gate().blocks(Gate::LibraryWorkflow) {
+        vec![]
+    } else {
+        crate::metadata::restore_availability(records)
+    }
+}
+
 fn public_metadata_targets(
+    model: &Model,
     photos: &[UnifiedPhoto],
     public: &crate::privacy::PublishedLibrary,
 ) -> std::collections::BTreeMap<String, Vec<crate::metadata::MetadataTarget>> {
     let access = crate::metadata::MetadataAccess::new(&public.snapshots);
+    let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
     photos
         .iter()
-        .map(|photo| (crate::browser::photo_id(photo), access.targets(photo)))
+        .map(|photo| {
+            let mut targets = access.targets(photo);
+            if blocked {
+                for target in &mut targets {
+                    target.can_remove_location = false;
+                    target
+                        .disabled_reason
+                        .get_or_insert_with(|| LIBRARY_UNCERTAIN.into());
+                }
+            }
+            (crate::browser::photo_id(photo), targets)
+        })
         .collect()
 }
 
@@ -1950,9 +1988,20 @@ fn public_editing_targets(
     public: &crate::privacy::PublishedLibrary,
 ) -> std::collections::BTreeMap<String, Vec<crate::editing::EditingTarget>> {
     let access = crate::editing::EditingAccess::new(&public.snapshots, &model.state.apple_scope);
+    let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
     photos
         .iter()
-        .map(|photo| (crate::browser::photo_id(photo), access.targets(photo)))
+        .map(|photo| {
+            let mut targets = access.targets(photo);
+            if blocked {
+                for target in &mut targets {
+                    target
+                        .disabled_reason
+                        .get_or_insert_with(|| LIBRARY_UNCERTAIN.into());
+                }
+            }
+            (crate::browser::photo_id(photo), targets)
+        })
         .collect()
 }
 
@@ -2000,7 +2049,7 @@ fn apple_visibility_hide_keys(
     model: &Model,
     ordinary: &SavedLibrary,
 ) -> Vec<crate::domain::AssetKey> {
-    if model.ready && !model.busy && !model.write_gate().blocks(Gate::AppleHideOffer) {
+    if model.ready && !model.busy && !model.write_gate().blocks(Gate::LibraryWorkflow) {
         crate::apple_visibility::hide_keys(ordinary)
     } else {
         vec![]
@@ -2216,7 +2265,7 @@ fn can_transfer(model: &Model) -> bool {
             || !model.state.amazon_connections.is_empty()
             || model.state.amazon_connection.is_some())
         && !model.busy
-        && !model.write_gate().blocks(Gate::TransferOffer)
+        && !model.write_gate().blocks(Gate::LibraryWorkflow)
 }
 
 fn paired_public_library(

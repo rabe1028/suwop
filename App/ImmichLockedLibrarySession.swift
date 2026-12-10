@@ -216,9 +216,8 @@ import SuwopShell
         privateMediaCleanup = snapshot.view.privateMediaCleanup
         coreBusy = snapshot.view.busy
         busy = coreBusy || pendingRefresh != nil
-        let address = snapshot.view.state.connection?.address
-        serverAddress = address?.isEmpty == false ? address : nil
         var fresh = snapshot.view.immichLockedView
+        serverAddress = fresh.serverAddress
         if fresh.video?.pending.requestID != expectedVideoID {
             fresh.video = nil
         }
@@ -237,9 +236,9 @@ import SuwopShell
         if let old = projection?.image, old.stagedID != fresh.image?.stagedID {
             shell?.immichLockedAccess.release(stagedID: old.stagedID)
         }
-        let mayRender = ownerSceneID != nil && phases[ownerSceneID ?? ""] == .active
-            && fresh.state == .open && fresh.sceneID == ownerSceneID
-            && expectedGrantID != nil && fresh.grantID == expectedGrantID
+        let mayRender = fresh.state == .open && fresh.sceneID == ownerSceneID
+            && ownerSceneID.map { phases[$0] == .active } == true
+            && expectedGrantID.map { fresh.grantID == $0 } == true
         if projection?.state == .open && !mayRender {
             shield()
         }
@@ -345,11 +344,11 @@ extension ImmichLockedLibrarySession {
             await synchronize(command)
             return { [self] in
                 do {
-                    try await command.drain(
-                        requests, runtime: runtime, failureMessage: "locked session unavailable"
+                    try await EffectBatch.drainSession(
+                        requests, runtime: runtime, session: .init(command: command, failureLabel: .locked)
                     ) { operation in
                         #if SUWOP_VRT
-                            if let executeEffect {
+                            if let executeEffect = self.executeEffect {
                                 return try await executeEffect(operation, context)
                             }
                         #endif
@@ -375,10 +374,7 @@ extension ImmichLockedLibrarySession {
     }
 
     private func synchronize(_ command: SessionCommandLane.Command) async {
-        guard command.isCurrent(), let runtime, let snapshot = try? await runtime.snapshot(),
-              command.isCurrent() else { return }
-        publish?(snapshot)
-        receive(snapshot)
+        try? await command.publishSnapshot(from: runtime, publish: { publish?($0) }, receive: receive)
     }
 
     func discardRuntimePresentation(at revision: UInt64? = nil) {

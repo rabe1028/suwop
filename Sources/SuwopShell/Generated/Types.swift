@@ -1489,14 +1489,16 @@ public struct ImmichArchiveSummary: Codable, Sendable {
 public struct ImmichArchiveView: Codable, Sendable {
     public var activeOperation: ImmichArchiveAuthorization?
     public var canRecover: Bool
+    public var connected: Bool
     public var generation: Int64
     public var history: [ImmichArchiveSummary]?
     public var persistenceUncertain: Bool
     public var sceneID: String?
     public var status: String?
-    public init(activeOperation: ImmichArchiveAuthorization? = nil, canRecover: Bool, generation: Int64, history: [ImmichArchiveSummary]? = [], persistenceUncertain: Bool, sceneID: String? = nil, status: String? = nil) {
+    public init(activeOperation: ImmichArchiveAuthorization? = nil, canRecover: Bool, connected: Bool, generation: Int64, history: [ImmichArchiveSummary]? = [], persistenceUncertain: Bool, sceneID: String? = nil, status: String? = nil) {
         self.activeOperation = activeOperation
         self.canRecover = canRecover
+        self.connected = connected
         self.generation = generation
         self.history = history
         self.persistenceUncertain = persistenceUncertain
@@ -1969,11 +1971,12 @@ public struct ImmichLockedView: Codable, Sendable {
     public var livePending: ImmichLockedLivePending?
     public var remoteLockConfirmed: Bool?
     public var sceneID: String?
+    public var serverAddress: String?
     public var state: ImmichLockedState
     public var video: ImmichLockedVideoAccess?
     public var videoAcquisition: ImmichLockedVideoAcquisitionState?
     public var videoPending: ImmichLockedVideoPending?
-    public init(entries: [ImmichLockedEntry]? = [], error: String? = nil, generation: Int64, grantID: String? = nil, image: ImmichLockedImageAccess? = nil, leaseID: Int64, live: ImmichLockedLivePublication? = nil, liveAcquisition: ImmichLockedLiveAcquisitionState? = nil, livePending: ImmichLockedLivePending? = nil, remoteLockConfirmed: Bool? = nil, sceneID: String? = nil, state: ImmichLockedState, video: ImmichLockedVideoAccess? = nil, videoAcquisition: ImmichLockedVideoAcquisitionState? = nil, videoPending: ImmichLockedVideoPending? = nil) {
+    public init(entries: [ImmichLockedEntry]? = [], error: String? = nil, generation: Int64, grantID: String? = nil, image: ImmichLockedImageAccess? = nil, leaseID: Int64, live: ImmichLockedLivePublication? = nil, liveAcquisition: ImmichLockedLiveAcquisitionState? = nil, livePending: ImmichLockedLivePending? = nil, remoteLockConfirmed: Bool? = nil, sceneID: String? = nil, serverAddress: String? = nil, state: ImmichLockedState, video: ImmichLockedVideoAccess? = nil, videoAcquisition: ImmichLockedVideoAcquisitionState? = nil, videoPending: ImmichLockedVideoPending? = nil) {
         self.entries = entries
         self.error = error
         self.generation = generation
@@ -1985,6 +1988,7 @@ public struct ImmichLockedView: Codable, Sendable {
         self.livePending = livePending
         self.remoteLockConfirmed = remoteLockConfirmed
         self.sceneID = sceneID
+        self.serverAddress = serverAddress
         self.state = state
         self.video = video
         self.videoAcquisition = videoAcquisition
@@ -3673,6 +3677,19 @@ public enum Presence: String, Codable, CaseIterable, Sendable {
     case `immichOnly`
     case `partial`
     case `unverified`
+}
+
+public struct PresentationInvalidations: Codable, Sendable {
+    public var ordinaryContent: Bool
+    public var protectedContent: Bool
+    public var redactError: Bool
+    public var thumbnails: Bool
+    public init(ordinaryContent: Bool, protectedContent: Bool, redactError: Bool, thumbnails: Bool) {
+        self.ordinaryContent = ordinaryContent
+        self.protectedContent = protectedContent
+        self.redactError = redactError
+        self.thumbnails = thumbnails
+    }
 }
 
 public struct PreviewChoice: Codable, Sendable {

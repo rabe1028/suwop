@@ -14,6 +14,7 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
         let firstGrant = try XCTUnwrap(session.view(for: sceneID)?.grantID)
 
         fixture.holdCleanup = true
+        let beforeClose = fixture.server.routes.count
         session.close()
         XCTAssertTrue(session.shielded)
         XCTAssertNil(session.view(for: sceneID))
@@ -24,11 +25,16 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(session.view(for: sceneID), "The replacement cannot open while close is still draining")
         XCTAssertEqual(fixture.server.logins, 1)
+        XCTAssertFalse(fixture.server.routes.dropFirst(beforeClose).contains("POST auth/logout"))
         fixture.holdCleanup = false
         fixture.releaseHeld()
         try await fixture.settle { session.view(for: sceneID) != nil && !session.connecting }
         XCTAssertNotEqual(session.view(for: sceneID)?.grantID, firstGrant)
         XCTAssertEqual(fixture.server.revokedTokens.count, 1)
+        let cleanup = fixture.server.routes.dropFirst(beforeClose).filter {
+            $0 == "POST auth/session/lock" || $0 == "POST auth/logout"
+        }
+        XCTAssertEqual(cleanup, ["POST auth/session/lock", "POST auth/logout"])
     }
 
     @MainActor func testRetiredRefreshFailureDoesNotApplyAfterClose() async throws {

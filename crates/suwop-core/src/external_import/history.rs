@@ -1,6 +1,6 @@
 use super::{ImportNotice, ImportPhase};
 use crate::{
-    app::Model,
+    app::{Gate, Model},
     domain::{AssetKey, Provider},
 };
 
@@ -8,6 +8,7 @@ use crate::{
 /// entered the ordinary catalog. Never exposes resource names, hashes or IDs.
 pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice> {
     let access = crate::privacy::ContentAccess::new(&model.state);
+    let can_inspect = !model.write_gate().blocks(Gate::LibraryWorkflow);
     model
         .state
         .external_imports
@@ -42,10 +43,12 @@ pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice>
         .map(|record| ImportNotice {
             id: record.id.clone(),
             phase: record.phase,
-            can_inspect: matches!(
-                record.phase,
-                ImportPhase::Uncertain | ImportPhase::Submitting
-            ) && record.created.is_some()
+            can_inspect: can_inspect
+                && matches!(
+                    record.phase,
+                    ImportPhase::Uncertain | ImportPhase::Submitting
+                )
+                && record.created.is_some()
                 && !record.destination_keys.is_empty(),
         })
         .collect()
