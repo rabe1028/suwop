@@ -14,9 +14,9 @@ import SuwopShell
     private var sceneID: String?
     private var phase: ProtectionScenePhase = .background
     private var expectedRequestID: String?
-    #if SUWOP_VRT
-        var imageEffect: (@MainActor (StagedImageTicket) async throws -> (PlatformImage, StoredAsset?))?
-    #endif
+    var fetchRaster: @MainActor (StagedImageTicket, ProtectedImageAuthority, HTTPExecutor) async throws
+        -> (PlatformImage, StoredAsset?) = loadRaster
+    var refreshAppleAsset: @MainActor (AssetKey) throws -> StoredAsset = loadFreshAppleAsset
 
     func configure(runtime: RustRuntime) {
         currentView = { try await runtime.snapshot().view.protectedView }
@@ -81,7 +81,7 @@ import SuwopShell
         } requireCurrent: { _ in
             try raster.requireSelection(ticket.requestID)
         } fetch: {
-            let (image, fresh) = try await self.fetch(ticket, authority: authority, http: http)
+            let (image, fresh) = try await self.fetchRaster(ticket, authority, http)
             return StagedRaster(image: image, access: .protected(fresh))
         }
     }
@@ -94,18 +94,8 @@ import SuwopShell
             _ = try await validate(binding)
         } result: { stage in
             try raster.requireSelection(ticket.requestID)
-            #if SUWOP_VRT
-                if imageEffect != nil {
-                    return stage.result(stagedID: stagedID)
-                }
-            #endif
             if ticket.key.provider == .apple {
-                guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
-                    throw CancellationError()
-                }
-                let fresh = try ApplePhotosStore.describe(
-                    ApplePhotosStore.fetch(ticket.key.assetID), scope: ticket.key.scope, fullAccess: true
-                )
+                let fresh = try refreshAppleAsset(ticket.key)
                 return StagedImageResult(
                     freshAppleAsset: fresh, fullAccess: true, requestID: ticket.requestID, stagedID: stagedID
                 )
@@ -175,14 +165,18 @@ import SuwopShell
         return view
     }
 
-    private func fetch(
-        _ ticket: StagedImageTicket, authority: ProtectedImageAuthority, http: HTTPExecutor
+    private static func loadFreshAppleAsset(_ key: AssetKey) throws -> StoredAsset {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
+            throw CancellationError()
+        }
+        return try ApplePhotosStore.describe(
+            ApplePhotosStore.fetch(key.assetID), scope: key.scope, fullAccess: true
+        )
+    }
+
+    private static func loadRaster(
+        _ ticket: StagedImageTicket, _ authority: ProtectedImageAuthority, _ http: HTTPExecutor
     ) async throws -> (PlatformImage, StoredAsset?) {
-        #if SUWOP_VRT
-            if let imageEffect {
-                return try await imageEffect(ticket)
-            }
-        #endif
         if ticket.key.provider == .apple {
             guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
                 throw SuwopError("写真へのアクセスを確認できません。")

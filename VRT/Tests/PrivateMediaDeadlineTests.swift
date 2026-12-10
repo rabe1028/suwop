@@ -23,11 +23,14 @@ final class PrivateMediaDeadlineTests: XCTestCase {
         let deadline = clock.deadline()
         let quote = try files.inspect(binding: PrivateVideoBinding(videoPending()), freshnessDeadline: deadline)
         try files.commit(quote: quote, budget: videoBudget(quote))
+        let acquisition = try PrivateVideoAcquisition(
+            leaseID: 1, anchor: clock.monotonicNow(), remainingMilliseconds: 1000, monotonicNow: clock.monotonicNow
+        )
 
         clock.move(to: 999, wallOffset: 60000)
-        XCTAssertNoThrow(try files.append(Data([1]), quote: quote, deadline: deadline))
+        XCTAssertNoThrow(try files.append(Data([1]), quote: quote, acquisition: acquisition))
         clock.move(to: 1000, wallOffset: -60000)
-        XCTAssertThrowsError(try files.append(Data([2]), quote: quote, deadline: deadline)) {
+        XCTAssertThrowsError(try files.append(Data([2]), quote: quote, acquisition: acquisition)) {
             XCTAssertTrue($0 is CancellationError)
         }
         XCTAssertEqual(try Data(contentsOf: files.finish(quote: quote)), Data([1]))

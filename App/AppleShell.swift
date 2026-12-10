@@ -36,7 +36,7 @@ import SuwopShell
     let presentationEpoch = ContentPresentationEpoch()
     let protectedAccess = ProtectedNativeAccess()
     let immichLockedAccess: ImmichLockedNativeAccess
-    let immichLockedVideoAccess = ImmichLockedVideoNativeAccess()
+    let immichLockedVideoAccess: ImmichLockedVideoNativeAccess
     let immichLockedLiveAccess = ImmichLockedLiveNativeAccess()
     let amazonHTTP = AmazonHTTP()
     let amazonSubmission = NativeSubmissionGate()
@@ -109,10 +109,12 @@ import SuwopShell
         root overrideRoot: URL? = nil,
         workspaceParent: URL = FileManager.default.temporaryDirectory,
         immichLockedAccess: ImmichLockedNativeAccess = ImmichLockedNativeAccess(),
+        immichLockedVideoAccess: ImmichLockedVideoNativeAccess = ImmichLockedVideoNativeAccess(),
         operationWorkspaces: OperationWorkspaces? = nil
     ) throws {
         self.workspaceParent = workspaceParent
         self.immichLockedAccess = immichLockedAccess
+        self.immichLockedVideoAccess = immichLockedVideoAccess
         root = try overrideRoot ?? FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,

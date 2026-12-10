@@ -13,11 +13,18 @@ final class PrivateMediaAcquisition: Sendable {
     }
 
     private let state: OSAllocatedUnfairLock<State>
+    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
 
-    init(leaseID: Int64, anchor: ContinuousClock.Instant, remainingMilliseconds: Int64) throws {
+    init(
+        leaseID: Int64,
+        anchor: ContinuousClock.Instant,
+        remainingMilliseconds: Int64,
+        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) throws {
         guard leaseID > 0 else { throw CancellationError() }
         let deadline = try Self.initialDeadline(anchor: anchor, remainingMilliseconds: remainingMilliseconds)
-        guard ContinuousClock.now < deadline else { throw CancellationError() }
+        guard monotonicNow() < deadline else { throw CancellationError() }
+        self.monotonicNow = monotonicNow
         state = OSAllocatedUnfairLock(initialState: State(leaseID: leaseID, deadline: deadline))
     }
 
@@ -38,14 +45,14 @@ final class PrivateMediaAcquisition: Sendable {
     /// Lock order is acquisition -> file records; neither file code nor callbacks acquire it backwards.
     func authorized<T: Sendable>(_ operation: @Sendable () throws -> T) throws -> T {
         try state.withLock { value in
-            guard value.phase == .acquiring, ContinuousClock.now < value.deadline else { throw CancellationError() }
+            guard value.phase == .acquiring, monotonicNow() < value.deadline else { throw CancellationError() }
             return try operation()
         }
     }
 
     func completedLeaseID() throws -> Int64 {
         try state.withLock { value in
-            guard value.phase == .acquiring, ContinuousClock.now < value.deadline else { throw CancellationError() }
+            guard value.phase == .acquiring, monotonicNow() < value.deadline else { throw CancellationError() }
             return value.leaseID
         }
     }
@@ -53,7 +60,7 @@ final class PrivateMediaAcquisition: Sendable {
     func renew(previousID: Int64, successorID: Int64, extensionMilliseconds: Int64) throws {
         try state.withLock { value in
             guard value.phase == .acquiring, value.leaseID == previousID, successorID > previousID,
-                  extensionMilliseconds > 0, ContinuousClock.now < value.deadline
+                  extensionMilliseconds > 0, monotonicNow() < value.deadline
             else { throw CancellationError() }
             // Never anchor to effect receipt: delayed delivery cannot extend the issued authority.
             value.deadline = value.deadline.advanced(by: .milliseconds(extensionMilliseconds))
@@ -73,7 +80,7 @@ final class PrivateMediaAcquisition: Sendable {
 
     private func handoff(expectedLeaseID: Int64?) throws -> Int64 {
         try state.withLock { value in
-            guard value.phase == .acquiring, ContinuousClock.now < value.deadline,
+            guard value.phase == .acquiring, monotonicNow() < value.deadline,
                   expectedLeaseID.map({ $0 == value.leaseID }) ?? true,
                   value.cancellation.isEmpty else { throw CancellationError() }
             value.phase = .published
@@ -96,7 +103,7 @@ final class PrivateMediaAcquisition: Sendable {
     func expire(leaseID: Int64) -> Bool {
         let callbacks = state.withLock { value -> [@Sendable () -> Void]? in
             guard value.phase == .acquiring, value.leaseID == leaseID,
-                  ContinuousClock.now >= value.deadline else { return nil }
+                  monotonicNow() >= value.deadline else { return nil }
             value.phase = .cancelled
             let callbacks = Array(value.cancellation.values)
             value.cancellation.removeAll()
@@ -124,7 +131,7 @@ final class PrivateMediaAcquisition: Sendable {
 
     func onCancellation(_ callback: @escaping @Sendable () -> Void) throws -> UUID {
         try state.withLock { value in
-            guard value.phase == .acquiring, ContinuousClock.now < value.deadline else { throw CancellationError() }
+            guard value.phase == .acquiring, monotonicNow() < value.deadline else { throw CancellationError() }
             let id = UUID()
             value.cancellation[id] = callback
             return id

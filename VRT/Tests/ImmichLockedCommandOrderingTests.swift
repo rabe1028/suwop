@@ -63,12 +63,12 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
     }
 
     @MainActor func testScheduledRenewalAcknowledgesWhileOriginalReadIsHeld() async throws {
-        let fixture = try ImmichLockedPhotoFixture()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try fixture.shell.immichLockedVideoAccess.installFilesForTesting(PrivateVideoFiles(
+        let files = try PrivateVideoFiles(
             testingRoot: root, availableBytes: { _ in 1_000_000_000 }
-        ))
+        )
+        let fixture = try ImmichLockedPhotoFixture(videoFiles: files)
         let sceneID = ImmichLockedFixtureData.sceneID
         var video = try ImmichLockedFixtureData.asset(ImmichLockedFixtureData.firstID, name: "PRIVATE.MP4")
             .decode([String: JSONValue].self)

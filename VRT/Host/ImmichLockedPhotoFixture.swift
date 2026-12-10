@@ -28,6 +28,7 @@ import SuwopShell
     init(
         multiple: Bool = false,
         protectedSource: Bool = false,
+        videoFiles: PrivateVideoFiles? = nil,
         fetchRaster: ImmichLockedNativeAccess.RasterFetch? = nil
     ) throws {
         runtime = try RustRuntime()
@@ -36,7 +37,9 @@ import SuwopShell
             guard let fixture else { throw CancellationError() }
             return try await fixture.raster(ticket)
         })
-        shell = try AppleShell(immichLockedAccess: access)
+        shell = try AppleShell(
+            immichLockedAccess: access, immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles)
+        )
         if multiple {
             server.records = [
                 ImmichLockedFixtureData.asset(ImmichLockedFixtureData.firstID),

@@ -85,19 +85,10 @@ import SuwopShell
 
     private static func makeShell(videoFiles: PrivateVideoFiles?, fixtureRoot: URL?) throws -> AppleShell {
         guard let fixtureRoot else {
-            let shell = try AppleShell()
-            if let videoFiles {
-                shell.immichLockedVideoAccess.installFilesForTesting(videoFiles)
-            }
-            return shell
+            return try AppleShell(immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles))
         }
         let workspaces = try OperationWorkspaces(
             root: fixtureRoot.appendingPathComponent("Workspaces", isDirectory: true)
-        )
-        let shell = try AppleShell(
-            root: fixtureRoot.appendingPathComponent("Library", isDirectory: true),
-            workspaceParent: fixtureRoot,
-            operationWorkspaces: workspaces
         )
         let ledger = PrivateMediaAllocationLedger()
         // The renewal tests use small local clips and exercise lease timing independently of purgeable space.
@@ -107,7 +98,12 @@ import SuwopShell
             ledger: ledger,
             availableBytes: availableBytes
         )
-        shell.immichLockedVideoAccess.installFilesForTesting(files)
+        let shell = try AppleShell(
+            root: fixtureRoot.appendingPathComponent("Library", isDirectory: true),
+            workspaceParent: fixtureRoot,
+            immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: files),
+            operationWorkspaces: workspaces
+        )
         shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
             testingRoot: fixtureRoot.appendingPathComponent("PrivateLive", isDirectory: true),
             ledger: ledger,
