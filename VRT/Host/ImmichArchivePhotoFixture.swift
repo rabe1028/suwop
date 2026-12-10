@@ -103,7 +103,8 @@ import SuwopShell
     }
 
     private func configureNativeSeams() {
-        shell.httpTransportEffect = { [weak self] request in
+        shell.httpTransport = { [weak self] request, submission in
+            try submission?.submit {}
             guard let self else { throw CancellationError() }
             let response = try server.execute(request)
             if holdSubmittedResponse, request.method == "PUT" {
@@ -111,7 +112,7 @@ import SuwopShell
             }
             return response
         }
-        shell.archiveAccess.confirmationEffect = { [weak self] prompt, _ in
+        shell.presentArchiveConfirmation = { [weak self] prompt, _ in
             guard let self else { throw CancellationError() }
             confirmations.append(prompt)
             if holdConfirmation {
@@ -119,12 +120,12 @@ import SuwopShell
             }
             return accept
         }
-        shell.protectedAccess.authentication.evaluationEffect = { [weak self] _, reply in
-            guard let self else { reply(false)
-                return
-            }
-            deviceAuthCalls += 1
-            reply(allowDeviceAuth)
+        shell.protectedAccess.authentication.makeEvaluation = { [weak self] in
+            .init(start: { _, reply in
+                self?.deviceAuthCalls += 1
+                reply(self?.allowDeviceAuth == true ? .success : .failed)
+                return true
+            })
         }
         server.beforeMutation = { [weak self] request in
             guard let self else { throw CancellationError() }

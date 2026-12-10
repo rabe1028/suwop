@@ -15,7 +15,7 @@ final class PrivateVideoRenewalQuiescenceTests: IsolatedHostFixtureTestCase {
             }
             manager.hashBarrier = { file = $0 }
             manager.preparationBarrier = { _ in await withCheckedContinuation { held = $0 } }
-            fixture.shell.immichVisibilityConfirmationEffect = { _, _ in true }
+            fixture.shell.presentVisibilityConfirmation = { _, _ in true }
             try fixture.play()
             try await fixture.settle(stage: "held-production-preparation") { held != nil }
             let state = try XCTUnwrap(model.immichLocked.projection?.videoAcquisition)

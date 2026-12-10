@@ -147,7 +147,8 @@ import SuwopShell
                 version: Version(major: 2, minor: 0, patch: 0)
             ),
         ]
-        shell.httpTransportEffect = { [self] request in
+        shell.httpTransport = { [self] request, submission in
+            try submission?.submit {}
             guard request.url.hasPrefix(endpoint + "/") else { throw CancellationError() }
             var mapped = request
             mapped.url = ImmichLockedFixtureData.endpoint + request.url.dropFirst(endpoint.count)
@@ -182,7 +183,7 @@ import SuwopShell
             try await deliverAfter(op, result: result)
             return result
         })
-        library.immichLocked.timerEffect = { [timers] in await timers.wait($0) }
+        library.immichLocked.waitForTimer = { [timers] in await timers.wait($0) }
         model = library
         library.send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
         try await settle { library.view != nil && !library.isBusy }
@@ -306,7 +307,7 @@ import SuwopShell
             transport.stop()
         }
         timers.releaseAll()
-        shell.httpTransportEffect = nil
+        shell.httpTransport = shell.http.execute
         model = nil
     }
 }

@@ -56,11 +56,9 @@ extension LibraryModel {
         presentationIndex?.photoIDs ?? []
     }
 
-    #if SUWOP_VRT
-        var publishedAssetKeys: Set<AssetKey> {
-            Set(photos.flatMap { $0.assets.map(\.key) })
-        }
-    #endif
+    var publishedAssetKeys: Set<AssetKey> {
+        Set(photos.flatMap { $0.assets.map(\.key) })
+    }
 
     func playbackKind(_ photo: UnifiedPhoto) -> PlaybackKind? {
         pairedPresentation(photo) != nil ? .live : view?.media[photo.id]

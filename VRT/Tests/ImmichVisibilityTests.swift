@@ -184,7 +184,12 @@ final class ImmichVisibilityTests: XCTestCase {
         model.refresh()
         try await fixture.settle { !model.isBusy && !model.photos.isEmpty }
         let recordID = try XCTUnwrap(fixture.journal.immichVisibilityOperations.first?.id)
-        fixture.shell.protectedAccess.authentication.evaluationEffect = { _, reply in reply(true) }
+        fixture.shell.protectedAccess.authentication.makeEvaluation = {
+            .init(start: { _, reply in
+                reply(.success)
+                return true
+            })
+        }
         let scene = ImmichLockedFixtureData.sceneID
         model.protection.sceneChanged(sceneID: scene, phase: .active)
         model.protection.begin(sceneID: scene, purpose: .protect)

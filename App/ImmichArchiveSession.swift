@@ -14,10 +14,8 @@ import SuwopShell
     private var revision: UInt64 = 0
     private var pendingCommands = 0
     private var coreBusy = false
-    #if SUWOP_VRT
-        var beforeCommand: (@MainActor () async -> Void)?
-        var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue)?
-    #endif
+    var beforeCommand: (@MainActor () async -> Void)?
+    var executeEffect: AppleShell.SessionExecutor = AppleShell.executeSessionEffect
 
     func configure(runtime: RustRuntime, shell: AppleShell, publish: @escaping @MainActor (RuntimeSnapshot) -> Void) {
         self.runtime = runtime
@@ -90,17 +88,9 @@ import SuwopShell
         commands.resume()
     }
 
-    func prepare(key: AssetKey, to: ImmichArchiveDestination, sceneID: String) {
-        prepareOperation(key: key, to: to, sceneID: sceneID, operationID: UUID().uuidString)
-    }
-
-    #if SUWOP_VRT
-        func prepare(key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String) {
-            prepareOperation(key: key, to: to, sceneID: sceneID, operationID: operationID)
-        }
-    #endif
-
-    private func prepareOperation(key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String) {
+    func prepare(
+        key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String = UUID().uuidString
+    ) {
         guard !busy else { return }
         command([
             "type": .string("prepareImmichArchive"), "key": (try? .from(key)) ?? .null,
@@ -131,10 +121,10 @@ import SuwopShell
                 busy = coreBusy || pendingCommands > 0
             }
             guard command.isCurrent(), phases[sceneID] == .active, context.permits() else { return }
-            #if SUWOP_VRT
-                await beforeCommand?()
+            if let beforeCommand {
+                await beforeCommand()
                 guard command.isCurrent(), phases[sceneID] == .active, context.permits() else { return }
-            #endif
+            }
             shell.archiveAccess.activate(sceneID: sceneID)
             let open: [String: JSONValue] = ["type": .string("openImmichArchive"), "sceneID": .string(sceneID)]
             await run(event ?? open, context: context, command: command)
@@ -161,12 +151,7 @@ import SuwopShell
             try await EffectBatch.drainSession(
                 requests, runtime: runtime, session: .init(command: command, failureLabel: .archive)
             ) { operation in
-                #if SUWOP_VRT
-                    if let executeEffect = self.executeEffect {
-                        return try await executeEffect(operation, context)
-                    }
-                #endif
-                return try await shell.execute(operation, context: context)
+                try await self.executeEffect(shell, operation, context)
             } synchronize: { await synchronize(command) }
         } catch { await synchronize(command) }
     }

@@ -80,7 +80,7 @@ final class ImmichVisibilityScreensTests: XCTestCase {
             fixture.releaseHeld()
         }
         try await fixture.open()
-        fixture.shell.immichVisibilityConfirmationEffect = nil
+        fixture.shell.presentVisibilityConfirmation = fixture.shell.visibilityConfirmation.present
         let view = ImmichLockedPhotosView(session: model.immichLocked, sceneID: ImmichLockedFixtureData.sceneID)
         let host = try VisibilityScreenHost(view: view, largeText: largeText)
         defer { fixture.shell.invalidateProtectedPresentations()

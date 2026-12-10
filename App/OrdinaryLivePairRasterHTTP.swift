@@ -52,21 +52,9 @@ final class OrdinaryLivePairRasterHTTP: NSObject, URLSessionDataDelegate, @unche
         }
     }
 
-    @MainActor static func load(_ operation: HttpRequest) async throws -> Data {
-        try await perform(operation, receiver: OrdinaryLivePairRasterHTTP())
-    }
-
-    #if SUWOP_VRT
-        @MainActor static func loadForTesting(
-            _ operation: HttpRequest,
-            receiver: OrdinaryLivePairRasterHTTP
-        ) async throws -> Data {
-            try await perform(operation, receiver: receiver)
-        }
-    #endif
-    @MainActor private static func perform(
+    @MainActor static func load(
         _ operation: HttpRequest,
-        receiver: OrdinaryLivePairRasterHTTP
+        receiver: OrdinaryLivePairRasterHTTP = OrdinaryLivePairRasterHTTP()
     ) async throws -> Data {
         try await acquire()
         defer { release() }

@@ -57,10 +57,9 @@ import SwiftUI
                 }
             }
         }
-        let transport = created.shell.httpTransportEffect
-        created.shell.httpTransportEffect = { [weak self] request in
-            guard let transport else { throw CancellationError() }
-            let result = try await transport(request)
+        let transport = created.shell.httpTransport
+        created.shell.httpTransport = { [weak self] request, submission in
+            let result = try await transport(request, submission)
             if let self, holdHTTP, request.method != "PUT" {
                 holdHTTP = false
                 await withCheckedContinuation { continuation = $0

@@ -36,10 +36,11 @@ import SuwopShell
     private var pendingRefresh: (id: UUID, grantID: String)?
     private var expiryTask: (leaseID: Int64, task: Task<Void, Never>)?
     private var checkTask: (leaseID: Int64, task: Task<Void, Never>)?
+    var executeEffect: AppleShell.SessionExecutor = AppleShell.executeSessionEffect
+    var waitForTimer: @MainActor (ImmichLockedTimer) async throws -> Void = sleepUntilDeadline
+
     #if SUWOP_VRT
         private(set) var drainedLiveInspectionsForTesting: Set<String> = []
-        var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue)?
-        var timerEffect: (@MainActor (ImmichLockedTimer) async throws -> Void)?
         var refreshCompleted: (@MainActor (String) -> Void)?
     #endif
 
@@ -347,12 +348,7 @@ extension ImmichLockedLibrarySession {
                     try await EffectBatch.drainSession(
                         requests, runtime: runtime, session: .init(command: command, failureLabel: .locked)
                     ) { operation in
-                        #if SUWOP_VRT
-                            if let executeEffect = self.executeEffect {
-                                return try await executeEffect(operation, context)
-                            }
-                        #endif
-                        return try await shell.execute(operation, context: context)
+                        try await self.executeEffect(shell, operation, context)
                     } synchronize: { await synchronize(command) }
                     #if SUWOP_VRT
                         if event["type"]?.string == "inspectImmichLiveResources", let id = event["requestID"]?.string {
@@ -540,6 +536,10 @@ extension ImmichLockedLibrarySession {
 }
 
 extension ImmichLockedLibrarySession {
+    static func sleepUntilDeadline(_ timer: ImmichLockedTimer) async throws {
+        try await ContinuousClock().sleep(until: timer.deadline, tolerance: .zero)
+    }
+
     private func cancelTimers() {
         expiryTask?.task.cancel()
         checkTask?.task.cancel()
@@ -568,15 +568,8 @@ extension ImmichLockedLibrarySession {
         }
         let task = Task { [weak self] in
             do {
-                #if SUWOP_VRT
-                    if let effect = self?.timerEffect {
-                        try await effect(timer)
-                    } else {
-                        try await ContinuousClock().sleep(until: timer.deadline, tolerance: .zero)
-                    }
-                #else
-                    try await ContinuousClock().sleep(until: timer.deadline, tolerance: .zero)
-                #endif
+                let wait = self?.waitForTimer ?? Self.sleepUntilDeadline
+                try await wait(timer)
                 try Task.checkCancellation()
                 await self?.fire(timer)
             } catch { return }

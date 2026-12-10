@@ -65,9 +65,19 @@ test-swift-package:
 	swift test -Xswiftc -warnings-as-errors
 
 check: lint
+	$(MAKE) flowreview-check
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	$(MAKE) test
 	$(MAKE) check-transfer-model
+
+.PHONY: flowreview-check
+FLOWREVIEW_MANIFEST := --manifest-path tools/flowreview/Cargo.toml
+flowreview-check:
+	env cargo fmt $(FLOWREVIEW_MANIFEST) --check
+	env cargo clippy --locked $(FLOWREVIEW_MANIFEST) --all-targets -- -D warnings
+	env cargo test --locked $(FLOWREVIEW_MANIFEST)
+	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check VRT/Flows
+	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean $(FLOWREVIEW_MANIFEST); fi
 
 audit:
 	env cargo deny --locked --all-features check advisories

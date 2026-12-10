@@ -55,7 +55,7 @@ import SwiftUI
                         created.server.fault = .lostResponse
                     }
                     _ = try await created.start()
-                    created.shell.archiveAccess.confirmationEffect = nil
+                    created.shell.presentArchiveConfirmation = created.shell.archiveConfirmation.present
                     fixture = created
                 } catch { print("IMMICH_ARCHIVE_FIXTURE_FAILED") }
             }

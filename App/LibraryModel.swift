@@ -53,11 +53,18 @@ import SwiftUI
     let ordinarySelected = OrdinarySelectedImageSession()
     let ordinaryLivePairImages = OrdinaryLivePairImageSession()
 
+    var beforeAppleChange: (@MainActor () throws -> Void)?
+    var beforeGallerySelection: (@MainActor () throws -> Void)?
+    var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool) async throws -> PlatformImage = loadShellThumbnail
+    var validateImageRevision: @MainActor (LibraryModel, AssetKey, ContentPresentationContext?, String?) async throws
+        -> String? = validateShellImageRevision
+    var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster
+
+    private var previousPresentation: @MainActor (LibraryModel) throws -> LibraryPresentationRevision? = {
+        $0.publishedPresentation
+    }
+
     #if SUWOP_VRT
-        var beforeAppleChange: (@MainActor () throws -> Void)?
-        var beforeGallerySelection: (@MainActor () throws -> Void)?
-        var thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)?
-        private(set) var snapshotImages: [AssetKey: PlatformImage] = [:]
         init(
             runtime: RustRuntime,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,
@@ -65,33 +72,32 @@ import SwiftUI
         ) {
             self.runtime = runtime
             self.executeEffect = { operation, _ in try await executeEffect(operation) }
-            self.thumbnailEffect = thumbnailEffect
+            if let thumbnailEffect {
+                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+            }
+            validateImageRevision = { _, key, _, revision in
+                try await runtime.ordinaryContentRevision(
+                    keys: [key], expectedRevision: revision, requiresPublishedKey: true
+                )
+            }
             started = true
         }
 
         init(snapshotView: ViewModel, images: [AssetKey: PlatformImage], semanticSearch: SemanticSearchModel? = nil) {
             view = snapshotView
             presentationIndex = LibraryPresentationIndex(view: snapshotView)
-            snapshotImages = images
+            cachedImage = { key, id, cache in images[key] ?? cache.object(forKey: id) }
+            validateImageRevision = { model, key, _, _ in
+                guard images[key] != nil else { throw CancellationError() }
+                return model.view?.privateContentRevision
+            }
+            previousPresentation = { model in
+                try model.publishedPresentation ?? model.view.map { try LibraryPresentationRevision(fixture: $0) }
+            }
             self.semanticSearch = semanticSearch
             started = true
         }
 
-        convenience init(
-            coldStartRuntime runtime: RustRuntime,
-            shell: AppleShell,
-            initialAppleAuthorization: PHAuthorizationStatus,
-            initiallyStarted: Bool,
-            executeEffect: @escaping @MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue
-        ) {
-            self.init(
-                runtime: runtime,
-                shell: shell,
-                initialAppleAuthorization: initialAppleAuthorization,
-                executeEffect: executeEffect
-            )
-            started = initiallyStarted
-        }
     #endif
 
     #if SUWOP_VRT || SUWOP_NATIVE_ACCEPTANCE
@@ -102,17 +108,23 @@ import SwiftUI
             initiallyStarted: Bool = true,
             observeNativePhotoChanges: (@MainActor (Bool) -> Void)? = nil,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,
+            sessionExecuteEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws
+                -> JSONValue)? = nil,
             executeEffect: @escaping @MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue
         ) {
             self.runtime = runtime
             self.shell = shell
             appleAuthorization = initialAppleAuthorization
-            #if SUWOP_VRT
-                self.thumbnailEffect = thumbnailEffect
-                protection.executeEffect = executeEffect
-                immichLocked.executeEffect = executeEffect
-                immichArchive.executeEffect = executeEffect
-            #endif
+            if let thumbnailEffect {
+                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+            }
+            let sessionExecute = sessionExecuteEffect ?? executeEffect
+            let sessionExecutor: AppleShell.SessionExecutor = { _, operation, context in
+                try await sessionExecute(operation, context)
+            }
+            protection.executeEffect = sessionExecutor
+            immichLocked.executeEffect = sessionExecutor
+            immichArchive.executeEffect = sessionExecutor
             self.executeEffect = { operation, context in
                 guard let context else { throw CancellationError() }
                 return try await executeEffect(operation, context)
@@ -264,9 +276,7 @@ import SwiftUI
             }
             do {
                 try Task.checkCancellation()
-                #if SUWOP_VRT
-                    try beforeGallerySelection?()
-                #endif
+                try beforeGallerySelection?()
                 let requests = try await runtime.update(.object(event))
                 try await readView()
                 try await resolveRequests(requests, context: shell?.beginWorkflow())
@@ -420,13 +430,7 @@ extension LibraryModel {
     private func applyInvalidations(from current: LibraryPresentationRevision?) {
         do {
             guard let current else { throw CancellationError() }
-            var previous = publishedPresentation
-            #if SUWOP_VRT
-                if previous == nil, let view {
-                    previous = try LibraryPresentationRevision(fixture: view)
-                }
-            #endif
-            let changes = try current.invalidations(since: previous)
+            let changes = try current.invalidations(since: previousPresentation(self))
             if changes.protectedContent {
                 shell?.invalidateProtectedPresentations()
             }
@@ -570,9 +574,7 @@ private extension LibraryModel {
                 resumeDeferredWork()
             }
             do {
-                #if SUWOP_VRT
-                    try beforeAppleChange?()
-                #endif
+                try beforeAppleChange?()
                 let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
                 // Reopen native admission only after Rust revoked old catalog
                 // authority. New reads still require the subsequent fresh scan.
