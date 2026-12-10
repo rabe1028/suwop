@@ -19,6 +19,7 @@ import SuwopShell
     @Published private(set) var writes = 0
     @Published private(set) var reads = 0
     private(set) var submittedImageEntryIDs: [String] = []
+    private(set) var refreshedAppleKeys: [AssetKey] = []
     private(set) var journal: SavedLibrary
     var authSucceeds = true
     var holdAuthentication = false
@@ -86,7 +87,7 @@ import SuwopShell
                 return true
             })
         }
-        shell.protectedAccess.imageEffect = { [weak self] ticket in
+        shell.protectedAccess.fetchRaster = { [weak self] ticket, _, _ in
             guard let self else { throw CancellationError() }
             guard let selected = assets.first(where: { $0.key == ticket.key }) else {
                 throw SuwopError("Unexpected fixture physical source")
@@ -96,6 +97,13 @@ import SuwopShell
                 return try await withCheckedThrowingContinuation { imageReply = $0 }
             }
             return (Self.raster(), selected)
+        }
+        shell.protectedAccess.refreshAppleAsset = { [weak self] key in
+            guard let self, let asset = assets.first(where: { $0.key == key }) else {
+                throw CancellationError()
+            }
+            refreshedAppleKeys.append(key)
+            return asset
         }
         let library = LibraryModel(
             runtime: runtime,

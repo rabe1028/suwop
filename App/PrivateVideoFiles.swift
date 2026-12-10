@@ -142,27 +142,14 @@ final class PrivateVideoFiles: Sendable {
         }
     }
 
-    #if SUWOP_VRT
-        func append(_ bytes: Data, quote: Quote, deadline: NativeSubmissionGate.AnchoredDeadline) throws {
-            try appendAuthorized(bytes, quote: quote, deadline: deadline)
-        }
-    #endif
-
     func append(_ bytes: Data, quote: Quote, acquisition: PrivateVideoAcquisition) throws {
         // Hold execution authority through the actual file write; renewal never resets the fixed budget/counters.
-        try acquisition.authorized { try appendAuthorized(bytes, quote: quote) }
-    }
-
-    private func appendAuthorized(
-        _ bytes: Data, quote: Quote, deadline: NativeSubmissionGate.AnchoredDeadline? = nil
-    ) throws {
-        try files.records.withLock { state in
-            guard let record = state[quote.leaseID], record.owner.binding == quote.binding,
-                  record.quote?.nonce == quote.nonce, deadline.map({ $0.isCurrent(at: files.monotonicNow()) }) ?? true
-            else {
-                throw CancellationError()
+        try acquisition.authorized {
+            try files.records.withLock { state in
+                guard let record = state[quote.leaseID], record.owner.binding == quote.binding,
+                      record.quote?.nonce == quote.nonce else { throw CancellationError() }
+                try files.append(bytes, record: record, role: .original)
             }
-            try files.append(bytes, record: record, role: .original)
         }
     }
 

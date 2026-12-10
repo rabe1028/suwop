@@ -27,7 +27,7 @@ import SuwopShell
         }
     }
 
-    private var injectedFiles: PrivateVideoFiles?
+    private let injectedFiles: PrivateVideoFiles?
     var files: Result<PrivateVideoFiles, any Error> {
         injectedFiles.map(Result.success) ?? PrivateVideoFiles.shared
     }
@@ -73,11 +73,12 @@ import SuwopShell
     var cancelOtherMedia: (@MainActor () -> Task<Void, Error>?)?
     var shieldPlayer: (@MainActor (PrivateVideoBinding?, String?) -> Task<Void, Never>?)?
 
+    var acquisitionExpiryDeliveryBarrier: (@MainActor () async -> Void)?
+    var preparationRegistrationBarrier: (@MainActor () async -> Void)?
+    var hashBarrier: (@MainActor @Sendable (URL) async -> Void)?
+    var preparationBarrier: (@MainActor (PrivateVideoBinding) async -> Void)?
+
     #if SUWOP_VRT
-        var acquisitionExpiryDeliveryBarrier: (@MainActor () async -> Void)?
-        var preparationRegistrationBarrier: (@MainActor () async -> Void)?
-        var hashBarrier: (@MainActor @Sendable (URL) async -> Void)?
-        var preparationBarrier: (@MainActor (PrivateVideoBinding) async -> Void)?
         func acquisitionForTesting(stagedID: String) -> PrivateVideoAcquisition? {
             acquisitions[stagedID]
         }
@@ -96,13 +97,6 @@ import SuwopShell
 
         var quotedVideoCount: Int {
             quotes.count
-        }
-    #endif
-
-    #if SUWOP_VRT
-        func installFilesForTesting(_ files: PrivateVideoFiles) {
-            precondition(runtime == nil && quotes.isEmpty && stages.isEmpty)
-            injectedFiles = files
         }
     #endif
 
@@ -301,9 +295,9 @@ import SuwopShell
             }
             let request = try PrivateVideoRequest.make(ticket.request)
             let download = PrivateVideoDownload(files: files, quote: quote, ticket: ticket, acquisition: acquisition)
-            #if SUWOP_VRT
+            if let hashBarrier {
                 download.setHashBarrier(hashBarrier)
-            #endif
+            }
             let permit = try displaySubmissionPermit()
             let task = Task { try await download.run(request: request, permit: permit) }
             let operationID = UUID()
@@ -364,14 +358,12 @@ extension ImmichLockedVideoNativeAccess {
         _ = await previous?.result
         try await validate(ticket.pending, epoch: captured)
         let asset = PrivateVideoAVAsset.make(url: stage.url, mimeType: stage.mimeType)
-        #if SUWOP_VRT
-            let preparationOwner = stage.quote.binding
-        #endif
+        let preparationOwner = stage.quote.binding
         let preparation = PrivateVideoPreparation(asset: asset)
         let task = Task {
-            #if SUWOP_VRT
-                await preparationBarrier?(preparationOwner)
-            #endif
+            if let preparationBarrier {
+                await preparationBarrier(preparationOwner)
+            }
             try Task.checkCancellation()
             try await preparation.run()
             return try acquisition.completedLeaseID()
@@ -389,9 +381,9 @@ extension ImmichLockedVideoNativeAccess {
         }
         prepareBinding = stage.quote.binding
         prepareLeaseID = stagedID
-        #if SUWOP_VRT
-            await preparationRegistrationBarrier?()
-        #endif
+        if let preparationRegistrationBarrier {
+            await preparationRegistrationBarrier()
+        }
         let cancellation: UUID
         do {
             cancellation = try acquisition.onCancellation { task.cancel() }
@@ -566,9 +558,9 @@ extension ImmichLockedVideoNativeAccess {
         acquisitionExpiryTasks[stagedID] = Task { [weak self] in
             do {
                 guard try await acquisition.waitForExpiry(leaseID: leaseID) else { return }
-                #if SUWOP_VRT
-                    await self?.acquisitionExpiryDeliveryBarrier?()
-                #endif
+                if let barrier = self?.acquisitionExpiryDeliveryBarrier {
+                    await barrier()
+                }
                 guard let self, epoch == captured, expectedRequestID == pending.requestID,
                       acquisitions[stagedID] === acquisition,
                       quotes[stagedID]?.binding == PrivateVideoBinding(pending) else { return }

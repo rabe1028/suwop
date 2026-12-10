@@ -20,8 +20,9 @@ import SuwopShell
     private var expected: [StagedRasterSlot: (id: String, generation: Int64)] = [:]
     private var sceneEpochs: [String: UUID] = [:]
     private var activeScenes: Set<String> = []
+    var fetchRaster: @MainActor (StagedImageTicket, HttpRequest, HTTPExecutor) async throws -> PlatformImage =
+        loadRaster
     #if SUWOP_VRT
-        var imageEffect: (@MainActor (StagedImageTicket) async throws -> PlatformImage)?
         var stagingCount: Int {
             raster.stagingCount
         }
@@ -90,18 +91,13 @@ import SuwopShell
         } requireCurrent: { epoch in
             try requireLocal(binding, epoch: epoch, sceneEpoch: sceneEpoch, context: context)
         } fetch: {
-            try await StagedRaster(image: self.fetch(ticket, request: authority.request, http: http))
+            try await StagedRaster(image: self.fetchRaster(ticket, authority.request, http))
         }
     }
 
-    private func fetch(
-        _ ticket: StagedImageTicket, request: HttpRequest, http: HTTPExecutor
+    private static func loadRaster(
+        _: StagedImageTicket, _ request: HttpRequest, _ http: HTTPExecutor
     ) async throws -> PlatformImage {
-        #if SUWOP_VRT
-            if let imageEffect {
-                return try await imageEffect(ticket)
-            }
-        #endif
         let bytes = try await http.thumbnail(request)
         guard let image = PlatformImage(data: bytes) else { throw SuwopError("写真を表示できませんでした。") }
         return image

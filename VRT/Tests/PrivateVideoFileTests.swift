@@ -45,13 +45,18 @@ final class PrivateVideoFileTests: XCTestCase {
         try files.commit(quote: quote, budget: .init(
             maximum: 4, minimumRemaining: 0, unit: quote.volume.allocationUnitBytes
         ))
-        try files.append(Data([1, 2, 3, 4]), quote: quote, deadline: deadline)
-        XCTAssertThrowsError(try files.append(Data([5]), quote: quote, deadline: deadline))
+        let acquisition = try makeAcquisition()
+        try files.append(Data([1, 2, 3, 4]), quote: quote, acquisition: acquisition)
+        XCTAssertThrowsError(try files.append(Data([5]), quote: quote, acquisition: acquisition))
         let url = try files.finish(quote: quote)
         XCTAssertEqual(try Data(contentsOf: url), Data([1, 2, 3, 4]))
-        XCTAssertThrowsError(try files.append(Data(), quote: quote, deadline: deadline))
+        XCTAssertThrowsError(try files.append(Data(), quote: quote, acquisition: acquisition))
         try files.release(binding: owner, leaseID: quote.leaseID)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func makeAcquisition() throws -> PrivateVideoAcquisition {
+        try PrivateVideoAcquisition(leaseID: 1, anchor: .now, remainingMilliseconds: 10000)
     }
 
     private func isolatedFiles() throws -> PrivateVideoFiles {

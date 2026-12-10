@@ -19,10 +19,8 @@ import SwiftUI
     // Only a timed-out request's own later terminal callback releases its entry.
     private var quarantined: [NativeMediaPresentation] = []
     private var invalidatesOnContentChange = true
-    #if SUWOP_VRT
-        var preparationBarrier: (@MainActor () async throws -> Void)?
-        var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
-    #endif
+    var preparationBarrier: (@MainActor () async throws -> Void)?
+    var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
 
     func invalidateForContentChange() {
         guard invalidatesOnContentChange else { return }
@@ -48,12 +46,11 @@ import SwiftUI
     ) async throws {
         try context.requireCurrent(sourceKeys: plan.sourceKeys)
         guard active == nil else { throw SuwopError("再生がすでに進行中です。") }
-        let presentation = NativeMediaPresentation()
-        presentation.requireJoinedLive = requireJoinedLive
-        #if SUWOP_VRT
-            presentation.preparationBarrier = preparationBarrier
-            presentation.liveRequestDriver = liveRequestDriver
-        #endif
+        let presentation = NativeMediaPresentation(
+            requireJoinedLive: requireJoinedLive,
+            liveRequestDriver: liveRequestDriver,
+            preparationBarrier: preparationBarrier
+        )
         active = presentation
         invalidatesOnContentChange = context.affectedByContentChange(sourceKeys: plan.sourceKeys)
         defer { active = nil }
@@ -79,22 +76,30 @@ import SwiftUI
     private var player: AVPlayer?
     private var preparing: Task<Void, Error>?
     private var content: NativeMediaContent?
-    var requireJoinedLive = false
-    var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
+    private let requireJoinedLive: Bool
+    private let liveRequestDriver: PrivateLivePhotoKitRequest.Driver
     private var liveRequest: PrivateLivePhotoKitRequest?
     private var loadedLive: PHLivePhoto?
     private(set) var hasUnconfirmedJoin = false
     private(set) var terminalProof: NativeTerminalProof?
     private var invalidated = false
     private var closing = false
-    #if SUWOP_VRT
-        var preparationBarrier: (@MainActor () async throws -> Void)?
-    #endif
+    private let preparationBarrier: (@MainActor () async throws -> Void)?
     #if os(iOS)
         private var controller: UIViewController?
     #else
         private var window: NSWindow?
     #endif
+
+    init(
+        requireJoinedLive: Bool,
+        liveRequestDriver: PrivateLivePhotoKitRequest.Driver,
+        preparationBarrier: (@MainActor () async throws -> Void)?
+    ) {
+        self.requireJoinedLive = requireJoinedLive
+        self.liveRequestDriver = liveRequestDriver
+        self.preparationBarrier = preparationBarrier
+    }
 
     func invalidateForContentChange() {
         invalidated = true
@@ -117,10 +122,10 @@ import SwiftUI
         }
         let preparation = Task {
             try Task.checkCancellation()
-            #if SUWOP_VRT
-                try await preparationBarrier?()
+            if let preparationBarrier {
+                try await preparationBarrier()
                 try Task.checkCancellation()
-            #endif
+            }
             content = try await load(plan)
             try Task.checkCancellation()
         }

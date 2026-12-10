@@ -38,7 +38,7 @@ final class ProtectedPhotosTests: XCTestCase {
         let session = model.protection
         let probe = ProtectedRasterReadProbe()
         let sources = fixture.assets
-        fixture.shell.protectedAccess.imageEffect = { try await probe.load($0, assets: sources) }
+        fixture.shell.protectedAccess.fetchRaster = { ticket, _, _ in try await probe.load(ticket, assets: sources) }
         defer { probe.release()
             session.close()
         }
@@ -56,6 +56,7 @@ final class ProtectedPhotosTests: XCTestCase {
         XCTAssertEqual(probe.maximumInFlight, 1)
         XCTAssertEqual(probe.inFlight, 0)
         XCTAssertEqual(probe.entryIDs, [ProtectedPhotoFixture.entryID, ProtectedPhotoFixture.lastEntryID])
+        XCTAssertEqual(fixture.refreshedAppleKeys, try [XCTUnwrap(sources.last).key])
         XCTAssertEqual(fixture.shell.protectedAccess.stagingCount, 1)
         let latest = try XCTUnwrap(session.view(for: ProtectedPhotoFixture.sceneID)?.image)
         _ = try await session.image(latest, sceneID: ProtectedPhotoFixture.sceneID)
@@ -71,7 +72,7 @@ final class ProtectedPhotosTests: XCTestCase {
         let session = model.protection
         let probe = ProtectedRasterReadProbe()
         let sources = fixture.assets
-        fixture.shell.protectedAccess.imageEffect = { try await probe.load($0, assets: sources) }
+        fixture.shell.protectedAccess.fetchRaster = { ticket, _, _ in try await probe.load(ticket, assets: sources) }
         defer { probe.release()
             session.close()
         }
@@ -90,6 +91,7 @@ final class ProtectedPhotosTests: XCTestCase {
         XCTAssertEqual(probe.inFlight, 0)
         XCTAssertEqual(probe.entryIDs, [ProtectedPhotoFixture.entryID])
         XCTAssertEqual(fixture.submittedImageEntryIDs, [ProtectedPhotoFixture.entryID])
+        XCTAssertTrue(fixture.refreshedAppleKeys.isEmpty)
         XCTAssertEqual(fixture.shell.protectedAccess.stagingCount, 0)
         XCTAssertNil(session.projection?.image)
         print("PROTECTION_SINGLE_FLIGHT_LOCK_PASS pending-skipped joined no-image")

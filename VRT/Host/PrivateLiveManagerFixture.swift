@@ -58,15 +58,7 @@ import SuwopShell
         availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64 = { $0.availableBytes }
     ) throws {
         runtime = try RustRuntime()
-        shell = try AppleShell()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("live-manager-\(UUID().uuidString)")
-        if let unlink {
-            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
-                testingRoot: root, ledger: .shared, availableBytes: availableBytes, unlink: unlink
-            )
-        } else {
-            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(root: root)
-        }
         let videoFiles: PrivateVideoFiles = if let videoUnlink {
             try PrivateVideoFiles(
                 testingRoot: root.appendingPathExtension("video"),
@@ -77,7 +69,14 @@ import SuwopShell
         } else {
             try PrivateVideoFiles(root: root.appendingPathExtension("video"))
         }
-        shell.immichLockedVideoAccess.installFilesForTesting(videoFiles)
+        shell = try AppleShell(immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles))
+        if let unlink {
+            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
+                testingRoot: root, ledger: .shared, availableBytes: availableBytes, unlink: unlink
+            )
+        } else {
+            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(root: root)
+        }
         let parent = try Self.bytes("synthetic-still", "jpg")
         let motion = try Self.bytes("synthetic-motion", "mov")
         ownsTransport = sharing == nil
