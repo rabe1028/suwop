@@ -181,15 +181,15 @@ A conditional part is a state or transition with `only` or `except`.
 
 ## `flowreview plan`
 
-`flowreview plan <flows> --context <id> --profile <id>` writes one plan as JSON to standard output. It exits with the codes of `flowreview check`.
+`flowreview plan <flows> [--context <id>] --profile <id>` writes one plan as JSON to standard output. It exits with the codes of `flowreview check`.
 
 ### Paths
 
-The plan covers every transition of the context that the profile keeps, including transitions whose `to` is in another context.
+The plan covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions whose `to` is in another context.
 
-- For each transition, flowreview takes the shortest path from an entry of the context to the transition's `from` state, then the transition. A path inside the context uses only transitions whose `from` and `to` are both in the context.
+- For each transition, flowreview takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A path inside the context uses only transitions whose `from` and `to` are both in the context.
 - A `launch` entry starts a path with no steps. A `via` entry starts with the shortest path to the `via` state in that state's context, followed by a transition from the `via` state to the entry's state.
-- flowreview drops a path that is a prefix of another path.
+- flowreview drops a path that is a prefix of another path, also when the longer path belongs to another context.
 - Paths are ordered by their first different transition. Transitions are ordered by context id, then by their order in the file.
 - Path ids are `p01`, `p02`, and so on, in that order. They change when the plan changes.
 
@@ -206,7 +206,7 @@ The plan covers every transition of the context that the profile keeps, includin
 ```json
 {
 	"version": 1,
-	"context": "immich-pin",
+	"contexts": ["immich-pin"],
 	"profile": {"id": "iphone-ax3-ja", "platform": "ios", "language": "ja", "region": "JP", "text_size": "AX3", "appearance": "light", "status_bar_time": "9:41", "launch": ["--large-text"]},
 	"toolchain": {"xcode": "27.2", "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-2", "device": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"},
 	"probes": [],
@@ -229,7 +229,7 @@ The example shows one step of one path.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | Number | Plan format version, `1` |
-| `context` | String | Context id |
+| `contexts` | List of strings | Ids of the contexts whose transitions the plan covers: the `--context` id, or every context in id order |
 | `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`. `status_bar_time` is absent when the profile has none. |
 | `toolchain` | Object | `xcode`, `runtime`, and `device` from the toolchain file |
 | `probes` | List of matchers | Every distinct matcher that sets `hittable`, from the `identify` and `expect` of every state that the profile keeps, in every context |

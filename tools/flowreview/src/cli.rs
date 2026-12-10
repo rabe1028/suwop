@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const CHECK_USAGE: &str = "usage: flowreview check <flows>";
-const PLAN_USAGE: &str = "usage: flowreview plan <flows> --context <id> --profile <id>";
+const PLAN_USAGE: &str = "usage: flowreview plan <flows> [--context <id>] --profile <id>";
 
 pub fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
     let result = match args {
@@ -71,7 +71,7 @@ fn run_check(dir: &Path, out: &mut dyn Write) -> Result<(), Failure> {
     let mut coverage = Vec::new();
     for context in spec.contexts.values() {
         for profile in spec.profiles.values() {
-            match plan::plan(&spec, context, profile) {
+            match plan::plan(&spec, &[context], profile) {
                 Ok(plan) => coverage.push(covered(&spec, context, profile, &plan)?),
                 Err(found) => diagnostics.extend(found),
             }
@@ -166,7 +166,7 @@ fn count(n: usize, noun: &str) -> String {
     }
 }
 
-fn plan_arguments(args: &[String]) -> Option<(&str, &str, &str)> {
+fn plan_arguments(args: &[String]) -> Option<(&str, Option<&str>, &str)> {
     let (mut dir, mut context, mut profile) = (None, None, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -177,10 +177,15 @@ fn plan_arguments(args: &[String]) -> Option<(&str, &str, &str)> {
             _ => return None,
         }
     }
-    Some((dir?, context?, profile?))
+    Some((dir?, context, profile?))
 }
 
-fn run_plan(dir: &Path, context: &str, profile: &str, out: &mut dyn Write) -> Result<(), Failure> {
+fn run_plan(
+    dir: &Path,
+    context: Option<&str>,
+    profile: &str,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
     let spec = spec::load(dir)?;
     let known_contexts = || {
         spec.contexts
@@ -196,16 +201,20 @@ fn run_plan(dir: &Path, context: &str, profile: &str, out: &mut dyn Write) -> Re
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let context = spec
-        .contexts
-        .values()
-        .find(|c| c.id.as_str() == context)
-        .ok_or_else(|| {
-            Failure::Message(format!(
-                "no context {context}; the flows declare {}",
-                known_contexts()
-            ))
-        })?;
+    let contexts: Vec<&Context> = match context {
+        None => spec.contexts.values().collect(),
+        Some(context) => vec![
+            spec.contexts
+                .values()
+                .find(|c| c.id.as_str() == context)
+                .ok_or_else(|| {
+                    Failure::Message(format!(
+                        "no context {context}; the flows declare {}",
+                        known_contexts()
+                    ))
+                })?,
+        ],
+    };
     let profile = spec
         .profiles
         .values()
@@ -216,7 +225,7 @@ fn run_plan(dir: &Path, context: &str, profile: &str, out: &mut dyn Write) -> Re
                 known_profiles()
             ))
         })?;
-    let plan = plan::plan(&spec, context, profile)?;
+    let plan = plan::plan(&spec, &contexts, profile)?;
     serde_json::to_writer_pretty(&mut *out, &plan).map_err(io::Error::from)?;
     writeln!(out)?;
     Ok(())

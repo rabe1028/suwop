@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage:
   flowreview check <flows>
-  flowreview plan <flows> --context <id> --profile <id>
+  flowreview plan <flows> [--context <id>] --profile <id>
   flowreview verify <flows> --trace <dir>
   flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]
   flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]

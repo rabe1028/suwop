@@ -1,6 +1,8 @@
 use crate::support::{Flows, context, profile};
 use flowreview::diagnostic::{Diagnostic, Problem};
-use flowreview::model::{EdgeKey, Matcher, MatcherFields, ProfileId, Spec, StateRef};
+use flowreview::model::{
+    Context, ContextId, EdgeKey, Matcher, MatcherFields, ProfileId, Spec, StateRef,
+};
 use flowreview::plan::{Plan, plan};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -43,11 +45,29 @@ fn shop() -> Flows {
 }
 
 fn plan_for(spec: &Spec, context_id: &str, profile_id: &str) -> Plan {
-    plan(spec, context(spec, context_id), profile(spec, profile_id)).unwrap()
+    plan(
+        spec,
+        &[context(spec, context_id)],
+        profile(spec, profile_id),
+    )
+    .unwrap()
 }
 
 fn plan_errors(spec: &Spec, context_id: &str, profile_id: &str) -> Vec<Diagnostic> {
-    plan(spec, context(spec, context_id), profile(spec, profile_id)).unwrap_err()
+    plan(
+        spec,
+        &[context(spec, context_id)],
+        profile(spec, profile_id),
+    )
+    .unwrap_err()
+}
+
+fn every_context(spec: &Spec) -> Vec<&Context> {
+    spec.contexts.values().collect()
+}
+
+fn path(id: &str, steps: &[&str]) -> (String, Vec<String>) {
+    (id.to_owned(), steps.iter().map(|&s| s.to_owned()).collect())
 }
 
 fn names(plan: &Plan) -> Vec<(String, Vec<String>)> {
@@ -69,8 +89,6 @@ fn names(plan: &Plan) -> Vec<(String, Vec<String>)> {
 fn plans_shortest_maximal_paths_in_declaration_order() {
     let flows = shop();
     let plan = plan_for(&flows.load(), "shop", "phone");
-    let path =
-        |id: &str, steps: &[&str]| (id.to_owned(), steps.iter().map(|&s| s.to_owned()).collect());
     assert_eq!(
         names(&plan),
         vec![
@@ -83,14 +101,79 @@ fn plans_shortest_maximal_paths_in_declaration_order() {
 }
 
 #[test]
+fn plans_every_context_at_once_without_a_prefix_of_another_contexts_path() {
+    let flows = shop();
+    let spec = flows.load();
+    let plan = plan(&spec, &every_context(&spec), profile(&spec, "phone")).unwrap();
+    assert_eq!(
+        plan.contexts,
+        vec![
+            ContextId::parse("account").unwrap(),
+            ContextId::parse("shop").unwrap()
+        ]
+    );
+    assert_eq!(
+        names(&plan),
+        vec![
+            path("p01", &["Browse", "Open item", "Back to list"]),
+            path("p02", &["Browse", "Open item", "Add to cart"]),
+            path("p03", &["Open cart", "Close cart"]),
+            path("p04", &["Open cart", "Check out", "Sign in", "Finish"]),
+        ]
+    );
+}
+
+#[test]
+fn reports_each_contexts_errors_in_a_plan_of_every_context() {
+    let shop = SHOP
+        .replace("{from: cart, to: home", "{from: island, to: home")
+        .replace(
+            "transitions:",
+            "  island: {title: Island, identify: {all: [{id: island}]}}\ntransitions:",
+        );
+    let account = ACCOUNT.replace("{via: shop/cart}", "{via: shop/list}");
+    let flows = Flows::with(&[("shop.yaml", &shop), ("account.yaml", &account)]);
+    let spec = flows.load();
+    let phone = ProfileId::parse("phone").unwrap();
+    let no_bridge = Problem::NoBridge {
+        profile: phone.clone(),
+        entry: StateRef::parse("account/sign-in").unwrap(),
+        via: StateRef::parse("shop/list").unwrap(),
+    };
+    let unreachable = Problem::Unreachable {
+        profile: phone,
+        transition: EdgeKey {
+            from: StateRef::parse("shop/island").unwrap(),
+            name: "Close cart".into(),
+            to: StateRef::parse("shop/home").unwrap(),
+        },
+    };
+    assert_eq!(
+        plan(&spec, &every_context(&spec), profile(&spec, "phone")).unwrap_err(),
+        vec![
+            flows.error_at("account.yaml", &account, "{via: shop/list}", no_bridge),
+            flows.error_at("shop.yaml", &shop, "{from: island", unreachable),
+        ]
+    );
+}
+
+#[test]
 fn covers_every_transition_with_paths_that_are_not_prefixes() {
     let flows = shop();
     let spec = flows.load();
-    for (context_id, profile_id) in [("shop", "phone"), ("account", "phone"), ("shop", "mac")] {
-        let plan = plan_for(&spec, context_id, profile_id);
-        let declared: BTreeSet<&EdgeKey> = context(&spec, context_id)
-            .transitions
+    let every: &[&str] = &["account", "shop"];
+    for (context_ids, profile_id) in [
+        (&["shop"][..], "phone"),
+        (&["account"], "phone"),
+        (&["shop"], "mac"),
+        (every, "phone"),
+        (every, "mac"),
+    ] {
+        let contexts: Vec<&Context> = context_ids.iter().map(|id| context(&spec, id)).collect();
+        let plan = plan(&spec, &contexts, profile(&spec, profile_id)).unwrap();
+        let declared: BTreeSet<&EdgeKey> = contexts
             .iter()
+            .flat_map(|c| &c.transitions)
             .map(|t| &t.key)
             .collect();
         let walked: BTreeSet<&EdgeKey> = plan
@@ -101,7 +184,7 @@ fn covers_every_transition_with_paths_that_are_not_prefixes() {
             .collect();
         assert!(
             declared.is_subset(&walked),
-            "{context_id} on {profile_id} misses a transition"
+            "{context_ids:?} on {profile_id} misses a transition"
         );
         let keys: Vec<Vec<&EdgeKey>> = plan
             .paths
@@ -328,7 +411,7 @@ transitions:
         serde_json::to_value(&plan).unwrap(),
         json!({
             "version": 1,
-            "context": "app",
+            "contexts": ["app"],
             "profile": {
                 "id": "mac", "platform": "macos", "language": "ja", "region": "JP",
                 "text_size": "L", "appearance": "light", "launch": []

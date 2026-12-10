@@ -11,7 +11,7 @@ pub const PLAN_VERSION: u32 = 1;
 #[derive(Debug, Serialize)]
 pub struct Plan {
     pub version: u32,
-    pub context: ContextId,
+    pub contexts: Vec<ContextId>,
     pub profile: Profile,
     pub toolchain: Toolchain,
     pub probes: Vec<Matcher>,
@@ -34,32 +34,16 @@ pub struct PlannedStep {
     pub arrive: Identify,
 }
 
-pub fn plan(spec: &Spec, context: &Context, profile: &Profile) -> Result<Plan, Vec<Diagnostic>> {
+pub fn plan(
+    spec: &Spec,
+    contexts: &[&Context],
+    profile: &Profile,
+) -> Result<Plan, Vec<Diagnostic>> {
     let graph = Graph::new(spec, profile);
     let mut diagnostics = Vec::new();
-    let entries = graph.entry_routes(context, &mut Vec::new(), &mut diagnostics);
-    let entries_failed = !diagnostics.is_empty();
     let mut routes = Vec::new();
-    for (index, edge) in graph.edges.iter().enumerate() {
-        let transition = edge.transition;
-        if transition.key.from.context != context.id {
-            continue;
-        }
-        match graph.shortest(&context.id, &entries, &transition.key.from) {
-            Some(mut route) => {
-                route.steps.push(index);
-                routes.push(route);
-            }
-            None if entries_failed => {}
-            None => diagnostics.push(Diagnostic {
-                file: context.file.clone(),
-                position: transition.at,
-                problem: Problem::Unreachable {
-                    profile: profile.id.clone(),
-                    transition: transition.key.clone(),
-                },
-            }),
-        }
+    for context in contexts {
+        routes.extend(graph.transition_routes(context, &mut diagnostics));
     }
     routes.sort_by(|a, b| a.steps.cmp(&b.steps));
     let maximal: Vec<Route> = routes
@@ -82,7 +66,7 @@ pub fn plan(spec: &Spec, context: &Context, profile: &Profile) -> Result<Plan, V
         .collect();
     Ok(Plan {
         version: PLAN_VERSION,
-        context: context.id.clone(),
+        contexts: contexts.iter().map(|context| context.id.clone()).collect(),
         profile: profile.clone(),
         toolchain: spec.toolchain.clone(),
         probes: graph.probes(),
@@ -162,6 +146,39 @@ impl<'a> Graph<'a> {
             .steps
             .last()
             .map_or_else(|| route.start.clone(), |&index| self.key(index).to.clone())
+    }
+
+    fn transition_routes(
+        &self,
+        context: &Context,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<Route<'a>> {
+        let known = diagnostics.len();
+        let entries = self.entry_routes(context, &mut Vec::new(), diagnostics);
+        let entries_failed = diagnostics.len() > known;
+        let mut routes = Vec::new();
+        for (index, edge) in self.edges.iter().enumerate() {
+            let transition = edge.transition;
+            if transition.key.from.context != context.id {
+                continue;
+            }
+            match self.shortest(&context.id, &entries, &transition.key.from) {
+                Some(mut route) => {
+                    route.steps.push(index);
+                    routes.push(route);
+                }
+                None if entries_failed => {}
+                None => diagnostics.push(Diagnostic {
+                    file: context.file.clone(),
+                    position: transition.at,
+                    problem: Problem::Unreachable {
+                        profile: self.profile.id.clone(),
+                        transition: transition.key.clone(),
+                    },
+                }),
+            }
+        }
+        routes
     }
 
     fn entry_routes(

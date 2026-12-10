@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# != 5 || -z "$3" || -z "$4" || -z "$5" ]]; then
-    echo 'Usage: flowreview-capture.sh <checkout> <flows> <context> <profile> <out>' >&2
+if [[ $# != 5 || -z "$4" || -z "$5" ]]; then
+    echo 'Usage: flowreview-capture.sh <checkout> <flows> <context, or empty for every context> <profile> <out>' >&2
     exit 2
 fi
 head="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -84,7 +84,7 @@ stage() {
 plan="$artifacts/plan.json"
 make_plan() {
     cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-        plan "$flows" --context "$context" --profile "$profile" > "$plan"
+        plan "$flows" ${context:+--context "$context"} --profile "$profile" > "$plan"
 }
 stage plan make_plan
 planned() { plutil -extract "$1" raw -o - "$plan"; }

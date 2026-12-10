@@ -15,7 +15,7 @@ flowreview replaces `experiments/video-flow`. That pilot measured one hard-coded
 
 ```
 flows/*.yaml ──check──▶ Spec
-Spec + context + profile ──plan──▶ plan.json
+Spec + profile (+ context) ──plan──▶ plan.json
 plan.json ──FlowReviewRunner (XCUITest, once per revision)──▶ trace directory
 Spec + base trace + head trace ──review──▶ index.html + shots/
 Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache ──review──▶ index.html + shots/
@@ -24,7 +24,7 @@ Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache 
 | Command | Input | Output |
 | --- | --- | --- |
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
-| `flowreview plan <flows> --context <id> --profile <id>` | Flow directory | `plan.json` on standard output |
+| `flowreview plan <flows> [--context <id>] --profile <id>` | Flow directory | `plan.json` on standard output |
 | `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state. |
 | `flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]` | Two trace directories | Offline review directory with index.html and its screenshots |
 | `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per changed state |
@@ -122,17 +122,17 @@ profiles:
   iphone-ax3-ja: {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41}
 ```
 
-The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one context on one profile. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific.
+The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one profile, on every context or on one. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific.
 
 When `X` exists but is not hittable, the runner tries each reach tactic in order: scroll the enclosing scroll view, page a native menu, and swipe up a bounded number of times. The trace records the tactic that worked.
 
 ## Plan generation
 
-`flowreview plan` covers every transition of the context that the profile keeps, including transitions that leave the context. For each transition it takes the shortest path from an entry to the transition's `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
+`flowreview plan` covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions that leave a context. One plan for every context lets one capture and one review show the whole app. For each transition it takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path, also when the longer path belongs to another context. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
 
 The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
-The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the flow files, the context, and the profile at once.
+The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the flow files, the contexts, and the profile at once.
 
 `flowreview check` plans every context on every profile. An unreachable transition, a `via` entry without its transition, a `via` cycle, and a context whose `language` differs from a profile's `language` are errors before any simulator runs.
 
@@ -149,7 +149,7 @@ For each path, the runner launches the app, records the arrival at the entry sta
 
 To compare two revisions, run head's runner on both revisions. In suwop, the UI-test target imports only XCTest, Foundation, and notify, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
 
-In suwop, `make flowreview-capture CONTEXT=<id> PROFILE=<id> OUT=<empty dir>` captures head. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and lock of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, runs only `FlowReviewRunner/testPlan`, and restores the checkout afterwards. `.gitignore` lists the copied runner, so it never shows as an untracked file.
+In suwop, `make flowreview-capture PROFILE=<id> OUT=<empty dir>` captures every context of head, and `CONTEXT=<id>` captures one. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and lock of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, runs only `FlowReviewRunner/testPlan`, and restores the checkout afterwards. `.gitignore` lists the copied runner, so it never shows as an untracked file.
 
 ```
 trace/
@@ -309,7 +309,7 @@ pub enum Action {
 
 pub struct Diagnostic { pub file: PathBuf, pub position: Option<Position>, pub problem: Problem }
 
-pub struct Plan { pub version: u32, pub context: ContextId, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
+pub struct Plan { pub version: u32, pub contexts: Vec<ContextId>, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
 pub struct PlannedPath { pub id: String, pub entry: StateRef, pub launch: Vec<String>, pub arrive: Identify, pub steps: Vec<PlannedStep> }
 pub struct PlannedStep { pub edge: EdgeKey, pub actions: Vec<Action>, pub arrive: Identify }
 
