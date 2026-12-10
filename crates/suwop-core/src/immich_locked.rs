@@ -951,13 +951,8 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
     if let Some(command) = live::update(&event, model) {
         return Some(command);
     }
-    let live_cleanup = if matches!(event, Event::RequestImmichLockedVideo { .. }) {
-        live::stop(model)
-    } else {
-        Command::done()
-    };
     if let Some(command) = video::update(event.clone(), model) {
-        return Some(live_cleanup.and(command));
+        return Some(command);
     }
     Some(match event {
         Event::RefreshImmichLocked { grant_id, scene_id } => {
@@ -1371,19 +1366,7 @@ fn image_read(
 /// Every canonical mutation/provider update revokes the isolated surface before async work.
 #[must_use]
 pub fn invalidates(event: &Event) -> bool {
-    !matches!(
-        event,
-        Event::Browse { .. }
-            | Event::BrowseAlbumCandidates { .. }
-            | Event::ChoosePreview { .. }
-            | Event::BeginProtectedAccess { .. }
-            | Event::LockProtectedAccess
-            | Event::ProtectedSceneChanged { .. }
-            | Event::ProtectedAuthCompleted { .. }
-            | Event::RequestProtectedImage { .. }
-            | Event::ProtectedImageRead { .. }
-            | Event::ProtectedImagePublished { .. }
-    )
+    event.policy().invalidates_locked_surface
 }
 
 #[cfg(test)]

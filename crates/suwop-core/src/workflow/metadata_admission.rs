@@ -1,54 +1,75 @@
 use crate::{
-    app::{Event, SavedLibrary},
+    app::{Event, MetadataWriteTargets, SavedLibrary},
     domain::AssetKey,
 };
 
 pub(super) fn blocked(event: &Event, state: &SavedLibrary) -> bool {
-    let keys: Vec<AssetKey> = match event {
-        Event::SetFavorite { keys, .. }
-        | Event::EditMetadata { keys, .. }
-        | Event::Copy { keys, .. }
-        | Event::CopyTo { keys, .. }
-        | Event::Duplicate { keys, .. }
-        | Event::TrashApple { keys, .. }
-        | Event::ChangeTrash { keys, .. }
-        | Event::HideApple { keys, .. }
-        | Event::PastePhotoEdits { keys, .. } => keys.clone(),
-        Event::EditCollection { edit, .. } => edit.photos.clone(),
-        Event::PrepareImmichLivePlacement { parents, .. } => parents.clone(),
-        Event::PrepareImmichLiveResourcePlacements {
-            parents,
-            destinations,
-            ..
-        } => parents
-            .iter()
-            .cloned()
-            .chain(
-                destinations
-                    .iter()
-                    .map(|destination| destination.key.clone()),
-            )
-            .collect(),
-        Event::PasteSelectedPhotoEdits { anchors, .. } => anchors.clone(),
-        Event::EditImage { key, .. }
-        | Event::RevertImage { key, .. }
-        | Event::ResolveEditPaste { key, .. } => vec![key.clone()],
-        Event::CompleteMove { id, .. } => state
+    let blocked_keys = |keys: &[AssetKey]| {
+        keys.iter()
+            .any(|key| state.metadata_intent_holds.contains(key))
+            || crate::metadata::blocked(keys, &state.metadata_operations)
+    };
+    let blocked_key = |key| blocked_keys(std::slice::from_ref(key));
+    match event.policy().metadata_write_targets {
+        MetadataWriteTargets::None => false,
+        MetadataWriteTargets::Keys(keys) => blocked_keys(keys),
+        MetadataWriteTargets::LiveResources(parents, destinations) => {
+            blocked_keys(parents) || destinations.iter().any(|d| blocked_key(&d.key))
+        }
+        MetadataWriteTargets::MoveReceipt(id) => state
             .receipts
             .iter()
-            .filter(|r| r.id == *id)
+            .filter(|r| r.id == id)
             .flat_map(|r| r.source.iter().chain(&r.destination))
-            .map(|asset| asset.key.clone())
-            .collect(),
-        Event::RestoreMetadata { operation_id, .. } => state
+            .any(|asset| blocked_key(&asset.key)),
+        MetadataWriteTargets::RestoreRecord(operation_id) => state
             .metadata_operations
             .iter()
-            .filter(|record| record.id == *operation_id)
-            .flat_map(|record| record.keys.clone())
-            .collect(),
-        _ => Vec::new(),
+            .filter(|record| record.id == operation_id)
+            .any(|record| blocked_keys(&record.keys)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::Provider,
+        immich_live_writes::{LiveResourceDestination, Placement},
     };
-    keys.iter()
-        .any(|key| state.metadata_intent_holds.contains(key))
-        || crate::metadata::blocked(&keys, &state.metadata_operations)
+
+    #[test]
+    fn a_pending_metadata_write_blocks_live_resource_placement_on_either_key() {
+        let parent = AssetKey {
+            provider: Provider::Immich,
+            scope: "scope".into(),
+            asset_id: "parent".into(),
+        };
+        let motion = AssetKey {
+            asset_id: "motion".into(),
+            ..parent.clone()
+        };
+        let event = Event::PrepareImmichLiveResourcePlacements {
+            parents: vec![parent.clone()],
+            destinations: vec![LiveResourceDestination {
+                key: motion.clone(),
+                destination: Placement::Locked,
+            }],
+            batch_id: "batch".into(),
+            predecessor_batch_id: None,
+            supersedes_step_ids: vec![],
+            grant_id: "grant".into(),
+            scene_id: "scene".into(),
+        };
+        assert!(!blocked(&event, &SavedLibrary::default()));
+        for held in [parent, motion] {
+            assert!(blocked(
+                &event,
+                &SavedLibrary {
+                    metadata_intent_holds: vec![held],
+                    ..SavedLibrary::default()
+                },
+            ));
+        }
+    }
 }

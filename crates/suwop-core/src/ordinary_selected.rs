@@ -225,12 +225,6 @@ pub(crate) fn security_differs(
         || serde_json::to_value(&before.immich_visibility_operations).ok()
             != serde_json::to_value(&after.immich_visibility_operations).ok()
 }
-pub(crate) fn security_progress_changed(
-    event: &crate::app::Event,
-    model: &crate::app::Model,
-) -> bool {
-    matches!(event,crate::app::Event::Progress{state,..} if security_differs(&model.state,state))
-}
 #[derive(Clone, Debug)]
 pub struct RefreshOrigin {
     session: Option<(String, String, String)>,

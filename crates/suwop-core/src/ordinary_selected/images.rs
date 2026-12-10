@@ -327,18 +327,7 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
     })
 }
 pub(crate) fn reconcile(event: &Event, model: &mut Model) -> Command<Effect, Event> {
-    let explicit = matches!(
-        event,
-        Event::Refresh { .. }
-            | Event::Initialize { .. }
-            | Event::RecoverImmichVisibilityState { .. }
-            | Event::RecoverImmichArchiveState { .. }
-            | Event::InspectImmichVisibility { .. }
-            | Event::PrepareImmichVisibility { .. }
-            | Event::ProtectPhotos { .. }
-            | Event::UnprotectPhotos { .. }
-    );
-    reconcile_with(model, explicit)
+    reconcile_with(model, event.policy().revokes_selected_proofs)
 }
 pub(crate) fn reconcile_current(model: &mut Model) -> Command<Effect, Event> {
     reconcile_with(model, false)

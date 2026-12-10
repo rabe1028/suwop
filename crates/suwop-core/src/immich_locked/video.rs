@@ -366,7 +366,9 @@ pub(crate) fn update(
             grant_id,
             scene_id,
             request_id,
-        } => acquisition::request(model, entry_id, grant_id, scene_id, request_id),
+        } => super::live::stop(model).and(acquisition::request(
+            model, entry_id, grant_id, scene_id, request_id,
+        )),
         Event::StopImmichLockedVideo {
             scene_id,
             request_id,

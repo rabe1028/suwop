@@ -271,6 +271,32 @@ fn dedicated_session_never_enters_ordinary_projection_or_persistence() -> Result
     Ok(())
 }
 #[test]
+fn gallery_browse_keeps_locked_access_but_apple_changes_revoke_it() -> Result<(), String> {
+    let c = core(false);
+    let mut shell = Shell::default();
+    shell.run(&c, open(GRANT))?;
+    shell.run(&c, image())?;
+    assert!(c.view().immich_locked_view.image.is_some());
+
+    shell.run(
+        &c,
+        Event::Browse {
+            options: suwop_core::browser::BrowserOptions::default(),
+        },
+    )?;
+    assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Open);
+    assert!(c.view().immich_locked_view.image.is_some());
+
+    shell.run(&c, Event::AppleChanged)?;
+    assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Locked);
+    assert!(c.view().immich_locked_view.image.is_none());
+    assert_eq!(
+        c.view().immich_locked_view.remote_lock_confirmed,
+        Some(true)
+    );
+    Ok(())
+}
+#[test]
 fn wrong_pin_wrong_account_and_unset_pin_never_publish_private_entries() -> Result<(), String> {
     for fault in 0..4 {
         let c = core(false);
