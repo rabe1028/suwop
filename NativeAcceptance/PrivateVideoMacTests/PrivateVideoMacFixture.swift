@@ -65,7 +65,8 @@ import SuwopShell
         ])
         manager.activate(sceneID: sceneID)
         try await send([
-            "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(sceneID),
+            "phase": .string("active"),
         ])
         try await send([
             "type": .string("openImmichLocked"), "sceneID": .string(sceneID),
@@ -174,8 +175,7 @@ import SuwopShell
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
             try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
-        case "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
-             "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages": return .null
+        case "releaseStagedImage", "releaseAllStagedImages": return .null
         default: throw SuwopError("Unexpected Mac private VIDEO effect: \(operation.type)")
         }
     }

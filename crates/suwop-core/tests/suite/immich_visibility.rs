@@ -1,5 +1,8 @@
 use crux_core::Core;
 use serde_json::{Value, json};
+use suwop_core::staged_image::{
+    StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
+};
 use suwop_core::{
     app::{
         ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
@@ -272,24 +275,48 @@ impl Shell {
                 self.releases.push(pending.request_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::ReadImmichLockedImage { ticket } => {
+            ShellOperation::ReadStagedImage { .. }
+            | ShellOperation::PublishStagedImage { .. }
+            | ShellOperation::ReleaseStagedImage { .. } => self.raster_response(op),
+            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
+            | ShellOperation::ScheduleImmichLockedExpiry { .. }
+            | ShellOperation::ScheduleImmichLockedCheck { .. } => Ok(Value::Null),
+            _ => Err("unexpected ordinary/native mutation".into()),
+        }
+    }
+    fn raster_response(&mut self, op: &ShellOperation) -> Result<Value, String> {
+        match op {
+            ShellOperation::ReadStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+            } => {
                 self.stages += 1;
                 if let Some(patch) = self.patch_after_stage.take() {
                     self.facts_patch = Some(patch);
                 }
                 Ok(json!({"requestID":ticket.request_id,"stagedID":format!("stage{}",self.stages)}))
             }
-            ShellOperation::PublishImmichLockedImage { ticket, staged_id } => {
-                Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id}))
-            }
-            ShellOperation::ReleaseImmichLockedImage { staged_id } => {
+            ShellOperation::PublishStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+                staged_id,
+            } => Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id})),
+            ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                staged_id,
+            } => {
                 self.releases.push(staged_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ScheduleImmichLockedCheck { .. } => Ok(Value::Null),
             _ => Err("unexpected ordinary/native mutation".into()),
         }
     }
@@ -470,7 +497,8 @@ impl Shell {
         if matches!(event, Event::OpenImmichLocked { .. }) {
             self.drain(
                 c,
-                c.process_event(Event::ImmichLockedSceneChanged {
+                c.process_event(Event::SceneChanged {
+                    subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                     scene_id: SCENE.into(),
                     phase: suwop_core::protection::ProtectionScenePhase::Active,
                 }),
@@ -1773,7 +1801,8 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
 fn activate_archive(shell: &mut Shell, core: &Core<Suwop>) -> Result<(), String> {
     shell.run(
         core,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },
@@ -1812,6 +1841,17 @@ fn drain_until(
     }
     Err("expected effect boundary".into())
 }
+fn locked_raster_read(op: &ShellOperation) -> bool {
+    matches!(
+        op,
+        ShellOperation::ReadStagedImage {
+            ticket: StagedImageTicket {
+                authority: StagedImageAuthority::ImmichLocked(_),
+                ..
+            },
+        }
+    )
+}
 fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), String> {
     let c = core(false);
     let mut locked = asset();
@@ -1831,9 +1871,12 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
         request_id: NEXT.into(),
     };
     let mut held = if pending {
-        drain_until(&c, &mut shell, c.process_event(image_event), |op| {
-            matches!(op, ShellOperation::ReadImmichLockedImage { .. })
-        })?
+        drain_until(
+            &c,
+            &mut shell,
+            c.process_event(image_event),
+            locked_raster_read,
+        )?
     } else {
         shell.run(&c, image_event)?;
         vec![]
@@ -1867,10 +1910,7 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
     assert_eq!(after.grant_id, before.grant_id);
     if pending {
         let Effect::Io(mut read) = held.remove(0);
-        assert!(matches!(
-            read.operation,
-            ShellOperation::ReadImmichLockedImage { .. }
-        ));
+        assert!(locked_raster_read(&read.operation));
         let value = shell.respond(&read.operation)?;
         let publication = c
             .resolve(
@@ -1884,11 +1924,19 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
         let publication = drain_until(&c, &mut shell, publication, |op| {
             matches!(
                 op,
-                ShellOperation::PublishImmichLockedImage { .. }
-                    | ShellOperation::ReleaseImmichLockedImage { .. }
+                ShellOperation::PublishStagedImage {
+                    ticket: StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+                    ..
+                } | ShellOperation::ReleaseStagedImage {
+                    authority: StagedImageAuthorityKind::ImmichLocked,
+                    ..
+                }
             )
         })?;
-        assert!(publication.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::PublishImmichLockedImage { .. }))), "unrelated pending read must remain authorized for publication");
+        assert!(publication.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::PublishStagedImage { ticket: StagedImageTicket { authority: StagedImageAuthority::ImmichLocked(_), .. }, .. }))), "unrelated pending read must remain authorized for publication");
     }
     assert_eq!(shell.persist_calls, 0);
     assert_eq!(shell.ordinary_writes, 0);

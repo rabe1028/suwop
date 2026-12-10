@@ -43,7 +43,7 @@ import Testing
             case "appleScan": value = try .from(LibrarySnapshot(
                     provider: .apple, scope: asset.key.scope, assets: [asset], access: .full
                 ))
-            case "releaseProtectedImages", "releaseProtectedImage": value = .null
+            case "releaseAllStagedImages", "releaseStagedImage": value = .null
             case "authenticateProtected":
                 let challenge = try #require(operation.data?["challenge"]).decode(ProtectedChallenge.self)
                 #expect(challenge.sceneID == Self.scene)
@@ -64,7 +64,8 @@ import Testing
         try await run(runtime, ["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
         writes = 0
         try await run(runtime, [
-            "type": .string("protectedSceneChanged"), "sceneID": .string(Self.scene), "phase": .string("active"),
+            "type": .string("sceneChanged"), "subsystem": .string("protected"), "sceneID": .string(Self.scene),
+            "phase": .string("active"),
         ])
     }
 

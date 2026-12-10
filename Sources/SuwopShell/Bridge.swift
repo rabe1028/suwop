@@ -101,6 +101,15 @@ public enum JSONValue: Codable, Equatable, Sendable {
     }
 }
 
+public extension SceneSubsystem {
+    func changeEvent(sceneID: String, phase: ProtectionScenePhase) -> [String: JSONValue] {
+        [
+            "type": .string("sceneChanged"), "subsystem": .string(rawValue),
+            "sceneID": .string(sceneID), "phase": .string(phase.rawValue),
+        ]
+    }
+}
+
 public enum Wire {
     public static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()

@@ -94,6 +94,26 @@ pub struct SavedLibrary {
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum ShellOperation {
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ReadStagedImage {
+        ticket: crate::staged_image::StagedImageTicket,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    PublishStagedImage {
+        ticket: crate::staged_image::StagedImageTicket,
+        #[serde(rename = "stagedID")]
+        staged_id: String,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseStagedImage {
+        authority: crate::staged_image::StagedImageAuthorityKind,
+        #[serde(rename = "stagedID")]
+        staged_id: String,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseAllStagedImages {
+        scope: crate::staged_image::StagedImageReleaseScope,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadOrdinaryLivePairImage {
         ticket: crate::immich_live_writes::ordinary_images::PairImageTicket,
     },
@@ -156,23 +176,6 @@ pub enum ShellOperation {
     ConfirmImmichVisibility {
         prompt: crate::immich_visibility::ImmichVisibilityPrompt,
     },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadOrdinarySelectedImage {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    PublishOrdinarySelectedImage {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseOrdinarySelectedImage {
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseOrdinarySelectedImages { generation: u64 },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     InspectImmichLockedLiveStorage {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
@@ -331,23 +334,6 @@ pub enum ShellOperation {
         retry_cleanup: bool,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadImmichLockedImage {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    PublishImmichLockedImage {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedImage {
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedImages { generation: u64 },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedExpiry {
         #[serde(rename = "grantID")]
         grant_id: String,
@@ -368,26 +354,6 @@ pub enum ShellOperation {
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AuthenticateProtected {
         challenge: crate::protection::ProtectedChallenge,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadProtectedImage {
-        ticket: crate::protection::ProtectedImageTicket,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    PublishProtectedImage {
-        ticket: crate::protection::ProtectedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseProtectedImage {
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseProtectedImages {
-        #[serde(rename = "grantID")]
-        grant_id: Option<String>,
     },
 
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
@@ -672,6 +638,15 @@ pub enum Effect {
 }
 pub type Context = CommandContext<Effect, Event>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SceneSubsystem {
+    Protected,
+    ImmichLocked,
+    ImmichArchive,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -856,11 +831,6 @@ pub enum Event {
         #[serde(rename = "sceneID")]
         scene_id: String,
     },
-    ImmichArchiveSceneChanged {
-        #[serde(rename = "sceneID")]
-        scene_id: String,
-        phase: crate::protection::ProtectionScenePhase,
-    },
     OpenImmichArchive {
         #[serde(rename = "sceneID")]
         scene_id: String,
@@ -922,10 +892,22 @@ pub enum Event {
         pin_code: crate::immich_locked::Secret,
     },
     CloseImmichLocked,
-    ImmichLockedSceneChanged {
+    SceneChanged {
+        subsystem: SceneSubsystem,
         #[serde(rename = "sceneID")]
         scene_id: String,
         phase: crate::protection::ProtectionScenePhase,
+    },
+    #[serde(skip)]
+    StagedImageRead {
+        ticket: crate::staged_image::StagedImageTicket,
+        result: Option<crate::staged_image::StagedImageResult>,
+    },
+    #[serde(skip)]
+    StagedImagePublished {
+        ticket: crate::staged_image::StagedImageTicket,
+        staged_id: String,
+        result: Option<crate::staged_image::StagedImageResult>,
     },
     RequestOrdinarySelectedImage {
         key: crate::domain::AssetKey,
@@ -951,18 +933,6 @@ pub enum Event {
         expected_generation: u64,
         refresh_id: u64,
         origin: crate::ordinary_selected::RefreshOrigin,
-    },
-    #[serde(skip)]
-    OrdinarySelectedImageRead {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-        result: Option<crate::ordinary_selected::OrdinarySelectedImageResult>,
-    },
-    #[serde(skip)]
-    OrdinarySelectedImagePublished {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-        approved: bool,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RequestImmichLockedLive {
@@ -1117,17 +1087,6 @@ pub enum Event {
         video: Option<crate::immich_locked::video::VideoHeartbeat>,
         live: Option<Box<crate::immich_locked::live::HeartbeatCompletion>>,
     },
-    #[serde(skip)]
-    ImmichLockedImageRead {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-        result: Option<crate::immich_locked::ImmichLockedImageResult>,
-    },
-    #[serde(skip)]
-    ImmichLockedImagePublished {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-        staged_id: String,
-        approved: bool,
-    },
     BeginProtectedAccess {
         #[serde(rename = "challengeID")]
         challenge_id: String,
@@ -1143,11 +1102,6 @@ pub enum Event {
     #[serde(skip)]
     ProtectedReconciled {
         state: Option<SavedLibrary>,
-    },
-    ProtectedSceneChanged {
-        #[serde(rename = "sceneID")]
-        scene_id: String,
-        phase: crate::protection::ProtectionScenePhase,
     },
     ProtectPhotos {
         keys: Vec<crate::domain::AssetKey>,
@@ -1182,17 +1136,6 @@ pub enum Event {
         state: SavedLibrary,
         keys: Vec<crate::domain::AssetKey>,
         outcome: crate::protection::ProtectedPersistOutcome,
-    },
-    #[serde(skip)]
-    ProtectedImageRead {
-        ticket: crate::protection::ProtectedImageTicket,
-        result: Option<crate::protection::ProtectedImageResult>,
-    },
-    #[serde(skip)]
-    ProtectedImagePublished {
-        staged_id: String,
-        ticket: crate::protection::ProtectedImageTicket,
-        result: Option<crate::protection::ProtectedImageResult>,
     },
 
     HideApple {
@@ -1669,7 +1612,9 @@ impl Suwop {
             crate::immich_archive::invalidate(model);
         }
         let selected_cleanup = crate::ordinary_selected::reconcile(&event, model);
-        if let Some(command) = crate::ordinary_selected::update(&event, model) {
+        if let Some(command) = crate::staged_image::update(&event, model)
+            .or_else(|| crate::ordinary_selected::update(&event, model))
+        {
             return selected_cleanup
                 .and(command)
                 .and(crate::ordinary_selected::reconcile_current(model))

@@ -269,7 +269,7 @@ import SuwopShell
                 }
                 name = http.method + " " + path
             } else {
-                guard ["releaseImmichLockedImage", "releaseImmichLockedImages"].contains(operation.type) else {
+                guard ["releaseStagedImage", "releaseAllStagedImages"].contains(operation.type) else {
                     throw SuwopError("Denied ordinary action attempted " + operation.type)
                 }
                 name = operation.type

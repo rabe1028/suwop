@@ -143,10 +143,17 @@ import SuwopShell
                 await withCheckedContinuation { heldStatus = $0 }
             }
             return try .from(response)
-        case "readImmichLockedImage":
-            try submittedReads.append((operation.data ?? .null)["ticket"].decode(ImmichLockedImageTicket.self))
+        case "readStagedImage":
+            try recordRasterRead(operation.data ?? .null)
             return try await shell.execute(operation, context: context)
         default: return try await shell.execute(operation, context: context)
+        }
+    }
+
+    private func recordRasterRead(_ data: JSONValue) throws {
+        let ticket = try data["ticket"].decode(StagedImageTicket.self)
+        if case let .immichLocked(authority) = ticket.authority {
+            submittedReads.append(ImmichLockedImageTicket(ticket: ticket, authority: authority))
         }
     }
 

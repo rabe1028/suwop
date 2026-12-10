@@ -71,35 +71,27 @@ extension ShellOperation {
         case `prepareCurrentMovie`
         case `prepareImmichLockedLive`
         case `prepareImmichLockedVideo`
-        case `publishImmichLockedImage`
         case `publishImmichLockedLive`
         case `publishOrdinaryLivePairImage`
-        case `publishOrdinarySelectedImage`
-        case `publishProtectedImage`
+        case `publishStagedImage`
         case `quiesceImmichLockedLive`
         case `quiesceImmichLockedVideo`
         case `randomId`
         case `readCredential`
-        case `readImmichLockedImage`
         case `readImmichLockedLiveMember`
         case `readImmichLockedVideo`
         case `readOrdinaryLivePairImage`
-        case `readOrdinarySelectedImage`
-        case `readProtectedImage`
+        case `readStagedImage`
         case `readState`
         case `readStateVersioned`
-        case `releaseImmichLockedImage`
-        case `releaseImmichLockedImages`
+        case `releaseAllStagedImages`
         case `releaseImmichLockedLive`
         case `releaseImmichLockedLives`
         case `releaseImmichLockedVideo`
         case `releaseImmichLockedVideos`
         case `releaseImportStaging`
         case `releaseOrdinaryLivePairImage`
-        case `releaseOrdinarySelectedImage`
-        case `releaseOrdinarySelectedImages`
-        case `releaseProtectedImage`
-        case `releaseProtectedImages`
+        case `releaseStagedImage`
         case `removeAmazonCredential`
         case `removeCredential`
         case `renderCurrentImage`
@@ -132,18 +124,14 @@ extension ShellOperation {
         "persist",
         "persistIfCurrent",
         "readStateVersioned",
-        "releaseImmichLockedImage",
-        "releaseImmichLockedImages",
+        "releaseAllStagedImages",
         "releaseImmichLockedLive",
         "releaseImmichLockedLives",
         "releaseImmichLockedVideo",
         "releaseImmichLockedVideos",
         "releaseImportStaging",
         "releaseOrdinaryLivePairImage",
-        "releaseOrdinarySelectedImage",
-        "releaseOrdinarySelectedImages",
-        "releaseProtectedImage",
-        "releaseProtectedImages",
+        "releaseStagedImage",
         "removeAmazonCredential",
         "removeCredential",
         "retireImmichLockedVideoPending",
@@ -1590,33 +1578,22 @@ public struct ImmichLockedImageAccess: Codable, Sendable {
     }
 }
 
-public struct ImmichLockedImageResult: Codable, Sendable {
-    public var requestID: String
-    public var stagedID: String
-    public init(requestID: String, stagedID: String) {
-        self.requestID = requestID
-        self.stagedID = stagedID
-    }
-}
-
-public struct ImmichLockedImageTicket: Codable, Sendable {
+public struct ImmichLockedImageAuthority: Codable, Sendable {
     public var entryID: String
-    public var expectedRevision: String
-    public var generation: Int64
     public var grantID: String
-    public var key: AssetKey
     public var request: HttpRequest
-    public var requestID: String
-    public var sceneID: String
-    public init(entryID: String, expectedRevision: String, generation: Int64, grantID: String, key: AssetKey, request: HttpRequest, requestID: String, sceneID: String) {
+    public init(entryID: String, grantID: String, request: HttpRequest) {
         self.entryID = entryID
-        self.expectedRevision = expectedRevision
-        self.generation = generation
         self.grantID = grantID
-        self.key = key
         self.request = request
-        self.requestID = requestID
-        self.sceneID = sceneID
+    }
+    private enum CodingKeys: String, CodingKey { case entryID, grantID, request }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["entryID", "grantID", "request"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        entryID = try values.decode(String.self, forKey: .entryID)
+        grantID = try values.decode(String.self, forKey: .grantID)
+        request = try values.decode(HttpRequest.self, forKey: .request)
     }
 }
 
@@ -3015,6 +2992,25 @@ public struct OrdinarySelectedImageAccess: Codable, Sendable {
     }
 }
 
+public struct OrdinarySelectedImageAuthority: Codable, Sendable {
+    public var kind: OrdinarySelectedImageKind
+    public var proofID: String
+    public var request: HttpRequest
+    public init(kind: OrdinarySelectedImageKind, proofID: String, request: HttpRequest) {
+        self.kind = kind
+        self.proofID = proofID
+        self.request = request
+    }
+    private enum CodingKeys: String, CodingKey { case kind, proofID, request }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["kind", "proofID", "request"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try values.decode(OrdinarySelectedImageKind.self, forKey: .kind)
+        proofID = try values.decode(String.self, forKey: .proofID)
+        request = try values.decode(HttpRequest.self, forKey: .request)
+    }
+}
+
 public enum OrdinarySelectedImageKind: String, Codable, CaseIterable, Sendable {
     case `thumbnail`
     case `preview`
@@ -3032,36 +3028,6 @@ public struct OrdinarySelectedImageRequest: Codable, Sendable {
         self.key = key
         self.kind = kind
         self.proofID = proofID
-        self.requestID = requestID
-        self.sceneID = sceneID
-    }
-}
-
-public struct OrdinarySelectedImageResult: Codable, Sendable {
-    public var requestID: String
-    public var stagedID: String
-    public init(requestID: String, stagedID: String) {
-        self.requestID = requestID
-        self.stagedID = stagedID
-    }
-}
-
-public struct OrdinarySelectedImageTicket: Codable, Sendable {
-    public var expectedRevision: String
-    public var generation: Int64
-    public var key: AssetKey
-    public var kind: OrdinarySelectedImageKind
-    public var proofID: String
-    public var request: HttpRequest
-    public var requestID: String
-    public var sceneID: String
-    public init(expectedRevision: String, generation: Int64, key: AssetKey, kind: OrdinarySelectedImageKind, proofID: String, request: HttpRequest, requestID: String, sceneID: String) {
-        self.expectedRevision = expectedRevision
-        self.generation = generation
-        self.key = key
-        self.kind = kind
-        self.proofID = proofID
-        self.request = request
         self.requestID = requestID
         self.sceneID = sceneID
     }
@@ -3627,45 +3593,31 @@ public struct ProtectedImageAccess: Codable, Sendable {
     }
 }
 
+public struct ProtectedImageAuthority: Codable, Sendable {
+    public var entryID: String
+    public var grantID: String
+    public var kind: ProtectedImageKind
+    public var remoteRequest: HttpRequest?
+    public init(entryID: String, grantID: String, kind: ProtectedImageKind, remoteRequest: HttpRequest? = nil) {
+        self.entryID = entryID
+        self.grantID = grantID
+        self.kind = kind
+        self.remoteRequest = remoteRequest
+    }
+    private enum CodingKeys: String, CodingKey { case entryID, grantID, kind, remoteRequest }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["entryID", "grantID", "kind", "remoteRequest"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        entryID = try values.decode(String.self, forKey: .entryID)
+        grantID = try values.decode(String.self, forKey: .grantID)
+        kind = try values.decode(ProtectedImageKind.self, forKey: .kind)
+        remoteRequest = try values.decodeIfPresent(HttpRequest.self, forKey: .remoteRequest)
+    }
+}
+
 public enum ProtectedImageKind: String, Codable, CaseIterable, Sendable {
     case `thumbnail`
     case `preview`
-}
-
-public struct ProtectedImageResult: Codable, Sendable {
-    public var freshAppleAsset: StoredAsset?
-    public var fullAccess: Bool
-    public var requestID: String
-    public var stagedID: String
-    public init(freshAppleAsset: StoredAsset? = nil, fullAccess: Bool, requestID: String, stagedID: String) {
-        self.freshAppleAsset = freshAppleAsset
-        self.fullAccess = fullAccess
-        self.requestID = requestID
-        self.stagedID = stagedID
-    }
-}
-
-public struct ProtectedImageTicket: Codable, Sendable {
-    public var entryID: String
-    public var expectedRevision: String
-    public var generation: Int64
-    public var grantID: String
-    public var key: AssetKey
-    public var kind: ProtectedImageKind
-    public var remoteRequest: HttpRequest?
-    public var requestID: String
-    public var sceneID: String
-    public init(entryID: String, expectedRevision: String, generation: Int64, grantID: String, key: AssetKey, kind: ProtectedImageKind, remoteRequest: HttpRequest? = nil, requestID: String, sceneID: String) {
-        self.entryID = entryID
-        self.expectedRevision = expectedRevision
-        self.generation = generation
-        self.grantID = grantID
-        self.key = key
-        self.kind = kind
-        self.remoteRequest = remoteRequest
-        self.requestID = requestID
-        self.sceneID = sceneID
-    }
 }
 
 public enum ProtectedPurpose: String, Codable, CaseIterable, Sendable {
@@ -3907,6 +3859,12 @@ public enum ScanAccess: String, Codable, CaseIterable, Sendable {
     case `unavailable`
 }
 
+public enum SceneSubsystem: String, Codable, CaseIterable, Sendable {
+    case `protected`
+    case `immichLocked`
+    case `immichArchive`
+}
+
 public enum SelectedConfiguration: String, Codable, CaseIterable, Sendable {
     case `unlinked`
     case `linked`
@@ -4001,6 +3959,157 @@ public struct SimilarityHit: Codable, Sendable {
         self.asset = asset
         self.distance = distance
         self.revision = revision
+    }
+}
+
+public enum StagedImageAuthority: Codable, Sendable {
+    case `ordinarySelected`(OrdinarySelectedImageAuthority)
+    case `immichLocked`(ImmichLockedImageAuthority)
+    case `protected`(ProtectedImageAuthority)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "ordinarySelected":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .ordinarySelected(try values.decode(OrdinarySelectedImageAuthority.self, forKey: .data))
+        case "immichLocked":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .immichLocked(try values.decode(ImmichLockedImageAuthority.self, forKey: .data))
+        case "protected":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .protected(try values.decode(ProtectedImageAuthority.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .ordinarySelected(data):
+            try values.encode("ordinarySelected", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .immichLocked(data):
+            try values.encode("immichLocked", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .protected(data):
+            try values.encode("protected", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public enum StagedImageAuthorityKind: String, Codable, CaseIterable, Sendable {
+    case `ordinarySelected`
+    case `immichLocked`
+    case `protected`
+}
+
+public struct StagedImageReleaseScopeOrdinarySelectedData: Codable, Sendable {
+    public var generation: Int64
+    public init(generation: Int64) {
+        self.generation = generation
+    }
+    private enum CodingKeys: String, CodingKey { case generation }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["generation"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        generation = try values.decode(Int64.self, forKey: .generation)
+    }
+}
+
+public struct StagedImageReleaseScopeImmichLockedData: Codable, Sendable {
+    public var generation: Int64
+    public init(generation: Int64) {
+        self.generation = generation
+    }
+    private enum CodingKeys: String, CodingKey { case generation }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["generation"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        generation = try values.decode(Int64.self, forKey: .generation)
+    }
+}
+
+public struct StagedImageReleaseScopeProtectedData: Codable, Sendable {
+    public var grantID: String?
+    public init(grantID: String? = nil) {
+        self.grantID = grantID
+    }
+    private enum CodingKeys: String, CodingKey { case grantID }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["grantID"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        grantID = try values.decodeIfPresent(String.self, forKey: .grantID)
+    }
+}
+
+public enum StagedImageReleaseScope: Codable, Sendable {
+    case `ordinarySelected`(StagedImageReleaseScopeOrdinarySelectedData)
+    case `immichLocked`(StagedImageReleaseScopeImmichLockedData)
+    case `protected`(StagedImageReleaseScopeProtectedData)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "ordinarySelected":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .ordinarySelected(try values.decode(StagedImageReleaseScopeOrdinarySelectedData.self, forKey: .data))
+        case "immichLocked":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .immichLocked(try values.decode(StagedImageReleaseScopeImmichLockedData.self, forKey: .data))
+        case "protected":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .protected(try values.decode(StagedImageReleaseScopeProtectedData.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .ordinarySelected(data):
+            try values.encode("ordinarySelected", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .immichLocked(data):
+            try values.encode("immichLocked", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .protected(data):
+            try values.encode("protected", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public struct StagedImageResult: Codable, Sendable {
+    public var freshAppleAsset: StoredAsset?
+    public var fullAccess: Bool?
+    public var requestID: String
+    public var stagedID: String
+    public init(freshAppleAsset: StoredAsset? = nil, fullAccess: Bool? = nil, requestID: String, stagedID: String) {
+        self.freshAppleAsset = freshAppleAsset
+        self.fullAccess = fullAccess
+        self.requestID = requestID
+        self.stagedID = stagedID
+    }
+}
+
+public struct StagedImageTicket: Codable, Sendable {
+    public var authority: StagedImageAuthority
+    public var expectedRevision: String
+    public var generation: Int64
+    public var key: AssetKey
+    public var requestID: String
+    public var sceneID: String
+    public init(authority: StagedImageAuthority, expectedRevision: String, generation: Int64, key: AssetKey, requestID: String, sceneID: String) {
+        self.authority = authority
+        self.expectedRevision = expectedRevision
+        self.generation = generation
+        self.key = key
+        self.requestID = requestID
+        self.sceneID = sceneID
     }
 }
 

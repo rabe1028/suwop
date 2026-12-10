@@ -16,6 +16,7 @@ pub mod metadata;
 pub mod privacy;
 pub mod protection;
 pub mod sharing;
+pub mod staged_image;
 pub mod tokenizer;
 pub mod transfer_lifecycle;
 mod transfer_presentation;

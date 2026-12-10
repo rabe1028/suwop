@@ -160,9 +160,9 @@ fn drain(
         let response = match kind {
             "http" => synthetic_http(&op["data"], owner)?,
             "wait" | "scheduleImmichLockedExpiry" => continue, // Leave expiry timers pending; never synthesize elapsed time.
-            "releaseImmichLockedImages"
-            | "releaseImmichLockedVideos"
-            | "releaseImmichLockedLives" => Value::Null,
+            "releaseAllStagedImages" | "releaseImmichLockedVideos" | "releaseImmichLockedLives" => {
+                Value::Null
+            }
             other => return Err(format!("unexpected bridge effect {other}")),
         };
         queue.extend(resolve(handle, effect_id(&effect)?, &response)?);
@@ -215,7 +215,7 @@ fn open(handle: u64, owner: &str) -> Result<(), String> {
         handle,
         event(
             handle,
-            &json!({"type":"immichLockedSceneChanged","sceneID":SCENE,"phase":"active"}),
+            &json!({"type":"sceneChanged","subsystem":"immichLocked","sceneID":SCENE,"phase":"active"}),
         )?,
         owner,
         "",

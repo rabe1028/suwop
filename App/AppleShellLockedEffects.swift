@@ -24,18 +24,6 @@ extension AppleShell {
             return try await ImmichLockedVideoEffects.execute(
                 type, data: data, access: immichLockedVideoAccess, receivedAt: receipt
             )
-        case .readImmichLockedImage: return try await .from(immichLockedAccess.read(
-                data["ticket"].decode(ImmichLockedImageTicket.self), http: http
-            ))
-        case .publishImmichLockedImage: return try await .from(immichLockedAccess.publish(
-                data["ticket"].decode(ImmichLockedImageTicket.self), stagedID: data["stagedID"].decode(String.self)
-            ))
-        case .releaseImmichLockedImage:
-            try immichLockedAccess.release(stagedID: data["stagedID"].decode(String.self))
-            return .null
-        case .releaseImmichLockedImages:
-            try immichLockedAccess.release(generation: data["generation"].decode(Int64.self))
-            return .null
         case .scheduleImmichLockedExpiry, .scheduleImmichLockedCheck:
             try immichLockedTimerEffect?(ImmichLockedTimer(
                 expiry: type == .scheduleImmichLockedExpiry,

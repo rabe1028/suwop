@@ -61,7 +61,8 @@ import Testing
         try await drain(send(["type": .string("initialize"), "scope": .string("library")]))
         try await drain(send(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]))
         try await drain(send([
-            "type": .string("immichLockedSceneChanged"), "sceneID": .string(scene), "phase": .string("active"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(scene),
+            "phase": .string("active"),
         ]))
         try await drain(send([
             "type": .string("openImmichLocked"), "sceneID": .string(scene), "requestID": .string(grant),
@@ -111,8 +112,8 @@ import Testing
         case "readCredential": return .string("ordinary-api-key")
         case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "library", access: .full))
         case "http": return try .from(http((operation.data ?? .null).decode(HttpRequest.self)))
-        case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck", "releaseImmichLockedImages",
-             "releaseImmichLockedImage": return .null
+        case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck", "releaseAllStagedImages",
+             "releaseStagedImage": return .null
         default: throw SuwopError("Unexpected metadata ABI effect: \(operation.type)")
         }
     }
@@ -245,7 +246,8 @@ import Testing
     #expect(try await driver.runtime.view().immichLiveResources?.plan != nil)
     let late = try await driver.inspect()
     try await driver.drain(driver.send([
-        "type": .string("immichLockedSceneChanged"), "sceneID": .string(driver.scene), "phase": .string("inactive"),
+        "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(driver.scene),
+        "phase": .string("inactive"),
     ]))
     try await driver.drain(late)
     #expect(try await driver.runtime.view().immichLiveResources == nil)

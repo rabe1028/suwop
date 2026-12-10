@@ -296,7 +296,8 @@ fn started(m: Model) -> Result<(Core<Suwop>, Shell), String> {
     };
     s.run(
         &c,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },
@@ -590,7 +591,8 @@ fn uncertain_archive_recovery_accepts_before_or_desired_and_retains_proof_on_fai
         )?;
         s.run(
             &c,
-            Event::ImmichArchiveSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
                 scene_id: OTHER_SCENE.into(),
                 phase: ProtectionScenePhase::Active,
             },
@@ -758,7 +760,8 @@ fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_valida
         }
         let c = Core::new_with(Suwop, m);
         assert!(
-            c.process_event(Event::ImmichArchiveSceneChanged {
+            c.process_event(Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
                 scene_id: SCENE.into(),
                 phase: ProtectionScenePhase::Active,
             })
@@ -845,7 +848,8 @@ fn other_scene_lifecycle_and_busy_open_cannot_revoke_held_confirmation() -> Resu
     let (c, mut s) = started(model()?)?;
     let generation = c.view().immich_archive_view.generation;
     s.confirmation_events = vec![
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: OTHER_SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },
@@ -858,7 +862,8 @@ fn other_scene_lifecycle_and_busy_open_cannot_revoke_held_confirmation() -> Resu
             operation_id: "88888888-8888-4888-8888-888888888888".into(),
             scene_id: OTHER_SCENE.into(),
         },
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: OTHER_SCENE.into(),
             phase: ProtectionScenePhase::Inactive,
         },
@@ -878,7 +883,8 @@ fn other_scene_lifecycle_and_busy_open_cannot_revoke_held_confirmation() -> Resu
 #[test]
 fn owner_background_revokes_confirmation_and_rejects_late_open() -> Result<(), String> {
     let (c, mut s) = started(model()?)?;
-    s.confirmation_events = vec![Event::ImmichArchiveSceneChanged {
+    s.confirmation_events = vec![Event::SceneChanged {
+        subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
         scene_id: SCENE.into(),
         phase: ProtectionScenePhase::Background,
     }];
@@ -900,7 +906,8 @@ fn explicit_idle_claim_and_close_require_fresh_open_without_faking_lifecycle() -
     let (c, mut s) = started(model()?)?;
     s.run(
         &c,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: OTHER_SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },

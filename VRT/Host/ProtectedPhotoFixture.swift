@@ -119,8 +119,11 @@ import UIKit
             journal = try (operation.data ?? .null).decode(SavedLibrary.self)
             writes += 1
             return .null
-        case "readProtectedImage":
-            try submittedImageRequests.append((operation.data ?? .null)["ticket"].decode(ProtectedImageTicket.self))
+        case "readStagedImage":
+            let ticket = try (operation.data ?? .null)["ticket"].decode(StagedImageTicket.self)
+            if case let .protected(authority) = ticket.authority {
+                submittedImageRequests.append(ProtectedImageTicket(ticket: ticket, authority: authority))
+            }
             return try await shell.execute(operation, context: context)
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple, scope: asset.key.scope, assets: hidden ? [] : assets, access: .full

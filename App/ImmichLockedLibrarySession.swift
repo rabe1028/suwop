@@ -119,9 +119,7 @@ import SuwopShell
         error = nil
         let context = shell.beginWorkflow()
         commands.enqueue { [self] command in
-            let active: [String: JSONValue] = [
-                "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
-            ]
+            let active = SceneSubsystem.immichLocked.changeEvent(sceneID: sceneID, phase: .active)
             await start(active, context: context, command: command)?()
             guard command.isCurrent(), expectedGrantID == id, phases[sceneID] == .active else { return }
             shell.immichLockedAccess.activate(sceneID: sceneID)
@@ -157,10 +155,7 @@ import SuwopShell
             shield()
             expectedGrantID = nil
         }
-        enqueue([
-            "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID),
-            "phase": .string(phase.rawValue),
-        ], revocation: phase != .active)
+        enqueue(SceneSubsystem.immichLocked.changeEvent(sceneID: sceneID, phase: phase), revocation: phase != .active)
     }
 
     func refresh(sceneID: String) {

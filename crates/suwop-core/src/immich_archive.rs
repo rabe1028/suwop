@@ -548,7 +548,11 @@ pub(crate) fn update(
     model: &mut Model,
 ) -> Option<Command<crate::app::Effect, Event>> {
     match event {
-        Event::ImmichArchiveSceneChanged { scene_id, phase } => {
+        Event::SceneChanged {
+            subsystem: crate::app::SceneSubsystem::ImmichArchive,
+            scene_id,
+            phase,
+        } => {
             if crate::apple_visibility::valid_operation_id(&scene_id).is_err() {
                 return Some(Command::done());
             }

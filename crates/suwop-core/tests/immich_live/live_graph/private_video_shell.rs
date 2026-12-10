@@ -165,15 +165,11 @@ impl<'a> Shell<'a> {
                 }
                 Ok(Value::Null)
             }
-            ShellOperation::ReleaseImmichLockedImage { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
+            ShellOperation::ReleaseStagedImage { .. }
+            | ShellOperation::ReleaseAllStagedImages { .. }
             | ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
-            | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ReleaseOrdinarySelectedImage { .. }
-            | ShellOperation::ReleaseOrdinarySelectedImages { .. }
-            | ShellOperation::ReleaseProtectedImage { .. }
-            | ShellOperation::ReleaseProtectedImages { .. } => {
+            | ShellOperation::ScheduleImmichLockedExpiry { .. } => {
                 self.trace.push("cleanup-or-timer".into());
                 Ok(Value::Null)
             }

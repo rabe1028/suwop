@@ -1,6 +1,7 @@
 //! Real provider transport; confirmation, native JOIN and atomic JSON CAS are labelled fixture adapters.
 use super::*;
 use suwop_core::immich_live_writes::Outcome;
+use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 struct ReadScope {
     workspace: std::path::PathBuf,
     keys: Vec<suwop_core::domain::AssetKey>,
@@ -173,8 +174,13 @@ impl<'a> PairShell<'a> {
                     .push(format!("synthetic native JOIN {capture_id}"));
                 Ok(json!({"captureID":capture_id,"cancelledBeforeCapture":false}))
             }
-            ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ReleaseImmichLockedImage { .. }
+            ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
+            | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. } => Ok(Value::Null),
             _ => Err("paired visibility unexpected native effect".into()),

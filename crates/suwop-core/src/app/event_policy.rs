@@ -1,4 +1,5 @@
-use super::{Event, SavedLibrary, Session};
+use super::{Event, SavedLibrary, SceneSubsystem, Session};
+use crate::staged_image::StagedImageAuthority;
 use crate::{domain::AssetKey, immich_live_writes::LiveResourceDestination};
 
 #[derive(Clone, Copy)]
@@ -123,13 +124,29 @@ impl Event {
             | Self::AppleChanged
             | Self::FetchProgress { .. }
             | Self::AppleScanPreview { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
+            Self::SceneChanged { subsystem, .. } => match subsystem {
+                SceneSubsystem::Protected => EventPolicy {
+                    invalidates_locked_surface: false,
+                    ..EventPolicy::STANDARD
+                },
+                SceneSubsystem::ImmichArchive | SceneSubsystem::ImmichLocked => {
+                    EventPolicy::STANDARD
+                }
+            },
+            Self::StagedImageRead { ticket, .. } | Self::StagedImagePublished { ticket, .. } => {
+                match &ticket.authority {
+                    StagedImageAuthority::Protected(_) => EventPolicy {
+                        invalidates_locked_surface: false,
+                        ..EventPolicy::STANDARD
+                    },
+                    StagedImageAuthority::OrdinarySelected(_)
+                    | StagedImageAuthority::ImmichLocked(_) => EventPolicy::STANDARD,
+                }
+            }
             Self::BeginProtectedAccess { .. }
             | Self::LockProtectedAccess
-            | Self::ProtectedSceneChanged { .. }
             | Self::ProtectedAuthCompleted { .. }
-            | Self::RequestProtectedImage { .. }
-            | Self::ProtectedImageRead { .. }
-            | Self::ProtectedImagePublished { .. } => EventPolicy {
+            | Self::RequestProtectedImage { .. } => EventPolicy {
                 invalidates_locked_surface: false,
                 ..EventPolicy::STANDARD
             },
@@ -238,20 +255,16 @@ impl Event {
             | Self::ImmichLockedRefreshed { .. }
             | Self::PrepareImmichArchive { .. }
             | Self::InspectImmichArchive { .. }
-            | Self::ImmichArchiveSceneChanged { .. }
             | Self::OpenImmichArchive { .. }
             | Self::CloseImmichArchive { .. }
             | Self::RetryImmichLiveCleanup { .. }
             | Self::ImmichLivePlacementCompleted { .. }
             | Self::OpenImmichLocked { .. }
             | Self::CloseImmichLocked
-            | Self::ImmichLockedSceneChanged { .. }
             | Self::RequestOrdinarySelectedImage { .. }
             | Self::CancelOrdinarySelectedImage { .. }
             | Self::CloseOrdinarySelectedScene { .. }
             | Self::OrdinarySelectedRefreshFinished { .. }
-            | Self::OrdinarySelectedImageRead { .. }
-            | Self::OrdinarySelectedImagePublished { .. }
             | Self::RequestImmichLockedLive { .. }
             | Self::RetryPrivateMediaCleanup { .. }
             | Self::PrivateMediaVideoCleanupCompleted { .. }
@@ -273,8 +286,6 @@ impl Event {
             | Self::ImmichLockedOpened { .. }
             | Self::ImmichLockedClosed { .. }
             | Self::ImmichLockedChecked { .. }
-            | Self::ImmichLockedImageRead { .. }
-            | Self::ImmichLockedImagePublished { .. }
             | Self::ReconcileProtectedState { .. }
             | Self::UnhideApple { .. }
             | Self::InspectAppleVisibility { .. }

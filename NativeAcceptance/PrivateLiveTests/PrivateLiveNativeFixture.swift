@@ -74,7 +74,7 @@ import SuwopShell
         try await send(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
         manager.activate(sceneID: sceneID)
         try await send([
-            "type": .string("immichLockedSceneChanged"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichLocked"),
             "sceneID": .string(sceneID),
             "phase": .string("active"),
         ])
@@ -196,8 +196,7 @@ import SuwopShell
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
             try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
-        case "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
-             "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages", "releaseImmichLockedVideos":
+        case "releaseStagedImage", "releaseAllStagedImages", "releaseImmichLockedVideos":
             // This isolated component runner instantiates no raster or VIDEO owners/work.
             return .null
         default: throw SuwopError("Unexpected native Live fixture effect")

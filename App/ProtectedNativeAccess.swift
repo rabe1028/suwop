@@ -12,7 +12,7 @@ import SuwopShell
     private struct Staged {
         let ticket: ProtectedImageTicket
         let image: PlatformImage
-        let result: ProtectedImageResult
+        let result: StagedImageResult
         let epoch: UUID
     }
 
@@ -85,7 +85,7 @@ import SuwopShell
         )
     }
 
-    func read(_ ticket: ProtectedImageTicket, http: HTTPExecutor) async throws -> ProtectedImageResult {
+    func read(_ ticket: ProtectedImageTicket, http: HTTPExecutor) async throws -> StagedImageResult {
         let captured = epoch
         if let expectedRequestID {
             guard expectedRequestID == ticket.requestID else { throw CancellationError() }
@@ -132,7 +132,7 @@ import SuwopShell
         try await validate(ticket)
         guard epoch == captured, latestReadID == ticket.requestID else { throw CancellationError() }
         let id = UUID().uuidString
-        let result = ProtectedImageResult(
+        let result = StagedImageResult(
             freshAppleAsset: fresh,
             fullAccess: true,
             requestID: ticket.requestID,
@@ -142,7 +142,7 @@ import SuwopShell
         return result
     }
 
-    func publish(_ ticket: ProtectedImageTicket, stagedID: String) async throws -> ProtectedImageResult {
+    func publish(_ ticket: ProtectedImageTicket, stagedID: String) async throws -> StagedImageResult {
         try await validate(ticket)
         guard latestReadID == ticket.requestID, let item = staged[stagedID], item.epoch == epoch,
               item.ticket.requestID == ticket.requestID, item.ticket.grantID == ticket.grantID,
@@ -160,7 +160,7 @@ import SuwopShell
             let fresh = try ApplePhotosStore.describe(
                 ApplePhotosStore.fetch(ticket.key.assetID), scope: ticket.key.scope, fullAccess: true
             )
-            return ProtectedImageResult(
+            return StagedImageResult(
                 freshAppleAsset: fresh, fullAccess: true, requestID: ticket.requestID, stagedID: stagedID
             )
         }

@@ -56,7 +56,8 @@ private final class ArchiveABI {
         try drain(event(["type": .string("initialize"), "scope": .string("archive-library")]))
         try refresh()
         try drain(event([
-            "type": .string("immichArchiveSceneChanged"), "sceneID": .string(scene), "phase": .string("active"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichArchive"), "sceneID": .string(scene),
+            "phase": .string("active"),
         ]))
         writes = 0
         routes = []
