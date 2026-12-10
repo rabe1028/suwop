@@ -179,6 +179,23 @@ Kept on macOS deliberately:
   which Zig does not support, and it would test a library built by a different
   C compiler than developers and releases use. Re-measure before revisiting.
 
+## Change scope (2026-12)
+
+A pull request that changes only the flowreview tool, its flows, the video-flow
+pilot or Markdown outside `Tests/` and `crates/` cannot change what the app
+jobs build or test. The **Change scope** job lists the paths that the pull
+request's merge commit changes (`git diff --name-only --no-renames HEAD^1 HEAD`)
+and `scripts/repo/ci_scope.py` decides whether any of them can affect the app.
+When none can, the Immich, Apple verify and iOS jobs and their gates are
+skipped, and the Linux lint and test jobs still run. A push to main, a manual
+run, an empty change, and any other path run every job. The list of
+app-independent paths is short on purpose: `Makefile`, `ci.yml`, `.github/actions`,
+`scripts/vrt/vrt.py` and the VRT environment run the app jobs, because each one
+feeds them.
+
+A failed Change scope job leaves `app` empty. The app jobs then skip and both
+gates fail, so a broken scope never passes as a skipped run.
+
 ## Resource metrics (2026-10)
 
 Every job except the `vrt` aggregate runs `.github/actions/ci-metrics`. It

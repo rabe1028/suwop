@@ -1,0 +1,53 @@
+import subprocess
+import sys
+from unittest import TestCase
+
+from scripts.repo.ci_scope import affects_app
+
+
+class CiScopeTest(TestCase):
+    def test_tool_flow_pilot_and_doc_changes_skip_the_app_jobs(self):
+        self.assertFalse(
+            affects_app(
+                [
+                    "tools/flowreview/src/review/mod.rs",
+                    "VRT/Flows/library.yaml",
+                    "experiments/video-flow/features/video.feature",
+                    ".github/workflows/flow-review.yml",
+                    "scripts/vrt/flowreview-capture.sh",
+                    "docs/ci-efficiency.md",
+                    "README.md",
+                ]
+            )
+        )
+
+    def test_any_app_input_runs_the_app_jobs(self):
+        for path in (
+            "App/GalleryView.swift",
+            "crates/suwop-core/src/lib.rs",
+            "Cargo.lock",
+            "Makefile",
+            ".github/workflows/ci.yml",
+            ".github/actions/setup-ci/action.yml",
+            "VRT/UITests/GalleryUITests.swift",
+            "VRT/environment.json",
+            "scripts/vrt/vrt.py",
+            "Tests/fixtures/private_video/README.md",
+            "crates/suwop-core/data/README.md",
+            "tools/other/run.sh",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(affects_app(["tools/flowreview/README.md", path]))
+
+    def test_an_empty_change_runs_the_app_jobs(self):
+        self.assertTrue(affects_app([]))
+
+    def test_prints_the_step_output_for_git_diff_names(self):
+        run = subprocess.run(
+            [sys.executable, "-m", "scripts.repo.ci_scope"],
+            input="tools/flowreview/Cargo.toml\n\nVRT/Flows/profiles.yaml\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(run.stdout, "app=false\n")

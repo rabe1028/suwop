@@ -17,6 +17,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Not a workflow paths filter: the Linux checks run for every change, and only the app jobs depend on this.
+  changes:
+    name: Change scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.scope.outputs.app }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
+      - name: Decide whether the change can affect the app
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            git diff --name-only --no-renames HEAD^1 HEAD | uv run --no-project python -m scripts.repo.ci_scope >> "$GITHUB_OUTPUT"
+          else
+            echo app=true >> "$GITHUB_OUTPUT"
+          fi
+
   # Linux checks
   rust-lint:
     name: Rust lint
@@ -109,6 +135,8 @@ jobs:
 
   immich-legacy:
     name: Immich 3.2.4
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
@@ -119,6 +147,8 @@ jobs:
 
   immich-current:
     name: Immich 3.3.3
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
@@ -130,12 +160,13 @@ jobs:
       parallel: true
 
   # Require each job to complete successfully, including if one never starts.
+  # A failed change scope leaves `app` empty, so this gate still runs and fails.
   immich-api:
     name: Immich API
-    needs: [immich-legacy, immich-current]
+    needs: [changes, immich-legacy, immich-current]
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    if: always()
+    if: always() && needs.changes.outputs.app != 'false'
     permissions: {}
     steps:
       - name: Require both pinned server contracts to pass
@@ -147,6 +178,8 @@ jobs:
   # Reuse one macOS allocation for release slices and native acceptance.
   apple-verify:
     name: Apple verify
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-15
     timeout-minutes: 165
     permissions:
@@ -252,6 +285,8 @@ jobs:
   # iOS Simulator → test build, parallel lanes, and final evidence gate.
   ios-test-build:
     name: iOS test build
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
     timeout-minutes: 60
     permissions:
@@ -423,13 +458,13 @@ jobs:
   # Report a final result even when an upstream suite skips, cancels or fails.
   ios-vrt-gate:
     name: VRT gate
-    needs: [ios-test-build, ios-test-lanes]
+    needs: [changes, ios-test-build, ios-test-lanes]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
       contents: read
-    if: always()
+    if: always() && needs.changes.outputs.app != 'false'
     env:
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
