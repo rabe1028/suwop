@@ -360,8 +360,36 @@ class AppleSlicesTests(unittest.TestCase):
             baseline, identity(workflow.replace(b"NEXTEST_PROFILE: ci", b"NEXTEST_PROFILE: other"))
         )
         self.assertIsNone(identity(workflow.replace(b"name: Rust lint", b"name: &name Rust lint")))
+        gated = identity(
+            workflow.replace(
+                b"apple-verify:\n",
+                b"apple-verify:\n    needs: rust-lint\n"
+                b"    if: ${{ !cancelled() && needs.rust-lint.outputs.app != 'false' }}\n",
+            )
+        )
+        self.assertIsNotNone(gated)
+        self.assertNotEqual(baseline, gated)
+        for upstream_output in (
+            b"    env:\n      KEY: ${{ needs.rust-lint.outputs.key }}\n",
+            b"    env:\n      KEY: ${{ NEEDS['rust-lint'].outputs.key }}\n",
+            b"    runs-on: ${{ needs.rust-lint.outputs.runner }}\n",
+        ):
+            with self.subTest(upstream_output=upstream_output):
+                self.assertIsNone(
+                    identity(
+                        workflow.replace(
+                            b"apple-verify:\n    runs-on: macos-15\n",
+                            b"apple-verify:\n    needs: rust-lint\n" + upstream_output,
+                        )
+                    )
+                )
         self.assertIsNone(
-            identity(workflow.replace(b"apple-verify:\n", b"apple-verify:\n    needs: rust-lint\n"))
+            identity(
+                workflow.replace(
+                    b"          CARGO_BUILD_JOBS: '3'\n",
+                    b"          CARGO_BUILD_JOBS: ${{ needs.rust-lint.outputs.jobs }}\n",
+                )
+            )
         )
         changed_publisher = identity(
             workflow.replace(b"path: Generated/RustSlices/", b"path: Generated/OtherSlices/")
@@ -404,6 +432,31 @@ class AppleSlicesTests(unittest.TestCase):
                 )
             )
         )
+
+    def test_repository_workflow_supports_release_slice_reuse(self):
+        root = Path(__file__).resolve().parents[3]
+        documents = {
+            path.relative_to(root).as_posix(): path.read_text()
+            for path in (
+                root / apple_slices.CI_WORKFLOW,
+                *sorted((root / ".github/actions").glob("*/action.y*ml")),
+            )
+        }
+        parser = Path(apple_slices.__file__).with_name("apple-release-workflow.rb")
+        try:
+            run = subprocess.run(  # noqa: S603 - fixed system parser and tracked program
+                ["/usr/bin/ruby", str(parser)],
+                input=json.dumps(documents),
+                capture_output=True,
+                text=True,
+                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                timeout=5,
+                check=False,
+            )
+        except OSError:
+            self.skipTest("System Ruby is unavailable")
+        self.assertEqual(run.returncode, 0)
+        self.assertIn("release-slices", run.stdout)
 
     def test_unavailable_or_unsupported_workflow_disables_reuse(self):
         with (

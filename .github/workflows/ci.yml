@@ -22,18 +22,23 @@ jobs:
     name: Change scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      MISE_AUTO_INSTALL: 'false'
     outputs:
       app: ${{ steps.scope.outputs.app }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        if: github.event_name == 'pull_request'
         with:
           mise-tools: uv
       - name: Decide whether the change can affect the app
         id: scope
+        shell: bash
         env:
           EVENT: ${{ github.event_name }}
         run: |
@@ -136,7 +141,7 @@ jobs:
   immich-legacy:
     name: Immich 3.2.4
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
@@ -148,7 +153,7 @@ jobs:
   immich-current:
     name: Immich 3.3.3
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
@@ -160,7 +165,6 @@ jobs:
       parallel: true
 
   # Require each job to complete successfully, including if one never starts.
-  # A failed change scope leaves `app` empty, so this gate still runs and fails.
   immich-api:
     name: Immich API
     needs: [changes, immich-legacy, immich-current]
@@ -179,7 +183,7 @@ jobs:
   apple-verify:
     name: Apple verify
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: macos-15
     timeout-minutes: 165
     permissions:
@@ -286,7 +290,7 @@ jobs:
   ios-test-build:
     name: iOS test build
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 60
     permissions:

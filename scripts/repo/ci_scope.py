@@ -13,14 +13,14 @@ APP_INDEPENDENT_FILES = {
     "scripts/vrt/flowreview-capture.sh",
     "scripts/vrt/tests/test_flowreview_capture.py",
 }
-# Not every Markdown file: fixtures cite their README as provenance.
-MARKDOWN_READ_BY_TESTS = ("Tests/", "crates/")
+# Not every Markdown file: app targets bundle Markdown under App/, and fixtures cite their README.
+DOCUMENTATION_TREE = "docs/"
 
 
 def app_independent(path: str) -> bool:
     if path in APP_INDEPENDENT_FILES or path.startswith(APP_INDEPENDENT_TREES):
         return True
-    return path.endswith(".md") and not path.startswith(MARKDOWN_READ_BY_TESTS)
+    return path.endswith(".md") and ("/" not in path or path.startswith(DOCUMENTATION_TREE))
 
 
 def affects_app(paths: list[str]) -> bool:

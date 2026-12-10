@@ -16,7 +16,9 @@ class CiScopeTest(TestCase):
                     ".github/workflows/flow-review.yml",
                     "scripts/vrt/flowreview-capture.sh",
                     "docs/ci-efficiency.md",
+                    "docs/flowreview/design.md",
                     "README.md",
+                    "AGENTS.md",
                 ]
             )
         )
@@ -34,6 +36,8 @@ class CiScopeTest(TestCase):
             "scripts/vrt/vrt.py",
             "Tests/fixtures/private_video/README.md",
             "crates/suwop-core/data/README.md",
+            "App/Import/README.md",
+            "VRT/Host/NOTES.md",
             "tools/other/run.sh",
         ):
             with self.subTest(path=path):
