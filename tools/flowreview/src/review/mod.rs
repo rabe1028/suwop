@@ -4,7 +4,7 @@ pub mod layout;
 mod page;
 mod run;
 
-pub use captions::{DEFAULT_AGENT, caption_changed};
+pub use captions::{DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed};
 pub use diff::{Change, tree_diff};
 pub use page::write_page;
 pub use run::{Check, Run};

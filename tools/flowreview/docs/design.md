@@ -210,7 +210,7 @@ With `--base-flows`, a state or transition declared only by base appears as remo
 
 ## Captions over ACP
 
-`flowreview caption` talks to an agent over the Agent Client Protocol, version 1. The agent command is local configuration. The default is `npx -y @agentclientprotocol/claude-agent-acp`, which uses the local Claude Code sign-in.
+`flowreview caption` talks to an agent over the Agent Client Protocol, version 1. The agent command is local configuration. The default is `npx -y @agentclientprotocol/claude-agent-acp@0.116.0`, the version the live checks ran against, which uses the local Claude Code sign-in. With the default agent and no `--agent-meta`, `session/new` carries `_meta` `{"claudeCode":{"options":{"tools":[]}}}`, so Claude reads only the prompt and cannot run its tools. Rejecting permission requests covers only the tools that ask first. Another agent gets only the `--agent-meta` it is given.
 
 1. Spawn the agent and send `initialize` with no file-system or terminal capabilities.
 2. Require `promptCapabilities.image` in the reply.

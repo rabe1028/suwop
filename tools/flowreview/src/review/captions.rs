@@ -8,7 +8,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-pub const DEFAULT_AGENT: &str = "npx -y @agentclientprotocol/claude-agent-acp";
+pub const DEFAULT_AGENT: &str = "npx -y @agentclientprotocol/claude-agent-acp@0.116.0";
+pub const DEFAULT_AGENT_META: &str = r#"{"claudeCode":{"options":{"tools":[]}}}"#;
 
 #[derive(Debug, Serialize)]
 pub(super) struct CachedCaption {
