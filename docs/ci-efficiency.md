@@ -218,9 +218,12 @@ environment run the app jobs, because each one feeds them.
 The app jobs skip only when Change scope succeeds and says `app=false`. The
 step writes its output only after the whole pipeline succeeds, so a diff that
 fails partway cannot leave a partial `app=false`. A push to main or a manual
-run skips Change scope itself, and a failed or skipped Change scope job runs
-every app job. Cancelling the workflow skips the app jobs that have not
-started.
+run still runs Change scope, which then says `app=true` without a checkout,
+and a failed Change scope job runs every app job. Change scope is never
+skipped: a skipped job skips every job below it whose `if` has no status
+function, so while Change scope skipped pushes (8211d24 to 97db615), every
+push to main skipped the four Simulator lanes and failed the VRT gate.
+Cancelling the workflow skips the app jobs that have not started.
 
 Apple verify may depend on Change scope because only its job-level `if` reads
 the result. `scripts/apple/apple-release-workflow.rb` still disables

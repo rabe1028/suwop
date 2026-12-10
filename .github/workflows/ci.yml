@@ -18,9 +18,9 @@ concurrency:
 
 jobs:
   # Not a workflow paths filter: the Linux checks run for every change, and only the app jobs depend on this.
+  # Not skipped outside pull requests: a skipped job also skips every job below it whose if has no status function.
   changes:
     name: Change scope
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -29,11 +29,13 @@ jobs:
       app: ${{ steps.scope.outputs.app }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        if: github.event_name == 'pull_request'
         with:
           mise-tools: uv
       # A rerun reuses the merge commit GitHub built when the run started, so it is not trusted once its base has moved.
@@ -42,11 +44,13 @@ jobs:
         id: scope
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           scope=app=true
-          if [[ "$(git rev-parse HEAD^1)" == "$(git rev-parse --verify --quiet "origin/$BASE_REF^{commit}")" ]]; then
+          if [[ "$EVENT_NAME" == pull_request ]] &&
+            [[ "$(git rev-parse HEAD^1)" == "$(git rev-parse --verify --quiet "origin/$BASE_REF^{commit}")" ]]; then
             scope="$({
               git diff --name-only --no-renames -z HEAD^1 HEAD &&
                 git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD" &&
