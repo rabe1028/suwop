@@ -1,5 +1,6 @@
 pub mod acp;
 pub mod caption;
+pub mod classify;
 pub mod cli;
 pub mod diagnostic;
 pub mod model;
@@ -7,3 +8,4 @@ pub mod plan;
 pub mod sha256;
 pub mod spec;
 pub mod trace;
+pub mod verify;
