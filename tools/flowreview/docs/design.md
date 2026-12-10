@@ -151,6 +151,8 @@ To compare two revisions, run head's runner on both revisions. In suwop, the UI-
 
 In suwop, `make flowreview-capture PROFILE=<id> OUT=<empty dir>` captures every context of head, and `CONTEXT=<id>` captures one. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and lock of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, runs only `FlowReviewRunner/testPlan`, and restores the checkout afterwards. `.gitignore` lists the copied runner, so it never shows as an untracked file.
 
+In CI, `.github/workflows/flow-review.yml` runs on a same-repository pull request that changes the app, the UI tests, the flows, or the tool. For each profile, one job on the `xcode-27` runner captures every context of the merge commit and of its first parent on the same simulator, runs `flowreview review`, and uploads the review directory as the `flow-review-<profile>` artifact. A fork's pull request runs nothing.
+
 ```
 trace/
 	trace.json
