@@ -282,7 +282,7 @@ fn equal_png_skips_tree_diff_and_equal_trees_allow_pixel_changes() {
 
 #[cfg(unix)]
 #[test]
-fn caption_uses_custom_agent_once_and_review_reads_its_cache() {
+fn caption_caches_each_meta_and_review_reads_its_cache() {
     let f = flows();
     let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
     trace(&f.file("base"), "Original", &paths);
@@ -292,23 +292,31 @@ fn caption_uses_custom_agent_once_and_review_reads_its_cache() {
         include_str!("../fixtures/caption-agent.sh"),
     )
     .unwrap();
-    let args = [
-        "caption",
-        ".",
-        "--base",
-        "base",
-        "--head",
-        "head",
-        "--agent",
-        "sh agent.sh",
-        "--agent-meta",
-        "{}",
-        "--cache",
-        "cache",
-    ];
-    cli(&f, &args);
+    let args = |meta| {
+        [
+            "caption",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--agent",
+            "sh agent.sh",
+            "--agent-meta",
+            meta,
+            "--cache",
+            "cache",
+        ]
+    };
+    cli(&f, &args("{}"));
+    let second = args(r#"{"model":"second"}"#);
+    cli(&f, &second);
+    assert_eq!(
+        fs::read_to_string(f.file("calls")).unwrap(),
+        "called\ncalled\n"
+    );
     fs::remove_file(f.file("agent.sh")).unwrap();
-    cli(&f, &args);
+    cli(&f, &second);
     cli(
         &f,
         &[
@@ -324,7 +332,17 @@ fn caption_uses_custom_agent_once_and_review_reads_its_cache() {
             "cache",
         ],
     );
-    assert_eq!(fs::read_to_string(f.file("calls")).unwrap(), "called\n");
+    let [record]: [_; 1] = fs::read_dir(f.file("cache/agents"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        json!({"command":["sh","agent.sh"],"meta":{"model":"second"}})
+    );
     let data = page_data(&f);
     assert_eq!(data["captions"].as_object().unwrap().len(), 1);
     assert_eq!(data["captions"]["1"]["agent"], "sh agent.sh");
@@ -369,6 +387,51 @@ states:
     trace(&f.file("base"), "Old", &paths);
     trace(&f.file("head"), "New", &paths);
     let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);
+#[cfg(unix)]
+#[test]
+fn default_caption_session_disables_tools_and_settings_sources() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f.file("base"), "Old", &paths);
+    trace(&f.file("head"), "New", &paths);
+    let npx = f.file("npx");
+    fs::write(
+        &npx,
+        concat!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > npx-args\n",
+            include_str!("../fixtures/caption-agent.sh")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(npx, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_flowreview"))
+        .current_dir(f.dir())
+        .env("PATH", format!("{}:/usr/bin:/bin", f.dir().display()))
+        .args([
+            "caption", ".", "--base", "base", "--head", "head", "--cache", "cache",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(f.file("npx-args")).unwrap(),
+        "-y @agentclientprotocol/claude-agent-acp@0.116.0\n"
+    );
+    let session: Value = serde_json::from_slice(&fs::read(f.file("sessions")).unwrap()).unwrap();
+    assert_eq!(session["method"], "session/new");
+    assert_eq!(session["params"]["mcpServers"], json!([]));
+    assert_eq!(
+        session["params"]["_meta"],
+        json!({"claudeCode":{"options":{"tools":[],"settingSources":[]}}})
+    );
+}
+
     cli(
         &f,
         &[

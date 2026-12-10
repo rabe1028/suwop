@@ -210,7 +210,7 @@ With `--base-flows`, a state or transition declared only by base appears as remo
 
 ## Captions over ACP
 
-`flowreview caption` talks to an agent over the Agent Client Protocol, version 1. The agent command is local configuration. The default is `npx -y @agentclientprotocol/claude-agent-acp@0.116.0`, the version the live checks ran against, which uses the local Claude Code sign-in. With the default agent and no `--agent-meta`, `session/new` carries `_meta` `{"claudeCode":{"options":{"tools":[]}}}`, so Claude reads only the prompt and cannot run its tools. Rejecting permission requests covers only the tools that ask first. Another agent gets only the `--agent-meta` it is given.
+`flowreview caption` talks to an agent over the Agent Client Protocol, version 1. The agent command is local configuration. The default is `npx -y @agentclientprotocol/claude-agent-acp@0.116.0`, which uses the local Claude Code sign-in. With neither `--agent` nor `--agent-meta`, `session/new` carries `_meta` `{"claudeCode":{"options":{"tools":[],"settingSources":[]}}}`. This disables Claude's built-in tools and excludes user, project, and local settings (including hooks from those files) from the SDK session. The adapter still resolves those settings and managed policy separately for its own decisions, such as the initial permission mode. Managed policy still applies to the SDK session, so this is not a guarantee that the prompt has no other context. Rejecting permission requests covers only the tools that ask first. Explicit `--agent-meta` replaces the default metadata, and an explicit `--agent` gets only the metadata it is given.
 
 1. Spawn the agent and send `initialize` with no file-system or terminal capabilities.
 2. Require `promptCapabilities.image` in the reply.
@@ -223,7 +223,7 @@ With `--base-flows`, a state or transition declared only by base appears as remo
 {"summary": "…", "changes": [{"kind": "text", "element": "…", "before": "…", "after": "…"}], "impact": "cosmetic"}
 ```
 
-`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, both screenshots, and the context text (screen title and id, head arrival transition or launch, and ordered tree changes). A command-independent lookup under `agents/` records which command produced the caption for this request. The review reads the cache locally and shows the command and the caption file timestamp. CI runs no captions.
+`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, the effective `_meta`, both screenshots, and the context text (screen title and id, head arrival transition or launch, and ordered tree changes). Both caption commands record the command and metadata under `agents/`, keyed by the request alone, so the review finds the most recently selected caption for that request. The review reads the cache locally and shows the command and the caption file timestamp. CI runs no captions.
 
 ## Review page
 
