@@ -507,9 +507,9 @@ fn ordinary_history_inspect_and_recovery_cannot_change_locked_journal() -> Resul
         selected_observation: None,
     };
     m.state.immich_visibility_operations.push(op);
-    m.immich_archive.uncertain = true;
-    m.immich_visibility.persistence_uncertain = true;
-    m.immich_visibility.message = Some("PIN-only-status".into());
+    m.immich_durable.archive.uncertain = true;
+    m.immich_durable.visibility.uncertain = true;
+    m.immich_durable.visibility.message = Some("PIN-only-status".into());
     let before = serde_json::to_value(&m.state).map_err(|e| e.to_string())?;
     let (c, mut s) = started(m)?;
     assert_eq!(

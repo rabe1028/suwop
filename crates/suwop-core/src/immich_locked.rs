@@ -324,7 +324,7 @@ pub(crate) fn live_metadata_denied(model: &Model, key: &AssetKey) -> bool {
     model.live_placement.held.contains(key)
         || model.live_placement.persistence_uncertain
         || denied(model, key)
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
 }
 fn denied(model: &Model, key: &AssetKey) -> bool {
     model.state.immich_visibility_operations.iter().any(|o| {
@@ -891,7 +891,8 @@ fn refresh_inventory(
     let generation = epoch(&model.immich_locked);
     let shared = model.immich_locked.generation.clone();
     model
-        .immich_visibility
+        .immich_durable
+        .visibility
         .generation
         .fetch_add(1, Ordering::SeqCst);
     model.immich_locked.entries.clear();
@@ -1650,7 +1651,8 @@ mod tests {
             match invalid {
                 "operation" => {
                     model
-                        .immich_visibility
+                        .immich_durable
+                        .visibility
                         .generation
                         .fetch_add(1, Ordering::SeqCst);
                 }
@@ -1718,8 +1720,12 @@ pub(crate) fn visibility_session(
         return None;
     }
     Some(VisibilitySession {
-        projection_generation: model.immich_visibility.generation.clone(),
-        expected_projection: model.immich_visibility.generation.load(Ordering::SeqCst),
+        projection_generation: model.immich_durable.visibility.generation.clone(),
+        expected_projection: model
+            .immich_durable
+            .visibility
+            .generation
+            .load(Ordering::SeqCst),
         session: model.immich_locked.session.clone()?,
         generation: model.immich_locked.generation.clone(),
         expected: epoch(&model.immich_locked),

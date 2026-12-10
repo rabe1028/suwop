@@ -403,7 +403,7 @@ fn completed_proof_is_invalidated_by_connection_session_history_or_active_work()
                 model.live_placement.held.insert(fixture::key(3));
             }
             5 => model.live_placement.persistence_uncertain = true,
-            6 => model.immich_visibility.persistence_uncertain = true,
+            6 => model.immich_durable.visibility.uncertain = true,
             _ => model.protection.membership_uncertain = true,
         }
         assert!(!proof.current(&model));

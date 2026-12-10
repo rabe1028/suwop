@@ -23,7 +23,7 @@ pub(super) fn begin(
     if model.busy
         || !model.ready
         || model.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
         || model.protection.membership_uncertain
         || read_denied(model, &key)
         || !uuid(&request_id)

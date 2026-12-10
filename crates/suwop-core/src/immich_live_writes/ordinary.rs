@@ -92,7 +92,7 @@ fn blocked(model: &Model) -> bool {
         || !model.ready
         || !model.live_placement.held.is_empty()
         || model.live_placement.persistence_uncertain
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
         || model.protection.membership_uncertain
 }
 impl Source {

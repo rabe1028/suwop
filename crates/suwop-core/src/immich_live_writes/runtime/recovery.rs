@@ -84,7 +84,7 @@ fn begin(
         || model.live_placement.recovery.is_some()
         || !model.live_placement.held.is_empty()
         || model.live_placement.persistence_uncertain
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
         || crate::immich::valid_id(id).is_err()
         || validate_library(&model.state).is_err()
     {

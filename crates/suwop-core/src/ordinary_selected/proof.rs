@@ -169,7 +169,7 @@ impl VerifiedPresentation {
             .is_some_and(|s| s.scope == self.scope && s.user_id == self.owner)
             && self.matches_state(&model.state)
             && !model.protection.membership_uncertain
-            && !model.immich_visibility.persistence_uncertain
+            && !model.immich_durable.visibility.uncertain
             && !model.protection.denied.contains(&self.asset.key)
             && !model.immich_visibility.denied.contains(&self.asset.key)
             && model

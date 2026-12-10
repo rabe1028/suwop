@@ -334,7 +334,7 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
             .load(std::sync::atomic::Ordering::SeqCst);
         match policy {
             0 => model.protection.membership_uncertain = true,
-            1 => model.immich_visibility.persistence_uncertain = true,
+            1 => model.immich_durable.visibility.uncertain = true,
             _ => {
                 let mut child = key();
                 child.asset_id = MOTION.into();
@@ -351,7 +351,7 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
             epoch
         );
         model.protection.membership_uncertain = false;
-        model.immich_visibility.persistence_uncertain = false;
+        model.immich_durable.visibility.uncertain = false;
         model.protection.denied.clear();
         assert!(Suwop.view(&model).immich_live_resources.is_none());
     }
@@ -371,7 +371,7 @@ fn preexisting_uncertainty_does_not_emit_inspection_http() -> Result<(), String>
         if membership {
             model.protection.membership_uncertain = true;
         } else {
-            model.immich_visibility.persistence_uncertain = true;
+            model.immich_durable.visibility.uncertain = true;
         }
         let mut command = Suwop.update(inspect(OP), &mut model);
         assert_eq!(command.effects().count(), 0);

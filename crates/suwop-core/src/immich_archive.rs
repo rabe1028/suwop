@@ -4,6 +4,7 @@ use crate::{
     domain::AssetKey,
     immich_visibility::{
         ImmichVisibility, ImmichVisibilityOperation, ImmichVisibilityOperationKind,
+        durable::{self, RecoveryReadback, RecoveryRequest},
     },
 };
 use crux_core::Command;
@@ -109,11 +110,8 @@ pub struct ImmichArchiveModel {
     pub(crate) recovery_proof: Option<Box<RecoveryProof>>,
     pub scene_id: Option<String>,
     pub active_scenes: std::collections::BTreeSet<String>,
-    pub generation: Arc<AtomicU64>,
     pub active_operation: Option<ImmichArchiveAuthorization>,
-    pub uncertain: bool,
     pub working: bool,
-    pub message: Option<String>,
 }
 fn allowed(model: &Model, key: &AssetKey) -> bool {
     model.session.as_ref().is_some_and(|s| s.scope == key.scope)
@@ -130,7 +128,11 @@ pub fn view(model: &Model) -> ImmichArchiveView {
         } else {
             None
         },
-        generation: model.immich_archive.generation.load(Ordering::SeqCst),
+        generation: model
+            .immich_durable
+            .archive
+            .generation
+            .load(Ordering::SeqCst),
         active_operation: if active {
             model.immich_archive.active_operation.clone()
         } else {
@@ -156,10 +158,10 @@ pub fn view(model: &Model) -> ImmichArchiveView {
                 })
                 .collect()
         }),
-        persistence_uncertain: model.immich_archive.uncertain,
-        can_recover: active && model.immich_archive.uncertain && !model.busy,
+        persistence_uncertain: model.immich_durable.archive.uncertain,
+        can_recover: active && model.immich_durable.archive.uncertain && !model.busy,
         status: active
-            .then(|| model.immich_archive.message.clone())
+            .then(|| model.immich_durable.archive.message.clone())
             .flatten(),
     }
 }
@@ -168,7 +170,7 @@ pub fn view(model: &Model) -> ImmichArchiveView {
 fn durable_state_available(model: &Model) -> bool {
     model.ready
         && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        && !model.immich_visibility.persistence_uncertain
+        && !model.immich_durable.visibility.uncertain
         && !model.protection.membership_uncertain
 }
 #[must_use]
@@ -483,7 +485,8 @@ impl VisibilityAuthority {
 }
 pub(crate) fn invalidate(model: &mut Model) {
     model
-        .immich_archive
+        .immich_durable
+        .archive
         .generation
         .fetch_add(1, Ordering::SeqCst);
     model.immich_archive.active_operation = None;
@@ -526,7 +529,11 @@ fn unowned_capture_authority(
     let permit = ImmichArchiveAuthorization {
         operation_id: id,
         scene_id: scene.into(),
-        generation: model.immich_archive.generation.load(Ordering::SeqCst),
+        generation: model
+            .immich_durable
+            .archive
+            .generation
+            .load(Ordering::SeqCst),
         scope: session.scope.clone(),
         key,
         to,
@@ -537,7 +544,7 @@ fn unowned_capture_authority(
     Some(VisibilityAuthority::Ordinary(OrdinaryArchiveAuthority {
         session,
         permit,
-        epoch: model.immich_archive.generation.clone(),
+        epoch: model.immich_durable.archive.generation.clone(),
         ordinary: model.ordinary_generation.clone(),
         expected_ordinary: model.ordinary_generation.load(Ordering::SeqCst),
         binding: None,
@@ -584,7 +591,12 @@ pub(crate) fn update(
             record_id,
             scene_id,
         } => Some(inspect(model, &record_id, &scene_id)),
-        Event::RecoverImmichArchiveState { scene_id } => Some(recover(model, &scene_id)),
+        Event::RecoverImmichArchiveState { scene_id } => Some(durable::recover(
+            model,
+            RecoveryRequest::Archive {
+                scene_id: &scene_id,
+            },
+        )),
         _ => None,
     }
 }
@@ -606,7 +618,7 @@ pub(crate) fn capture_authority(
                     && o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
                     && o.observation.is_none())
         })
-        || model.immich_visibility.used_ids.contains(id) != reserved
+        || model.immich_durable.used_ids.contains(id) != reserved
         || !allowed(model, key)
         || model.session.is_none()
         || !model.immich_archive.active_scenes.contains(scene)
@@ -648,7 +660,7 @@ fn begin(
 }
 fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effect, Event> {
     if model.busy
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
         || model.protection.membership_uncertain
     {
         return Command::done();
@@ -690,52 +702,20 @@ fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effe
         ctx.send_event(Event::ImmichVisibilityFinished { result });
     })
 }
-fn recover(model: &mut Model, scene: &str) -> Command<crate::app::Effect, Event> {
-    if model.busy || !model.immich_archive.uncertain || model.session.is_none() {
-        return Command::done();
+pub(crate) fn recovery_readback(model: &mut Model, scene: &str) -> Option<RecoveryReadback> {
+    if !model.immich_durable.archive.uncertain || !acquire_owner(model, scene) {
+        return None;
     }
-    if !acquire_owner(model, scene) {
-        return Command::done();
-    }
-    let generation = model.immich_archive.generation.clone();
+    let generation = model.immich_durable.archive.generation.clone();
     let expected = generation.load(Ordering::SeqCst);
-    let before = model.state.clone();
     let proof = model.immich_archive.recovery_proof.clone();
     let scope = model.session.as_ref().map(|s| s.scope.clone());
     model.immich_archive.working = true;
-    crate::immich_locked::clear_selected_read_proofs(model);
-    model.busy = true;
-    Command::new(move |ctx| async move {
-        let raw: Result<serde_json::Value, _> =
-            crate::app::io(&ctx, ShellOperation::ReadState).await;
-        let recovered = raw.ok().and_then(|raw| {
-            (generation.load(Ordering::SeqCst) == expected).then_some(())?;
-            let proof = proof.as_ref()?;
-            if scope.as_deref() != Some(&proof.scope) {
-                return None;
-            }
-            proof.recover(&raw, &before)
-        });
-        let uncertain = recovered.is_none();
-        let mut state = recovered.unwrap_or(before);
-        if !uncertain {
-            crate::immich_visibility::workflow::invalidate_remote(&mut state);
-        }
-        ctx.send_event(Event::ImmichVisibilityFinished {
-            result: crate::immich_visibility::VisibilityCompletion {
-                selected_projection: None,
-                recovery_proof: None,
-                projection: None,
-                state,
-                uncertain,
-                status: if uncertain {
-                    "保存状態を確認できません。変更せず再度確認してください。"
-                } else {
-                    "保存状態を確認しました。写真一覧を更新してください。"
-                }
-                .into(),
-            },
-        });
+    Some(RecoveryReadback::Archive {
+        generation,
+        expected,
+        proof,
+        scope,
     })
 }
 
@@ -746,15 +726,12 @@ pub(crate) struct RecoveryProof {
     pub desired: crate::app::SavedLibrary,
 }
 impl RecoveryProof {
-    fn recover(
+    pub(crate) fn match_readback(
         &self,
         raw: &serde_json::Value,
         current: &crate::app::SavedLibrary,
     ) -> Option<crate::app::SavedLibrary> {
-        if serde_json::to_value(&current.connection).ok()
-            != serde_json::to_value(&self.before.connection).ok()
-            || current.apple_scope != self.before.apple_scope
-        {
+        if !durable::same_library_binding(current, &self.before) {
             return None;
         }
         [&self.before, &self.desired]
@@ -788,7 +765,7 @@ mod recovery_tests {
         for state in [&before, &desired] {
             assert!(
                 proof
-                    .recover(&serde_json::to_value(state)?, &before)
+                    .match_readback(&serde_json::to_value(state)?, &before)
                     .is_some()
             );
         }
@@ -806,17 +783,17 @@ mod recovery_tests {
         ] {
             let mut altered = raw.clone();
             altered[field] = serde_json::json!([{"unexpected":true}]);
-            assert!(proof.recover(&altered, &before).is_none(), "{field}");
+            assert!(proof.match_readback(&altered, &before).is_none(), "{field}");
             let mut missing = raw.clone();
             if let Some(object) = missing.as_object_mut() {
                 object.remove(field);
             }
             assert!(
-                proof.recover(&missing, &before).is_none(),
+                proof.match_readback(&missing, &before).is_none(),
                 "missing {field}"
             );
         }
-        assert!(proof.recover(&raw, &before).is_some());
+        assert!(proof.match_readback(&raw, &before).is_some());
         Ok(())
     }
 }

@@ -1450,6 +1450,7 @@ pub struct Model {
     pub ordinary_selected: crate::ordinary_selected::OrdinarySelectedModel,
     pub immich_archive: crate::immich_archive::ImmichArchiveModel,
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
+    pub immich_durable: crate::immich_visibility::DurableOperationModel,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub immich_locked: crate::immich_locked::ImmichLockedModel,
     pub protection: crate::protection::ProtectionModel,
@@ -1479,7 +1480,7 @@ impl Model {
         let preview = self.apple_scan_preview.as_ref()?;
         (self.busy
             && !self.protection.membership_uncertain
-            && !self.immich_visibility.persistence_uncertain
+            && !self.immich_durable.visibility.uncertain
             && preview.apple_generation == self.apple_generation.load(Ordering::Relaxed)
             && preview.ordinary_generation == self.ordinary_generation.load(Ordering::SeqCst))
         .then_some(&preview.snapshot)
@@ -1730,7 +1731,7 @@ impl Suwop {
     }
     fn update_library(event: Event, model: &mut Model) -> Command<Effect, Event> {
         let admission = event.policy().ordinary_admission;
-        if model.immich_visibility.persistence_uncertain
+        if model.immich_durable.visibility.uncertain
             && admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
         {
             model.error = Some("非表示変更の保存状態を先に確認してください。".into());
@@ -1739,7 +1740,7 @@ impl Suwop {
         if let Some(command) = crate::protection::update(event.clone(), model) {
             return command;
         }
-        if (model.protection.membership_uncertain || model.immich_visibility.persistence_uncertain)
+        if (model.protection.membership_uncertain || model.immich_durable.visibility.uncertain)
             && admission != OrdinaryAdmission::AllowedWhileUncertain
         {
             model.error = Some("保存状態を先に確認してください。変更は開始しません。".into());
@@ -2292,7 +2293,7 @@ fn can_transfer(model: &Model) -> bool {
             || model.state.amazon_connection.is_some())
         && !model.busy
         && !model.protection.membership_uncertain
-        && !model.immich_visibility.persistence_uncertain
+        && !model.immich_durable.visibility.uncertain
 }
 
 fn paired_public_library(

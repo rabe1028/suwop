@@ -257,7 +257,7 @@ fn begin(
         || model.live_placement.work.is_some()
         || model.live_placement.recovery.is_some()
         || model.live_placement.persistence_uncertain
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
         || crate::immich::valid_id(&batch_id).is_err()
     {
         return Command::done();
