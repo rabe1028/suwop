@@ -1,8 +1,11 @@
 //! App-local exact-key protection. Grants and native staging permits are ephemeral.
 use crate::{
-    app::{Context, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, io},
+    app::{Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, io},
     domain::{AppleVisibility, AssetKey, Provider, ScanAccess, StoredAsset},
-    immich::{HttpRequest, Session},
+    staged_image::{
+        self, ProtectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
+        StagedImageReleaseScope, StagedImageResult, StagedImageTicket, Store,
+    },
 };
 use crux_core::Command;
 use serde::{Deserialize, Serialize};
@@ -73,35 +76,6 @@ pub struct ProtectedAuthResult {
 pub enum ProtectedImageKind {
     Thumbnail,
     Preview,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ProtectedImageTicket {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    #[serde(rename = "entryID")]
-    pub entry_id: String,
-    #[serde(rename = "grantID")]
-    pub grant_id: String,
-    #[serde(rename = "sceneID")]
-    pub scene_id: String,
-    pub generation: u64,
-    pub key: AssetKey,
-    pub kind: ProtectedImageKind,
-    pub expected_revision: String,
-    pub remote_request: Option<HttpRequest>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ProtectedImageResult {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    #[serde(rename = "stagedID")]
-    pub staged_id: String,
-    pub fresh_apple_asset: Option<StoredAsset>,
-    pub full_access: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -191,7 +165,7 @@ pub struct ProtectionModel {
     pub phase: ProtectionScenePhase,
     grant: Elevation,
     pub image: Option<ProtectedImageAccess>,
-    pub pending_image: Option<ProtectedImageTicket>,
+    pub pending_image: Option<StagedImageTicket>,
     pub denied: BTreeSet<AssetKey>,
     pub used_ids: BTreeSet<String>,
     pub error: Option<String>,
@@ -372,18 +346,6 @@ pub fn view(model: &Model) -> ProtectedView {
     }
     result
 }
-fn release_image(staged_id: String) -> Command<crate::app::Effect, Event> {
-    Command::new(move |ctx| async move {
-        let _: Result<serde_json::Value, _> =
-            io(&ctx, ShellOperation::ReleaseProtectedImage { staged_id }).await;
-    })
-}
-fn release(grant_id: Option<String>) -> Command<crate::app::Effect, Event> {
-    Command::new(move |ctx| async move {
-        let _: Result<serde_json::Value, _> =
-            io(&ctx, ShellOperation::ReleaseProtectedImages { grant_id }).await;
-    })
-}
 fn lock(model: &mut Model) -> Command<crate::app::Effect, Event> {
     let grant = match std::mem::take(&mut model.protection.grant) {
         Elevation::Granted(grant) => Some(grant.challenge_id),
@@ -394,7 +356,12 @@ fn lock(model: &mut Model) -> Command<crate::app::Effect, Event> {
     model.protection.image = None;
     model.protection.pending_image = None;
     model.protection.generation.fetch_add(1, Ordering::Relaxed);
-    release(grant)
+    release_all(grant)
+}
+fn release_all(grant_id: Option<String>) -> Command<Effect, Event> {
+    Command::new(move |ctx| async move {
+        staged_image::release_all(&ctx, StagedImageReleaseScope::Protected { grant_id }).await;
+    })
 }
 fn accept_auth(model: &mut Model) -> Command<crate::app::Effect, Event> {
     model.protection.grant = match std::mem::take(&mut model.protection.grant) {
@@ -411,7 +378,11 @@ fn accept_auth(model: &mut Model) -> Command<crate::app::Effect, Event> {
 pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Effect, Event>> {
     let command = match event {
         Event::LockProtectedAccess => lock(model),
-        Event::ProtectedSceneChanged { scene_id, phase } => scene_changed(model, scene_id, phase),
+        Event::SceneChanged {
+            subsystem: crate::app::SceneSubsystem::Protected,
+            scene_id,
+            phase,
+        } => scene_changed(model, scene_id, phase),
 
         Event::BeginProtectedAccess {
             challenge_id,
@@ -467,32 +438,6 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
             request_id,
             kind,
         } => request_image(model, &entry_id, &grant_id, &request_id, kind),
-        Event::ProtectedImageRead { ticket, result } => finish_image(model, ticket, result),
-        Event::ProtectedImagePublished {
-            ticket,
-            staged_id,
-            result,
-        } => {
-            if let Some(result) = result {
-                if ticket_matches(model, &ticket) && valid_result(&ticket, &result) {
-                    model.protection.image = Some(ProtectedImageAccess {
-                        request_id: ticket.request_id,
-                        entry_id: ticket.entry_id,
-                        grant_id: ticket.grant_id,
-                        staged_id: result.staged_id,
-                        scene_id: ticket.scene_id,
-                        generation: ticket.generation,
-                        kind: ticket.kind,
-                    });
-                    Command::done()
-                } else {
-                    release_image(result.staged_id)
-                }
-            } else {
-                release_image(staged_id)
-            }
-        }
-
         _ => return None,
     };
     Some(command)
@@ -628,20 +573,11 @@ fn mutate(
         });
     })
 }
-fn ticket_matches(model: &Model, ticket: &ProtectedImageTicket) -> bool {
-    model
-        .protection
-        .pending_image
-        .as_ref()
-        .is_some_and(|t| t.request_id == ticket.request_id)
-        && current_grant(model, &ticket.grant_id, ProtectedPurpose::View)
-        && ticket.generation == generation(model)
-        && model
-            .state
-            .protected_entries
-            .iter()
-            .any(|e| e.id == ticket.entry_id && e.key == ticket.key)
-        && current_asset(model, &ticket.key).is_some_and(|a| a.revision == ticket.expected_revision)
+fn ticket_matches(model: &Model, ticket: &StagedImageTicket) -> bool {
+    match &ticket.authority {
+        StagedImageAuthority::Protected(authority) => authority.current(model, ticket),
+        _ => false,
+    }
 }
 fn request_image(
     model: &mut Model,
@@ -678,121 +614,134 @@ fn request_image(
     let Some(grant) = model.protection.grant.as_ref() else {
         return Command::done();
     };
-    let ticket = ProtectedImageTicket {
+    let ticket = StagedImageTicket {
         request_id: request_id.into(),
-        entry_id: entry_id.into(),
-        grant_id: grant_id.into(),
         scene_id: grant.scene_id.clone(),
         generation: generation(model),
         key: entry.key.clone(),
-        kind,
         expected_revision: asset.revision.clone(),
-        remote_request,
+        authority: StagedImageAuthority::Protected(ProtectedImageAuthority {
+            entry_id: entry_id.into(),
+            grant_id: grant_id.into(),
+            kind,
+            remote_request,
+        }),
     };
-    let expected = asset.clone();
     let session = model.session.clone();
     let epoch = model.protection.generation.clone();
     model.protection.image = None;
     model.protection.pending_image = Some(ticket.clone());
-    Command::new(move |ctx| async move {
-        let result = read_image(&ctx, &ticket, &expected, session.as_ref(), &epoch)
-            .await
-            .ok();
-        ctx.send_event(Event::ProtectedImageRead { ticket, result });
-    })
-}
-async fn read_image(
-    ctx: &Context,
-    ticket: &ProtectedImageTicket,
-    expected: &StoredAsset,
-    session: Option<&Session>,
-    epoch: &AtomicU64,
-) -> Result<ProtectedImageResult, String> {
-    let before = if ticket.key.provider == Provider::Immich {
-        Some(
-            session
-                .ok_or("保存先を確認してください。")?
-                .asset(ctx, &ticket.key.asset_id)
-                .await?,
-        )
-    } else {
-        None
-    };
-    if epoch.load(Ordering::Relaxed) != ticket.generation {
-        return Err("閲覧を終了しました。".into());
-    }
-    if let Some(asset) = &before
-        && asset.record(&ticket.key.scope, None, None).revision != expected.revision
-    {
-        return Err("写真が変更されました。".into());
-    }
-    let result: ProtectedImageResult = io(
-        ctx,
-        ShellOperation::ReadProtectedImage {
-            ticket: ticket.clone(),
-        },
-    )
-    .await?;
-    if let Some(before) = before {
-        let after = match session {
-            Some(session) => session.asset(ctx, &ticket.key.asset_id).await.ok(),
-            None => None,
-        };
-        if !after.is_some_and(|after| {
-            before.updated_at == after.updated_at && before.checksum == after.checksum
-        }) {
-            let _: Result<serde_json::Value, _> = io(
-                ctx,
-                ShellOperation::ReleaseProtectedImage {
-                    staged_id: result.staged_id.clone(),
-                },
-            )
-            .await;
-            return Err("写真の現在の状態を確認できません。".into());
-        }
-    }
-    Ok(result)
-}
-fn valid_result(ticket: &ProtectedImageTicket, result: &ProtectedImageResult) -> bool {
-    result.request_id == ticket.request_id
-        && !result.staged_id.is_empty()
-        && result.full_access
-        && (ticket.key.provider != Provider::Apple
-            || result.fresh_apple_asset.as_ref().is_some_and(|a| {
-                a.key == ticket.key
-                    && a.revision == ticket.expected_revision
-                    && a.apple_visibility == AppleVisibility::Visible
-            }))
-}
-fn finish_image(
-    model: &mut Model,
-    ticket: ProtectedImageTicket,
-    result: Option<ProtectedImageResult>,
-) -> Command<crate::app::Effect, Event> {
-    let Some(result) = result else {
-        if ticket_matches(model, &ticket) {
-            model.protection.error = Some("保護した写真を取得できません。".into());
-        }
-        return Command::done();
-    };
-    if !ticket_matches(model, &ticket) || !valid_result(&ticket, &result) {
-        return release_image(result.staged_id);
-    }
-    Command::new(move |ctx| async move {
-        let published: Result<ProtectedImageResult, _> = io(
+    staged_image::request(ticket, |ctx, ticket| async move {
+        staged_image::read(
             &ctx,
-            ShellOperation::PublishProtectedImage {
-                ticket: ticket.clone(),
-                staged_id: result.staged_id.clone(),
+            &ticket,
+            async {
+                let before = if ticket.key.provider == Provider::Immich {
+                    Some(
+                        session
+                            .as_ref()
+                            .ok_or("保存先を確認してください。")?
+                            .asset(&ctx, &ticket.key.asset_id)
+                            .await?,
+                    )
+                } else {
+                    None
+                };
+                if epoch.load(Ordering::Relaxed) != ticket.generation {
+                    return Err("閲覧を終了しました。".into());
+                }
+                if let Some(asset) = &before
+                    && asset.record(&ticket.key.scope, None, None).revision
+                        != ticket.expected_revision
+                {
+                    return Err("写真が変更されました。".into());
+                }
+                Ok(before)
+            },
+            async |before, _| {
+                if let Some(before) = before {
+                    let after = match session.as_ref() {
+                        Some(session) => session.asset(&ctx, &ticket.key.asset_id).await.ok(),
+                        None => None,
+                    };
+                    if !after.is_some_and(|after| {
+                        before.updated_at == after.updated_at && before.checksum == after.checksum
+                    }) {
+                        return Err("写真の現在の状態を確認できません。".into());
+                    }
+                }
+                Ok(())
             },
         )
-        .await;
-        ctx.send_event(Event::ProtectedImagePublished {
-            ticket,
-            staged_id: result.staged_id,
-            result: published.ok(),
-        });
+        .await
     })
+}
+
+impl Store for ProtectedImageAuthority {
+    fn current(&self, model: &Model, ticket: &StagedImageTicket) -> bool {
+        model
+            .protection
+            .pending_image
+            .as_ref()
+            .is_some_and(|t| t.request_id == ticket.request_id)
+            && current_grant(model, &self.grant_id, ProtectedPurpose::View)
+            && ticket.generation == generation(model)
+            && model
+                .state
+                .protected_entries
+                .iter()
+                .any(|e| e.id == self.entry_id && e.key == ticket.key)
+            && current_asset(model, &ticket.key)
+                .is_some_and(|a| a.revision == ticket.expected_revision)
+    }
+
+    fn valid_result(&self, ticket: &StagedImageTicket, result: &StagedImageResult) -> bool {
+        result.matches_read(ticket)
+            && result.full_access == Some(true)
+            && (ticket.key.provider != Provider::Apple
+                || result.fresh_apple_asset.as_ref().is_some_and(|a| {
+                    a.key == ticket.key
+                        && a.revision == ticket.expected_revision
+                        && a.apple_visibility == AppleVisibility::Visible
+                }))
+    }
+
+    fn publish(
+        &self,
+        _: &Model,
+        ticket: StagedImageTicket,
+        staged_id: String,
+    ) -> Option<Command<Effect, Event>> {
+        Some(staged_image::publish(ticket, staged_id, |_, _, _| {
+            std::future::ready(true)
+        }))
+    }
+
+    fn install(&self, model: &mut Model, ticket: StagedImageTicket, staged_id: String) {
+        model.protection.image = Some(ProtectedImageAccess {
+            request_id: ticket.request_id,
+            entry_id: self.entry_id.clone(),
+            grant_id: self.grant_id.clone(),
+            staged_id,
+            scene_id: ticket.scene_id,
+            generation: ticket.generation,
+            kind: self.kind,
+        });
+    }
+
+    fn read_failed(&self, model: &mut Model, _: &StagedImageTicket) -> Command<Effect, Event> {
+        model.protection.error = Some("保護した写真を取得できません。".into());
+        Command::done()
+    }
+
+    fn publish_failed(
+        &self,
+        _: &mut Model,
+        _: &StagedImageTicket,
+        release: Command<Effect, Event>,
+    ) -> Command<Effect, Event> {
+        release
+    }
 }
 
 pub(crate) fn reconcile(model: &mut Model) -> Command<crate::app::Effect, Event> {
@@ -813,7 +762,7 @@ pub(crate) fn reconcile(model: &mut Model) -> Command<crate::app::Effect, Event>
     {
         model.protection.pending_image = None;
         if let Some(image) = model.protection.image.take() {
-            return release_image(image.staged_id);
+            return staged_image::release(StagedImageAuthorityKind::Protected, image.staged_id);
         }
     }
     Command::done()
@@ -844,7 +793,7 @@ fn scene_changed(
                     lock(model)
                 } else {
                     model.protection.image = None;
-                    release(None)
+                    release_all(None)
                 }
             }
             ProtectionScenePhase::Active => {

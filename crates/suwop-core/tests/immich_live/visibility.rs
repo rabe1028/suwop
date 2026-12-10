@@ -5,6 +5,7 @@ use base64::Engine;
 use crux_core::{Command, Core};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, time::Duration};
+use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 use suwop_core::{
     app::{Context, Effect, Event, SavedLibrary, ShellOperation, Suwop},
     domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
@@ -238,7 +239,8 @@ impl LiveVisibilityShell<'_> {
             self.fact_requests.clear();
             self.drain(
                 core,
-                core.process_event(Event::ImmichLockedSceneChanged {
+                core.process_event(Event::SceneChanged {
+                    subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                     scene_id: SCENE.into(),
                     phase: suwop_core::protection::ProtectionScenePhase::Active,
                 }),
@@ -430,8 +432,13 @@ impl LiveVisibilityShell<'_> {
                 Ok(Value::Null)
             }
             ShellOperation::QuiesceImmichLockedVideo { .. }
-            | ShellOperation::ReleaseImmichLockedImage { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
+            | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. } => Ok(Value::Null),
             _ => Err("unexpected visibility fixture effect".into()),

@@ -52,9 +52,7 @@ import SuwopShell
             commands.invalidate(sceneID: sceneID)
             shell?.archiveConfirmation.invalidate(sceneID: sceneID)
         }
-        let event: [String: JSONValue] = [
-            "type": .string("immichArchiveSceneChanged"), "sceneID": .string(sceneID), "phase": .string(phase.rawValue),
-        ]
+        let event = SceneSubsystem.immichArchive.changeEvent(sceneID: sceneID, phase: phase)
         send(event, sceneID: sceneID, revocation: true)
     }
 

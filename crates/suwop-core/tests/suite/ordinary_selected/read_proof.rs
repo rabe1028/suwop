@@ -1,6 +1,8 @@
 use super::*;
-use suwop_core::ordinary_selected::{
-    OrdinarySelectedImageKind as Kind, OrdinarySelectedImageTicket,
+use suwop_core::ordinary_selected::OrdinarySelectedImageKind as Kind;
+use suwop_core::staged_image::{
+    OrdinarySelectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
+    StagedImageReleaseScope, StagedImageTicket,
 };
 const CHILD: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 fn seed() -> Result<SavedLibrary, String> {
@@ -158,8 +160,11 @@ impl ReadShell {
             ShellOperation::AuthenticateProtected { challenge } => Ok(
                 json!({"challengeID":challenge.challenge_id,"sceneID":challenge.scene_id,"scope":challenge.scope,"outcome":"success"}),
             ),
-            ShellOperation::ReleaseProtectedImages { .. }
-            | ShellOperation::ReleaseOrdinarySelectedImages { .. } => Ok(Value::Null),
+            ShellOperation::ReleaseAllStagedImages {
+                scope:
+                    StagedImageReleaseScope::Protected { .. }
+                    | StagedImageReleaseScope::OrdinarySelected { .. },
+            } => Ok(Value::Null),
             ShellOperation::AppleScan { scope, .. } => Ok(
                 json!({"provider":"apple","scope":scope,"access":"full","assets":self.apple_assets,"scannedAt":1}),
             ),
@@ -169,15 +174,21 @@ impl ReadShell {
                 Ok(Value::Null)
             }
             ShellOperation::Http(request) => self.http(c, request),
-            ShellOperation::ReadOrdinarySelectedImage { ticket } => {
-                Self::pending(c, ticket);
+            ShellOperation::ReadStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::OrdinarySelected(authority),
+                        ..
+                    },
+            } => {
+                Self::pending(c, ticket, authority);
                 assert!(
-                    ticket
+                    authority
                         .request
                         .url
                         .contains(&format!("assets/{}/thumbnail?", ticket.key.asset_id))
                 );
-                assert!(!ticket.request.url.contains("original"));
+                assert!(!authority.request.url.contains("original"));
                 self.staged += 1;
                 if let Some(raw) = self.drift_read.take() {
                     self.raw = raw;
@@ -186,8 +197,15 @@ impl ReadShell {
                     json!({"requestID":ticket.request_id,"stagedID":format!("raster{}",self.staged)}),
                 )
             }
-            ShellOperation::PublishOrdinarySelectedImage { ticket, staged_id } => {
-                Self::pending(c, ticket);
+            ShellOperation::PublishStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::OrdinarySelected(authority),
+                        ..
+                    },
+                staged_id,
+            } => {
+                Self::pending(c, ticket, authority);
                 if let Some(raw) = self.drift_publish.take() {
                     self.raw = raw;
                 }
@@ -196,21 +214,33 @@ impl ReadShell {
                 }
                 Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id}))
             }
-            ShellOperation::ReleaseOrdinarySelectedImage { staged_id } => {
+            ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::OrdinarySelected,
+                staged_id,
+            } => {
                 self.released.push(staged_id.clone());
                 Ok(Value::Null)
             }
             ShellOperation::ScheduleImmichLockedExpiry { .. }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ReleaseImmichLockedImage { .. } => self.pin.respond(op),
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
+            | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            } => self.pin.respond(op),
             _ => {
                 self.unexpected += 1;
                 Err("unexpected privileged effect".into())
             }
         }
     }
-    fn pending(c: &Core<Suwop>, ticket: &OrdinarySelectedImageTicket) {
+    fn pending(
+        c: &Core<Suwop>,
+        ticket: &StagedImageTicket,
+        authority: &OrdinarySelectedImageAuthority,
+    ) {
         assert!(
             c.view()
                 .ordinary_selected_pending
@@ -218,8 +248,8 @@ impl ReadShell {
                 .any(|p| p.request_id == ticket.request_id
                     && p.scene_id == ticket.scene_id
                     && p.key == ticket.key
-                    && p.kind == ticket.kind
-                    && p.proof_id == ticket.proof_id
+                    && p.kind == authority.kind
+                    && p.proof_id == authority.proof_id
                     && p.generation == ticket.generation)
         );
     }
@@ -445,7 +475,13 @@ fn hold_read(
         let Effect::Io(mut request) = effects.remove(0);
         if matches!(
             request.operation,
-            ShellOperation::ReadOrdinarySelectedImage { .. }
+            ShellOperation::ReadStagedImage {
+                ticket: StagedImageTicket {
+                    authority: StagedImageAuthority::OrdinarySelected(_),
+                    ..
+                },
+                ..
+            }
         ) {
             return Ok(request);
         }
@@ -1098,7 +1134,8 @@ fn readonly_with_write_state(mode: u8) -> Result<(Core<Suwop>, ReadShell), Strin
         }
         shell.run(
             &c,
-            Event::ImmichLockedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                 scene_id: SCENE.into(),
                 phase: suwop_core::protection::ProtectionScenePhase::Active,
             },
@@ -1127,7 +1164,8 @@ fn readonly_with_write_state(mode: u8) -> Result<(Core<Suwop>, ReadShell), Strin
     }
     shell.run(
         &c,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },
@@ -1261,7 +1299,8 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
 fn verify_b_record(c: &Core<Suwop>, shell: &mut ReadShell) -> Result<(), String> {
     shell.run(
         c,
-        Event::ProtectedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::Protected,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },

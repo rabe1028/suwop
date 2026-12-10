@@ -134,7 +134,7 @@ import SuwopShell
 
     func read(
         _ ticket: OrdinarySelectedImageTicket, http: HTTPExecutor, context: ContentPresentationContext
-    ) async throws -> OrdinarySelectedImageResult {
+    ) async throws -> StagedImageResult {
         let binding = Binding(ticket)
         let slot = Slot(ticket)
         let captured = epoch
@@ -170,7 +170,7 @@ import SuwopShell
             sceneEpoch: sceneEpoch,
             context: context
         )
-        return OrdinarySelectedImageResult(requestID: ticket.requestID, stagedID: id)
+        return StagedImageResult(requestID: ticket.requestID, stagedID: id)
     }
 
     private func fetch(
@@ -193,12 +193,12 @@ import SuwopShell
 
     func publish(
         _ ticket: OrdinarySelectedImageTicket, stagedID: String, context: ContentPresentationContext
-    ) async throws -> OrdinarySelectedImageResult {
+    ) async throws -> StagedImageResult {
         let binding = Binding(ticket)
         try await validate(binding, context: context, approved: nil)
         guard let stage = stages[stagedID], matches(stage.binding, binding) else { throw CancellationError() }
         try requireLocal(binding, epoch: stage.epoch, sceneEpoch: stage.sceneEpoch, context: stage.context)
-        return OrdinarySelectedImageResult(requestID: ticket.requestID, stagedID: stagedID)
+        return StagedImageResult(requestID: ticket.requestID, stagedID: stagedID)
     }
 
     func image(_ access: OrdinarySelectedImageAccess) async throws -> PlatformImage {

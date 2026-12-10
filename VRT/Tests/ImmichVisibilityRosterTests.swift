@@ -190,7 +190,7 @@ final class ImmichVisibilityRosterTests: XCTestCase {
             "type": .string("requestImmichLockedImage"), "entryID": .string(ImmichVisibilityFixtureData.sourceID),
             "grantID": .string(grant), "requestID": .string("88888888-8888-4888-8888-888888888888"),
         ]))
-        XCTAssertFalse(effects.contains { $0.effect["Io"]?.type == "readImmichLockedImage" })
+        XCTAssertFalse(effects.contains { $0.effect["Io"]?.type == "readStagedImage" })
         // Any allowed stale-image cleanup is drained; provider reads and image
         // staging would fail the strict cleanup driver instead of being ignored.
         _ = try await fixture.drainDeniedCleanup(effects)

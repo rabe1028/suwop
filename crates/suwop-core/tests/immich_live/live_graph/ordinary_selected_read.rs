@@ -149,7 +149,8 @@ fn acquire_locked_observation(
     host.phase = Phase::Authenticate;
     host.run(
         core,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },

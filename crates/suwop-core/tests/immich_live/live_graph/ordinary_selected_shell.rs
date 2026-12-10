@@ -2,7 +2,10 @@
 use super::*;
 use crate::common::full_snapshot;
 use std::collections::BTreeMap;
-use suwop_core::ordinary_selected::OrdinarySelectedImageTicket;
+use suwop_core::staged_image::{
+    OrdinarySelectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
+    StagedImageReleaseScope, StagedImageTicket,
+};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
     Initialize,
@@ -11,7 +14,7 @@ pub(super) enum Phase {
     Ordinary,
 }
 struct Stage {
-    ticket: OrdinarySelectedImageTicket,
+    ticket: StagedImageTicket,
     path: std::path::PathBuf,
 }
 pub(super) struct Shell<'a> {
@@ -101,15 +104,15 @@ impl<'a> Shell<'a> {
             ShellOperation::Http(request) => self.http(request),
             ShellOperation::ReadState => { self.trace.push("readState".into()); self.raw() }
             ShellOperation::Persist(raw) => { self.trace.push("persist".into()); self.save(&serde_json::to_value(raw).map_err(|_| "persist encode")?)?; Ok(Value::Null) }
-            ShellOperation::ReadOrdinarySelectedImage {ticket} => self.read(core, ticket),
-            ShellOperation::PublishOrdinarySelectedImage {ticket, staged_id} => self.publish(core,ticket,staged_id),
-            ShellOperation::ReleaseOrdinarySelectedImage {staged_id} => {
+            ShellOperation::ReadStagedImage { ticket: ticket @ StagedImageTicket { authority: StagedImageAuthority::OrdinarySelected(_), .. } } => self.read(core, ticket),
+            ShellOperation::PublishStagedImage { ticket: ticket @ StagedImageTicket { authority: StagedImageAuthority::OrdinarySelected(_), .. }, staged_id } => self.publish(core,ticket,staged_id),
+            ShellOperation::ReleaseStagedImage { authority: StagedImageAuthorityKind::OrdinarySelected, staged_id } => {
                 self.trace.push("release-selected".into());
                 self.released.push(staged_id.clone());
                 if let Some(stage) = self.stages.remove(staged_id) { std::fs::remove_file(stage.path).map_err(|_| "stage release")?; }
                 Ok(Value::Null)
             }
-            ShellOperation::ReleaseOrdinarySelectedImages {generation} => {
+            ShellOperation::ReleaseAllStagedImages { scope: StagedImageReleaseScope::OrdinarySelected { generation } } => {
                 self.trace.push("release-generation".into());
                 let revoked_ids = self.stages.iter().filter(|(_,s)|s.ticket.generation<=*generation).map(|(id,_)|id.clone()).collect::<Vec<_>>();
                 for id in revoked_ids { if let Some(stage) = self.stages.remove(&id) { std::fs::remove_file(stage.path).map_err(|_| "stage generation release")?; self.released.push(id); } }
@@ -122,9 +125,9 @@ impl<'a> Shell<'a> {
                 .map_err(|_| "scan encode".into())
             }
             ShellOperation::AppleAlbums {scope} => Ok(json!({"provider":"apple","scope":scope,"albums":[],"access":"full"})),
-            ShellOperation::ReleaseImmichLockedImage {..} | ShellOperation::ReleaseImmichLockedImages {..}
-            | ShellOperation::ScheduleImmichLockedCheck {..} | ShellOperation::ScheduleImmichLockedExpiry {..}
-            | ShellOperation::ReleaseProtectedImage {..} | ShellOperation::ReleaseProtectedImages {..} => {
+            ShellOperation::ReleaseStagedImage { authority: StagedImageAuthorityKind::ImmichLocked | StagedImageAuthorityKind::Protected, .. }
+            | ShellOperation::ReleaseAllStagedImages { scope: StagedImageReleaseScope::ImmichLocked { .. } | StagedImageReleaseScope::Protected { .. } }
+            | ShellOperation::ScheduleImmichLockedCheck {..} | ShellOperation::ScheduleImmichLockedExpiry {..} => {
                 self.trace.push("cleanup-or-timer".into()); Ok(Value::Null)
             }
             ShellOperation::RemoveCredential { .. } => {
@@ -219,14 +222,19 @@ impl<'a> Shell<'a> {
         immich::check_status(response.status)?;
         Ok(value)
     }
-    fn live_ticket(&self, core: &Core<Suwop>, ticket: &OrdinarySelectedImageTicket) {
+    fn live_ticket(
+        &self,
+        core: &Core<Suwop>,
+        ticket: &StagedImageTicket,
+        authority: &OrdinarySelectedImageAuthority,
+    ) {
         assert_eq!(ticket.key, self.fixture.key());
         assert!(
             core.view()
                 .ordinary_selected_presentation
                 .iter()
                 .any(|p| p.key == ticket.key
-                    && p.proof_id == ticket.proof_id
+                    && p.proof_id == authority.proof_id
                     && p.generation == ticket.generation)
         );
         assert!(
@@ -236,8 +244,8 @@ impl<'a> Shell<'a> {
                 .any(|p| p.request_id == ticket.request_id
                     && p.scene_id == ticket.scene_id
                     && p.key == ticket.key
-                    && p.kind == ticket.kind
-                    && p.proof_id == ticket.proof_id
+                    && p.kind == authority.kind
+                    && p.proof_id == authority.proof_id
                     && p.generation == ticket.generation)
         );
         assert!(
@@ -248,23 +256,20 @@ impl<'a> Shell<'a> {
                 .any(|a| a.request_id == ticket.request_id)
         );
     }
-    fn read(
-        &mut self,
-        core: &Core<Suwop>,
-        ticket: &OrdinarySelectedImageTicket,
-    ) -> Result<Value, String> {
-        self.live_ticket(core, ticket);
+    fn read(&mut self, core: &Core<Suwop>, ticket: &StagedImageTicket) -> Result<Value, String> {
+        let authority = ordinary(ticket)?;
+        self.live_ticket(core, ticket, authority);
         let expected = self
             .session
-            .preview_request(&self.fixture.parent, ticket.kind == Kind::Preview)?;
-        assert!(ticket.request.url == expected.url && ticket.request.method == "GET");
+            .preview_request(&self.fixture.parent, authority.kind == Kind::Preview)?;
+        assert!(authority.request.url == expected.url && authority.request.method == "GET");
         assert!(
-            ticket.request.headers.contains_key("x-api-key")
-                && !ticket.request.headers.contains_key("Authorization")
+            authority.request.headers.contains_key("x-api-key")
+                && !authority.request.headers.contains_key("Authorization")
         );
         let id = format!("fixture-stage-{}", ticket.request_id);
         let path = self.directory.join(format!("{id}.image"));
-        let mut request = ticket.request.clone();
+        let mut request = authority.request.clone();
         request.download_path = Some(path.to_string_lossy().into_owned());
         let response: HttpResponse = serde_json::from_value(
             execute(self.agent, &request).map_err(|_| "still transport failure")?,
@@ -283,7 +288,7 @@ impl<'a> Shell<'a> {
         write(
             self.directory,
             &format!("raster-{}", ticket.request_id),
-            &json!({"kind":ticket.kind,"dimensions":dimensions,"byteCount":bytes.len(),"sha256":format!("{:x}",sha2::Sha256::digest(&bytes))}),
+            &json!({"kind":authority.kind,"dimensions":dimensions,"byteCount":bytes.len(),"sha256":format!("{:x}",sha2::Sha256::digest(&bytes))}),
         )?;
         assert!(
             self.stages
@@ -296,23 +301,25 @@ impl<'a> Shell<'a> {
                 )
                 .is_none()
         );
-        self.trace.push(format!("read-staged-{:?}", ticket.kind));
+        self.trace.push(format!("read-staged-{:?}", authority.kind));
         Ok(json!({"requestID":ticket.request_id,"stagedID":id}))
     }
     fn publish(
         &mut self,
         core: &Core<Suwop>,
-        ticket: &OrdinarySelectedImageTicket,
+        ticket: &StagedImageTicket,
         id: &str,
     ) -> Result<Value, String> {
-        self.live_ticket(core, ticket);
+        let authority = ordinary(ticket)?;
+        self.live_ticket(core, ticket, authority);
         let stage = self.stages.get(id).ok_or("missing exact stage")?;
+        let staged_authority = ordinary(&stage.ticket)?;
         assert!(
             stage.ticket.request_id == ticket.request_id
                 && stage.ticket.scene_id == ticket.scene_id
                 && stage.ticket.key == ticket.key
-                && stage.ticket.kind == ticket.kind
-                && stage.ticket.proof_id == ticket.proof_id
+                && staged_authority.kind == authority.kind
+                && staged_authority.proof_id == authority.proof_id
                 && stage.ticket.generation == ticket.generation
                 && stage.ticket.expected_revision == ticket.expected_revision
         );
@@ -330,11 +337,12 @@ impl<'a> Shell<'a> {
             .stages
             .get(&access.staged_id)
             .ok_or("approved stage missing")?;
+        let staged_authority = ordinary(&stage.ticket)?;
         assert!(
             stage.ticket.key == access.key
                 && stage.ticket.scene_id == access.scene_id
-                && stage.ticket.kind == access.kind
-                && stage.ticket.proof_id == access.proof_id
+                && staged_authority.kind == access.kind
+                && staged_authority.proof_id == access.proof_id
                 && stage.ticket.generation == access.generation
                 && stage.ticket.request_id == access.request_id
         );
@@ -342,5 +350,12 @@ impl<'a> Shell<'a> {
     }
     pub fn stage_count(&self) -> usize {
         self.stages.len()
+    }
+}
+
+fn ordinary(ticket: &StagedImageTicket) -> Result<&OrdinarySelectedImageAuthority, String> {
+    match &ticket.authority {
+        StagedImageAuthority::OrdinarySelected(authority) => Ok(authority),
+        _ => Err("expected ordinary selected raster".into()),
     }
 }

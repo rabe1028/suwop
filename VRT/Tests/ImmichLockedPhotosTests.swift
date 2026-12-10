@@ -73,7 +73,7 @@ final class ImmichLockedPhotosTests: XCTestCase {
             let request = requests.removeFirst()
             let operation = try XCTUnwrap(request.effect["Io"])
             switch operation.type {
-            case "releaseImmichLockedImages", "releaseImmichLockedImage": break
+            case "releaseAllStagedImages", "releaseStagedImage": break
             case "http":
                 let http = try (operation.data ?? .null).decode(HttpRequest.self)
                 XCTAssertEqual(http.method, "POST")

@@ -1,5 +1,6 @@
 //! Deterministic external single-P changes at real transport/completion boundaries.
 use super::*;
+use suwop_core::staged_image::{StagedImageAuthority, StagedImageTicket};
 #[derive(Clone, Copy)]
 enum Point {
     PreRead,
@@ -122,8 +123,28 @@ fn hold(
             (ShellOperation::Http(http), Point::PreRead) => {
                 http.method == "GET" && http.url.ends_with(&format!("/assets/{parent}"))
             }
-            (ShellOperation::ReadOrdinarySelectedImage { .. }, Point::PostRead)
-            | (ShellOperation::PublishOrdinarySelectedImage { .. }, Point::PostPublish) => true,
+            (
+                ShellOperation::ReadStagedImage {
+                    ticket:
+                        StagedImageTicket {
+                            authority: StagedImageAuthority::OrdinarySelected(_),
+                            ..
+                        },
+                    ..
+                },
+                Point::PostRead,
+            )
+            | (
+                ShellOperation::PublishStagedImage {
+                    ticket:
+                        StagedImageTicket {
+                            authority: StagedImageAuthority::OrdinarySelected(_),
+                            ..
+                        },
+                    ..
+                },
+                Point::PostPublish,
+            ) => true,
             _ => false,
         };
         if stop {

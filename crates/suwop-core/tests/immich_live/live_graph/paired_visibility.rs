@@ -530,7 +530,8 @@ fn authenticate(
 ) -> Result<(), String> {
     host.run(
         core,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },

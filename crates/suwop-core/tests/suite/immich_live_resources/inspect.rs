@@ -204,7 +204,8 @@ fn held_live_completion_after_scene_revocation_cannot_republish() -> Result<(), 
     let held = c.process_event(inspect(OP));
     s.base.run(
         &c,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Inactive,
         },
@@ -305,7 +306,8 @@ fn resolve_command(
 fn reducer_open(model: &mut Model, s: &mut LiveShell) -> Result<(), String> {
     use crux_core::App;
     let events = [
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },

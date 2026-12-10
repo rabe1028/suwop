@@ -260,7 +260,7 @@ final class PrivateLiveManagerTests: XCTestCase {
             // after the release failure alone lets that pending inspection proceed and race fixture teardown.
             let rejected = video
                 ? ["inspectImmichLockedVideoStorage"]
-                : ["releaseImmichLockedLive", "inspectImmichLockedVideoStorage", "readImmichLockedImage"]
+                : ["releaseImmichLockedLive", "inspectImmichLockedVideoStorage", "readStagedImage"]
             // Observe the real effect pipeline; this is not a manually invoked callback or fake ACK.
             let observer = Task { @MainActor in
                 while !Task.isCancelled {

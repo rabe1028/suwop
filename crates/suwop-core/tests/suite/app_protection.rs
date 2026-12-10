@@ -1,6 +1,10 @@
 use super::common;
 use crux_core::{App as _, Core};
 use serde_json::{Value, json};
+use suwop_core::staged_image::{
+    StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageResult,
+    StagedImageTicket,
+};
 use suwop_core::{
     app::{
         Effect, Event, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, ShellResponse,
@@ -13,8 +17,7 @@ use suwop_core::{
     immich::{Session, Version},
     protection::{
         PersistentProtectedEntry, ProtectedAuthOutcome, ProtectedAuthResult, ProtectedImageKind,
-        ProtectedImageResult, ProtectedImageTicket, ProtectedPurpose, ProtectedViewState,
-        ProtectionScenePhase,
+        ProtectedPurpose, ProtectedViewState, ProtectionScenePhase,
     },
 };
 
@@ -154,7 +157,9 @@ impl Shell {
 
     fn respond(&mut self, operation: &ShellOperation) -> Result<Value, String> {
         match operation {
-            ShellOperation::ReleaseProtectedImages { .. } => {
+            ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::Protected { .. },
+            } => {
                 self.effects.push("release");
                 Ok(Value::Null)
             }
@@ -190,7 +195,8 @@ impl Shell {
     fn activate(&mut self, core: &Core<Suwop>) -> Result<(), String> {
         self.run(
             core,
-            Event::ProtectedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::Protected,
                 scene_id: SCENE.into(),
                 phase: ProtectionScenePhase::Active,
             },
@@ -424,7 +430,8 @@ fn successful_authentication_while_inactive_opens_only_on_same_scene_return() ->
         }
         shell.run(
             &c,
-            Event::ProtectedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::Protected,
                 scene_id: SCENE.into(),
                 phase: ProtectionScenePhase::Inactive,
             },
@@ -444,7 +451,8 @@ fn successful_authentication_while_inactive_opens_only_on_same_scene_return() ->
 
         shell.run(
             &c,
-            Event::ProtectedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::Protected,
                 scene_id: if same_scene { SCENE } else { ENTRY }.into(),
                 phase: ProtectionScenePhase::Active,
             },
@@ -503,7 +511,8 @@ fn background_invalidates_pending_authentication_even_when_its_late_response_suc
     );
     shell.run(
         &c,
-        Event::ProtectedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::Protected,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Background,
         },
@@ -567,12 +576,12 @@ fn protected_apple_core() -> Core<Suwop> {
     core(state)
 }
 
-fn image_result(ticket: &ProtectedImageTicket) -> Result<Value, String> {
-    serde_json::to_value(ProtectedImageResult {
+fn image_result(ticket: &StagedImageTicket) -> Result<Value, String> {
+    serde_json::to_value(StagedImageResult {
         request_id: ticket.request_id.clone(),
         staged_id: format!("stage-{}", ticket.request_id),
         fresh_apple_asset: Some(asset(Provider::Apple, &ticket.key.asset_id)),
-        full_access: true,
+        full_access: Some(true),
     })
     .map_err(|e| e.to_string())
 }
@@ -663,7 +672,13 @@ fn latest_image_request_survives_an_older_success_or_failure_and_lock_clears_it(
         let mut old_requests = c.process_event(image_event("77777777-7777-4777-8777-777777777777"));
         let Effect::Io(mut old) = old_requests.pop().ok_or("missing first image read")?;
         let old_ticket = match &old.operation {
-            ShellOperation::ReadProtectedImage { ticket } => ticket.clone(),
+            ShellOperation::ReadStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::Protected(_),
+                        ..
+                    },
+            } => ticket.clone(),
             _ => return Err("first request must stage an Apple image".into()),
         };
         let mut next = c.process_event(Event::RequestProtectedImage {
@@ -674,8 +689,21 @@ fn latest_image_request_survives_an_older_success_or_failure_and_lock_clears_it(
         });
         while let Some(Effect::Io(mut request)) = next.pop() {
             let result = match &request.operation {
-                ShellOperation::ReadProtectedImage { ticket }
-                | ShellOperation::PublishProtectedImage { ticket, .. } => image_result(ticket),
+                ShellOperation::ReadStagedImage {
+                    ticket:
+                        ticket @ StagedImageTicket {
+                            authority: StagedImageAuthority::Protected(_),
+                            ..
+                        },
+                }
+                | ShellOperation::PublishStagedImage {
+                    ticket:
+                        ticket @ StagedImageTicket {
+                            authority: StagedImageAuthority::Protected(_),
+                            ..
+                        },
+                    ..
+                } => image_result(ticket),
                 _ => shell.respond(&request.operation),
             };
             next.extend(
@@ -699,7 +727,7 @@ fn latest_image_request_survives_an_older_success_or_failure_and_lock_clears_it(
             .map_err(|e| e.to_string())?;
         for Effect::Io(mut release) in late_completion {
             assert!(
-                matches!(&release.operation, ShellOperation::ReleaseProtectedImage { staged_id }
+                matches!(&release.operation, ShellOperation::ReleaseStagedImage { authority: StagedImageAuthorityKind::Protected, staged_id }
                 if staged_id == &format!("stage-{}", old_ticket.request_id))
             );
             assert!(
@@ -728,7 +756,13 @@ fn failed_final_native_publish_releases_exact_staged_image_without_whole_grant_c
     let mut requests = c.process_event(image_event("99999999-9999-4999-8999-999999999999"));
     let Effect::Io(mut read) = requests.pop().ok_or("missing read")?;
     let ticket = match &read.operation {
-        ShellOperation::ReadProtectedImage { ticket } => ticket.clone(),
+        ShellOperation::ReadStagedImage {
+            ticket:
+                ticket @ StagedImageTicket {
+                    authority: StagedImageAuthority::Protected(_),
+                    ..
+                },
+        } => ticket.clone(),
         _ => return Err("expected read".into()),
     };
     let mut requests = c
@@ -737,14 +771,20 @@ fn failed_final_native_publish_releases_exact_staged_image_without_whole_grant_c
     let Effect::Io(mut publish) = requests.pop().ok_or("missing publish")?;
     assert!(matches!(
         publish.operation,
-        ShellOperation::PublishProtectedImage { .. }
+        ShellOperation::PublishStagedImage {
+            ticket: StagedImageTicket {
+                authority: StagedImageAuthority::Protected(_),
+                ..
+            },
+            ..
+        }
     ));
     let mut cleanup = c
         .resolve(&mut publish, reply(Err("publication unavailable".into())))
         .map_err(|e| e.to_string())?;
     let Effect::Io(mut release) = cleanup.pop().ok_or("stage leaked after failed publish")?;
     assert!(
-        matches!(&release.operation, ShellOperation::ReleaseProtectedImage { staged_id }
+        matches!(&release.operation, ShellOperation::ReleaseStagedImage { authority: StagedImageAuthorityKind::Protected, staged_id }
         if staged_id == &format!("stage-{}", ticket.request_id))
     );
     assert!(
@@ -1051,14 +1091,23 @@ fn immich_post_stage_unavailable_or_locked_readback_releases_only_the_acquired_s
                         Err("fresh provider read unavailable".into())
                     }
                 }
-                ShellOperation::ReadProtectedImage { ticket } => {
+                ShellOperation::ReadStagedImage {
+                    ticket:
+                        ticket @ StagedImageTicket {
+                            authority: StagedImageAuthority::Protected(_),
+                            ..
+                        },
+                } => {
                     stages += 1;
                     Ok(
                         json!({"requestID":ticket.request_id,"stagedID":"held-remote-stage",
                         "freshAppleAsset":null,"fullAccess":true}),
                     )
                 }
-                ShellOperation::ReleaseProtectedImage { staged_id } => {
+                ShellOperation::ReleaseStagedImage {
+                    authority: StagedImageAuthorityKind::Protected,
+                    staged_id,
+                } => {
                     assert_eq!(staged_id, "held-remote-stage");
                     releases += 1;
                     Ok(Value::Null)
@@ -1368,7 +1417,8 @@ fn ambiguous_protection_save_disables_unrelated_archive_hint_until_validated_rec
     };
     shell.run(
         &c,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },

@@ -206,7 +206,7 @@ import SuwopShell
         var pending = initial
         let context = shell.beginWorkflow()
         let cleanupTypes: Set = [
-            "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
+            "releaseStagedImage", "releaseAllStagedImages",
         ]
         while !pending.isEmpty {
             let request = pending.removeFirst()

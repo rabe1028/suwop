@@ -2,6 +2,9 @@ use base64::Engine;
 use crux_core::Command;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
+use suwop_core::staged_image::{
+    StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
+};
 use suwop_core::{
     app::{Context, Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
     domain::{
@@ -960,7 +963,8 @@ fn real_dedicated_pin_session_locked_read_and_local_close() -> Result<(), String
     live_locked_run(
         &core,
         &agent,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: "11111111-1111-4111-8111-111111111111".into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },
@@ -1249,8 +1253,14 @@ fn live_locked_run(
         let Effect::Io(mut request) = effects.remove(0);
         let result = match &request.operation {
             ShellOperation::Http(http) => execute(agent, http),
-            ShellOperation::ReadImmichLockedImage { ticket } => {
-                let mut remote = ticket.request.clone();
+            ShellOperation::ReadStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(authority),
+                        ..
+                    },
+            } => {
+                let mut remote = authority.request.clone();
                 let path = directory.join("staged-preview.jpg");
                 remote.download_path = Some(path.to_string_lossy().into_owned());
                 let mut success = false;
@@ -1271,11 +1281,21 @@ fn live_locked_run(
                 );
                 Ok(json!({"requestID":ticket.request_id,"stagedID":"real-preview-stage"}))
             }
-            ShellOperation::PublishImmichLockedImage { ticket, staged_id } => {
-                Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id}))
+            ShellOperation::PublishStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+                staged_id,
+            } => Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id})),
+            ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
             }
-            ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ReleaseImmichLockedImage { .. }
+            | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. } => Ok(Value::Null),
             _ => Err("unexpected persistence or mutation in locked workflow".into()),

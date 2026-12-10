@@ -17,7 +17,7 @@ public enum AppleShellRoute: Hashable, Sendable {
     case state(State)
     case protectedPhotos(ProtectedPhotos)
     case immichLocked(ImmichLocked)
-    case ordinarySelected(OrdinarySelected)
+    case stagedImage(StagedImage)
     case credential(Credential)
     case externalImport(ExternalImport)
     case file(File)
@@ -79,19 +79,11 @@ public enum AppleShellRoute: Hashable, Sendable {
 
     public enum ProtectedPhotos: Hashable, Sendable {
         case authenticateProtected
-        case readProtectedImage
-        case publishProtectedImage
-        case releaseProtectedImages
-        case releaseProtectedImage
     }
 
     public enum ImmichLocked: Hashable, Sendable {
         case video(LockedVideo)
         case live(LockedLive)
-        case readImmichLockedImage
-        case publishImmichLockedImage
-        case releaseImmichLockedImages
-        case releaseImmichLockedImage
         case scheduleImmichLockedExpiry
         case scheduleImmichLockedCheck
         case capturePrivateMediaKey
@@ -122,11 +114,11 @@ public enum AppleShellRoute: Hashable, Sendable {
         case quiesceImmichLockedLive
     }
 
-    public enum OrdinarySelected: Hashable, Sendable {
-        case readOrdinarySelectedImage
-        case publishOrdinarySelectedImage
-        case releaseOrdinarySelectedImage
-        case releaseOrdinarySelectedImages
+    public enum StagedImage: Hashable, Sendable {
+        case readStagedImage
+        case publishStagedImage
+        case releaseStagedImage
+        case releaseAllStagedImages
     }
 
     public enum Credential: Hashable, Sendable {
@@ -232,15 +224,11 @@ public extension ShellOperation.Kind {
         case .readStateVersioned: .state(.readStateVersioned)
         case .persist: .state(.persist)
         case .persistIfCurrent: .state(.persistIfCurrent)
+        case .readStagedImage: .stagedImage(.readStagedImage)
+        case .publishStagedImage: .stagedImage(.publishStagedImage)
+        case .releaseStagedImage: .stagedImage(.releaseStagedImage)
+        case .releaseAllStagedImages: .stagedImage(.releaseAllStagedImages)
         case .authenticateProtected: .protectedPhotos(.authenticateProtected)
-        case .readProtectedImage: .protectedPhotos(.readProtectedImage)
-        case .publishProtectedImage: .protectedPhotos(.publishProtectedImage)
-        case .releaseProtectedImages: .protectedPhotos(.releaseProtectedImages)
-        case .releaseProtectedImage: .protectedPhotos(.releaseProtectedImage)
-        case .readImmichLockedImage: .immichLocked(.readImmichLockedImage)
-        case .publishImmichLockedImage: .immichLocked(.publishImmichLockedImage)
-        case .releaseImmichLockedImages: .immichLocked(.releaseImmichLockedImages)
-        case .releaseImmichLockedImage: .immichLocked(.releaseImmichLockedImage)
         case .scheduleImmichLockedExpiry: .immichLocked(.scheduleImmichLockedExpiry)
         case .scheduleImmichLockedCheck: .immichLocked(.scheduleImmichLockedCheck)
         case .inspectImmichLockedVideoStorage: .immichLocked(.video(.inspectImmichLockedVideoStorage))
@@ -267,10 +255,6 @@ public extension ShellOperation.Kind {
         case .quiesceImmichLockedLive: .immichLocked(.live(.quiesceImmichLockedLive))
         case .capturePrivateMediaKey: .immichLocked(.capturePrivateMediaKey)
         case .drainCapturedPrivateMedia: .immichLocked(.drainCapturedPrivateMedia)
-        case .readOrdinarySelectedImage: .ordinarySelected(.readOrdinarySelectedImage)
-        case .publishOrdinarySelectedImage: .ordinarySelected(.publishOrdinarySelectedImage)
-        case .releaseOrdinarySelectedImage: .ordinarySelected(.releaseOrdinarySelectedImage)
-        case .releaseOrdinarySelectedImages: .ordinarySelected(.releaseOrdinarySelectedImages)
         case .saveCredential: .credential(.saveCredential)
         case .removeCredential: .credential(.removeCredential)
         case .importHttp: .externalImport(.importHttp)

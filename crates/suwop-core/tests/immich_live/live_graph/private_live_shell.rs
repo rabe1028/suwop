@@ -1,5 +1,6 @@
 //! Native storage/CAS/PhotoKit/publication are labelled mocks; all provider HTTP is real.
 use super::*;
+use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 pub(super) struct Shell<'a> {
     pub agent: &'a ureq::Agent,
     pub fixture: &'a Fixture,
@@ -243,8 +244,13 @@ impl<'a> Shell<'a> {
             | ShellOperation::ScheduleImmichLockedLiveAcquisitionExpiry { .. }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ReleaseImmichLockedImage { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. } => Ok(Value::Null),
+            | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            } => Ok(Value::Null),
             _ => {
                 self.forbidden += 1;
                 Err("pair rejects persist/confirmation/export/other native authority".into())

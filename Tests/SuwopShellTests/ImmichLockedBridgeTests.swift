@@ -69,7 +69,8 @@ final class LockedSessionABI {
         writes = 0
         routes = []
         try drain(event([
-            "type": .string("immichLockedSceneChanged"), "sceneID": .string(scene), "phase": .string("active"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(scene),
+            "phase": .string("active"),
         ]))
     }
 
@@ -97,14 +98,15 @@ final class LockedSessionABI {
         case "readCredential": return .string("ordinary-api-key")
         case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "library", access: .full))
         case "http": return try .from(http(data.decode(HttpRequest.self)))
-        case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck", "releaseImmichLockedImages",
-             "releaseImmichLockedImage": return .null
-        case "readImmichLockedImage", "publishImmichLockedImage":
-            let ticket = try data["ticket"].decode(ImmichLockedImageTicket.self)
-            #expect(ticket.request.headers["x-api-key"] == nil)
-            #expect(ticket.request.headers["Authorization"] == "Bearer \(token)")
-            nativeReads += operation.type == "readImmichLockedImage" ? 1 : 0
-            return try .from(ImmichLockedImageResult(requestID: ticket.requestID, stagedID: "held-locked-raster"))
+        case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck", "releaseAllStagedImages",
+             "releaseStagedImage": return .null
+        case "readStagedImage", "publishStagedImage":
+            let ticket = try data["ticket"].decode(StagedImageTicket.self)
+            guard case let .immichLocked(authority) = ticket.authority else { throw CancellationError() }
+            #expect(authority.request.headers["x-api-key"] == nil)
+            #expect(authority.request.headers["Authorization"] == "Bearer \(token)")
+            nativeReads += operation.type == "readStagedImage" ? 1 : 0
+            return try .from(StagedImageResult(requestID: ticket.requestID, stagedID: "held-locked-raster"))
         default: throw SuwopError("Unexpected locked ABI effect: \(operation.type)")
         }
     }

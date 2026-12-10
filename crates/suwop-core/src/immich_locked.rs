@@ -4,10 +4,14 @@ mod resource_policy;
 pub mod video;
 mod write_contract;
 use crate::{
-    app::{Context, Event, Gate, Model, ShellOperation, io},
+    app::{Context, Effect, Event, Gate, Model, ShellOperation, io},
     domain::{AssetKey, StoredAsset},
     immich::{Asset, HttpRequest, HttpResponse, Session},
     protection::ProtectionScenePhase,
+    staged_image::{
+        self, ImmichLockedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
+        StagedImageReleaseScope, StagedImageTicket, Store,
+    },
 };
 use crux_core::Command;
 use serde::{Deserialize, Serialize};
@@ -64,37 +68,6 @@ pub struct ImmichLockedImageAccess {
     #[serde(rename = "sceneID")]
     pub scene_id: String,
     pub generation: u64,
-    #[serde(rename = "stagedID")]
-    pub staged_id: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ImmichLockedImageTicket {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    #[serde(rename = "entryID")]
-    pub entry_id: String,
-    #[serde(rename = "grantID")]
-    pub grant_id: String,
-    #[serde(rename = "sceneID")]
-    pub scene_id: String,
-    pub generation: u64,
-    pub key: AssetKey,
-    pub expected_revision: String,
-    pub request: HttpRequest,
-}
-impl std::fmt::Debug for ImmichLockedImageTicket {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ImmichLockedImageTicket([redacted])")
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ImmichLockedImageResult {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
@@ -174,7 +147,7 @@ pub struct ImmichLockedModel {
     session: Option<DedicatedSession>,
     entries: Vec<ImmichLockedEntry>,
     selected_reads: std::collections::BTreeMap<AssetKey, SelectedReadProof>,
-    pending: Option<ImmichLockedImageTicket>,
+    pending: Option<StagedImageTicket>,
     image: Option<ImmichLockedImageAccess>,
     lease_id: u64,
     hard_deadline: Option<std::time::Instant>,
@@ -449,12 +422,6 @@ pub fn view(model: &Model) -> ImmichLockedView {
         live: live::projection(model).1,
     }
 }
-fn release(staged_id: String) -> Command<crate::app::Effect, Event> {
-    Command::new(move |ctx| async move {
-        let _: Result<Value, _> =
-            io(&ctx, ShellOperation::ReleaseImmichLockedImage { staged_id }).await;
-    })
-}
 /// Local revocation is synchronous; cleanup never restores capabilities.
 pub fn close(model: &mut Model) -> Command<crate::app::Effect, Event> {
     let had_video = model.immich_locked.video.has_work();
@@ -486,9 +453,9 @@ pub fn close(model: &mut Model) -> Command<crate::app::Effect, Event> {
     locked.hard_deadline = None;
     locked.lease_deadline = None;
     video_cleanup.and(Command::new(move |ctx| async move {
-        let _: Result<Value, _> = io(
+        staged_image::release_all(
             &ctx,
-            ShellOperation::ReleaseImmichLockedImages {
+            StagedImageReleaseScope::ImmichLocked {
                 generation: revoked_generation.saturating_sub(1),
             },
         )
@@ -784,27 +751,10 @@ fn timers(
         .await;
     })
 }
-fn ticket_current(model: &Model, ticket: &ImmichLockedImageTicket) -> bool {
-    current(model)
-        && epoch(&model.immich_locked) == ticket.generation
-        && model.immich_locked.grant_id.as_ref() == Some(&ticket.grant_id)
-        && model.immich_locked.scene_id.as_ref() == Some(&ticket.scene_id)
-        && model
-            .immich_locked
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.request_id == ticket.request_id)
-        && !denied(model, &ticket.key)
-        && model.immich_locked.entries.iter().any(|e| {
-            e.id == ticket.entry_id
-                && e.asset.key == ticket.key
-                && e.asset.revision == ticket.expected_revision
-        })
-}
 async fn fresh(
     ctx: &Context,
     generation: &AtomicU64,
-    ticket: &ImmichLockedImageTicket,
+    ticket: &StagedImageTicket,
     session: &DedicatedSession,
     selected_proof: Option<&SelectedReadProof>,
 ) -> Result<(), String> {
@@ -829,45 +779,6 @@ async fn fresh(
     }
     Ok(())
 }
-async fn read_image(
-    ctx: &Context,
-    generation: &AtomicU64,
-    ticket: &ImmichLockedImageTicket,
-    session: &DedicatedSession,
-    selected_proof: Option<&SelectedReadProof>,
-) -> Result<ImmichLockedImageResult, String> {
-    status(ctx, generation, ticket.generation, session).await?;
-    fresh(ctx, generation, ticket, session, selected_proof).await?;
-    let result: ImmichLockedImageResult = io(
-        ctx,
-        ShellOperation::ReadImmichLockedImage {
-            ticket: ticket.clone(),
-        },
-    )
-    .await
-    .map_err(|_| ERROR)?;
-    let verified = async {
-        check(generation, ticket.generation)?;
-        if result.request_id != ticket.request_id || result.staged_id.is_empty() {
-            return Err(ERROR.into());
-        }
-        fresh(ctx, generation, ticket, session, selected_proof).await?;
-        status(ctx, generation, ticket.generation, session).await?;
-        Ok::<(), String>(())
-    }
-    .await;
-    if verified.is_err() {
-        let _: Result<Value, _> = io(
-            ctx,
-            ShellOperation::ReleaseImmichLockedImage {
-                staged_id: result.staged_id.clone(),
-            },
-        )
-        .await;
-    }
-    verified.map(|()| result)
-}
-
 fn refresh_inventory(
     model: &mut Model,
     grant: &str,
@@ -971,9 +882,11 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
             pin_code,
         } => begin(model, scene_id, request_id, email, password, pin_code),
         Event::CloseImmichLocked => close(model),
-        Event::ImmichLockedSceneChanged { scene_id, phase } => {
-            scene_changed(model, scene_id, phase)
-        }
+        Event::SceneChanged {
+            subsystem: crate::app::SceneSubsystem::ImmichLocked,
+            scene_id,
+            phase,
+        } => scene_changed(model, scene_id, phase),
         Event::ImmichLockedOpened { generation, result } => opened(model, generation, result),
         Event::ImmichLockedClosed {
             generation,
@@ -1017,28 +930,6 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
         } => {
             let cleanup = video::stop(model).and(live::stop(model));
             cleanup.and(request_image(model, entry_id, grant_id, request_id))
-        }
-        Event::ImmichLockedImageRead { ticket, result } => image_read(model, ticket, result),
-        Event::ImmichLockedImagePublished {
-            ticket,
-            staged_id,
-            approved,
-        } => {
-            if approved && ticket_current(model, &ticket) {
-                model.immich_locked.image = Some(ImmichLockedImageAccess {
-                    request_id: ticket.request_id,
-                    entry_id: ticket.entry_id,
-                    grant_id: ticket.grant_id,
-                    scene_id: ticket.scene_id,
-                    generation: ticket.generation,
-                    staged_id,
-                });
-                Command::done()
-            } else if ticket_current(model, &ticket) {
-                release(staged_id).and(close(model))
-            } else {
-                release(staged_id)
-            }
         }
         _ => return None,
     })
@@ -1292,77 +1183,118 @@ fn request_image(
         "Authorization".into(),
         format!("Bearer {}", session.token.0),
     );
-    let ticket = ImmichLockedImageTicket {
+    let ticket = StagedImageTicket {
         request_id,
-        entry_id,
-        grant_id,
         scene_id: model.immich_locked.scene_id.clone().unwrap_or_default(),
         generation: epoch(&model.immich_locked),
         key: entry.asset.key,
         expected_revision: entry.asset.revision,
-        request,
+        authority: StagedImageAuthority::ImmichLocked(ImmichLockedImageAuthority {
+            entry_id,
+            grant_id,
+            request,
+        }),
     };
     let selected_proof = model.immich_locked.selected_reads.get(&ticket.key).cloned();
     let old = model.immich_locked.image.take();
     model.immich_locked.pending = Some(ticket.clone());
     let shared = model.immich_locked.generation.clone();
-    let command = Command::new(move |ctx| async move {
-        let result = read_image(&ctx, &shared, &ticket, &session, selected_proof.as_ref())
-            .await
-            .ok();
-        ctx.send_event(Event::ImmichLockedImageRead { ticket, result });
+    let command = staged_image::request(ticket, |ctx, ticket| async move {
+        staged_image::read(
+            &ctx,
+            &ticket,
+            async {
+                status(&ctx, &shared, ticket.generation, &session).await?;
+                fresh(&ctx, &shared, &ticket, &session, selected_proof.as_ref()).await
+            },
+            async |(), result| {
+                check(&shared, ticket.generation)?;
+                if !result.matches_read(&ticket) {
+                    return Err(ERROR.into());
+                }
+                fresh(&ctx, &shared, &ticket, &session, selected_proof.as_ref()).await?;
+                status(&ctx, &shared, ticket.generation, &session).await?;
+                Ok(())
+            },
+        )
+        .await
     });
     if let Some(old) = old {
-        release(old.staged_id).and(command)
+        staged_image::release(StagedImageAuthorityKind::ImmichLocked, old.staged_id).and(command)
     } else {
         command
     }
 }
-fn image_read(
-    model: &mut Model,
-    ticket: ImmichLockedImageTicket,
-    result: Option<ImmichLockedImageResult>,
-) -> Command<crate::app::Effect, Event> {
-    let Some(result) = result else {
-        if ticket_current(model, &ticket) {
-            model.immich_locked.error = Some(ERROR.into());
-            return close(model);
-        }
-        return Command::done();
-    };
-    if !ticket_current(model, &ticket) || result.request_id != ticket.request_id {
-        return release(result.staged_id);
+
+impl Store for ImmichLockedImageAuthority {
+    fn current(&self, model: &Model, ticket: &StagedImageTicket) -> bool {
+        current(model)
+            && epoch(&model.immich_locked) == ticket.generation
+            && model.immich_locked.grant_id.as_ref() == Some(&self.grant_id)
+            && model.immich_locked.scene_id.as_ref() == Some(&ticket.scene_id)
+            && model
+                .immich_locked
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.request_id == ticket.request_id)
+            && !denied(model, &ticket.key)
+            && model.immich_locked.entries.iter().any(|e| {
+                e.id == self.entry_id
+                    && e.asset.key == ticket.key
+                    && e.asset.revision == ticket.expected_revision
+            })
     }
-    let Some(session) = model.immich_locked.session.clone() else {
-        return release(result.staged_id);
-    };
-    let shared = model.immich_locked.generation.clone();
-    let staged_id = result.staged_id;
-    let selected_proof = model.immich_locked.selected_reads.get(&ticket.key).cloned();
-    Command::new(move |ctx| async move {
-        let native: Result<ImmichLockedImageResult, _> = io(
-            &ctx,
-            ShellOperation::PublishImmichLockedImage {
-                ticket: ticket.clone(),
-                staged_id: staged_id.clone(),
-            },
-        )
-        .await;
-        let approved = native
-            .is_ok_and(|r| r.request_id == ticket.request_id && r.staged_id == staged_id)
-            && fresh(&ctx, &shared, &ticket, &session, selected_proof.as_ref())
-                .await
-                .is_ok()
-            && status(&ctx, &shared, ticket.generation, &session)
-                .await
-                .is_ok();
-        ctx.send_event(Event::ImmichLockedImagePublished {
+
+    fn publish(
+        &self,
+        model: &Model,
+        ticket: StagedImageTicket,
+        staged_id: String,
+    ) -> Option<Command<Effect, Event>> {
+        let session = model.immich_locked.session.clone()?;
+        let shared = model.immich_locked.generation.clone();
+        let proof = model.immich_locked.selected_reads.get(&ticket.key).cloned();
+        Some(staged_image::publish(
             ticket,
             staged_id,
-            approved,
+            |ctx, ticket, matches| async move {
+                matches
+                    && fresh(&ctx, &shared, &ticket, &session, proof.as_ref())
+                        .await
+                        .is_ok()
+                    && status(&ctx, &shared, ticket.generation, &session)
+                        .await
+                        .is_ok()
+            },
+        ))
+    }
+
+    fn install(&self, model: &mut Model, ticket: StagedImageTicket, staged_id: String) {
+        model.immich_locked.image = Some(ImmichLockedImageAccess {
+            request_id: ticket.request_id,
+            entry_id: self.entry_id.clone(),
+            grant_id: self.grant_id.clone(),
+            scene_id: ticket.scene_id,
+            generation: ticket.generation,
+            staged_id,
         });
-    })
+    }
+
+    fn read_failed(&self, model: &mut Model, _: &StagedImageTicket) -> Command<Effect, Event> {
+        model.immich_locked.error = Some(ERROR.into());
+        close(model)
+    }
+
+    fn publish_failed(
+        &self,
+        model: &mut Model,
+        _: &StagedImageTicket,
+        release: Command<Effect, Event>,
+    ) -> Command<Effect, Event> {
+        release.and(close(model))
+    }
 }
+
 /// Every canonical mutation/provider update revokes the isolated surface before async work.
 #[must_use]
 pub fn invalidates(event: &Event) -> bool {
@@ -2105,34 +2037,36 @@ mod keyed_visibility_invalidation_tests {
             staged_id: "staged".into(),
         };
         model.immich_locked.image = Some(image.clone());
-        let ticket = ImmichLockedImageTicket {
+        let ticket = StagedImageTicket {
             request_id: "pending-request".into(),
-            entry_id: key.asset_id.clone(),
-            grant_id: "grant".into(),
             scene_id: "scene".into(),
             generation: 1,
             key: other_scope.clone(),
             expected_revision: "revision".into(),
-            request: HttpRequest {
-                url: "https://fixture.example/api/assets/asset/thumbnail".into(),
-                method: "GET".into(),
-                headers: std::collections::BTreeMap::new(),
-                body: None,
-                download_path: None,
-                download_byte_limit: None,
-                fields: std::collections::BTreeMap::new(),
-                files: vec![],
-                ordinary_content_authorization: None,
-                immich_visibility_authorization: None,
-                immich_archive_authorization: None,
-            },
+            authority: StagedImageAuthority::ImmichLocked(ImmichLockedImageAuthority {
+                entry_id: key.asset_id.clone(),
+                grant_id: "grant".into(),
+                request: HttpRequest {
+                    url: "https://fixture.example/api/assets/asset/thumbnail".into(),
+                    method: "GET".into(),
+                    headers: std::collections::BTreeMap::new(),
+                    body: None,
+                    download_path: None,
+                    download_byte_limit: None,
+                    fields: std::collections::BTreeMap::new(),
+                    files: vec![],
+                    ordinary_content_authorization: None,
+                    immich_visibility_authorization: None,
+                    immich_archive_authorization: None,
+                },
+            }),
         };
         model.immich_locked.pending = Some(ticket.clone());
         clear_visibility_key_image(&mut model, &other_scope);
         assert_eq!(model.immich_locked.image, Some(image));
         assert_eq!(model.immich_locked.entries.len(), 1);
         assert!(model.immich_locked.pending.is_none());
-        model.immich_locked.pending = Some(ImmichLockedImageTicket {
+        model.immich_locked.pending = Some(StagedImageTicket {
             key: key.clone(),
             ..ticket
         });

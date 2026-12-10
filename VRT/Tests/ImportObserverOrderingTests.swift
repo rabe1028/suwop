@@ -60,7 +60,12 @@ import XCTest
     func seedProtectedImage() async throws {
         let sceneID = JSONValue.string(UUID().uuidString)
         let grantID = JSONValue.string(UUID().uuidString)
-        try await sendCore(["type": .string("protectedSceneChanged"), "sceneID": sceneID, "phase": .string("active")])
+        try await sendCore([
+            "type": .string("sceneChanged"),
+            "subsystem": .string("protected"),
+            "sceneID": sceneID,
+            "phase": .string("active"),
+        ])
         try await sendCore([
             "type": .string("beginProtectedAccess"), "sceneID": sceneID, "challengeID": grantID,
             "purpose": .string("view"),
@@ -106,12 +111,14 @@ import XCTest
                 sceneID: challenge.sceneID,
                 scope: challenge.scope
             ))
-        case "readProtectedImage", "publishProtectedImage":
-            let ticket = try (operation.data ?? .null)["ticket"].decode(ProtectedImageTicket.self)
-            return try .from(ProtectedImageResult(
+        case "readStagedImage", "publishStagedImage":
+            let data = (operation.data ?? .null)["ticket"]
+            XCTAssertEqual(data["authority"]["type"].string, "protected")
+            let ticket = try data.decode(StagedImageTicket.self)
+            return try .from(StagedImageResult(
                 freshAppleAsset: protectedAsset, fullAccess: true, requestID: ticket.requestID, stagedID: stagedID
             ))
-        case "releaseProtectedImage":
+        case "releaseStagedImage" where (operation.data ?? .null)["authority"].string == "protected":
             XCTAssertEqual((operation.data ?? .null)["stagedID"].string, stagedID)
             importPhaseAtRelease = try await shell.localStore.read().decode(SavedLibrary.self).externalImports.first?
                 .phase

@@ -185,9 +185,7 @@ import SuwopShell
                 data: data,
                 receivedAt: operation.receipt
             )
-        case let .ordinarySelected(type): return try await OrdinarySelectedEffects.execute(
-                type, data: data, access: ordinarySelectedAccess, http: http, context: context
-            )
+        case let .stagedImage(type): return try await stagedImageEffect(type, data: data, context: context)
         case let .credential(type): return try credentialEffect(type, data: data)
         case let .externalImport(type): return try await importEffect(type, data: data, context: context)
         case let .file(type): return try await fileEffect(type, data: data, context: context)
@@ -339,21 +337,9 @@ private extension AppleShell {
 
     func protectedEffect(_ type: AppleShellRoute.ProtectedPhotos, data: JSONValue) async throws -> JSONValue {
         switch type {
-        case .authenticateProtected: return try await .from(protectedAccess.authenticate(
+        case .authenticateProtected: try await .from(protectedAccess.authenticate(
                 data["challenge"].decode(ProtectedChallenge.self)
             ))
-        case .readProtectedImage: return try await .from(protectedAccess.read(
-                data["ticket"].decode(ProtectedImageTicket.self), http: http
-            ))
-        case .publishProtectedImage: return try await .from(protectedAccess.publish(
-                data["ticket"].decode(ProtectedImageTicket.self), stagedID: requiredString(data, "stagedID")
-            ))
-        case .releaseProtectedImages:
-            try protectedAccess.release(grantID: data["grantID"].decode(String?.self))
-            return .null
-        case .releaseProtectedImage:
-            try protectedAccess.release(stagedID: requiredString(data, "stagedID"))
-            return .null
         }
     }
 

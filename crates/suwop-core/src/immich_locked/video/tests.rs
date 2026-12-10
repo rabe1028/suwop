@@ -5,6 +5,7 @@ use crate::{
     immich::Session,
     immich_locked::{DedicatedSession, ImmichLockedEntry, ImmichLockedState, Secret},
     protection::ProtectionScenePhase,
+    staged_image::StagedImageReleaseScope,
 };
 use crux_core::Core;
 use serde_json::json;
@@ -205,7 +206,9 @@ impl Shell {
                 )
             }
             ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
             | ShellOperation::ReleaseImmichLockedVideos { .. } => Ok(Value::Null),
             _ => Err("unexpected privileged effect".into()),
         }

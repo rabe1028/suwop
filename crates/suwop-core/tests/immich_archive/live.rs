@@ -1064,7 +1064,8 @@ fn verify_preserved(
 fn activate_archive(shell: &mut ArchiveShell<'_>, core: &Core<Suwop>) -> Result<(), String> {
     shell.run(
         core,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },

@@ -559,7 +559,8 @@ fn published_access_ignores_old_acquisition_timer_but_scene_revoke_still_release
     assert!(c.view().immich_locked_view.live.is_some());
     s.drain(
         &c,
-        c.process_event(Event::ImmichLockedSceneChanged {
+        c.process_event(Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Inactive,
         }),
@@ -672,7 +673,8 @@ fn ordinary_motion_setup() -> Result<(Core<Suwop>, PairedShell, String), String>
     s.motion_visibility = "timeline";
     s.drain(
         &c,
-        c.process_event(Event::ImmichArchiveSceneChanged {
+        c.process_event(Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         }),

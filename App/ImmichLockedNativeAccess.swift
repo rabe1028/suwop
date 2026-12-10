@@ -139,7 +139,7 @@ import SuwopShell
         return readTask
     }
 
-    func read(_ ticket: ImmichLockedImageTicket, http: HTTPExecutor) async throws -> ImmichLockedImageResult {
+    func read(_ ticket: ImmichLockedImageTicket, http: HTTPExecutor) async throws -> StagedImageResult {
         let binding = Binding(ticket)
         let captured = epoch
         guard latestReadID == ticket.requestID else { throw CancellationError() }
@@ -175,10 +175,10 @@ import SuwopShell
         }
         let id = UUID().uuidString
         staged[id] = Staged(binding: binding, image: image, epoch: captured)
-        return ImmichLockedImageResult(requestID: ticket.requestID, stagedID: id)
+        return StagedImageResult(requestID: ticket.requestID, stagedID: id)
     }
 
-    func publish(_ ticket: ImmichLockedImageTicket, stagedID: String) async throws -> ImmichLockedImageResult {
+    func publish(_ ticket: ImmichLockedImageTicket, stagedID: String) async throws -> StagedImageResult {
         let binding = Binding(ticket)
         try await validate(binding)
         guard let item = staged[stagedID], item.epoch == epoch,
@@ -187,7 +187,7 @@ import SuwopShell
               item.binding.generation == binding.generation, item.binding.key == binding.key,
               item.binding.revision == binding.revision, latestReadID == ticket.requestID
         else { throw CancellationError() }
-        return ImmichLockedImageResult(requestID: ticket.requestID, stagedID: stagedID)
+        return StagedImageResult(requestID: ticket.requestID, stagedID: stagedID)
     }
 
     func image(_ access: ImmichLockedImageAccess, sceneID: String) async throws -> PlatformImage {

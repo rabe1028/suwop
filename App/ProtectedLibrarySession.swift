@@ -67,9 +67,7 @@ import SuwopShell
         shell.protectedAccess.prepareChallenge(id: id, sceneID: sceneID)
         let context = shell.beginWorkflow()
         commands.enqueue { [self] command in
-            let active: [String: JSONValue] = [
-                "type": .string("protectedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
-            ]
+            let active = SceneSubsystem.protected.changeEvent(sceneID: sceneID, phase: .active)
             await run(active, context: context, command: command)
             guard command.isCurrent(), expectedChallengeID == id else { return }
             let event: [String: JSONValue] = [
@@ -97,10 +95,7 @@ import SuwopShell
             shell.invalidateProtectedPresentations()
         }
         shell.protectedAccess.sceneChanged(id: sceneID, phase: phase)
-        send([
-            "type": .string("protectedSceneChanged"), "sceneID": .string(sceneID),
-            "phase": .string(phase.rawValue),
-        ], revocation: true)
+        send(SceneSubsystem.protected.changeEvent(sceneID: sceneID, phase: phase), revocation: true)
     }
 
     func close(sceneID: String? = nil) {

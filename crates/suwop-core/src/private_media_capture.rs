@@ -135,10 +135,12 @@ fn cancellation(event: &Event, scene: &str, model: &Model) -> bool {
             ..
         } => immich_locked::refresh_completion_is_current(model, *generation, *refresh_id),
         Event::CloseImmichArchive { scene_id } => scene_id == scene,
-        Event::ImmichLockedSceneChanged { scene_id, phase }
-        | Event::ImmichArchiveSceneChanged { scene_id, phase } => {
-            scene_id == scene && *phase != ProtectionScenePhase::Active
-        }
+        Event::SceneChanged {
+            subsystem:
+                crate::app::SceneSubsystem::ImmichLocked | crate::app::SceneSubsystem::ImmichArchive,
+            scene_id,
+            phase,
+        } => scene_id == scene && *phase != ProtectionScenePhase::Active,
         _ => false,
     }
 }

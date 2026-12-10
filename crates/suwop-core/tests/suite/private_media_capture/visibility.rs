@@ -142,7 +142,8 @@ fn foreign_scene_notification_does_not_cancel_the_current_capture_reservation() 
 {
     let (c, mut s) = setup()?;
     let held = c.process_event(prepare(OP, ImmichVisibility::Locked));
-    let other = c.process_event(Event::ImmichLockedSceneChanged {
+    let other = c.process_event(Event::SceneChanged {
+        subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
         scene_id: NEXT.into(),
         phase: suwop_core::protection::ProtectionScenePhase::Inactive,
     });
