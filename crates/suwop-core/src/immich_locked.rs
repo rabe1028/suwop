@@ -18,7 +18,7 @@ use crux_core::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -139,24 +139,72 @@ pub struct ImmichLockedModel {
     video: video::VideoModel,
     live: live::LiveModel,
     refresh_id: u64,
-    refresh_busy: bool,
     pub generation: Arc<AtomicU64>,
     phase: ProtectionScenePhase,
     active_scene: Option<String>,
-    state: ImmichLockedState,
-    scene_id: Option<String>,
-    grant_id: Option<String>,
-    session: Option<DedicatedSession>,
+    state: LockedSessionState,
+    lease_id: u64,
+    error: Option<String>,
+    used_ids: BTreeSet<String>,
+}
+
+enum LockedSessionState {
+    Locked { cleanup_confirmation: Option<bool> },
+    Connecting { scene_id: String, grant_id: String },
+    Open(Box<OpenLockedSession>),
+}
+impl Default for LockedSessionState {
+    fn default() -> Self {
+        Self::Locked {
+            cleanup_confirmation: None,
+        }
+    }
+}
+
+struct OpenLockedSession {
+    scene_id: String,
+    grant_id: String,
+    session: DedicatedSession,
+    hard_deadline: std::time::Instant,
+    lease_deadline: std::time::Instant,
     entries: Vec<ImmichLockedEntry>,
-    selected_reads: std::collections::BTreeMap<AssetKey, SelectedReadProof>,
+    selected_reads: BTreeMap<AssetKey, SelectedReadProof>,
     pending: Option<StagedImageTicket>,
     image: Option<ImmichLockedImageAccess>,
-    lease_id: u64,
-    hard_deadline: Option<std::time::Instant>,
-    lease_deadline: Option<std::time::Instant>,
-    error: Option<String>,
-    remote_lock_confirmed: Option<bool>,
-    used_ids: BTreeSet<String>,
+    refresh_busy: bool,
+}
+impl OpenLockedSession {
+    fn new(scene_id: String, grant_id: String, result: OpenedSession) -> Self {
+        Self {
+            scene_id,
+            grant_id,
+            session: result.session,
+            hard_deadline: result.hard_deadline,
+            lease_deadline: result.lease_deadline,
+            entries: result.entries,
+            selected_reads: BTreeMap::new(),
+            pending: None,
+            image: None,
+            refresh_busy: false,
+        }
+    }
+}
+impl ImmichLockedModel {
+    fn open(&self) -> Option<&OpenLockedSession> {
+        if let LockedSessionState::Open(open) = &self.state {
+            Some(open)
+        } else {
+            None
+        }
+    }
+
+    fn open_mut(&mut self) -> Option<&mut OpenLockedSession> {
+        if let LockedSessionState::Open(open) = &mut self.state {
+            Some(open)
+        } else {
+            None
+        }
+    }
 }
 impl std::fmt::Debug for ImmichLockedModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -332,12 +380,9 @@ pub(crate) fn write_checked(model: &Model) -> bool {
     current(model)
 }
 pub(crate) fn write_supported(model: &Model) -> bool {
-    current(model)
-        && model.immich_locked.session.as_ref().is_some_and(|s| {
-            s.write_contract
-                .as_ref()
-                .is_some_and(write_contract::LockedVisibilityWriteContract::valid)
-        })
+    current_open(model)
+        .and_then(|open| open.session.write_contract.as_ref())
+        .is_some_and(write_contract::LockedVisibilityWriteContract::valid)
 }
 fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry {
     let mut entry = entry.clone();
@@ -394,7 +439,7 @@ fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry
 #[must_use]
 pub fn view(model: &Model) -> ImmichLockedView {
     let locked = &model.immich_locked;
-    let open = current(model);
+    let open = current_open(model);
     ImmichLockedView {
         server_address: model
             .state
@@ -403,36 +448,38 @@ pub fn view(model: &Model) -> ImmichLockedView {
             .map(|settings| &settings.address)
             .filter(|address| !address.is_empty())
             .cloned(),
-        state: if open {
+        state: if open.is_some() {
             ImmichLockedState::Open
-        } else if locked.state == ImmichLockedState::Connecting {
+        } else if matches!(locked.state, LockedSessionState::Connecting { .. }) {
             ImmichLockedState::Connecting
         } else {
             ImmichLockedState::Locked
         },
         generation: epoch(locked),
         lease_id: locked.lease_id,
-        scene_id: open.then(|| locked.scene_id.clone()).flatten(),
-        grant_id: open.then(|| locked.grant_id.clone()).flatten(),
-        entries: open.then(|| {
-            locked
-                .entries
+        scene_id: open.map(|open| open.scene_id.clone()),
+        grant_id: open.map(|open| open.grant_id.clone()),
+        entries: open.map(|open| {
+            open.entries
                 .iter()
                 .filter(|e| !denied(model, &e.asset.key))
                 .map(|entry| entry_for_view(model, entry))
                 .collect()
         }),
-        image: open
-            .then(|| locked.image.clone())
-            .flatten()
-            .filter(|image| {
-                locked
-                    .entries
+        image: open.and_then(|open| {
+            open.image.clone().filter(|image| {
+                open.entries
                     .iter()
                     .any(|e| e.id == image.entry_id && !denied(model, &e.asset.key))
-            }),
+            })
+        }),
         error: locked.error.clone(),
-        remote_lock_confirmed: locked.remote_lock_confirmed,
+        remote_lock_confirmed: match locked.state {
+            LockedSessionState::Locked {
+                cleanup_confirmation,
+            } => cleanup_confirmation,
+            _ => None,
+        },
         video_pending: video::projection(model).0,
         video_acquisition: video::acquisition_projection(model),
         video: video::projection(model).1,
@@ -446,31 +493,21 @@ pub fn close(model: &mut Model) -> Command<crate::app::Effect, Event> {
     let had_video = model.immich_locked.video.has_work();
     let had_live = live::has_work(model);
     let video_cleanup = video::stop(model).and(live::stop(model));
-    if model.immich_locked.refresh_busy {
+    let locked = &mut model.immich_locked;
+    if locked.open().is_some_and(|open| open.refresh_busy) {
         model.busy = false;
-        model.immich_locked.refresh_busy = false;
     }
-    model.immich_locked.refresh_id = model.immich_locked.refresh_id.wrapping_add(1);
-    if model.immich_locked.state == ImmichLockedState::Locked
-        && model.immich_locked.session.is_none()
-    {
+    locked.refresh_id = locked.refresh_id.wrapping_add(1);
+    if matches!(locked.state, LockedSessionState::Locked { .. }) {
         return video_cleanup;
     }
-    let locked = &mut model.immich_locked;
     locked.generation.fetch_add(1, Ordering::SeqCst);
     let revoked_generation = epoch(locked);
     let generation = revoked_generation;
-    let session = locked.session.take();
-    locked.state = ImmichLockedState::Locked;
-    locked.scene_id = None;
-    locked.grant_id = None;
-    locked.entries.clear();
-    locked.selected_reads.clear();
-    locked.pending = None;
-    locked.image = None;
-    locked.remote_lock_confirmed = None;
-    locked.hard_deadline = None;
-    locked.lease_deadline = None;
+    let session = match std::mem::take(&mut locked.state) {
+        LockedSessionState::Open(open) => Some(open.session),
+        _ => None,
+    };
     video_cleanup.and(Command::new(move |ctx| async move {
         staged_image::release_all(
             &ctx,
@@ -708,39 +745,39 @@ async fn locked_inventory(
 }
 
 fn current(model: &Model) -> bool {
+    current_open(model).is_some()
+}
+fn current_open(model: &Model) -> Option<&OpenLockedSession> {
     let locked = &model.immich_locked;
-    locked.state == ImmichLockedState::Open
-        && locked.phase == ProtectionScenePhase::Active
-        && locked.scene_id == locked.active_scene
-        && locked.session.as_ref().is_some_and(|s| bound(model, s))
-        && locked
-            .hard_deadline
-            .is_some_and(|deadline| std::time::Instant::now() < deadline)
-        && locked
-            .lease_deadline
-            .is_some_and(|deadline| std::time::Instant::now() < deadline)
+    let open = locked.open()?;
+    (locked.phase == ProtectionScenePhase::Active
+        && locked.active_scene.as_ref() == Some(&open.scene_id)
+        && bound(model, &open.session)
+        && std::time::Instant::now() < open.hard_deadline
+        && std::time::Instant::now() < open.lease_deadline)
+        .then_some(open)
 }
 fn timers(
     model: &mut Model,
     lease_deadline: std::time::Instant,
 ) -> Command<crate::app::Effect, Event> {
     let locked = &mut model.immich_locked;
-    let Some(hard_deadline) = locked.hard_deadline else {
+    let LockedSessionState::Open(open) = &mut locked.state else {
         return close(model);
     };
     let now = std::time::Instant::now();
     let remaining = |deadline: std::time::Instant, at| {
         u32::try_from(deadline.saturating_duration_since(at).as_millis()).unwrap_or(u32::MAX)
     };
-    let milliseconds = remaining(lease_deadline.min(hard_deadline), now).min(30_000);
+    let milliseconds = remaining(lease_deadline.min(open.hard_deadline), now).min(30_000);
     if milliseconds == 0 {
         return close(model);
     }
     locked.lease_id = locked.lease_id.wrapping_add(1);
     let expiry = now + std::time::Duration::from_millis(u64::from(milliseconds));
     let check = now + std::time::Duration::from_millis(u64::from(milliseconds * 2 / 3));
-    locked.lease_deadline = Some(expiry);
-    let grant_id = locked.grant_id.clone().unwrap_or_default();
+    open.lease_deadline = expiry;
+    let grant_id = open.grant_id.clone();
     let generation = epoch(locked);
     let lease_id = locked.lease_id;
     Command::new(move |ctx| async move {
@@ -799,31 +836,33 @@ fn refresh_inventory(
     grant: &str,
     scene: &str,
 ) -> Command<crate::app::Effect, Event> {
-    if model.busy
-        || !current(model)
-        || model.immich_locked.grant_id.as_deref() != Some(grant)
-        || model.immich_locked.scene_id.as_deref() != Some(scene)
-    {
+    if model.busy || !current(model) {
         return Command::done();
     }
-    let Some(session) = model.immich_locked.session.clone() else {
+    let locked = &mut model.immich_locked;
+    let LockedSessionState::Open(open) = &mut locked.state else {
         return Command::done();
     };
+    if open.grant_id != grant || open.scene_id != scene {
+        return Command::done();
+    }
+    let session = open.session.clone();
     model.busy = true;
-    model.immich_locked.refresh_busy = true;
-    model.immich_locked.refresh_id = model.immich_locked.refresh_id.wrapping_add(1);
-    let refresh_id = model.immich_locked.refresh_id;
-    let generation = epoch(&model.immich_locked);
-    let shared = model.immich_locked.generation.clone();
+    open.refresh_busy = true;
+    locked.refresh_id = locked.refresh_id.wrapping_add(1);
+    let refresh_id = locked.refresh_id;
+    let generation = locked.generation.load(Ordering::SeqCst);
+    let shared = locked.generation.clone();
     model
         .immich_durable
         .visibility
         .generation
         .fetch_add(1, Ordering::SeqCst);
-    model.immich_locked.entries.clear();
-    model.immich_locked.selected_reads.clear();
-    clear_visibility_image(model);
-    model.immich_locked.error = None;
+    open.entries.clear();
+    open.selected_reads.clear();
+    open.image = None;
+    open.pending = None;
+    locked.error = None;
     Command::new(move |ctx| async move {
         let result = locked_inventory(&ctx, &session, &shared, generation).await;
         ctx.send_event(Event::ImmichLockedRefreshed {
@@ -834,7 +873,11 @@ fn refresh_inventory(
     })
 }
 fn pending_refresh(model: &Model, refresh_id: u64) -> bool {
-    model.immich_locked.refresh_id == refresh_id && model.immich_locked.refresh_busy
+    model.immich_locked.refresh_id == refresh_id
+        && model
+            .immich_locked
+            .open()
+            .is_some_and(|open| open.refresh_busy)
 }
 /// The completion must still belong to the active refresh and protected session.
 /// Capture cancellation uses the same authority as accepting the refreshed inventory.
@@ -857,14 +900,17 @@ fn refreshed_inventory(
         return Command::done();
     }
     let accepted = refresh_completion_is_current(model, generation, refresh_id);
+    let Some(open) = model.immich_locked.open_mut() else {
+        return Command::done();
+    };
     // A matching obsolete completion still releases its own pending refresh flags.
-    model.immich_locked.refresh_busy = false;
+    open.refresh_busy = false;
     model.busy = false;
     if !accepted {
         return Command::done();
     }
     if let Ok((entries, deadline)) = result {
-        model.immich_locked.entries = entries;
+        open.entries = entries;
         model.immich_locked.error = None;
         timers(model, deadline)
     } else {
@@ -908,9 +954,11 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
             confirmed,
         } => {
             if epoch(&model.immich_locked) == generation
-                && model.immich_locked.state == ImmichLockedState::Locked
+                && let LockedSessionState::Locked {
+                    cleanup_confirmation,
+                } = &mut model.immich_locked.state
             {
-                model.immich_locked.remote_lock_confirmed = Some(confirmed);
+                *cleanup_confirmation = Some(confirmed);
             }
             Command::done()
         }
@@ -979,9 +1027,14 @@ fn scene_changed(
     }
 }
 fn matching_lease(model: &Model, grant_id: &str, generation: u64, lease_id: u64) -> bool {
-    epoch(&model.immich_locked) == generation
-        && model.immich_locked.grant_id.as_deref() == Some(grant_id)
-        && model.immich_locked.lease_id == lease_id
+    let locked = &model.immich_locked;
+    epoch(locked) == generation
+        && match &locked.state {
+            LockedSessionState::Locked { .. } => false,
+            LockedSessionState::Connecting { grant_id: id, .. } => id == grant_id,
+            LockedSessionState::Open(open) => open.grant_id == grant_id,
+        }
+        && locked.lease_id == lease_id
 }
 fn begin(
     model: &mut Model,
@@ -1019,11 +1072,11 @@ fn begin(
         .immich_locked
         .generation
         .fetch_add(1, Ordering::SeqCst);
-    model.immich_locked.state = ImmichLockedState::Connecting;
-    model.immich_locked.scene_id = Some(scene_id);
-    model.immich_locked.grant_id = Some(request_id);
+    model.immich_locked.state = LockedSessionState::Connecting {
+        scene_id,
+        grant_id: request_id,
+    };
     model.immich_locked.error = None;
-    model.immich_locked.remote_lock_confirmed = None;
     let generation = epoch(&model.immich_locked);
     let shared = model.immich_locked.generation.clone();
     released.and(Command::new(move |ctx| async move {
@@ -1036,7 +1089,7 @@ fn begin(
 }
 // A callback may update only the immediately revoked attempt, before any newer opening.
 fn closed_attempt(model: &Model, attempt: u64) -> bool {
-    model.immich_locked.state == ImmichLockedState::Locked
+    matches!(model.immich_locked.state, LockedSessionState::Locked { .. })
         && epoch(&model.immich_locked) == attempt.wrapping_add(1)
 }
 fn opened(
@@ -1050,41 +1103,49 @@ fn opened(
             if epoch(&model.immich_locked) == generation {
                 model.immich_locked.error = Some(failure.failure.message().into());
                 let command = close(model);
-                model.immich_locked.remote_lock_confirmed = failure.cleanup_confirmed;
+                model.immich_locked.state = LockedSessionState::Locked {
+                    cleanup_confirmation: failure.cleanup_confirmed,
+                };
                 return command;
             }
             if closed_attempt(model, generation) {
-                model.immich_locked.remote_lock_confirmed = failure.cleanup_confirmed;
+                model.immich_locked.state = LockedSessionState::Locked {
+                    cleanup_confirmation: failure.cleanup_confirmed,
+                };
             }
             return Command::done();
         }
     };
-    if epoch(&model.immich_locked) != generation
-        || model.immich_locked.phase != ProtectionScenePhase::Active
-        || model.immich_locked.scene_id != model.immich_locked.active_scene
-        || !bound(model, &result.session)
+    let locked = &model.immich_locked;
+    if let LockedSessionState::Connecting { scene_id, grant_id } = &locked.state
+        && epoch(locked) == generation
+        && locked.phase == ProtectionScenePhase::Active
+        && locked.active_scene.as_ref() == Some(scene_id)
+        && bound(model, &result.session)
     {
-        let release = if epoch(&model.immich_locked) == generation {
-            close(model)
-        } else {
-            Command::done()
-        };
-        return release.and(Command::new(move |ctx| async move {
-            let confirmed = cleanup(&ctx, &result.session).await;
-            ctx.send_event(Event::ImmichLockedClosed {
-                generation: generation.wrapping_add(1),
-                confirmed,
-            });
-        }));
+        result
+            .entries
+            .retain(|entry| !denied(model, &entry.asset.key));
+        let lease_deadline = result.lease_deadline;
+        model.immich_locked.state = LockedSessionState::Open(Box::new(OpenLockedSession::new(
+            scene_id.clone(),
+            grant_id.clone(),
+            result,
+        )));
+        return timers(model, lease_deadline);
     }
-    result
-        .entries
-        .retain(|entry| !denied(model, &entry.asset.key));
-    model.immich_locked.entries = result.entries;
-    model.immich_locked.session = Some(result.session);
-    model.immich_locked.state = ImmichLockedState::Open;
-    model.immich_locked.hard_deadline = Some(result.hard_deadline);
-    timers(model, result.lease_deadline)
+    let release = if epoch(locked) == generation {
+        close(model)
+    } else {
+        Command::done()
+    };
+    release.and(Command::new(move |ctx| async move {
+        let confirmed = cleanup(&ctx, &result.session).await;
+        ctx.send_event(Event::ImmichLockedClosed {
+            generation: generation.wrapping_add(1),
+            confirmed,
+        });
+    }))
 }
 fn check_session(
     model: &mut Model,
@@ -1095,19 +1156,17 @@ fn check_session(
     if !matching_lease(model, &grant_id, generation, lease_id) {
         return Command::done();
     }
-    if !current(model) {
-        return close(model);
-    }
-    let Some(session) = model.immich_locked.session.clone() else {
+    let Some(open) = current_open(model) else {
         return close(model);
     };
+    let session = open.session.clone();
     let shared = model.immich_locked.generation.clone();
     let video_binding = video::heartbeat(model);
     let live_binding = live::heartbeat(model);
-    let pending = model.immich_locked.pending.clone();
+    let pending = open.pending.clone();
     let selected_proof = pending
         .as_ref()
-        .and_then(|ticket| model.immich_locked.selected_reads.get(&ticket.key))
+        .and_then(|ticket| open.selected_reads.get(&ticket.key))
         .cloned();
     Command::new(move |ctx| async move {
         let result = async {
@@ -1165,17 +1224,19 @@ fn request_image(
     grant_id: String,
     request_id: String,
 ) -> Command<crate::app::Effect, Event> {
-    if !current(model) {
+    let Some(open) = current_open(model) else {
         return close(model);
-    }
-    if model.immich_locked.grant_id.as_ref() != Some(&grant_id)
+    };
+    if open.grant_id != grant_id
         || crate::immich::valid_id(&request_id).is_err()
         || !model.immich_locked.used_ids.insert(request_id.clone())
     {
         return Command::done();
     }
-    let Some(entry) = model
-        .immich_locked
+    let Some(open) = model.immich_locked.open() else {
+        return close(model);
+    };
+    let Some(entry) = open
         .entries
         .iter()
         .find(|e| e.id == entry_id && !denied(model, &e.asset.key))
@@ -1183,9 +1244,7 @@ fn request_image(
     else {
         return Command::done();
     };
-    let Some(session) = model.immich_locked.session.clone() else {
-        return close(model);
-    };
+    let session = open.session.clone();
     let Ok(mut request) = session
         .ordinary
         .preview_request(&entry.asset.key.asset_id, true)
@@ -1200,7 +1259,7 @@ fn request_image(
     );
     let ticket = StagedImageTicket {
         request_id,
-        scene_id: model.immich_locked.scene_id.clone().unwrap_or_default(),
+        scene_id: open.scene_id.clone(),
         generation: epoch(&model.immich_locked),
         key: entry.asset.key,
         expected_revision: entry.asset.revision,
@@ -1210,9 +1269,12 @@ fn request_image(
             request,
         }),
     };
-    let selected_proof = model.immich_locked.selected_reads.get(&ticket.key).cloned();
-    let old = model.immich_locked.image.take();
-    model.immich_locked.pending = Some(ticket.clone());
+    let Some(open) = model.immich_locked.open_mut() else {
+        return close(model);
+    };
+    let selected_proof = open.selected_reads.get(&ticket.key).cloned();
+    let old = open.image.take();
+    open.pending = Some(ticket.clone());
     let shared = model.immich_locked.generation.clone();
     let command = staged_image::request(ticket, |ctx, ticket| async move {
         staged_image::read(
@@ -1243,17 +1305,18 @@ fn request_image(
 
 impl Store for ImmichLockedImageAuthority {
     fn current(&self, model: &Model, ticket: &StagedImageTicket) -> bool {
-        current(model)
-            && epoch(&model.immich_locked) == ticket.generation
-            && model.immich_locked.grant_id.as_ref() == Some(&self.grant_id)
-            && model.immich_locked.scene_id.as_ref() == Some(&ticket.scene_id)
-            && model
-                .immich_locked
+        let Some(open) = current_open(model) else {
+            return false;
+        };
+        epoch(&model.immich_locked) == ticket.generation
+            && open.grant_id == self.grant_id
+            && open.scene_id == ticket.scene_id
+            && open
                 .pending
                 .as_ref()
                 .is_some_and(|p| p.request_id == ticket.request_id)
             && !denied(model, &ticket.key)
-            && model.immich_locked.entries.iter().any(|e| {
+            && open.entries.iter().any(|e| {
                 e.id == self.entry_id
                     && e.asset.key == ticket.key
                     && e.asset.revision == ticket.expected_revision
@@ -1266,9 +1329,10 @@ impl Store for ImmichLockedImageAuthority {
         ticket: StagedImageTicket,
         staged_id: String,
     ) -> Option<Command<Effect, Event>> {
-        let session = model.immich_locked.session.clone()?;
+        let open = model.immich_locked.open()?;
+        let session = open.session.clone();
         let shared = model.immich_locked.generation.clone();
-        let proof = model.immich_locked.selected_reads.get(&ticket.key).cloned();
+        let proof = open.selected_reads.get(&ticket.key).cloned();
         Some(staged_image::publish(
             ticket,
             staged_id,
@@ -1285,7 +1349,10 @@ impl Store for ImmichLockedImageAuthority {
     }
 
     fn install(&self, model: &mut Model, ticket: StagedImageTicket, staged_id: String) {
-        model.immich_locked.image = Some(ImmichLockedImageAccess {
+        let Some(open) = model.immich_locked.open_mut() else {
+            return;
+        };
+        open.image = Some(ImmichLockedImageAccess {
             request_id: ticket.request_id,
             entry_id: self.entry_id.clone(),
             grant_id: self.grant_id.clone(),
@@ -1340,7 +1407,7 @@ mod tests {
         assert_eq!(projection.state, ImmichLockedState::Locked);
     }
 
-    fn open_model() -> Model {
+    pub(super) fn open_model() -> Model {
         let ordinary = Session {
             ordinary_content_guard: None,
             ordinary_content_context: None,
@@ -1362,38 +1429,56 @@ mod tests {
         });
         model.session = Some(ordinary.clone());
         model.immich_locked.phase = ProtectionScenePhase::Active;
-        model.immich_locked.session = Some(DedicatedSession {
-            write_contract: None,
-            ordinary,
-            token: Secret("secret".into()),
-        });
-        model.immich_locked.state = ImmichLockedState::Open;
-        model.immich_locked.grant_id = Some("grant".into());
-        model.immich_locked.hard_deadline =
-            Some(std::time::Instant::now() + std::time::Duration::from_mins(15));
-        model.immich_locked.lease_deadline = Some(std::time::Instant::now());
+        model.immich_locked.active_scene = Some("scene".into());
+        model.immich_locked.state = LockedSessionState::Open(Box::new(OpenLockedSession::new(
+            "scene".into(),
+            "grant".into(),
+            OpenedSession {
+                session: DedicatedSession {
+                    write_contract: None,
+                    ordinary,
+                    token: Secret("secret".into()),
+                },
+                hard_deadline: std::time::Instant::now() + std::time::Duration::from_mins(15),
+                lease_deadline: std::time::Instant::now(),
+                entries: vec![],
+            },
+        )));
         model
     }
-    fn pending_refresh_model() -> Model {
+    fn pending_refresh_model() -> Result<Model, String> {
         let mut model = open_model();
-        model.immich_locked.lease_deadline =
-            Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
+        let open = model.immich_locked.open_mut().ok_or("open session")?;
+        open.lease_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        open.refresh_busy = true;
         model.immich_locked.refresh_id = 7;
-        model.immich_locked.refresh_busy = true;
         model.busy = true;
-        model
+        Ok(model)
     }
     #[test]
-    fn refresh_completion_requires_pending_identity_generation_and_current_session() {
+    fn refresh_completion_requires_pending_identity_generation_and_current_session()
+    -> Result<(), String> {
         for invalid in 0..7 {
-            let mut model = pending_refresh_model();
+            let mut model = pending_refresh_model()?;
             match invalid {
                 0 => model.immich_locked.refresh_id += 1,
-                1 => model.immich_locked.refresh_busy = false,
+                1 => {
+                    model
+                        .immich_locked
+                        .open_mut()
+                        .ok_or("open session")?
+                        .refresh_busy = false;
+                }
                 2 => {
                     model.immich_locked.generation.store(1, Ordering::SeqCst);
                 }
-                3 => model.immich_locked.lease_deadline = Some(std::time::Instant::now()),
+                3 => {
+                    model
+                        .immich_locked
+                        .open_mut()
+                        .ok_or("open session")?
+                        .lease_deadline = std::time::Instant::now();
+                }
                 4 => model.immich_locked.active_scene = Some("another-scene".into()),
                 5 => model.session = None,
                 _ => {}
@@ -1404,26 +1489,21 @@ mod tests {
             // Preserve the reducer's pending-flag cleanup even when the matching
             // completion cannot publish inventory (expired/foreign generation/session).
             assert_eq!(model.busy, invalid < 2);
-            assert!(!model.immich_locked.refresh_busy || invalid == 0);
+            assert!(!pending_refresh(&model, model.immich_locked.refresh_id) || invalid == 0);
             assert_eq!(model.immich_locked.error.is_some(), invalid == 6);
         }
+        Ok(())
     }
     #[test]
     fn current_refresh_completion_still_cancels_an_exact_capture() -> Result<(), String> {
         use crux_core::App;
-        let mut model = pending_refresh_model();
+        let mut model = pending_refresh_model()?;
         model.ready = true;
         model.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
         model.busy = false;
-        model.immich_locked.refresh_busy = false;
-        model.immich_locked.scene_id = Some("scene".into());
-        model.immich_locked.active_scene = Some("scene".into());
-        model
-            .immich_locked
-            .session
-            .as_mut()
-            .ok_or("session")?
-            .write_contract =
+        let open = model.immich_locked.open_mut().ok_or("open session")?;
+        open.refresh_busy = false;
+        open.session.write_contract =
             write_contract::LockedVisibilityWriteContract::parse(&serde_json::json!({
                 "major":3,"minor":3,"patch":3,"prerelease":null
             }));
@@ -1447,7 +1527,11 @@ mod tests {
             if matches!(r.operation, ShellOperation::CapturePrivateMediaKey { .. })));
         // Seed a pending current completion at the interception boundary. The public
         // busy guard normally serializes refresh and capture admission.
-        model.immich_locked.refresh_busy = true;
+        model
+            .immich_locked
+            .open_mut()
+            .ok_or("open session")?
+            .refresh_busy = true;
         let mut cancelled = crate::app::Suwop.update(
             Event::ImmichLockedRefreshed {
                 generation: 0,
@@ -1463,7 +1547,7 @@ mod tests {
             cancel_before_capture: true, retry_cleanup: false, ..
         })));
         assert!(!model.busy);
-        assert!(!model.immich_locked.refresh_busy);
+        assert!(!pending_refresh(&model, 7));
         assert!(model.immich_locked.error.is_some());
         Ok(())
     }
@@ -1481,21 +1565,27 @@ mod tests {
             },
             &mut model,
         );
-        assert_eq!(model.immich_locked.state, ImmichLockedState::Locked);
-        assert!(model.immich_locked.session.is_none());
+        assert_eq!(view(&model).state, ImmichLockedState::Locked);
+        assert!(model.immich_locked.open().is_none());
     }
     #[test]
-    fn hard_deadline_and_delayed_open_evidence_never_start_new_display_lease() {
+    fn hard_deadline_and_delayed_open_evidence_never_start_new_display_lease() -> Result<(), String>
+    {
         let mut model = open_model();
-        model.immich_locked.hard_deadline = Some(std::time::Instant::now());
+        model
+            .immich_locked
+            .open_mut()
+            .ok_or("open session")?
+            .hard_deadline = std::time::Instant::now();
         let _ = timers(
             &mut model,
             std::time::Instant::now() + std::time::Duration::from_secs(30),
         );
-        assert_eq!(model.immich_locked.state, ImmichLockedState::Locked);
+        assert!(model.immich_locked.open().is_none());
         let mut model = open_model();
         let _ = timers(&mut model, std::time::Instant::now());
-        assert_eq!(model.immich_locked.state, ImmichLockedState::Locked);
+        assert!(model.immich_locked.open().is_none());
+        Ok(())
     }
     #[test]
     fn stale_successful_open_cleanup_reports_truth_without_overwriting_a_new_generation()
@@ -1503,21 +1593,20 @@ mod tests {
         for confirmed in [true, false] {
             for newer in 0..3 {
                 let mut model = open_model();
-                let session = model
-                    .immich_locked
-                    .session
-                    .take()
-                    .ok_or("missing fixture session")?;
                 let result = OpenedSession {
-                    session: session.clone(),
+                    session: model
+                        .immich_locked
+                        .open()
+                        .ok_or("open session")?
+                        .session
+                        .clone(),
                     entries: vec![],
                     lease_deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
                     hard_deadline: std::time::Instant::now() + std::time::Duration::from_mins(15),
                 };
-                model.immich_locked.state = ImmichLockedState::Locked;
-                model.immich_locked.grant_id = None;
+                model.immich_locked.state = LockedSessionState::default();
                 model.immich_locked.generation.store(2, Ordering::SeqCst);
-                let mut command = opened(&mut model, 1, Ok(result));
+                let mut command = opened(&mut model, 1, Ok(result.clone()));
                 let mut attempts = 0;
                 loop {
                     let effects: Vec<_> = command.effects().collect();
@@ -1535,13 +1624,16 @@ mod tests {
                                 .generation
                                 .store(if newer == 1 { 3 } else { 4 }, Ordering::SeqCst);
                             model.immich_locked.state = if newer == 1 {
-                                ImmichLockedState::Open
+                                LockedSessionState::Open(Box::new(OpenLockedSession::new(
+                                    "scene".into(),
+                                    "new-grant".into(),
+                                    result.clone(),
+                                )))
                             } else {
-                                ImmichLockedState::Locked
+                                LockedSessionState::Locked {
+                                    cleanup_confirmation: Some(!confirmed),
+                                }
                             };
-                            model.immich_locked.grant_id = (newer == 1).then(|| "new-grant".into());
-                            model.immich_locked.session = (newer == 1).then(|| session.clone());
-                            model.immich_locked.remote_lock_confirmed = Some(!confirmed);
                         }
                         let response = if confirmed {
                             crate::app::ShellResponse {
@@ -1561,17 +1653,28 @@ mod tests {
                     let _ = update(event, &mut model);
                 }
                 assert_eq!(attempts, 2);
-                if newer == 0 {
-                    assert_eq!(model.immich_locked.remote_lock_confirmed, Some(confirmed));
-                    assert_eq!(model.immich_locked.state, ImmichLockedState::Locked);
-                } else {
-                    assert_eq!(model.immich_locked.remote_lock_confirmed, Some(!confirmed));
-                    assert_eq!(
-                        model.immich_locked.grant_id.as_deref(),
-                        if newer == 1 { Some("new-grant") } else { None }
-                    );
-                }
-                assert!(model.immich_locked.image.is_none());
+                let projection = view(&model);
+                assert_eq!(
+                    projection.remote_lock_confirmed,
+                    match newer {
+                        0 => Some(confirmed),
+                        1 => None,
+                        _ => Some(!confirmed),
+                    }
+                );
+                assert_eq!(
+                    projection.state,
+                    if newer == 1 {
+                        ImmichLockedState::Open
+                    } else {
+                        ImmichLockedState::Locked
+                    }
+                );
+                assert_eq!(
+                    projection.grant_id.as_deref(),
+                    (newer == 1).then_some("new-grant")
+                );
+                assert!(projection.image.is_none());
             }
         }
         Ok(())
@@ -1589,10 +1692,11 @@ mod tests {
             "journal",
         ] {
             let mut model = open_model();
-            model.immich_locked.lease_deadline =
-                Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
-            model.immich_locked.scene_id = Some("scene".into());
-            model.immich_locked.active_scene = Some("scene".into());
+            model
+                .immich_locked
+                .open_mut()
+                .ok_or("open session")?
+                .lease_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             let facts = crate::immich_visibility::facts(
                 &json!({"id":"33333333-3333-4333-8333-333333333333","ownerId":"owner","type":"IMAGE","originalFileName":"fresh-name.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"fresh-revision","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"locked","livePhotoVideoId":null,"stack":null}),
                 "scope",
@@ -1651,12 +1755,10 @@ mod tests {
                     facts,
                 },
             );
-            assert_eq!(
-                model.immich_locked.entries.len(),
-                usize::from(invalid.is_empty())
-            );
+            let entries = &model.immich_locked.open().ok_or("open session")?.entries;
+            assert_eq!(entries.len(), usize::from(invalid.is_empty()));
             if invalid.is_empty() {
-                assert_eq!(model.immich_locked.entries[0].asset.name, "fresh-name.jpg");
+                assert_eq!(entries[0].asset.name, "fresh-name.jpg");
             }
         }
         Ok(())
@@ -1680,10 +1782,8 @@ pub(crate) fn visibility_session(
     grant: &str,
     scene: &str,
 ) -> Option<VisibilitySession> {
-    if !current(model)
-        || model.immich_locked.grant_id.as_deref() != Some(grant)
-        || model.immich_locked.scene_id.as_deref() != Some(scene)
-    {
+    let open = current_open(model)?;
+    if open.grant_id != grant || open.scene_id != scene {
         return None;
     }
     Some(VisibilitySession {
@@ -1693,13 +1793,13 @@ pub(crate) fn visibility_session(
             .visibility
             .generation
             .load(Ordering::SeqCst),
-        session: model.immich_locked.session.clone()?,
+        session: open.session.clone(),
         generation: model.immich_locked.generation.clone(),
         expected: epoch(&model.immich_locked),
         grant_id: grant.into(),
         scene_id: scene.into(),
-        hard_deadline: model.immich_locked.hard_deadline?,
-        lease_deadline: model.immich_locked.lease_deadline?,
+        hard_deadline: open.hard_deadline,
+        lease_deadline: open.lease_deadline,
     })
 }
 impl VisibilitySession {
@@ -1831,33 +1931,41 @@ impl VisibilitySession {
     }
 }
 pub(crate) fn clear_visibility_key_image(model: &mut Model, key: &AssetKey) {
-    model.immich_locked.selected_reads.remove(key);
-    // Access carries an entry ID, so resolve its full key before removing rows.
-    let image_matches = model.immich_locked.image.as_ref().is_some_and(|image| {
-        model
-            .immich_locked
-            .entries
-            .iter()
-            .any(|entry| entry.id == image.entry_id && entry.asset.key == *key)
-    });
-    if image_matches {
-        model.immich_locked.image = None;
+    if let Some(open) = model.immich_locked.open_mut() {
+        open.clear_key_image(key);
     }
-    if model
-        .immich_locked
-        .pending
-        .as_ref()
-        .is_some_and(|ticket| ticket.key == *key)
-    {
-        model.immich_locked.pending = None;
+}
+impl OpenLockedSession {
+    fn clear_key_image(&mut self, key: &AssetKey) {
+        self.selected_reads.remove(key);
+        // Access carries an entry ID, so resolve its full key before removing rows.
+        let image_matches = self.image.as_ref().is_some_and(|image| {
+            self.entries
+                .iter()
+                .any(|entry| entry.id == image.entry_id && entry.asset.key == *key)
+        });
+        if image_matches {
+            self.image = None;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|ticket| ticket.key == *key)
+        {
+            self.pending = None;
+        }
     }
 }
 pub(crate) fn remove_visibility_entry(model: &mut Model, key: &AssetKey) {
-    clear_visibility_key_image(model, key);
-    model
-        .immich_locked
-        .entries
-        .retain(|entry| entry.asset.key != *key);
+    if let Some(open) = model.immich_locked.open_mut() {
+        open.remove_entry(key);
+    }
+}
+impl OpenLockedSession {
+    fn remove_entry(&mut self, key: &AssetKey) {
+        self.clear_key_image(key);
+        self.entries.retain(|entry| entry.asset.key != *key);
+    }
 }
 pub(crate) fn publish_visibility_entry(
     model: &mut Model,
@@ -1866,9 +1974,10 @@ pub(crate) fn publish_visibility_entry(
     let facts = projection.facts;
     let key = &facts.key;
     if projection.capability.valid().is_err()
-        || !current(model)
-        || model.immich_locked.grant_id.as_deref() != Some(&projection.capability.grant_id)
-        || model.immich_locked.scene_id.as_deref() != Some(&projection.capability.scene_id)
+        || !current_open(model).is_some_and(|open| {
+            open.grant_id == projection.capability.grant_id
+                && open.scene_id == projection.capability.scene_id
+        })
         || epoch(&model.immich_locked) != projection.capability.expected
         || key.scope != projection.capability.scope()
         || !bound(model, &projection.capability.session)
@@ -1885,9 +1994,12 @@ pub(crate) fn publish_visibility_entry(
     {
         return;
     }
-    remove_visibility_entry(model, key);
+    let Some(open) = model.immich_locked.open_mut() else {
+        return;
+    };
+    open.remove_entry(key);
     if facts.visibility == crate::immich_visibility::ImmichVisibility::Locked {
-        model.immich_locked.entries.push(ImmichLockedEntry {
+        open.entries.push(ImmichLockedEntry {
             can_play_video: false,
             live_discovery: live::discovery_hint(&facts.asset, Some(&Value::Null)),
             id: key.asset_id.clone(),
@@ -1902,9 +2014,10 @@ pub(crate) fn publish_selected_observation(
 ) {
     let key = &projection.facts.key;
     if projection.capability.valid().is_err()
-        || !current(model)
-        || model.immich_locked.grant_id.as_deref() != Some(&projection.capability.grant_id)
-        || model.immich_locked.scene_id.as_deref() != Some(&projection.capability.scene_id)
+        || !current_open(model).is_some_and(|open| {
+            open.grant_id == projection.capability.grant_id
+                && open.scene_id == projection.capability.scene_id
+        })
         || epoch(&model.immich_locked) != projection.capability.expected
         || !bound(model, &projection.capability.session)
         || key.scope != projection.capability.scope()
@@ -1926,7 +2039,10 @@ pub(crate) fn publish_selected_observation(
         .iter()
         .find(|operation| operation.id == projection.operation_id)
         .cloned();
-    remove_visibility_entry(model, key);
+    let Some(open) = model.immich_locked.open_mut() else {
+        return;
+    };
+    open.remove_entry(key);
     if projection.facts.observation.visibility == crate::immich_visibility::ImmichVisibility::Locked
     {
         let mut hint = crate::immich_visibility::hint(&projection.facts.asset, true);
@@ -1940,7 +2056,7 @@ pub(crate) fn publish_selected_observation(
         if let Some(operation) = original
             && projection.facts.observation.configuration_digest.is_some()
         {
-            model.immich_locked.selected_reads.insert(
+            open.selected_reads.insert(
                 key.clone(),
                 SelectedReadProof {
                     operation,
@@ -1952,7 +2068,7 @@ pub(crate) fn publish_selected_observation(
                 },
             );
         }
-        model.immich_locked.entries.push(ImmichLockedEntry {
+        open.entries.push(ImmichLockedEntry {
             can_play_video: false,
             live_discovery: live::selected_discovery_hint(
                 &projection.facts.asset,
@@ -1964,9 +2080,11 @@ pub(crate) fn publish_selected_observation(
         });
     }
 }
-pub(crate) fn clear_visibility_image(model: &mut Model) {
-    model.immich_locked.image = None;
-    model.immich_locked.pending = None;
+fn clear_visibility_image(model: &mut Model) {
+    if let Some(open) = model.immich_locked.open_mut() {
+        open.image = None;
+        open.pending = None;
+    }
 }
 
 #[cfg(test)]
@@ -2056,8 +2174,9 @@ mod keyed_visibility_invalidation_tests {
             scope: "scope-b".into(),
             ..key.clone()
         };
-        let mut model = Model::default();
-        model.immich_locked.entries.push(ImmichLockedEntry {
+        let mut model = tests::open_model();
+        let open = model.immich_locked.open_mut().ok_or("open session")?;
+        open.entries.push(ImmichLockedEntry {
             can_play_video: false,
             live_discovery: live::ImmichLockedLiveDiscovery::Unknown,
             id: key.asset_id.clone(),
@@ -2072,7 +2191,7 @@ mod keyed_visibility_invalidation_tests {
             generation: 1,
             staged_id: "staged".into(),
         };
-        model.immich_locked.image = Some(image.clone());
+        open.image = Some(image.clone());
         let ticket = StagedImageTicket {
             request_id: "pending-request".into(),
             scene_id: "scene".into(),
@@ -2097,21 +2216,30 @@ mod keyed_visibility_invalidation_tests {
                 },
             }),
         };
-        model.immich_locked.pending = Some(ticket.clone());
+        open.pending = Some(ticket.clone());
         clear_visibility_key_image(&mut model, &other_scope);
-        assert_eq!(model.immich_locked.image, Some(image));
-        assert_eq!(model.immich_locked.entries.len(), 1);
-        assert!(model.immich_locked.pending.is_none());
-        model.immich_locked.pending = Some(StagedImageTicket {
+        let open = model.immich_locked.open_mut().ok_or("open session")?;
+        assert_eq!(open.image, Some(image));
+        assert_eq!(open.entries.len(), 1);
+        assert!(open.pending.is_none());
+        open.pending = Some(StagedImageTicket {
             key: key.clone(),
             ..ticket
         });
         clear_visibility_key_image(&mut model, &key);
-        assert_eq!(model.immich_locked.entries.len(), 1);
-        assert!(model.immich_locked.image.is_none());
-        assert!(model.immich_locked.pending.is_none());
+        let open = model.immich_locked.open().ok_or("open session")?;
+        assert_eq!(open.entries.len(), 1);
+        assert!(open.image.is_none());
+        assert!(open.pending.is_none());
         remove_visibility_entry(&mut model, &key);
-        assert!(model.immich_locked.entries.is_empty());
+        assert!(
+            model
+                .immich_locked
+                .open()
+                .ok_or("open session")?
+                .entries
+                .is_empty()
+        );
         Ok(())
     }
 }

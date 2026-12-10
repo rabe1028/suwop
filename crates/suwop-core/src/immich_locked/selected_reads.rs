@@ -1,7 +1,5 @@
 //! A fresh authenticated selected-original read exception; never durable authority.
-use super::{
-    AssetKey, DedicatedSession, ERROR, Model, Value, clear_visibility_key_image, current, epoch,
-};
+use super::{AssetKey, DedicatedSession, ERROR, Model, Value, current, epoch};
 #[derive(Clone)]
 pub(super) struct SelectedReadProof {
     pub operation: crate::immich_visibility::ImmichVisibilityOperation,
@@ -12,17 +10,19 @@ pub(super) struct SelectedReadProof {
     pub revision: String,
 }
 pub(super) fn current_selected_read(model: &Model, key: &AssetKey) -> bool {
-    let Some(proof) = model.immich_locked.selected_reads.get(key) else {
+    let Some(open) = model.immich_locked.open() else {
+        return false;
+    };
+    let Some(proof) = open.selected_reads.get(key) else {
         return false;
     };
     current(model)
         && proof.observation.visibility == crate::immich_visibility::ImmichVisibility::Locked
         && proof.observation.configuration_digest.is_some()
-        && model.immich_locked.grant_id.as_ref() == Some(&proof.grant_id)
-        && model.immich_locked.scene_id.as_ref() == Some(&proof.scene_id)
+        && open.grant_id == proof.grant_id
+        && open.scene_id == proof.scene_id
         && epoch(&model.immich_locked) == proof.generation
-        && model
-            .immich_locked
+        && open
             .entries
             .iter()
             .any(|entry| entry.asset.key == *key && entry.asset.revision == proof.revision)
@@ -59,14 +59,9 @@ impl SelectedReadProof {
     }
 }
 pub(crate) fn clear_selected_read_proofs(model: &mut Model) {
-    let keys = model
-        .immich_locked
-        .selected_reads
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    for key in keys {
-        clear_visibility_key_image(model, &key);
+    if let Some(open) = model.immich_locked.open_mut() {
+        for key in open.selected_reads.keys().cloned().collect::<Vec<_>>() {
+            open.clear_key_image(&key);
+        }
     }
-    model.immich_locked.selected_reads.clear();
 }

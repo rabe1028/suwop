@@ -330,7 +330,11 @@ fn read_completed_during_ack_wait_rechecks_fresh_metadata_after_ack_before_prepa
 -> Result<(), String> {
     let mut initial = model(&raw())?;
     // A controlled short original acquisition lease; the heartbeat uses the real reducer/effects.
-    initial.immich_locked.lease_deadline = Some(Instant::now() + Duration::from_secs(20));
+    initial
+        .immich_locked
+        .open_mut()
+        .ok_or("open session")?
+        .lease_deadline = Instant::now() + Duration::from_secs(20);
     let core = Core::new_with(Suwop, initial);
     let mut shell = Shell::new(raw());
     let read = pause(&core, &mut shell, core.process_event(request()), |op| {
@@ -485,7 +489,11 @@ fn mismatched_ack_is_terminal_but_duplicate_old_ack_cannot_touch_new_request() -
 #[test]
 fn prepared_completion_held_for_ack_requires_new_post_ack_identity_proof() -> Result<(), String> {
     let mut initial = model(&raw())?;
-    initial.immich_locked.lease_deadline = Some(Instant::now() + Duration::from_secs(20));
+    initial
+        .immich_locked
+        .open_mut()
+        .ok_or("open session")?
+        .lease_deadline = Instant::now() + Duration::from_secs(20);
     let core = Core::new_with(Suwop, initial);
     let mut shell = Shell::new(raw());
     let prepared = pause(&core, &mut shell, core.process_event(request()), |op| {
@@ -547,7 +555,11 @@ fn prepared_completion_held_for_ack_requires_new_post_ack_identity_proof() -> Re
 fn queued_initial_read_survives_renewal_without_initial_schedule_delivery_or_ticket_relabel()
 -> Result<(), String> {
     let mut initial = model(&raw())?;
-    initial.immich_locked.lease_deadline = Some(Instant::now() + Duration::from_secs(20));
+    initial
+        .immich_locked
+        .open_mut()
+        .ok_or("open session")?
+        .lease_deadline = Instant::now() + Duration::from_secs(20);
     let core = Core::new_with(Suwop, initial);
     let mut shell = Shell::new(raw());
     let mut effects = core.process_event(request());

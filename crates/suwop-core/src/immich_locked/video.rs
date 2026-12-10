@@ -135,6 +135,9 @@ fn same_request(a: &ImmichLockedVideoPending, b: &ImmichLockedVideoPending) -> b
         && a.key == b.key
 }
 fn pending_current(model: &Model, pending: &ImmichLockedVideoPending) -> bool {
+    let Some(open) = model.immich_locked.open() else {
+        return false;
+    };
     model.immich_locked.video.binding.as_ref().is_some_and(|a| {
         (if model
             .immich_locked
@@ -152,19 +155,17 @@ fn pending_current(model: &Model, pending: &ImmichLockedVideoPending) -> bool {
                 && std::time::Instant::now() < a.capability.hard_deadline
         } else {
             a.current_capability().is_ok()
-        }) && model
-            .immich_locked
+        }) && open
             .entries
             .iter()
             .any(|e| e.asset.key == pending.key && e.asset.revision == a.revision)
     }) && !model.write_gate().blocks(crate::app::Gate::LockedMedia)
         && current(model)
         && epoch(&model.immich_locked) == pending.generation
-        && model.immich_locked.grant_id.as_ref() == Some(&pending.grant_id)
-        && model.immich_locked.scene_id.as_ref() == Some(&pending.scene_id)
+        && open.grant_id == pending.grant_id
+        && open.scene_id == pending.scene_id
         && !denied(model, &pending.key)
-        && model
-            .immich_locked
+        && open
             .entries
             .iter()
             .any(|e| e.id == pending.entry_id && e.asset.key == pending.key)

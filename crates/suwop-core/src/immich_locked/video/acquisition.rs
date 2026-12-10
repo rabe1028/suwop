@@ -72,8 +72,10 @@ pub(super) fn request(
     {
         return Command::done();
     }
-    let Some(entry) = model
-        .immich_locked
+    let Some(open) = model.immich_locked.open() else {
+        return Command::done();
+    };
+    let Some(entry) = open
         .entries
         .iter()
         .find(|e| e.id == entry_id && !denied(model, &e.asset.key) && eligible(&e.asset))
@@ -93,8 +95,7 @@ pub(super) fn request(
     };
     let cleanup = stop(model);
     // Video supersedes a still preview; native joins the old consumer before acquisition.
-    model.immich_locked.image = None;
-    model.immich_locked.pending = None;
+    super::super::clear_visibility_image(model);
     let pending = ImmichLockedVideoPending {
         request_id,
         entry_id,
