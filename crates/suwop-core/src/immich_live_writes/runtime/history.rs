@@ -53,11 +53,8 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
     let Some(session) = crate::immich_locked::visibility_session(model, &grant, &scene) else {
         return LivePlacementHistory::default();
     };
-    let idle = !model.busy
-        && model.live_placement.work.is_none()
-        && model.live_placement.recovery.is_none()
-        && model.live_placement.held.is_empty()
-        && !model.write_gate().blocks(Gate::LivePlacementHistoryOffer);
+    let can_recover = super::recovery::available(model);
+    let can_prepare = super::prepare_available(model) && model.live_placement.held.is_empty();
     LivePlacementHistory {
         batches: model
             .state
@@ -71,8 +68,8 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
                 LivePlacementHistoryBatch {
                     batch_id: batch.id.clone(),
                     retired,
-                    can_inspect: idle,
-                    can_new_intent: idle
+                    can_inspect: can_recover,
+                    can_new_intent: can_prepare
                         && !batch
                             .steps
                             .iter()
@@ -92,20 +89,31 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
                         .iter()
                         .map(|selection| selection.parent.clone())
                         .collect(),
-                    resources: resources_for(model, batch, idle),
+                    resources: resources_for(model, batch, can_recover),
                 }
             })
             .collect(),
     }
 }
 
-pub(crate) fn candidates(public: &crate::privacy::PublishedLibrary) -> Vec<AssetKey> {
+pub(crate) fn candidates(
+    model: &Model,
+    public: &crate::privacy::PublishedLibrary,
+) -> Vec<AssetKey> {
+    if !super::prepare_state_available(model) || model.write_gate().blocks(Gate::LockedMembership) {
+        return vec![];
+    }
+    let Some(session) = model.session.as_ref() else {
+        return vec![];
+    };
     public
         .snapshots
         .iter()
         .flat_map(|snapshot| &snapshot.assets)
         .filter(|asset| {
             asset.key.provider == Provider::Immich
+                && asset.key.scope == session.scope
+                && crate::immich::valid_id(&asset.key.asset_id).is_ok()
                 && asset
                     .resources
                     .iter()
@@ -118,7 +126,7 @@ pub(crate) fn candidates(public: &crate::privacy::PublishedLibrary) -> Vec<Asset
 fn resources_for(
     model: &Model,
     batch: &super::Batch,
-    idle: bool,
+    can_recover: bool,
 ) -> Vec<LivePlacementHistoryResource> {
     batch
         .intent
@@ -195,7 +203,7 @@ fn resources_for(
                         }
                     })
                     .unwrap_or(resource.destination),
-                can_keep: idle
+                can_keep: can_recover
                     && step.is_some_and(|s| {
                         matches!(s.outcome, Outcome::NotStarted)
                             && !super::super::references::closed(&model.state, batch, s)

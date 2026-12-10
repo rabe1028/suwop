@@ -371,7 +371,17 @@ fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry
                 Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unknown);
         }
     }
-    if !write_supported(model) {
+    if !crate::immich_visibility::durable_state_available(model)
+        || !model.session.as_ref().is_some_and(|session| {
+            crate::immich_visibility::mutation_key_available(
+                model,
+                &entry.asset.key,
+                &session.scope,
+            )
+        })
+    {
+        crate::immich_visibility::unavailable_write_hint(&mut entry.visibility_action);
+    } else if !write_supported(model) {
         crate::immich_visibility::gate_write_hint(
             &mut entry.visibility_action,
             crate::immich_visibility::ImmichVisibilityWriteAvailability::Unsupported,
