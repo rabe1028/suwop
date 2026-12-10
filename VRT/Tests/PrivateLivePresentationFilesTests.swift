@@ -53,7 +53,7 @@ final class PrivateLivePresentationFilesTests: XCTestCase {
     }
 
     @MainActor func testExpiryDuringPresentationNamingNeverStartsPhotoKitBeforeActualCleanupJoin() async throws {
-        let ledger = PrivateMediaAllocationLedger(testingAfterRename: { _ in
+        let ledger = PrivateMediaAllocationLedger(afterRename: { _ in
             Thread.sleep(forTimeInterval: 1.1) // Bounded real naming I/O stall under the retained controller.
         })
         let fixture = try PresentationPairFixture(ledger: ledger, leaseMilliseconds: 1000)

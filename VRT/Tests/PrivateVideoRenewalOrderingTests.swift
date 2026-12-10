@@ -296,11 +296,11 @@ final class PrivateVideoRenewalOrderingTests: IsolatedHostFixtureTestCase {
         do {
             let model = try await fixture.start()
             if !controlTimers {
-                model.immichLocked.timerEffect = nil
+                model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
             }
             try await fixture.open()
             if !controlTimers {
-                model.immichLocked.timerEffect = nil
+                model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
             }
             try await body(fixture, model)
             let cleaned = await fixture.closeVerifyingCleanup()

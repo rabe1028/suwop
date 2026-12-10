@@ -102,7 +102,7 @@ import XCTest
         projection.pairs = [ticket.presentation]
         projection.pending = [pending(ticket)]
         try projection.issue(ticket)
-        access.configureForTesting(projection: { .init(
+        access.configure(projection: { .init(
             presentations: projection.pairs,
             pending: projection.pending,
             images: projection.images
@@ -123,7 +123,7 @@ import XCTest
         let projection = Projection()
         let ticket = try ticket()
         let access = try access(registry, projection, ticket)
-        access.imageEffect = { _ in try self.image() }
+        access.fetchImage = { _ in try self.image() }
         let context = ContentPresentationEpoch().beginWorkflow()
         let staged = try await access.read(ticket, http: HTTPExecutor(), context: context)
         _ = try await access.publish(ticket, stagedID: staged.stagedID, context: context)
@@ -161,7 +161,7 @@ import XCTest
         let ticket = try ticket(.preview)
         let access = try access(registry, projection, ticket)
         let gate = Gate()
-        access.imageEffect = { _ in await gate.wait()
+        access.fetchImage = { _ in await gate.wait()
             return try self.image()
         }
         let context = ContentPresentationEpoch().beginWorkflow()
@@ -196,7 +196,7 @@ import XCTest
         let ticket = try ticket()
         let access = try access(registry, projection, ticket)
         var starts = 0
-        access.imageEffect = { _ in starts += 1
+        access.fetchImage = { _ in starts += 1
             return try self.image()
         }
         access.cancel(sceneID: ticket.sceneID, requestID: ticket.requestID)
@@ -233,12 +233,12 @@ import XCTest
         let ticket = try ticket()
         let access = try access(registry, projection, ticket)
         let gate = Gate()
-        access.configureForTesting(projection: {
+        access.configure(projection: {
             await gate.wait()
             return .init(presentations: projection.pairs, pending: projection.pending, images: projection.images)
         }, issued: { ticket, _ in try projection.isIssued(ticket) })
         var starts = 0
-        access.imageEffect = { _ in starts += 1
+        access.fetchImage = { _ in starts += 1
             return try self.image()
         }
         let read = Task { try await access.read(
@@ -259,7 +259,7 @@ import XCTest
         let projection = Projection()
         let ticket = try ticket()
         let access = try access(registry, projection, ticket)
-        access.imageEffect = { _ in try self.image() }
+        access.fetchImage = { _ in try self.image() }
         let context = ContentPresentationEpoch().beginWorkflow()
         let staged = try await access.read(ticket, http: HTTPExecutor(), context: context)
         access.cancel(sceneID: ticket.sceneID, requestID: ticket.requestID)
@@ -280,7 +280,7 @@ import XCTest
         let issued = try ticket()
         let access = try access(registry, projection, issued)
         var starts = 0
-        access.imageEffect = { _ in starts += 1
+        access.fetchImage = { _ in starts += 1
             return try self.image()
         }
         var origin = issued
@@ -301,7 +301,7 @@ import XCTest
         XCTAssertEqual(starts, 0)
         XCTAssertTrue(registry.owners(containing: issued.presentation.parentKey).isEmpty)
         let context = ContentPresentationEpoch().beginWorkflow()
-        access.imageEffect = { _ in starts += 1
+        access.fetchImage = { _ in starts += 1
             projection.issued = []
             return try self.image()
         }
@@ -320,7 +320,7 @@ import XCTest
         let access = try access(registry, projection, ticket)
         let gate = Gate()
         var starts = 0
-        access.imageEffect = { _ in starts += 1
+        access.fetchImage = { _ in starts += 1
             await gate.wait()
             return try self.image()
         }
@@ -373,7 +373,7 @@ extension OrdinaryLivePairRasterTests {
         let ticket = try ticket()
         let access = try access(registry, projection, ticket)
         let gate = Gate()
-        access.imageEffect = { _ in await gate.wait()
+        access.fetchImage = { _ in await gate.wait()
             return try self.image()
         }
         let context = ContentPresentationEpoch().beginWorkflow()
@@ -409,7 +409,7 @@ extension OrdinaryLivePairRasterTests {
             requestID: next.requestID,
             presentation: next.presentation
         )
-        access.imageEffect = { _ in try self.image() }
+        access.fetchImage = { _ in try self.image() }
         _ = try await access.read(next, http: HTTPExecutor(), context: ContentPresentationEpoch().beginWorkflow())
         try await access.release(ownerID: next.ownerID)
         XCTAssertTrue(registry.owners(containing: next.presentation.motionKey).isEmpty)
@@ -469,7 +469,7 @@ final class OrdinaryLivePairRasterTransportTests: XCTestCase {
         var ended = false
         let request = HttpRequest(body: .null, method: "GET", url: "https://fixture.invalid/synthetic-raster")
         let read = Task { defer { ended = true }
-            return try await OrdinaryLivePairRasterHTTP.loadForTesting(request, receiver: receiver)
+            return try await OrdinaryLivePairRasterHTTP.load(request, receiver: receiver)
         }
         try await settle { probe.native != nil }
         read.cancel()
@@ -497,7 +497,7 @@ final class OrdinaryLivePairRasterTransportTests: XCTestCase {
         var ended = false
         let read = Task {
             defer { ended = true }
-            return try await OrdinaryLivePairRasterHTTP.loadForTesting(request, receiver: receiver)
+            return try await OrdinaryLivePairRasterHTTP.load(request, receiver: receiver)
         }
         try await settle { probe.native != nil }
         let (session, task) = try XCTUnwrap(probe.native)
@@ -530,7 +530,7 @@ final class OrdinaryLivePairRasterTransportTests: XCTestCase {
         ))
         let request = HttpRequest(body: .null, method: "GET", url: "https://fixture.invalid/synthetic-raster")
         let read = Task { try Task.checkCancellation()
-            return try await OrdinaryLivePairRasterHTTP.loadForTesting(request, receiver: receiver)
+            return try await OrdinaryLivePairRasterHTTP.load(request, receiver: receiver)
         }
         read.cancel()
         _ = await read.result
@@ -544,7 +544,7 @@ final class OrdinaryLivePairRasterTransportTests: XCTestCase {
             resume: { probe.resumed($0, $1) },
             cancel: { _ in probe.cancelled() }
         )) }
-        let reads = receivers.map { receiver in Task { try await OrdinaryLivePairRasterHTTP.loadForTesting(
+        let reads = receivers.map { receiver in Task { try await OrdinaryLivePairRasterHTTP.load(
             request,
             receiver: receiver
         ) } }
@@ -563,7 +563,7 @@ final class OrdinaryLivePairRasterTransportTests: XCTestCase {
             resume: { recovered.resumed($0, $1) },
             cancel: { _ in recovered.cancelled() }
         ))
-        let next = Task { try await OrdinaryLivePairRasterHTTP.loadForTesting(request, receiver: receiver) }
+        let next = Task { try await OrdinaryLivePairRasterHTTP.load(request, receiver: receiver) }
         try await settle { recovered.native != nil }
         let (session, task) = try XCTUnwrap(recovered.native)
         receiver.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))

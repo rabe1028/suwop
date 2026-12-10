@@ -60,7 +60,8 @@ import UIKit
             runtime: runtime,
             shell: probe.shell,
             initiallyStarted: false,
-            observeNativePhotoChanges: probe.observe
+            observeNativePhotoChanges: probe.observe,
+            sessionExecuteEffect: probe.shell.execute
         ) { operation, context in
             try await probe.execute(operation, context: context)
         }

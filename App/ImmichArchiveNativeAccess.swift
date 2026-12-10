@@ -7,9 +7,6 @@ import SuwopShell
     private var gates: [String: NativeSubmissionGate] = [:]
     private var generation: Int64?
     private var closedScenes: Set<String> = []
-    #if SUWOP_VRT
-        var confirmationEffect: (@MainActor (ImmichArchivePrompt, ContentPresentationContext) async throws -> Bool)?
-    #endif
 
     func configure(runtime: RustRuntime) {
         self.runtime = runtime

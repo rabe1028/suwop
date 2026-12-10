@@ -106,7 +106,7 @@ import SuwopShell
                 return try await execute(operation, context: context)
             }
         )
-        library.immichLocked.timerEffect = { [timerBarrier] in await timerBarrier.wait($0) }
+        library.immichLocked.waitForTimer = { [timerBarrier] in await timerBarrier.wait($0) }
         library.send(["type": .string("initialize"), "scope": .string(journal.appleScope)])
         try await settle { !library.isBusy && !library.status.isEmpty }
         library.refresh()
@@ -118,7 +118,8 @@ import SuwopShell
     }
 
     private func configureNativeSeams() {
-        shell.httpTransportEffect = { [weak self] request in
+        shell.httpTransport = { [weak self] request, submission in
+            try submission?.submit {}
             guard let self else { throw CancellationError() }
             let response = try server.execute(request)
             let lockedSearch = request.method == "POST" && request.url.hasSuffix("/search/metadata")
@@ -134,7 +135,7 @@ import SuwopShell
             }
             return response
         }
-        shell.immichVisibilityConfirmationEffect = { [weak self] prompt, _ in
+        shell.presentVisibilityConfirmation = { [weak self] prompt, _ in
             guard let self else { throw CancellationError() }
             confirmations.append(prompt)
             if holdConfirmation {
@@ -142,9 +143,12 @@ import SuwopShell
             }
             return acceptConfirmation
         }
-        shell.protectedAccess.authentication.evaluationEffect = { [weak self] _, reply in
-            self?.deviceAuthCalls += 1
-            reply(false)
+        shell.protectedAccess.authentication.makeEvaluation = { [weak self] in
+            .init(start: { _, reply in
+                self?.deviceAuthCalls += 1
+                reply(.failed)
+                return true
+            })
         }
         server.beforeMutation = { [weak self] request in
             guard let self else { throw CancellationError() }
