@@ -394,6 +394,15 @@ private extension Matcher {
         return elements.matching(NSPredicate(format: format, argumentArray: conditions.map(\.1)))
     }
 
+    @MainActor func first(in app: XCUIApplication, defaultHittable: Bool? = nil) -> XCUIElement? {
+        let matches = query(in: app)
+        if let wanted = hittable ?? defaultHittable {
+            return matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable == wanted }
+        }
+        let element = matches.firstMatch
+        return element.exists ? element : nil
+    }
+
     @MainActor func probe(in app: XCUIApplication) -> ProbeResult {
         let elements = query(in: app).allElementsBoundByIndex.filter(\.exists)
         return ProbeResult(matcher: self, matched: elements.count, hittable: elements.count { $0.isHittable })
@@ -497,8 +506,7 @@ private struct RunnerFailure: Error, CustomStringConvertible {
             back()
             return nil
         case let .wait(target, present):
-            let element = target.query(in: app).firstMatch
-            guard poll(Timeout.step, until: { element.exists == present }) else {
+            guard poll(Timeout.step, until: { (target.first(in: app) != nil) == present }) else {
                 throw RunnerFailure(description: "\(target) is still \(present ? "absent" : "present")")
             }
             return nil
@@ -506,25 +514,37 @@ private struct RunnerFailure: Error, CustomStringConvertible {
     }
 
     private func existing(_ target: Matcher) throws -> XCUIElement {
-        let element = target.query(in: app).firstMatch
-        guard poll(Timeout.element, until: { element.exists }) else {
+        guard let element = waitForElement(target) else {
             throw RunnerFailure(description: "no element matches \(target)")
         }
         return element
     }
 
     private func reachable(_ target: Matcher) throws -> (XCUIElement, Tactic?) {
-        let element = target.query(in: app).firstMatch
-        if poll(Timeout.element, until: { element.exists }), element.isHittable {
+        if let element = waitForElement(target), target.hittable != nil || element.isHittable {
             return (element, nil)
         }
-        let reacher = Reacher(app: app, element: element, target: target)
-        if let tactic = Tactic.allCases.first(where: { reacher.reach($0) }) {
-            return (element, tactic)
+        if target.hittable != false {
+            let reacher = Reacher(app: app, target: target)
+            for tactic in Tactic.allCases {
+                if let element = reacher.reach(tactic) {
+                    return (element, tactic)
+                }
+            }
+            if target.query(in: app).firstMatch.exists {
+                throw RunnerFailure(description: "\(target) exists but no reach tactic made it hittable")
+            }
         }
-        throw RunnerFailure(description: element.exists
-            ? "\(target) exists but no reach tactic made it hittable"
-            : "no element matches \(target)")
+        throw RunnerFailure(description: "no element matches \(target)")
+    }
+
+    private func waitForElement(_ target: Matcher) -> XCUIElement? {
+        var element: XCUIElement?
+        _ = poll(Timeout.element) {
+            element = target.first(in: app)
+            return element != nil
+        }
+        return element
     }
 
     private func focus(_ element: XCUIElement, _ target: Matcher) throws {
@@ -565,10 +585,13 @@ private struct RunnerFailure: Error, CustomStringConvertible {
 
 @MainActor private struct Reacher {
     let app: XCUIApplication
-    let element: XCUIElement
     let target: Matcher
 
-    func reach(_ tactic: Tactic) -> Bool {
+    private var hittable: XCUIElement? {
+        target.first(in: app, defaultHittable: true)
+    }
+
+    func reach(_ tactic: Tactic) -> XCUIElement? {
         switch tactic {
         case .scroll:
             pan(attempts: 6, swallowed: 0) { root, chain in
@@ -588,44 +611,46 @@ private struct RunnerFailure: Error, CustomStringConvertible {
         }
     }
 
-    private func swipeUp() -> Bool {
+    private func swipeUp() -> XCUIElement? {
         for _ in 0 ..< 4 {
             app.swipeUp()
-            if element.isHittable {
-                return true
+            if let hittable {
+                return hittable
             }
         }
-        return false
+        return nil
     }
 
-    private func pan(attempts: Int, swallowed allowance: Int, in area: (Element, [Element]) -> Viewport?) -> Bool {
+    private func pan(
+        attempts: Int, swallowed allowance: Int, in area: (Element, [Element]) -> Viewport?
+    ) -> XCUIElement? {
         var swallowed = 0
         var previous: [CGFloat]?
         var searchingUpward = true
         for _ in 0 ..< attempts {
-            if element.isHittable {
-                return true
+            if let hittable {
+                return hittable
             }
-            guard let snapshot = try? app.snapshot() else { return false }
+            guard let snapshot = try? app.snapshot() else { return nil }
             let root = Element(snapshot)
             let chain = root.chain(to: { target.describes($0) }) ?? []
-            guard let viewport = area(root, chain), viewport.frame.height > 88 else { return false }
+            guard let viewport = area(root, chain), viewport.frame.height > 88 else { return nil }
             let frame = chain.last?.frame.rect
             let position = frame.map { [$0.minY, $0.maxY] } ?? viewport.layout
             if position == previous {
                 swallowed += 1
                 if swallowed > allowance {
-                    guard frame == nil, searchingUpward else { return false }
+                    guard frame == nil, searchingUpward else { return nil }
                     (searchingUpward, swallowed) = (false, 0)
                 }
             }
             previous = position
             let move = Self.move(toward: frame, searchingUpward: searchingUpward, in: viewport.frame)
             guard let (upward, deficit) = move, drag(upward: upward, deficit: deficit, in: viewport) else {
-                return false
+                return nil
             }
         }
-        return element.isHittable
+        return hittable
     }
 
     private static func move(

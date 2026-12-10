@@ -127,7 +127,9 @@ An action is a map with exactly one of the keys `tap`, `type`, `swipe`, `back`, 
 | `{type: X, text: T}` | `text` is required. `secure` defaults to `false`. | Focus `X` and type `T`. `secure: true` marks `T` as a secret. |
 | `{swipe: D}` | `on` is optional. | Swipe `up`, `down`, `left`, or `right` on the window, or on the element that matches `on`. |
 | `{back: true}` | `back` takes only `true`. | Leave the screen with the navigation back button or a sheet dismissal. |
-| `{wait: X}` | `present` defaults to `true`. | Wait until `X` exists, or until it is gone when `present` is `false`. |
+| `{wait: X}` | `present` defaults to `true`. | Wait for an existing element that matches all of `X`, or for no element to match when `present` is `false`. |
+
+Action targets satisfy every field of their matcher, including an explicit `hittable` value.
 
 `text` and `secure` belong only to `type`. `on` belongs only to `swipe`. `present` belongs only to `wait`.
 
