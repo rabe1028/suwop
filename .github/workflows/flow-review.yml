@@ -19,6 +19,10 @@ on:
       - VRT/simslim.json
       - tools/flowreview/**
       - scripts/vrt/flowreview-capture.sh
+      - scripts/vrt/vrt.py
+      - scripts/apple/build-rust-apple.sh
+      - mise.toml
+      - mise.lock
       - .github/workflows/flow-review.yml
 
 permissions:
