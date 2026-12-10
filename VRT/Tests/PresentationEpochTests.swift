@@ -13,8 +13,8 @@ import XCTest
         self.expectedType = expectedType
     }
 
-    func inspect(_ operation: ShellOperation) async -> JSONValue {
-        XCTAssertEqual(operation.type, expectedType)
+    func inspect(edits: Bool) async -> JSONValue {
+        XCTAssertEqual(edits, expectedType == "appleEditInspect")
         calls += 1
         entered = true
         return await withCheckedContinuation { waiting = $0 }
@@ -68,7 +68,7 @@ final class PresentationEpochTests: XCTestCase {
         let shell = try AppleShell()
         let context = shell.beginWorkflow()
         let gate = ReadonlyInspectionEpochGate(expectedType: type)
-        shell.inspectionEffect = { await gate.inspect($0) }
+        shell.inspectPhoto = { _, edits in await gate.inspect(edits: edits) }
         let key = AssetKey(provider: .apple, scope: "epoch", assetID: "private-original")
         let asset = StoredAsset(
             appleVisibility: .visible,
@@ -85,7 +85,6 @@ final class PresentationEpochTests: XCTestCase {
         }
         defer { gate.release()
             task.cancel()
-            shell.inspectionEffect = nil
         }
         try await waitUntil { gate.entered }
         XCTAssertNil(host.root.presentedViewController)

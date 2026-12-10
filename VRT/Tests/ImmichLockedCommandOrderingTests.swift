@@ -77,7 +77,7 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
         let session = try await fixture.start().immichLocked
         var read: CheckedContinuation<Void, Never>?
         let readStarted = expectation(description: "Rust issued the original video read")
-        session.executeEffect = { [weak fixture] operation, context in
+        session.executeEffect = { [weak fixture] _, operation, context in
             if operation.kind == .readImmichLockedVideo {
                 readStarted.fulfill()
                 await withCheckedContinuation { read = $0 }

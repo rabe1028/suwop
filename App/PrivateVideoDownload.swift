@@ -22,10 +22,8 @@ final class PrivateMediaDownload: NSObject, URLSessionDataDelegate, Sendable {
         var continuation: CheckedContinuation<Received, any Error>?
         var task: URLSessionDataTask?
         var hashing: FileHashRequest?
-        #if SUWOP_VRT
-            var hashBarrier: (@MainActor @Sendable (URL) async -> Void)?
-            var hashDeliveryBarrier: (@MainActor @Sendable (Int64) async -> Void)?
-        #endif
+        var hashBarrier: (@MainActor @Sendable (URL) async -> Void)?
+        var hashDeliveryBarrier: (@MainActor @Sendable (Int64) async -> Void)?
         var cancelled = false
         var failure: (any Error)?
         var declared: Int64?
@@ -106,14 +104,11 @@ final class PrivateMediaDownload: NSObject, URLSessionDataDelegate, Sendable {
     private func hash(_ received: Received, using hashing: FileHashRequest) async throws -> Output {
         try Task.checkCancellation()
         try acquisition.authorized {}
-        #if SUWOP_VRT
-            let barrier = state.withLock { $0.hashBarrier }
-            let deliveryBarrier = state.withLock { $0.hashDeliveryBarrier }
-        #endif
+        let (barrier, deliveryBarrier) = state.withLock { ($0.hashBarrier, $0.hashDeliveryBarrier) }
         let worker = Task.detached(priority: .utility) {
-            #if SUWOP_VRT
-                await barrier?(received.url)
-            #endif
+            if let barrier {
+                await barrier(received.url)
+            }
             try Task.checkCancellation()
             let hash = try hashing.read(received.url)
             try Task.checkCancellation()
@@ -137,23 +132,21 @@ final class PrivateMediaDownload: NSObject, URLSessionDataDelegate, Sendable {
             worker.cancel()
         }
         try Task.checkCancellation()
-        #if SUWOP_VRT
-            await deliveryBarrier?(completed.acquisitionLeaseID)
-        #endif
+        if let deliveryBarrier {
+            await deliveryBarrier(completed.acquisitionLeaseID)
+        }
         try Task.checkCancellation()
         try acquisition.authorized {} // Current validity check never changes the captured completion ID.
         return completed
     }
 
-    #if SUWOP_VRT
-        func setHashBarrier(_ barrier: (@MainActor @Sendable (URL) async -> Void)?) {
-            state.withLock { $0.hashBarrier = barrier }
-        }
+    func setHashBarrier(_ barrier: (@MainActor @Sendable (URL) async -> Void)?) {
+        state.withLock { $0.hashBarrier = barrier }
+    }
 
-        func setHashDeliveryBarrier(_ barrier: (@MainActor @Sendable (Int64) async -> Void)?) {
-            state.withLock { $0.hashDeliveryBarrier = barrier }
-        }
-    #endif
+    func setHashDeliveryBarrier(_ barrier: (@MainActor @Sendable (Int64) async -> Void)?) {
+        state.withLock { $0.hashDeliveryBarrier = barrier }
+    }
 
     func cancel() {
         state.withLock { value in

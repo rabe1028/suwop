@@ -34,8 +34,9 @@ final class ImmichLockedPhotosTests: XCTestCase {
         defer { session.close()
             fixture.releaseHeld()
         }
-        fixture.shell.protectedAccess.authentication.evaluationEffect = { _, _ in
+        fixture.shell.protectedAccess.authentication.makeEvaluation = {
             XCTFail("Immich authentication must not use device-owner authentication")
+            return .init(start: { _, _ in true })
         }
         try await fixture.open()
         let opened = try XCTUnwrap(session.view(for: ImmichLockedFixtureData.sceneID))

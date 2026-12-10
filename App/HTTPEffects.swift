@@ -19,13 +19,7 @@ extension AppleShell {
         } else {
             try await submissionPermit(for: request, receivedAt: receipt)
         }
-        #if SUWOP_VRT
-            if let httpTransportEffect {
-                try submission?.submit {}
-                return try await httpTransportEffect(request)
-            }
-        #endif
-        return try await http.execute(request, submission: submission)
+        return try await httpTransport(request, submission)
     }
 
     func authorizedHTTP(

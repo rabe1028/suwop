@@ -48,37 +48,33 @@ import SuwopShell
     private var expected: [String: Expected] = [:]
     private var activeScenes: Set<String> = []
     private var owners: [String: Owner] = [:]
-    #if SUWOP_VRT
-        var imageEffect: (@MainActor (PairImageTicket) async throws -> PlatformImage)?
-    #endif
+    var fetchImage: @MainActor (PairImageTicket) async throws -> PlatformImage = loadImage
 
     init(consumers: PrivateMediaConsumerRegistry = .shared) {
         self.consumers = consumers
     }
 
     func configure(runtime: RustRuntime) {
-        projection = {
+        configure {
             let view = try await runtime.snapshot().view
             return Projection(
                 presentations: view.ordinaryLivePairs,
                 pending: view.ordinaryLiveImagePending,
                 images: view.ordinaryLiveImages
             )
-        }
-        issued = { ticket, phase in
+        } issued: { ticket, phase in
             try await runtime.ordinaryLivePairImageTicketIssued(ticket, phase: phase.rawValue)
         }
     }
 
-    #if SUWOP_VRT
-        func configureForTesting(
-            projection: @escaping @MainActor () async throws -> Projection,
-            issued: @escaping @MainActor (PairImageTicket, TicketPhase) async throws -> Bool
-        ) {
-            self.projection = projection
-            self.issued = issued
-        }
-    #endif
+    func configure(
+        projection: @escaping @MainActor () async throws -> Projection,
+        issued: @escaping @MainActor (PairImageTicket, TicketPhase) async throws -> Bool
+    ) {
+        self.projection = projection
+        self.issued = issued
+    }
+
     private func slot(_ scene: String, _ request: String) -> String {
         "\(scene)|\(request)"
     }
@@ -230,7 +226,7 @@ import SuwopShell
         owners[ticket.ownerID] = owner
         let worker = Task { @MainActor in
             try Task.checkCancellation()
-            let image = try await self.fetch(ticket)
+            let image = try await self.fetchImage(ticket)
             try Task.checkCancellation()
             try await self.validate(binding, context: context, ticket: (ticket, .read))
             guard !owner.revoked, self.owners[ticket.ownerID] === owner else { throw CancellationError() }
@@ -250,12 +246,7 @@ import SuwopShell
         }
     }
 
-    private func fetch(_ ticket: PairImageTicket) async throws -> PlatformImage {
-        #if SUWOP_VRT
-            if let imageEffect {
-                return try await imageEffect(ticket)
-            }
-        #endif
+    private static func loadImage(_ ticket: PairImageTicket) async throws -> PlatformImage {
         let bytes = try await OrdinaryLivePairRasterHTTP.load(ticket.request)
         try Task.checkCancellation()
         guard let image = PlatformImage(data: bytes) else { throw SuwopError("画像を表示できません。") }

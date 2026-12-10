@@ -26,7 +26,7 @@ import SuwopShell
     private let imageEditing = SystemImageEditing()
     private let photoEditing = ApplePhotoEditing()
     private let confirmation = SystemConfirmation()
-    private let visibilityConfirmation = ImmichVisibilityConfirmation()
+    let visibilityConfirmation = ImmichVisibilityConfirmation()
     let livePlacementConfirmation = ImmichLivePlacementConfirmation()
     let liveKeepConfirmation = ImmichLiveKeepConfirmation()
     var liveKeepConfirmationCurrent: (@MainActor (LiveKeepPrompt) async throws -> Bool)?
@@ -43,14 +43,20 @@ import SuwopShell
     let privateMediaCaptureScope = PrivateMediaConsumerRegistry.SelectedWriteScope()
     var immichVisibilityConfirmationCurrent: (@MainActor (ImmichVisibilityPrompt) async throws -> Bool)?
     var immichLockedTimerEffect: (@MainActor (ImmichLockedTimer) -> Void)?
-    #if SUWOP_VRT
-        var httpTransportEffect: (@MainActor (HttpRequest) async throws -> HttpResponse)?
-        var immichVisibilityConfirmationEffect: (@MainActor (
-            ImmichVisibilityPrompt,
-            ContentPresentationContext
-        ) async throws -> Bool)?
-        var inspectionEffect: (@MainActor (ShellOperation) async throws -> JSONValue)?
-    #endif
+    lazy var httpTransport: @MainActor (HttpRequest, NativeSubmissionPermit?) async throws -> HttpResponse =
+        http.execute
+    lazy var presentArchiveConfirmation: @MainActor (ImmichArchivePrompt, ContentPresentationContext) async throws
+        -> Bool = archiveConfirmation.present
+    lazy var presentVisibilityConfirmation: @MainActor (ImmichVisibilityPrompt, ContentPresentationContext) async throws
+        -> Bool = visibilityConfirmation.present
+    typealias PhotoInspection = @MainActor (StoredAsset, Bool) async throws -> JSONValue
+    lazy var inspectPhoto: PhotoInspection = { [photoEditing, photoReversion] asset, edits in
+        if edits {
+            return try await .from(photoEditing.readBack(asset))
+        }
+        return try .from(photoReversion.inspect(asset))
+    }
+
     func invalidateContentPresentations() {
         immichThumbnailIdentity.invalidate()
         ordinaryLivePairImages.invalidate()
@@ -124,6 +130,15 @@ import SuwopShell
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
+    }
+
+    typealias SessionExecutor = @MainActor (AppleShell, ShellOperation, ContentPresentationContext) async throws
+        -> JSONValue
+
+    static func executeSessionEffect(
+        _ shell: AppleShell, _ operation: ShellOperation, _ context: ContentPresentationContext
+    ) async throws -> JSONValue {
+        try await shell.execute(operation, context: context)
     }
 
     // swiftlint:disable:next cyclomatic_complexity - Keep dispatch exhaustive without fallback families.
@@ -200,7 +215,6 @@ import SuwopShell
             )
         case let .editing(type): return try await editingEffect(
                 type,
-                operation: operation,
                 data: data,
                 context: context
             )
@@ -211,7 +225,6 @@ import SuwopShell
 extension AppleShell {
     private func editingEffect(
         _ type: AppleShellRoute.Editing,
-        operation: ShellOperation,
         data: JSONValue,
         context: ContentPresentationContext
     ) async throws -> JSONValue {
@@ -238,7 +251,7 @@ extension AppleShell {
                 context: context
             ))
         case .appleReversionInspect, .appleEditInspect:
-            return try await inspectEditing(operation, edits: type == .appleEditInspect, data: data, context: context)
+            return try await inspectEditing(edits: type == .appleEditInspect, data: data, context: context)
         case .appleRevert:
             let asset = try data["asset"].decode(StoredAsset.self)
             let directory = try URL(fileURLWithPath: requiredString(data, "directory"))
@@ -261,22 +274,11 @@ extension AppleShell {
     }
 
     private func inspectEditing(
-        _ operation: ShellOperation, edits: Bool, data: JSONValue, context: ContentPresentationContext
+        edits: Bool, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
         let asset = try data["asset"].decode(StoredAsset.self)
         try context.requireCurrent(sourceKeys: [asset.key])
-        #if SUWOP_VRT
-            if let inspectionEffect {
-                let result = try await inspectionEffect(operation)
-                try context.requireCurrent(sourceKeys: [asset.key])
-                return result
-            }
-        #endif
-        let result = if edits {
-            try await JSONValue.from(photoEditing.readBack(asset))
-        } else {
-            try JSONValue.from(photoReversion.inspect(asset))
-        }
+        let result = try await inspectPhoto(asset, edits)
         try context.requireCurrent(sourceKeys: [asset.key])
         return result
     }
@@ -408,16 +410,7 @@ private extension AppleShell {
         _ prompt: ImmichVisibilityPrompt, context: ContentPresentationContext
     ) async throws -> Bool {
         guard context.permits(), try await immichVisibilityConfirmationCurrent?(prompt) == true else { return false }
-        let result: Bool
-        #if SUWOP_VRT
-            if let immichVisibilityConfirmationEffect {
-                result = try await immichVisibilityConfirmationEffect(prompt, context)
-            } else {
-                result = try await visibilityConfirmation.present(prompt, context: context)
-            }
-        #else
-            result = try await visibilityConfirmation.present(prompt, context: context)
-        #endif
+        let result = try await presentVisibilityConfirmation(prompt, context)
         guard context.permits(), try await immichVisibilityConfirmationCurrent?(prompt) == true else { return false }
         return result
     }

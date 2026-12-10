@@ -13,7 +13,7 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
     #if os(iOS)
         @MainActor func testRealStreamCrossesProductionDeadlineAndTwoRenewalsWithoutBudgetReset() async throws {
             try await withNativeFixture { fixture, model, host in
-                model.immichLocked.timerEffect = nil
+                model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
                 fixture.transport.pacedChunkMilliseconds = 1200
                 let started = ContinuousClock.now
                 try fixture.play()
@@ -100,7 +100,7 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
     @MainActor private func heldStage(hash: Bool) async throws {
         try await withFixture { fixture, model in
             let manager = fixture.shell.immichLockedVideoAccess
-            model.immichLocked.timerEffect = nil
+            model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
             var held: CheckedContinuation<Void, Never>?
             var file: URL?
             defer {
@@ -192,7 +192,7 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
     ) async throws {
         do {
             let model = try await fixture.start()
-            model.immichLocked.timerEffect = nil
+            model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
             try await fixture.open()
             try await body(fixture, model)
             let cleaned = await fixture.closeVerifyingCleanup()

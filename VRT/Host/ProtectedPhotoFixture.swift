@@ -69,13 +69,17 @@ import UIKit
     }
 
     func start() async throws -> LibraryModel {
-        shell.protectedAccess.authentication.evaluationEffect = { [weak self] _, reply in
-            guard let self else { return }
-            if holdAuthentication {
-                authenticationReply = reply
-            } else {
-                reply(authSucceeds)
-            }
+        shell.protectedAccess.authentication.makeEvaluation = { [weak self] in
+            .init(start: { _, reply in
+                if let self {
+                    if self.holdAuthentication {
+                        self.authenticationReply = { reply($0 ? .success : .failed) }
+                    } else {
+                        reply(self.authSucceeds ? .success : .failed)
+                    }
+                }
+                return true
+            })
         }
         shell.protectedAccess.imageEffect = { [weak self] ticket in
             guard let self else { throw CancellationError() }

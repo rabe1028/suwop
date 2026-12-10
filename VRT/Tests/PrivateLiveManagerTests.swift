@@ -39,7 +39,7 @@ final class PrivateLiveManagerTests: XCTestCase {
         do {
             let model = try await fixture.start()
             try await fixture.open()
-            fixture.shell.immichVisibilityConfirmationEffect = { _, _ in true }
+            fixture.shell.presentVisibilityConfirmation = { _, _ in true }
             let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first)
             XCTAssertTrue(fixture.shell.immichLockedLiveAccess.owners.isEmpty)
             model.immichLocked.visibility.prepare(

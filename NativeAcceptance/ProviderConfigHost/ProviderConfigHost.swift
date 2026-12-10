@@ -87,6 +87,7 @@ import SwiftUI
                 shell: fixtureShell,
                 initialAppleAuthorization: .denied,
                 initiallyStarted: false,
+                sessionExecuteEffect: fixtureShell.execute,
                 executeEffect: { [weak self] operation, context in
                     guard let self else { throw CancellationError() }
                     return try await execute(operation, context: context, endpoint: endpoint, shell: fixtureShell)

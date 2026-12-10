@@ -21,9 +21,7 @@ import SuwopShell
     private var expectedChallengeID: String?
     private var openingChallenge = false
     private var expectedImageRequestID: String?
-    #if SUWOP_VRT
-        var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue)?
-    #endif
+    var executeEffect: AppleShell.SessionExecutor = AppleShell.executeSessionEffect
 
     func configure(
         runtime: RustRuntime,
@@ -228,7 +226,7 @@ import SuwopShell
                     authenticate(request, operation: operation, context: context, command: command)
                     return true
                 },
-                execute: { [self] operation in try await execute(operation, context: context, shell: shell) },
+                execute: { [self] operation in try await executeEffect(shell, operation, context) },
                 synchronize: { await synchronize(command) }
             )
         } catch {
@@ -251,7 +249,7 @@ import SuwopShell
             do {
                 try await runtime.requireCurrent(request)
                 guard command.isCurrent() else { throw CancellationError() }
-                result = try await .success(execute(operation, context: context, shell: shell))
+                result = try await .success(executeEffect(shell, operation, context))
             } catch {
                 result = .failure(error)
             }
@@ -266,17 +264,6 @@ import SuwopShell
                 }
             }
         }
-    }
-
-    private func execute(
-        _ operation: ShellOperation, context: ContentPresentationContext, shell: AppleShell
-    ) async throws -> JSONValue {
-        #if SUWOP_VRT
-            if let executeEffect {
-                return try await executeEffect(operation, context)
-            }
-        #endif
-        return try await shell.execute(operation, context: context)
     }
 
     private func synchronize(_ command: SessionCommandLane.Command) async {

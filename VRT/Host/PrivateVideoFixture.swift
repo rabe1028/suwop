@@ -152,7 +152,8 @@ import SuwopShell
                 version: Version(major: 2, minor: 0, patch: 0)
             ),
         ]
-        shell.httpTransportEffect = { [weak self] request in
+        shell.httpTransport = { [weak self] request, submission in
+            try submission?.submit {}
             guard let self else { throw CancellationError() }
             var mapped = request
             guard mapped.url.hasPrefix(endpoint + "/") else { throw CancellationError() }
@@ -163,7 +164,7 @@ import SuwopShell
             guard let self else { throw CancellationError() }
             return try await fixtureEffect(operation, context: context)
         })
-        library.immichLocked.timerEffect = { [timerBarrier] in await timerBarrier.wait($0) }
+        library.immichLocked.waitForTimer = { [timerBarrier] in await timerBarrier.wait($0) }
         model = library
         library.send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
         try await settle(stage: "initialize") { library.view != nil && !library.isBusy }
