@@ -6,3 +6,4 @@ mod plan;
 mod spec;
 mod support;
 mod trace;
+mod verify;

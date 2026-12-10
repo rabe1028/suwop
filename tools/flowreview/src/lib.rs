@@ -8,3 +8,4 @@ pub mod plan;
 pub mod sha256;
 pub mod spec;
 pub mod trace;
+pub mod verify;

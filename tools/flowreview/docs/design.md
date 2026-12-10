@@ -25,6 +25,7 @@ Spec + base trace + head trace ──caption (ACP agent)──▶ captions.json 
 | --- | --- | --- |
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
 | `flowreview plan <flows> --context <id> --profile <id>` | Flow directory | `plan.json` on standard output |
+| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state. |
 | `flowreview review <flows> --base <trace> --head <trace> --out <html>` | Two trace directories | One self-contained HTML file |
 | `flowreview caption <flows> --base <trace> --head <trace> --agent <command>` | Two trace directories | `captions.json` next to the head trace |
 
@@ -177,6 +178,8 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 ## Classification and fingerprints
 
 flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
+
+`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead.
 
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
