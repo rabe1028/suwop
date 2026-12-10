@@ -1,0 +1,43 @@
+context: library
+title: Photo library
+language: ja
+entries:
+  gallery: {launch: [--immich-visibility-fixture, --selected-video-source]}
+states:
+  gallery:
+    title: Gallery with the generated timeline video
+    identify:
+      all: [{id: galleryOptions}, {id: photo-33333333-3333-4333-8333-333333333333}]
+      none: [{role: button, label: 写真を閉じる}]
+    expect:
+      - {id: visibilityFixtureKind, label: kind=VIDEO}
+      - {id: visibilityFixtureWrites, label: writes=0}
+      - {id: visibilityFixtureAttempts, label: attempts=0}
+  viewer:
+    title: Photo viewer
+    identify:
+      all: [{role: button, label: 写真を編集}, {role: button, label: 写真を閉じる}]
+      none: [{id: lockDisplayedImmichPhoto}, {id: closeImmichLocked}]
+  menu:
+    title: Edit menu
+    identify:
+      all: [{id: lockDisplayedImmichPhoto}]
+    expect:
+      - {id: lockDisplayedImmichPhoto, label: Immich の PIN で変更可否を確認, enabled: true}
+transitions:
+  - from: gallery
+    to: viewer
+    name: Open video
+    do: [{tap: photo-33333333-3333-4333-8333-333333333333}]
+  - from: viewer
+    to: menu
+    name: Open edit menu
+    do: [{tap: {role: button, label: 写真を編集}}]
+  - from: viewer
+    to: gallery
+    name: Close viewer
+    do: [{tap: {role: button, label: 写真を閉じる}}]
+  - from: menu
+    to: immich-pin/credentials
+    name: Verify with PIN
+    do: [{tap: lockDisplayedImmichPhoto}]
