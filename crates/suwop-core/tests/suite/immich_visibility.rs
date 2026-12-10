@@ -5,8 +5,8 @@ use suwop_core::staged_image::{
 };
 use suwop_core::{
     app::{
-        ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
-        Suwop,
+        ConnectionSettings, Effect, Event, Model, PersistenceUncertainty, SavedLibrary,
+        ShellOperation, ShellResponse, Suwop,
     },
     domain::{AssetKey, Provider},
     immich::{Session, Version},
@@ -558,6 +558,210 @@ fn opened(protected: bool) -> Result<(Core<Suwop>, Shell), String> {
     };
     shell.run(&c, open(GRANT))?;
     Ok((c, shell))
+}
+
+#[test]
+fn archive_and_pin_visibility_offers_survive_busy_but_dispatch_is_refused() -> Result<(), String> {
+    use suwop_core::{
+        domain::{LibrarySnapshot, ScanAccess},
+        immich_archive::ImmichArchiveDestination,
+        immich_visibility::{ImmichVisibility, ImmichVisibilityWriteAvailability},
+    };
+
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
+    model.state.snapshots = vec![LibrarySnapshot {
+        provider: Provider::Immich,
+        scope: key().scope,
+        assets: vec![native.record(&key().scope, None, None)],
+        access: ScanAccess::Full,
+        scanned_at: None,
+    }];
+    let c = Core::new_with(Suwop, model);
+    let mut shell = Shell::default();
+    shell.run(&c, open(GRANT))?;
+    activate_archive(&mut shell, &c)?;
+    let work = c.process_event(refresh());
+    assert!(!work.is_empty());
+    let view = c.view();
+    assert!(view.busy);
+    let archive = view.immich_archive_actions.first().ok_or("archive hint")?;
+    assert_eq!(archive.to, Some(ImmichArchiveDestination::Archive));
+    assert_eq!(archive.reason, None);
+    let hint = view
+        .immich_visibility_actions
+        .first()
+        .ok_or("PIN lock hint")?;
+    assert_eq!(
+        hint.write_availability,
+        ImmichVisibilityWriteAvailability::Supported
+    );
+    assert!(hint.can_lock);
+    assert_eq!(hint.reason, None);
+
+    let archive = Event::PrepareImmichArchive {
+        key: key(),
+        to: ImmichArchiveDestination::Archive,
+        operation_id: NEXT.into(),
+        scene_id: SCENE.into(),
+    };
+    assert!(c.process_event(archive.clone()).is_empty());
+    assert!(
+        c.process_event(prepare(OP, ImmichVisibility::Locked))
+            .is_empty()
+    );
+    assert!(
+        c.view().busy,
+        "the refused actions must not release existing work"
+    );
+    shell.drain(&c, work)?;
+    assert!(!c.view().busy);
+    assert!(!c.process_event(archive).is_empty());
+    Ok(())
+}
+
+#[test]
+fn pin_lock_offer_matches_prepare_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility as VisibilityUncertain,
+        ProtectionMembership,
+    };
+    use suwop_core::{
+        domain::{LibrarySnapshot, ScanAccess},
+        immich_visibility::{
+            ImmichVisibility, ImmichVisibilityUnsupportedReason::Unavailable,
+            ImmichVisibilityWriteAvailability as Availability,
+        },
+    };
+    let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (VisibilityUncertain, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+        model.session.as_mut().ok_or("ordinary session")?.version = Version {
+            major: 3,
+            minor: 3,
+            patch: 3,
+        };
+        model.state.snapshots = vec![LibrarySnapshot {
+            provider: Provider::Immich,
+            scope: key().scope,
+            assets: vec![native.record(&key().scope, None, None)],
+            access: ScanAccess::Full,
+            scanned_at: None,
+        }];
+        model.set_persistence_uncertain(reason, true);
+        let c = Core::new_with(Suwop, model);
+        let hint = &c.view().immich_visibility_actions[0];
+        assert_eq!(
+            hint.write_availability,
+            if denied {
+                Availability::Unsupported
+            } else {
+                Availability::VerificationRequired
+            },
+            "{reason:?}"
+        );
+        assert!(!hint.can_lock);
+        assert_eq!(hint.reason, denied.then_some(Unavailable));
+        Shell::default().run(&c, open(GRANT))?;
+        let hint = &c.view().immich_visibility_actions[0];
+        assert_eq!(hint.can_lock, !denied, "{reason:?}");
+        assert_eq!(
+            c.process_event(prepare(OP, ImmichVisibility::Locked))
+                .is_empty(),
+            denied,
+            "{reason:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pin_restore_offers_match_prepare_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility as VisibilityUncertain,
+        ProtectionMembership,
+    };
+    use suwop_core::immich_visibility::{
+        ImmichVisibility, ImmichVisibilityUnsupportedReason::Unavailable,
+    };
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (VisibilityUncertain, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        for destination in [ImmichVisibility::Timeline, ImmichVisibility::Archive] {
+            let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+            model.set_persistence_uncertain(reason, true);
+            let c = Core::new_with(Suwop, model);
+            Shell {
+                visibility: Some("locked".into()),
+                pages: Some([locked_page()].into()),
+                ..Shell::default()
+            }
+            .run(&c, open(GRANT))?;
+            let entries = c.view().immich_locked_view.entries;
+            if reason == ProtectionMembership {
+                assert!(entries.is_none());
+            } else {
+                let entries = entries.ok_or("locked roster remains readable")?;
+                assert_eq!(
+                    entries[0].visibility_action.can_show_timeline, !denied,
+                    "{reason:?}"
+                );
+                assert_eq!(
+                    entries[0].visibility_action.can_show_archive, !denied,
+                    "{reason:?}"
+                );
+                assert_eq!(
+                    entries[0].visibility_action.reason,
+                    denied.then_some(Unavailable)
+                );
+            }
+            assert_eq!(
+                c.process_event(prepare(OP, destination)).is_empty(),
+                denied,
+                "{reason:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() -> Result<(), String>
+{
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    for (other, denied) in [
+        (None, false),
+        (Some(ProtectionMembership), true),
+        (Some(ImmichArchive), true),
+        (Some(ImmichLivePlacement), false),
+    ] {
+        let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+        model.set_persistence_uncertain(ImmichVisibility, true);
+        if let Some(other) = other {
+            model.set_persistence_uncertain(other, true);
+        }
+        let c = Core::new_with(Suwop, model);
+        Shell::default().run(&c, open(GRANT))?;
+        let view = c.view().immich_visibility_view;
+        assert!(view.persistence_uncertain);
+        assert_eq!(view.can_recover, !denied, "{other:?}");
+        let effects = c.process_event(Event::RecoverImmichVisibilityState {
+            grant_id: GRANT.into(),
+            scene_id: SCENE.into(),
+        });
+        assert_eq!(effects.is_empty(), denied, "{other:?}");
+    }
+    Ok(())
 }
 #[test]
 fn durable_unknown_precedes_one_write_and_anonymous_history() -> Result<(), String> {
@@ -1851,6 +2055,8 @@ fn locked_raster_read(op: &ShellOperation) -> bool {
     )
 }
 fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), String> {
+    use suwop_core::immich_visibility::ImmichVisibility;
+
     let c = core(false);
     let mut locked = asset();
     locked["visibility"] = json!("locked");
@@ -1899,13 +2105,26 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
         }),
         |op| matches!(op, ShellOperation::Persist(_)),
     )?;
-    let after = c.view().immich_locked_view;
+    let view = c.view();
+    assert!(view.busy);
+    let after = view.immich_locked_view;
     assert_eq!(after.image, before.image);
+    let entries = before.entries.ok_or("locked entries")?;
+    assert!(!entries.is_empty());
+    for entry in &entries {
+        assert!(
+            entry.visibility_action.can_show_timeline && entry.visibility_action.can_show_archive
+        );
+    }
     assert_eq!(
         serde_json::to_value(after.entries).map_err(|e| e.to_string())?,
-        serde_json::to_value(before.entries).map_err(|e| e.to_string())?
+        serde_json::to_value(entries).map_err(|e| e.to_string())?
     );
     assert_eq!(after.grant_id, before.grant_id);
+    assert!(
+        c.process_event(prepare(NEXT, ImmichVisibility::Timeline))
+            .is_empty()
+    );
     if pending {
         let Effect::Io(mut read) = held.remove(0);
         assert!(locked_raster_read(&read.operation));
