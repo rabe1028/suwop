@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 5 || -z "$3" || -z "$4" || -z "$5" ]]; then
+    echo 'Usage: flowreview-capture.sh <checkout> <flows> <context> <profile> <out>' >&2
+    exit 2
+fi
+head="$(cd "$(dirname "$0")/../.." && pwd)"
+checkout="$(cd "$1" && pwd)"
+flows="$(cd "$2" && pwd)"
+context=$3
+profile=$4
+mkdir -p "$5"
+out="$(cd "$5" && pwd)"
+if [[ -n "$(ls -A "$out")" ]]; then
+    echo "flowreview capture: $out is not empty." >&2
+    exit 1
+fi
+cd "$head"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+if command -v mise > /dev/null; then PATH="$(mise bin-paths | tr '\n' ':')$PATH"; fi
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+vrt() { uv run --no-project python -m scripts.vrt.vrt "$@"; }
+EXPECTED_XCODE="$(printf 'Xcode %s\nBuild version %s' "$(vrt config xcode)" "$(vrt config xcode_build)")"
+if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
+    printf 'Select Xcode %s (%s) with DEVELOPER_DIR.\n' "$(vrt config xcode)" "$(vrt config xcode_build)" >&2
+    exit 1
+fi
+# Not a lock of its own: make vrt drives the same simulator.
+mkdir -p DerivedData
+mkdir DerivedData/VRT.lock || { echo 'Another VRT run owns DerivedData/VRT.lock.' >&2; exit 1; }
+artifacts="$checkout/DerivedData/FlowReviewArtifacts/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+runner="$checkout/VRT/UITests/FlowReviewRunner.swift"
+base_tests=""
+udid=""
+appearance=""
+cleanup() {
+    local status=$?
+    trap '' INT TERM
+    rm -f "$runner"
+    if [[ -n "$base_tests" ]]; then
+        rm -rf "$checkout/VRT/UITests"
+        mv "$base_tests" "$checkout/VRT/UITests" || status=1
+    fi
+    if [[ -n "$appearance" ]]; then xcrun simctl ui "$udid" appearance "$appearance" || status=1; fi
+    if [[ -n "$udid" ]]; then
+        vrt bounded-simctl 20 shutdown "$udid" > "$artifacts/shutdown.log" 2>&1 || status=1
+    fi
+    rmdir "$head/DerivedData/VRT.lock" || status=1
+    echo "flowreview capture logs: $artifacts"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -p "$artifacts"
+stage() {
+    local label=$1 started=$SECONDS status=0
+    shift
+    "$@" > "$artifacts/$label.log" 2>&1 || status=$?
+    echo "flowreview capture: $label $((SECONDS - started))s"
+    if [[ "$status" != 0 ]]; then
+        tail -60 "$artifacts/$label.log" >&2
+        return "$status"
+    fi
+}
+plan="$artifacts/plan.json"
+make_plan() {
+    cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+        plan "$flows" --context "$context" --profile "$profile" > "$plan"
+}
+stage plan make_plan
+planned() { plutil -extract "$1" raw -o - "$plan"; }
+if [[ "$(planned profile.platform)" != ios ]]; then
+    echo "flowreview capture: profile $profile is not an iOS profile." >&2
+    exit 1
+fi
+for key in xcode runtime device; do
+    if [[ "$(planned "toolchain.$key")" != "$(vrt config "$key")" ]]; then
+        echo "flowreview capture: the flows' toolchain $key differs from VRT/environment.json." >&2
+        exit 1
+    fi
+done
+app_sha="$(git -C "$checkout" describe --always --dirty --abbrev=40)"
+runner_sha="$(git -C "$head" describe --always --dirty --abbrev=40)"
+if [[ "$checkout" != "$head" ]]; then
+    mv "$checkout/VRT/UITests" "$artifacts/base-UITests"
+    base_tests="$artifacts/base-UITests"
+    cp -R "$head/VRT/UITests" "$checkout/VRT/UITests"
+fi
+cp tools/flowreview/runner/FlowReviewRunner.swift "$runner"
+udid="$(xcrun simctl list --json | vrt device)"
+if [[ -z "$udid" ]]; then
+    udid="$(xcrun simctl create "$(vrt name)" "$(vrt config device)" "$(vrt config runtime)")"
+fi
+stage slim simslim on "$udid" --profile VRT/simslim.json
+stage verify-profile simslim verify "$udid" --profile VRT/simslim.json --json
+appearance="$(xcrun simctl ui "$udid" appearance)"
+xcrun simctl ui "$udid" appearance "$(planned profile.appearance)"
+if clock="$(planned profile.status_bar_time 2> /dev/null)"; then
+    xcrun simctl status_bar "$udid" override --time "$clock"
+fi
+in_checkout() { (cd "$checkout" && "$@"); }
+stage rust-simulator in_checkout bash scripts/apple/build-rust-apple.sh --simulator
+stage project in_checkout xcodegen generate
+run_plan() {
+    TEST_RUNNER_FLOWREVIEW_PLAN="$plan" TEST_RUNNER_FLOWREVIEW_OUT="$out" \
+        TEST_RUNNER_FLOWREVIEW_APP_SHA="$app_sha" TEST_RUNNER_FLOWREVIEW_RUNNER_SHA="$runner_sha" \
+        xcodebuild -clonedSourcePackagesDirPath "$checkout/DerivedData/SourcePackages" \
+        -project "$checkout/Suwop.xcodeproj" -scheme SuwopVRT \
+        -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$checkout/DerivedData/FlowReview" \
+        -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+        -testLanguage "$(planned profile.language)" -testRegion "$(planned profile.region)" \
+        CODE_SIGNING_ALLOWED=NO -only-testing:SuwopVRTUI/FlowReviewRunner/testPlan \
+        -resultBundlePath "$artifacts/Tests.xcresult" test
+}
+stage capture run_plan
+if [[ ! -f "$out/trace.json" ]]; then
+    echo "flowreview capture: the runner wrote no trace; see $artifacts/capture.log." >&2
+    exit 1
+fi
+echo "flowreview capture: trace in $out"

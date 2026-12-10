@@ -7,7 +7,7 @@ Run Python helpers as modules from the checkout root, for example `uv run --no-p
 | Directory | What it owns | Entry points |
 |---|---|---|
 | `apple/` | Rust Apple slices (build, stamp, equivalent-artifact restore) and simulator test products | `make apple-core`, `make apple-build`, `make simulator-products`; CI release-slice and setup-ci steps |
-| `vrt/` | Visual regression runs, CI lane selection and aggregation, XCTest inventory, recorded fixtures | `make vrt`, `make vrt-record`, `make vrt-capture`, `make vrt-ci-host`, `make vrt-ci-ui-%` |
+| `vrt/` | Visual regression runs, CI lane selection and aggregation, XCTest inventory, recorded fixtures, flowreview trace capture | `make vrt`, `make vrt-record`, `make vrt-capture`, `make vrt-ci-host`, `make vrt-ci-ui-%`, `make flowreview-capture CONTEXT=<id> PROFILE=<id> OUT=<empty dir> [CHECKOUT=<base checkout>] [FLOWS=<dir>]` |
 | `acceptance/` | Native acceptance: PhotoKit, authorization, provider config, host logic, macOS hostless suites, protected Live and Private Video | `make apple-native-test`, `make apple-photo-authorization-test`, `make immich-provider-config-test`, `make host-logic-test`, `make private-live-mac-test`, `make private-video-mac-test`, `make apple-ci-verify`, `make test-swift` |
 | `immich/` | Real-server integration: Compose preflight, bootstrap, parallel workers, image pulls, live-graph query | `make integration`; Immich parallel workflow |
 | `codegen/` | Swift DTO generation and drift check, Core ML conversion, tokenizer packing | `make generate-types`, `make check-generated`, `make coreml-models` |
