@@ -7,6 +7,22 @@ fi
 head="$(cd "$(dirname "$0")/../.." && pwd)"
 checkout="$(cd "$1" && pwd)"
 flows="$(cd "$2" && pwd)"
+runner_path="$checkout/VRT/UITests/FlowReviewRunner.swift"
+require_runner_absent() {
+    if [[ -e "$runner_path" || -L "$runner_path" ]]; then
+        echo "flowreview capture: $runner_path already exists; an interrupted capture may have left it." >&2
+        exit 1
+    fi
+}
+require_runner_absent
+if [[ "$checkout" != "$head" ]]; then
+    base_status="$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=all)"
+    base_status+="$(git --no-optional-locks -C "$checkout" status --porcelain --ignored --untracked-files=all -- VRT/UITests)"
+    if [[ -n "$base_status" ]]; then
+        echo "flowreview capture: base checkout $checkout has uncommitted changes or ignored files in VRT/UITests." >&2
+        exit 1
+    fi
+fi
 context=$3
 profile=$4
 mkdir -p "$5"
