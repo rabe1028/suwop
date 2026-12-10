@@ -185,7 +185,7 @@ fn start(model: &mut Model) -> Command<crate::app::Effect, Event> {
     };
     if model.organization_reference.is_none()
         || model.protection.membership_uncertain
-        || model.immich_visibility.persistence_uncertain
+        || model.immich_durable.visibility.uncertain
     {
         return Command::done();
     }

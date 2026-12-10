@@ -136,7 +136,7 @@ pub(crate) fn view(model: &Model) -> Option<ImmichLiveResourcesView> {
     let a = model.immich_live_resources.authority.as_ref()?;
     a.valid().ok()?;
     crate::immich_locked::visibility_session(model, &a.session.grant_id, &a.session.scene_id)?;
-    if model.protection.membership_uncertain || model.immich_visibility.persistence_uncertain {
+    if model.protection.membership_uncertain || model.immich_durable.visibility.uncertain {
         return None;
     }
     let mut view = model.immich_live_resources.view.clone()?;
@@ -182,7 +182,7 @@ pub(crate) fn update(
         )),
         Event::ImmichLiveResourcesInspected { completion } => {
             let admitted = completion.authority.valid().is_ok()
-                && !model.immich_visibility.persistence_uncertain
+                && !model.immich_durable.visibility.uncertain
                 && !model.protection.membership_uncertain
                 && crate::immich_locked::visibility_session(
                     model,

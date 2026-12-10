@@ -294,10 +294,10 @@ pub(crate) fn finish_refresh(
             == expected_generation
         && origin.accepts(model, &result)
         && !model.protection.membership_uncertain
-        && !model.immich_visibility.persistence_uncertain;
+        && !model.immich_durable.visibility.uncertain;
     if !admitted {
         if result.refresh_persist_issued && security_differs(&model.state, &result.state) {
-            model.immich_visibility.persistence_uncertain = true;
+            model.immich_durable.visibility.uncertain = true;
             model
                 .protection
                 .denied

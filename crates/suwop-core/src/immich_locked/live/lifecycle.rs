@@ -10,7 +10,7 @@ fn binding_current(model: &Model, b: &Binding) -> bool {
         && epoch(&model.immich_locked) == b.pending.generation
         && model.immich_locked.grant_id.as_ref() == Some(&b.pending.grant_id)
         && model.immich_locked.scene_id.as_ref() == Some(&b.pending.scene_id)
-        && !model.immich_visibility.persistence_uncertain
+        && !model.immich_durable.visibility.uncertain
         && !crate::immich_locked::live_metadata_denied(model, &b.pending.parent_key)
         && !crate::immich_locked::live_metadata_denied(model, &b.pending.motion_key)
         && if b.kernel.as_ref().is_some_and(PairCoordinator::is_published) {
