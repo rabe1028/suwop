@@ -60,8 +60,7 @@ extension ShellOperation {
         case `inspectCurrentImage`
         case `inspectCurrentMediaFile`
         case `inspectImageEncoding`
-        case `inspectImmichLockedLiveStorage`
-        case `inspectImmichLockedVideoStorage`
+        case `inspectImmichLockedMediaStorage`
         case `ordinaryLivePairReadHttp`
         case `persist`
         case `persistIfCurrent`
@@ -74,8 +73,7 @@ extension ShellOperation {
         case `publishImmichLockedLive`
         case `publishOrdinaryLivePairImage`
         case `publishStagedImage`
-        case `quiesceImmichLockedLive`
-        case `quiesceImmichLockedVideo`
+        case `quiesceImmichLockedMedia`
         case `randomId`
         case `readCredential`
         case `readImmichLockedLiveMember`
@@ -86,24 +84,21 @@ extension ShellOperation {
         case `readStateVersioned`
         case `releaseAllStagedImages`
         case `releaseImmichLockedLive`
-        case `releaseImmichLockedLives`
+        case `releaseImmichLockedMediaGeneration`
         case `releaseImmichLockedVideo`
-        case `releaseImmichLockedVideos`
         case `releaseImportStaging`
         case `releaseOrdinaryLivePairImage`
         case `releaseStagedImage`
         case `removeAmazonCredential`
         case `removeCredential`
         case `renderCurrentImage`
-        case `renewImmichLockedLiveAcquisition`
-        case `renewImmichLockedVideoAcquisition`
+        case `renewImmichLockedMediaAcquisition`
         case `resolveImportResource`
         case `retireImmichLockedVideoPending`
         case `saveCredential`
         case `scheduleImmichLockedCheck`
         case `scheduleImmichLockedExpiry`
-        case `scheduleImmichLockedLiveAcquisitionExpiry`
-        case `scheduleImmichLockedVideoAcquisitionExpiry`
+        case `scheduleImmichLockedMediaAcquisitionExpiry`
         case `shareFiles`
         case `sharingWorkspace`
         case `stageImportFiles`
@@ -126,9 +121,8 @@ extension ShellOperation {
         "readStateVersioned",
         "releaseAllStagedImages",
         "releaseImmichLockedLive",
-        "releaseImmichLockedLives",
+        "releaseImmichLockedMediaGeneration",
         "releaseImmichLockedVideo",
-        "releaseImmichLockedVideos",
         "releaseImportStaging",
         "releaseOrdinaryLivePairImage",
         "releaseStagedImage",
@@ -1811,7 +1805,7 @@ public struct ImmichLockedVideoAccess: Codable, Sendable {
     }
 }
 
-public struct ImmichLockedVideoAcquisitionLease: Codable, Sendable {
+public struct ImmichLockedVideoAcquisitionLease: Codable, Sendable, Equatable {
     public var deadlineUnixMilliseconds: Int64
     public var extensionMilliseconds: Int64
     public var leaseID: Int64
@@ -2616,6 +2610,193 @@ public struct LiveResourceReadFact: Codable, Sendable {
 public enum LiveResourceRole: String, Codable, CaseIterable, Sendable {
     case `parent`
     case `motion`
+}
+
+public struct LockedMediaInspectionVideoData: Codable, Sendable {
+    public var pending: ImmichLockedVideoPending
+    public init(pending: ImmichLockedVideoPending) {
+        self.pending = pending
+    }
+    private enum CodingKeys: String, CodingKey { case pending }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["pending"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pending = try values.decode(ImmichLockedVideoPending.self, forKey: .pending)
+    }
+}
+
+public struct LockedMediaInspectionLiveData: Codable, Sendable {
+    public var pending: ImmichLockedLivePending
+    public var quoteDeadlineUnixMilliseconds: Int64
+    public var remainingMilliseconds: Int64
+    public init(pending: ImmichLockedLivePending, quoteDeadlineUnixMilliseconds: Int64, remainingMilliseconds: Int64) {
+        self.pending = pending
+        self.quoteDeadlineUnixMilliseconds = quoteDeadlineUnixMilliseconds
+        self.remainingMilliseconds = remainingMilliseconds
+    }
+    private enum CodingKeys: String, CodingKey { case pending, quoteDeadlineUnixMilliseconds, remainingMilliseconds }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["pending", "quoteDeadlineUnixMilliseconds", "remainingMilliseconds"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pending = try values.decode(ImmichLockedLivePending.self, forKey: .pending)
+        quoteDeadlineUnixMilliseconds = try values.decode(Int64.self, forKey: .quoteDeadlineUnixMilliseconds)
+        remainingMilliseconds = try values.decode(Int64.self, forKey: .remainingMilliseconds)
+    }
+}
+
+public enum LockedMediaInspection: Codable, Sendable {
+    case `video`(LockedMediaInspectionVideoData)
+    case `live`(LockedMediaInspectionLiveData)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "video":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .video(try values.decode(LockedMediaInspectionVideoData.self, forKey: .data))
+        case "live":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .live(try values.decode(LockedMediaInspectionLiveData.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .video(data):
+            try values.encode("video", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .live(data):
+            try values.encode("live", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public enum LockedMediaKind: String, Codable, CaseIterable, Sendable {
+    case `video`
+    case `live`
+}
+
+public enum LockedMediaPending: Codable, Sendable {
+    case `video`(ImmichLockedVideoPending)
+    case `live`(ImmichLockedLivePending)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "video":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .video(try values.decode(ImmichLockedVideoPending.self, forKey: .data))
+        case "live":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .live(try values.decode(ImmichLockedLivePending.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .video(data):
+            try values.encode("video", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .live(data):
+            try values.encode("live", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public struct LockedMediaQuiescenceVideoData: Codable, Sendable {
+    public var pending: ImmichLockedVideoPending?
+    public init(pending: ImmichLockedVideoPending? = nil) {
+        self.pending = pending
+    }
+    private enum CodingKeys: String, CodingKey { case pending }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["pending"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pending = try values.decodeIfPresent(ImmichLockedVideoPending.self, forKey: .pending)
+    }
+}
+
+public struct LockedMediaQuiescenceLiveData: Codable, Sendable {
+    public var pending: ImmichLockedLivePending?
+    public init(pending: ImmichLockedLivePending? = nil) {
+        self.pending = pending
+    }
+    private enum CodingKeys: String, CodingKey { case pending }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["pending"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pending = try values.decodeIfPresent(ImmichLockedLivePending.self, forKey: .pending)
+    }
+}
+
+public enum LockedMediaQuiescence: Codable, Sendable {
+    case `video`(LockedMediaQuiescenceVideoData)
+    case `live`(LockedMediaQuiescenceLiveData)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "video":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .video(try values.decode(LockedMediaQuiescenceVideoData.self, forKey: .data))
+        case "live":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .live(try values.decode(LockedMediaQuiescenceLiveData.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .video(data):
+            try values.encode("video", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .live(data):
+            try values.encode("live", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public enum LockedMediaTicket: Codable, Sendable {
+    case `video`(ImmichLockedVideoTicket)
+    case `live`(ImmichLockedLiveTicket)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "video":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .video(try values.decode(ImmichLockedVideoTicket.self, forKey: .data))
+        case "live":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .live(try values.decode(ImmichLockedLiveTicket.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .video(data):
+            try values.encode("video", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .live(data):
+            try values.encode("live", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
 }
 
 public enum Media: String, Codable, CaseIterable, Sendable {

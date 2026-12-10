@@ -29,7 +29,7 @@ import SuwopShell
             if fail {
                 throw SuwopError("Synthetic first exact unlink failure")
             }
-            try PrivateVideoFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         }
         source = try PrivateLiveManagerFixture(
             motionVisibility: kind == .capture ? "locked" : "hidden",

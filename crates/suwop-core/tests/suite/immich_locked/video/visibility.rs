@@ -21,6 +21,16 @@ fn lock_and_play() -> Result<(Core<Suwop>, Shell), String> {
     assert!(core.view().immich_locked_view.video.is_some());
     Ok((core, shell))
 }
+fn is_video_quiescence(op: &ShellOperation) -> bool {
+    matches!(
+        op,
+        ShellOperation::QuiesceImmichLockedMedia {
+            owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Video { .. },
+            ..
+        }
+    )
+}
+
 #[test]
 fn selected_video_lock_and_explicit_restore_use_one_selected_write_each() -> Result<(), String> {
     for destination in [ImmichVisibility::Timeline, ImmichVisibility::Archive] {
@@ -107,15 +117,15 @@ fn confirmed_change_waits_for_exact_video_quiescence_before_any_new_intent() -> 
         &core,
         &mut shell,
         core.process_event(prepare(NEXT, ImmichVisibility::Timeline)),
-        |op| matches!(op, ShellOperation::QuiesceImmichLockedVideo { .. }),
+        is_video_quiescence,
     )?;
     assert!(core.view().immich_locked_view.video.is_none());
     assert_eq!(shell.persist_calls, before);
     assert_eq!(shell.writes, 1);
     let Effect::Io(mut held) = held;
-    let ShellOperation::QuiesceImmichLockedVideo {
+    let ShellOperation::QuiesceImmichLockedMedia {
+        owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Video { pending },
         key: selected,
-        pending,
     } = &held.operation
     else {
         return Err("barrier".into());
@@ -230,7 +240,14 @@ fn pause_video_quote(
             scene_id: SCENE.into(),
             request_id: request_id.into(),
         }),
-        |op| matches!(op, ShellOperation::InspectImmichLockedVideoStorage { .. }),
+        |op| {
+            matches!(
+                op,
+                ShellOperation::InspectImmichLockedMediaStorage {
+                    inspection: suwop_core::immich_locked::media::LockedMediaInspection::Video { .. }
+                }
+            )
+        },
     )
 }
 
@@ -281,12 +298,13 @@ fn confirmed_video_change_captures_preinspect_pending_and_late_quote_cannot_star
             },
         )
         .map_err(|_| "confirmation")?;
-    let barrier = pause_before(&core, &mut shell, effects, |op| {
-        matches!(op, ShellOperation::QuiesceImmichLockedVideo { .. })
-    })?;
+    let barrier = pause_before(&core, &mut shell, effects, is_video_quiescence)?;
     let Effect::Io(barrier) = barrier;
-    let ShellOperation::QuiesceImmichLockedVideo {
-        pending: Some(pending),
+    let ShellOperation::QuiesceImmichLockedMedia {
+        owner:
+            suwop_core::immich_locked::media::LockedMediaQuiescence::Video {
+                pending: Some(pending),
+            },
         ..
     } = &barrier.operation
     else {
@@ -419,7 +437,7 @@ fn closing_during_quiescence_never_turns_teardown_ack_into_write_authority() -> 
         &core,
         &mut shell,
         core.process_event(prepare(NEXT, ImmichVisibility::Timeline)),
-        |op| matches!(op, ShellOperation::QuiesceImmichLockedVideo { .. }),
+        is_video_quiescence,
     )?;
     shell.run(&core, Event::CloseImmichLocked)?;
     let Effect::Io(mut held) = held;

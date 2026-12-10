@@ -256,9 +256,14 @@ final class PrivateVideoQuiescenceTests: XCTestCase {
     @MainActor private func quiesce(
         _ fixture: PrivateVideoFixture, key: AssetKey, pending: ImmichLockedVideoPending?
     ) async throws {
-        let data: JSONValue = try .object(["key": .from(key), "pending": .from(pending)])
+        let data: JSONValue = try .object([
+            "key": .from(key), "owner": .from(LockedMediaQuiescence.video(.init(pending: pending))),
+        ])
+        guard case let .video(effect) = try AppleShellRoute.LockedMedia.quiesce.decode(data) else {
+            throw CancellationError()
+        }
         _ = try await ImmichLockedVideoEffects.execute(
-            .quiesceImmichLockedVideo, data: data, access: fixture.shell.immichLockedVideoAccess, receivedAt: .init()
+            effect, access: fixture.shell.immichLockedVideoAccess, receivedAt: .init()
         )
     }
 

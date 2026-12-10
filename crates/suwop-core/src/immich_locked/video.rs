@@ -330,12 +330,7 @@ pub(crate) fn quiesce_visibility(
         .pending
         .clone()
         .filter(|p| &p.key == key);
-    let cleanup = if pending.is_some() {
-        stop(model)
-    } else {
-        Command::done()
-    };
-    (pending, cleanup)
+    super::media::quiesce(model, pending, false, stop)
 }
 pub(crate) fn reconcile(model: &mut Model) -> Command<crate::app::Effect, Event> {
     if model

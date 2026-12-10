@@ -116,10 +116,16 @@ private final class ArchiveABI {
             let request = pending.removeFirst()
             let operation = try #require(request.effect["Io"])
             let value = try reply(operation)
+            let media = try operation.lockedMediaEffect()
+            let isLiveQuiesce = if case .live(.quiesce) = media {
+                true
+            } else {
+                false
+            }
             pending += try bridge.call(1, input: .object([
                 "id": .number(Double(request.id)), "response": .object([
                     "value": value,
-                    "error": operation.type == "quiesceImmichLockedLive" && failLiveJoin
+                    "error": isLiveQuiesce && failLiveJoin
                         ? .from(ShellFailure.failed("Exact Live JOIN failed")) : .null,
                 ]),
             ])).decode([EffectRequest].self)
@@ -145,16 +151,7 @@ private final class ArchiveABI {
         case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "archive-library", access: .full))
         case "capturePrivateMediaKey", "drainCapturedPrivateMedia":
             return try capturedMedia(operation.type, data: data)
-        case "quiesceImmichLockedLive":
-            #expect(try data["key"].decode(AssetKey.self) == key)
-            #expect(try data["pending"].decode(ImmichLockedLivePending?.self) == nil)
-            let before = try #require(prepareBaseline)
-            #expect(writes == before.writes && puts == before.puts)
-            #expect(prompts.count == before.confirmations + 1)
-            liveJoins += 1
-            liveJoinAcknowledged = !failLiveJoin
-            writeOrder.append("quiesce-live")
-            return .null
+        case "quiesceImmichLockedMedia": return try acknowledgeLiveQuiescence(operation)
         case "confirmImmichArchive":
             writeOrder.append("confirm")
             try prompts.append(data["prompt"].decode(ImmichArchivePrompt.self))
@@ -162,6 +159,20 @@ private final class ArchiveABI {
         case "http": return try .from(http(data.decode(HttpRequest.self)))
         default: throw SuwopError("Unexpected ordinary archive ABI effect: " + operation.type)
         }
+    }
+
+    private func acknowledgeLiveQuiescence(_ operation: ShellOperation) throws -> JSONValue {
+        guard case let .live(.quiesce(selected, pending)) = try operation.lockedMediaEffect()
+        else { throw CancellationError() }
+        #expect(selected == key)
+        #expect(pending == nil)
+        let before = try #require(prepareBaseline)
+        #expect(writes == before.writes && puts == before.puts)
+        #expect(prompts.count == before.confirmations + 1)
+        liveJoins += 1
+        liveJoinAcknowledged = !failLiveJoin
+        writeOrder.append("quiesce-live")
+        return .null
     }
 
     private func http(_ request: HttpRequest) throws -> HttpResponse {

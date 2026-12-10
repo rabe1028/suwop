@@ -47,23 +47,8 @@ private final class VisibilityABI {
                 try confirmations.append(data["prompt"].decode(ImmichVisibilityPrompt.self))
                 writeOrder.append("confirm")
                 return .bool(accept)
-            case "quiesceImmichLockedVideo":
-                #expect(try data["key"].decode(AssetKey.self) == key)
-                #expect(try data["pending"].decode(ImmichLockedVideoPending?.self) == nil)
-                #expect(!driver.saved.immichVisibilityOperations.contains { $0.key == key && $0.outcome == .unknown })
-                #expect(puts == 0)
-                videoJoinAcknowledged = true
-                writeOrder.append("quiesce-video")
-                return .null
-            case "quiesceImmichLockedLive":
-                #expect(try data["key"].decode(AssetKey.self) == key)
-                #expect(try data["pending"].decode(ImmichLockedLivePending?.self) == nil)
-                #expect(videoJoinAcknowledged, "Locked writes must complete VIDEO JOIN first")
-                #expect(!driver.saved.immichVisibilityOperations.contains { $0.key == key && $0.outcome == .unknown })
-                #expect(puts == 0)
-                liveJoinAcknowledged = !failLiveJoin
-                writeOrder.append("quiesce-live")
-                return .null
+            case "quiesceImmichLockedMedia":
+                return try acknowledgeQuiescence(operation)
             case "persist":
                 let saved = try data.decode(SavedLibrary.self)
                 let existingIDs = Set(driver.saved.immichVisibilityOperations.map(\.id))
@@ -81,10 +66,32 @@ private final class VisibilityABI {
             }
         }
         driver.effectError = { [weak self] operation in
-            operation.type == "quiesceImmichLockedLive" && self?.failLiveJoin == true
-                ? "Exact Live JOIN failed" : nil
+            if case .live(.quiesce) = try? operation.lockedMediaEffect(), self?.failLiveJoin == true {
+                return "Exact Live JOIN failed"
+            }
+            return nil
         }
         driver.httpReply = { [weak self] request in try self?.http(request) }
+    }
+
+    private func acknowledgeQuiescence(_ operation: ShellOperation) throws -> JSONValue {
+        #expect(!driver.saved.immichVisibilityOperations.contains { $0.key == key && $0.outcome == .unknown })
+        #expect(puts == 0)
+        switch try operation.lockedMediaEffect() {
+        case let .video(.quiesce(selected, pending)):
+            #expect(selected == key)
+            #expect(pending == nil)
+            videoJoinAcknowledged = true
+            writeOrder.append("quiesce-video")
+        case let .live(.quiesce(selected, pending)):
+            #expect(selected == key)
+            #expect(pending == nil)
+            #expect(videoJoinAcknowledged, "Locked writes must complete VIDEO JOIN first")
+            liveJoinAcknowledged = !failLiveJoin
+            writeOrder.append("quiesce-live")
+        default: throw CancellationError()
+        }
+        return .null
     }
 
     func prepare(_ to: ImmichVisibility, id: String = "55555555-5555-4555-8555-555555555555") throws {

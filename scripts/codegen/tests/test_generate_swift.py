@@ -69,6 +69,16 @@ class GenerateSwiftTests(unittest.TestCase):
             "    }\n}\n",
         )
 
+    def test_marked_dto_has_synthesized_equality(self):
+        lease = {
+            "type": "object",
+            "properties": {"leaseID": {"type": "integer"}},
+            "required": ["leaseID"],
+            "x-suwop-swift-equatable": True,
+        }
+        swift = generator.generate({"$defs": {"Lease": lease}})
+        self.assertIn("public struct Lease: Codable, Sendable, Equatable {", swift)
+
     def test_tagged_unit_reference_inline_payload_and_wire_names_are_typed(self):
         text = generator.generate(tagged())
         self.assertIn("case `empty`", text)

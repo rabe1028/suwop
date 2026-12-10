@@ -18,12 +18,27 @@ extension AppleShell {
         switch type {
         case let .live(type):
             return try await ImmichLockedLiveEffects.execute(
-                type, data: data, access: immichLockedLiveAccess, receivedAt: receipt
+                type, data: data, access: immichLockedLiveAccess
             )
         case let .video(type):
             return try await ImmichLockedVideoEffects.execute(
-                type, data: data, access: immichLockedVideoAccess, receivedAt: receipt
+                type, data: data, access: immichLockedVideoAccess
             )
+        case let .media(route):
+            switch try route.decode(data) {
+            case let .video(effect):
+                return try await ImmichLockedVideoEffects.execute(
+                    effect,
+                    access: immichLockedVideoAccess,
+                    receivedAt: receipt
+                )
+            case let .live(effect):
+                return try await ImmichLockedLiveEffects.execute(
+                    effect,
+                    access: immichLockedLiveAccess,
+                    receivedAt: receipt
+                )
+            }
         case .scheduleImmichLockedExpiry, .scheduleImmichLockedCheck:
             try immichLockedTimerEffect?(ImmichLockedTimer(
                 expiry: type == .scheduleImmichLockedExpiry,

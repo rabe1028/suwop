@@ -97,8 +97,8 @@ final class PrivateMediaCapturedPendingTests: XCTestCase {
         do {
             let model = try await fixture.start()
             fixture.before = { operation in
-                if operation.type == "inspectImmichLockedLiveStorage", pending == nil {
-                    pending = try (operation.data ?? .null)["pending"].decode(ImmichLockedLivePending.self)
+                if case let .live(.inspect(inspection)) = try operation.lockedMediaEffect(), pending == nil {
+                    pending = inspection.pending
                     await gate.wait()
                 }
             }
@@ -215,7 +215,7 @@ final class PrivateMediaCapturedPendingTests: XCTestCase {
             if failed {
                 throw CancellationError()
             }
-            try PrivateLiveFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         do {
             let model = try await fixture.start()

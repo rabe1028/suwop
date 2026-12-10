@@ -9,7 +9,9 @@ final class BridgeJSONValueTests: XCTestCase {
             for generation in [0, 1, 37, 4_294_967_295] {
                 let bytes = Data("""
                 {"error":null,"value":[
-                    {"id":1,"effect":{"Io":{"type":"releaseImmichLockedVideos","data":{"generation":\(generation)}}}},
+                    {"id":1,"effect":{"Io":{"type":"releaseImmichLockedMediaGeneration","data":{
+                        "kind":"video","retryCleanup":false,"generation":\(generation)
+                    }}}},
                     {"id":2,"effect":{"Io":{"type":"scheduleImmichLockedCheck","data":{
                         "grantID":"synthetic-grant","generation":\(generation),"leaseID":1,
                         "milliseconds":20000
@@ -21,7 +23,7 @@ final class BridgeJSONValueTests: XCTestCase {
                 let envelope = try Wire.decoder().decode(JSONValue.self, from: bytes)
                 let effects = try envelope["value"].decode([EffectRequest].self)
                 XCTAssertEqual(effects.count, 4)
-                for (index, name) in ["releaseImmichLockedVideos", "scheduleImmichLockedCheck"].enumerated() {
+                for (index, name) in ["releaseImmichLockedMediaGeneration", "scheduleImmichLockedCheck"].enumerated() {
                     let operation = try XCTUnwrap(effects[index].effect["Io"])
                     XCTAssertEqual(operation.type, name)
                     guard case let .number(actual) = operation.data?["generation"] ?? .null else {

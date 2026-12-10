@@ -173,8 +173,14 @@ import SuwopShell
         let data = operation.data ?? .null
         if case let .immichLocked(.live(route)) = operation.kind?.appleShellRoute {
             return try await ImmichLockedLiveEffects.execute(
-                route, data: data, access: manager, receivedAt: operation.receipt
+                route, data: data, access: manager
             )
+        }
+        switch try operation.lockedMediaEffect() {
+        case let .live(effect):
+            return try await ImmichLockedLiveEffects.execute(effect, access: manager, receivedAt: operation.receipt)
+        case .video(.release): return .null
+        case .video, nil: break
         }
         switch operation.type {
         case "readState": return try .from(saved)
@@ -196,7 +202,7 @@ import SuwopShell
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
             try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
-        case "releaseStagedImage", "releaseAllStagedImages", "releaseImmichLockedVideos":
+        case "releaseStagedImage", "releaseAllStagedImages":
             // This isolated component runner instantiates no raster or VIDEO owners/work.
             return .null
         default: throw SuwopError("Unexpected native Live fixture effect")

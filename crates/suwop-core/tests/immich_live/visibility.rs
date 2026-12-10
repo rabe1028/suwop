@@ -423,7 +423,10 @@ impl LiveVisibilityShell<'_> {
                 // This server fixture has no native consumers; unit is not JOIN evidence.
                 Ok(Value::Null)
             }
-            ShellOperation::QuiesceImmichLockedLive { pending, .. } => {
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { pending },
+                ..
+            } => {
                 // This real-server fixture has no native paired consumers. This
                 // unit ACK is not evidence of process-wide native JOIN.
                 if pending.is_some() {
@@ -431,7 +434,10 @@ impl LiveVisibilityShell<'_> {
                 }
                 Ok(Value::Null)
             }
-            ShellOperation::QuiesceImmichLockedVideo { .. }
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Video { .. },
+                ..
+            }
             | ShellOperation::ReleaseStagedImage {
                 authority: StagedImageAuthorityKind::ImmichLocked,
                 ..

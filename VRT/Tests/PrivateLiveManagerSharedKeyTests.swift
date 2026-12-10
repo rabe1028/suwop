@@ -145,7 +145,7 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         _ matrix: PrivateLiveManagerMatrix, captured capture: PrivateLiveManagerCapture
     ) async throws {
         matrix.replacement.before = { operation in
-            if operation.type == "inspectImmichLockedLiveStorage" {
+            if case .live(.inspect) = try operation.lockedMediaEffect() {
                 await matrix.newInspect.wait()
             }
         }
@@ -214,7 +214,7 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         quiescenceAck: PrivateLiveManagerHold? = nil
     ) {
         fixture.after = { operation, response in
-            if operation.type == "quiesceImmichLockedLive" {
+            if case .live(.quiesce) = try operation.lockedMediaEffect() {
                 await quiescenceAck?.wait()
                 return
             }

@@ -191,10 +191,13 @@ impl<'a> Shell<'a> {
             ShellOperation::Http(r) => self.http(r),
             ShellOperation::ReadState => Ok(self.journal.clone()),
             ShellOperation::ReadCredential { .. } => Err("unexpected pair credential read".into()),
-            ShellOperation::InspectImmichLockedLiveStorage {
-                pending,
-                quote_deadline_unix_milliseconds,
-                remaining_milliseconds,
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection:
+                    suwop_core::immich_locked::media::LockedMediaInspection::Live {
+                        pending,
+                        quote_deadline_unix_milliseconds,
+                        remaining_milliseconds,
+                    },
             } => {
                 assert!((1..=30_000).contains(remaining_milliseconds));
                 assert_eq!(pending.parent_key, self.fixture.key());
@@ -240,8 +243,14 @@ impl<'a> Shell<'a> {
                 }
                 Ok(json!({"pending":pending,"pairLeaseID":pair_lease_id}))
             }
-            ShellOperation::ReleaseImmichLockedLives { .. }
-            | ShellOperation::ScheduleImmichLockedLiveAcquisitionExpiry { .. }
+            ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: suwop_core::immich_locked::media::LockedMediaKind::Live,
+                ..
+            }
+            | ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: suwop_core::immich_locked::media::LockedMediaPending::Live(_),
+                ..
+            }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. }
             | ShellOperation::ReleaseStagedImage {

@@ -261,9 +261,9 @@ pub(crate) async fn apply_quiesced(
         if prepared.operation.kind == super::ImmichVisibilityOperationKind::LockedTransition {
             crate::app::io(
                 ctx,
-                crate::app::ShellOperation::QuiesceImmichLockedVideo {
+                crate::app::ShellOperation::QuiesceImmichLockedMedia {
+                    owner: crate::immich_locked::media::LockedMediaQuiescence::Video { pending },
                     key: prepared.operation.key.clone(),
-                    pending,
                 },
             )
             .await
@@ -274,9 +274,11 @@ pub(crate) async fn apply_quiesced(
         if video_quiet.is_ok() && prepared.capability.valid().is_ok() {
             crate::app::io(
                 ctx,
-                crate::app::ShellOperation::QuiesceImmichLockedLive {
+                crate::app::ShellOperation::QuiesceImmichLockedMedia {
+                    owner: crate::immich_locked::media::LockedMediaQuiescence::Live {
+                        pending: live_pending,
+                    },
                     key: prepared.operation.key.clone(),
-                    pending: live_pending,
                 },
             )
             .await

@@ -139,7 +139,7 @@ final class PrivateLiveManagerTests: XCTestCase {
             var held: CheckedContinuation<Void, Never>?
             defer { held?.resume() }
             fixture.before = { operation in
-                if operation.type == "inspectImmichLockedLiveStorage" {
+                if case .live(.inspect) = try operation.lockedMediaEffect() {
                     await withCheckedContinuation { held = $0 }
                 }
             }
@@ -258,13 +258,13 @@ final class PrivateLiveManagerTests: XCTestCase {
             // Live release fails first; only then does VIDEO inspection start and wait on the same unconfirmed JOIN.
             // Only the inspection's own failure proves the VIDEO consumer was rejected. Finishing the Live operation
             // after the release failure alone lets that pending inspection proceed and race fixture teardown.
-            let rejected = video
-                ? ["inspectImmichLockedVideoStorage"]
-                : ["releaseImmichLockedLive", "inspectImmichLockedVideoStorage", "readStagedImage"]
             // Observe the real effect pipeline; this is not a manually invoked callback or fake ACK.
+            let earlierVideoFailures = fixture.videoInspectionFailures
+            let otherRejections = ["releaseImmichLockedLive", "readStagedImage"]
             let observer = Task { @MainActor in
                 while !Task.isCancelled {
-                    if fixture.failures.contains(where: rejected.contains) {
+                    let videoRejected = fixture.videoInspectionFailures > earlierVideoFailures
+                    if videoRejected || (!video && fixture.failures.contains(where: otherRejections.contains)) {
                         failed.fulfill()
                         return
                     }
@@ -388,7 +388,7 @@ extension PrivateLiveManagerTests {
                 }
             }
             fixture.after = { operation, response in
-                if operation.type == "renewImmichLockedLiveAcquisition" {
+                if case .live(.renew) = try operation.lockedMediaEffect() {
                     await withCheckedContinuation { acknowledgement = $0 }
                 } else if operation.type == "readImmichLockedLiveMember" {
                     result = try response.decode(ImmichLockedLiveOriginal.self)
@@ -423,7 +423,7 @@ extension PrivateLiveManagerTests {
         let fail = OSAllocatedUnfairLock(initialState: true)
         let fixture = try PrivateLiveManagerFixture(unlink: { directory in
             guard !fail.withLock({ $0 }) else { throw CancellationError() }
-            try PrivateLiveFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         var held: CheckedContinuation<Void, Never>?
         defer { held?.resume() }
@@ -519,7 +519,7 @@ extension PrivateLiveManagerTests {
             var held: CheckedContinuation<Void, Never>?
             defer { held?.resume() }
             fixture.before = { operation in
-                if operation.type == "inspectImmichLockedLiveStorage" {
+                if case .live(.inspect) = try operation.lockedMediaEffect() {
                     await withCheckedContinuation { held = $0 }
                 }
             }
