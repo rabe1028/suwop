@@ -21,7 +21,7 @@ final class ImmichArchiveRevocationTests: XCTestCase {
                 NativeScenePresentationAnchors.shared.unregister(sceneID: owner, window: host.window)
                 host.close()
             }
-            fixture.shell.archiveAccess.confirmationEffect = nil
+            fixture.shell.presentArchiveConfirmation = fixture.shell.archiveConfirmation.present
             // Closing A retains its actual active phase; Prepare must acquire A atomically itself.
             let beforeClose = try await fixture.runtime.snapshot().revision
             model.immichArchive.close(sceneID: owner)

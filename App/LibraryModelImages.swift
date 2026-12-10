@@ -2,6 +2,12 @@ import Foundation
 import SuwopShell
 
 extension LibraryModel {
+    static func cachedRaster(
+        _: AssetKey, _ id: NSString, _ cache: NSCache<NSString, PlatformImage>
+    ) -> PlatformImage? {
+        cache.object(forKey: id)
+    }
+
     func validatePreview(_ id: String, key: AssetKey, generation: UUID) throws {
         try Task.checkCancellation()
         guard generation == thumbnailGeneration, view?.previewSources[id] == key else {
@@ -152,7 +158,7 @@ extension LibraryModel {
         let cacheKey = previewIdentifier(photo) as NSString
         let cache = preview ? previews : thumbnails
         let image: PlatformImage
-        if let cached = cachedOrdinaryImage(key, cacheKey: cacheKey, cache: cache) {
+        if let cached = cachedImage(key, cacheKey, cache) {
             image = cached
         } else {
             guard fetch else { throw CancellationError() }
@@ -162,19 +168,6 @@ extension LibraryModel {
         try validatePreview(photo.id, key: key, generation: generation)
         cache.setObject(image, forKey: cacheKey, cost: decodedCost(image))
         return image
-    }
-
-    private func cachedOrdinaryImage(
-        _ key: AssetKey,
-        cacheKey: NSString,
-        cache: NSCache<NSString, PlatformImage>
-    ) -> PlatformImage? {
-        #if SUWOP_VRT
-            if let image = snapshotImages[key] {
-                return image
-            }
-        #endif
-        return cache.object(forKey: cacheKey)
     }
 
     /// Decodes off the main thread so a prefetched raster does not stall its first frame.
@@ -202,20 +195,13 @@ extension LibraryModel {
     ) async throws -> String? {
         let span = PerformanceTrace.begin(.imageAuthority)
         defer { PerformanceTrace.end(span) }
-        guard let shell, let context else {
-            #if SUWOP_VRT
-                if let runtime {
-                    return try await runtime.ordinaryContentRevision(
-                        keys: [key], expectedRevision: revision, requiresPublishedKey: true
-                    )
-                }
-                // Static visual fixtures explicitly provide their own raster map.
-                guard snapshotImages[key] != nil else { throw CancellationError() }
-                return view?.privateContentRevision
-            #else
-                throw CancellationError()
-            #endif
-        }
+        return try await validateImageRevision(self, key, context, revision)
+    }
+
+    static func validateShellImageRevision(
+        _ model: LibraryModel, _ key: AssetKey, _ context: ContentPresentationContext?, _ revision: String?
+    ) async throws -> String? {
+        guard let shell = model.shell, let context else { throw CancellationError() }
         return try await shell.ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
     }
 }

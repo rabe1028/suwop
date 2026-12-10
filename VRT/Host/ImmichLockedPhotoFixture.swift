@@ -105,7 +105,7 @@ import SuwopShell
                 return try await execute(operation, context: context)
             }
         )
-        library.immichLocked.timerEffect = { [timerBarrier] in await timerBarrier.wait($0) }
+        library.immichLocked.waitForTimer = { [timerBarrier] in await timerBarrier.wait($0) }
         library.send(["type": .string("initialize"), "scope": .string(journal.appleScope)])
         try await settle { !library.isBusy && !library.status.isEmpty }
         library.refresh()

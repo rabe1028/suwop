@@ -110,7 +110,7 @@ import UIKit
             }
         )
         model = library
-        library.immichLocked.timerEffect = { [timers] in await timers.wait($0) }
+        library.immichLocked.waitForTimer = { [timers] in await timers.wait($0) }
         library.send(["type": .string("initialize"), "scope": .string(state.appleScope)])
         try await settle { library.view != nil && !library.isBusy }
         library.refresh()
@@ -149,7 +149,8 @@ import UIKit
 
     /// Synthetic provider responses only; the executor and every request come from actual Core.
     private func installTransport(endpoint: String) {
-        shell.httpTransportEffect = { [self] request in
+        shell.httpTransport = { [self] request, submission in
+            try submission?.submit {}
             guard request.url.hasPrefix(endpoint + "/") else { throw CancellationError() }
             if request.downloadPath != nil {
                 return try await HTTPExecutor().execute(request)

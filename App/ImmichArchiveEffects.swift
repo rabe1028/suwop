@@ -19,16 +19,7 @@ extension AppleShell {
 
     func confirmImmichArchive(_ prompt: ImmichArchivePrompt, context: ContentPresentationContext) async throws -> Bool {
         guard context.permits(), await archiveAccess.permits(prompt) else { return false }
-        let result: Bool
-        #if SUWOP_VRT
-            if let effect = archiveAccess.confirmationEffect {
-                result = try await effect(prompt, context)
-            } else {
-                result = try await archiveConfirmation.present(prompt, context: context)
-            }
-        #else
-            result = try await archiveConfirmation.present(prompt, context: context)
-        #endif
+        let result = try await presentArchiveConfirmation(prompt, context)
         guard context.permits(), await archiveAccess.permits(prompt) else { return false }
         return result
     }

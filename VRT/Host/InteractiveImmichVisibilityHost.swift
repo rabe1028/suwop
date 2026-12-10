@@ -65,7 +65,7 @@ import SwiftUI
                         created.persistFault = .nextIntentAfterApplied
                     }
                     // UI acceptance uses the actual native dialog, not an injected answer.
-                    created.shell.immichVisibilityConfirmationEffect = nil
+                    created.shell.presentVisibilityConfirmation = created.shell.visibilityConfirmation.present
                     fixture = created
                 } catch { print("IMMICH_VISIBILITY_FIXTURE_FAILED") }
             }

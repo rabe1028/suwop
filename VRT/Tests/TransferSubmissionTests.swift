@@ -51,7 +51,8 @@ final class TransferSubmissionTests: XCTestCase {
     @MainActor func testDedicatedDeletionEffectUsesTheNativeSubmissionPath() async throws {
         let shell = try AppleShell()
         var transports = 0
-        shell.httpTransportEffect = { _ in
+        shell.httpTransport = { _, submission in
+            try XCTUnwrap(submission).submit {}
             transports += 1
             return HttpResponse(body: .null, status: 200)
         }

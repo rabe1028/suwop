@@ -49,7 +49,7 @@ final class ImmichArchiveScreensTests: XCTestCase {
             model.immichArchive.close(sceneID: ImmichArchivePhotoFixture.sceneID)
             fixture.releaseHeld()
         }
-        fixture.shell.archiveAccess.confirmationEffect = nil
+        fixture.shell.presentArchiveConfirmation = fixture.shell.archiveConfirmation.present
         let host = try ArchiveScreenHost(session: model.immichArchive, largeText: largeText)
         defer {
             fixture.shell.archiveConfirmation.invalidate(sceneID: ImmichArchivePhotoFixture.sceneID)

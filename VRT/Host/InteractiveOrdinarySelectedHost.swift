@@ -45,7 +45,7 @@ import SwiftUI
                             .isEmpty == true
                     }
                     // Real core replay admission rejects this ID; the live proof remains valid.
-                    model.ordinarySelected.requestIDEffect = { used }
+                    model.ordinarySelected.makeRequestID = { used }
                 }
                 if CommandLine.arguments.contains("--reject-selected-raster") {
                     created.visibility.shell.ordinarySelectedAccess.imageEffect = { _ in

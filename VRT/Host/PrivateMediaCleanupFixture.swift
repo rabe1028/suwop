@@ -46,7 +46,8 @@ import SuwopShell
 
     func start() async throws {
         let model = try await source.start(authenticate: false)
-        model.immichLocked.timerEffect = nil // Product C1 timers; this observer issues no cleanup/read/retry.
+        model.immichLocked.waitForTimer = ImmichLockedLibrarySession
+            .sleepUntilDeadline // Product C1 timers; this observer issues no cleanup/read/retry.
     }
 
     func observe() async {

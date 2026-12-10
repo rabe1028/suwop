@@ -106,7 +106,7 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         _ matrix: PrivateLiveManagerMatrix, captured capture: PrivateLiveManagerCapture
     ) async throws {
         let model = try XCTUnwrap(matrix.first.model)
-        matrix.first.shell.immichVisibilityConfirmationEffect = { _, _ in true }
+        matrix.first.shell.presentVisibilityConfirmation = { _, _ in true }
         model.immichLocked.visibility.prepare(
             key: capture.pair.issued.motionKey,
             to: .archive,

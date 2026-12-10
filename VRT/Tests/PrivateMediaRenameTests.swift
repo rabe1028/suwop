@@ -55,7 +55,7 @@ final class PrivateMediaRenameTests: XCTestCase {
     }
 
     func testActualPostRenameSizeValidationFailureRetainsNewPathAndClaimsUntilRecursiveUnlink() throws {
-        let ledger = PrivateMediaAllocationLedger(testingAfterRename: { destination in
+        let ledger = PrivateMediaAllocationLedger(afterRename: { destination in
             let handle = try FileHandle(forWritingTo: destination)
             defer { try? handle.close() }
             try handle.seekToEnd()
