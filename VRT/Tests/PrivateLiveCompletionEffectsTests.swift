@@ -12,13 +12,12 @@ final class PrivateLiveCompletionEffectsTests: XCTestCase {
             let sibling = ImmichLockedLiveNativeAccess(files: siblingFiles, consumers: manager.consumers)
             sibling.configure(runtime: fixture.runtime)
             fixture.before = { operation in
-                guard operation.type == "inspectImmichLockedLiveStorage" else { return }
-                let data = operation.data ?? .null
-                let pending = try data["pending"].decode(ImmichLockedLivePending.self)
+                guard case let .live(.inspect(inspection)) = try operation.lockedMediaEffect() else { return }
+                let pending = inspection.pending
                 sibling.activate(sceneID: pending.sceneID)
                 try sibling.expect(requestID: pending.requestID, targetSize: CGSize(width: 96, height: 96))
                 _ = try await ImmichLockedLiveEffects.execute(
-                    .inspectImmichLockedLiveStorage, data: data, access: sibling, receivedAt: operation.receipt
+                    .inspect(inspection), access: sibling, receivedAt: operation.receipt
                 )
             }
             do {
@@ -49,8 +48,8 @@ final class PrivateLiveCompletionEffectsTests: XCTestCase {
             let resources = try await acquire(fixture)
             let generation = resources.owner.issued.generation
             XCTAssertGreaterThan(generation, 0)
-            let olderCutoff = try operation("releaseImmichLockedLives", data: [
-                "generation": .from(generation - 1), "retryCleanup": .bool(false),
+            let olderCutoff = try operation("releaseImmichLockedMediaGeneration", data: [
+                "kind": .string("live"), "generation": .from(generation - 1), "retryCleanup": .bool(false),
             ])
             // The same actual Rust-issued owner is newer than this cutoff; no generation is fabricated.
             let (older, _) = try await cancelledDriver(olderCutoff, fixture: fixture)
@@ -61,8 +60,8 @@ final class PrivateLiveCompletionEffectsTests: XCTestCase {
             XCTAssertFalse(resources.owner.retired)
             resources.assertRetained()
             let exact = try operation(
-                "releaseImmichLockedLives",
-                data: ["generation": .from(generation), "retryCleanup": .bool(false)]
+                "releaseImmichLockedMediaGeneration",
+                data: ["kind": .string("live"), "generation": .from(generation), "retryCleanup": .bool(false)]
             )
             try await heldRelease(exact, resources: resources, fixture: fixture)
         }

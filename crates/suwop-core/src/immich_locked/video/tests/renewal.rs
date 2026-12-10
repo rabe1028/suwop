@@ -345,7 +345,15 @@ fn read_completed_during_ack_wait_rechecks_fresh_metadata_after_ack_before_prepa
             generation: view.generation,
             lease_id: view.lease_id,
         }),
-        |op| matches!(op, ShellOperation::RenewImmichLockedVideoAcquisition { .. }),
+        |op| {
+            matches!(
+                op,
+                ShellOperation::RenewImmichLockedMediaAcquisition {
+                    ticket: crate::immich_locked::media::LockedMediaTicket::Video(_),
+                    ..
+                }
+            )
+        },
     )?;
     let Effect::Io(mut read) = read;
     let value = shell.respond(&read.operation)?;
@@ -365,8 +373,8 @@ fn read_completed_during_ack_wait_rechecks_fresh_metadata_after_ack_before_prepa
     // Only the post-ack metadata can observe this newly introduced drift.
     shell.raw["checksum"] = json!("b".repeat(40));
     let Effect::Io(mut renew) = renew;
-    let ShellOperation::RenewImmichLockedVideoAcquisition {
-        ticket,
+    let ShellOperation::RenewImmichLockedMediaAcquisition {
+        ticket: crate::immich_locked::media::LockedMediaTicket::Video(ticket),
         previous_lease_id,
         lease,
     } = &renew.operation
@@ -492,7 +500,15 @@ fn prepared_completion_held_for_ack_requires_new_post_ack_identity_proof() -> Re
             generation: view.generation,
             lease_id: view.lease_id,
         }),
-        |op| matches!(op, ShellOperation::RenewImmichLockedVideoAcquisition { .. }),
+        |op| {
+            matches!(
+                op,
+                ShellOperation::RenewImmichLockedMediaAcquisition {
+                    ticket: crate::immich_locked::media::LockedMediaTicket::Video(_),
+                    ..
+                }
+            )
+        },
     )?;
     let Effect::Io(mut prepared) = prepared;
     let value = shell.respond(&prepared.operation)?;
@@ -540,7 +556,10 @@ fn queued_initial_read_survives_renewal_without_initial_schedule_delivery_or_tic
         let Effect::Io(mut effect) = effects.remove(0);
         if matches!(
             effect.operation,
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
+            ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: crate::immich_locked::media::LockedMediaPending::Video(_),
+                ..
+            }
         ) {
             continue;
         }

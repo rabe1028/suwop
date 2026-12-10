@@ -771,7 +771,10 @@ impl ArchiveShell<'_> {
                 // This server fixture has no native consumers; unit is not JOIN evidence.
                 Ok(Value::Null)
             }
-            ShellOperation::QuiesceImmichLockedLive { pending, .. } => {
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { pending },
+                ..
+            } => {
                 if pending.is_some() {
                     return Err("unexpected native pair in ordinary fixture".into());
                 }

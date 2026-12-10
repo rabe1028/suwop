@@ -141,9 +141,9 @@ impl Shell {
                 };
                 Ok(json!({"status":200,"body":body}))
             }
-            ShellOperation::InspectImmichLockedVideoStorage { .. } => {
-                serde_json::to_value(&self.storage).map_err(|_| "storage".into())
-            }
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection: crate::immich_locked::media::LockedMediaInspection::Video { .. },
+            } => serde_json::to_value(&self.storage).map_err(|_| "storage".into()),
             ShellOperation::ReadImmichLockedVideo { ticket } => {
                 assert_eq!(
                     ticket.request.url,
@@ -195,8 +195,8 @@ impl Shell {
                 self.releases.push(lease_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::RenewImmichLockedVideoAcquisition {
-                ticket,
+            ShellOperation::RenewImmichLockedMediaAcquisition {
+                ticket: crate::immich_locked::media::LockedMediaTicket::Video(ticket),
                 previous_lease_id,
                 lease,
             } => {
@@ -205,11 +205,17 @@ impl Shell {
                     json!({"requestID":ticket.pending.request_id,"stagedID":ticket.storage.lease_id,"previousLeaseID":previous_lease_id,"leaseID":lease.lease_id}),
                 )
             }
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
+            ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: crate::immich_locked::media::LockedMediaPending::Video(_),
+                ..
+            }
             | ShellOperation::ReleaseAllStagedImages {
                 scope: StagedImageReleaseScope::ImmichLocked { .. },
             }
-            | ShellOperation::ReleaseImmichLockedVideos { .. } => Ok(Value::Null),
+            | ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: crate::immich_locked::media::LockedMediaKind::Video,
+                ..
+            } => Ok(Value::Null),
             _ => Err("unexpected privileged effect".into()),
         }
     }
@@ -582,7 +588,12 @@ fn prequote_stop_has_an_exact_pending_cleanup_and_late_quote_cannot_restart_it()
     let core = core(&raw)?;
     let mut shell = Shell::new(raw);
     let held = renewal_cases::pause(&core, &mut shell, core.process_event(request()), |op| {
-        matches!(op, ShellOperation::InspectImmichLockedVideoStorage { .. })
+        matches!(
+            op,
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection: crate::immich_locked::media::LockedMediaInspection::Video { .. }
+            }
+        )
     })?;
     let effects = core.process_event(Event::StopImmichLockedVideo {
         scene_id: SCENE.into(),

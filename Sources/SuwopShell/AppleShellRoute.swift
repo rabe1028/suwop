@@ -84,6 +84,7 @@ public enum AppleShellRoute: Hashable, Sendable {
     public enum ImmichLocked: Hashable, Sendable {
         case video(LockedVideo)
         case live(LockedLive)
+        case media(LockedMedia)
         case scheduleImmichLockedExpiry
         case scheduleImmichLockedCheck
         case capturePrivateMediaKey
@@ -91,27 +92,25 @@ public enum AppleShellRoute: Hashable, Sendable {
     }
 
     public enum LockedVideo: Hashable, Sendable {
-        case inspectImmichLockedVideoStorage
         case readImmichLockedVideo
         case prepareImmichLockedVideo
         case releaseImmichLockedVideo
-        case releaseImmichLockedVideos
         case retireImmichLockedVideoPending
-        case renewImmichLockedVideoAcquisition
-        case scheduleAcquisitionExpiry
-        case quiesceImmichLockedVideo
     }
 
     public enum LockedLive: Hashable, Sendable {
-        case inspectImmichLockedLiveStorage
         case readImmichLockedLiveMember
         case prepareImmichLockedLive
-        case renewImmichLockedLiveAcquisition
-        case scheduleAcquisitionExpiry
         case publishImmichLockedLive
         case releaseImmichLockedLive
-        case releaseImmichLockedLives
-        case quiesceImmichLockedLive
+    }
+
+    public enum LockedMedia: Hashable, Sendable {
+        case inspectStorage
+        case renewAcquisition
+        case scheduleAcquisitionExpiry
+        case quiesce
+        case releaseGeneration
     }
 
     public enum StagedImage: Hashable, Sendable {
@@ -231,28 +230,19 @@ public extension ShellOperation.Kind {
         case .authenticateProtected: .protectedPhotos(.authenticateProtected)
         case .scheduleImmichLockedExpiry: .immichLocked(.scheduleImmichLockedExpiry)
         case .scheduleImmichLockedCheck: .immichLocked(.scheduleImmichLockedCheck)
-        case .inspectImmichLockedVideoStorage: .immichLocked(.video(.inspectImmichLockedVideoStorage))
         case .readImmichLockedVideo: .immichLocked(.video(.readImmichLockedVideo))
         case .prepareImmichLockedVideo: .immichLocked(.video(.prepareImmichLockedVideo))
         case .releaseImmichLockedVideo: .immichLocked(.video(.releaseImmichLockedVideo))
-        case .releaseImmichLockedVideos: .immichLocked(.video(.releaseImmichLockedVideos))
         case .retireImmichLockedVideoPending: .immichLocked(.video(.retireImmichLockedVideoPending))
-        case .renewImmichLockedVideoAcquisition: .immichLocked(.video(.renewImmichLockedVideoAcquisition))
-        case .scheduleImmichLockedVideoAcquisitionExpiry: .immichLocked(
-                .video(.scheduleAcquisitionExpiry)
-            )
-        case .quiesceImmichLockedVideo: .immichLocked(.video(.quiesceImmichLockedVideo))
-        case .inspectImmichLockedLiveStorage: .immichLocked(.live(.inspectImmichLockedLiveStorage))
         case .readImmichLockedLiveMember: .immichLocked(.live(.readImmichLockedLiveMember))
         case .prepareImmichLockedLive: .immichLocked(.live(.prepareImmichLockedLive))
-        case .renewImmichLockedLiveAcquisition: .immichLocked(.live(.renewImmichLockedLiveAcquisition))
-        case .scheduleImmichLockedLiveAcquisitionExpiry: .immichLocked(
-                .live(.scheduleAcquisitionExpiry)
-            )
         case .publishImmichLockedLive: .immichLocked(.live(.publishImmichLockedLive))
         case .releaseImmichLockedLive: .immichLocked(.live(.releaseImmichLockedLive))
-        case .releaseImmichLockedLives: .immichLocked(.live(.releaseImmichLockedLives))
-        case .quiesceImmichLockedLive: .immichLocked(.live(.quiesceImmichLockedLive))
+        case .inspectImmichLockedMediaStorage: .immichLocked(.media(.inspectStorage))
+        case .renewImmichLockedMediaAcquisition: .immichLocked(.media(.renewAcquisition))
+        case .scheduleImmichLockedMediaAcquisitionExpiry: .immichLocked(.media(.scheduleAcquisitionExpiry))
+        case .quiesceImmichLockedMedia: .immichLocked(.media(.quiesce))
+        case .releaseImmichLockedMediaGeneration: .immichLocked(.media(.releaseGeneration))
         case .capturePrivateMediaKey: .immichLocked(.capturePrivateMediaKey)
         case .drainCapturedPrivateMedia: .immichLocked(.drainCapturedPrivateMedia)
         case .saveCredential: .credential(.saveCredential)

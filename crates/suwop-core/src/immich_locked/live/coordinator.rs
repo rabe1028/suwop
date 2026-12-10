@@ -7,7 +7,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -731,14 +731,11 @@ impl PairCoordinator {
 // Floor relative to the previous deadline, never round the absolute bound up.
 // The native CAS extension and caller's ACK bound consume this same result.
 fn rounded_successor(previous: Instant, bound: Instant) -> Result<(Instant, u64), Error> {
-    let extension = bound
-        .checked_duration_since(previous)
-        .ok_or(Error::InvalidProof)?;
-    let milliseconds = u64::try_from(extension.as_millis()).map_err(|_| Error::Overflow)?;
-    let deadline = previous
-        .checked_add(Duration::from_millis(milliseconds))
-        .ok_or(Error::Overflow)?;
-    Ok((deadline, milliseconds))
+    use super::super::media::{ExtensionError, rounded_successor};
+    rounded_successor(previous, bound).map_err(|error| match error {
+        ExtensionError::Shortened => Error::InvalidProof,
+        ExtensionError::Overflow => Error::Overflow,
+    })
 }
 
 fn originals_verified(machine: &Machine) -> bool {

@@ -76,7 +76,7 @@ extension ImmichLockedLiveNativeAccess {
     ) throws -> PrivateMediaAcquisition {
         guard let quote = owner.quote else { throw CancellationError() }
         if let installed = owner.initialLease {
-            guard try PrivateLiveBinding.canonical(installed) == PrivateLiveBinding.canonical(initial),
+            guard installed == initial,
                   let acquisition = owner.acquisition else { throw CancellationError() }
             return acquisition
         }
@@ -106,8 +106,7 @@ extension ImmichLockedLiveNativeAccess {
         let view = try await validate(pending, owner: owner)
         let quote = try checkedTicket(ticket, owner: owner)
         guard let projected = view.liveAcquisition, projected.pairLeaseID == quote.leaseID,
-              try PrivateLiveBinding.canonical(projected.initialLease)
-              == PrivateLiveBinding.canonical(ticket.initialAcquisitionLease),
+              projected.initialLease == ticket.initialAcquisitionLease,
               let member = ticket.members.first(where: { $0.role == read.role }),
               owner.originals[read.role.rawValue] == nil,
               owner.issuedRoles.insert(read.role.rawValue).inserted else { throw CancellationError() }

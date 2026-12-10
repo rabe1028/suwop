@@ -132,8 +132,10 @@ pub(super) fn request(
             }
             let facts: ImmichLockedVideoStorageFacts = io(
                 &ctx,
-                ShellOperation::InspectImmichLockedVideoStorage {
-                    pending: acquisition.pending.clone(),
+                ShellOperation::InspectImmichLockedMediaStorage {
+                    inspection: crate::immich_locked::media::LockedMediaInspection::Video {
+                        pending: acquisition.pending.clone(),
+                    },
                 },
             )
             .await?;

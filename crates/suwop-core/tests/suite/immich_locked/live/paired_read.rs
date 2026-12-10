@@ -169,7 +169,11 @@ impl PairedShell {
                 self.archive_confirmations += 1;
                 Ok(json!(self.preflight_fault != Some("declined")))
             }
-            ShellOperation::QuiesceImmichLockedLive { key, .. } => {
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { .. },
+                key,
+                ..
+            } => {
                 self.live_barriers.push(key.clone());
                 if self.native_faults.barrier {
                     Err("unconfirmed shared motion JOIN".into())
@@ -177,10 +181,13 @@ impl PairedShell {
                     Ok(Value::Null)
                 }
             }
-            ShellOperation::InspectImmichLockedLiveStorage {
-                pending,
-                quote_deadline_unix_milliseconds,
-                ..
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection:
+                    suwop_core::immich_locked::media::LockedMediaInspection::Live {
+                        pending,
+                        quote_deadline_unix_milliseconds,
+                        ..
+                    },
             } => {
                 self.inspections += 1;
                 assert_eq!(pending.parent_key, key());
@@ -205,8 +212,8 @@ impl PairedShell {
                 self.drift.active |= self.drift.after_publish;
                 serde_json::to_value(publication).map_err(|_| "publication encode".into())
             }
-            ShellOperation::RenewImmichLockedLiveAcquisition {
-                ticket,
+            ShellOperation::RenewImmichLockedMediaAcquisition {
+                ticket: suwop_core::immich_locked::media::LockedMediaTicket::Live(ticket),
                 previous_lease_id,
                 lease,
             } => {
@@ -227,8 +234,14 @@ impl PairedShell {
                     Ok(json!({"pending":pending,"pairLeaseID":pair_lease_id}))
                 }
             }
-            ShellOperation::ReleaseImmichLockedLives { .. }
-            | ShellOperation::ScheduleImmichLockedLiveAcquisitionExpiry { .. } => Ok(Value::Null),
+            ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: suwop_core::immich_locked::media::LockedMediaKind::Live,
+                ..
+            }
+            | ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: suwop_core::immich_locked::media::LockedMediaPending::Live(_),
+                ..
+            } => Ok(Value::Null),
             _ => self.base.respond(op),
         }
     }
@@ -332,7 +345,10 @@ impl PairedShell {
             let Effect::Io(request) = &effect;
             match &request.operation {
                 ShellOperation::ReleaseImmichLockedLive { .. } => cleanup.push(effect),
-                ShellOperation::QuiesceImmichLockedLive { .. } => {
+                ShellOperation::QuiesceImmichLockedMedia {
+                    owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { .. },
+                    ..
+                } => {
                     return Ok((effect, queue.into(), cleanup));
                 }
                 _ => queue.extend(self.resolve(c, effect)?),
@@ -724,9 +740,16 @@ fn prepare_consumer_state(
             Ok(vec![])
         }
         PairConsumerState::Prequote => {
-            let (held, rest) = s.hold(c, c.process_event(request(plan, NEXT)), |op| {
-                matches!(op, ShellOperation::InspectImmichLockedLiveStorage { .. })
-            })?;
+            let (held, rest) =
+                s.hold(c, c.process_event(request(plan, NEXT)), |op| {
+                    matches!(
+                        op,
+                        ShellOperation::InspectImmichLockedMediaStorage {
+                            inspection:
+                                suwop_core::immich_locked::media::LockedMediaInspection::Live { .. }
+                        }
+                    )
+                })?;
             assert_eq!(
                 s.original_roles,
                 [] as [suwop_core::immich_locked::live::ImmichLockedLiveRole; 0]
@@ -785,9 +808,9 @@ fn ordinary_shared_motion_requires_live_join_before_intent_for_active_prequote_r
                 s.hold_barrier(&c, c.process_event(prepare_motion_archive()))?;
             deferred.extend(cleanup);
             let Effect::Io(io) = &held;
-            let ShellOperation::QuiesceImmichLockedLive {
+            let ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { pending },
                 key: target,
-                pending,
             } = &io.operation
             else {
                 return Err("expected live barrier".into());

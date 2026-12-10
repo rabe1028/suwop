@@ -6,19 +6,14 @@ import SuwopShell
 import XCTest
 
 final class PrivateMediaDeadlineTests: XCTestCase {
-    func testVideoQuoteCommitIgnoresWallJumpsAndRejectsExpiredQuote() throws {
-        let clock = DeadlineClock()
-        let files = try videoFiles(clock)
-        let binding = PrivateVideoBinding(videoPending())
-        let deadline = clock.deadline()
-        let valid = try files.inspect(binding: binding, freshnessDeadline: deadline)
-        let expired = try files.inspect(binding: binding, freshnessDeadline: deadline)
-
-        clock.move(to: 999, wallOffset: 60000)
-        XCTAssertNoThrow(try files.commit(quote: valid, budget: videoBudget(valid)))
-        clock.move(to: 1000, wallOffset: -60000)
-        XCTAssertThrowsError(try files.commit(quote: expired, budget: videoBudget(expired))) {
-            XCTAssertTrue($0 is CancellationError)
+    func testQuoteCommitUsesTheOriginalMonotonicDeadlineForBothMediaKinds() throws {
+        for kind in LockedMediaKind.allCases {
+            let clock = DeadlineClock()
+            let commits = try quoteCommits(kind: kind, clock: clock)
+            clock.move(to: 999, wallOffset: 60000)
+            XCTAssertNoThrow(try commits.valid(), "\(kind)")
+            clock.move(to: 1000, wallOffset: -60000)
+            XCTAssertThrowsError(try commits.expired(), "\(kind)") { XCTAssertTrue($0 is CancellationError) }
         }
     }
 
@@ -77,32 +72,6 @@ final class PrivateMediaDeadlineTests: XCTestCase {
             binding: PrivateLiveBinding(livePending()).files, owner: owner, deadline: clock.deadline()
         )) { XCTAssertTrue($0 is CancellationError) }
         XCTAssertFalse(files.retainedForTesting(owner: owner))
-    }
-
-    func testLiveQuoteCommitIgnoresWallJumpsAndRejectsExpiredQuote() throws {
-        let clock = DeadlineClock()
-        let files = try liveFiles(clock)
-        let deadline = clock.deadline()
-        let binding = PrivateLiveBinding(livePending()).files
-        let valid = try files.inspect(binding: binding, owner: liveOwner(), deadline: deadline)
-        let expired = try files.inspect(binding: binding, owner: liveOwner(), deadline: deadline)
-        let acquisition = try PrivateMediaAcquisition(leaseID: 1, anchor: .now, remainingMilliseconds: 10000)
-        let contract = PrivateLiveFiles.Contract(
-            totalReceived: 2,
-            diskCeiling: 2 * valid.volume.allocationUnitBytes,
-            headroom: 0,
-            members: [
-                .init(role: .parent, maximum: 1, mode: .fullUpfront),
-                .init(role: .motion, maximum: 1, mode: .fullUpfront),
-            ],
-            representations: []
-        )
-        clock.move(to: 999, wallOffset: 60000)
-        XCTAssertNoThrow(try files.commit(quote: valid, contract: contract, acquisition: acquisition))
-        clock.move(to: 1000, wallOffset: -60000)
-        XCTAssertThrowsError(try files.commit(quote: expired, contract: contract, acquisition: acquisition)) {
-            XCTAssertTrue($0 is CancellationError)
-        }
     }
 
     @MainActor func testVideoAttachUsesFirstTimerReceiptEvenAfterWallJumps() throws {
@@ -205,6 +174,44 @@ final class PrivateMediaDeadlineTests: XCTestCase {
         XCTAssertTrue(manager.displayCurrent(publication))
         clock.move(to: 1000, wallOffset: -60000)
         XCTAssertFalse(manager.displayCurrent(publication))
+    }
+
+    private func quoteCommits(
+        kind: LockedMediaKind, clock: DeadlineClock
+    ) throws -> (valid: () throws -> Void, expired: () throws -> Void) {
+        let deadline = clock.deadline()
+        switch kind {
+        case .video:
+            let files = try videoFiles(clock)
+            let binding = PrivateVideoBinding(videoPending())
+            let valid = try files.inspect(binding: binding, freshnessDeadline: deadline)
+            let expired = try files.inspect(binding: binding, freshnessDeadline: deadline)
+            let budget = videoBudget(valid)
+            return (
+                { try files.commit(quote: valid, budget: budget) },
+                { try files.commit(quote: expired, budget: budget) }
+            )
+        case .live:
+            let files = try liveFiles(clock)
+            let binding = PrivateLiveBinding(livePending()).files
+            let valid = try files.inspect(binding: binding, owner: liveOwner(), deadline: deadline)
+            let expired = try files.inspect(binding: binding, owner: liveOwner(), deadline: deadline)
+            let acquisition = try PrivateMediaAcquisition(leaseID: 1, anchor: .now, remainingMilliseconds: 10000)
+            let contract = PrivateLiveFiles.Contract(
+                totalReceived: 2,
+                diskCeiling: 2 * valid.volume.allocationUnitBytes,
+                headroom: 0,
+                members: [
+                    .init(role: .parent, maximum: 1, mode: .fullUpfront),
+                    .init(role: .motion, maximum: 1, mode: .fullUpfront),
+                ],
+                representations: []
+            )
+            return (
+                { try files.commit(quote: valid, contract: contract, acquisition: acquisition) },
+                { try files.commit(quote: expired, contract: contract, acquisition: acquisition) }
+            )
+        }
     }
 
     private func root() -> URL {

@@ -182,12 +182,32 @@ pub enum ShellOperation {
         prompt: crate::immich_visibility::ImmichVisibilityPrompt,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    InspectImmichLockedLiveStorage {
-        pending: crate::immich_locked::live::ImmichLockedLivePending,
-        #[serde(rename = "quoteDeadlineUnixMilliseconds")]
-        quote_deadline_unix_milliseconds: u64,
-        #[serde(rename = "remainingMilliseconds")]
-        remaining_milliseconds: u64,
+    InspectImmichLockedMediaStorage {
+        inspection: crate::immich_locked::media::LockedMediaInspection,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    RenewImmichLockedMediaAcquisition {
+        ticket: crate::immich_locked::media::LockedMediaTicket,
+        #[serde(rename = "previousLeaseID")]
+        previous_lease_id: u64,
+        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ScheduleImmichLockedMediaAcquisitionExpiry {
+        pending: crate::immich_locked::media::LockedMediaPending,
+        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    QuiesceImmichLockedMedia {
+        key: crate::domain::AssetKey,
+        owner: crate::immich_locked::media::LockedMediaQuiescence,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseImmichLockedMediaGeneration {
+        kind: crate::immich_locked::media::LockedMediaKind,
+        generation: u64,
+        #[serde(rename = "retryCleanup")]
+        retry_cleanup: bool,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedLiveMember {
@@ -199,18 +219,6 @@ pub enum ShellOperation {
         originals: [crate::immich_locked::live::ImmichLockedLiveOriginal; 2],
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    RenewImmichLockedLiveAcquisition {
-        ticket: crate::immich_locked::live::ImmichLockedLiveTicket,
-        #[serde(rename = "previousLeaseID")]
-        previous_lease_id: u64,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ScheduleImmichLockedLiveAcquisitionExpiry {
-        pending: crate::immich_locked::live::ImmichLockedLivePending,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishImmichLockedLive {
         ticket: Box<crate::immich_locked::live::ImmichLockedLiveTicket>,
         publication: crate::immich_locked::live::ImmichLockedLivePublication,
@@ -220,12 +228,6 @@ pub enum ShellOperation {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         #[serde(rename = "pairLeaseID")]
         pair_lease_id: Option<String>,
-        #[serde(rename = "retryCleanup")]
-        retry_cleanup: bool,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedLives {
-        generation: u64,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
@@ -283,15 +285,6 @@ pub enum ShellOperation {
         video_pending: Vec<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    QuiesceImmichLockedLive {
-        key: crate::domain::AssetKey,
-        pending: Option<crate::immich_locked::live::ImmichLockedLivePending>,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    InspectImmichLockedVideoStorage {
-        pending: crate::immich_locked::video::ImmichLockedVideoPending,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedVideo {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
     },
@@ -300,23 +293,6 @@ pub enum ShellOperation {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    RenewImmichLockedVideoAcquisition {
-        ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
-        #[serde(rename = "previousLeaseID")]
-        previous_lease_id: u64,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ScheduleImmichLockedVideoAcquisitionExpiry {
-        pending: crate::immich_locked::video::ImmichLockedVideoPending,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    QuiesceImmichLockedVideo {
-        key: crate::domain::AssetKey,
-        pending: Option<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     RetireImmichLockedVideoPending {
@@ -329,12 +305,6 @@ pub enum ShellOperation {
         pending: crate::immich_locked::video::ImmichLockedVideoPending,
         #[serde(rename = "leaseID")]
         lease_id: String,
-        #[serde(rename = "retryCleanup")]
-        retry_cleanup: bool,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedVideos {
-        generation: u64,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },

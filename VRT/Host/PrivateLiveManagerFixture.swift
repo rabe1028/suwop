@@ -15,6 +15,7 @@ import SuwopShell
     private(set) var model: LibraryModel?
     private(set) var effects: [String] = []
     private(set) var failures: [String] = []
+    private(set) var videoInspectionFailures = 0
     private(set) var preparationFileObservations: [[String: String]] = []
     private(set) var deliveryFailures: [String] = []
     private(set) var persistedWrites = 0
@@ -172,7 +173,7 @@ import SuwopShell
                     result = try await shell.execute(op, context: context)
                 }
             } catch {
-                failures.append(op.type) // No tickets, URLs, headers or error descriptions.
+                recordEffectFailure(op)
                 #if DEBUG
                     joinDiagnostic?("effect-failure type=\(op.type) " + PrivateLivePreparedRegistry
                         .diagnosticFailure(error))
@@ -200,6 +201,13 @@ import SuwopShell
             && !library.immichLocked.busy
         }
         return library
+    }
+
+    private func recordEffectFailure(_ op: ShellOperation) {
+        failures.append(op.type) // No tickets, URLs, headers or error descriptions.
+        if case .video(.inspect) = try? op.lockedMediaEffect() {
+            videoInspectionFailures += 1
+        }
     }
 
     private func observePreparationFiles(_ operation: ShellOperation) throws {

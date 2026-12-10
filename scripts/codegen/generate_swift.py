@@ -185,7 +185,8 @@ def emit_struct(name, node, strict=False):
         for field in order
         if isinstance(props[field], dict) and props[field].get(EXPLICIT_NULL) is True
     }
-    output = [f"public struct {name}: Codable, Sendable {{"]
+    equatable = ", Equatable" if node.get("x-suwop-swift-equatable") is True else ""
+    output = [f"public struct {name}: Codable, Sendable{equatable} {{"]
     output += [f"    public var {field}: {kind}" for field, kind in fields]
     args = []
     for field, kind in fields:

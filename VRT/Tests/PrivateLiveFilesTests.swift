@@ -107,7 +107,7 @@ final class PrivateLiveFilesTests: XCTestCase {
             if fail.withLock({ $0 }) {
                 throw CancellationError()
             }
-            try PrivateLiveFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         defer { fail.withLock { $0 = false }
             fixture.cleanup()
@@ -170,7 +170,7 @@ final class PrivateLiveFilesTests: XCTestCase {
                 if fail.withLock({ $0 }) {
                     throw CancellationError()
                 }
-                try PrivateLiveFiles.removeDirectory(directory)
+                try PrivateMediaDirectory.remove(directory)
             }
         )
         let owner = PrivateLiveOwner(id: UUID(), epoch: UUID())
@@ -199,7 +199,7 @@ private final class PrivateLiveFilesFixture: Sendable {
 
     init(
         availableUnits: Int64 = 32,
-        unlink: @escaping @Sendable (URL) throws -> Void = PrivateLiveFiles.removeDirectory
+        unlink: @escaping @Sendable (URL) throws -> Void = PrivateMediaDirectory.remove
     ) throws {
         files = try PrivateLiveFiles(
             testingRoot: root,

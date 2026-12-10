@@ -153,8 +153,11 @@ import SuwopShell
                 try released.append(data["leaseID"].decode(String.self))
             }
             return try await ImmichLockedVideoEffects.execute(
-                route, data: data, access: manager, receivedAt: operation.receipt
+                route, data: data, access: manager
             )
+        }
+        if case let .video(effect) = try operation.lockedMediaEffect() {
+            return try await ImmichLockedVideoEffects.execute(effect, access: manager, receivedAt: operation.receipt)
         }
         switch operation.type {
         case "readState": return try .from(saved)

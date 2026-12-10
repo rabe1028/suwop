@@ -518,7 +518,8 @@ fn release_effect_wire_requires_exact_retry_cleanup_bool_for_single_and_generati
                 pair_lease_id: None,
                 retry_cleanup,
             },
-            ShellOperation::ReleaseImmichLockedLives {
+            ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: suwop_core::immich_locked::media::LockedMediaKind::Live,
                 generation: 3,
                 retry_cleanup,
             },
@@ -531,7 +532,8 @@ fn release_effect_wire_requires_exact_retry_cleanup_bool_for_single_and_generati
                 pending: wire_video_pending(),
                 retry_cleanup,
             },
-            ShellOperation::ReleaseImmichLockedVideos {
+            ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: suwop_core::immich_locked::media::LockedMediaKind::Video,
                 generation: 3,
                 retry_cleanup,
             },

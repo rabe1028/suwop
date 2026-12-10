@@ -354,14 +354,7 @@ pub(crate) fn quiesce_visibility(
     let retired = model.immich_locked.live.retired.as_ref().is_some_and(|r| {
         r.binding.pending.parent_key == *key || r.binding.pending.motion_key == *key
     });
-    let cleanup = if pending.is_some() || retired {
-        stop(model)
-    } else {
-        Command::done()
-    };
-    // The release command must be retained: a native quiesce ACK authorizes no
-    // Rust cleanup state transition. Only its exact private JOIN callback does.
-    (pending, cleanup)
+    super::media::quiesce(model, pending, retired, stop)
 }
 
 pub(super) fn has_work(model: &Model) -> bool {

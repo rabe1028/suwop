@@ -277,6 +277,22 @@ enum PrivateMediaCaptureLimit {
         try captureOwnerForCleanup(owner: owner, retryCleanup: false)
     }
 
+    func retireCapturedPending<Binding: Equatable>(
+        _ binding: Binding,
+        tombstones: inout [Binding],
+        deadline: ContinuousClock.Instant,
+        retryCleanup: Bool,
+        owner: () throws -> Handle?
+    ) throws -> Task<Void, Error> {
+        if !tombstones.contains(binding) {
+            guard tombstones.count < PrivateMediaCaptureLimit.pending else { throw Failure.captureCapacity }
+            tombstones.append(binding)
+        }
+        guard let handle = try owner() else { return Task {} }
+        let join = try captureOwnerForCleanup(owner: handle, retryCleanup: retryCleanup)
+        return Task { @MainActor in try await join(deadline) }
+    }
+
     func captureOwnerForCleanup(
         owner: Handle,
         retryCleanup: Bool

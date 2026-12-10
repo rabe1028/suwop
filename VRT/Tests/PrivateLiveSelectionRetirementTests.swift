@@ -231,7 +231,7 @@ private extension PrivateLiveSelectionRetirementTests {
         let memberReads = fixture.server.routes.filter {
             $0 == "GET assets/" + ImmichVisibilityFixtureData.sourceID || $0 == "GET assets/" + fixture.motionID
         }.count
-        let renewals = fixture.effects.filter { $0 == "renewImmichLockedLiveAcquisition" }.count
+        let renewals = fixture.effects.filter { $0 == "renewImmichLockedMediaAcquisition" }.count
         let checks = fixture.effects.filter { $0 == "scheduleImmichLockedCheck" }.count
         try fixture.check()
         try await fixture.settle(stage: "actual-session-check-after-retirement") {
@@ -244,7 +244,7 @@ private extension PrivateLiveSelectionRetirementTests {
         XCTAssertEqual(fixture.server.routes.filter {
             $0 == "GET assets/" + ImmichVisibilityFixtureData.sourceID || $0 == "GET assets/" + fixture.motionID
         }.count, memberReads)
-        XCTAssertEqual(fixture.effects.filter { $0 == "renewImmichLockedLiveAcquisition" }.count, renewals)
+        XCTAssertEqual(fixture.effects.filter { $0 == "renewImmichLockedMediaAcquisition" }.count, renewals)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
     }
 

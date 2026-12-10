@@ -18,26 +18,19 @@ final class PrivateVideoFiles: Sendable {
         let volume: PrivateVideoVolume.Measurement
     }
 
-    private struct Record: Sendable {
-        let binding: PrivateVideoBinding
-        let inspectionOwnerID: UUID
-        let leaseID: String
-        let url: URL
-        let owner: PrivateMediaAllocation.Owner
-        var quote: Quote?
-        var registered = false
-    }
-
-    private let unlinkDirectory: @Sendable (URL) throws -> Void
-    private let measurementProvider: (@Sendable (PrivateVideoVolume.Measurement) throws -> Int64)?
-    private let ledger: PrivateMediaAllocationLedger
-    private let volume: PrivateVideoVolume
-    private let namespace: PrivateVideoNamespace
-    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
-    private let records = OSAllocatedUnfairLock(initialState: [String: Record]())
+    private enum Role: Sendable { case original }
+    private typealias Files = PrivateMediaFiles<
+        String, Role, (binding: PrivateVideoBinding, inspectionID: UUID), Quote, Never
+    >
+    private let files: Files
 
     convenience init(root explicitRoot: URL? = nil) throws {
-        try self.init(root: explicitRoot, ledger: .shared, measurementProvider: nil, unlink: Self.removeDirectory)
+        try self.init(
+            root: explicitRoot,
+            ledger: .shared,
+            measurementProvider: nil,
+            unlink: PrivateMediaDirectory.remove
+        )
     }
 
     #if SUWOP_VRT
@@ -46,7 +39,7 @@ final class PrivateVideoFiles: Sendable {
             ledger: PrivateMediaAllocationLedger = PrivateMediaAllocationLedger(),
             monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
             availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64,
-            unlink: @escaping @Sendable (URL) throws -> Void = PrivateVideoFiles.removeDirectory
+            unlink: @escaping @Sendable (URL) throws -> Void = PrivateMediaDirectory.remove
         ) throws {
             try self.init(
                 root: testingRoot,
@@ -65,22 +58,14 @@ final class PrivateVideoFiles: Sendable {
         monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         unlink: @escaping @Sendable (URL) throws -> Void
     ) throws {
-        self.ledger = ledger
-        unlinkDirectory = unlink
-        self.measurementProvider = measurementProvider
-        self.monotonicNow = monotonicNow
-        let root: URL = if let explicitRoot {
-            explicitRoot
-        } else {
-            try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            ).appendingPathComponent("SuwopPrivateVideoLeases.noindex", isDirectory: true)
-        }
-        namespace = try PrivateVideoNamespace(root: root)
-        volume = PrivateVideoVolume(directory: namespace.directory)
+        files = try Files(
+            root: explicitRoot,
+            namespace: "SuwopPrivateVideoLeases.noindex",
+            ledger: ledger,
+            measurementProvider: measurementProvider,
+            monotonicNow: monotonicNow,
+            unlink: unlink
+        )
     }
 
     func inspect(
@@ -88,74 +73,40 @@ final class PrivateVideoFiles: Sendable {
         freshnessDeadline: NativeSubmissionGate.AnchoredDeadline,
         inspectionOwnerID: UUID = UUID()
     ) throws -> Quote {
-        try records.withLock { state in
-            let leaseID = UUID().uuidString
-            let directory = volume.directory.appendingPathComponent(leaseID, isDirectory: true)
-            let url = directory.appendingPathComponent("payload")
-            let key = AssetKey(provider: binding.provider, scope: binding.scope, assetID: binding.assetID)
-            var record = Record(
-                binding: binding,
-                inspectionOwnerID: inspectionOwnerID,
-                leaseID: leaseID,
-                url: url,
-                owner: .init(resources: [key])
-            )
-            state[leaseID] = record // Prequote ownership exists before any allocation or measurement.
-            do {
-                try FileManager.default.createDirectory(
-                    at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
-                )
-                var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
-                #if os(iOS)
-                    attributes[.protectionKey] = FileProtectionType.complete
-                #endif
-                guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: attributes) else {
-                    throw SuwopError("動画の保存先を用意できません。")
-                }
-                let measured = try ledger.register(
-                    owner: record.owner, files: [.init(id: leaseID, url: url)], measure: measure
-                )
-                record.registered = true
-                state[leaseID] = record
-                let quote = Quote(
+        try files.inspect(
+            .init(
+                owner: (binding, inspectionOwnerID),
+                resources: [AssetKey(provider: binding.provider, scope: binding.scope, assetID: binding.assetID)],
+                failure: .keepReceipt,
+                fileError: SuwopError("動画の保存先を用意できません。")
+            ),
+            key: { $0 },
+            files: { id, directory in [.original: .init(id: id, url: directory.appendingPathComponent("payload"))] },
+            makeQuote: { id, _, measured in
+                Quote(
                     binding: binding,
-                    leaseID: leaseID,
+                    leaseID: id,
                     nonce: UUID().uuidString,
                     freshness: freshnessDeadline,
                     volume: measured
                 )
-                record.quote = quote
-                state[leaseID] = record
-                return quote
-            } catch {
-                // Retain the exact identity even when initial cleanup succeeds: the owner can
-                // acknowledge that cleanup explicitly. Failed unlink retains its ledger claim too.
-                try releaseRecord(record)
-                record.registered = false
-                record.quote = nil
-                state[leaseID] = record
-                throw error
             }
-        }
+        )
     }
 
-    /// Exact prequote cleanup; no quote-absence inference, path guessing or foreign-owner release.
     func releaseInspection(binding: PrivateVideoBinding, inspectionOwnerID: UUID) throws {
-        try records.withLock { state in
-            let selected = state.filter { $0.value.inspectionOwnerID == inspectionOwnerID }
-            guard !selected.isEmpty, selected.values.allSatisfy({ $0.binding == binding }) else {
+        try files.release { state in
+            let selected = state.filter { $0.value.owner.inspectionID == inspectionOwnerID }
+            guard !selected.isEmpty, selected.values.allSatisfy({ $0.owner.binding == binding }) else {
                 throw CancellationError()
             }
-            for (id, record) in selected {
-                try releaseRecord(record)
-                state.removeValue(forKey: id)
-            }
+            return Array(selected.keys)
         }
     }
 
     func quote(binding: PrivateVideoBinding, facts: ImmichLockedVideoStorageFacts) throws -> Quote {
-        try records.withLock { state in
-            guard let record = state[facts.leaseID], record.binding == binding,
+        try files.records.withLock { state in
+            guard let record = state[facts.leaseID], record.owner.binding == binding,
                   record.quote?.nonce == facts.measurementNonce,
                   record.quote?.freshness.unixMilliseconds == facts.deadlineUnixMilliseconds
             else { throw CancellationError() }
@@ -165,29 +116,28 @@ final class PrivateVideoFiles: Sendable {
     }
 
     func otherUnallocated(excluding leaseID: String) throws -> Int64 {
-        try records.withLock { state in
-            let owner = state[leaseID]?.owner ?? PrivateMediaAllocation.Owner(resources: [])
-            let volumeID = try state[leaseID]?.quote?.volume.volumeIdentifier ?? volume.measure().volumeIdentifier
-            return try ledger.otherUnallocated(volumeID: volumeID, excluding: owner)
+        try files.records.withLock { state in
+            let owner = state[leaseID]?.allocation ?? PrivateMediaAllocation.Owner(resources: [])
+            let volumeID = try state[leaseID]?.quote?.volume.volumeIdentifier ?? files.volume.measure().volumeIdentifier
+            return try files.ledger.otherUnallocated(volumeID: volumeID, excluding: owner)
         }
     }
 
     func commit(quote: Quote, budget: PrivateVideoAllocation.Budget) throws {
-        try records.withLock { state in
-            guard let record = state[quote.leaseID], record.binding == quote.binding,
+        try files.records.withLock { state in
+            guard let record = state[quote.leaseID], record.owner.binding == quote.binding,
                   let stored = record.quote, stored.nonce == quote.nonce,
-                  stored.freshness.isCurrent(at: monotonicNow()),
+                  stored.freshness.isCurrent(at: files.monotonicNow()),
                   quote.volume.allocationUnitBytes == budget.unit else { throw CancellationError() }
-            try ledger.admit(
-                owner: record.owner,
+            try files.admit(
+                record,
                 contract: .init(
                     totalReceived: budget.maximum,
                     diskCeiling: PrivateVideoAllocation.rounded(budget.maximum, unit: budget.unit),
                     headroom: budget.minimumRemaining,
                     representations: []
                 ),
-                limits: [.init(fileID: quote.leaseID, maximum: budget.maximum, mode: budget.mode)],
-                measure: measure
+                members: [.init(role: .original, maximum: budget.maximum, mode: budget.mode)]
             )
         }
     }
@@ -206,21 +156,21 @@ final class PrivateVideoFiles: Sendable {
     private func appendAuthorized(
         _ bytes: Data, quote: Quote, deadline: NativeSubmissionGate.AnchoredDeadline? = nil
     ) throws {
-        try records.withLock { state in
-            guard let record = state[quote.leaseID], record.binding == quote.binding,
-                  record.quote?.nonce == quote.nonce, deadline.map({ $0.isCurrent(at: monotonicNow()) }) ?? true
+        try files.records.withLock { state in
+            guard let record = state[quote.leaseID], record.owner.binding == quote.binding,
+                  record.quote?.nonce == quote.nonce, deadline.map({ $0.isCurrent(at: files.monotonicNow()) }) ?? true
             else {
                 throw CancellationError()
             }
-            try ledger.append(owner: record.owner, fileID: quote.leaseID, bytes: bytes, measure: measure)
+            try files.append(bytes, record: record, role: .original)
         }
     }
 
     func finish(quote: Quote) throws -> URL {
-        try records.withLock { state in
-            guard let record = state[quote.leaseID], record.binding == quote.binding,
+        try files.records.withLock { state in
+            guard let record = state[quote.leaseID], record.owner.binding == quote.binding,
                   record.quote?.nonce == quote.nonce else { throw CancellationError() }
-            return try ledger.finish(owner: record.owner, fileID: quote.leaseID)
+            return try files.finish(record: record, role: .original)
         }
     }
 
@@ -234,16 +184,21 @@ final class PrivateVideoFiles: Sendable {
         }
 
         func inspectionFilesForTesting(ownerID: UUID) -> [URL] {
-            records.withLock { $0.values.filter { $0.inspectionOwnerID == ownerID }.map(\.url) }
+            files.records
+                .withLock {
+                    $0.values.filter { $0.owner.inspectionID == ownerID }.compactMap { $0.files[.original]?.url }
+                }
         }
 
         func stateForTesting(leaseID: String) -> TestState? {
-            records.withLock { state in
-                guard let record = state[leaseID], let file = ledger.file(owner: record.owner, fileID: leaseID) else {
+            files.records.withLock { state in
+                guard let record = state[leaseID], let url = record.files[.original]?.url,
+                      let file = files.ledger.file(owner: record.allocation, fileID: leaseID)
+                else {
                     return nil
                 }
                 return TestState(
-                    url: record.url,
+                    url: url,
                     claimed: file.claimedThrough,
                     written: file.written,
                     finished: file.finished,
@@ -254,39 +209,9 @@ final class PrivateVideoFiles: Sendable {
     #endif
 
     func release(binding: PrivateVideoBinding, leaseID: String) throws {
-        try records.withLock { state in
-            guard let record = state[leaseID], record.binding == binding else { return }
-            try releaseRecord(record)
-            state.removeValue(forKey: leaseID)
+        try files.release { state in
+            state[leaseID]?.owner.binding == binding ? [leaseID] : []
         }
-    }
-
-    private func releaseRecord(_ record: Record) throws {
-        let directory = record.url.deletingLastPathComponent()
-        let unlink: @Sendable () throws -> Void = { [unlinkDirectory] in try unlinkDirectory(directory) }
-        if record.registered {
-            try ledger.release(owner: record.owner, unlink: unlink)
-        } else {
-            try unlink()
-        }
-    }
-
-    static func removeDirectory(_ directory: URL) throws {
-        if FileManager.default.fileExists(atPath: directory.path) {
-            try FileManager.default.removeItem(at: directory)
-        }
-    }
-
-    /// Called synchronously under facade/ledger locks. Providers must not re-enter either owner.
-    private func measure() throws -> PrivateVideoVolume.Measurement {
-        let actual = try volume.measure()
-        guard let measurementProvider else { return actual }
-        return try PrivateVideoVolume.Measurement(
-            availableBytes: measurementProvider(actual),
-            allocationUnitBytes: actual.allocationUnitBytes,
-            capacityClass: actual.capacityClass,
-            volumeIdentifier: actual.volumeIdentifier
-        )
     }
 }
 

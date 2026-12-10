@@ -1,5 +1,6 @@
 //! Dedicated ephemeral password session. Never installed in the ordinary API-key session.
 pub mod live;
+pub mod media;
 mod resource_policy;
 pub mod video;
 mod write_contract;
@@ -478,25 +479,21 @@ pub fn close(model: &mut Model) -> Command<crate::app::Effect, Event> {
             },
         )
         .await;
-        if had_video {
-            let _: Result<Value, _> = io(
-                &ctx,
-                ShellOperation::ReleaseImmichLockedVideos {
-                    retry_cleanup: false,
-                    generation: revoked_generation.saturating_sub(1),
-                },
-            )
-            .await;
-        }
-        if had_live {
-            let _: Result<Value, _> = io(
-                &ctx,
-                ShellOperation::ReleaseImmichLockedLives {
-                    retry_cleanup: false,
-                    generation: revoked_generation.saturating_sub(1),
-                },
-            )
-            .await;
+        for (had_media, kind) in [
+            (had_video, media::LockedMediaKind::Video),
+            (had_live, media::LockedMediaKind::Live),
+        ] {
+            if had_media {
+                let _: Result<Value, _> = io(
+                    &ctx,
+                    ShellOperation::ReleaseImmichLockedMediaGeneration {
+                        kind,
+                        retry_cleanup: false,
+                        generation: revoked_generation.saturating_sub(1),
+                    },
+                )
+                .await;
+            }
         }
         if let Some(session) = session {
             let confirmed = cleanup(&ctx, &session).await;

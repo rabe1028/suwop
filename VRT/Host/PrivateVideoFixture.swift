@@ -177,18 +177,14 @@ import SuwopShell
     private func fixtureEffect(
         _ operation: ShellOperation, context: ContentPresentationContext
     ) async throws -> JSONValue {
-        let kind = switch operation.data?["generation"] ?? .null {
-        case .number: "number"
-        case .bool: "bool"
-        case .null: "absent-or-null"
-        default: "other"
-        }
-        safeEffectTrace.append("\(operation.type):generation=\(kind)")
+        safeEffectTrace.append(operation.generationTrace)
         safeEffectTrace = Array(safeEffectTrace.suffix(8))
         if case let .immichLocked(.video(route)) = operation.kind?.appleShellRoute {
             return try await videoEffect(route, operation: operation, context: context)
         }
-        observeLiveQuiescence(operation.type)
+        if let effect = try operation.lockedMediaEffect() {
+            return try await mediaEffect(effect, operation: operation, context: context)
+        }
         switch operation.type {
         case "readState": return try .from(saved)
         case "persist":
@@ -203,31 +199,34 @@ import SuwopShell
         }
     }
 
-    private func observeLiveQuiescence(_ type: String) {
-        if type == "quiesceImmichLockedLive" {
-            liveQuiescenceRequests += 1
+    private func mediaEffect(
+        _ route: LockedMediaEffect, operation: ShellOperation, context: ContentPresentationContext
+    ) async throws -> JSONValue {
+        switch route {
+        case let .video(.inspect(pending)):
+            await videoInspectionBarrier?(pending)
+            let result = try await shell.execute(operation, context: context)
+            storageQuoteDeadline = try result.decode(ImmichLockedVideoStorageFacts.self).deadlineUnixMilliseconds
+            await inspectionCompletionBarrier?()
+            return result
+        case .video(.schedule):
+            acquisitionScheduleRequests += 1
+            if omitAcquisitionSchedules {
+                return .null
+            }
+            return try await shell.execute(operation, context: context)
+        case .video(.renew):
+            return try await renewVideo(operation, context: context)
+        case .live(.quiesce): liveQuiescenceRequests += 1
+        case .video(.release), .video(.quiesce), .live: break
         }
+        return try await shell.execute(operation, context: context)
     }
 
     private func videoEffect(
         _ route: AppleShellRoute.LockedVideo, operation: ShellOperation, context: ContentPresentationContext
     ) async throws -> JSONValue {
         switch route {
-        case .inspectImmichLockedVideoStorage:
-            let pending = try (operation.data ?? .null)["pending"].decode(ImmichLockedVideoPending.self)
-            await videoInspectionBarrier?(pending)
-            let result = try await shell.execute(operation, context: context)
-            storageQuoteDeadline = try result.decode(ImmichLockedVideoStorageFacts.self).deadlineUnixMilliseconds
-            await inspectionCompletionBarrier?()
-            return result
-        case .scheduleAcquisitionExpiry:
-            acquisitionScheduleRequests += 1
-            if omitAcquisitionSchedules {
-                return .null
-            }
-            return try await shell.execute(operation, context: context)
-        case .renewImmichLockedVideoAcquisition:
-            return try await renewVideo(operation, context: context)
         case .prepareImmichLockedVideo:
             preparationRequests += 1
             preparationStarted?()
@@ -237,8 +236,7 @@ import SuwopShell
         case .readImmichLockedVideo:
             issuedOriginals += 1
             return try await readVideo(operation, context: context)
-        case .releaseImmichLockedVideo, .releaseImmichLockedVideos, .retireImmichLockedVideoPending,
-             .quiesceImmichLockedVideo:
+        case .releaseImmichLockedVideo, .retireImmichLockedVideoPending:
             return try await shell.execute(operation, context: context)
         }
     }
@@ -373,5 +371,17 @@ import SuwopShell
             try await Task.sleep(for: .milliseconds(10))
         }
         throw SuwopError("Private VIDEO fixture did not settle: \(stage); \(settleDiagnostics)")
+    }
+}
+
+private extension ShellOperation {
+    var generationTrace: String {
+        let kind = switch data?["generation"] ?? .null {
+        case .number: "number"
+        case .bool: "bool"
+        case .null: "absent-or-null"
+        default: "other"
+        }
+        return "\(type):generation=\(kind)"
     }
 }

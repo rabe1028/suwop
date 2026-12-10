@@ -210,10 +210,15 @@ impl Shell {
                 }
             }
             ShellOperation::ConfirmImmichArchive { .. } => Ok(json!(true)),
-            ShellOperation::QuiesceImmichLockedLive { key, .. } => self.live_quiesce_response(key),
-            ShellOperation::QuiesceImmichLockedVideo { key, pending } => {
-                self.quiesce_response(key, pending.as_ref())
-            }
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { .. },
+                key,
+                ..
+            } => self.live_quiesce_response(key),
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Video { pending },
+                key,
+            } => self.quiesce_response(key, pending.as_ref()),
 
             ShellOperation::Http(request) => self.http_response(request),
             ShellOperation::ConfirmImmichVisibility { prompt } => {
@@ -230,7 +235,10 @@ impl Shell {
                     self.disk.clone().ok_or_else(|| "missing".into())
                 }
             }
-            ShellOperation::InspectImmichLockedVideoStorage { pending } => Ok(
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection:
+                    suwop_core::immich_locked::media::LockedMediaInspection::Video { pending },
+            } => Ok(
                 json!({"leaseID":pending.request_id,"measurementNonce":OP,"deadlineUnixMilliseconds":u64::MAX,"availableBytes":1_073_741_824_u64,"otherUnallocatedBytes":0,"allocationUnitBytes":4096,"capacityClass":"available"}),
             ),
             ShellOperation::ReadImmichLockedVideo { ticket } => {
@@ -242,16 +250,15 @@ impl Shell {
             ShellOperation::PrepareImmichLockedVideo { ticket, staged_id } => Ok(
                 json!({"requestID":ticket.pending.request_id,"stagedID":staged_id,"acquisitionLeaseID":ticket.acquisition_lease.lease_id}),
             ),
-            ShellOperation::RenewImmichLockedVideoAcquisition {
-                ticket,
+            ShellOperation::RenewImmichLockedMediaAcquisition {
+                ticket: suwop_core::immich_locked::media::LockedMediaTicket::Video(ticket),
                 previous_lease_id,
                 lease,
             } => Ok(json!({
                 "requestID":ticket.pending.request_id,"stagedID":ticket.storage.lease_id,
                 "previousLeaseID":previous_lease_id,"leaseID":lease.lease_id
             })),
-            ShellOperation::ReleaseImmichLockedVideos { retry_cleanup, .. }
-            | ShellOperation::ReleaseImmichLockedLives { retry_cleanup, .. } => {
+            ShellOperation::ReleaseImmichLockedMediaGeneration { retry_cleanup, .. } => {
                 assert!(
                     !retry_cleanup,
                     "Automatic generation cleanup cannot retry unlink"
@@ -276,7 +283,10 @@ impl Shell {
             ShellOperation::ReadStagedImage { .. }
             | ShellOperation::PublishStagedImage { .. }
             | ShellOperation::ReleaseStagedImage { .. } => self.raster_response(op),
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
+            ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: suwop_core::immich_locked::media::LockedMediaPending::Video(_),
+                ..
+            }
             | ShellOperation::ReleaseAllStagedImages {
                 scope: StagedImageReleaseScope::ImmichLocked { .. },
             }

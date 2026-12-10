@@ -529,6 +529,7 @@ targets:
       - path: App/ImmichLockedVideoSurface.swift
       - path: App/PrivateVideoAcquisition.swift
       - path: App/PrivateMediaAcquisition.swift
+      - path: App/PrivateMediaFiles.swift
       - path: App/BoundedJoin.swift
       - path: App/PrivateMediaConsumerRegistry.swift
       - path: App/PrivateVideoBinding.swift
@@ -596,6 +597,7 @@ targets:
       - path: App/PrivateLivePhotoKitRequest.swift
       - path: App/PrivateLivePreparedRegistry.swift
       - path: App/PrivateMediaAcquisition.swift
+      - path: App/PrivateMediaFiles.swift
       - path: App/BoundedJoin.swift
       - path: App/PrivateMediaConsumerRegistry.swift
       - path: App/PrivateMediaAllocationTypes.swift
@@ -657,6 +659,7 @@ targets:
       - path: App/PrivateLivePhotoKitRequest.swift
       - path: App/PrivateLivePreparedRegistry.swift
       - path: App/PrivateMediaAcquisition.swift
+      - path: App/PrivateMediaFiles.swift
       - path: App/BoundedJoin.swift
       - path: App/PrivateMediaConsumerRegistry.swift
       - path: App/PrivateMediaAllocationTypes.swift

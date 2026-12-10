@@ -145,7 +145,10 @@ impl Shell {
             ShellOperation::DrainCapturedPrivateMedia { capture_id, .. } => {
                 Ok(json!({"captureID":capture_id,"cancelledBeforeCapture":false}))
             }
-            ShellOperation::QuiesceImmichLockedLive { pending, .. } => {
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { pending },
+                ..
+            } => {
                 if pending.is_some() {
                     return Err("unexpected native pair in ordinary fixture".into());
                 }

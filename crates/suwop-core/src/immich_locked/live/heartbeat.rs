@@ -1,6 +1,7 @@
+use super::super::media::{self, LockedMediaTicket};
 use super::{
     Command, Context, ERROR, Event, HeartbeatCompletion, ImmichLockedLiveRenewed, Instant,
-    LiveHeartbeat, Model, ShellOperation, coordinator, driver, io, lifecycle, stop,
+    LiveHeartbeat, Model, coordinator, driver, lifecycle, stop,
 };
 use coordinator::RenewalCommand;
 #[derive(Debug, Clone)]
@@ -128,26 +129,19 @@ pub(super) fn completed(
     };
     ticket.pending = active.binding.pending.clone();
     ticket.acquisition_lease = lease.clone();
-    let heartbeat = h.clone();
-    let scheduled = driver::schedule(&active.binding);
-    scheduled.and(Command::new(move |ctx| async move {
-        let result = io(
-            &ctx,
-            ShellOperation::RenewImmichLockedLiveAcquisition {
-                ticket,
-                previous_lease_id: previous,
-                lease,
-            },
-        )
-        .await;
-        ctx.send_event(Event::ImmichLockedLiveRenewed {
+    media::renew(
+        driver::schedule(&active.binding),
+        LockedMediaTicket::Live(Box::new(ticket)),
+        previous,
+        lease,
+        move |result| Event::ImmichLockedLiveRenewed {
             completion: Box::new(RenewalCompletion {
-                heartbeat,
+                heartbeat: h,
                 command,
                 result,
             }),
-        });
-    }))
+        },
+    )
 }
 pub(super) fn renewed(
     model: &mut Model,
