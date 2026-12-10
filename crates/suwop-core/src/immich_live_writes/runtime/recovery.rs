@@ -71,6 +71,13 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
         _ => None,
     }
 }
+pub(super) fn available(model: &Model) -> bool {
+    model.ready
+        && super::placement_idle(model)
+        && model.live_placement.held.is_empty()
+        && !model.write_gate().blocks(Gate::LivePlacementRecovery)
+}
+
 fn begin(
     model: &mut Model,
     batch_id: &str,
@@ -79,12 +86,7 @@ fn begin(
     grant: &str,
     scene: &str,
 ) -> Command<Effect, Event> {
-    if model.busy
-        || !model.ready
-        || model.live_placement.work.is_some()
-        || model.live_placement.recovery.is_some()
-        || !model.live_placement.held.is_empty()
-        || model.write_gate().blocks(Gate::LivePlacementRecovery)
+    if !available(model)
         || crate::immich::valid_id(id).is_err()
         || validate_library(&model.state).is_err()
     {
