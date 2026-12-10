@@ -26,7 +26,8 @@ case "$tool" in
     uv)
         case "$*" in
             *shutdown*) echo shutdown >> "$CALLS" ;;
-            *'scripts.vrt.vrt device') if [[ "$SIMULATOR" == 1 ]]; then echo fixture-udid; else exit 99; fi ;;
+            *'scripts.vrt.vrt device')
+                if [[ "$SIMULATOR" == 1 ]]; then echo fixture-udid; else exit 99; fi ;;
             *) echo "${*: -1}" ;;
         esac ;;
     xcodebuild)
@@ -80,7 +81,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
             (checkout / "VRT" / "UITests").mkdir(parents=True)
             (checkout / "VRT" / "UITests" / checkout.name).touch()
             (checkout / ".gitignore").write_text(
-                "/DerivedData/\n/VRT/UITests/FlowReviewRunner.swift\n"
+                "/DerivedData/\n/VRT/UITests/FlowReviewRunner.swift\n/VRT/UITests/*.local\n"
             )
             self.git(checkout, "init", "-q")
             self.git(checkout, "add", ".")
@@ -195,7 +196,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
                 self.assert_no_staging()
 
     def test_refuses_a_dirty_base_without_staging(self):
-        for file in ("base", "untracked"):
+        for file in ("base", "untracked", "ignored.local"):
             with self.subTest(file=file):
                 self.prepare()
                 changed = self.base / "VRT/UITests" / file
