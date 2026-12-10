@@ -407,6 +407,17 @@ fn screenshots_with_different_dimensions_are_changed() {
 }
 
 #[test]
+fn a_header_after_the_end_does_not_hide_different_dimensions() {
+    let f = photo_traces();
+    let samples = [255, 0, 0, 0, 0, 255];
+    let tall = rgb((1, 2), &samples);
+    let wide_with_tall_header = [&rgb((2, 1), &samples)[..], &tall[8..33]].concat();
+    screenshot_pair(&f, &tall, &wide_with_tall_header);
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
 fn screenshots_with_different_png_color_types_are_changed() {
     let f = photo_traces();
     set_tolerance(&f, 255);
@@ -469,7 +480,14 @@ fn screenshot_decode_error_names_the_file() {
     bad_idat_crc[idat + 4 + idat_len] ^= 0xff;
     set_tolerance(&f, 2);
     let truncated = &valid[..valid.len() - 1];
-    for invalid in [b"not a PNG".as_slice(), &no_idat, &bad_idat_crc, truncated] {
+    let two_headers = [&valid[..33], &valid[8..]].concat();
+    for invalid in [
+        b"not a PNG".as_slice(),
+        &no_idat,
+        &bad_idat_crc,
+        truncated,
+        &two_headers,
+    ] {
         screenshot_pair(&f, &valid, invalid);
         let output = cli_output(&f, REVIEW_ARGS);
         assert_eq!(output.status.code(), Some(1));

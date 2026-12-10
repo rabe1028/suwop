@@ -67,7 +67,7 @@ fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
     let mut rest = bytes.strip_prefix(&PNG_SIGNATURE).ok_or("not a PNG")?;
     let mut kept = PNG_SIGNATURE.to_vec();
     let mut header = None;
-    while !rest.is_empty() {
+    loop {
         let (length, _) = rest.split_first_chunk::<4>().ok_or("truncated PNG chunk")?;
         let size = usize::try_from(u32::from_be_bytes(*length))
             .ok()
@@ -75,6 +75,9 @@ fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
             .ok_or("PNG chunk too long")?;
         let (chunk, next) = rest.split_at_checked(size).ok_or("truncated PNG chunk")?;
         let kind = chunk.get(4..8).ok_or("truncated PNG chunk")?;
+        if (kind == b"IHDR") == header.is_some() {
+            return Err("PNG must start with exactly one header".into());
+        }
         if kind == b"IHDR" {
             let data: &[u8; 13] = chunk
                 .get(8..21)
@@ -91,6 +94,10 @@ fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
         }
         if SAMPLE_CHUNKS.iter().any(|sample| sample.as_slice() == kind) {
             kept.extend_from_slice(chunk);
+        }
+        // Not past IEND: zune-png stops there, so a later chunk must not change the header.
+        if kind == b"IEND" {
+            break;
         }
         rest = next;
     }
