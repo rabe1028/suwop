@@ -2,7 +2,7 @@
 
 flowreview reviews how an app's screens connect. You declare the screen-transition graph in YAML files. A generic XCUITest runner walks every declared transition on two app revisions. flowreview compares the two runs and writes one HTML review with the graph, the screenshots, the accessibility-tree differences, and optional captions that a local agent writes.
 
-flowreview replaced the `experiments/video-flow` pilot, which measured one hard-coded scenario, drew a straight line of screens, and compared screenshots by their bytes.
+flowreview replaced the `experiments/video-flow` pilot, which measured one hard-coded scenario, drew a straight line of screens, and could say that a screenshot changed but not what changed on the screen.
 
 ## Goals
 
@@ -140,7 +140,7 @@ The plan has no spec digest. The trace records the SHA-256 of the plan file inst
 
 `runner/FlowReviewRunner.swift` is one self-contained XCUITest file. The app copies it into its UI-test target and runs `-only-testing:<UITestTarget>/FlowReviewRunner/testPlan`. `xcodebuild` passes `TEST_RUNNER_FLOWREVIEW_PLAN` and `TEST_RUNNER_FLOWREVIEW_OUT` to the runner as `FLOWREVIEW_PLAN` and `FLOWREVIEW_OUT`. The runner reads the plan path and writes the trace directory on the host.
 
-For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. A failed step ends its path and the runner moves to the next path.
+For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. Before it records an arrival, the runner waits until the accessibility tree stops changing and then until two screenshots in a row are equal, up to 3 seconds each, because the review compares screenshot bytes and a transition can still be animating, such as the status bar after a full-screen cover closes. A failed step ends its path and the runner moves to the next path.
 
 - `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
 - The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.

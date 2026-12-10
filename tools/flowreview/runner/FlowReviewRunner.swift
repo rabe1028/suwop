@@ -397,11 +397,23 @@ private extension Matcher {
     }
 
     func capture(_ name: String) throws -> Snapshot? {
-        guard app.state == .runningForeground, let root = tree() else { return nil }
+        guard app.state == .runningForeground else { return nil }
+        let shot = stillScreenshot()
+        guard let root = tree() else { return nil }
         let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json")
         try output.write(Tree(root: root, probes: probes.map { $0.probe(in: app) }), to: snapshot.tree)
-        try output.write(app.screenshot().pngRepresentation, to: snapshot.shot)
+        try output.write(shot, to: snapshot.shot)
         return snapshot
+    }
+
+    private func stillScreenshot() -> Data {
+        var shot = app.screenshot().pngRepresentation
+        _ = poll(Timeout.settle) {
+            let next = app.screenshot().pngRepresentation
+            defer { shot = next }
+            return next == shot
+        }
+        return shot
     }
 
     private func tree() -> Element? {
