@@ -421,12 +421,9 @@ fn a_header_after_the_end_does_not_hide_different_dimensions() {
 fn screenshots_with_different_png_color_types_are_changed() {
     let f = photo_traces();
     set_tolerance(&f, 255);
-    let mut rgb_with_transparency = rgb((1, 1), &[12, 34, 56]);
-    let trns = b"\0\0\0\x06tRNS\0\0\0\0\0\0\x6e\xa6\x07\x91";
-    rgb_with_transparency.splice(33..33, trns.iter().copied());
     screenshot_pair(
         &f,
-        &rgb_with_transparency,
+        &rgb_with_black_transparent(&[12, 34, 56]),
         &png(
             (1, 1),
             ColorSpace::RGBA,
@@ -436,6 +433,35 @@ fn screenshots_with_different_png_color_types_are_changed() {
         ),
     );
     assert_photo_status(&f, "changed");
+}
+
+const TRNS_BLACK: &[u8] = b"\0\0\0\x06tRNS\0\0\0\0\0\0\x6e\xa6\x07\x91";
+
+fn rgb_with_black_transparent(samples: &[u8]) -> Vec<u8> {
+    let mut png = rgb((1, 1), samples);
+    png.splice(33..33, TRNS_BLACK.iter().copied());
+    png
+}
+
+#[test]
+fn transparency_declared_on_one_side_compares_alpha() {
+    let opaque = photo_traces();
+    set_tolerance(&opaque, 2);
+    screenshot_pair(
+        &opaque,
+        &rgb((1, 1), &[12, 34, 56]),
+        &rgb_with_black_transparent(&[12, 34, 56]),
+    );
+    assert_photo_status(&opaque, "same");
+
+    let transparent = photo_traces();
+    set_tolerance(&transparent, 2);
+    screenshot_pair(
+        &transparent,
+        &rgb((1, 1), &[0, 0, 0]),
+        &rgb_with_black_transparent(&[0, 0, 0]),
+    );
+    assert_photo_status(&transparent, "changed");
 }
 
 #[test]

@@ -124,6 +124,7 @@ fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
 }
 
 fn decode_samples(png: &SamplePng) -> Result<Vec<u8>, PngDecodeErrors> {
+    // Not png_set_add_alpha_channel: in zune-png 0.5.2 it overwrites the alpha that tRNS sets for RGB and gray.
     let options = DecoderOptions::default()
         .png_set_confirm_crc(true)
         .inflate_set_confirm_adler(true);
@@ -135,6 +136,24 @@ fn decode_samples(png: &SamplePng) -> Result<Vec<u8>, PngDecodeErrors> {
     let mut samples = vec![0; size];
     decoder.decode_into(&mut samples)?;
     Ok(samples)
+}
+
+fn with_opaque_alpha(samples: &[u8], channels: usize) -> Vec<u8> {
+    samples
+        .chunks_exact(channels)
+        .flat_map(|pixel| pixel.iter().copied().chain([u8::MAX]))
+        .collect()
+}
+
+fn with_same_channels(left: Vec<u8>, right: Vec<u8>, pixels: usize) -> (Vec<u8>, Vec<u8>) {
+    let (left_channels, right_channels) = (left.len() / pixels, right.len() / pixels);
+    if left_channels > 0 && left_channels + 1 == right_channels {
+        (with_opaque_alpha(&left, left_channels), right)
+    } else if right_channels > 0 && right_channels + 1 == left_channels {
+        (left, with_opaque_alpha(&right, right_channels))
+    } else {
+        (left, right)
+    }
 }
 
 impl Capture {
@@ -166,8 +185,18 @@ impl Capture {
         if left.header != right.header || left.header.depth != 8 {
             return Ok(false);
         }
-        let left_samples = self.decoding(decode_samples(&left))?;
-        let right_samples = other.decoding(decode_samples(&right))?;
+        let Some(pixels) =
+            usize::try_from(u64::from(left.header.width) * u64::from(left.header.height))
+                .ok()
+                .filter(|&pixels| pixels > 0)
+        else {
+            return Ok(false);
+        };
+        let (left_samples, right_samples) = with_same_channels(
+            self.decoding(decode_samples(&left))?,
+            other.decoding(decode_samples(&right))?,
+            pixels,
+        );
         Ok(left_samples.len() == right_samples.len()
             && left_samples
                 .iter()
