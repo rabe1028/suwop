@@ -1,8 +1,14 @@
 //! Durable exact-asset visibility intent. Session elevation remains ephemeral.
-use crate::{app::Model, domain::AssetKey};
+use crate::{
+    app::{Gate, Model, PersistenceUncertainty},
+    domain::AssetKey,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+pub(crate) mod durable;
 mod selected_observation;
+pub use durable::DurableOperationModel;
+use durable::{RecoveryReadback, RecoveryRequest};
 pub use selected_observation::{
     SelectedConfiguration, SelectedVisibilityObservation, SelectedVisibilitySummary,
 };
@@ -158,11 +164,7 @@ pub struct ImmichVisibilityAuthorization {
 }
 #[derive(Debug, Default)]
 pub struct ImmichVisibilityModel {
-    pub generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    pub persistence_uncertain: bool,
     pub denied: BTreeSet<AssetKey>,
-    pub used_ids: BTreeSet<String>,
-    pub message: Option<String>,
 }
 #[must_use]
 pub fn view(model: &Model) -> ImmichVisibilityView {
@@ -172,9 +174,13 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
         .as_deref()
         .zip(locked.scene_id.as_deref())
         .and_then(|(grant, scene)| crate::immich_locked::visibility_session(model, grant, scene));
+    let uncertain = model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ImmichVisibility);
     ImmichVisibilityView {
-        persistence_uncertain: model.immich_visibility.persistence_uncertain,
-        can_recover: model.immich_visibility.persistence_uncertain
+        persistence_uncertain: uncertain,
+        can_recover: uncertain
+            && !model.write_gate().blocks(Gate::VisibilityRecoveryOffer)
             && authorized.is_some()
             && !model.busy,
         scene_id: authorized.as_ref().map(|c| c.scene_id.clone()),
@@ -203,7 +209,7 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
                 })
                 .collect()
         }),
-        status: authorized.and(model.immich_visibility.message.clone()),
+        status: authorized.and(model.immich_durable.visibility.message.clone()),
     }
 }
 #[must_use]
@@ -674,7 +680,7 @@ pub struct VisibilityCompletion {
 }
 #[path = "workflow/immich_visibility.rs"]
 pub(crate) mod workflow;
-use workflow::{apply_quiesced, inspect, invalidate_remote, prepare};
+use workflow::{apply_quiesced, inspect, prepare};
 const SAFE_ERROR: &str = "写真の状態を確認できません。変更は再送せず状態を確認してください。";
 
 pub(crate) fn update(
@@ -697,11 +703,12 @@ pub(crate) fn update(
             grant_id,
             scene_id,
         } => {
-            if model.busy || model.immich_visibility.persistence_uncertain {
+            if model.busy || model.write_gate().blocks(Gate::VisibilityInspect) {
                 return Some(Command::done());
             }
             model
-                .immich_visibility
+                .immich_durable
+                .visibility
                 .generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let Some(capability) =
@@ -734,9 +741,13 @@ pub(crate) fn update(
                 ctx.send_event(Event::ImmichVisibilityFinished { result });
             })))
         }
-        Event::RecoverImmichVisibilityState { grant_id, scene_id } => {
-            Some(recover(model, &grant_id, &scene_id))
-        }
+        Event::RecoverImmichVisibilityState { grant_id, scene_id } => Some(durable::recover(
+            model,
+            RecoveryRequest::Locked {
+                grant_id: &grant_id,
+                scene_id: &scene_id,
+            },
+        )),
         Event::ImmichVisibilityFinished { result } => Some(finish(model, result)),
         _ => None,
     }
@@ -794,9 +805,9 @@ fn prepared(
 fn preparation_failed(model: &mut Model, message: String) {
     model.busy = false;
     if model.immich_archive.working {
-        model.immich_archive.message = Some(message);
+        model.immich_durable.archive.message = Some(message);
     } else {
-        model.immich_visibility.message = Some(message);
+        model.immich_durable.visibility.message = Some(message);
     }
     model.immich_archive.working = false;
     model.immich_archive.active_operation = None;
@@ -814,8 +825,7 @@ pub(crate) fn capture_authority(
         || !model.ready
         || model.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION
         || crate::immich_live_writes::fences(&model.state, key)
-        || model.immich_visibility.persistence_uncertain
-        || model.protection.membership_uncertain
+        || model.write_gate().blocks(Gate::VisibilityMutation)
     {
         return None;
     }
@@ -837,7 +847,7 @@ pub(crate) fn capture_authority(
             .immich_visibility_operations
             .iter()
             .any(|o| o.id == operation_id)
-        || model.immich_visibility.used_ids.contains(operation_id) != reserved
+        || model.immich_durable.used_ids.contains(operation_id) != reserved
     {
         return None;
     }
@@ -862,7 +872,8 @@ fn begin(
         return Command::done();
     }
     model
-        .immich_visibility
+        .immich_durable
+        .visibility
         .generation
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let Some(capability) = crate::immich_locked::visibility_session(model, grant_id, scene_id)
@@ -876,72 +887,29 @@ fn begin(
     })
 }
 
-fn recover(
+fn recovery_readback(
     model: &mut Model,
     grant_id: &str,
     scene_id: &str,
-) -> crux_core::Command<crate::app::Effect, crate::app::Event> {
-    use crate::app::Event;
-    use crux_core::Command;
-
-    if model.busy || model.immich_archive.uncertain {
-        return Command::done();
+) -> Option<RecoveryReadback> {
+    if model.write_gate().blocks(Gate::VisibilityRecovery) {
+        return None;
     }
-    if crate::immich_locked::visibility_session(model, grant_id, scene_id).is_none() {
-        return Command::done();
-    }
+    crate::immich_locked::visibility_session(model, grant_id, scene_id)?;
     crate::immich_locked::clear_selected_read_proofs(model);
-    if !model.immich_visibility.persistence_uncertain {
-        return Command::done();
+    if !model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ImmichVisibility)
+    {
+        return None;
     }
     model
-        .immich_visibility
+        .immich_durable
+        .visibility
         .generation
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let Some(capability) = crate::immich_locked::visibility_session(model, grant_id, scene_id)
-    else {
-        return Command::done();
-    };
-    crate::immich_locked::clear_selected_read_proofs(model);
-    model.busy = true;
-    let before = model.state.clone();
-    Command::new(move |ctx| async move {
-        let raw: Result<serde_json::Value, _> =
-            crate::app::io(&ctx, crate::app::ShellOperation::ReadState).await;
-        let state = raw
-            .ok()
-            .filter(|v| {
-                v["schemaVersion"].as_u64()
-                    == Some(u64::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION))
-            })
-            .and_then(|v| crate::workflow::migrate(v).ok())
-            .filter(|s| {
-                serde_json::to_value(&s.connection).ok()
-                    == serde_json::to_value(&before.connection).ok()
-                    && s.apple_scope == before.apple_scope
-                    && capability.valid().is_ok()
-            });
-        let uncertain = state.is_none();
-        let mut state = state.unwrap_or(before);
-        if !uncertain {
-            invalidate_remote(&mut state);
-        }
-        ctx.send_event(Event::ImmichVisibilityFinished {
-            result: VisibilityCompletion {
-                selected_projection: None,
-                recovery_proof: None,
-                projection: None,
-                state,
-                uncertain,
-                status: if uncertain {
-                    "保存状態を確認できません。変更せず再度確認してください。"
-                } else {
-                    "保存状態を確認しました。写真一覧を更新してください。"
-                }
-                .into(),
-            },
-        });
-    })
+    let capability = crate::immich_locked::visibility_session(model, grant_id, scene_id)?;
+    Some(RecoveryReadback::Locked(Box::new(capability)))
 }
 
 #[cfg(test)]
@@ -1021,10 +989,10 @@ fn finish(
     }
     model.state = result.state;
     model.busy = false;
-    model.immich_visibility.persistence_uncertain = result.uncertain;
+    model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, result.uncertain);
     let ordinary = model.immich_archive.working;
     if ordinary {
-        model.immich_archive.uncertain = result.uncertain;
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichArchive, result.uncertain);
         if result.uncertain {
             if result.recovery_proof.is_some() {
                 model.immich_archive.recovery_proof = result.recovery_proof;
@@ -1035,9 +1003,9 @@ fn finish(
         model.immich_archive.active_operation = None;
     }
     if ordinary {
-        model.immich_archive.message = Some(result.status);
+        model.immich_durable.archive.message = Some(result.status);
     } else {
-        model.immich_visibility.message = Some(result.status);
+        model.immich_durable.visibility.message = Some(result.status);
     }
     model.immich_archive.working = false;
     if !ordinary && let Some(projection) = result.projection {
@@ -1105,10 +1073,10 @@ mod prepared_cleanup_tests {
             },
         );
         assert_eq!(
-            model.immich_visibility.message.as_deref(),
+            model.immich_durable.visibility.message.as_deref(),
             Some("PIN result")
         );
-        assert!(model.immich_archive.message.is_none());
+        assert!(model.immich_durable.archive.message.is_none());
     }
 }
 

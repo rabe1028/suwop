@@ -259,6 +259,8 @@ pub(crate) fn finish_refresh(
     refresh_id: u64,
     origin: &RefreshOrigin,
 ) -> crux_core::Command<crate::app::Effect, crate::app::Event> {
+    use crate::app::{Gate, PersistenceUncertainty};
+
     let owns = model.ordinary_selected.active_refresh == Some(refresh_id);
     let admitted = owns
         && model
@@ -266,11 +268,10 @@ pub(crate) fn finish_refresh(
             .load(std::sync::atomic::Ordering::SeqCst)
             == expected_generation
         && origin.accepts(model, &result)
-        && !model.protection.membership_uncertain
-        && !model.immich_visibility.persistence_uncertain;
+        && !model.write_gate().blocks(Gate::OrdinarySelected);
     if !admitted {
         if result.refresh_persist_issued && security_differs(&model.state, &result.state) {
-            model.immich_visibility.persistence_uncertain = true;
+            model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
             model
                 .protection
                 .denied

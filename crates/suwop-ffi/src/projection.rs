@@ -92,7 +92,7 @@ impl App for ProjectionApp {
                     model.apple_generation.load(Ordering::SeqCst),
                     model.protection.generation.load(Ordering::SeqCst),
                     model.immich_locked.generation.load(Ordering::SeqCst),
-                    model.immich_archive.generation.load(Ordering::SeqCst)
+                    model.immich_durable.archive.generation()
                 ),
                 progress: model.fetch_status.clone(),
             },

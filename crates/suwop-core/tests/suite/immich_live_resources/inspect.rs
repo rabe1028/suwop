@@ -1,4 +1,5 @@
 use super::*;
+use suwop_core::app::PersistenceUncertainty;
 const MOTION: &str = "66666666-6666-4666-8666-666666666666";
 fn inspect(id: &str) -> Event {
     Event::InspectImmichLiveResources {
@@ -335,8 +336,10 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
             .ordinary_generation
             .load(std::sync::atomic::Ordering::SeqCst);
         match policy {
-            0 => model.protection.membership_uncertain = true,
-            1 => model.immich_visibility.persistence_uncertain = true,
+            0 => {
+                model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, true);
+            }
+            1 => model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true),
             _ => {
                 let mut child = key();
                 child.asset_id = MOTION.into();
@@ -352,8 +355,8 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
                 .load(std::sync::atomic::Ordering::SeqCst),
             epoch
         );
-        model.protection.membership_uncertain = false;
-        model.immich_visibility.persistence_uncertain = false;
+        model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, false);
         model.protection.denied.clear();
         assert!(Suwop.view(&model).immich_live_resources.is_none());
     }
@@ -371,9 +374,9 @@ fn preexisting_uncertainty_does_not_emit_inspection_http() -> Result<(), String>
         });
         reducer_open(&mut model, &mut s)?;
         if membership {
-            model.protection.membership_uncertain = true;
+            model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, true);
         } else {
-            model.immich_visibility.persistence_uncertain = true;
+            model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
         }
         let mut command = Suwop.update(inspect(OP), &mut model);
         assert_eq!(command.effects().count(), 0);

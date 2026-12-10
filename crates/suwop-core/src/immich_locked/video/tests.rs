@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::PersistenceUncertainty;
 use crate::{
     app::{Effect, ShellResponse, Suwop},
     immich::Session,
@@ -460,7 +461,11 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
         },
         &mut model,
     );
-    assert!(model.immich_visibility.persistence_uncertain);
+    assert!(
+        model
+            .write_gate()
+            .is_uncertain(PersistenceUncertainty::ImmichVisibility)
+    );
     assert!(model.immich_locked.video.pending.is_none());
     assert!(command.effects().any(|effect|matches!(effect,Effect::Io(req) if matches!(&req.operation,ShellOperation::ReleaseImmichLockedVideo{lease_id,..} if lease_id==LEASE))));
     Ok(())

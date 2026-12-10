@@ -1,12 +1,15 @@
 use super::common;
-use crux_core::Core;
+use crux_core::{App as _, Core};
 use serde_json::{Value, json};
 use suwop_core::staged_image::{
     StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageResult,
     StagedImageTicket,
 };
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{
+        Effect, Event, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, ShellResponse,
+        Suwop,
+    },
     domain::{
         AppleVisibility, AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset,
@@ -358,6 +361,114 @@ fn successful_protection_preserves_canonical_sources_but_ordinary_operations_sta
         });
         assert!(effects.is_empty());
         assert!(c.view().error.is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn apple_hide_admission_preserves_the_existing_uncertainty_exemptions() {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    for (reason, offered, denied) in [
+        (ProtectionMembership, false, true),
+        (ImmichVisibility, true, true),
+        (ImmichArchive, true, false),
+        (ImmichLivePlacement, true, false),
+    ] {
+        let state = saved();
+        let key = state.snapshots[0].assets[0].key.clone();
+        let mut model = Model {
+            state,
+            ready: true,
+            ..Model::default()
+        };
+        model.set_persistence_uncertain(reason, true);
+        assert_eq!(
+            Suwop.view(&model).apple_visibility_hide_keys.contains(&key),
+            offered,
+            "{reason:?}"
+        );
+        let _command = Suwop.update(
+            Event::HideApple {
+                keys: vec![key],
+                id: OPERATION.into(),
+            },
+            &mut model,
+        );
+        assert_eq!(model.busy, !denied, "{reason:?}");
+        assert_eq!(model.error.is_some(), denied, "{reason:?}");
+    }
+}
+
+#[test]
+fn successful_authentication_while_inactive_opens_only_on_same_scene_return() -> Result<(), String>
+{
+    for same_scene in [true, false] {
+        let c = core(saved());
+        let mut shell = Shell::default();
+        shell.activate(&c)?;
+        let mut authentication = None;
+        for Effect::Io(mut request) in c.process_event(Event::BeginProtectedAccess {
+            challenge_id: CHALLENGE.into(),
+            scene_id: SCENE.into(),
+            purpose: ProtectedPurpose::View,
+        }) {
+            if matches!(
+                request.operation,
+                ShellOperation::AuthenticateProtected { .. }
+            ) {
+                authentication = Some(request);
+            } else {
+                let response = shell.respond(&request.operation);
+                assert!(
+                    c.resolve(&mut request, reply(response))
+                        .map_err(|e| e.to_string())?
+                        .is_empty()
+                );
+            }
+        }
+        shell.run(
+            &c,
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::Protected,
+                scene_id: SCENE.into(),
+                phase: ProtectionScenePhase::Inactive,
+            },
+        )?;
+        let mut request = authentication.ok_or("missing authentication effect")?;
+        let response = shell.respond(&request.operation);
+        assert!(
+            c.resolve(&mut request, reply(response))
+                .map_err(|e| e.to_string())?
+                .is_empty()
+        );
+        assert_eq!(
+            c.view().protected_view.state,
+            ProtectedViewState::Authenticating
+        );
+        assert!(c.view().protected_view.grant_id.is_none());
+
+        shell.run(
+            &c,
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::Protected,
+                scene_id: if same_scene { SCENE } else { ENTRY }.into(),
+                phase: ProtectionScenePhase::Active,
+            },
+        )?;
+        assert_eq!(
+            c.view().protected_view.grant_id.as_deref(),
+            same_scene.then_some(CHALLENGE)
+        );
+        assert_eq!(
+            c.view().protected_view.state,
+            if same_scene {
+                ProtectedViewState::Open
+            } else {
+                ProtectedViewState::Locked
+            }
+        );
     }
     Ok(())
 }

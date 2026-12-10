@@ -1,6 +1,6 @@
 //! App-local exact-key protection. Grants and native staging permits are ephemeral.
 use crate::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, io},
+    app::{Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, io},
     domain::{AppleVisibility, AssetKey, Provider, ScanAccess, StoredAsset},
     staged_image::{
         self, ProtectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
@@ -132,19 +132,43 @@ pub struct ProtectedView {
     pub error: Option<String>,
 }
 #[derive(Debug, Default)]
+enum Elevation {
+    #[default]
+    Idle,
+    Authenticating(ProtectedChallenge),
+    AuthenticatedWhileInactive(ProtectedChallenge),
+    Granted(ProtectedChallenge),
+}
+
+impl Elevation {
+    fn as_ref(&self) -> Option<&ProtectedChallenge> {
+        match self {
+            Self::Granted(grant) => Some(grant),
+            Self::Idle | Self::Authenticating(_) | Self::AuthenticatedWhileInactive(_) => None,
+        }
+    }
+
+    fn pending_challenge(&self) -> Option<&ProtectedChallenge> {
+        match self {
+            Self::Authenticating(challenge) | Self::AuthenticatedWhileInactive(challenge) => {
+                Some(challenge)
+            }
+            Self::Idle | Self::Granted(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct ProtectionModel {
     pub generation: Arc<AtomicU64>,
     pub scene_id: Option<String>,
     pub phase: ProtectionScenePhase,
-    pub attempt: Option<ProtectedChallenge>,
-    pub pending_success: bool,
-    pub grant: Option<ProtectedChallenge>,
+    grant: Elevation,
     pub image: Option<ProtectedImageAccess>,
     pub pending_image: Option<StagedImageTicket>,
     pub denied: BTreeSet<AssetKey>,
     pub used_ids: BTreeSet<String>,
     pub error: Option<String>,
-    pub membership_uncertain: bool,
 }
 
 pub fn validate_membership(state: &SavedLibrary) -> Result<(), String> {
@@ -270,10 +294,14 @@ pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLi
 }
 #[must_use]
 pub fn view(model: &Model) -> ProtectedView {
+    let uncertain = model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ProtectionMembership);
     let mut result = ProtectedView {
         generation: generation(model),
-        persistence_uncertain: model.protection.membership_uncertain,
-        can_recover: model.protection.membership_uncertain
+        persistence_uncertain: uncertain,
+        can_recover: uncertain
+            && !model.write_gate().blocks(Gate::ProtectionRecovery)
             && !model.busy
             && model
                 .protection
@@ -283,10 +311,10 @@ pub fn view(model: &Model) -> ProtectedView {
         error: model.protection.error.clone(),
         ..ProtectedView::default()
     };
-    if model.protection.attempt.is_some() {
+    if model.protection.grant.pending_challenge().is_some() {
         result.state = ProtectedViewState::Authenticating;
     }
-    if let Some(grant) = &model.protection.grant
+    if let Some(grant) = model.protection.grant.as_ref()
         && current_grant(model, &grant.challenge_id, grant.purpose)
     {
         result.state = ProtectedViewState::Open;
@@ -318,14 +346,15 @@ pub fn view(model: &Model) -> ProtectedView {
     }
     result
 }
-fn lock(model: &mut Model, cancel_attempt: bool) -> Command<crate::app::Effect, Event> {
-    let grant = model.protection.grant.take().map(|g| g.challenge_id);
+fn lock(model: &mut Model) -> Command<crate::app::Effect, Event> {
+    let grant = match std::mem::take(&mut model.protection.grant) {
+        Elevation::Granted(grant) => Some(grant.challenge_id),
+        Elevation::Idle
+        | Elevation::Authenticating(_)
+        | Elevation::AuthenticatedWhileInactive(_) => None,
+    };
     model.protection.image = None;
     model.protection.pending_image = None;
-    if cancel_attempt {
-        model.protection.attempt = None;
-        model.protection.pending_success = false;
-    }
     model.protection.generation.fetch_add(1, Ordering::Relaxed);
     release_all(grant)
 }
@@ -335,18 +364,20 @@ fn release_all(grant_id: Option<String>) -> Command<Effect, Event> {
     })
 }
 fn accept_auth(model: &mut Model) -> Command<crate::app::Effect, Event> {
-    let Some(mut attempt) = model.protection.attempt.take() else {
-        return Command::done();
+    model.protection.grant = match std::mem::take(&mut model.protection.grant) {
+        Elevation::Authenticating(mut challenge)
+        | Elevation::AuthenticatedWhileInactive(mut challenge) => {
+            challenge.generation = generation(model);
+            Elevation::Granted(challenge)
+        }
+        current @ (Elevation::Idle | Elevation::Granted(_)) => current,
     };
-    attempt.generation = generation(model);
-    model.protection.pending_success = false;
-    model.protection.grant = Some(attempt);
     Command::done()
 }
 
 pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Effect, Event>> {
     let command = match event {
-        Event::LockProtectedAccess => lock(model, true),
+        Event::LockProtectedAccess => lock(model),
         Event::SceneChanged {
             subsystem: crate::app::SceneSubsystem::Protected,
             scene_id,
@@ -391,7 +422,8 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
                 }
                 model.state = state;
                 model.protection.denied.clear();
-                model.protection.membership_uncertain = false;
+                model
+                    .set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
                 model.protection.error = None;
                 reconcile(model)
             } else {
@@ -444,7 +476,7 @@ fn mutate(
         ProtectedPurpose::Protect
     };
     if model.busy
-        || model.protection.membership_uncertain
+        || model.write_gate().blocks(Gate::ProtectionMutation)
         || !current_grant(model, grant, purpose)
         || crate::apple_visibility::valid_operation_id(operation).is_err()
         || !model.protection.used_ids.insert(operation.into())
@@ -715,16 +747,12 @@ impl Store for ProtectedImageAuthority {
 pub(crate) fn reconcile(model: &mut Model) -> Command<crate::app::Effect, Event> {
     if model
         .protection
-        .attempt
-        .as_ref()
-        .is_some_and(|a| a.scope != scope(model))
-        || model
-            .protection
-            .grant
-            .as_ref()
-            .is_some_and(|a| a.scope != scope(model))
+        .grant
+        .pending_challenge()
+        .or_else(|| model.protection.grant.as_ref())
+        .is_some_and(|challenge| challenge.scope != scope(model))
     {
-        return lock(model, true);
+        return lock(model);
     }
     if model
         .protection
@@ -751,7 +779,7 @@ fn scene_changed(
         .as_ref()
         .is_some_and(|id| id != &scene_id)
     {
-        let command = lock(model, true);
+        let command = lock(model);
         model.protection.scene_id = Some(scene_id);
         model.protection.phase = phase;
         command
@@ -759,17 +787,20 @@ fn scene_changed(
         model.protection.scene_id = Some(scene_id);
         model.protection.phase = phase;
         match phase {
-            ProtectionScenePhase::Background => lock(model, true),
+            ProtectionScenePhase::Background => lock(model),
             ProtectionScenePhase::Inactive => {
-                if model.protection.grant.is_some() {
-                    lock(model, false)
+                if matches!(model.protection.grant, Elevation::Granted(_)) {
+                    lock(model)
                 } else {
                     model.protection.image = None;
                     release_all(None)
                 }
             }
             ProtectionScenePhase::Active => {
-                if model.protection.pending_success {
+                if matches!(
+                    model.protection.grant,
+                    Elevation::AuthenticatedWhileInactive(_)
+                ) {
                     accept_auth(model)
                 } else {
                     Command::done()
@@ -795,7 +826,7 @@ fn begin_auth(
         model.protection.error = Some("認証を開始できません。".into());
         Command::done()
     } else {
-        let release = lock(model, true);
+        let release = lock(model);
         model.protection.error = None;
         let challenge = ProtectedChallenge {
             challenge_id,
@@ -804,7 +835,7 @@ fn begin_auth(
             scope: scope(model),
             generation: generation(model),
         };
-        model.protection.attempt = Some(challenge.clone());
+        model.protection.grant = Elevation::Authenticating(challenge.clone());
         release.and(Command::new(move |ctx| async move {
             let result: Result<ProtectedAuthResult, _> = io(
                 &ctx,
@@ -826,15 +857,16 @@ fn auth_completed(
     challenge: &ProtectedChallenge,
     result: Option<&ProtectedAuthResult>,
 ) -> Command<crate::app::Effect, Event> {
-    let matches = model.protection.attempt.as_ref().is_some_and(|a| {
+    let Some(attempt) = model.protection.grant.pending_challenge().filter(|a| {
         a.challenge_id == challenge.challenge_id
             && a.generation == challenge.generation
             && a.scope == scope(model)
             && a.scene_id == challenge.scene_id
-    }) && generation(model) == challenge.generation;
-    if !matches {
-        Command::done()
-    } else if result.as_ref().is_some_and(|r| {
+            && generation(model) == challenge.generation
+    }) else {
+        return Command::done();
+    };
+    if result.as_ref().is_some_and(|r| {
         r.challenge_id == challenge.challenge_id
             && r.scene_id == challenge.scene_id
             && r.scope == challenge.scope
@@ -843,14 +875,13 @@ fn auth_completed(
         if model.protection.phase == ProtectionScenePhase::Active {
             accept_auth(model)
         } else if model.protection.phase == ProtectionScenePhase::Inactive {
-            model.protection.pending_success = true;
+            model.protection.grant = Elevation::AuthenticatedWhileInactive(attempt.clone());
             Command::done()
         } else {
-            lock(model, true)
+            lock(model)
         }
     } else {
-        model.protection.attempt = None;
-        model.protection.pending_success = false;
+        model.protection.grant = Elevation::Idle;
         model.protection.error = Some("認証を完了できませんでした。".into());
         Command::done()
     }
@@ -858,7 +889,10 @@ fn auth_completed(
 
 fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::Effect, Event> {
     if model.busy
-        || !model.protection.membership_uncertain
+        || !model
+            .write_gate()
+            .is_uncertain(PersistenceUncertainty::ProtectionMembership)
+        || model.write_gate().blocks(Gate::ProtectionRecovery)
         || !(current_grant(model, grant_id, ProtectedPurpose::View)
             || current_grant(model, grant_id, ProtectedPurpose::Protect))
     {
@@ -901,16 +935,16 @@ fn persisted(
         for key in keys {
             model.protection.denied.remove(&key);
         }
-        model.protection.membership_uncertain = false;
+        model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
         model.protection.error = None;
     } else if outcome == ProtectedPersistOutcome::NotApplied {
         for key in keys {
             model.protection.denied.remove(&key);
         }
-        model.protection.membership_uncertain = false;
+        model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
         model.protection.error = Some("保護の変更は保存されませんでした。".into());
     } else {
-        model.protection.membership_uncertain = true;
+        model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, true);
         model.protection.error = Some(
             "保護の変更を保存できません。写真は公開せず、現在の記録を確認してください。".into(),
         );
@@ -988,7 +1022,7 @@ mod connection_revocation_tests {
             model.state = serde_json::from_value(initial).map_err(|e| e.to_string())?;
             model.protection.phase = ProtectionScenePhase::Active;
             model.protection.scene_id = Some("scene".into());
-            model.protection.grant = Some(ProtectedChallenge {
+            model.protection.grant = Elevation::Granted(ProtectedChallenge {
                 challenge_id: "grant".into(),
                 scene_id: "scene".into(),
                 purpose: ProtectedPurpose::View,
@@ -1001,7 +1035,7 @@ mod connection_revocation_tests {
             model.state = serde_json::from_value(saved).map_err(|e| e.to_string())?;
             assert_eq!(view(&model).state, ProtectedViewState::Locked, "{field}");
             let _ = reconcile(&mut model);
-            assert!(model.protection.grant.is_none(), "{field}");
+            assert!(matches!(model.protection.grant, Elevation::Idle), "{field}");
             assert_eq!(generation(&model), 1);
         }
         Ok(())
@@ -1021,7 +1055,7 @@ mod connection_revocation_tests {
         };
         model.protection.phase = ProtectionScenePhase::Active;
         model.protection.scene_id = Some("scene".into());
-        model.protection.grant = Some(ProtectedChallenge {
+        model.protection.grant = Elevation::Granted(ProtectedChallenge {
             challenge_id: "grant".into(),
             scene_id: "scene".into(),
             purpose: ProtectedPurpose::View,
@@ -1031,7 +1065,7 @@ mod connection_revocation_tests {
         model.state.immich_connections[0].version.minor = 3;
         assert_eq!(view(&model).state, ProtectedViewState::Open);
         let _ = reconcile(&mut model);
-        assert!(model.protection.grant.is_some());
+        assert_eq!(view(&model).state, ProtectedViewState::Open);
         Ok(())
     }
 }
