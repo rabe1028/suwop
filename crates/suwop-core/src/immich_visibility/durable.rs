@@ -24,7 +24,6 @@ pub struct DurableOperationModel {
 #[derive(Debug, Default)]
 pub struct DurableOperationState {
     pub(crate) generation: Arc<AtomicU64>,
-    pub uncertain: bool,
     pub message: Option<String>,
 }
 

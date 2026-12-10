@@ -2,7 +2,7 @@
 //! These proofs are deliberately distinct from runtime submission capabilities.
 use super::{Fact, Forward, Media, Placement};
 use crate::{
-    app::{Context, Model, SavedLibrary, ShellOperation, io},
+    app::{Context, Gate, Model, SavedLibrary, ShellOperation, io},
     domain::{AssetKey, StoredAsset},
     immich::{Asset, HttpResponse, OrdinaryContentAuthorization, OrdinaryContentPurpose, Session},
 };
@@ -91,9 +91,7 @@ fn blocked(model: &Model) -> bool {
     model.busy
         || !model.ready
         || !model.live_placement.held.is_empty()
-        || model.live_placement.persistence_uncertain
-        || model.immich_durable.visibility.uncertain
-        || model.protection.membership_uncertain
+        || model.write_gate().blocks(Gate::OrdinaryLiveProof)
 }
 impl Source {
     pub(crate) fn capture(

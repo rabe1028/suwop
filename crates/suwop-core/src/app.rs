@@ -11,8 +11,11 @@ use crate::{
 };
 
 mod event_policy;
+mod write_gate;
 pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
 use event_policy::{OrdinaryAdmission, OrdinaryGeneration};
+pub(crate) use write_gate::Gate;
+pub use write_gate::{PersistenceUncertainty, WriteGate};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -1454,6 +1457,7 @@ pub struct Model {
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub immich_locked: crate::immich_locked::ImmichLockedModel,
     pub protection: crate::protection::ProtectionModel,
+    pub persistence_uncertainties: WriteGate,
     /// Observation-only token shared with in-flight workflows; never persisted.
     pub apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A provisional native scan is only used by read projections.
@@ -1475,12 +1479,19 @@ pub struct Model {
     pub changed_during_work: bool,
 }
 impl Model {
+    pub(crate) fn write_gate(&self) -> &WriteGate {
+        &self.persistence_uncertainties
+    }
+
+    pub fn set_persistence_uncertain(&mut self, reason: PersistenceUncertainty, uncertain: bool) {
+        self.persistence_uncertainties.set(reason, uncertain);
+    }
+
     pub(crate) fn current_apple_scan_preview(&self) -> Option<&LibrarySnapshot> {
         use std::sync::atomic::Ordering;
         let preview = self.apple_scan_preview.as_ref()?;
         (self.busy
-            && !self.protection.membership_uncertain
-            && !self.immich_durable.visibility.uncertain
+            && !self.write_gate().blocks(Gate::AppleScanPreview)
             && preview.apple_generation == self.apple_generation.load(Ordering::Relaxed)
             && preview.ordinary_generation == self.ordinary_generation.load(Ordering::SeqCst))
         .then_some(&preview.snapshot)
@@ -1731,8 +1742,8 @@ impl Suwop {
     }
     fn update_library(event: Event, model: &mut Model) -> Command<Effect, Event> {
         let admission = event.policy().ordinary_admission;
-        if model.immich_durable.visibility.uncertain
-            && admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
+        if admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
+            && model.write_gate().blocks(Gate::BeforeProtectionMutation)
         {
             model.error = Some("非表示変更の保存状態を先に確認してください。".into());
             return Command::done();
@@ -1740,9 +1751,7 @@ impl Suwop {
         if let Some(command) = crate::protection::update(event.clone(), model) {
             return command;
         }
-        if (model.protection.membership_uncertain || model.immich_durable.visibility.uncertain)
-            && admission != OrdinaryAdmission::AllowedWhileUncertain
-        {
+        if model.write_gate().blocks(Gate::library_workflow(admission)) {
             model.error = Some("保存状態を先に確認してください。変更は開始しません。".into());
             return Command::done();
         }
@@ -2076,7 +2085,7 @@ fn apple_visibility_hide_keys(
     model: &Model,
     ordinary: &SavedLibrary,
 ) -> Vec<crate::domain::AssetKey> {
-    if model.ready && !model.busy && !model.protection.membership_uncertain {
+    if model.ready && !model.busy && !model.write_gate().blocks(Gate::AppleHideOffer) {
         crate::apple_visibility::hide_keys(ordinary)
     } else {
         vec![]
@@ -2292,8 +2301,7 @@ fn can_transfer(model: &Model) -> bool {
             || !model.state.amazon_connections.is_empty()
             || model.state.amazon_connection.is_some())
         && !model.busy
-        && !model.protection.membership_uncertain
-        && !model.immich_durable.visibility.uncertain
+        && !model.write_gate().blocks(Gate::TransferOffer)
 }
 
 fn paired_public_library(

@@ -4,7 +4,7 @@ use super::{
     LiveResourceRole, child, fact, read_denied, uuid,
 };
 use crate::{
-    app::{Context, Event, Model},
+    app::{Context, Event, Gate, Model},
     domain::{AssetKey, Provider},
 };
 use crux_core::Command;
@@ -23,8 +23,7 @@ pub(super) fn begin(
     if model.busy
         || !model.ready
         || model.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        || model.immich_durable.visibility.uncertain
-        || model.protection.membership_uncertain
+        || model.write_gate().blocks(Gate::LiveResources)
         || read_denied(model, &key)
         || !uuid(&request_id)
         || !uuid(&key.asset_id)

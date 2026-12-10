@@ -1,7 +1,7 @@
 //! Explicit, ephemeral Immich classification reads. Server people never grant
 //! access to an asset and are not local face recognition or deletion evidence.
 use crate::{
-    app::{Context, Event, Model},
+    app::{Context, Event, Gate, Model},
     domain::{AssetKey, Provider, ScanAccess, StoredAsset},
     immich::{Asset, OrdinarySessionGuard, Session},
     organization::OrganizationMember,
@@ -183,10 +183,7 @@ fn start(model: &mut Model) -> Command<crate::app::Effect, Event> {
         model.organization_people.error = true;
         return Command::done();
     };
-    if model.organization_reference.is_none()
-        || model.protection.membership_uncertain
-        || model.immich_durable.visibility.uncertain
-    {
+    if model.organization_reference.is_none() || model.write_gate().blocks(Gate::PeopleDiscovery) {
         return Command::done();
     }
     let mut expected = candidates(model);
