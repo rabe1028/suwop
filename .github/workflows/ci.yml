@@ -36,8 +36,8 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           mise-tools: uv
-      # A rerun reuses the merge commit GitHub built when the run started.
-      # Not trusted once its base has moved, and not alone: the head's own delta from the default branch counts too.
+      # A rerun reuses the merge commit GitHub built when the run started, so it is not trusted once its base has moved.
+      # Not one diff: each of the three misses a case the others catch (a revert of the base, a retarget, a later lower layer).
       - name: Decide whether the change can affect the app
         id: scope
         shell: bash
@@ -49,6 +49,7 @@ jobs:
           if [[ "$(git rev-parse HEAD^1)" == "$(git rev-parse --verify --quiet "origin/$BASE_REF^{commit}")" ]]; then
             scope="$({
               git diff --name-only --no-renames -z HEAD^1 HEAD &&
+                git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD" &&
                 git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD^2"
             } | uv run --no-project python -m scripts.repo.ci_scope)"
           fi

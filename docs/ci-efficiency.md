@@ -186,11 +186,15 @@ pilot, or Markdown at the repository root or under `docs/` cannot change what
 the app jobs build or test. Other Markdown can: the app targets bundle files
 under `App/` as resources, and fixtures cite their README.
 
-The **Change scope** job lists two sets of paths, and
+The **Change scope** job lists three sets of paths, and
 `scripts/repo/ci_scope.py` decides whether any of them can affect the app:
 what the merge commit changes on the pull request's base
-(`git diff HEAD^1 HEAD`), and what the pull request's head changes since it
-left the default branch (`git diff origin/main...HEAD^2`). The second set
+(`git diff HEAD^1 HEAD`), what the merge commit holds that the default branch
+does not (`git diff origin/main...HEAD`), which includes a lower layer's
+change made after this layer branched, and what the pull request's head
+changes since it left the default branch (`git diff origin/main...HEAD^2`).
+The first catches a pull request that restores its base's app change to
+main's version, which the other two cannot see. The third set
 depends only on the head and the current default branch, so it still covers
 the change that would reach main after a retarget, even on a rerun that
 reuses the old merge commit. A rerun also reuses a merge commit whose base has
