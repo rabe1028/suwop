@@ -1,0 +1,43 @@
+context: immich-pin
+title: Immich PIN verification and lock change
+language: ja
+entries:
+  credentials: {via: library/menu}
+states:
+  credentials:
+    title: PIN sign-in
+    identify:
+      all: [{id: immichLockedEmail}, {id: immichLockedPIN}]
+      none: [{id: cancelImmichVisibility}]
+  confirmation:
+    title: Lock confirmation
+    identify:
+      all: [{id: cancelImmichVisibility}]
+    expect:
+      - {id: immichVisibilityConfirmationTitle, label: ロックへ変更しますか？}
+  verified:
+    title: Verified lock sheet
+    identify:
+      all: [{id: closeImmichLocked}]
+      none: [{id: cancelImmichVisibility}, {id: immichLockedEmail}]
+transitions:
+  - from: credentials
+    to: confirmation
+    name: Sign in
+    do:
+      - {type: immichLockedEmail, text: fixture@example.invalid}
+      - {type: immichLockedPassword, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
+      - {type: immichLockedPIN, text: 135790, secure: true}
+      - {tap: openImmichLocked}
+  - from: credentials
+    to: library/viewer
+    name: Cancel sign-in
+    do: [{tap: closeImmichLocked}]
+  - from: confirmation
+    to: verified
+    name: Cancel lock change
+    do: [{tap: cancelImmichVisibility}]
+  - from: verified
+    to: library/viewer
+    name: Close lock sheet
+    do: [{tap: closeImmichLocked}]
