@@ -142,7 +142,7 @@ The plan has no spec digest. The trace records the SHA-256 of the plan file inst
 
 `runner/FlowReviewRunner.swift` is one self-contained XCUITest file. The app copies it into its UI-test target and runs `-only-testing:<UITestTarget>/FlowReviewRunner/testPlan`. `xcodebuild` passes `TEST_RUNNER_FLOWREVIEW_PLAN` and `TEST_RUNNER_FLOWREVIEW_OUT` to the runner as `FLOWREVIEW_PLAN` and `FLOWREVIEW_OUT`. The runner reads the plan path and writes the trace directory on the host.
 
-For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. Before it records an arrival, the runner waits until the accessibility tree stops changing and then until two screenshots in a row are equal, up to 3 seconds each, because the review compares screenshot bytes and a transition can still be animating, such as the status bar after a full-screen cover closes. A failed step ends its path and the runner moves to the next path.
+For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. When the target is reached, the runner gives the accessibility tree up to 3 seconds to stop changing. For each snapshot it also looks for two equal screenshots in a row for up to 3 seconds, because the review compares screenshot bytes and a transition can still be animating, such as the status bar after a full-screen cover closes. If no pair matches, the runner saves the last screenshot and writes `"settled": false` in the snapshot. A failed step ends its path and the runner moves to the next path.
 
 - `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
 - The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
@@ -164,7 +164,7 @@ trace/
 
 Step 0 is the arrival after launch. Step `n` is the arrival after the plan's step `n`.
 
-`trace.json` holds the format version, the SHA-256 of the plan file, the provenance (app SHA, runner SHA, toolchain, profile id), and one record per path. A path record holds the entry, the launch arrival, and one record per planned step: the transition key, the reach tactics with the index of the action that needed each, and the arrival. An arrival has an outcome and, when the runner took one, the screenshot and tree file names. The outcome is `arrived`, `timed_out`, `action_failed` with the action index and a message, or `not_run`. The runner writes a record for every planned step, so the steps after a failure are `not_run`.
+`trace.json` holds the format version, the SHA-256 of the plan file, the provenance (app SHA, runner SHA, toolchain, profile id), and one record per path. A path record holds the entry, the launch arrival, and one record per planned step: the transition key, the reach tactics with the index of the action that needed each, and the arrival. An arrival has an outcome and, when the runner took one, a snapshot with screenshot and tree file names. A missing `settled` field in a snapshot means `true`, including in old version 1 traces. The outcome is `arrived`, `timed_out`, `action_failed` with the action index and a message, or `not_run`. The runner writes a record for every planned step, so the steps after a failure are `not_run`.
 
 ```json
 {
@@ -190,7 +190,7 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
 
-`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead.
+`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict.
 
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
@@ -322,7 +322,7 @@ pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolcha
 pub struct PathTrace { pub id: String, pub entry: StateRef, pub launch: Arrival, pub steps: Vec<StepTrace> }
 pub struct StepTrace { pub edge: EdgeKey, pub reach: Vec<Reach>, pub arrival: Arrival }
 pub struct Arrival { pub outcome: StepOutcome, pub snapshot: Option<Snapshot> }
-pub struct Snapshot { pub shot: String, pub tree: String }
+pub struct Snapshot { pub shot: String, pub tree: String, pub settled: bool }
 pub struct Reach { pub action: usize, pub tactic: ReachTactic }
 pub enum ReachTactic { Scroll, MenuPage, SwipeUp }
 pub enum StepOutcome { Arrived, TimedOut, ActionFailed { action: usize, message: String }, NotRun }

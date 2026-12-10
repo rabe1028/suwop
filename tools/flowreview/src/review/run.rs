@@ -65,6 +65,7 @@ pub struct Check {
     pub fingerprint: Option<Fingerprint>,
     pub failed_expectations: Vec<Matcher>,
     pub passed: bool,
+    pub screenshot_settled: bool,
     #[serde(skip)]
     pub(super) capture: Option<Capture>,
 }
@@ -80,7 +81,9 @@ pub struct Run {
 
 impl Run {
     pub(crate) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
-        let root = dir.canonicalize()?;
+        let root = dir
+            .canonicalize()
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
         let file = root.join("trace.json");
         let trace: Trace = read_json(&file)?;
         if trace.version != 1 {
@@ -187,6 +190,7 @@ fn inspect(
             }
         },
         passed,
+        screenshot_settled: arrival.snapshot.as_ref().is_none_or(|s| s.settled),
         failed_expectations,
         fingerprint: tree.map(Fingerprint::of),
         classification,

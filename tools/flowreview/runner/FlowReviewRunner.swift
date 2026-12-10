@@ -110,6 +110,16 @@ private enum Timeout {
     return true
 }
 
+@MainActor private func stillScreenshot(sample: () -> Data) -> (data: Data, settled: Bool) {
+    var shot = sample()
+    let settled = poll(Timeout.settle) {
+        let next = sample()
+        defer { shot = next }
+        return next == shot
+    }
+    return (shot, settled)
+}
+
 private struct Plan: Decodable {
     struct Profile: Decodable {
         let id: String
@@ -285,6 +295,13 @@ private enum Outcome: Encodable, Equatable {
 private struct Snapshot: Encodable {
     let shot: String
     let tree: String
+    private let settled: Bool?
+
+    init(shot: String, tree: String, settled: Bool) {
+        self.shot = shot
+        self.tree = tree
+        self.settled = settled ? nil : false
+    }
 }
 
 private struct Tree: Encodable {
@@ -398,22 +415,12 @@ private extension Matcher {
 
     func capture(_ name: String) throws -> Snapshot? {
         guard app.state == .runningForeground else { return nil }
-        let shot = stillScreenshot()
+        let shot = stillScreenshot { app.screenshot().pngRepresentation }
         guard let root = tree() else { return nil }
-        let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json")
+        let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json", settled: shot.settled)
         try output.write(Tree(root: root, probes: probes.map { $0.probe(in: app) }), to: snapshot.tree)
-        try output.write(shot, to: snapshot.shot)
+        try output.write(shot.data, to: snapshot.shot)
         return snapshot
-    }
-
-    private func stillScreenshot() -> Data {
-        var shot = app.screenshot().pngRepresentation
-        _ = poll(Timeout.settle) {
-            let next = app.screenshot().pngRepresentation
-            defer { shot = next }
-            return next == shot
-        }
-        return shot
     }
 
     private func tree() -> Element? {

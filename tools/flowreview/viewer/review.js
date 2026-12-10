@@ -207,6 +207,8 @@ function checkRow(c) {
   );
   for (const m of c.failed_expectations)
     row.append(el("p", "Unmet expectation · " + JSON.stringify(m), "fail"));
+  if (c.screenshot_settled === false)
+    row.append(el("p", "screenshot did not settle", "secondary"));
   return row;
 }
 function checks(parent, keep) {

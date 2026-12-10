@@ -267,12 +267,16 @@ An action has a `kind` and the keys of its kind:
 | `back` | None |
 | `wait` | `target`, `present` |
 
+## Trace JSON
+
+A version 1 trace records the launch arrival and each step's arrival. When an arrival has a snapshot, the snapshot contains the relative paths `shot` and `tree`. It may also contain a boolean `settled`, which defaults to `true` when absent. The runner writes `"settled": false` when no two consecutive screenshots match within 3 seconds and it saves the last screenshot instead.
+
 ## `flowreview verify`
 
 `flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
 
 ```
-ok p01 step 0: expected library/gallery, arrived, reached library/gallery
+ok p01 step 0: expected library/gallery, arrived, reached library/gallery, screenshot did not settle
 FAIL p01 step 1: expected library/viewer, timed_out, reached library/menu
 FAIL p01 step 2: expected library/menu, not_run, no snapshot
 FAIL p02 step 0: expected library/gallery, arrived, reached library/gallery, unmet expectation {"id":"writeCount","value":"0"}
@@ -283,8 +287,10 @@ FAIL p02 step 2: expected library/menu, not_run, no snapshot
 
 Step 0 is the launch arrival. An arrival passes when its outcome is `arrived`, its tree classifies as the expected state, and the tree meets every `expect` matcher of that state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match, followed by each unmet expectation. `no snapshot` means the runner took no tree, because the step did not run or the app was not running.
 
+When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict. The review page shows the same note with the arrival check.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every arrival passed |
-| 1 | An arrival failed, or the flows, the trace, or a file it names cannot be read |
+| 1 | An arrival failed, the flows or a named file could not be read, or this flowreview could not read the trace (for example, an unsupported version or a trace with no paths) |
 | 2 | Wrong arguments |

@@ -130,6 +130,33 @@ fn passes_when_every_arrival_classifies_as_its_state() {
 }
 
 #[test]
+fn reports_an_unsettled_screenshot_without_failing_the_arrival() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let file = capture.dir.join("trace.json");
+    let mut trace: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    trace["paths"][0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
+    fs::write(file, trace.to_string()).unwrap();
+
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "ok p01 step 0: expected home/start, arrived, reached home/start\n\
+         ok p01 step 1: expected home/detail, arrived, reached home/detail, screenshot did not settle\n\
+         ok p01 step 2: expected home/start, arrived, reached home/start\n\
+         3 arrivals passed\n"
+    );
+}
+
+#[test]
 fn names_the_state_a_timed_out_step_reached_instead() {
     let flows = Flows::with(&[("home.yaml", HOME)]);
     let capture = Capture::of(
@@ -300,6 +327,48 @@ fn rejects_a_trace_from_a_profile_the_flows_do_not_declare() {
         text(&output.stderr),
         "flowreview: the trace was captured on profile tablet, which the flows do not declare\n"
     );
+}
+
+#[test]
+fn names_the_missing_trace_directory() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture {
+        dir: flows.file("missing-trace"),
+    };
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "");
+    assert!(
+        text(&output.stderr).contains(&format!("{}:", capture.dir.display())),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn rejects_an_unsupported_trace_or_one_with_no_paths() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let file = capture.dir.join("trace.json");
+    let mut trace: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    trace["version"] = 2.into();
+    fs::write(&file, trace.to_string()).unwrap();
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("trace version 2; this flowreview reads version 1"));
+    trace["version"] = 1.into();
+    trace["paths"] = serde_json::json!([]);
+    fs::write(&file, trace.to_string()).unwrap();
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("records no paths"));
 }
 
 #[test]

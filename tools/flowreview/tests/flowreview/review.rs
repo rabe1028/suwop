@@ -280,6 +280,27 @@ fn equal_png_skips_tree_diff_and_equal_trees_allow_pixel_changes() {
     assert_eq!(r.states[1].difference.changes, []);
 }
 
+#[test]
+fn review_preserves_the_unsettled_check_even_if_pixels_match() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f.file("base"), "Same", &paths);
+    let mut head = paths;
+    head[0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
+    trace(&f.file("head"), "Same", &head);
+    cli(
+        &f,
+        &[
+            "review", ".", "--base", "base", "--head", "head", "--out", "out",
+        ],
+    );
+    let data = page_data(&f);
+    assert_eq!(data["states"][1]["difference"]["status"], "same");
+    assert_eq!(data["base"]["checks"][1]["screenshot_settled"], true);
+    assert_eq!(data["head"]["checks"][1]["screenshot_settled"], false);
+    assert_eq!(data["head"]["checks"][1]["passed"], true);
+}
+
 #[cfg(unix)]
 #[test]
 fn caption_caches_each_meta_and_review_reads_its_cache() {
@@ -366,27 +387,6 @@ fn caption_caches_each_meta_and_review_reads_its_cache() {
     assert_eq!(page_data(&f)["captions"], json!({}));
 }
 
-#[test]
-fn context_map_counts_outgoing_edges_and_links_external_states() {
-    let library =
-        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
-    let f = Flows::with(&[
-        ("library.yaml", &library),
-        (
-            "settings.yaml",
-            "
-context: settings
-title: Settings
-entries: {options: {via: library/home}}
-states:
-  options: {title: Options, identify: {all: [options]}}
-",
-        ),
-    ]);
-    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
-    trace(&f.file("base"), "Old", &paths);
-    trace(&f.file("head"), "New", &paths);
-    let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);
 #[cfg(unix)]
 #[test]
 fn default_caption_session_disables_tools_and_settings_sources() {
@@ -432,6 +432,27 @@ fn default_caption_session_disables_tools_and_settings_sources() {
     );
 }
 
+#[test]
+fn context_map_counts_outgoing_edges_and_links_external_states() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[
+        ("library.yaml", &library),
+        (
+            "settings.yaml",
+            "
+context: settings
+title: Settings
+entries: {options: {via: library/home}}
+states:
+  options: {title: Options, identify: {all: [options]}}
+",
+        ),
+    ]);
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f.file("base"), "Old", &paths);
+    trace(&f.file("head"), "New", &paths);
+    let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);
     cli(
         &f,
         &[

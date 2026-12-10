@@ -53,7 +53,8 @@ fn reads_a_runner_trace() {
         path.steps[0].arrival.snapshot,
         Some(Snapshot {
             shot: "shots/p01-1.png".into(),
-            tree: "trees/p01-1.json".into()
+            tree: "trees/p01-1.json".into(),
+            settled: true,
         })
     );
     assert_eq!(
