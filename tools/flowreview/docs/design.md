@@ -149,8 +149,6 @@ For each path, the runner launches the app, records the arrival at the entry sta
 
 To compare two revisions, run head's runner on both revisions. In suwop, the UI-test target imports only XCTest, Foundation, and notify, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
 
-In suwop, `make flowreview-capture CONTEXT=<id> PROFILE=<id> OUT=<empty dir>` captures head. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and lock of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, runs only `FlowReviewRunner/testPlan`, and restores the checkout afterwards. `.gitignore` lists the copied runner, so it never shows as an untracked file.
-
 ```
 trace/
 	trace.json

@@ -79,12 +79,6 @@ flowreview-check:
 	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check VRT/Flows
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean $(FLOWREVIEW_MANIFEST); fi
 
-.PHONY: flowreview-capture
-CHECKOUT ?= $(CURDIR)
-FLOWS ?= VRT/Flows
-flowreview-capture:
-	bash scripts/vrt/flowreview-capture.sh "$(CHECKOUT)" "$(FLOWS)" "$(CONTEXT)" "$(PROFILE)" "$(OUT)"
-
 audit:
 	env cargo deny --locked --all-features check advisories
 
