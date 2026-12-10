@@ -171,28 +171,38 @@ fn state(review: &Review, id: &str) -> Status {
         .status
 }
 
-#[test]
-fn review_pairs_all_arrivals_by_their_planned_position() {
+fn two_opens() -> Flows {
     let repeated = format!(
         "{}  detail: {{title: Detail, identify: {{all: [detail]}}}}\n  archive: {{title: Archive, identify: {{all: [archive]}}}}\ntransitions:\n  - {{from: home, to: photo, name: Open, do: []}}\n  - {{from: photo, to: detail, name: Detail, do: []}}\n  - {{from: photo, to: archive, name: Archive, do: []}}\n",
         FLOW.split_once("transitions:").unwrap().0,
     );
-    let f = Flows::with(&[("library.yaml", &repeated)]);
-    let (base, head) = (f.file("base"), f.file("head"));
-    let not_run = json!({"outcome":{"kind":"not_run"}});
-    let paths = |first: &Value, second: &Value| {
-        let follow = |name: &str, to: &str| {
-            let mut follow = step(name, to, &not_run);
-            follow["edge"]["from"] = "library/photo".into();
-            follow
-        };
-        let mut later = path(&[step("Open", "photo", second), follow("Archive", "archive")]);
-        later["id"] = "p02".into();
-        [
-            path(&[step("Open", "photo", first), follow("Detail", "detail")]),
-            later,
-        ]
+    Flows::with(&[("library.yaml", &repeated)])
+}
+
+fn not_run() -> Value {
+    json!({"outcome":{"kind":"not_run"}})
+}
+
+fn two_open_paths(first: &Value, second: &Value) -> [Value; 2] {
+    let follow = |name: &str, to: &str| {
+        let mut follow = step(name, to, &not_run());
+        follow["edge"]["from"] = "library/photo".into();
+        follow
     };
+    let mut later = path(&[step("Open", "photo", second), follow("Archive", "archive")]);
+    later["id"] = "p02".into();
+    [
+        path(&[step("Open", "photo", first), follow("Detail", "detail")]),
+        later,
+    ]
+}
+
+#[test]
+fn review_pairs_all_arrivals_by_their_planned_position() {
+    let f = two_opens();
+    let (base, head) = (f.file("base"), f.file("head"));
+    let not_run = not_run();
+    let paths = two_open_paths;
     let photo = arrival("photo");
     trace(&f, &base, "Same", &paths(&not_run, &photo));
     trace(&f, &head, "Same", &paths(&photo, &photo));
@@ -520,6 +530,64 @@ fn caption_caches_each_meta_and_review_reads_its_cache() {
         ],
     );
     assert_eq!(page_data(&f)["captions"], json!({}));
+}
+
+#[cfg(unix)]
+#[test]
+fn captions_only_a_pair_that_both_sides_reached_and_that_changed() {
+    let f = two_opens();
+    let paths = two_open_paths(&arrival("home"), &arrival("photo"));
+    trace(&f, &f.file("base"), "Same", &paths);
+    let paths = two_open_paths(&arrival("photo"), &arrival("photo"));
+    trace(&f, &f.file("head"), "Same", &paths);
+    fs::write(
+        f.file("agent.sh"),
+        include_str!("../fixtures/caption-agent.sh"),
+    )
+    .unwrap();
+    cli(
+        &f,
+        &[
+            "caption",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--agent",
+            "sh agent.sh",
+            "--cache",
+            "cache",
+        ],
+    );
+    assert!(!f.file("calls").exists());
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--out",
+            "out",
+            "--captions",
+            "cache",
+        ],
+    );
+    let data = page_data(&f);
+    assert_eq!(data["captions"], json!({}));
+    let photo = data["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "library/photo")
+        .unwrap();
+    assert_eq!(photo["difference"]["status"], "changed");
+    assert_eq!(photo["difference"]["one_sided"], 1);
+    assert_eq!(photo["difference"]["paired"], false);
+    assert_eq!(data["head"]["mask"], json!([]));
 }
 
 #[cfg(unix)]

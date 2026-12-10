@@ -48,17 +48,17 @@ fn request(review: &Review, state: &StateReview) -> io::Result<CaptionRequest> {
     })
 }
 
+pub(super) fn has_changed_pair(state: &StateReview) -> bool {
+    state.difference.status == Status::Changed && state.difference.changed > 0
+}
+
 pub fn caption_changed(
     review: &Review,
     cache: &Path,
     command: &[String],
     meta: Option<&Value>,
 ) -> Result<(), Box<dyn Error>> {
-    for state in review
-        .states
-        .iter()
-        .filter(|s| s.difference.status == Status::Changed)
-    {
+    for state in review.states.iter().filter(|s| has_changed_pair(s)) {
         let req = request(review, state)?;
         caption_pair(&req, command, meta, Some(cache), Duration::from_secs(120))?;
     }

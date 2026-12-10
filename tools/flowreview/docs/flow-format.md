@@ -42,7 +42,7 @@ A profile has these keys:
 | `appearance` | `light` or `dark` | No | `light` | Appearance trait |
 | `status_bar_time` | String | No | | Time that the capture shows in the status bar |
 | `launch` | List of strings | No | `[]` | Launch arguments that follow each entry's arguments |
-| `mask` | List of `{x, y, width, height}` | No | `[]` | Screenshot rectangles in pixels, from the top left, that the runner paints gray before it compares or saves a screenshot. Each value is a non-negative integer. |
+| `mask` | List of `{x, y, width, height}` | No | `[]` | Screenshot rectangles in pixels, from the top left, that the runner paints gray before it compares or saves a screenshot. Each value is a non-negative integer. The runner fails, and writes no trace, when a rectangle extends past the screenshot. |
 
 ## Toolchain file
 

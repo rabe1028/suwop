@@ -148,6 +148,11 @@ private func masking(_ png: Data, with mask: [PixelRect]) throws -> Data {
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     context.setFillColor(CGColor(gray: 0.5, alpha: 1))
     for rect in mask {
+        guard rect.x + rect.width <= image.width, rect.y + rect.height <= image.height else {
+            throw RunnerFailure(
+                description: "Mask \(rect) lies outside the \(image.width) × \(image.height) screenshot"
+            )
+        }
         context.fill(CGRect(x: rect.x, y: image.height - rect.y - rect.height, width: rect.width, height: rect.height))
     }
     let output = NSMutableData()

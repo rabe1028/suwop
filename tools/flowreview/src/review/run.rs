@@ -1,5 +1,5 @@
 use crate::classify::{self, Classification, Fingerprint};
-use crate::model::{EdgeKey, Matcher, Profile, Spec, StateRef};
+use crate::model::{EdgeKey, Matcher, PixelRect, Profile, Spec, StateRef};
 use crate::plan::{self, Plan};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
@@ -75,6 +75,7 @@ pub struct Check {
 pub struct Run {
     pub plan_digest: String,
     pub provenance: Provenance,
+    pub mask: Vec<PixelRect>,
     pub checks: Vec<Check>,
     pub(super) states: BTreeMap<StateRef, Vec<usize>>,
     pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
@@ -150,6 +151,7 @@ impl Run {
         let mut run = Self {
             plan_digest: trace.plan_digest,
             provenance: trace.provenance,
+            mask: profile.mask.clone(),
             checks: Vec::new(),
             states: BTreeMap::new(),
             edges: BTreeMap::new(),

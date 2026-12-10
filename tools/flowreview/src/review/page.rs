@@ -1,4 +1,4 @@
-use super::captions::{CachedCaption, cached};
+use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
 use super::{Review, Run, Status};
 use crate::caption::publish;
@@ -114,7 +114,7 @@ fn shots(
 
 fn run_data(run: &Run, shots: &BTreeMap<usize, String>) -> Value {
     json!({ "app": run.provenance.app_sha, "runner": run.provenance.runner_sha, "profile": run.provenance.profile,
-        "checks": run.checks, "shots": shots })
+        "mask": run.mask, "checks": run.checks, "shots": shots })
 }
 
 pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(), Box<dyn Error>> {
@@ -128,7 +128,7 @@ pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(
             .states
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.difference.status == Status::Changed)
+            .filter(|(_, s)| has_changed_pair(s))
         {
             if let Some(hit) = cached(review, state, cache)? {
                 captions.insert(i, hit);

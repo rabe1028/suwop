@@ -350,6 +350,12 @@ function inspect(key) {
     "secondary",
   ));
   pictures(screenshots, base, head);
+  if (data.head.mask.length)
+    screenshots.append(el(
+      "p",
+      "Gray rectangles are masked by the profile and excluded from the comparison.",
+      "secondary",
+    ));
   const capIndex = state
     ? index
     : data.states.findIndex(
@@ -383,7 +389,7 @@ function inspect(key) {
     tree.append(
       el(
         "p",
-        base && head
+        d.paired
           ? "The compared tree fields match in the displayed pair."
           : "No tree comparison available for the displayed position.",
         "secondary",

@@ -37,6 +37,7 @@ pub struct Difference {
     pub compared: usize,
     pub changed: usize,
     pub one_sided: usize,
+    pub paired: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,9 +149,9 @@ fn difference(
         .or(first_one_sided)
         .or(paired)
         .or_else(|| positions.first().copied());
-    let changes = match representative.map(|i| &comparisons[i]) {
-        Some(PositionDifference::Paired(_, changes)) => changes.clone(),
-        _ => Vec::new(),
+    let (paired, changes) = match representative.map(|i| &comparisons[i]) {
+        Some(PositionDifference::Paired(_, changes)) => (true, changes.clone()),
+        _ => (false, Vec::new()),
     };
     Difference {
         status,
@@ -160,6 +161,7 @@ fn difference(
         compared,
         changed: mismatches,
         one_sided,
+        paired,
     }
 }
 
