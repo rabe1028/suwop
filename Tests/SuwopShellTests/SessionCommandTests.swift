@@ -23,7 +23,7 @@ func otherSessionCommandsStayOrdered(eventType: String?) {
 }
 
 @Test func sessionEffectCancellationIsNotReportedAsAFailure() throws {
-    let failure = ShellFailure(sessionError: CancellationError(), failureMessage: "session unavailable")
+    let failure = ShellFailure(executionError: CancellationError(), failureMessage: "session unavailable")
     #expect(try JSONValue.from(failure)["type"].string == "cancelled")
 }
 
@@ -32,7 +32,7 @@ func otherSessionCommandsStayOrdered(eventType: String?) {
         NSFilePathErrorKey: "/private/staged-name.jpg",
         NSLocalizedDescriptionKey: "Failed to read staged-name.jpg",
     ])
-    let failure = ShellFailure(sessionError: error, failureMessage: "session unavailable")
+    let failure = ShellFailure(executionError: error, failureMessage: "session unavailable")
     let wire = try JSONValue.from(failure)
     #expect(wire["type"].string == "failed")
     #expect(wire["data"].string == "session unavailable")

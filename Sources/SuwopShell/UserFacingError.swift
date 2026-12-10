@@ -5,8 +5,9 @@ import Foundation
 public protocol UserFacingError: LocalizedError {}
 
 public extension ShellFailure {
-    init(sessionError: any Error, failureMessage: String) {
-        self = sessionError is CancellationError ? .cancelled : .failed(failureMessage)
+    init(executionError: any Error, failureMessage: String? = nil) {
+        self = executionError is CancellationError ? .cancelled :
+            .failed(failureMessage ?? executionError.userFacingMessage)
     }
 }
 
