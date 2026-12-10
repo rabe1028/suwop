@@ -63,6 +63,14 @@ struct SamplePng {
     bytes: Vec<u8>,
 }
 
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
+        })
+    })
+}
+
 fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
     let mut rest = bytes.strip_prefix(&PNG_SIGNATURE).ok_or("not a PNG")?;
     let mut kept = PNG_SIGNATURE.to_vec();
@@ -74,7 +82,15 @@ fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
             .and_then(|length| length.checked_add(12))
             .ok_or("PNG chunk too long")?;
         let (chunk, next) = rest.split_at_checked(size).ok_or("truncated PNG chunk")?;
-        let kind = chunk.get(4..8).ok_or("truncated PNG chunk")?;
+        let (kind_and_data, crc) = chunk
+            .get(4..)
+            .and_then(<[u8]>::split_last_chunk::<4>)
+            .ok_or("truncated PNG chunk")?;
+        let kind = kind_and_data.get(..4).ok_or("truncated PNG chunk")?;
+        // Not only the kept chunks: a dropped chunk is still part of the file that must be intact.
+        if crc32(kind_and_data) != u32::from_be_bytes(*crc) {
+            return Err("PNG chunk CRC mismatch".into());
+        }
         if (kind == b"IHDR") == header.is_some() {
             return Err("PNG must start with exactly one header".into());
         }

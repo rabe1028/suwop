@@ -481,12 +481,22 @@ fn screenshot_decode_error_names_the_file() {
     set_tolerance(&f, 2);
     let truncated = &valid[..valid.len() - 1];
     let two_headers = [&valid[..33], &valid[8..]].concat();
+    let mut bad_exif = png(
+        (1, 1),
+        ColorSpace::RGB,
+        BitDepth::Eight,
+        &[0, 255, 8],
+        Some(b"II\x2a\0"),
+    );
+    let exif = bad_exif.windows(4).position(|w| w == b"eXIf").unwrap();
+    bad_exif[exif + 4] ^= 0xff;
     for invalid in [
         b"not a PNG".as_slice(),
         &no_idat,
         &bad_idat_crc,
         truncated,
         &two_headers,
+        &bad_exif,
     ] {
         screenshot_pair(&f, &valid, invalid);
         let output = cli_output(&f, REVIEW_ARGS);
