@@ -225,8 +225,9 @@ it whose `if` has no status function, so while Change scope skipped pushes
 (8211d24 to 97db615), every push to main skipped the four Simulator lanes and
 failed the VRT gate. A failed Change scope job runs the app jobs whose `if`
 names a status function, but the lanes skip for the same reason, so the VRT
-gate fails and the run stays red until a rerun. Cancelling the workflow skips
-the app jobs that have not started. The Immich API and VRT gates are the
+gate fails and the run stays red until a rerun. Cancelling the workflow keeps
+the app jobs that have not started from running; GitHub reports them as
+skipped or cancelled. The Immich API and VRT gates are the
 exception: their `if` uses `always()`, so unless Change scope succeeded and
 said `app=false`, they can still run after a cancel, and they fail when a job
 they check did not succeed.
