@@ -34,10 +34,34 @@ impl fmt::Display for Key<'_> {
 
 type Elements<'a> = BTreeMap<Key<'a>, Vec<&'a Element>>;
 
-fn index<'a>(siblings: &'a [Element], parent: Option<&Key<'a>>, result: &mut Elements<'a>) {
+fn count_ids<'a>(element: &'a Element, counts: &mut BTreeMap<&'a str, usize>) {
+    if let Some(id) = element.id.as_deref().filter(|id| !id.is_empty()) {
+        *counts.entry(id).or_default() += 1;
+    }
+    for child in &element.children {
+        count_ids(child, counts);
+    }
+}
+
+fn ids_unique_in_both<'a>(base: &'a Tree, head: &'a Tree) -> BTreeSet<&'a str> {
+    let (mut left, mut right) = (BTreeMap::new(), BTreeMap::new());
+    count_ids(&base.root, &mut left);
+    count_ids(&head.root, &mut right);
+    left.into_iter()
+        .filter(|&(id, count)| count == 1 && right.get(id) == Some(&1))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn index<'a>(
+    siblings: &'a [Element],
+    parent: Option<&Key<'a>>,
+    ids: &BTreeSet<&str>,
+    result: &mut Elements<'a>,
+) {
     let mut positions = BTreeMap::new();
     for element in siblings {
-        let key = if let Some(id) = element.id.as_deref().filter(|id| !id.is_empty()) {
+        let key = if let Some(id) = element.id.as_deref().filter(|id| ids.contains(id)) {
             Key::Id(id)
         } else {
             let position = positions.entry((element.role, &element.label)).or_default();
@@ -51,7 +75,7 @@ fn index<'a>(siblings: &'a [Element], parent: Option<&Key<'a>>, result: &mut Ele
             key
         };
         result.entry(key.clone()).or_default().push(element);
-        index(&element.children, Some(&key), result);
+        index(&element.children, Some(&key), ids, result);
     }
 }
 
@@ -65,9 +89,10 @@ fn describe(element: &Element) -> String {
 
 #[must_use]
 pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
+    let ids = ids_unique_in_both(base, head);
     let (mut left, mut right) = (Elements::new(), Elements::new());
-    index(std::slice::from_ref(&base.root), None, &mut left);
-    index(std::slice::from_ref(&head.root), None, &mut right);
+    index(std::slice::from_ref(&base.root), None, &ids, &mut left);
+    index(std::slice::from_ref(&head.root), None, &ids, &mut right);
     let mut changes = Vec::new();
     for key in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
         let old = left.get(key).map_or(&[][..], Vec::as_slice);
@@ -83,6 +108,9 @@ pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
             };
             match (old.get(i), new.get(i)) {
                 (Some(a), Some(b)) => {
+                    if a.role != b.role {
+                        add("role", Some(a.role.to_string()), Some(b.role.to_string()));
+                    }
                     if a.label != b.label {
                         add("label", Some(a.label.clone()), Some(b.label.clone()));
                     }
@@ -94,6 +122,13 @@ pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
                             "enabled",
                             Some(a.enabled.to_string()),
                             Some(b.enabled.to_string()),
+                        );
+                    }
+                    if a.selected != b.selected {
+                        add(
+                            "selected",
+                            Some(a.selected.to_string()),
+                            Some(b.selected.to_string()),
                         );
                     }
                     if a.frame != b.frame {

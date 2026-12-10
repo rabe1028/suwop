@@ -58,9 +58,46 @@ fn tree_fields_and_anonymous_siblings() {
     let diff = tree_diff(&tree(&root), &tree(&next));
     assert_eq!(
         diff.iter().map(|c| c.field).collect::<Vec<_>>(),
-        ["added", "removed", "value", "enabled", "frame"]
+        ["value", "enabled", "frame", "added", "removed"]
     );
-    assert!(diff[2..].iter().all(|c| c.element.ends_with("[2]")));
+    assert!(diff[..3].iter().all(|c| c.element.ends_with("[2]")));
+}
+
+#[test]
+fn tree_diff_ignores_identifiers_that_come_and_go_and_reports_role_and_selection() {
+    let tab = element("photo.on.rectangle", "Library");
+    let mut unnamed = tab.clone();
+    unnamed["id"] = Value::Null;
+    let bar = |children: Value| {
+        let mut bar = element("tabs", "Tabs");
+        bar["children"] = children;
+        tree(&bar)
+    };
+    assert_eq!(
+        tree_diff(&bar(json!([unnamed.clone()])), &bar(json!([tab.clone()]))),
+        []
+    );
+    let icon = element("magnifyingglass", "Search");
+    assert_eq!(
+        tree_diff(
+            &bar(json!([icon.clone(), unnamed])),
+            &bar(json!([icon, element("magnifyingglass", "Library")]))
+        ),
+        []
+    );
+    let mut text = tab.clone();
+    text["role"] = "staticText".into();
+    text["selected"] = true.into();
+    let diff = tree_diff(&bar(json!([tab])), &bar(json!([text])));
+    assert_eq!(
+        diff.iter()
+            .map(|c| (c.field, c.before.as_deref(), c.after.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("role", Some("button"), Some("staticText")),
+            ("selected", Some("false"), Some("true"))
+        ]
+    );
 }
 
 #[test]
@@ -163,29 +200,33 @@ fn review_pairs_all_arrivals_by_their_planned_position() {
     let args = [
         "review", ".", "--base", "base", "--head", "head", "--out", "out",
     ];
-    let inspect = |status: &str, position: usize, compared: usize, changed: usize| {
-        cli(&f, &args);
-        let data = page_data(&f);
-        for (group, field, key) in [("states", "id", "library/photo"), ("edges", "name", "Open")] {
-            let item = data[group]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|item| {
-                    let fields = if group == "edges" { &item["key"] } else { item };
-                    fields[field] == key
-                })
-                .unwrap();
-            let d = &item["difference"];
-            assert_eq!(d["status"], status, "{group}: {d}");
-            assert_eq!(d["base"], position, "{group}: {d}");
-            assert_eq!(d["head"], position, "{group}: {d}");
-            assert_eq!(d["compared"], compared, "{group}: {d}");
-            assert_eq!(d["changed"], changed, "{group}: {d}");
-        }
-        data
-    };
-    let data = inspect("same", 4, 1, 0);
+    let inspect =
+        |status: &str, position: usize, compared: usize, changed: usize, one_sided: usize| {
+            cli(&f, &args);
+            let data = page_data(&f);
+            for (group, field, key) in
+                [("states", "id", "library/photo"), ("edges", "name", "Open")]
+            {
+                let item = data[group]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| {
+                        let fields = if group == "edges" { &item["key"] } else { item };
+                        fields[field] == key
+                    })
+                    .unwrap();
+                let d = &item["difference"];
+                assert_eq!(d["status"], status, "{group}: {d}");
+                assert_eq!(d["base"], position, "{group}: {d}");
+                assert_eq!(d["head"], position, "{group}: {d}");
+                assert_eq!(d["compared"], compared, "{group}: {d}");
+                assert_eq!(d["changed"], changed, "{group}: {d}");
+                assert_eq!(d["one_sided"], one_sided, "{group}: {d}");
+            }
+            data
+        };
+    let data = inspect("changed", 1, 1, 0, 1);
     assert_eq!(data["base"]["checks"].as_array().unwrap().len(), 6);
     assert_eq!(data["base"]["checks"][1]["outcome"], "not_run");
     assert_eq!(data["base"]["checks"][4]["path"], "p02");
@@ -195,9 +236,9 @@ fn review_pairs_all_arrivals_by_their_planned_position() {
     let mut first = photo.clone();
     first["snapshot"]["settled"] = false.into();
     trace(&f, &head, "Same", &paths(&photo, &first));
-    inspect("inconclusive", 1, 2, 0);
+    inspect("inconclusive", 1, 2, 0, 0);
     trace(&f, &head, "Same", &paths(&first, &unexpected));
-    let data = inspect("changed", 4, 2, 1);
+    let data = inspect("changed", 4, 1, 0, 1);
     assert_eq!(data["head"]["checks"][4]["expected"], "library/photo");
     assert_eq!(
         data["head"]["checks"][4]["classification"]["state"],
@@ -215,14 +256,19 @@ fn review_pairs_all_arrivals_by_their_planned_position() {
 
     trace(&f, &base, "Same", &paths(&photo, &not_run));
     trace(&f, &head, "Same", &paths(&not_run, &photo));
-    inspect("inconclusive", 1, 0, 0);
+    inspect("changed", 1, 0, 0, 2);
 
     trace(&f, &base, "Same", &paths(&not_run, &not_run));
-    inspect("unreached_in_base", 1, 0, 0);
+    inspect("unreached_in_base", 4, 0, 0, 1);
     trace(&f, &head, "Same", &paths(&not_run, &not_run));
-    inspect("unreached_in_both", 1, 0, 0);
+    inspect("unreached_in_both", 1, 0, 0, 0);
     trace(&f, &base, "Same", &paths(&not_run, &photo));
-    inspect("unreached_in_head", 1, 0, 0);
+    inspect("unreached_in_head", 4, 0, 0, 1);
+
+    let home = arrival("home");
+    trace(&f, &base, "Same", &paths(&home, &home));
+    trace(&f, &head, "Same", &paths(&home, &home));
+    inspect("unreached_in_both", 1, 0, 0, 0);
 }
 
 fn cli(f: &Flows, args: &[&str]) {

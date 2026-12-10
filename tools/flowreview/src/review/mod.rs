@@ -9,6 +9,7 @@ pub use diff::{Change, tree_diff};
 pub use page::write_page;
 pub use run::{Check, Run};
 
+use crate::classify::Classification;
 use crate::model::{ContextId, EdgeKey, EntryRoute, Spec, StateRef};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -35,6 +36,7 @@ pub struct Difference {
     pub changes: Vec<Change>,
     pub compared: usize,
     pub changed: usize,
+    pub one_sided: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,8 +75,14 @@ enum PositionDifference {
     Paired(Status, Vec<Change>),
 }
 
+fn reached(check: &Check) -> Option<&run::Capture> {
+    check.capture.as_ref().filter(|_| {
+        matches!(&check.classification, Some(Classification::Known { state }) if *state == check.expected)
+    })
+}
+
 fn compare_position(base: &Check, head: &Check) -> PositionDifference {
-    match (&base.capture, &head.capture) {
+    match (reached(base), reached(head)) {
         (None, None) => PositionDifference::Neither,
         (Some(_), None) => PositionDifference::BaseOnly,
         (None, Some(_)) => PositionDifference::HeadOnly,
@@ -100,14 +108,21 @@ fn difference(
     removed: bool,
 ) -> Difference {
     let (mut reached_base, mut reached_head) = (false, false);
-    let (mut paired, mut first_changed) = (None, None);
-    let (mut compared, mut mismatches) = (0, 0);
+    let (mut paired, mut first_changed, mut first_one_sided) = (None, None, None);
+    let (mut compared, mut mismatches, mut one_sided) = (0, 0, 0);
     let mut inconclusive = false;
     for &i in positions {
         match &comparisons[i] {
             PositionDifference::Neither => {}
-            PositionDifference::BaseOnly => reached_base = true,
-            PositionDifference::HeadOnly => reached_head = true,
+            PositionDifference::BaseOnly | PositionDifference::HeadOnly => {
+                if matches!(comparisons[i], PositionDifference::BaseOnly) {
+                    reached_base = true;
+                } else {
+                    reached_head = true;
+                }
+                first_one_sided.get_or_insert(i);
+                one_sided += 1;
+            }
             PositionDifference::Paired(status, _) => {
                 (reached_base, reached_head) = (true, true);
                 paired.get_or_insert(i);
@@ -125,11 +140,12 @@ fn difference(
         (false, false) => Status::UnreachedInBoth,
         (false, true) => Status::UnreachedInBase,
         (true, false) => Status::UnreachedInHead,
-        (true, true) if mismatches != 0 => Status::Changed,
-        (true, true) if inconclusive || compared == 0 => Status::Inconclusive,
+        (true, true) if mismatches != 0 || one_sided != 0 => Status::Changed,
+        (true, true) if inconclusive => Status::Inconclusive,
         (true, true) => Status::Same,
     };
     let representative = first_changed
+        .or(first_one_sided)
         .or(paired)
         .or_else(|| positions.first().copied());
     let changes = match representative.map(|i| &comparisons[i]) {
@@ -143,6 +159,7 @@ fn difference(
         changes,
         compared,
         changed: mismatches,
+        one_sided,
     }
 }
 

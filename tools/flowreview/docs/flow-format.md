@@ -275,7 +275,7 @@ A version 1 trace records the launch arrival and each step's arrival. When an ar
 
 Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
 
-Review reports `changed` for a tree difference or differing settled PNGs, and `inconclusive` when the trees match but either frame is unsettled, or when both sides have snapshots but never at the same position. Equal settled PNGs and matching trees give `same`. Review reports `unreached_in_base`, `unreached_in_head`, or `unreached_in_both` when the respective sides have no snapshots for the item, and `removed` for a declaration found only in `--base-flows`.
+Review counts an arrival only when its snapshot classifies as the expected state. It reports `changed` for a tree difference, differing settled PNGs, or a position that only one side reached, and `inconclusive` when the trees match but either frame is unsettled. Equal settled PNGs and matching trees give `same`. Review reports `unreached_in_base`, `unreached_in_head`, or `unreached_in_both` when the respective sides reach the item at no position, and `removed` for a declaration found only in `--base-flows`.
 
 ## `flowreview verify`
 

@@ -345,6 +345,7 @@ function inspect(key) {
   screenshots.append(el(
     "p",
     plural(d.compared, "position") + " compared · " + d.changed + " changed" +
+      (d.one_sided ? " · " + d.one_sided + " reached on one side" : "") +
       (representative ? " · Showing " + representative.path + " / " + representative.step : ""),
     "secondary",
   ));
