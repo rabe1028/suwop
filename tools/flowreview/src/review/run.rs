@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use zune_png::PngDecoder;
+use zune_png::error::PngDecodeErrors;
+use zune_png::zune_core::bytestream::ZCursor;
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let bytes =
@@ -42,9 +45,36 @@ pub(super) struct Capture {
     pub tree: Tree,
 }
 
+struct Pixels {
+    dimensions: (usize, usize),
+    depth: u8,
+    color: u8,
+    samples: Vec<u8>,
+}
+
+fn decode_png(bytes: &[u8]) -> Result<Pixels, PngDecodeErrors> {
+    let mut decoder = PngDecoder::new(ZCursor::new(bytes));
+    decoder.decode_headers()?;
+    let dimensions = decoder.dimensions().ok_or("missing PNG dimensions")?;
+    let size = decoder
+        .output_buffer_size()
+        .ok_or("invalid PNG sample count")?;
+    let mut samples = vec![0; size];
+    decoder.decode_into(&mut samples)?;
+    // Not the decoded format, which can expand sub-byte depth and palette colors.
+    let (depth, color) = (bytes[24], bytes[25]);
+    Ok(Pixels {
+        dimensions,
+        depth,
+        color,
+        samples,
+    })
+}
+
 impl Capture {
     pub(super) fn png(&self) -> io::Result<Vec<u8>> {
-        let bytes = fs::read(&self.shot)?;
+        let bytes = fs::read(&self.shot)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", self.shot.display())))?;
         if hex_digest(&bytes) != self.digest {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -52,6 +82,29 @@ impl Capture {
             ));
         }
         Ok(bytes)
+    }
+
+    fn pixels(&self) -> io::Result<Pixels> {
+        decode_png(&self.png()?).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {e}", self.shot.display()),
+            )
+        })
+    }
+
+    pub(super) fn within_tolerance(&self, other: &Self, tolerance: u8) -> io::Result<bool> {
+        let (left, right) = (self.pixels()?, other.pixels()?);
+        Ok(left.dimensions == right.dimensions
+            && left.depth == 8
+            && right.depth == 8
+            && left.color == right.color
+            && left.samples.len() == right.samples.len()
+            && left
+                .samples
+                .iter()
+                .zip(&right.samples)
+                .all(|(a, b)| a.abs_diff(*b) <= tolerance))
     }
 }
 
@@ -76,6 +129,7 @@ pub struct Run {
     pub plan_digest: String,
     pub provenance: Provenance,
     pub mask: Vec<PixelRect>,
+    pub tolerance: u8,
     pub checks: Vec<Check>,
     pub(super) states: BTreeMap<StateRef, Vec<usize>>,
     pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
@@ -152,6 +206,7 @@ impl Run {
             plan_digest: trace.plan_digest,
             provenance: trace.provenance,
             mask: profile.mask.clone(),
+            tolerance: profile.tolerance,
             checks: Vec::new(),
             states: BTreeMap::new(),
             edges: BTreeMap::new(),

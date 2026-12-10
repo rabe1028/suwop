@@ -212,6 +212,8 @@ pub struct Profile {
     pub status_bar_time: Option<String>,
     pub launch: Vec<String>,
     pub mask: Vec<PixelRect>,
+    #[serde(skip)]
+    pub tolerance: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,11 +1,13 @@
-use super::support::Flows;
+use super::support::{Flows, profiles_with_tolerance};
 use flowreview::review::layout::layout;
 use flowreview::review::{Change, Review, Status, compare, tree_diff};
 use flowreview::trace::Tree;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
+use zune_png::PngEncoder;
+use zune_png::zune_core::{bit_depth::BitDepth, colorspace::ColorSpace, options::EncoderOptions};
 
 const FLOW: &str = "
 context: library
@@ -281,12 +283,16 @@ fn review_pairs_all_arrivals_by_their_planned_position() {
     inspect("unreached_in_both", 1, 0, 0, 0);
 }
 
-fn cli(f: &Flows, args: &[&str]) {
-    let run = Command::new(env!("CARGO_BIN_EXE_flowreview"))
+fn cli_output(f: &Flows, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_flowreview"))
         .current_dir(f.dir())
         .args(args)
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn cli(f: &Flows, args: &[&str]) {
+    let run = cli_output(f, args);
     assert!(
         run.status.success(),
         "{}",
@@ -304,6 +310,182 @@ fn page_data(f: &Flows) -> Value {
         .unwrap()
         .0;
     serde_json::from_str(data).unwrap()
+}
+
+const REVIEW_ARGS: &[&str] = &[
+    "review", ".", "--base", "base", "--head", "head", "--out", "out",
+];
+
+fn set_tolerance(f: &Flows, value: u8) {
+    fs::write(
+        f.file("profiles.yaml"),
+        profiles_with_tolerance(&value.to_string()),
+    )
+    .unwrap();
+}
+
+fn photo_traces() -> Flows {
+    let f = flows();
+    let arrivals = [path(&[step("Open", "photo", &arrival("photo"))])];
+    for side in ["base", "head"] {
+        trace(&f, &f.file(side), "Same", &arrivals);
+    }
+    f
+}
+
+fn png(
+    (width, height): (usize, usize),
+    color: ColorSpace,
+    depth: BitDepth,
+    samples: &[u8],
+    exif: Option<&[u8]>,
+) -> Vec<u8> {
+    let options = EncoderOptions::new(width, height, color, depth);
+    let mut encoder = PngEncoder::new(samples, options);
+    if let Some(exif) = exif {
+        encoder.add_exif_segment(exif);
+    }
+    let mut bytes = Vec::new();
+    encoder.encode(&mut bytes).unwrap();
+    bytes
+}
+
+fn rgb(dimensions: (usize, usize), samples: &[u8]) -> Vec<u8> {
+    png(dimensions, ColorSpace::RGB, BitDepth::Eight, samples, None)
+}
+
+fn screenshot_pair(f: &Flows, base: &[u8], head: &[u8]) {
+    assert_ne!(base, head);
+    fs::write(f.file("base/photo.png"), base).unwrap();
+    fs::write(f.file("head/photo.png"), head).unwrap();
+}
+
+fn assert_photo_status(f: &Flows, status: &str) {
+    cli(f, REVIEW_ARGS);
+    let data = page_data(f);
+    for difference in [
+        &data["states"][1]["difference"],
+        &data["edges"][0]["difference"],
+    ] {
+        assert_eq!(difference["status"], status, "{difference}");
+        assert_eq!(difference["changes"], json!([]));
+    }
+    assert_eq!(data["states"][0]["difference"]["status"], "same");
+}
+
+#[test]
+fn screenshot_samples_within_tolerance_are_same() {
+    let f = photo_traces();
+    screenshot_pair(
+        &f,
+        &rgb((2, 1), &[0, 255, 8, 40, 60, 80]),
+        &rgb((2, 1), &[2, 253, 8, 41, 60, 80]),
+    );
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "same");
+}
+
+#[test]
+fn one_screenshot_sample_over_tolerance_is_changed() {
+    let f = photo_traces();
+    screenshot_pair(
+        &f,
+        &rgb((2, 1), &[0, 255, 8, 40, 60, 80]),
+        &rgb((2, 1), &[2, 253, 8, 40, 60, 83]),
+    );
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn screenshots_with_different_dimensions_are_changed() {
+    let f = photo_traces();
+    let samples = [0, 255, 8, 40, 60, 80];
+    screenshot_pair(&f, &rgb((2, 1), &samples), &rgb((1, 2), &samples));
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn screenshots_with_different_png_color_types_are_changed() {
+    let f = photo_traces();
+    set_tolerance(&f, 255);
+    let mut rgb_with_transparency = rgb((1, 1), &[12, 34, 56]);
+    let trns = b"\0\0\0\x06tRNS\0\0\0\0\0\0\x6e\xa6\x07\x91";
+    rgb_with_transparency.splice(33..33, trns.iter().copied());
+    screenshot_pair(
+        &f,
+        &rgb_with_transparency,
+        &png(
+            (1, 1),
+            ColorSpace::RGBA,
+            BitDepth::Eight,
+            &[12, 34, 56, 255],
+            None,
+        ),
+    );
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn screenshots_with_sixteen_bit_depth_are_changed() {
+    let f = photo_traces();
+    set_tolerance(&f, 255);
+    let sixteen = |exif| png((1, 1), ColorSpace::Luma, BitDepth::Sixteen, &[0, 0], exif);
+    screenshot_pair(&f, &sixteen(None), &sixteen(Some(b"II\x2a\0")));
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn zero_screenshot_tolerance_compares_png_bytes_not_samples() {
+    let f = photo_traces();
+    let pixels = [0, 255, 8];
+    screenshot_pair(
+        &f,
+        &rgb((1, 1), &pixels),
+        &png(
+            (1, 1),
+            ColorSpace::RGB,
+            BitDepth::Eight,
+            &pixels,
+            Some(b"II\x2a\0"),
+        ),
+    );
+    assert_photo_status(&f, "changed");
+    set_tolerance(&f, 0);
+    assert_photo_status(&f, "changed");
+    set_tolerance(&f, 1);
+    assert_photo_status(&f, "same");
+}
+
+#[test]
+fn screenshot_decode_error_names_the_file() {
+    let f = photo_traces();
+    let valid = rgb((1, 1), &[0, 255, 8]);
+    let no_idat = [&valid[..33], &valid[valid.len() - 12..]].concat();
+    set_tolerance(&f, 2);
+    for invalid in [b"not a PNG".as_slice(), &no_idat] {
+        screenshot_pair(&f, &valid, invalid);
+        let output = cli_output(&f, REVIEW_ARGS);
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("head/photo.png"), "{stderr}");
+        assert!(!f.file("out/index.html").exists());
+    }
+}
+
+#[test]
+fn review_page_notes_only_nonzero_screenshot_tolerance() {
+    let f = photo_traces();
+    set_tolerance(&f, 0);
+    cli(&f, REVIEW_ARGS);
+    assert!(page_data(&f)["head"]["tolerance_note"].is_null());
+    set_tolerance(&f, 2);
+    cli(&f, REVIEW_ARGS);
+    assert_eq!(
+        page_data(&f)["head"]["tolerance_note"],
+        "Screenshot comparison allows a difference of up to 2 per pixel channel."
+    );
 }
 
 #[test]
@@ -390,6 +572,7 @@ fn review_reports_unsettled_frames_without_failing_arrival_checks() {
     let mut head = paths;
     head[0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
     trace(&f, &f.file("head"), "Same", &head);
+    set_tolerance(&f, 2);
     let args = [
         "review", ".", "--base", "base", "--head", "head", "--out", "out",
     ];
@@ -405,7 +588,7 @@ fn review_reports_unsettled_frames_without_failing_arrival_checks() {
         assert_eq!(data["head"]["checks"][1]["screenshot_settled"], false);
         assert_eq!(data["head"]["checks"][1]["passed"], true);
     }
-    artifact(&f.file("head"), "photo", "New label", b"Same");
+    artifact(&f.file("head"), "photo", "New label", b"new pixels");
     cli(&f, &args);
     let data = page_data(&f);
     assert_eq!(data["states"][1]["difference"]["status"], "changed");

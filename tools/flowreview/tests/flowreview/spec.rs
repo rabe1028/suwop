@@ -1,4 +1,4 @@
-use crate::support::{Flows, context, id, labelled, locate, profile};
+use crate::support::{Flows, context, id, labelled, locate, profile, profiles_with_tolerance};
 use flowreview::diagnostic::{ActionProblem, Diagnostic, Problem};
 use flowreview::model::{
     Action, ContextId, Direction, EdgeKey, EntryRoute, IdKind, InvalidId, Matcher, MatcherFields,
@@ -143,6 +143,29 @@ fn reads_a_screenshot_mask_and_rejects_a_misspelled_side() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].position, Some(locate(&bad, "wdth")));
     assert!(matches!(&errors[0].problem, Problem::Yaml(message) if message.contains("wdth")));
+}
+
+#[test]
+fn rejects_screenshot_tolerance_above_255() {
+    assert_invalid_tolerance("256");
+}
+
+#[test]
+fn rejects_negative_screenshot_tolerance() {
+    assert_invalid_tolerance("-1");
+}
+
+fn assert_invalid_tolerance(value: &str) {
+    let profiles = profiles_with_tolerance(value);
+    let flows = Flows::with(&[("home.yaml", HOME), ("profiles.yaml", &profiles)]);
+    let errors = flows.errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].file, flows.file("profiles.yaml"));
+    assert_eq!(errors[0].position, Some(locate(&profiles, value)));
+    assert!(
+        matches!(&errors[0].problem, Problem::Yaml(message) if message.contains("invalid u8")),
+        "{errors:?}"
+    );
 }
 
 const HOME: &str = "\

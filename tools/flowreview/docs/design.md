@@ -115,7 +115,7 @@ An entry says how a run reaches a state from outside the context. `launch` start
 | Layer | Holds | Depends on the device | Place |
 | --- | --- | --- | --- |
 | Graph | Contexts, states, transitions, `identify`, `expect` | No. A `label` depends on the language. | Context files |
-| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments, screenshot mask | Yes | `profiles.yaml` |
+| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments, screenshot mask and review tolerance | Yes | `profiles.yaml` |
 | Reach | Scrolling, native-menu paging, keyboard avoidance | Yes | The runner |
 
 ```yaml
@@ -123,10 +123,12 @@ toolchain: ../environment.json
 profiles:
   iphone-ax3-ja:
     {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41,
-     mask: [{x: 380, y: 2576, width: 446, height: 30}]}
+     mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}
 ```
 
 The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one profile, on every context or on one. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific. A profile's `mask` lists screenshot rectangles, in pixels, that the runner paints gray before it compares or saves a screenshot. The simulator shows the home indicator after a launch and hides it a moment later, so one of six captures of the same app saved it on three screens that the other five saved without it. The status bar has `simctl status_bar`; the home indicator has no such switch, so suwop masks its strip.
+
+A profile's `tolerance` is the maximum allowed difference per pixel channel in review, from 0 to 255, with 0 as the default. The first hosted run flagged an unchanged library screen because the Liquid Glass edges of the toolbar and tab bar had two stable renderings that differed at 399 of 3,162,132 pixels. Local captures reproduced the two renderings after launch and after returning from the viewer, with a maximum channel difference of 2 out of 255, so suwop uses 2.
 
 When `X` exists but is not hittable, the runner tries each reach tactic in order: scroll the enclosing scroll view, page a native menu, and swipe up a bounded number of times. The trace records the tactic that worked.
 
@@ -136,7 +138,7 @@ When `X` exists but is not hittable, the runner tries each reach tactic in order
 
 The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
-The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the flow files, the contexts, and the profile at once.
+The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The review-only `tolerance` is not in the plan, so changing it keeps existing traces valid and leaves the runner's exact settle check unchanged.
 
 `flowreview check` plans every context on every profile. An unreachable transition, a `via` entry without its transition, a `via` cycle, and a context whose `language` differs from a profile's `language` are errors before any simulator runs.
 
@@ -205,7 +207,7 @@ flowreview groups states by `context/state` and transitions by `(from, name, to)
 | Layer | Input | Result | Deterministic |
 | --- | --- | --- | --- |
 | Tree | Both tree snapshots | Added or removed elements and changes to compared fields independently of PNG equality | Yes |
-| Pixels | Both PNG digests and settled flags | A definitive pixel verdict requires both snapshots to be settled | Yes |
+| Pixels | Both PNGs and settled flags, and the profile's tolerance | A definitive pixel verdict requires both snapshots to be settled | Yes |
 | Caption | Two representative screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
 
 A tree element's key is its `id` when that `id` appears exactly once in each tree. Any other element, including one whose `id` is missing on one side or repeated, uses its role, its label, and its position among siblings with the same role and label, scoped to their parent. A paired element compares role, label, value, enabled, selected, and frame. XCUITest sometimes reports a tab bar button with an `id` and sometimes without one on identical pixels, so an `id` that comes and goes is not a change.
@@ -214,7 +216,9 @@ Head's flow files drive classification on both traces. Verify and review require
 
 Arrivals pair by plan path and step, including step 0 for a launch. A state includes all launches at that entry and all steps that target it. A transition includes all steps with its key. A position counts as reached on a side only when its snapshot classifies as the expected state, so a capture of the wrong screen stays a failed check and never enters the comparison. Every launch and step retains its own check result independently of comparison status.
 
-For a position reached on both sides, a tree difference means changed. If the trees match but either frame didn't settle, the position is inconclusive. Otherwise the position is changed or same according to its PNG digest. A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first changed pair, otherwise the first one-sided position, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles.
+For a position reached on both sides, a tree difference means changed. If the trees match but either frame didn't settle, the position is inconclusive. Otherwise equal PNG digests mean same. Different digests mean changed when tolerance is zero. With a positive tolerance, review decodes both PNGs and counts the pair as same only when both have the same width, height, and color type, both have 8-bit depth, and no sample differs by more than the tolerance. A decode failure names the file and stops review.
+
+A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first changed pair, otherwise the first one-sided position, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles and any nonzero screenshot tolerance.
 
 With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same, including inconclusive items. The context map also shows how many of those differences are inconclusive.
 
@@ -287,6 +291,7 @@ pub struct Profile {
 	pub status_bar_time: Option<String>,
 	pub launch: Vec<String>,
 	pub mask: Vec<PixelRect>,         // x, y, width, height in screenshot pixels
+	pub tolerance: u8,
 }
 pub struct Context {
 	pub id: ContextId,

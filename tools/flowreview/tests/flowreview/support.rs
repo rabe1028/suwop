@@ -16,6 +16,15 @@ profiles:
 
 pub const TOOLCHAIN: &str = r#"{"xcode": "27.2", "xcode_build": "27B52", "runtime": "iOS-27-2", "device": "iPhone-17-Pro"}"#;
 
+pub fn profiles_with_tolerance(value: &str) -> String {
+    let phone = "status_bar_time: 9:41}";
+    assert_eq!(PROFILES.matches(phone).count(), 1);
+    PROFILES.replace(
+        phone,
+        &format!("status_bar_time: 9:41, tolerance: {value}}}"),
+    )
+}
+
 pub struct Flows {
     dir: PathBuf,
 }

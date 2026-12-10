@@ -43,6 +43,7 @@ A profile has these keys:
 | `status_bar_time` | String | No | | Time that the capture shows in the status bar |
 | `launch` | List of strings | No | `[]` | Launch arguments that follow each entry's arguments |
 | `mask` | List of `{x, y, width, height}` | No | `[]` | Screenshot rectangles in pixels, from the top left, that the runner paints gray before it compares or saves a screenshot. Each value is a non-negative integer. The runner fails, and writes no trace, when a rectangle extends past the screenshot. |
+| `tolerance` | Integer from 0 to 255 | No | `0` | Largest allowed difference in any pixel channel for review to count two compatible 8-bit PNGs as the same. With 0, review requires equal PNG digests. Does not affect capture or the plan digest. |
 
 ## Toolchain file
 
@@ -235,7 +236,7 @@ The example shows one step of one path.
 | --- | --- | --- |
 | `version` | Number | Plan format version, `1` |
 | `contexts` | List of strings | Ids of the contexts whose transitions the plan covers, in id order. Without `--context`, every context. |
-| `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`. `status_bar_time` is absent when the profile has none. |
+| `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`, but without the review-only `tolerance`. `status_bar_time` is absent when the profile has none. |
 | `toolchain` | Object | `xcode`, `runtime`, and `device` from the toolchain file |
 | `probes` | List of matchers | Every distinct matcher that sets `hittable`, from the `identify` and `expect` of every state that the profile keeps, in every context |
 | `paths` | List of paths | |
