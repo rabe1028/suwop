@@ -83,16 +83,14 @@ fn model_denials(
         },
         ..SavedLibrary::default()
     };
-    Model {
-        protection: suwop_core::protection::ProtectionModel {
-            denied,
-            ..suwop_core::protection::ProtectionModel::default()
-        },
+    let mut model = Model {
         state,
         session: Some(session),
         ready: true,
         ..Model::default()
-    }
+    };
+    model.protection.denied = denied;
+    model
 }
 fn open(id: &str) -> Event {
     Event::OpenImmichLocked {

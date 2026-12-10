@@ -1,3 +1,4 @@
+use crate::app::PersistenceUncertainty;
 mod fixture {
     use crate::domain::{AssetKey, Provider};
     use crate::immich_live_writes::{
@@ -402,9 +403,11 @@ fn completed_proof_is_invalidated_by_connection_session_history_or_active_work()
             4 => {
                 model.live_placement.held.insert(fixture::key(3));
             }
-            5 => model.live_placement.persistence_uncertain = true,
-            6 => model.immich_durable.visibility.uncertain = true,
-            _ => model.protection.membership_uncertain = true,
+            5 => model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true),
+            6 => model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true),
+            _ => {
+                model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, true);
+            }
         }
         assert!(!proof.current(&model));
         assert!(proof.assets(&model).is_none());

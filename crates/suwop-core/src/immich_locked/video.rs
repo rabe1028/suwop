@@ -157,7 +157,7 @@ fn pending_current(model: &Model, pending: &ImmichLockedVideoPending) -> bool {
             .entries
             .iter()
             .any(|e| e.asset.key == pending.key && e.asset.revision == a.revision)
-    }) && !model.immich_durable.visibility.uncertain
+    }) && !model.write_gate().blocks(crate::app::Gate::LockedMedia)
         && current(model)
         && epoch(&model.immich_locked) == pending.generation
         && model.immich_locked.grant_id.as_ref() == Some(&pending.grant_id)

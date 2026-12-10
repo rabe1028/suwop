@@ -1,6 +1,6 @@
 //! Ordinary archive authority is distinct from PIN elevation and never authorizes locked assets.
 use crate::{
-    app::{Context, Event, Model, ShellOperation},
+    app::{Context, Event, Gate, Model, PersistenceUncertainty, ShellOperation},
     domain::AssetKey,
     immich_visibility::{
         ImmichVisibility, ImmichVisibilityOperation, ImmichVisibilityOperationKind,
@@ -158,8 +158,15 @@ pub fn view(model: &Model) -> ImmichArchiveView {
                 })
                 .collect()
         }),
-        persistence_uncertain: model.immich_durable.archive.uncertain,
-        can_recover: active && model.immich_durable.archive.uncertain && !model.busy,
+        persistence_uncertain: model
+            .write_gate()
+            .is_uncertain(PersistenceUncertainty::ImmichArchive),
+        can_recover: active
+            && model
+                .write_gate()
+                .is_uncertain(PersistenceUncertainty::ImmichArchive)
+            && !model.write_gate().blocks(Gate::ArchiveRecovery)
+            && !model.busy,
         status: active
             .then(|| model.immich_durable.archive.message.clone())
             .flatten(),
@@ -170,8 +177,7 @@ pub fn view(model: &Model) -> ImmichArchiveView {
 fn durable_state_available(model: &Model) -> bool {
     model.ready
         && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        && !model.immich_durable.visibility.uncertain
-        && !model.protection.membership_uncertain
+        && !model.write_gate().blocks(Gate::ArchiveMutation)
 }
 #[must_use]
 pub fn actions(model: &Model) -> Vec<ImmichArchiveActionHint> {
@@ -659,10 +665,7 @@ fn begin(
     })
 }
 fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effect, Event> {
-    if model.busy
-        || model.immich_durable.visibility.uncertain
-        || model.protection.membership_uncertain
-    {
+    if model.busy || model.write_gate().blocks(Gate::ArchiveInspect) {
         return Command::done();
     }
     let Some(operation) = model
@@ -703,7 +706,12 @@ fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effe
     })
 }
 pub(crate) fn recovery_readback(model: &mut Model, scene: &str) -> Option<RecoveryReadback> {
-    if !model.immich_durable.archive.uncertain || !acquire_owner(model, scene) {
+    if !model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ImmichArchive)
+        || model.write_gate().blocks(Gate::ArchiveRecovery)
+        || !acquire_owner(model, scene)
+    {
         return None;
     }
     let generation = model.immich_durable.archive.generation.clone();

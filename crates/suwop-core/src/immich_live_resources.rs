@@ -1,6 +1,6 @@
 //! Ephemeral, dedicated metadata observation. No write or original-read authority.
 use crate::{
-    app::{Context, Event, Model},
+    app::{Context, Event, Gate, Model},
     domain::{AssetKey, Provider, normalize_sha1},
     immich_locked::VisibilitySession,
 };
@@ -136,7 +136,7 @@ pub(crate) fn view(model: &Model) -> Option<ImmichLiveResourcesView> {
     let a = model.immich_live_resources.authority.as_ref()?;
     a.valid().ok()?;
     crate::immich_locked::visibility_session(model, &a.session.grant_id, &a.session.scene_id)?;
-    if model.protection.membership_uncertain || model.immich_durable.visibility.uncertain {
+    if model.write_gate().blocks(Gate::LiveResources) {
         return None;
     }
     let mut view = model.immich_live_resources.view.clone()?;
@@ -182,8 +182,7 @@ pub(crate) fn update(
         )),
         Event::ImmichLiveResourcesInspected { completion } => {
             let admitted = completion.authority.valid().is_ok()
-                && !model.immich_durable.visibility.uncertain
-                && !model.protection.membership_uncertain
+                && !model.write_gate().blocks(Gate::LiveResources)
                 && crate::immich_locked::visibility_session(
                     model,
                     &completion.authority.session.grant_id,

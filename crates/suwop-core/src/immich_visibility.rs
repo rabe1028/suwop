@@ -1,5 +1,8 @@
 //! Durable exact-asset visibility intent. Session elevation remains ephemeral.
-use crate::{app::Model, domain::AssetKey};
+use crate::{
+    app::{Gate, Model, PersistenceUncertainty},
+    domain::AssetKey,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 pub(crate) mod durable;
@@ -171,9 +174,13 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
         .as_deref()
         .zip(locked.scene_id.as_deref())
         .and_then(|(grant, scene)| crate::immich_locked::visibility_session(model, grant, scene));
+    let uncertain = model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ImmichVisibility);
     ImmichVisibilityView {
-        persistence_uncertain: model.immich_durable.visibility.uncertain,
-        can_recover: model.immich_durable.visibility.uncertain
+        persistence_uncertain: uncertain,
+        can_recover: uncertain
+            && !model.write_gate().blocks(Gate::VisibilityRecoveryOffer)
             && authorized.is_some()
             && !model.busy,
         scene_id: authorized.as_ref().map(|c| c.scene_id.clone()),
@@ -696,7 +703,7 @@ pub(crate) fn update(
             grant_id,
             scene_id,
         } => {
-            if model.busy || model.immich_durable.visibility.uncertain {
+            if model.busy || model.write_gate().blocks(Gate::VisibilityInspect) {
                 return Some(Command::done());
             }
             model
@@ -818,8 +825,7 @@ pub(crate) fn capture_authority(
         || !model.ready
         || model.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION
         || crate::immich_live_writes::fences(&model.state, key)
-        || model.immich_durable.visibility.uncertain
-        || model.protection.membership_uncertain
+        || model.write_gate().blocks(Gate::VisibilityMutation)
     {
         return None;
     }
@@ -886,12 +892,15 @@ fn recovery_readback(
     grant_id: &str,
     scene_id: &str,
 ) -> Option<RecoveryReadback> {
-    if model.immich_durable.archive.uncertain {
+    if model.write_gate().blocks(Gate::VisibilityRecovery) {
         return None;
     }
     crate::immich_locked::visibility_session(model, grant_id, scene_id)?;
     crate::immich_locked::clear_selected_read_proofs(model);
-    if !model.immich_durable.visibility.uncertain {
+    if !model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ImmichVisibility)
+    {
         return None;
     }
     model
@@ -980,10 +989,10 @@ fn finish(
     }
     model.state = result.state;
     model.busy = false;
-    model.immich_durable.visibility.uncertain = result.uncertain;
+    model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, result.uncertain);
     let ordinary = model.immich_archive.working;
     if ordinary {
-        model.immich_durable.archive.uncertain = result.uncertain;
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichArchive, result.uncertain);
         if result.uncertain {
             if result.recovery_proof.is_some() {
                 model.immich_archive.recovery_proof = result.recovery_proof;
