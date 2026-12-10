@@ -1,6 +1,6 @@
 //! Gated presentation summaries; these values never grant an operation.
 use crate::{
-    app::Model,
+    app::{Gate, Model},
     domain::{AssetKey, Provider},
     immich_live_writes::{Media, ObservedState, Outcome, Placement, original_continuation_open},
 };
@@ -57,7 +57,7 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
         && model.live_placement.work.is_none()
         && model.live_placement.recovery.is_none()
         && model.live_placement.held.is_empty()
-        && !model.live_placement.persistence_uncertain;
+        && !model.write_gate().blocks(Gate::LivePlacementHistoryOffer);
     LivePlacementHistory {
         batches: model
             .state

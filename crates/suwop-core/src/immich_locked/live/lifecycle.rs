@@ -4,13 +4,16 @@ use super::{
     ImmichLockedLiveReleased, LiveResourceReadFact, Model, Ordering, Owner, PairCoordinator,
     Request, Retired, Step, current, driver, epoch, next_request_epoch, phase,
 };
-use crate::immich_live_resources::{LiveObservedVisibility, LiveResourceRole};
+use crate::{
+    app::Gate,
+    immich_live_resources::{LiveObservedVisibility, LiveResourceRole},
+};
 fn binding_current(model: &Model, b: &Binding) -> bool {
     current(model)
         && epoch(&model.immich_locked) == b.pending.generation
         && model.immich_locked.grant_id.as_ref() == Some(&b.pending.grant_id)
         && model.immich_locked.scene_id.as_ref() == Some(&b.pending.scene_id)
-        && !model.immich_visibility.persistence_uncertain
+        && !model.write_gate().blocks(Gate::LockedMedia)
         && !crate::immich_locked::live_metadata_denied(model, &b.pending.parent_key)
         && !crate::immich_locked::live_metadata_denied(model, &b.pending.motion_key)
         && if b.kernel.as_ref().is_some_and(PairCoordinator::is_published) {

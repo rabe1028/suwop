@@ -4,7 +4,7 @@ mod resource_policy;
 pub mod video;
 mod write_contract;
 use crate::{
-    app::{Context, Event, Model, ShellOperation, io},
+    app::{Context, Event, Gate, Model, ShellOperation, io},
     domain::{AssetKey, StoredAsset},
     immich::{Asset, HttpRequest, HttpResponse, Session},
     protection::ProtectionScenePhase,
@@ -323,9 +323,8 @@ async fn cleanup(ctx: &Context, session: &DedicatedSession) -> bool {
 }
 pub(crate) fn live_metadata_denied(model: &Model, key: &AssetKey) -> bool {
     model.live_placement.held.contains(key)
-        || model.live_placement.persistence_uncertain
+        || model.write_gate().blocks(Gate::LockedLiveMetadata)
         || denied(model, key)
-        || model.immich_visibility.persistence_uncertain
 }
 fn denied(model: &Model, key: &AssetKey) -> bool {
     model.state.immich_visibility_operations.iter().any(|o| {
@@ -334,7 +333,7 @@ fn denied(model: &Model, key: &AssetKey) -> bool {
             && o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
             && o.observation.is_none()
             && !current_selected_read(model, key)
-    }) || model.protection.membership_uncertain
+    }) || model.write_gate().blocks(Gate::LockedMembership)
         || model.protection.denied.contains(key)
         || model.immich_visibility.denied.contains(key)
         || model
@@ -353,7 +352,7 @@ fn bound(model: &Model, session: &DedicatedSession) -> bool {
         .connection
         .as_ref()
         .is_some_and(|c| c.address == session.ordinary.endpoint)
-        && !model.protection.membership_uncertain
+        && !model.write_gate().blocks(Gate::LockedMembership)
 }
 pub(crate) fn write_checked(model: &Model) -> bool {
     current(model)
@@ -899,7 +898,8 @@ fn refresh_inventory(
     let generation = epoch(&model.immich_locked);
     let shared = model.immich_locked.generation.clone();
     model
-        .immich_visibility
+        .immich_durable
+        .visibility
         .generation
         .fetch_add(1, Ordering::SeqCst);
     model.immich_locked.entries.clear();
@@ -1097,7 +1097,7 @@ fn begin(
     if model.immich_locked.phase != ProtectionScenePhase::Active
         || model.immich_locked.active_scene.as_ref() != Some(&scene_id)
         || model.busy
-        || model.protection.membership_uncertain
+        || model.write_gate().blocks(Gate::LockedMembership)
         || crate::immich::valid_id(&scene_id).is_err()
         || crate::immich::valid_id(&request_id).is_err()
         || !model.immich_locked.used_ids.insert(request_id.clone())
@@ -1679,7 +1679,8 @@ mod tests {
             match invalid {
                 "operation" => {
                     model
-                        .immich_visibility
+                        .immich_durable
+                        .visibility
                         .generation
                         .fetch_add(1, Ordering::SeqCst);
                 }
@@ -1747,8 +1748,12 @@ pub(crate) fn visibility_session(
         return None;
     }
     Some(VisibilitySession {
-        projection_generation: model.immich_visibility.generation.clone(),
-        expected_projection: model.immich_visibility.generation.load(Ordering::SeqCst),
+        projection_generation: model.immich_durable.visibility.generation.clone(),
+        expected_projection: model
+            .immich_durable
+            .visibility
+            .generation
+            .load(Ordering::SeqCst),
         session: model.immich_locked.session.clone()?,
         generation: model.immich_locked.generation.clone(),
         expected: epoch(&model.immich_locked),

@@ -228,7 +228,7 @@ fn finish(completion: Completion, model: &mut Model) -> InterceptResult {
             if result.is_err() {
                 if record.event.take().is_some() {
                     model.busy = false;
-                    model.immich_visibility.message = Some(ERROR.into());
+                    model.immich_durable.visibility.message = Some(ERROR.into());
                 }
                 return Err(Box::new(Command::done())); // Quarantine obligation/admission retained.
             }
@@ -251,7 +251,7 @@ fn finish(completion: Completion, model: &mut Model) -> InterceptResult {
             };
             model.busy = false; // Only the still-current reservation owns busy.
             if !record.capture_ok || record.authority.valid().is_err() {
-                model.immich_visibility.message = Some(ERROR.into());
+                model.immich_durable.visibility.message = Some(ERROR.into());
                 return Err(Box::new(cleanup));
             }
             model.private_media_capture.resumed = Some((record.id, record.key));
@@ -360,7 +360,7 @@ fn capture(event: Event, model: &mut Model) -> InterceptResult {
         _ => return Ok((event, Command::done())),
     };
     if !model.private_media_capture.records.is_empty() {
-        model.immich_visibility.message = Some(ERROR.into());
+        model.immich_durable.visibility.message = Some(ERROR.into());
         let cleanup = drain(&mut model.private_media_capture.records[0], false);
         return Err(Box::new(cleanup));
     }
@@ -374,7 +374,7 @@ fn capture(event: Event, model: &mut Model) -> InterceptResult {
     };
     let live_pending = captured.live.pending();
     let video_pending = captured.video.pending();
-    model.immich_visibility.used_ids.insert(id.clone());
+    model.immich_durable.used_ids.insert(id.clone());
     model.private_media_capture.records.push(Reservation {
         owner: owner.clone(),
         event: Some(Box::new(event)),
