@@ -322,7 +322,7 @@ extension ImmichLockedLibrarySession {
     private func enqueue(_ event: [String: JSONValue], revocation: Bool = false) -> Task<Void, Never>? {
         guard let shell else { return nil }
         let context = shell.beginWorkflow()
-        if Self.drainsIndependently(event["type"]?.string, hasMedia: expectedVideoID != nil || expectedLiveID != nil) {
+        if SessionDrain.isIndependent(event["type"]?.string, media: expectedVideoID != nil || expectedLiveID != nil) {
             return commands.enqueueIndependent { [self] command in
                 await start(event, context: context, command: command)
             }

@@ -5,11 +5,6 @@ import SuwopShell
 /// Raster stages and displayed images share one exact P/M consumer registration.
 /// Revocation drops native image references synchronously, before awaiting HTTP JOIN.
 @MainActor final class OrdinaryLivePairImageAccess: ObservableObject {
-    static let types: Set<String> = [
-        "readOrdinaryLivePairImage",
-        "publishOrdinaryLivePairImage",
-        "releaseOrdinaryLivePairImage",
-    ]
     @Published private(set) var cleanupOwnerIDs: [String] = []
     var invalidated: (@MainActor () -> Void)?
     private struct Expected {
@@ -362,25 +357,24 @@ import SuwopShell
     }
 
     func execute(
-        _ type: String,
+        _ type: AppleShellRoute.LivePairImage,
         data: JSONValue,
         http: HTTPExecutor,
         context: ContentPresentationContext
     ) async throws -> JSONValue {
         switch type {
-        case "readOrdinaryLivePairImage": return try await .from(read(
+        case .readOrdinaryLivePairImage: return try await .from(read(
                 data["ticket"].decode(PairImageTicket.self),
                 http: http,
                 context: context
             ))
-        case "publishOrdinaryLivePairImage": return try await .from(publish(
+        case .publishOrdinaryLivePairImage: return try await .from(publish(
                 data["ticket"].decode(PairImageTicket.self),
                 stagedID: data["stagedID"].decode(String.self),
                 context: context
             ))
-        case "releaseOrdinaryLivePairImage": try await release(ownerID: data["ownerID"].decode(String.self))
+        case .releaseOrdinaryLivePairImage: try await release(ownerID: data["ownerID"].decode(String.self))
             return .null
-        default: throw CancellationError()
         }
     }
 }

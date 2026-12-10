@@ -6,8 +6,13 @@ import SuwopShell
 import UniformTypeIdentifiers
 
 extension AppleShell {
-    func importEffect(_ type: String, data: JSONValue, context: ContentPresentationContext) async throws -> JSONValue {
-        if type == "importHttp" {
+    func importEffect(
+        _ type: AppleShellRoute.ExternalImport,
+        data: JSONValue,
+        context: ContentPresentationContext
+    ) async throws -> JSONValue {
+        switch type {
+        case .importHttp:
             let permit = amazonSubmission.permit(for: .seconds(30))
             try context.requireOwner(presentationEpoch)
             try context.requireCurrent()
@@ -19,29 +24,31 @@ extension AppleShell {
                 throw SuwopError("取り込み要求の形式が不正です。")
             }
             return try await .from(executeHTTP(request, preparedSubmission: permit))
-        }
-        let operation = try requiredString(data, "operation")
-        if type == "releaseImportStaging" {
+        case .releaseImportStaging:
+            let operation = try requiredString(data, "operation")
             try await importStaging.release(operation: operation)
             return .null
-        }
-        if type == "appleImportReadback" {
+        case .appleImportReadback:
+            _ = try requiredString(data, "operation")
             return try await appleImportReadback(data, context: context)
-        }
-        try context.requireCurrent()
-        if type == "stageImportFiles" {
+        case .stageImportFiles:
+            let operation = try requiredString(data, "operation")
+            try context.requireCurrent()
             let files = try data["files"].decode([ShareFile].self)
             let urls = files.map { URL(fileURLWithPath: $0.path) }
             return try await .from(importStaging.stage(urls, operation: operation, names: files.map(\.name)))
-        }
-        if type == "resolveImportResource" {
+        case .resolveImportResource:
+            let operation = try requiredString(data, "operation")
+            try context.requireCurrent()
             let resource = try data["resource"].decode(NativeImportResource.self)
             return try await .from(importStaging.resolve(operation: operation, resource: resource).path)
+        case .appleImportStaged:
+            let operation = try requiredString(data, "operation")
+            try context.requireCurrent()
+            let item = try data["item"].decode(NativeImportItem.self)
+            let scope = try requiredString(data, "scope")
+            return try await .from(createStagedAppleItem(item, operation: operation, scope: scope, context: context))
         }
-        guard type == "appleImportStaged" else { throw SuwopError("未知の取り込み要求です。") }
-        let item = try data["item"].decode(NativeImportItem.self)
-        let scope = try requiredString(data, "scope")
-        return try await .from(createStagedAppleItem(item, operation: operation, scope: scope, context: context))
     }
 
     private func resolveAppleResources(

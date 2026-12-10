@@ -3,16 +3,14 @@ import SuwopShell
 
 extension AppleShell {
     func livePairEffect(
-        _ operation: ShellOperation,
+        _ type: AppleShellRoute.LivePair,
         data: JSONValue,
         context: ContentPresentationContext
     ) async throws -> JSONValue {
-        let type = operation.type
         switch type {
-        case "readOrdinaryLivePairImage", "publishOrdinaryLivePairImage", "releaseOrdinaryLivePairImage":
+        case let .image(type):
             return try await ordinaryLivePairImages.execute(type, data: data, http: http, context: context)
-        case "beginOrdinaryLivePairRead", "ordinaryLivePairReadHttp", "playOrdinaryLivePairRead",
-             "endOrdinaryLivePairRead":
+        case let .playback(type):
             return try await ordinaryLivePairEffects.execute(
                 type,
                 data: data,
@@ -23,18 +21,14 @@ extension AppleShell {
                     present: { [self] plan in try await playback.presentJoined(plan, context: context) }
                 )
             )
-        case "confirmImmichLiveKeep":
+        case .confirmImmichLiveKeep:
             let prompt = try data["prompt"].decode(LiveKeepPrompt.self)
             guard context.permits(), try await liveKeepConfirmationCurrent?(prompt) == true else { return .bool(false) }
             let answer = try await liveKeepConfirmation.present(prompt, context: context)
             guard context.permits(), try await liveKeepConfirmationCurrent?(prompt) == true else { return .bool(false) }
             return .bool(answer)
-        case "confirmImmichLivePlacement": return try await confirmLivePlacement(data, context: context)
-        case "capturePrivateMediaBatch", "drainCapturedPrivateMediaBatch": return try await batchMediaEffect(
-                type,
-                data: data
-            )
-        default: throw SuwopError("未知の入出力要求です: \(type)")
+        case .confirmImmichLivePlacement: return try await confirmLivePlacement(data, context: context)
+        case let .batch(type): return try await batchMediaEffect(type, data: data)
         }
     }
 
@@ -86,13 +80,17 @@ extension AppleShell {
 
     /// Capture all physical keys and prequote identities synchronously before the
     /// first await. Retained drain ownership cannot adopt replacement consumers.
-    func batchMediaEffect(_ type: String, data: JSONValue) async throws -> JSONValue {
+    private func batchMediaEffect(
+        _ type: AppleShellRoute.PrivateMediaBatch,
+        data: JSONValue
+    ) async throws -> JSONValue {
         let keys = try data["keys"].decode([AssetKey].self)
         guard !keys.isEmpty, keys.count <= 32 else { throw CancellationError() }
         let id = try data["captureID"].decode(String.self)
         let ownership = try batchOwnership(data)
         let registry = immichLockedLiveAccess.consumers
-        if type == "capturePrivateMediaBatch" {
+        switch type {
+        case .capturePrivateMediaBatch:
             try registry.captureForBatchWrite(
                 keys: keys,
                 captureID: id,
@@ -104,6 +102,8 @@ extension AppleShell {
                 throw failure
             }
             return .null
+        case .drainCapturedPrivateMediaBatch:
+            break
         }
         let cancel = try data["cancelBeforeCapture"].decode(Bool.self)
         let retry = try data["retryCleanup"].decode(Bool.self)

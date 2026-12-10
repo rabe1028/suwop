@@ -2,9 +2,13 @@ import Foundation
 import SuwopShell
 
 extension AppleShell {
-    func amazonEffect(_ type: String, data: JSONValue, context: ContentPresentationContext) async throws -> JSONValue {
+    func amazonEffect(
+        _ type: AppleShellRoute.Amazon,
+        data: JSONValue,
+        context: ContentPresentationContext
+    ) async throws -> JSONValue {
         switch type {
-        case "amazonHttp":
+        case .amazonHttp:
             let request = try data["request"].decode(AmazonRequest.self)
             if let authorization = request.http.ordinaryContentAuthorization {
                 _ = try await ordinaryContent.validate(
@@ -26,7 +30,7 @@ extension AppleShell {
                 )
             }
             return try .from(response)
-        case "amazonHashFile":
+        case .amazonHashFile:
             let request = try FileHashRequest()
             let path = try data["path"].decode(String.self)
             let worker = Task.detached(priority: .utility) { try request.readAmazon(URL(fileURLWithPath: path)) }
@@ -35,10 +39,9 @@ extension AppleShell {
                 worker.cancel()
             }
             return try .from(result)
-        case "removeAmazonCredential":
+        case .removeAmazonCredential:
             try AmazonCredentials.remove(data["account"].decode(String.self))
             return .null
-        default: throw SuwopError("不正なAmazon Photos操作です。")
         }
     }
 

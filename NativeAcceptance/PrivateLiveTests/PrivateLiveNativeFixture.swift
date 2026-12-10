@@ -171,9 +171,9 @@ import SuwopShell
 
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
-        if ImmichLockedLiveEffects.types.contains(operation.type) {
+        if case let .immichLocked(.live(route)) = operation.kind?.appleShellRoute {
             return try await ImmichLockedLiveEffects.execute(
-                operation.type, data: data, access: manager, receivedAt: operation.receipt
+                route, data: data, access: manager, receivedAt: operation.receipt
             )
         }
         switch operation.type {

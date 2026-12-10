@@ -141,18 +141,18 @@ import SuwopShell
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
         effectTypes.append(operation.type)
-        if ImmichLockedVideoEffects.types.contains(operation.type) {
-            if operation.type == "readImmichLockedVideo" {
+        if case let .immichLocked(.video(route)) = operation.kind?.appleShellRoute {
+            if route == .readImmichLockedVideo {
                 acquired += 1
             }
-            if operation.type == "prepareImmichLockedVideo" {
+            if route == .prepareImmichLockedVideo {
                 prepared += 1
             }
-            if operation.type == "releaseImmichLockedVideo" {
+            if route == .releaseImmichLockedVideo {
                 try released.append(data["leaseID"].decode(String.self))
             }
             return try await ImmichLockedVideoEffects.execute(
-                operation.type, data: data, access: manager, receivedAt: operation.receipt
+                route, data: data, access: manager, receivedAt: operation.receipt
             )
         }
         switch operation.type {

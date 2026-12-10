@@ -30,12 +30,6 @@ import SuwopShell
 
     /// Stable End failure code; must equal Rust `ordinary_runtime::NATIVE_TERMINAL_UNAVAILABLE`.
     static let nativeTerminalUnavailableCode = "nativeTerminalUnavailable"
-    static let types = [
-        "beginOrdinaryLivePairRead",
-        "ordinaryLivePairReadHttp",
-        "playOrdinaryLivePairRead",
-        "endOrdinaryLivePairRead",
-    ]
     @MainActor private final class Owner {
         let id: String
         let keys: [AssetKey]
@@ -309,14 +303,14 @@ import SuwopShell
     }
 
     func execute(
-        _ type: String,
+        _ type: AppleShellRoute.LivePairPlayback,
         data: JSONValue,
         context: ContentPresentationContext,
         drivers: Drivers
     ) async throws -> JSONValue {
         let id = try data["scopeID"].decode(String.self)
         switch type {
-        case "beginOrdinaryLivePairRead":
+        case .beginOrdinaryLivePairRead:
             return try await .bool(begin(
                 scopeID: id,
                 keys: data["keys"].decode([AssetKey].self),
@@ -324,7 +318,7 @@ import SuwopShell
                 presentation: data["presentation"].decode(PairPresentation.self),
                 context: context
             ))
-        case "ordinaryLivePairReadHttp":
+        case .ordinaryLivePairReadHttp:
             return try await download(
                 scopeID: id,
                 request: data["request"].decode(HttpRequest.self),
@@ -332,17 +326,16 @@ import SuwopShell
                 http: drivers.http,
                 hash: drivers.hash
             )
-        case "playOrdinaryLivePairRead":
+        case .playOrdinaryLivePairRead:
             return try await play(
                 scopeID: id,
                 plan: data["plan"].decode(PlaybackPlan.self),
                 context: context,
                 present: drivers.present
             )
-        case "endOrdinaryLivePairRead":
+        case .endOrdinaryLivePairRead:
             try await end(scopeID: id, retryCleanup: data["retryCleanup"].decode(Bool.self))
             return .null
-        default: throw CancellationError()
         }
     }
 }

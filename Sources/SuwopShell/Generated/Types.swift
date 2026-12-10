@@ -150,6 +150,30 @@ extension ShellOperation {
     ]
 }
 
+public enum SessionDrain {
+    private enum Policy {
+        case independent
+        case independentWithMedia
+    }
+
+    private static let overrides: [String: Policy] = [
+        "checkImmichLockedSession": .independentWithMedia,
+        "inspectImmichLiveResources": .independent,
+        "playOrdinaryLivePair": .independent,
+        "requestImmichLockedLive": .independent,
+        "requestImmichLockedVideo": .independent,
+        "retryPrivateMediaCleanup": .independent,
+    ]
+
+    public static func isIndependent(_ eventType: String?, media: Bool) -> Bool {
+        switch eventType.flatMap({ overrides[$0] }) {
+        case .independent: true
+        case .independentWithMedia: media
+        case nil: false
+        }
+    }
+}
+
 private struct GeneratedSchemaKey: CodingKey {
     let stringValue: String
     var intValue: Int? { nil }
