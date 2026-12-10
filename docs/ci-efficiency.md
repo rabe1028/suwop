@@ -215,17 +215,20 @@ hide a layer. The list of app-independent paths is short on purpose:
 `Makefile`, `ci.yml`, `.github/actions`, `scripts/vrt/vrt.py` and the VRT
 environment run the app jobs, because each one feeds them.
 
-The app jobs skip only when Change scope succeeds and says `app=false`. The
-step writes its output only after the whole pipeline succeeds, so a diff that
-fails partway cannot leave a partial `app=false`. A push to main or a manual
-run still runs Change scope, which then says `app=true` without a checkout.
+When Change scope succeeds and says `app=false`, every app job and both gates
+skip. The step writes its output only after the whole pipeline succeeds, so a
+diff that fails partway cannot leave a partial `app=false`. A push to main or
+a manual run still runs Change scope, which then says `app=true` without a
+checkout.
 Change scope is never skipped: a skipped or failed job skips every job below
 it whose `if` has no status function, so while Change scope skipped pushes
 (8211d24 to 97db615), every push to main skipped the four Simulator lanes and
 failed the VRT gate. A failed Change scope job runs the app jobs whose `if`
 names a status function, but the lanes skip for the same reason, so the VRT
 gate fails and the run stays red until a rerun. Cancelling the workflow skips
-the app jobs that have not started.
+the app jobs that have not started, except the Immich API and VRT gates. Their
+`if` uses `always()`, so they still run, and they fail when a job they check
+did not succeed.
 
 Apple verify may depend on Change scope because only its job-level `if` reads
 the result. `scripts/apple/apple-release-workflow.rb` still disables
