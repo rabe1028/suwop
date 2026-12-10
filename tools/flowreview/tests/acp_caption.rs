@@ -53,6 +53,7 @@ fn cache_key_tracks_command_images_context_and_field_boundaries() {
         let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
         cache_key(
             &args,
+            None,
             &CaptionRequest {
                 base_png: base.into(),
                 head_png: head.into(),
@@ -75,7 +76,8 @@ fn cache_key_tracks_command_images_context_and_field_boundaries() {
 
 #[cfg(unix)]
 #[test]
-fn cli_cache_hit_skips_agent_process() {
+fn cli_cache_hits_only_for_the_same_meta() {
+    use serde_json::{Value, json};
     use std::fs;
     use std::process::Command;
 
@@ -88,7 +90,7 @@ fn cli_cache_hit_skips_agent_process() {
     .unwrap();
     fs::write(temp.join("base.png"), b"base bytes").unwrap();
     fs::write(temp.join("head.png"), b"head bytes").unwrap();
-    let run = || {
+    let run = |meta| {
         let output = Command::new(env!("CARGO_BIN_EXE_flowreview"))
             .current_dir(&temp)
             .args([
@@ -102,7 +104,7 @@ fn cli_cache_hit_skips_agent_process() {
                 "--agent",
                 "sh agent.sh",
                 "--agent-meta",
-                r#"{"adapter":true}"#,
+                meta,
                 "--cache",
                 "cache",
                 "--timeout-secs",
@@ -118,10 +120,26 @@ fn cli_cache_hit_skips_agent_process() {
         assert_eq!(output.stderr, b"");
         parse_caption(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
     };
-    let generated = run();
+    let generated = run(r#"{"adapter":true}"#);
     assert_eq!(generated.summary, "CLI result");
-    assert_eq!(fs::read_dir(temp.join("cache")).unwrap().count(), 1);
-    assert_eq!(generated, run());
-    assert_eq!(fs::read_to_string(temp.join("calls")).unwrap(), "called\n");
+    assert_eq!(generated, run(r#"{ "adapter": true }"#));
+    assert_eq!(generated, run(r#"{"adapter":false}"#));
+    assert_eq!(
+        fs::read_to_string(temp.join("calls")).unwrap(),
+        "called\ncalled\n"
+    );
+    fs::remove_file(temp.join("agent.sh")).unwrap();
+    assert_eq!(generated, run(r#"{"adapter":true}"#));
+    let [record] = fs::read_dir(temp.join("cache/agents"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        json!({"command":["sh","agent.sh"],"meta":{"adapter":true}})
+    );
     fs::remove_dir_all(temp).unwrap();
 }

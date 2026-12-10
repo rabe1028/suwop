@@ -42,6 +42,7 @@ A profile has these keys:
 | `appearance` | `light` or `dark` | No | `light` | Appearance trait |
 | `status_bar_time` | String | No | | Time that the capture shows in the status bar |
 | `launch` | List of strings | No | `[]` | Launch arguments that follow each entry's arguments |
+| `mask` | List of `{x, y, width, height}` | No | `[]` | Screenshot rectangles in pixels, from the top left, that the runner paints gray before it compares or saves a screenshot. Each value is a non-negative integer. The runner fails, and writes no trace, when a rectangle extends past the screenshot. |
 
 ## Toolchain file
 
@@ -124,12 +125,16 @@ An action is a map with exactly one of the keys `tap`, `type`, `swipe`, `back`, 
 | Form | Keys | Meaning |
 | --- | --- | --- |
 | `{tap: X}` | | Tap the element that matches `X`. |
-| `{type: X, text: T}` | `text` is required. `secure` defaults to `false`. | Focus `X` and type `T`. `secure: true` hides `T` in the review. |
+| `{type: X, text: T}` | `text` is required. `secure` defaults to `false`. | Focus `X` and type `T`. `secure: true` marks `T` as a secret. |
 | `{swipe: D}` | `on` is optional. | Swipe `up`, `down`, `left`, or `right` on the window, or on the element that matches `on`. |
 | `{back: true}` | `back` takes only `true`. | Leave the screen with the navigation back button or a sheet dismissal. |
-| `{wait: X}` | `present` defaults to `true`. | Wait until `X` exists, or until it is gone when `present` is `false`. |
+| `{wait: X}` | `present` defaults to `true`. | Wait for an existing element that matches all of `X`, or for no element to match when `present` is `false`. |
+
+Action targets satisfy every field of their matcher, including an explicit `hittable` value.
 
 `text` and `secure` belong only to `type`. `on` belongs only to `swipe`. `present` belongs only to `wait`.
+
+`secure` changes no behavior today. flowreview never copies an action's `text` into the review page or the caption prompt. What the field actually shows is captured in the screenshot and accessibility tree, and reaches both outputs through screenshots and tree changes. iOS shows the contents of a secure text field as dots. A normal text field can expose the typed value even if its flow action has `secure: true`. The plan carries `T` to the runner, and XCTest's own log records it. The capture's log directory and the CI artifact that keeps it on failure therefore contain `T`. Use only fixture secrets in flow files.
 
 ### Conditions
 
@@ -181,15 +186,15 @@ A conditional part is a state or transition with `only` or `except`.
 
 ## `flowreview plan`
 
-`flowreview plan <flows> --context <id> --profile <id>` writes one plan as JSON to standard output. It exits with the codes of `flowreview check`.
+`flowreview plan <flows> [--context <id>] --profile <id>` writes one plan as JSON to standard output. It exits with the codes of `flowreview check`.
 
 ### Paths
 
-The plan covers every transition of the context that the profile keeps, including transitions whose `to` is in another context.
+The plan covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions whose `to` is in another context.
 
-- For each transition, flowreview takes the shortest path from an entry of the context to the transition's `from` state, then the transition. A path inside the context uses only transitions whose `from` and `to` are both in the context.
+- For each transition, flowreview takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A path inside the context uses only transitions whose `from` and `to` are both in the context.
 - A `launch` entry starts a path with no steps. A `via` entry starts with the shortest path to the `via` state in that state's context, followed by a transition from the `via` state to the entry's state.
-- flowreview drops a path that is a prefix of another path.
+- flowreview drops a path that is a prefix of another path, also when the longer path belongs to another context.
 - Paths are ordered by their first different transition. Transitions are ordered by context id, then by their order in the file.
 - Path ids are `p01`, `p02`, and so on, in that order. They change when the plan changes.
 
@@ -206,8 +211,8 @@ The plan covers every transition of the context that the profile keeps, includin
 ```json
 {
 	"version": 1,
-	"context": "immich-pin",
-	"profile": {"id": "iphone-ax3-ja", "platform": "ios", "language": "ja", "region": "JP", "text_size": "AX3", "appearance": "light", "status_bar_time": "9:41", "launch": ["--large-text"]},
+	"contexts": ["immich-pin"],
+	"profile": {"id": "iphone-ax3-ja", "platform": "ios", "language": "ja", "region": "JP", "text_size": "AX3", "appearance": "light", "status_bar_time": "9:41", "launch": ["--large-text"], "mask": [{"x": 380, "y": 2576, "width": 446, "height": 30}]},
 	"toolchain": {"xcode": "27.2", "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-2", "device": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"},
 	"probes": [],
 	"paths": [{
@@ -229,7 +234,7 @@ The example shows one step of one path.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | Number | Plan format version, `1` |
-| `context` | String | Context id |
+| `contexts` | List of strings | Ids of the contexts whose transitions the plan covers, in id order. Without `--context`, every context. |
 | `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`. `status_bar_time` is absent when the profile has none. |
 | `toolchain` | Object | `xcode`, `runtime`, and `device` from the toolchain file |
 | `probes` | List of matchers | Every distinct matcher that sets `hittable`, from the `identify` and `expect` of every state that the profile keeps, in every context |
@@ -265,24 +270,34 @@ An action has a `kind` and the keys of its kind:
 | `back` | None |
 | `wait` | `target`, `present` |
 
+## Trace JSON
+
+A version 1 trace records the launch arrival and each step's arrival. When an arrival has a snapshot, the snapshot contains the relative paths `shot` and `tree`. It may also contain a boolean `settled`, which defaults to `true` when absent. The runner writes `"settled": false` when no two consecutive screenshots match within 3 seconds and it saves the last screenshot instead.
+
+Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
+
+Review counts an arrival only when its snapshot classifies as the expected state. It reports `changed` for a tree difference, differing settled PNGs, or a position that only one side reached, and `inconclusive` when the trees match but either frame is unsettled. Equal settled PNGs and matching trees give `same`. Review reports `unreached_in_base`, `unreached_in_head`, or `unreached_in_both` when the respective sides reach the item at no position, and `removed` for a declaration found only in `--base-flows`.
+
 ## `flowreview verify`
 
-`flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the tree files it names, and classifies every arrival against the flows on the trace's profile. It writes one line per arrival to standard output, then a count:
+`flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
 
 ```
-ok p01 step 0: expected library/gallery, arrived, reached library/gallery
+ok p01 step 0: expected library/gallery, arrived, reached library/gallery, screenshot did not settle
 FAIL p01 step 1: expected library/viewer, timed_out, reached library/menu
-FAIL p01 step 2: expected library/menu, not_run
-FAIL p02 step 0: expected library/gallery, arrived, reached an ambiguous screen: library/gallery, library/viewer
-FAIL p02 step 1: expected library/viewer, action_failed at action 0 (…), reached an unknown screen [button:galleryOptions]
-FAIL p02 step 2: expected library/menu, not_run
-5 of 6 arrivals did not reach their states
+FAIL p01 step 2: expected library/menu, not_run, no snapshot
+FAIL p02 step 0: expected library/gallery, arrived, reached library/gallery, unmet expectation {"id":"writeCount","value":"0"}
+FAIL p02 step 1: expected library/viewer, action_failed [0]: …, reached an unknown screen [button:galleryOptions]
+FAIL p02 step 2: expected library/menu, not_run, no snapshot
+5 of 6 arrivals failed
 ```
 
-Step 0 is the launch arrival. An arrival passes when its outcome is `arrived` and its tree classifies as the expected state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match. `no snapshot` means the runner took no tree, because the app was not running.
+Step 0 is the launch arrival. An arrival passes when its outcome is `arrived`, its tree classifies as the expected state, and the tree meets every `expect` matcher of that state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match, followed by each unmet expectation. `no snapshot` means the runner took no tree, because the step did not run or the app was not running.
+
+When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict. The review page shows the same note with the arrival check.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Every arrival reached its state |
-| 1 | An arrival did not reach its state, or the flows, the trace, or a tree file cannot be read |
+| 0 | Every arrival passed |
+| 1 | An arrival failed, the flows or a named file could not be read, or the trace was unsupported, had no paths, or did not match the current flows |
 | 2 | Wrong arguments |

@@ -57,6 +57,12 @@ pub enum StepOutcome {
 pub struct Snapshot {
     pub shot: String,
     pub tree: String,
+    #[serde(default = "settled_by_default")]
+    pub settled: bool,
+}
+
+const fn settled_by_default() -> bool {
+    true
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]

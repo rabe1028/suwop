@@ -1,4 +1,4 @@
-use flowreview::review::{DEFAULT_AGENT, caption_changed, compare, write_page};
+use flowreview::review::{DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed, compare, write_page};
 use flowreview::{model::Spec, spec};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -55,10 +55,11 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
     if command == "review" {
         write_page(&review, target, options.get("--captions").map(Path::new))
     } else {
-        let agent = options
-            .get("--agent")
-            .copied()
-            .unwrap_or(DEFAULT_AGENT)
+        let (agent, default_meta) = match options.get("--agent") {
+            Some(agent) => (*agent, None),
+            None => (DEFAULT_AGENT, Some(DEFAULT_AGENT_META)),
+        };
+        let agent = agent
             .split_whitespace()
             .map(String::from)
             .collect::<Vec<_>>();
@@ -67,7 +68,9 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
         }
         let meta = options
             .get("--agent-meta")
-            .map(|value| serde_json::from_str(value))
+            .copied()
+            .or(default_meta)
+            .map(serde_json::from_str)
             .transpose()?;
         caption_changed(&review, target, &agent, meta.as_ref())
     }

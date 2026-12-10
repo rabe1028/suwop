@@ -22,6 +22,7 @@ lint-common:
 	bash scripts/repo/check-tools.sh
 	env cargo fmt --all -- --check
 	env cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+	$(MAKE) flowreview-lint
 	env cargo deny --locked --all-features check bans sources
 	env ruff check scripts
 	env ruff format --check scripts
@@ -48,6 +49,7 @@ test:
 	$(MAKE) test-infra
 	bash scripts/repo/test-tools.sh
 	bash scripts/repo/test-hooks.sh
+	$(MAKE) flowreview-test
 	$(MAKE) test-rust
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) test-swift; fi
@@ -65,19 +67,30 @@ test-swift-package:
 	swift test -Xswiftc -warnings-as-errors
 
 check: lint
-	$(MAKE) flowreview-check
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	$(MAKE) test
 	$(MAKE) check-transfer-model
 
-.PHONY: flowreview-check
+# tools/flowreview is its own Cargo workspace, so the root fmt, clippy and nextest runs skip it.
+.PHONY: flowreview-check flowreview-lint flowreview-test
 FLOWREVIEW_MANIFEST := --manifest-path tools/flowreview/Cargo.toml
-flowreview-check:
+flowreview-check: flowreview-lint flowreview-test
+
+flowreview-lint:
 	env cargo fmt $(FLOWREVIEW_MANIFEST) --check
 	env cargo clippy --locked $(FLOWREVIEW_MANIFEST) --all-targets -- -D warnings
-	env cargo test --locked $(FLOWREVIEW_MANIFEST)
 	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check VRT/Flows
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean $(FLOWREVIEW_MANIFEST); fi
+
+flowreview-test:
+	env cargo test --locked $(FLOWREVIEW_MANIFEST)
+	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean $(FLOWREVIEW_MANIFEST); fi
+
+.PHONY: flowreview-capture
+CHECKOUT ?= $(CURDIR)
+FLOWS ?= VRT/Flows
+flowreview-capture:
+	bash scripts/vrt/flowreview-capture.sh "$(CHECKOUT)" "$(FLOWS)" "$(CONTEXT)" "$(PROFILE)" "$(OUT)"
 
 audit:
 	env cargo deny --locked --all-features check advisories

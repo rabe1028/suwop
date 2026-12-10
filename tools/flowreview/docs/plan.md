@@ -10,46 +10,55 @@ This plan builds flowreview as described in [design.md](design.md). Each pull re
 | 2. ACP captions | `codex/flowreview-acp` | The scaffold commit of PR 1 | `tools/flowreview/src/{acp,caption,sha256}.rs`, `tools/flowreview/tests/acp*`, `tools/flowreview/Cargo.toml` |
 | 3. Runner and trace capture | `claude/flowreview-runner` | PR 1 | `tools/flowreview/runner/**`, `tools/flowreview/src/{classify,trace}.rs`, `scripts/vrt/**`, `Makefile` |
 | 4. Review page | `claude/flowreview-review` | PR 1, and PR 2 for captions | `tools/flowreview/src/{graph,diff,layout,render}.rs`, `tools/flowreview/viewer/**` |
-| 5. CI and pilot removal | `claude/flowreview-ci` | PR 3, PR 4 | `.github/workflows/**`, `experiments/video-flow/**` |
+| 5. CI and pilot removal | `claude/flowreview-ci` | PR 3, PR 4 | `.github/workflows/**`, `experiments/video-flow/**`, `tools/flowreview/{src,tests,docs}/**`, `scripts/vrt/**`, `scripts/README.md`, `Makefile` |
 
 PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because PR 1 defines the trace types.
 
 ## PR 1. Spec and plan
 
-- [ ] Depends on: main.
-- [ ] Builds: the typed model and its YAML parser, `flowreview check`, `flowreview plan`, and the trace types from the design's data shapes.
-- [ ] Builds: suwop flow files in `VRT/Flows/` for the video lock flow, split into `library` and `immich-pin`, with the back transitions that the pilot could not express.
-- [ ] Builds: `make flowreview-check`, which runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` for `tools/flowreview`, and runs as part of `make check`.
-- [ ] Result: `flowreview check VRT/Flows` exits 0. A file with a misspelled key or a dangling `to` exits 1 with the file, the line, and the column.
-- [ ] Verification, unit: parser tests for every action form, for `9:41`, `no`, and `135790` as strings, and for each validation error. Plan tests assert that every transition appears in exactly one path end and that no path is a prefix of another.
-- [ ] Verification, live: `flowreview plan VRT/Flows --context immich-pin --profile iphone-ax3-ja` prints a plan that covers every `immich-pin` transition.
+- [x] Depends on: main.
+- [x] Builds: the typed model and its YAML parser, `flowreview check`, `flowreview plan`, and the trace types from the design's data shapes.
+- [x] Builds: suwop flow files in `VRT/Flows/` for the video lock flow, split into `library` and `immich-pin`, with the back transitions that the pilot could not express.
+- [x] Builds: `make flowreview-check`, which runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` for `tools/flowreview`, and runs as part of `make check`.
+- [x] Result: `flowreview check VRT/Flows` exits 0. A file with a misspelled key or a dangling `to` exits 1 with the file, the line, and the column. Evidence: `make flowreview-lint`, and `check_reports_a_misspelled_key_with_file_line_and_column` and `check_reports_a_dangling_to_with_file_line_and_column` in `tests/flowreview/cli.rs`.
+- [x] Verification, unit: parser tests for every action form, for `9:41`, `no`, and `135790` as strings, and for each validation error. Plan tests assert that every transition appears in exactly one path end and that no path is a prefix of another. Evidence: `reads_every_action_form`, `keeps_plain_scalars_as_strings`, and one `rejects_*` test per error in `tests/flowreview/spec.rs`, and `covers_every_transition_with_paths_that_are_not_prefixes` in `tests/flowreview/plan.rs`.
+- [x] Verification, live: `flowreview plan VRT/Flows --context immich-pin --profile iphone-ax3-ja` prints a plan that covers every `immich-pin` transition. Evidence: its 2 paths walk Sign in, Cancel sign-in, Cancel lock change, and Close lock sheet.
 
 ## PR 2. ACP captions
 
-- [ ] Depends on: the scaffold commit of PR 1.
-- [ ] Builds: the SHA-256 module, the ACP client, the caption prompt and answer parser, the caption cache, and `flowreview caption-pair --base <png> --head <png> --context <text> --agent <command>`.
-- [ ] Result: the command prints a caption JSON for a pair of screenshots.
-- [ ] Verification, unit: SHA-256 against the NIST vectors. The ACP client against a fake agent process that answers `initialize`, `session/new`, and `session/prompt`, asks for one permission, and streams the answer in two chunks. The parser accepts a fenced JSON answer and rejects a missing `summary`.
-- [ ] Verification, live: with `npx -y @agentclientprotocol/claude-agent-acp`, a pair with a changed title gets a caption that names the title. An identical pair gets `impact: none`.
+- [x] Depends on: the scaffold commit of PR 1.
+- [x] Builds: the SHA-256 module, the ACP client, the caption prompt and answer parser, the caption cache, and `flowreview caption-pair --base <png> --head <png> --context <text> --agent <command>`.
+- [x] Result: the command prints a caption JSON for a pair of screenshots. Evidence: the live check below.
+- [x] Verification, unit: SHA-256 against the NIST vectors. The ACP client against a fake agent process that answers `initialize`, `session/new`, and `session/prompt`, asks for one permission, and streams the answer in two chunks. The parser accepts a fenced JSON answer and rejects a missing `summary`. Evidence: `nist_vectors` in `src/sha256.rs`, `negotiates_rejects_permission_and_streams_text` in `tests/acp.rs`, and `parses_object_and_single_fence` and `rejects_invalid_summary_and_impact` in `tests/acp_caption.rs`.
+- [x] Verification, live: with `npx -y @agentclientprotocol/claude-agent-acp`, a pair with a changed title gets a caption that names the title. An identical pair gets `impact: none`. Evidence: the PR 2 commit, against version 0.116.0. The changed pair's caption named the wrapped title and the larger text, and the identical pair returned `impact: none`.
 
 ## PR 3. Runner and trace capture
 
-- [ ] Depends on: PR 1.
-- [ ] Builds: `runner/FlowReviewRunner.swift`, the classifier, and a suwop capture script that builds one revision, installs head's UI tests, runs the plan, and writes the trace.
-- [ ] Result: a trace directory with one arrival per planned step.
-- [ ] Verification, unit: classifier tests for known, unknown, and ambiguous arrivals.
-- [ ] Verification, live: on the iOS Simulator from `VRT/environment.json`, every `immich-pin` and `library` path arrives. A deliberately wrong `identify` makes the step fail as the wrong state.
+- [x] Depends on: PR 1.
+- [x] Builds: `runner/FlowReviewRunner.swift` and the classifier. The suwop capture script that builds one revision, installs head's UI tests, runs the plan, and writes the trace is written here, but the last commit holds it back because it locks only the checkout it runs from. PR 5 adds it back with a lock on the target checkout.
+- [x] Result: a trace directory with one arrival per planned step. Evidence: the PR 3 runner commit. The runner writes a record for every planned step, with `timed_out`, `action_failed`, and `not_run` arrivals when the app misbehaves.
+- [x] Verification, unit: classifier tests for known, unknown, and ambiguous arrivals. Evidence: `tests/flowreview/classify.rs`. Per the PR 3 commit, three injected bugs each failed them.
+- [ ] Verification, live: on the iOS Simulator from `VRT/environment.json`, every `immich-pin` and `library` path arrives. A deliberately wrong `identify` makes the step fail as the wrong state. The PR 3 commits record the AX3 identify fixes but neither result. In PR 5, one capture of every context reached all 15 arrivals. No commit records the wrong `identify` result.
 
 ## PR 4. Review page
 
-- [ ] Depends on: PR 1. Captions need PR 2.
-- [ ] Builds: the graph and status computation, the tree diff, the layout, the HTML page, and `flowreview review`.
-- [ ] Result: one HTML file with the context map, each context graph with back edges, and the detail panel.
-- [ ] Verification, unit: tree-diff tests for a changed label and for identical trees. Layout tests for a back edge and a branch.
+- [x] Depends on: PR 1. Captions need PR 2.
+- [x] Builds: the graph and status computation, the tree diff, the layout, the HTML page, and `flowreview review`.
+- [x] Result: one HTML file with the context map, each context graph with back edges, and the detail panel. Evidence: the PR 4 commit.
+- [x] Verification, unit: tree-diff tests for a changed label and for identical trees. Layout tests for a back edge and a branch. Evidence: `tree_fields_and_anonymous_siblings` and `layout_uses_entry_distances_neighbor_order_and_back_arcs` in `tests/flowreview/review.rs`.
 - [ ] Verification, live: a review of a base and a head that differ in one label marks that state as changed and lists the label change. A review of two identical traces marks everything as same. Screenshots of the page at desktop and portrait widths.
 
 ## PR 5. CI and pilot removal
 
-- [ ] Depends on: PR 3 and PR 4.
-- [ ] Builds: a workflow that captures base and head with flowreview and uploads the review. Deletes `experiments/video-flow` and `.github/workflows/video-flow-review.yml`.
+- [x] Depends on: PR 3 and PR 4.
+- [x] Builds: `flowreview plan` without `--context`, which plans every context in one plan, so one capture and one review cover the whole app. `make flowreview-capture` captures every context when `CONTEXT` is empty.
+- [x] Builds: CI runs the tool's checks. `make lint-common` (Rust lint) runs `flowreview-lint`: fmt, clippy, and `flowreview check VRT/Flows`. `make test` (Rust debug) runs `flowreview-test`.
+- [x] Builds: a workflow that captures base and head with flowreview, uploads the review with both traces, and fails when an arrival of head fails `flowreview verify`. The review reads base's flows when they pass `flowreview check`. Deletes `experiments/video-flow` and `.github/workflows/video-flow-review.yml`.
+- [x] Builds, after the cross-model review: `verify` applies the review's check, including `expect`. The runner looks for two equal screenshots in a row, or records the last frame as unsettled if none match in 3 seconds. `compare` refuses traces of different plans. The default caption agent is pinned and runs with Claude's tools off. The capture removes only the runner it installed and locks the checkout it changes.
+- [x] Builds, after the merge reviews: arrivals pair by plan position and count only when they classify as the expected state, and a position that one side reached alone makes the item changed. The tree diff runs even when the PNGs match, compares role and selection, and keys an element by `id` only when the `id` is unique in both trees. An unsettled frame makes a pair `inconclusive`. verify and review accept only a trace of the current plan. Captions cover only a changed pair that both sides reached. A profile `mask` lists screenshot rectangles that the runner paints gray. The capture refuses an existing runner file and a base checkout with uncommitted changes or ignored files in `VRT/UITests`.
+- [x] Verification, unit: plan tests for a path that is a prefix of another context's path, and for the errors of every context in one plan. An injected per-context prefix filter and an injected shared entry-failure flag each failed them.
+- [x] Verification, live: one capture of every context of `VRT/Flows` passes `flowreview verify`. Evidence: on `iphone-ax3-ja`, the plan has 3 paths with 12 steps, where the two per-context plans have 4 paths with 15 steps. All 15 arrivals reached their states. A warm capture took 203 s, where the `library` and `immich-pin` captures took 164 s and 252 s.
+- [x] Verification, live: the workflow's capture and review steps, run locally with `origin/main` as base, write the review directory. Evidence: the three `run` steps of `flow-review.yml`, run verbatim with `origin/main` at ea66bbd as base, took 490 s and wrote `index.html` and 8 screenshots. Both sides passed 15 of 15 checks. All 6 states and 7 of 8 transitions are the same. `Close viewer` differs only in status bar pixels, by at most 2 of 255, and two head captures of the same commit differ there too.
+- [x] Verification, live: with the runner waiting for a still screenshot, `Close viewer` is stable and the workflow's four `run` steps pass. Evidence: before the change, three captures of one commit gave three different `Close viewer` screenshots. After it, two captures gave byte-identical screenshots for all 15 arrivals, and the other 14 match the earlier captures. The four `run` steps, run verbatim with `origin/main` at 6eaa0f1 as base, took 653 s: head 248 s, base 403 s with a cold Rust build, review 2 s, and verify 1 s with 15 arrivals passed. All 6 states and 8 transitions are the same, base has no flows so the review skipped them, and the base checkout was left clean.
+- [x] Verification, live: two captures of one commit review as same everywhere. Evidence: across six earlier captures of the same app, the tab bar buttons had ids in some and not in others with identical PNGs, and one capture showed the home indicator on three screens. With ids keyed only when unique in both trees and the indicator masked, two captures of e989c97's tree passed 15 of 15 arrivals each with no unsettled frame, and all 6 states and 8 transitions were the same. A capture of f99c65e matched them everywhere.
 - [ ] Verification, live: one workflow run on a pull request produces the review artifact.

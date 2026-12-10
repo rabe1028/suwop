@@ -10,3 +10,4 @@ xcuserdata/
 /.tools
 __pycache__/
 /_apalache-out/
+/VRT/UITests/FlowReviewRunner.swift

@@ -1,5 +1,7 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
+import ImageIO
 import XCTest
 
 final class FlowReviewRunner: XCTestCase {
@@ -31,7 +33,7 @@ final class FlowReviewRunner: XCTestCase {
         let output = try Output(directory: URL(fileURLWithPath: outDirectory, isDirectory: true))
         var paths: [PathTrace] = []
         for path in plan.paths {
-            try paths.append(walk(path, probes: plan.probes, output: output))
+            try paths.append(walk(path, probes: plan.probes, mask: plan.profile.mask, output: output))
         }
         let trace = Trace(
             version: 1,
@@ -44,11 +46,13 @@ final class FlowReviewRunner: XCTestCase {
         try output.write(trace, to: "trace.json")
     }
 
-    @MainActor private func walk(_ path: PlannedPath, probes: [Matcher], output: Output) throws -> PathTrace {
+    @MainActor private func walk(
+        _ path: PlannedPath, probes: [Matcher], mask: [PixelRect], output: Output
+    ) throws -> PathTrace {
         let app = XCUIApplication()
         app.launchArguments = path.launch
         app.launch()
-        let screen = Screen(app: app, probes: probes, output: output)
+        let screen = Screen(app: app, probes: probes, mask: mask, output: output)
         let launch = try screen.arrive(at: path.arrive, timeout: Timeout.launch, name: "\(path.id)-0")
         var stopped = launch.outcome != .arrived
         var steps: [StepTrace] = []
@@ -110,9 +114,62 @@ private enum Timeout {
     return true
 }
 
+@MainActor private func stillScreenshot(sample: () throws -> Data) throws -> (data: Data, settled: Bool) {
+    var shot = try sample()
+    let deadline = ProcessInfo.processInfo.systemUptime + Timeout.settle
+    while true {
+        let next = try sample()
+        if next == shot {
+            return (shot, true)
+        }
+        shot = next
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return (shot, false) }
+        Thread.sleep(forTimeInterval: 0.25)
+    }
+}
+
+private struct PixelRect: Decodable {
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+}
+
+private func masking(_ png: Data, with mask: [PixelRect]) throws -> Data {
+    guard !mask.isEmpty else { return png }
+    guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(
+              data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          )
+    else { throw RunnerFailure(description: "The screenshot could not be decoded for masking") }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+    for rect in mask {
+        guard rect.x + rect.width <= image.width, rect.y + rect.height <= image.height else {
+            throw RunnerFailure(
+                description: "Mask \(rect) lies outside the \(image.width) × \(image.height) screenshot"
+            )
+        }
+        context.fill(CGRect(x: rect.x, y: image.height - rect.y - rect.height, width: rect.width, height: rect.height))
+    }
+    let output = NSMutableData()
+    guard let masked = context.makeImage(),
+          let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil)
+    else { throw RunnerFailure(description: "The masked screenshot could not be encoded") }
+    CGImageDestinationAddImage(destination, masked, nil)
+    guard CGImageDestinationFinalize(destination) else {
+        throw RunnerFailure(description: "The masked screenshot could not be encoded")
+    }
+    return output as Data
+}
+
 private struct Plan: Decodable {
     struct Profile: Decodable {
         let id: String
+        let mask: [PixelRect]
     }
 
     let version: Int
@@ -285,6 +342,13 @@ private enum Outcome: Encodable, Equatable {
 private struct Snapshot: Encodable {
     let shot: String
     let tree: String
+    private let settled: Bool?
+
+    init(shot: String, tree: String, settled: Bool) {
+        self.shot = shot
+        self.tree = tree
+        self.settled = settled ? nil : false
+    }
 }
 
 private struct Tree: Encodable {
@@ -377,6 +441,15 @@ private extension Matcher {
         return elements.matching(NSPredicate(format: format, argumentArray: conditions.map(\.1)))
     }
 
+    @MainActor func first(in app: XCUIApplication, defaultHittable: Bool? = nil) -> XCUIElement? {
+        let matches = query(in: app)
+        if let wanted = hittable ?? defaultHittable {
+            return matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable == wanted }
+        }
+        let element = matches.firstMatch
+        return element.exists ? element : nil
+    }
+
     @MainActor func probe(in app: XCUIApplication) -> ProbeResult {
         let elements = query(in: app).allElementsBoundByIndex.filter(\.exists)
         return ProbeResult(matcher: self, matched: elements.count, hittable: elements.count { $0.isHittable })
@@ -386,6 +459,7 @@ private extension Matcher {
 @MainActor private struct Screen {
     let app: XCUIApplication
     let probes: [Matcher]
+    let mask: [PixelRect]
     let output: Output
 
     func arrive(at identify: Identify, timeout: TimeInterval, name: String) throws -> Arrival {
@@ -397,10 +471,12 @@ private extension Matcher {
     }
 
     func capture(_ name: String) throws -> Snapshot? {
-        guard app.state == .runningForeground, let root = tree() else { return nil }
-        let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json")
+        guard app.state == .runningForeground else { return nil }
+        let shot = try stillScreenshot { try masking(app.screenshot().pngRepresentation, with: mask) }
+        guard let root = tree() else { return nil }
+        let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json", settled: shot.settled)
         try output.write(Tree(root: root, probes: probes.map { $0.probe(in: app) }), to: snapshot.tree)
-        try output.write(app.screenshot().pngRepresentation, to: snapshot.shot)
+        try output.write(shot.data, to: snapshot.shot)
         return snapshot
     }
 
@@ -478,8 +554,7 @@ private struct RunnerFailure: Error, CustomStringConvertible {
             back()
             return nil
         case let .wait(target, present):
-            let element = target.query(in: app).firstMatch
-            guard poll(Timeout.step, until: { element.exists == present }) else {
+            guard poll(Timeout.step, until: { (target.first(in: app) != nil) == present }) else {
                 throw RunnerFailure(description: "\(target) is still \(present ? "absent" : "present")")
             }
             return nil
@@ -487,25 +562,37 @@ private struct RunnerFailure: Error, CustomStringConvertible {
     }
 
     private func existing(_ target: Matcher) throws -> XCUIElement {
-        let element = target.query(in: app).firstMatch
-        guard poll(Timeout.element, until: { element.exists }) else {
+        guard let element = waitForElement(target) else {
             throw RunnerFailure(description: "no element matches \(target)")
         }
         return element
     }
 
     private func reachable(_ target: Matcher) throws -> (XCUIElement, Tactic?) {
-        let element = target.query(in: app).firstMatch
-        if poll(Timeout.element, until: { element.exists }), element.isHittable {
+        if let element = waitForElement(target), target.hittable != nil || element.isHittable {
             return (element, nil)
         }
-        let reacher = Reacher(app: app, element: element, target: target)
-        if let tactic = Tactic.allCases.first(where: { reacher.reach($0) }) {
-            return (element, tactic)
+        if target.hittable != false {
+            let reacher = Reacher(app: app, target: target)
+            for tactic in Tactic.allCases {
+                if let element = reacher.reach(tactic) {
+                    return (element, tactic)
+                }
+            }
+            if target.query(in: app).firstMatch.exists {
+                throw RunnerFailure(description: "\(target) exists but no reach tactic made it hittable")
+            }
         }
-        throw RunnerFailure(description: element.exists
-            ? "\(target) exists but no reach tactic made it hittable"
-            : "no element matches \(target)")
+        throw RunnerFailure(description: "no element matches \(target)")
+    }
+
+    private func waitForElement(_ target: Matcher) -> XCUIElement? {
+        var element: XCUIElement?
+        _ = poll(Timeout.element) {
+            element = target.first(in: app)
+            return element != nil
+        }
+        return element
     }
 
     private func focus(_ element: XCUIElement, _ target: Matcher) throws {
@@ -546,10 +633,13 @@ private struct RunnerFailure: Error, CustomStringConvertible {
 
 @MainActor private struct Reacher {
     let app: XCUIApplication
-    let element: XCUIElement
     let target: Matcher
 
-    func reach(_ tactic: Tactic) -> Bool {
+    private var hittable: XCUIElement? {
+        target.first(in: app, defaultHittable: true)
+    }
+
+    func reach(_ tactic: Tactic) -> XCUIElement? {
         switch tactic {
         case .scroll:
             pan(attempts: 6, swallowed: 0) { root, chain in
@@ -569,44 +659,46 @@ private struct RunnerFailure: Error, CustomStringConvertible {
         }
     }
 
-    private func swipeUp() -> Bool {
+    private func swipeUp() -> XCUIElement? {
         for _ in 0 ..< 4 {
             app.swipeUp()
-            if element.isHittable {
-                return true
+            if let hittable {
+                return hittable
             }
         }
-        return false
+        return nil
     }
 
-    private func pan(attempts: Int, swallowed allowance: Int, in area: (Element, [Element]) -> Viewport?) -> Bool {
+    private func pan(
+        attempts: Int, swallowed allowance: Int, in area: (Element, [Element]) -> Viewport?
+    ) -> XCUIElement? {
         var swallowed = 0
         var previous: [CGFloat]?
         var searchingUpward = true
         for _ in 0 ..< attempts {
-            if element.isHittable {
-                return true
+            if let hittable {
+                return hittable
             }
-            guard let snapshot = try? app.snapshot() else { return false }
+            guard let snapshot = try? app.snapshot() else { return nil }
             let root = Element(snapshot)
             let chain = root.chain(to: { target.describes($0) }) ?? []
-            guard let viewport = area(root, chain), viewport.frame.height > 88 else { return false }
+            guard let viewport = area(root, chain), viewport.frame.height > 88 else { return nil }
             let frame = chain.last?.frame.rect
             let position = frame.map { [$0.minY, $0.maxY] } ?? viewport.layout
             if position == previous {
                 swallowed += 1
                 if swallowed > allowance {
-                    guard frame == nil, searchingUpward else { return false }
+                    guard frame == nil, searchingUpward else { return nil }
                     (searchingUpward, swallowed) = (false, 0)
                 }
             }
             previous = position
             let move = Self.move(toward: frame, searchingUpward: searchingUpward, in: viewport.frame)
             guard let (upward, deficit) = move, drag(upward: upward, deficit: deficit, in: viewport) else {
-                return false
+                return nil
             }
         }
-        return element.isHittable
+        return hittable
     }
 
     private static func move(

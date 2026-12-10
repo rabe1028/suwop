@@ -1,8 +1,8 @@
 use crate::diagnostic::{self, ActionProblem, Diagnostic, Problem};
 use crate::model::{
     Action, Appearance, Condition, Context, ContextId, Direction, EdgeKey, Entry, EntryRoute,
-    Identify, Matcher, MatcherFields, Platform, Position, Profile, ProfileId, Spec, State, StateId,
-    StateRef, TextSize, Toolchain, Trait, TraitKey, Transition,
+    Identify, Matcher, MatcherFields, PixelRect, Platform, Position, Profile, ProfileId, Spec,
+    State, StateId, StateRef, TextSize, Toolchain, Trait, TraitKey, Transition,
 };
 use serde::Deserialize;
 use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
@@ -588,6 +588,8 @@ struct RawProfile {
     status_bar_time: Option<String>,
     #[serde(default)]
     launch: Vec<String>,
+    #[serde(default)]
+    mask: Vec<PixelRect>,
 }
 
 impl RawProfile {
@@ -611,6 +613,7 @@ impl RawProfile {
             appearance: self.appearance,
             status_bar_time: self.status_bar_time,
             launch: self.launch,
+            mask: self.mask,
         }
     }
 }

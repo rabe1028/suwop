@@ -108,11 +108,44 @@ fn plan_prints_the_plan_as_json() {
     ]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(plan["context"], "home");
+    assert_eq!(plan["contexts"], serde_json::json!(["home"]));
     assert_eq!(
         plan["paths"][0]["launch"],
         serde_json::json!(["--fixture", "--large-text"])
     );
+}
+
+#[test]
+fn plan_without_a_context_covers_every_context() {
+    let away = "\
+context: away
+title: Away
+entries:
+  lobby: {launch: [--away]}
+states:
+  lobby: {title: Lobby, identify: {all: [{id: lobby}]}}
+transitions:
+  - {from: lobby, to: home/start, name: Go home, do: [{tap: home}]}
+";
+    let flows = Flows::with(&[("home.yaml", HOME), ("away.yaml", away)]);
+    let output = flowreview(&["plan", flows.dir().to_str().unwrap(), "--profile", "phone"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["contexts"], serde_json::json!(["away", "home"]));
+    let walked: Vec<Vec<&str>> = plan["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| {
+            path["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|step| step["edge"]["name"].as_str().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(walked, vec![vec!["Go home"], vec!["Open", "Close"]]);
 }
 
 #[test]

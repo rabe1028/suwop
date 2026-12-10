@@ -4,6 +4,7 @@ use flowreview::model::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const PROFILES: &str = "\
@@ -47,6 +48,24 @@ impl Flows {
 
     pub fn load(&self) -> Spec {
         flowreview::spec::load(&self.dir).unwrap()
+    }
+
+    pub fn plan_digest(&self, profile: &str, context: Option<&str>) -> String {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_flowreview"));
+        command
+            .arg("plan")
+            .arg(self.dir())
+            .args(["--profile", profile]);
+        if let Some(context) = context {
+            command.args(["--context", context]);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        flowreview::sha256::hex_digest(&output.stdout)
     }
 
     pub fn errors(&self) -> Vec<Diagnostic> {

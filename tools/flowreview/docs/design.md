@@ -2,7 +2,7 @@
 
 flowreview reviews how an app's screens connect. You declare the screen-transition graph in YAML files. A generic XCUITest runner walks every declared transition on two app revisions. flowreview compares the two runs and writes one HTML review with the graph, the screenshots, the accessibility-tree differences, and optional captions that a local agent writes.
 
-flowreview replaces `experiments/video-flow`. That pilot measured one hard-coded scenario, drew a straight line of screens, and compared screenshots by their bytes.
+flowreview replaced the `experiments/video-flow` pilot, which measured one hard-coded scenario, drew a straight line of screens, and could say that a screenshot changed but not what changed on the screen.
 
 ## Goals
 
@@ -15,7 +15,7 @@ flowreview replaces `experiments/video-flow`. That pilot measured one hard-coded
 
 ```
 flows/*.yaml ──check──▶ Spec
-Spec + context + profile ──plan──▶ plan.json
+Spec + profile (+ context) ──plan──▶ plan.json
 plan.json ──FlowReviewRunner (XCUITest, once per revision)──▶ trace directory
 Spec + base trace + head trace ──review──▶ index.html + shots/
 Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache ──review──▶ index.html + shots/
@@ -24,10 +24,10 @@ Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache 
 | Command | Input | Output |
 | --- | --- | --- |
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
-| `flowreview plan <flows> --context <id> --profile <id>` | Flow directory | `plan.json` on standard output |
-| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state. |
+| `flowreview plan <flows> [--context <id>] --profile <id>` | Flow directory | `plan.json` on standard output |
+| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state or missed an `expect` matcher. |
 | `flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]` | Two trace directories | Offline review directory with index.html and its screenshots |
-| `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per changed state |
+| `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per state with a changed pair |
 
 The app owns the build and the `xcodebuild` call, because both depend on the app's project. flowreview owns the plan, the runner source, and everything after the trace.
 
@@ -79,7 +79,7 @@ flowreview reads YAML 1.2. A plain `9:41`, `no`, or `135790` stays a string wher
 
 A state has two predicates over the accessibility tree.
 
-- `identify` says that the screen is this state. It uses the fewest elements that stay the same across revisions. flowreview pairs base and head states with it, so a change in `identify` reads as a different screen.
+- `identify` says that the screen is this state. It uses the fewest elements that stay the same across revisions. flowreview uses it to classify each captured screen, independently of how arrivals are paired for comparison.
 - `expect` says what the screen must show. A change in an `expect` value is a reported difference. An `expect` that fails is a failed check.
 
 `identify` takes `all`, `any`, and `none` lists. At least one list is non-empty. A matcher selects elements by `id`, `role`, `label`, and `value`, and filters them by `enabled` and `hittable`. A matcher names at least one of `id`, `role`, or `label`. Prefer `id`, because `label` depends on the language. A file that uses `label` declares that language with `language`.
@@ -93,12 +93,14 @@ An action says what to do, never how to reach the element:
 | Action | Meaning |
 | --- | --- |
 | `{tap: X}` | Tap the element that matches `X`. |
-| `{type: X, text: T, secure: true}` | Focus `X` and type `T`. `secure` hides `T` in the review. |
+| `{type: X, text: T, secure: true}` | Focus `X` and type `T`. `secure` marks `T` as a secret but changes no behavior. |
 | `{swipe: up}` or `{swipe: up, on: X}` | Swipe in a direction, on the window or on `X`. |
 | `{back: true}` | Leave the screen the way a person would: the navigation back button, or a sheet dismissal. |
 | `{wait: X}` or `{wait: X, present: false}` | Wait until `X` exists, or until it is gone. |
 
 `X` is a string, which means `{id: X}`, or a matcher map.
+
+flowreview never copies the action's `text` into the review page or the caption prompt. What a field displays is captured in its screenshot and accessibility tree. Both outputs can show that content in screenshots and tree changes. iOS displays a secure text field's contents as dots, but setting `secure: true` on an action does not make a normal text field secure. The plan and XCTest's log still hold the typed text.
 
 ### Entries
 
@@ -113,26 +115,28 @@ An entry says how a run reaches a state from outside the context. `launch` start
 | Layer | Holds | Depends on the device | Place |
 | --- | --- | --- | --- |
 | Graph | Contexts, states, transitions, `identify`, `expect` | No. A `label` depends on the language. | Context files |
-| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments | Yes | `profiles.yaml` |
+| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments, screenshot mask | Yes | `profiles.yaml` |
 | Reach | Scrolling, native-menu paging, keyboard avoidance | Yes | The runner |
 
 ```yaml
 toolchain: ../environment.json
 profiles:
-  iphone-ax3-ja: {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41}
+  iphone-ax3-ja:
+    {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}]}
 ```
 
-The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one context on one profile. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific.
+The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one profile, on every context or on one. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific. A profile's `mask` lists screenshot rectangles, in pixels, that the runner paints gray before it compares or saves a screenshot. The simulator shows the home indicator after a launch and hides it a moment later, so one of six captures of the same app saved it on three screens that the other five saved without it. The status bar has `simctl status_bar`; the home indicator has no such switch, so suwop masks its strip.
 
 When `X` exists but is not hittable, the runner tries each reach tactic in order: scroll the enclosing scroll view, page a native menu, and swipe up a bounded number of times. The trace records the tactic that worked.
 
 ## Plan generation
 
-`flowreview plan` covers every transition of the context that the profile keeps, including transitions that leave the context. For each transition it takes the shortest path from an entry to the transition's `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
+`flowreview plan` covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions that leave a context. One plan for every context lets one capture and one review show the whole app. For each transition it takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path, also when the longer path belongs to another context. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
 
 The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
-The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the flow files, the context, and the profile at once.
+The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the flow files, the contexts, and the profile at once.
 
 `flowreview check` plans every context on every profile. An unreachable transition, a `via` entry without its transition, a `via` cycle, and a context whose `language` differs from a profile's `language` are errors before any simulator runs.
 
@@ -140,14 +144,20 @@ The plan has no spec digest. The trace records the SHA-256 of the plan file inst
 
 `runner/FlowReviewRunner.swift` is one self-contained XCUITest file. The app copies it into its UI-test target and runs `-only-testing:<UITestTarget>/FlowReviewRunner/testPlan`. `xcodebuild` passes `TEST_RUNNER_FLOWREVIEW_PLAN` and `TEST_RUNNER_FLOWREVIEW_OUT` to the runner as `FLOWREVIEW_PLAN` and `FLOWREVIEW_OUT`. The runner reads the plan path and writes the trace directory on the host.
 
-For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. A failed step ends its path and the runner moves to the next path.
+For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. When the target is reached, the runner gives the accessibility tree up to 3 seconds to stop changing. For each snapshot it also looks for two equal screenshots in a row for up to 3 seconds, because the review compares screenshot bytes and a transition can still be animating, such as the status bar after a full-screen cover closes. If no pair matches, the runner saves the last screenshot and writes `"settled": false` in the snapshot. A failed step ends its path and the runner moves to the next path.
 
 - `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
 - The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
-- An action waits up to 10 seconds for its target to exist. When the target is absent or not hittable after that, the runner tries the reach tactics in order. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
+- Action target lookup requires an existing element that matches every specified field, including `hittable`. For taps and typing, the runner waits up to 10 seconds for a match and tries reach tactics when it still needs a hittable target. It does not try to make an explicitly non-hittable target hittable. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
 - `scroll` drags the nearest scrolling ancestor of the target inside the part of it that its ancestors leave visible above the keyboard and its input bar. `menu_page` drags the frontmost collection view outside the keyboard, starting on an enabled button row, and allows two pans that move nothing. A native menu at a large text size creates a cell only when it scrolls into view, so while the target is not in the tree, `menu_page` pages by half the menu's height, down first and then up, until the target appears. `swipe_up` swipes the window up to four times.
 
 To compare two revisions, run head's runner on both revisions. In suwop, the UI-test target imports only XCTest, Foundation, and notify, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
+
+In suwop, `make flowreview-capture PROFILE=<id> OUT=<empty dir>` captures every context of head, and `CONTEXT=<id>` captures one. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and `DerivedData/VRT.lock` of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, and runs only `FlowReviewRunner/testPlan`. Cleanup restores the checkout and appearance, clears any status-bar override it set, and shuts down the simulator.
+
+Capture refuses an existing `VRT/UITests/FlowReviewRunner.swift`, even though Git ignores the installed runner. Before taking either lock, a base capture also refuses a checkout with uncommitted changes. Ignored files such as `DerivedData` don't count. If `SIGKILL` skips cleanup, it can leave a stale `VRT.lock` and a displaced base `VRT/UITests`. The displaced tracked files are all committed, so Git can restore them. The original UI-test directory, including any ignored files in it, is saved as `base-UITests` in the base checkout's capture logs under `DerivedData/FlowReviewArtifacts`.
+
+In CI, `.github/workflows/flow-review.yml` runs on a same-repository pull request that changes the app, the UI tests, the flows, or the tool. For each profile, one job on the `xcode-27` runner captures every context of the merge commit and of its first parent on the same simulator, runs `flowreview review`, and uploads the review with both traces as the `flow-review-<profile>` artifact, so a reviewer can caption it locally without capturing again. The review reads base's flows when they pass `flowreview check`, so a state or transition that the pull request deletes shows as removed. The job then fails when an arrival of head fails `flowreview verify`, because the context map counts only screenshot and tree differences. A fork's pull request runs nothing.
 
 ```
 trace/
@@ -158,7 +168,7 @@ trace/
 
 Step 0 is the arrival after launch. Step `n` is the arrival after the plan's step `n`.
 
-`trace.json` holds the format version, the SHA-256 of the plan file, the provenance (app SHA, runner SHA, toolchain, profile id), and one record per path. A path record holds the entry, the launch arrival, and one record per planned step: the transition key, the reach tactics with the index of the action that needed each, and the arrival. An arrival has an outcome and, when the runner took one, the screenshot and tree file names. The outcome is `arrived`, `timed_out`, `action_failed` with the action index and a message, or `not_run`. The runner writes a record for every planned step, so the steps after a failure are `not_run`.
+`trace.json` holds the format version, the SHA-256 of the plan file, the provenance (app SHA, runner SHA, toolchain, profile id), and one record per path. A path record holds the entry, the launch arrival, and one record per planned step: the transition key, the reach tactics with the index of the action that needed each, and the arrival. An arrival has an outcome and, when the runner took one, a snapshot with screenshot and tree file names. A missing `settled` field in a snapshot means `true`, including in old version 1 traces. The outcome is `arrived`, `timed_out`, `action_failed` with the action index and a message, or `not_run`. The runner writes a record for every planned step, so the steps after a failure are `not_run`.
 
 ```json
 {
@@ -184,29 +194,33 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
 
-`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead.
+`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict.
 
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
 ## Comparison
 
-flowreview pairs states by `context/state` and transitions by `(from, name, to)`. Different screenshot bytes trigger the tree diff and make the state eligible for an optional caption. Checks run on every arrival.
+flowreview groups states by `context/state` and transitions by `(from, name, to)`. It compares accessibility trees whenever both arrivals reached the state, even if the PNGs match. A state gets a caption only when a position that both sides reached changed. The caption describes that pair. A state that changed only because one side never reached a position gets no caption, so the agent never compares a screen with a capture of the wrong state. Checks run on every arrival.
 
 | Layer | Input | Result | Deterministic |
 | --- | --- | --- | --- |
-| Bytes | PNG digests | Equal screenshots skip the rest. | Yes |
-| Tree | Tree snapshots | Elements added or removed, and label, value, enabled, or frame changes | Yes |
-| Caption | Two screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
+| Tree | Both tree snapshots | Added or removed elements and changes to compared fields independently of PNG equality | Yes |
+| Pixels | Both PNG digests and settled flags | A definitive pixel verdict requires both snapshots to be settled | Yes |
+| Caption | Two representative screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
 
-A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label, scoped to their parent.
+A tree element's key is its `id` when that `id` appears exactly once in each tree. Any other element, including one whose `id` is missing on one side or repeated, uses its role, its label, and its position among siblings with the same role and label, scoped to their parent. A paired element compares role, label, value, enabled, selected, and frame. XCUITest sometimes reports a tab bar button with an `id` and sometimes without one on identical pixels, so an `id` that comes and goes is not a change.
 
-Head's flow files drive classification on both traces. A state uses the first arrival that classifies as that state, in recorded path and step order. A transition uses the first step with its key, including a failed or unexecuted step. A missing screenshot pair yields unreached in base, in head, or in both according to the missing side. Different PNG bytes yield changed even if the trees match. Every launch and step retains its own check result, independently of screenshot status.
+Head's flow files drive classification on both traces. Verify and review require the trace digest and its ordered paths, entries, and transition keys to match the current plan for its profile, either for every context or for one context. Review requires the same profile and plan digest on both sides because both captures run head's plan.
 
-With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same.
+Arrivals pair by plan path and step, including step 0 for a launch. A state includes all launches at that entry and all steps that target it. A transition includes all steps with its key. A position counts as reached on a side only when its snapshot classifies as the expected state, so a capture of the wrong screen stays a failed check and never enters the comparison. Every launch and step retains its own check result independently of comparison status.
+
+For a position reached on both sides, a tree difference means changed. If the trees match but either frame didn't settle, the position is inconclusive. Otherwise the position is changed or same according to its PNG digest. A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first changed pair, otherwise the first one-sided position, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles.
+
+With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same, including inconclusive items. The context map also shows how many of those differences are inconclusive.
 
 ## Captions over ACP
 
-`flowreview caption` talks to an agent over the Agent Client Protocol, version 1. The agent command is local configuration. The default is `npx -y @agentclientprotocol/claude-agent-acp`, which uses the local Claude Code sign-in.
+`flowreview caption` talks to an agent over the Agent Client Protocol, version 1. The agent command is local configuration. The default is `npx -y @agentclientprotocol/claude-agent-acp@0.116.0`, which uses the local Claude Code sign-in. With neither `--agent` nor `--agent-meta`, `session/new` carries `_meta` `{"claudeCode":{"options":{"tools":[],"settingSources":[]}}}`. This disables Claude's built-in tools and excludes user, project, and local settings (including hooks from those files) from the SDK session. The adapter still resolves those settings and managed policy separately for its own decisions, such as the initial permission mode. Managed policy still applies to the SDK session, so this is not a guarantee that the prompt has no other context. Rejecting permission requests covers only the tools that ask first. Explicit `--agent-meta` replaces the default metadata, and an explicit `--agent` gets only the metadata it is given.
 
 1. Spawn the agent and send `initialize` with no file-system or terminal capabilities.
 2. Require `promptCapabilities.image` in the reply.
@@ -219,7 +233,7 @@ With `--base-flows`, a state or transition declared only by base appears as remo
 {"summary": "…", "changes": [{"kind": "text", "element": "…", "before": "…", "after": "…"}], "impact": "cosmetic"}
 ```
 
-`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, both screenshots, and the context text (screen title and id, head arrival transition or launch, and ordered tree changes). A command-independent lookup under `agents/` records which command produced the caption for this request. The review reads the cache locally and shows the command and the caption file timestamp. CI runs no captions.
+`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, the effective `_meta`, both screenshots, and the context text (screen title and id, head arrival transition or launch, and ordered tree changes). Both caption commands record the command and metadata under `agents/`, keyed by the request alone, so the review finds the most recently selected caption for that request. The review reads the cache locally and shows the command and the caption file timestamp. CI runs no captions.
 
 ## Review page
 
@@ -272,6 +286,7 @@ pub struct Profile {
 	pub appearance: Appearance,        // light, dark
 	pub status_bar_time: Option<String>,
 	pub launch: Vec<String>,
+	pub mask: Vec<PixelRect>,         // x, y, width, height in screenshot pixels
 }
 pub struct Context {
 	pub id: ContextId,
@@ -307,7 +322,7 @@ pub enum Action {
 
 pub struct Diagnostic { pub file: PathBuf, pub position: Option<Position>, pub problem: Problem }
 
-pub struct Plan { pub version: u32, pub context: ContextId, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
+pub struct Plan { pub version: u32, pub contexts: Vec<ContextId>, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
 pub struct PlannedPath { pub id: String, pub entry: StateRef, pub launch: Vec<String>, pub arrive: Identify, pub steps: Vec<PlannedStep> }
 pub struct PlannedStep { pub edge: EdgeKey, pub actions: Vec<Action>, pub arrive: Identify }
 
@@ -316,7 +331,7 @@ pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolcha
 pub struct PathTrace { pub id: String, pub entry: StateRef, pub launch: Arrival, pub steps: Vec<StepTrace> }
 pub struct StepTrace { pub edge: EdgeKey, pub reach: Vec<Reach>, pub arrival: Arrival }
 pub struct Arrival { pub outcome: StepOutcome, pub snapshot: Option<Snapshot> }
-pub struct Snapshot { pub shot: String, pub tree: String }
+pub struct Snapshot { pub shot: String, pub tree: String, pub settled: bool }
 pub struct Reach { pub action: usize, pub tactic: ReachTactic }
 pub enum ReachTactic { Scroll, MenuPage, SwipeUp }
 pub enum StepOutcome { Arrived, TimedOut, ActionFailed { action: usize, message: String }, NotRun }

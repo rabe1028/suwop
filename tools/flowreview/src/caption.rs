@@ -162,7 +162,7 @@ pub fn caption_in_session(
 }
 
 #[must_use]
-pub fn cache_key(command: &[String], request: &CaptionRequest) -> String {
+pub fn cache_key(command: &[String], meta: Option<&Value>, request: &CaptionRequest) -> String {
     fn append(bytes: &mut Vec<u8>, field: &[u8]) {
         bytes.extend_from_slice(&(field.len() as u64).to_be_bytes());
         bytes.extend_from_slice(field);
@@ -173,6 +173,8 @@ pub fn cache_key(command: &[String], request: &CaptionRequest) -> String {
     for arg in command {
         append(&mut input, arg.as_bytes());
     }
+    let meta = meta.map_or_else(String::new, Value::to_string);
+    append(&mut input, meta.as_bytes());
     append(&mut input, &request.base_png);
     append(&mut input, &request.head_png);
     append(&mut input, request.context.as_bytes());
@@ -217,6 +219,27 @@ pub(crate) fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(file, path)
 }
 
+#[derive(Deserialize, Serialize)]
+pub(crate) struct AgentRecord {
+    pub command: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_meta"
+    )]
+    pub meta: Option<Value>,
+}
+
+fn present_meta<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+pub(crate) fn agent_record_path(cache: &Path, request: &CaptionRequest) -> PathBuf {
+    cache
+        .join("agents")
+        .join(format!("{}.json", cache_key(&[], None, request)))
+}
+
 pub fn caption_pair(
     request: &CaptionRequest,
     command: &[String],
@@ -224,25 +247,44 @@ pub fn caption_pair(
     cache: Option<&Path>,
     timeout: Duration,
 ) -> Result<Caption, CaptionError> {
-    let entry = cache.map(|dir| dir.join(format!("{}.json", cache_key(command, request))));
-    if let Some(path) = &entry {
-        match fs::read_to_string(path) {
-            Ok(hit) => return parse_caption(&hit).map_err(CaptionError::Answer),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error.into()),
+    let Some(dir) = cache else {
+        return generate_caption(request, command, meta, timeout);
+    };
+    let path = dir.join(format!("{}.json", cache_key(command, meta, request)));
+    let caption = match fs::read_to_string(&path) {
+        Ok(hit) => parse_caption(&hit).map_err(CaptionError::Answer)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let caption = generate_caption(request, command, meta, timeout)?;
+            publish(
+                dir,
+                &path,
+                &serde_json::to_vec(&caption).map_err(CaptionError::CacheEncoding)?,
+            )?;
+            caption
         }
-    }
+        Err(error) => return Err(error.into()),
+    };
+    let agent = AgentRecord {
+        command: command.to_vec(),
+        meta: meta.cloned(),
+    };
+    publish(
+        &dir.join("agents"),
+        &agent_record_path(dir, request),
+        &serde_json::to_vec(&agent).map_err(CaptionError::CacheEncoding)?,
+    )?;
+    Ok(caption)
+}
+
+fn generate_caption(
+    request: &CaptionRequest,
+    command: &[String],
+    meta: Option<&Value>,
+    timeout: Duration,
+) -> Result<Caption, CaptionError> {
     let cwd = TemporaryDirectory::inside(&std::path::absolute(std::env::temp_dir())?)?;
     let mut client = acp::spawn(command)?;
     client.initialize(timeout)?;
     let session = client.new_session(&cwd.0, meta, timeout)?;
-    let caption = caption_in_session(&mut client, &session, request, timeout)?;
-    if let (Some(dir), Some(path)) = (cache, entry) {
-        publish(
-            dir,
-            &path,
-            &serde_json::to_vec(&caption).map_err(CaptionError::CacheEncoding)?,
-        )?;
-    }
-    Ok(caption)
+    caption_in_session(&mut client, &session, request, timeout)
 }

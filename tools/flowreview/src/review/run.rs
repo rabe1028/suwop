@@ -1,5 +1,6 @@
 use crate::classify::{self, Classification, Fingerprint};
-use crate::model::{EdgeKey, Matcher, Profile, Spec, StateRef};
+use crate::model::{EdgeKey, Matcher, PixelRect, Profile, Spec, StateRef};
+use crate::plan::{self, Plan};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
 use serde::Serialize;
@@ -65,26 +66,73 @@ pub struct Check {
     pub fingerprint: Option<Fingerprint>,
     pub failed_expectations: Vec<Matcher>,
     pub passed: bool,
+    pub screenshot_settled: bool,
     #[serde(skip)]
     pub(super) capture: Option<Capture>,
 }
 
 #[derive(Debug)]
 pub struct Run {
+    pub plan_digest: String,
     pub provenance: Provenance,
+    pub mask: Vec<PixelRect>,
     pub checks: Vec<Check>,
-    pub(super) states: BTreeMap<StateRef, usize>,
-    pub(super) edges: BTreeMap<EdgeKey, usize>,
+    pub(super) states: BTreeMap<StateRef, Vec<usize>>,
+    pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
+}
+
+fn matching_plan(spec: &Spec, profile: &Profile, trace: &Trace, file: &Path) -> io::Result<Plan> {
+    let all: Vec<_> = spec.contexts.values().collect();
+    for contexts in std::iter::once(all.as_slice()).chain(all.iter().map(std::slice::from_ref)) {
+        let Ok(plan) = plan::plan(spec, contexts, profile) else {
+            continue;
+        };
+        if hex_digest(&plan::render(&plan)?) != trace.plan_digest {
+            continue;
+        }
+        let paths_match = plan.paths.len() == trace.paths.len()
+            && plan
+                .paths
+                .iter()
+                .zip(&trace.paths)
+                .all(|(planned, recorded)| {
+                    planned.id == recorded.id
+                        && planned.entry == recorded.entry
+                        && planned
+                            .steps
+                            .iter()
+                            .map(|step| &step.edge)
+                            .eq(recorded.steps.iter().map(|step| &step.edge))
+                });
+        if paths_match {
+            return Ok(plan);
+        }
+        break;
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{} was captured from other flows and must be captured again",
+            file.display()
+        ),
+    ))
 }
 
 impl Run {
-    pub(super) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
-        let root = dir.canonicalize()?;
-        let trace: Trace = read_json(&root.join("trace.json"))?;
+    pub(crate) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
+        let root = dir
+            .canonicalize()
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
+        let file = root.join("trace.json");
+        let trace: Trace = read_json(&file)?;
         if trace.version != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("unsupported trace version {}", trace.version),
+                format!(
+                    "{} has trace version {}; this flowreview reads version 1",
+                    file.display(),
+                    trace.version
+                ),
             ));
         }
         let profile = spec
@@ -93,34 +141,46 @@ impl Run {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("unknown trace profile {}", trace.provenance.profile),
+                    format!(
+                        "the trace was captured on profile {}, which the flows do not declare",
+                        trace.provenance.profile
+                    ),
                 )
             })?;
+        let plan = matching_plan(spec, profile, &trace, &file)?;
         let mut run = Self {
+            plan_digest: trace.plan_digest,
             provenance: trace.provenance,
+            mask: profile.mask.clone(),
             checks: Vec::new(),
             states: BTreeMap::new(),
             edges: BTreeMap::new(),
         };
-        for path in trace.paths {
-            let arrivals = std::iter::once((None, path.launch))
-                .chain(path.steps.into_iter().map(|s| (Some(s.edge), s.arrival)));
+        for (planned, recorded) in plan.paths.into_iter().zip(trace.paths) {
+            let arrivals = std::iter::once((None, recorded.launch)).chain(
+                planned
+                    .steps
+                    .into_iter()
+                    .zip(recorded.steps)
+                    .map(|(step, recorded)| (Some(step.edge), recorded.arrival)),
+            );
             for (step, (edge, arrival)) in arrivals.enumerate() {
                 let check = inspect(
                     &root,
                     spec,
                     profile,
-                    (&path.id, step),
-                    &path.entry,
+                    (&planned.id, step),
+                    &planned.entry,
                     edge,
                     &arrival,
                 )?;
                 let index = run.checks.len();
-                if let Some(Classification::Known { state }) = &check.classification {
-                    run.states.entry(state.clone()).or_insert(index);
-                }
+                run.states
+                    .entry(check.expected.clone())
+                    .or_default()
+                    .push(index);
                 if let Some(key) = &check.edge {
-                    run.edges.entry(key.clone()).or_insert(index);
+                    run.edges.entry(key.clone()).or_default().push(index);
                 }
                 run.checks.push(check);
             }
@@ -177,6 +237,7 @@ fn inspect(
             }
         },
         passed,
+        screenshot_settled: arrival.snapshot.as_ref().is_none_or(|s| s.settled),
         failed_expectations,
         fingerprint: tree.map(Fingerprint::of),
         classification,

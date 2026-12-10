@@ -1,4 +1,4 @@
-use super::captions::{CachedCaption, cached};
+use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
 use super::{Review, Run, Status};
 use crate::caption::publish;
@@ -14,6 +14,7 @@ struct ContextGraph<'a> {
     id: &'a ContextId,
     title: &'a str,
     differences: usize,
+    inconclusive: usize,
     graph: Layout,
 }
 
@@ -38,6 +39,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
         let mut entries = Vec::new();
         let mut edges = Vec::new();
         let mut differences = 0;
+        let mut inconclusive = 0;
         if context.launch {
             launches.push(context_ids[id]);
         }
@@ -52,6 +54,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
                 entries.push(i);
             }
             differences += usize::from(state.difference.status != Status::Same);
+            inconclusive += usize::from(state.difference.status == Status::Inconclusive);
         }
         for (i, edge) in review.transitions.iter().enumerate() {
             let key = &edge.key;
@@ -60,6 +63,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
             }
             if key.from.context == *id {
                 differences += usize::from(edge.difference.status != Status::Same);
+                inconclusive += usize::from(edge.difference.status == Status::Inconclusive);
                 if key.to.context != *id {
                     bridges.push((i, context_ids[id], context_ids[&key.to.context]));
                 }
@@ -69,6 +73,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
             id,
             title: &context.title,
             differences,
+            inconclusive,
             graph: layout(&local, &entries, &edges),
         });
     }
@@ -109,7 +114,7 @@ fn shots(
 
 fn run_data(run: &Run, shots: &BTreeMap<usize, String>) -> Value {
     json!({ "app": run.provenance.app_sha, "runner": run.provenance.runner_sha, "profile": run.provenance.profile,
-        "checks": run.checks, "shots": shots })
+        "mask": run.mask, "checks": run.checks, "shots": shots })
 }
 
 pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(), Box<dyn Error>> {
@@ -123,7 +128,7 @@ pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(
             .states
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.difference.status == Status::Changed)
+            .filter(|(_, s)| has_changed_pair(s))
         {
             if let Some(hit) = cached(review, state, cache)? {
                 captions.insert(i, hit);

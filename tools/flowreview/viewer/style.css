@@ -13,6 +13,7 @@
   --line: #cbd6d2;
   --teal: #176359;
   --accent: #a0461e;
+  --inconclusive: #345da5;
 }
 * {
   box-sizing: border-box;
@@ -217,6 +218,11 @@ svg {
   fill: #fff4e7;
   stroke: #b26a36;
 }
+.node.inconclusive rect {
+  fill: #eef4ff;
+  stroke: var(--inconclusive);
+  stroke-dasharray: 2 2;
+}
 .node.missing rect {
   stroke: #716487;
   stroke-dasharray: 5 3;
@@ -236,6 +242,10 @@ svg {
 }
 .edge.changed .edge-path {
   stroke: #a55b32;
+}
+.edge.inconclusive .edge-path {
+  stroke: var(--inconclusive);
+  stroke-dasharray: 2 2;
 }
 .edge.missing .edge-path,
 .edge.removed .edge-path {
@@ -285,6 +295,9 @@ svg {
 }
 .changed:before {
   background: #b25d2f !important;
+}
+.inconclusive:before {
+  background: var(--inconclusive) !important;
 }
 .missing:before {
   background: #796689 !important;
