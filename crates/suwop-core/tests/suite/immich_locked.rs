@@ -433,6 +433,11 @@ fn stale_login_response_is_cleaned_up_and_cannot_reopen_closed_surface() -> Resu
         },
     )?;
     let mut effects = c.process_event(open(GRANT));
+    let connecting = c.view().immich_locked_view;
+    assert_eq!(connecting.state, ImmichLockedState::Connecting);
+    assert!(connecting.scene_id.is_none());
+    assert!(connecting.grant_id.is_none());
+    assert!(connecting.entries.is_none());
     let Effect::Io(mut preflight) = effects.remove(0);
     let value = s.respond(&preflight.operation)?;
     effects.extend(
@@ -513,11 +518,10 @@ fn lease_renewal_ignores_old_timer_and_current_expiry_revokes_locally_even_if_lo
             lease_id: new.lease_id,
         },
     )?;
-    assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Locked);
-    assert_eq!(
-        c.view().immich_locked_view.remote_lock_confirmed,
-        Some(false)
-    );
+    let locked = c.view().immich_locked_view;
+    assert_eq!(locked.state, ImmichLockedState::Locked);
+    assert_eq!(locked.lease_id, new.lease_id);
+    assert_eq!(locked.remote_lock_confirmed, Some(false));
     assert!(s.paths.contains(&"auth/logout".into()));
     Ok(())
 }

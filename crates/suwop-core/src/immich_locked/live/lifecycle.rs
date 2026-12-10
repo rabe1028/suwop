@@ -9,10 +9,12 @@ use crate::{
     immich_live_resources::{LiveObservedVisibility, LiveResourceRole},
 };
 fn binding_current(model: &Model, b: &Binding) -> bool {
-    current(model)
-        && epoch(&model.immich_locked) == b.pending.generation
-        && model.immich_locked.grant_id.as_ref() == Some(&b.pending.grant_id)
-        && model.immich_locked.scene_id.as_ref() == Some(&b.pending.scene_id)
+    let Some(open) = super::super::current_open(model) else {
+        return false;
+    };
+    epoch(&model.immich_locked) == b.pending.generation
+        && open.grant_id == b.pending.grant_id
+        && open.scene_id == b.pending.scene_id
         && !model.write_gate().blocks(Gate::LockedMedia)
         && !crate::immich_locked::live_metadata_denied(model, &b.pending.parent_key)
         && !crate::immich_locked::live_metadata_denied(model, &b.pending.motion_key)
@@ -163,8 +165,7 @@ fn begin(model: &mut Model, r: Request) -> Command<crate::app::Effect, Event> {
 }
 pub(super) fn request(model: &mut Model, r: Request) -> Command<crate::app::Effect, Event> {
     let video_cleanup = super::super::video::stop(model);
-    model.immich_locked.pending = None;
-    model.immich_locked.image = None;
+    super::super::clear_visibility_image(model);
     let cleanup = stop(model);
     if model.immich_locked.live.retired.is_some() {
         model.immich_locked.live.queued = Some(r);
