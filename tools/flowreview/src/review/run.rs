@@ -71,6 +71,7 @@ pub struct Check {
 
 #[derive(Debug)]
 pub struct Run {
+    pub plan_digest: String,
     pub provenance: Provenance,
     pub checks: Vec<Check>,
     pub(super) states: BTreeMap<StateRef, usize>,
@@ -105,6 +106,7 @@ impl Run {
                 )
             })?;
         let mut run = Self {
+            plan_digest: trace.plan_digest,
             provenance: trace.provenance,
             checks: Vec::new(),
             states: BTreeMap::new(),

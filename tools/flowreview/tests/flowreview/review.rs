@@ -429,11 +429,20 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
     let file = head.join("trace.json");
     let mut metadata: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     metadata["provenance"]["profile"] = "mac".into();
-    fs::write(file, metadata.to_string()).unwrap();
+    fs::write(&file, metadata.to_string()).unwrap();
     assert!(
         compare(&spec, &base, &head, None)
             .unwrap_err()
             .to_string()
             .contains("different profiles")
+    );
+    metadata["provenance"]["profile"] = "phone".into();
+    metadata["plan_digest"] = "another plan".into();
+    fs::write(&file, metadata.to_string()).unwrap();
+    assert!(
+        compare(&spec, &base, &head, None)
+            .unwrap_err()
+            .to_string()
+            .contains("different plans")
     );
 }

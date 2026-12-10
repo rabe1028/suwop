@@ -204,7 +204,7 @@ flowreview pairs states by `context/state` and transitions by `(from, name, to)`
 
 A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label, scoped to their parent.
 
-Head's flow files drive classification on both traces. A state uses the first arrival that classifies as that state, in recorded path and step order. A transition uses the first step with its key, including a failed or unexecuted step. A missing screenshot pair yields unreached in base, in head, or in both according to the missing side. Different PNG bytes yield changed even if the trees match. Every launch and step retains its own check result, independently of screenshot status.
+Head's flow files drive classification on both traces. The two traces must name the same profile and the same plan digest, because both captures run head's plan. A state uses the first arrival that classifies as that state, in recorded path and step order. A transition uses the first step with its key, including a failed or unexecuted step. A missing screenshot pair yields unreached in base, in head, or in both according to the missing side. Different PNG bytes yield changed even if the trees match. Every launch and step retains its own check result, independently of screenshot status.
 
 With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same.
 

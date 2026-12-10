@@ -106,6 +106,12 @@ pub fn compare(
             "base and head traces use different profiles",
         ));
     }
+    if base.plan_digest != head.plan_digest {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "base and head traces come from different plans; capture both with head's flows",
+        ));
+    }
     let mut contexts = BTreeMap::new();
     let mut states = BTreeMap::new();
     let mut edges = BTreeMap::new();
