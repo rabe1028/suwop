@@ -92,6 +92,7 @@ pub struct ImmichArchiveSummary {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichArchiveView {
+    pub connected: bool,
     #[serde(rename = "sceneID", skip_serializing_if = "Option::is_none")]
     pub scene_id: Option<String>,
     pub generation: u64,
@@ -123,8 +124,10 @@ fn allowed(model: &Model, key: &AssetKey) -> bool {
 }
 #[must_use]
 pub fn view(model: &Model) -> ImmichArchiveView {
-    let active = model.immich_archive.scene_id.is_some() && model.session.is_some();
+    let connected = model.session.is_some();
+    let active = model.immich_archive.scene_id.is_some() && connected;
     ImmichArchiveView {
+        connected,
         scene_id: if active {
             model.immich_archive.scene_id.clone()
         } else {
@@ -771,6 +774,35 @@ impl RecoveryProof {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn archive_connection_requires_an_ordinary_session_not_saved_settings() {
+        let mut model = Model::default();
+        model.state.connection = Some(crate::app::ConnectionSettings {
+            address: "https://fixture.invalid".into(),
+            allow_http: false,
+            credential_id: "stored".into(),
+        });
+        assert!(!view(&model).connected);
+        model.session = Some(crate::immich::Session {
+            ordinary_content_guard: None,
+            ordinary_content_context: None,
+            endpoint: "https://fixture.invalid/api".into(),
+            key: "key".into(),
+            user_id: "owner".into(),
+            scope: "scope".into(),
+            version: crate::immich::Version {
+                major: 3,
+                minor: 2,
+                patch: 4,
+            },
+        });
+        let archive = view(&model);
+        assert!(archive.connected);
+        assert!(archive.scene_id.is_none());
+        model.session = None;
+        assert!(!view(&model).connected);
+    }
     #[test]
     fn recovery_accepts_only_exact_transaction_candidates() -> Result<(), serde_json::Error> {
         let before = crate::app::SavedLibrary::default();

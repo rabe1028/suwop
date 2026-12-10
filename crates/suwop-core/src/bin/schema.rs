@@ -69,6 +69,7 @@ struct Protocol {
     apple_visibility_result: suwop_core::apple_visibility::AppleVisibilityResult,
     state: SavedLibrary,
     view: ViewModel,
+    presentation_invalidations: suwop_core::presentation::PresentationInvalidations,
     apple: AppleFacts,
     import: AppleImportPlan,
     bundle: TransferBundle,

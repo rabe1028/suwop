@@ -102,3 +102,23 @@ private func browserRuntime() async throws -> RustRuntime {
     let fresh = try await runtime.view()
     #expect(try Wire.encoder().encode(snapshot.view) == Wire.encoder().encode(fresh))
 }
+
+@Test func publicationInvalidatesAgainstTheSnapshotThatWasShown() async throws {
+    let runtime = try await browserRuntime()
+    let shown = try await runtime.presentationSnapshot()
+    _ = try await runtime.update(.object(["type": .string("appleChanged")]))
+    let skipped = try await runtime.presentationSnapshot()
+    let next = try await runtime.presentationSnapshot()
+
+    let shownRevision = try #require(shown.presentationRevision)
+    let skippedRevision = try #require(skipped.presentationRevision)
+    let nextRevision = try #require(next.presentationRevision)
+    let changes = try nextRevision.invalidations(since: shownRevision)
+    #expect(changes.ordinaryContent)
+    #expect(!changes.protectedContent)
+    #expect(changes.thumbnails)
+    #expect(changes.redactError)
+    let duplicate = try nextRevision.invalidations(since: skippedRevision)
+    #expect(!duplicate.thumbnails)
+    #expect(!duplicate.ordinaryContent)
+}

@@ -34,13 +34,13 @@ import SuwopShell
     func receive(_ snapshot: RuntimeSnapshot) {
         guard snapshot.revision >= revision else { return }
         revision = snapshot.revision
-        connected = snapshot.view.remoteVersion != nil
+        let fresh = snapshot.view.immichArchiveView
+        connected = fresh.connected
         coreBusy = snapshot.view.busy
         busy = coreBusy || pendingCommands > 0
-        if let generation = projection?.generation, generation != snapshot.view.immichArchiveView.generation {
+        if let generation = projection?.generation, generation != fresh.generation {
             shell?.archiveConfirmation.invalidate()
         }
-        let fresh = snapshot.view.immichArchiveView
         projection = fresh.sceneID.flatMap { shell?.archiveAccess.isClosed(sceneID: $0) } == true ? nil : fresh
         shell?.archiveAccess.receive(snapshot)
     }

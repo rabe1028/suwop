@@ -157,10 +157,10 @@ public final class CoreBridge {
 
     /// `transform` runs inside the measured decode window, on the caller's actor.
     func callDecodedMeasured<Payload: Decodable, Value>(
-        _ action: UInt32, as type: Payload.Type, transform: (Payload) throws -> Value
+        _ action: UInt32, input: JSONValue = .null, as type: Payload.Type, transform: (Payload) throws -> Value
     ) throws -> DecodedMeasurement<Value> {
         let start = ProcessInfo.processInfo.systemUptime
-        let output = try Self.invokeData(handle: handle, action: action, input: .null)
+        let output = try Self.invokeData(handle: handle, action: action, input: input)
         let decodeStart = ProcessInfo.processInfo.systemUptime
         let payload = try Self.decodeEnvelope(Payload.self, from: output, action: action)
         let value = try transform(payload)

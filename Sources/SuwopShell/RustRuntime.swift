@@ -3,6 +3,7 @@ import Foundation
 public struct RuntimeSnapshot: Sendable {
     public let revision: UInt64
     public let view: ViewModel
+    public let presentationRevision: LibraryPresentationRevision?
     public let presentationIndex: LibraryPresentationIndex
     public let preparationStart: TimeInterval
     public let preparationEnd: TimeInterval
@@ -11,9 +12,14 @@ public struct RuntimeSnapshot: Sendable {
     public var measuredDecodeStart: TimeInterval?
     public var measuredEnd: TimeInterval?
 
-    public init(revision: UInt64, view: ViewModel) {
+    public init(revision: UInt64, view: ViewModel) throws {
+        try self.init(revision: revision, view: view, presentationRevision: .init(fixture: view))
+    }
+
+    fileprivate init(revision: UInt64, view: ViewModel, presentationRevision: LibraryPresentationRevision?) {
         self.revision = revision
         self.view = view
+        self.presentationRevision = presentationRevision
         preparationStart = ProcessInfo.processInfo.systemUptime
         presentationIndex = LibraryPresentationIndex(view: view)
         preparationEnd = ProcessInfo.processInfo.systemUptime
@@ -61,15 +67,16 @@ public actor RustRuntime {
                 on: bridge,
                 execute: execute
             )
-            let measured = try Self.compactView(bridge)
+            let presentation = try reconnect == nil ? LibraryPresentationRevision() : nil
+            let measured = try Self.compactView(bridge, presentation: presentation)
             if let error = measured.value.error {
                 throw SuwopError(error)
             }
             revision &+= 1
             state = .active(bridge)
-            guard let reconnect else { return makeSnapshot(measured) }
+            guard let reconnect else { return makeSnapshot(measured, presentation: presentation) }
             try await reconnect()
-            return try snapshot()
+            return try presentationSnapshot()
         } catch {
             state = .closed
             throw error
@@ -182,8 +189,12 @@ public actor RustRuntime {
 
     /// Action 18 carries the action 2 view with one copy of each asset. It is expanded
     /// here, on the runtime actor, so callers receive the identical `ViewModel`.
-    private static func compactView(_ bridge: CoreBridge) throws -> DecodedMeasurement<ViewModel> {
-        try bridge.callDecodedMeasured(18, as: CompactLibraryWire.self) { try $0.expand() }
+    private static func compactView(
+        _ bridge: CoreBridge, presentation: LibraryPresentationRevision? = nil
+    ) throws -> DecodedMeasurement<ViewModel> {
+        let action: UInt32 = presentation == nil ? 18 : 25
+        let input = presentation.map { JSONValue.string($0.id) } ?? .null
+        return try bridge.callDecodedMeasured(action, input: input, as: CompactLibraryWire.self) { try $0.expand() }
     }
 
     /// Query current Rust authority without serializing every photo for each thumbnail.
@@ -221,8 +232,17 @@ public actor RustRuntime {
         try withBridge { try makeSnapshot(Self.compactView($0)) }
     }
 
-    private func makeSnapshot(_ measured: DecodedMeasurement<ViewModel>) -> RuntimeSnapshot {
-        var result = RuntimeSnapshot(revision: revision, view: measured.value)
+    public func presentationSnapshot() throws -> RuntimeSnapshot {
+        let presentation = try LibraryPresentationRevision()
+        return try withBridge {
+            try makeSnapshot(Self.compactView($0, presentation: presentation), presentation: presentation)
+        }
+    }
+
+    private func makeSnapshot(
+        _ measured: DecodedMeasurement<ViewModel>, presentation: LibraryPresentationRevision? = nil
+    ) -> RuntimeSnapshot {
+        var result = RuntimeSnapshot(revision: revision, view: measured.value, presentationRevision: presentation)
         result.measuredStart = measured.start
         result.measuredDuration = measured.end - measured.start
         result.measuredDecodeStart = measured.decodeStart
@@ -243,17 +263,17 @@ public actor RustRuntime {
     public func browse(_ options: BrowserOptions) throws -> RuntimeSnapshot {
         try Task.checkCancellation()
         _ = try update(.object(["type": .string("browse"), "options": .from(options)]))
-        return try snapshot()
+        return try presentationSnapshot()
     }
 
     public func browseAlbumCandidates(_ key: AlbumKey?) throws -> RuntimeSnapshot {
         _ = try update(.object(["type": .string("browseAlbumCandidates"), "key": key.map(JSONValue.from) ?? .null]))
-        return try snapshot()
+        return try presentationSnapshot()
     }
 
     public func choosePreview(anchor: AssetKey, key: AssetKey) throws -> RuntimeSnapshot {
         try Task.checkCancellation()
         _ = try update(.object(["type": .string("choosePreview"), "anchor": .from(anchor), "key": .from(key)]))
-        return try snapshot()
+        return try presentationSnapshot()
     }
 }

@@ -13,6 +13,7 @@ pub mod immich;
 pub mod inference;
 pub mod media;
 pub mod metadata;
+pub mod presentation;
 pub mod privacy;
 pub mod protection;
 pub mod sharing;

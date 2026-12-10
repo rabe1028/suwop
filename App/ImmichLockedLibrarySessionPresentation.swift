@@ -2,10 +2,7 @@ import SuwopShell
 
 extension ImmichLockedLibrarySession {
     func view(for sceneID: String) -> ImmichLockedView? {
-        guard !shielded, phases[sceneID] == .active, ownerSceneID == sceneID,
-              projection?.state == .open, projection?.sceneID == sceneID,
-              expectedGrantID != nil, projection?.grantID == expectedGrantID
-        else { return nil }
+        guard !shielded, phases[sceneID] == .active, ownerSceneID == sceneID else { return nil }
         return projection
     }
 
