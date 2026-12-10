@@ -45,15 +45,15 @@ if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
     printf 'Select Xcode %s (%s) with DEVELOPER_DIR.\n' "$(vrt config xcode)" "$(vrt config xcode_build)" >&2
     exit 1
 fi
-# Not a lock of its own: make vrt drives the same simulator.
-mkdir -p DerivedData
-mkdir DerivedData/VRT.lock || { echo 'Another VRT run owns DerivedData/VRT.lock.' >&2; exit 1; }
 artifacts="$checkout/DerivedData/FlowReviewArtifacts/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 runner=""
+head_lock=""
 checkout_lock=""
 base_tests=""
 udid=""
 appearance=""
+changing=0
+deferred_status=0
 cleanup() {
     local status=$?
     trap '' INT TERM
@@ -67,17 +67,43 @@ cleanup() {
         vrt bounded-simctl 20 shutdown "$udid" > "$artifacts/shutdown.log" 2>&1 || status=1
     fi
     if [[ -n "$checkout_lock" ]]; then rmdir "$checkout_lock" || status=1; fi
-    rmdir "$head/DerivedData/VRT.lock" || status=1
-    echo "flowreview capture logs: $artifacts"
+    if [[ -n "$head_lock" ]]; then rmdir "$head_lock" || status=1; fi
+    if [[ -d "$artifacts" ]]; then echo "flowreview capture logs: $artifacts"; fi
     exit "$status"
 }
+interrupted() {
+    if [[ "$deferred_status" == 0 ]]; then deferred_status=$1; fi
+    if [[ "$changing" == 0 ]]; then exit "$deferred_status"; fi
+}
+mutate() (
+    trap '' INT TERM
+    exec "$@"
+)
+finish_change() {
+    changing=0
+    if [[ "$deferred_status" != 0 ]]; then exit "$deferred_status"; fi
+    return "${1:-0}"
+}
+take_lock() {
+    local lock=$1 owner=$2 status=0
+    changing=1
+    if mutate mkdir "$lock"; then
+        printf -v "$owner" '%s' "$lock"
+    else
+        echo "Another VRT run owns $lock." >&2
+        status=1
+    fi
+    finish_change "$status"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+# Not a lock of its own: make vrt drives the same simulator.
+mkdir -p DerivedData
+take_lock DerivedData/VRT.lock head_lock
 if [[ "$checkout" != "$head" ]]; then
     mkdir -p "$checkout/DerivedData"
-    mkdir "$checkout/DerivedData/VRT.lock" || { echo "Another VRT run owns $checkout/DerivedData/VRT.lock." >&2; exit 1; }
-    checkout_lock="$checkout/DerivedData/VRT.lock"
+    take_lock "$checkout/DerivedData/VRT.lock" checkout_lock
 fi
 mkdir -p "$artifacts"
 stage() {
@@ -110,12 +136,24 @@ done
 app_sha="$(git -C "$checkout" describe --always --dirty --abbrev=40)"
 runner_sha="$(git -C "$head" describe --always --dirty --abbrev=40)"
 if [[ "$checkout" != "$head" ]]; then
-    mv "$checkout/VRT/UITests" "$artifacts/base-UITests"
-    base_tests="$artifacts/base-UITests"
-    cp -R "$head/VRT/UITests" "$checkout/VRT/UITests"
+    status=0
+    changing=1
+    if mutate mv "$checkout/VRT/UITests" "$artifacts/base-UITests"; then
+        base_tests="$artifacts/base-UITests"
+    else
+        status=$?
+    fi
+    finish_change "$status"
+    changing=1
+    mutate cp -R "$head/VRT/UITests" "$checkout/VRT/UITests" || status=$?
+    finish_change "$status"
 fi
-cp tools/flowreview/runner/FlowReviewRunner.swift "$checkout/VRT/UITests/FlowReviewRunner.swift"
+status=0
+changing=1
 runner="$checkout/VRT/UITests/FlowReviewRunner.swift"
+# Not a user file: the ignored runner path belongs to this capture.
+mutate cp tools/flowreview/runner/FlowReviewRunner.swift "$runner" || status=$?
+finish_change "$status"
 udid="$(xcrun simctl list --json | vrt device)"
 if [[ -z "$udid" ]]; then
     udid="$(xcrun simctl create "$(vrt name)" "$(vrt config device)" "$(vrt config runtime)")"
