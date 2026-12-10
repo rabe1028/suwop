@@ -9,6 +9,11 @@ description = "Declares an app's screen-transition graph, measures it on two rev
 # An independent workspace, so the tool builds the same way inside suwop and after extraction.
 [workspace]
 
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
+
 [lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
