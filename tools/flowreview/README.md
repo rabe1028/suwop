@@ -16,3 +16,22 @@ cargo test
 ```
 
 This directory is an independent Cargo workspace. It has its own `Cargo.lock`, and it moves out of the host repository without edits.
+
+## Review a change locally in suwop
+
+Run these commands from the suwop checkout that holds the change, with the Xcode of `VRT/environment.json` selected. Each capture builds one checkout and walks every context of `VRT/Flows` on the VRT simulator. The base capture runs head's flows and UI tests.
+
+```sh
+git worktree add --detach ../suwop-base origin/main
+make flowreview-capture PROFILE=iphone-ax3-ja OUT=/tmp/flowreview/head
+make flowreview-capture CHECKOUT=../suwop-base PROFILE=iphone-ax3-ja OUT=/tmp/flowreview/base
+cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+  review VRT/Flows --base /tmp/flowreview/base --head /tmp/flowreview/head --out /tmp/flowreview/review
+open /tmp/flowreview/review/index.html
+```
+
+- `CONTEXT=<id>` captures one context.
+- `flowreview verify VRT/Flows --trace /tmp/flowreview/head` checks that every arrival of one capture reached its state.
+- `flowreview caption VRT/Flows --base … --head … --cache <dir>` asks a local ACP agent to describe each changed screen. Pass the same directory to `review` as `--captions <dir>`.
+
+On a pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures and uploads the review as the `flow-review-<profile>` artifact.

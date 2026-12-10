@@ -229,7 +229,7 @@ The example shows one step of one path.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | Number | Plan format version, `1` |
-| `contexts` | List of strings | Ids of the contexts whose transitions the plan covers: the `--context` id, or every context in id order |
+| `contexts` | List of strings | Ids of the contexts whose transitions the plan covers, in id order. Without `--context`, every context. |
 | `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`. `status_bar_time` is absent when the profile has none. |
 | `toolchain` | Object | `xcode`, `runtime`, and `device` from the toolchain file |
 | `probes` | List of matchers | Every distinct matcher that sets `hittable`, from the `identify` and `expect` of every state that the profile keeps, in every context |
