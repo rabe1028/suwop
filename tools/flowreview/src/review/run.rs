@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use zune_png::PngDecoder;
 use zune_png::error::PngDecodeErrors;
 use zune_png::zune_core::bytestream::ZCursor;
+use zune_png::zune_core::options::DecoderOptions;
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let bytes =
@@ -45,30 +46,45 @@ pub(super) struct Capture {
     pub tree: Tree,
 }
 
-struct Pixels {
+#[derive(PartialEq, Eq)]
+struct PngHeader {
     dimensions: (usize, usize),
     depth: u8,
     color: u8,
-    samples: Vec<u8>,
 }
 
-fn decode_png(bytes: &[u8]) -> Result<Pixels, PngDecodeErrors> {
-    let mut decoder = PngDecoder::new(ZCursor::new(bytes));
+struct Png<'a> {
+    header: PngHeader,
+    decoder: PngDecoder<ZCursor<&'a [u8]>>,
+}
+
+fn read_png_header(bytes: &[u8]) -> Result<Png<'_>, PngDecodeErrors> {
+    let options = DecoderOptions::default()
+        .png_set_confirm_crc(true)
+        .inflate_set_confirm_adler(true);
+    let mut decoder = PngDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder.decode_headers()?;
     let dimensions = decoder.dimensions().ok_or("missing PNG dimensions")?;
-    let size = decoder
+    // Not the decoded format, which can expand sub-byte depth and palette colors.
+    let (depth, color) = (bytes[24], bytes[25]);
+    Ok(Png {
+        header: PngHeader {
+            dimensions,
+            depth,
+            color,
+        },
+        decoder,
+    })
+}
+
+fn read_png_samples(png: &mut Png<'_>) -> Result<Vec<u8>, PngDecodeErrors> {
+    let size = png
+        .decoder
         .output_buffer_size()
         .ok_or("invalid PNG sample count")?;
     let mut samples = vec![0; size];
-    decoder.decode_into(&mut samples)?;
-    // Not the decoded format, which can expand sub-byte depth and palette colors.
-    let (depth, color) = (bytes[24], bytes[25]);
-    Ok(Pixels {
-        dimensions,
-        depth,
-        color,
-        samples,
-    })
+    png.decoder.decode_into(&mut samples)?;
+    Ok(samples)
 }
 
 impl Capture {
@@ -84,8 +100,8 @@ impl Capture {
         Ok(bytes)
     }
 
-    fn pixels(&self) -> io::Result<Pixels> {
-        decode_png(&self.png()?).map_err(|e| {
+    fn decoding<T>(&self, result: Result<T, PngDecodeErrors>) -> io::Result<T> {
+        result.map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("{}: {e}", self.shot.display()),
@@ -94,16 +110,18 @@ impl Capture {
     }
 
     pub(super) fn within_tolerance(&self, other: &Self, tolerance: u8) -> io::Result<bool> {
-        let (left, right) = (self.pixels()?, other.pixels()?);
-        Ok(left.dimensions == right.dimensions
-            && left.depth == 8
-            && right.depth == 8
-            && left.color == right.color
-            && left.samples.len() == right.samples.len()
-            && left
-                .samples
+        let (left_bytes, right_bytes) = (self.png()?, other.png()?);
+        let mut left = self.decoding(read_png_header(&left_bytes))?;
+        let mut right = other.decoding(read_png_header(&right_bytes))?;
+        if left.header != right.header || left.header.depth != 8 {
+            return Ok(false);
+        }
+        let left_samples = self.decoding(read_png_samples(&mut left))?;
+        let right_samples = other.decoding(read_png_samples(&mut right))?;
+        Ok(left_samples.len() == right_samples.len()
+            && left_samples
                 .iter()
-                .zip(&right.samples)
+                .zip(&right_samples)
                 .all(|(a, b)| a.abs_diff(*b) <= tolerance))
     }
 }

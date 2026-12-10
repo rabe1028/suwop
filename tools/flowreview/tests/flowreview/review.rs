@@ -463,8 +463,12 @@ fn screenshot_decode_error_names_the_file() {
     let f = photo_traces();
     let valid = rgb((1, 1), &[0, 255, 8]);
     let no_idat = [&valid[..33], &valid[valid.len() - 12..]].concat();
+    let idat = valid.windows(4).position(|w| w == b"IDAT").unwrap();
+    let idat_len = u32::from_be_bytes(valid[idat - 4..idat].try_into().unwrap()) as usize;
+    let mut bad_idat_crc = valid.clone();
+    bad_idat_crc[idat + 4 + idat_len] ^= 0xff;
     set_tolerance(&f, 2);
-    for invalid in [b"not a PNG".as_slice(), &no_idat] {
+    for invalid in [b"not a PNG".as_slice(), &no_idat, &bad_idat_crc] {
         screenshot_pair(&f, &valid, invalid);
         let output = cli_output(&f, REVIEW_ARGS);
         assert_eq!(output.status.code(), Some(1));
