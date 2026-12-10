@@ -35,6 +35,7 @@ import SwiftUI
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     private var publishedRevision: UInt64 = 0
+    private var publishedPresentation: LibraryPresentationRevision?
     private var timelineSectionCache = TimelineSectionCache()
     private(set) var started = false
     var pendingInitialization = false
@@ -287,7 +288,7 @@ import SwiftUI
             do {
                 try Task.checkCancellation()
                 let requests = try await runtime.update(.object(event))
-                try await publish(runtime.snapshot())
+                try await publish(runtime.presentationSnapshot())
                 if !requests.isEmpty {
                     try await resolveRequests(requests, context: shell?.beginWorkflow())
                 }
@@ -377,7 +378,7 @@ extension LibraryModel {
         let version = try await runtime.progress().version // First: a racing change forces another read.
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
-        try await publish(runtime.snapshot())
+        try await publish(runtime.presentationSnapshot())
         effectViewVersion = version
     }
 
@@ -390,50 +391,17 @@ extension LibraryModel {
         // receives the new snapshot. Other owners may still release on MainActor.
         let retiredView = view
         let retiredIndex = presentationIndex
+        let retiredPresentation = publishedPresentation
         defer {
             Task.detached(priority: .utility) {
-                withExtendedLifetime((retiredView, retiredIndex)) {}
+                withExtendedLifetime((retiredView, retiredIndex, retiredPresentation)) {}
             }
         }
         publishedRevision = snapshot.revision
         shell?.presentationEpoch.independentProviders = Set(snapshot.view.contentChangeIndependentProviders)
         progress.value = nil
-        let previousKeys = presentationIndex?.assetKeys ?? []
-        let currentKeys = snapshot.presentationIndex.assetKeys
-        let removed = !previousKeys.isSubset(of: currentKeys)
-        let contentChanged = view != nil && view?.privateContentRevision != snapshot.view.privateContentRevision
-        if contentChanged {
-            shell?.invalidateProtectedPresentations()
-        }
-        if removed {
-            let removedKeys = previousKeys.subtracting(currentKeys)
-            let priorReadOnly =
-                Set((view?.ordinarySelectedPresentation.map(\.key) ?? []) +
-                    (view?.ordinaryLivePairs.map(\.parentKey) ?? []))
-            let priorOperations = presentationIndex?.operationKeys ?? []
-            let isolatedProofLoss = !contentChanged &&
-                view?.ordinarySelectedGeneration == snapshot.view.ordinarySelectedGeneration &&
-                removedKeys.isSubset(of: priorReadOnly) && removedKeys.isDisjoint(with: priorOperations)
-            // Read-only proof loss is reconciled exactly below. It cannot revoke
-            // a newly issued operation for an independent ordinary source.
-            if !isolatedProofLoss {
-                shell?.invalidateContentPresentations()
-            }
-        }
-        let pairProofChanged = view?.ordinaryLivePairs.map { "\($0.proofID)|\($0.generation)" } != snapshot.view
-            .ordinaryLivePairs.map { "\($0.proofID)|\($0.generation)" }
-        let replacedSource = view?.previewSources.contains { id, key in
-            snapshot.view.previewSources[id] != key
-        } ?? false
-        if contentChanged || removed || replacedSource || pairProofChanged {
-            invalidateThumbnails()
-        }
-        redactErrorIfAccessReduced(
-            to: snapshot.view,
-            replacedSource: replacedSource,
-            lostKeys: removed || !(presentationIndex?.operationKeys ?? [])
-                .isSubset(of: snapshot.presentationIndex.operationKeys)
-        )
+        applyInvalidations(from: snapshot.presentationRevision)
+        publishedPresentation = snapshot.presentationRevision
         ordinaryLivePairImages.receive(snapshot)
         presentationIndex = snapshot.presentationIndex
         timelineSectionCache = TimelineSectionCache()
@@ -446,6 +414,36 @@ extension LibraryModel {
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
         if let failure = view?.error, errorMessage == nil {
             errorMessage = failure
+        }
+    }
+
+    private func applyInvalidations(from current: LibraryPresentationRevision?) {
+        do {
+            guard let current else { throw CancellationError() }
+            var previous = publishedPresentation
+            #if SUWOP_VRT
+                if previous == nil, let view {
+                    previous = try LibraryPresentationRevision(fixture: view)
+                }
+            #endif
+            let changes = try current.invalidations(since: previous)
+            if changes.protectedContent {
+                shell?.invalidateProtectedPresentations()
+            }
+            if changes.ordinaryContent {
+                shell?.invalidateContentPresentations()
+            }
+            if changes.thumbnails {
+                invalidateThumbnails()
+            }
+            if changes.redactError {
+                redactErrorAfterAccessChange()
+            }
+        } catch {
+            shell?.invalidateProtectedPresentations()
+            shell?.invalidateContentPresentations()
+            invalidateThumbnails()
+            redactErrorAfterAccessChange()
         }
     }
 }
@@ -528,6 +526,7 @@ private extension LibraryModel {
         organizationNavigationWork?.cancel()
         previewWork?.cancel()
         publishedRevision = max(publishedRevision, revision)
+        publishedPresentation = nil
         view = nil
         presentationIndex = nil
         progress.value = nil

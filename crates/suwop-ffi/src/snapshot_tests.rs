@@ -411,6 +411,67 @@ fn compact_view_expands_to_the_exact_full_view() -> Result<(), String> {
 }
 
 #[test]
+fn presentation_changes_are_relative_to_the_displayed_not_last_requested_revision()
+-> Result<(), String> {
+    use crate::presentation::{suwop_presentation_drop, suwop_presentation_new};
+    let handle = install(model(1))?;
+    let [displayed, skipped, incoming] = [
+        suwop_presentation_new(),
+        suwop_presentation_new(),
+        suwop_presentation_new(),
+    ];
+    let take = |id: u64| parse(&call(handle, 25, &json!(id.to_string()).to_string())?);
+    let displayed_view = take(displayed)?;
+    assert_eq!(
+        expand_wire(&displayed_view["value"])?,
+        parse(&call(handle, 2, "")?)?["value"]
+    );
+    let _ = call(handle, 0, r#"{"type":"appleChanged"}"#)?;
+    assert!(
+        take(skipped)?["value"]["photoAssets"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert_eq!(take(skipped)?["value"], Value::Null);
+    let _ = take(incoming)?;
+    suwop_drop(handle);
+    let changes = |previous: u64| {
+        parse(&call(
+            0,
+            26,
+            &json!({
+                "previous": previous.to_string(),
+                "current": incoming.to_string(),
+            })
+            .to_string(),
+        )?)
+    };
+    assert_eq!(
+        changes(displayed)?["value"],
+        json!({
+            "ordinaryContent": true,
+            "protectedContent": false,
+            "thumbnails": true,
+            "redactError": true
+        })
+    );
+    assert_eq!(
+        changes(skipped)?["value"],
+        json!({
+            "ordinaryContent": false,
+            "protectedContent": false,
+            "thumbnails": false,
+            "redactError": false
+        })
+    );
+    suwop_presentation_drop(displayed);
+    assert!(changes(displayed)?["error"].is_string());
+    suwop_presentation_drop(skipped);
+    suwop_presentation_drop(incoming);
+    Ok(())
+}
+
+#[test]
 fn parent_lookup_token_is_optional_and_lossless_across_view_wires() -> Result<(), String> {
     let raw = json!({"id":"11111111-1111-4111-8111-111111111111","ownerId":"22222222-2222-4222-8222-222222222222","type":"IMAGE","originalFileName":"generated.png","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"timeline"});
     let asset: suwop_core::immich::Asset =

@@ -50,6 +50,7 @@ mod compact;
 mod input_limits;
 #[cfg(test)]
 mod live_journal_tests;
+mod presentation;
 mod projection;
 #[cfg(test)]
 mod snapshot_tests;
@@ -238,7 +239,7 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
     let value = match action {
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
-        3..=15 | 20..=24 => execute(action, input)?,
+        3..=15 | 20..=24 | 26 | 27 => execute(action, input)?,
         _ => return execute_core(handle, action, input),
     };
     serde_json::to_vec(&value).map_err(|e| e.to_string().into())
@@ -340,6 +341,8 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
                 serde_json::from_str(input).map_err(|e| e.to_string())?,
             );
         }
+        26 => return presentation::compare_input(input),
+        27 => return presentation::import_fixture(input),
         _ => {}
     }
     Err("Unknown bridge action".into())
@@ -376,11 +379,17 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
             runtime.bulk_replies.remove(&response.id);
         }
         2 => bridge.view(&mut output).map_err(|e| e.to_string())?,
-        17 | 18 => {
-            *runtime.query.lock().map_err(|e| e.to_string())? = Some(if action == 17 {
-                projection::Selection::Progress
-            } else {
-                projection::Selection::Compact
+        17 | 18 | 25 => {
+            *runtime.query.lock().map_err(|e| e.to_string())? = Some(match action {
+                17 => projection::Selection::Progress,
+                25 => {
+                    let id: &str =
+                        serde_json::from_str(input).map_err(|_| "写真の表示を更新できません。")?;
+                    projection::Selection::CompactPresentation(
+                        id.parse().map_err(|_| "写真の表示を更新できません。")?,
+                    )
+                }
+                _ => projection::Selection::Compact,
             });
             let result = bridge.view(&mut output);
             *runtime.query.lock().map_err(|e| e.to_string())? = None;

@@ -24,7 +24,7 @@ enum ViewerProgressPreview: String, CaseIterable {
         guard let key = model.photos.first?.assets.first?.key else {
             throw SuwopError("Viewer progress fixture has no photo")
         }
-        phase.publish(to: model, revision: 10001)
+        try phase.publish(to: model, revision: 10001)
         guard model.isBusy else {
             throw SuwopError("Viewer progress fixture did not enter the busy state")
         }
@@ -57,7 +57,7 @@ private struct StillProgressStyle: ProgressViewStyle {
             .environment(\.calendar, Calendar(identifier: .gregorian))
             .environment(\.dynamicTypeSize, variant.largeText ? .accessibility3 : .large)
     case let .failure(error):
-        Text(error.localizedDescription)
+        Text(error.userFacingMessage)
     }
 }
 
