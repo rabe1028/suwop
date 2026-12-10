@@ -3,7 +3,7 @@ import XCTest
 
 extension XCUIElement {
     @MainActor func existsOrWait(timeout: TimeInterval) -> Bool {
-        exists || waitForExistence(timeout: timeout)
+        waitUntilPresent(timeout: timeout)
     }
 
     @MainActor func waitUntilPresent(timeout: TimeInterval) -> Bool {
@@ -29,4 +29,8 @@ extension XCUIElement {
         interval = min(interval * 2, 0.5)
     }
     return true
+}
+
+@MainActor func waitUntil(_ predicate: NSPredicate, on object: Any? = nil, timeout: TimeInterval) -> Bool {
+    waitUntilUI(timeout: timeout) { predicate.evaluate(with: object) }
 }

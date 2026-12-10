@@ -7,9 +7,9 @@ final class ImmichVisibilityStackUITests: XCTestCase {
     @MainActor func testOrdinaryStackedPhotoDisablesLockAndExplainsBeforeAnyPINOrConfirmation() async throws {
         let app = launch(locked: false)
         let photo = app.buttons["photo-\(sourceID)"]
-        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
         photo.tap()
-        XCTAssertTrue(app.buttons["写真を編集"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["写真を編集"].waitUntilPresent(timeout: 10))
         app.buttons["写真を編集"].tap()
         let lock = app.buttons["lockDisplayedImmichPhoto"]
         XCTAssertTrue(lock.exists)
@@ -33,7 +33,7 @@ final class ImmichVisibilityStackUITests: XCTestCase {
         guard app.openRecord("immichLockedPhotosHistory") else { return }
         authenticate(app)
         let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
-        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.waitUntilPresent(timeout: 10))
         XCTAssertFalse(timeline.isEnabled)
         let archive = app.buttons["showImmichArchive-\(sourceID)"]
         XCTAssertTrue(archive.exists)
@@ -104,9 +104,6 @@ final class ImmichVisibilityStackUITests: XCTestCase {
     }
 
     @MainActor private func expect(_ value: String, id: String, in app: XCUIApplication) {
-        let expected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", value), object: app.staticTexts[id]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == %@", value), on: app.staticTexts[id], timeout: 10))
     }
 }

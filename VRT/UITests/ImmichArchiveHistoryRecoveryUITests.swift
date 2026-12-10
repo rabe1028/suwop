@@ -22,8 +22,7 @@ final class ImmichArchiveHistoryRecoveryUITests: XCTestCase {
         fallback.lifetime = .keepAlways
         add(fallback)
         app.buttons["cancelHeldArchiveConfirmation"].tap()
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: open)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "enabled == true"), on: open, timeout: 10))
         XCTAssertEqual(app.staticTexts["historyFixtureOwner"].label, "owner=elsewhere")
         open.tap()
         expectOwner(in: app)
@@ -41,11 +40,8 @@ final class ImmichArchiveHistoryRecoveryUITests: XCTestCase {
         expectOwner(in: app)
         XCTAssertEqual(app.staticTexts["historyFixtureWrites"].label, "writes=0,puts=0")
         app.buttons["revokeArchiveFixtureConnection"].tap()
-        let disconnected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == 'connection=none'"),
-            object: app.staticTexts["historyFixtureConnection"]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [disconnected], timeout: 10), .completed)
+        let connection = app.staticTexts["historyFixtureConnection"]
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == 'connection=none'"), on: connection, timeout: 10))
         revealOpen(in: app)
         XCTAssertFalse(open.isEnabled)
         XCTAssertTrue(app.staticTexts["Immich に接続すると変更記録を表示できます。"].exists)
@@ -54,7 +50,7 @@ final class ImmichArchiveHistoryRecoveryUITests: XCTestCase {
 
     @MainActor private func revealOpen(in app: XCUIApplication) {
         let list = app.collectionViews.firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        XCTAssertTrue(list.waitUntilPresent(timeout: 10))
         let button = app.buttons["openImmichArchiveHere"]
         for _ in 0 ..< 4 {
             if button.exists, !button.frame.isEmpty, list.frame.contains(button.frame) {
@@ -69,8 +65,7 @@ final class ImmichArchiveHistoryRecoveryUITests: XCTestCase {
 
     @MainActor private func expectOwner(in app: XCUIApplication) {
         let owner = app.staticTexts["historyFixtureOwner"]
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'owner=here'"), object: owner)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == 'owner=here'"), on: owner, timeout: 10))
         XCTAssertFalse(app.buttons["openImmichArchiveHere"].exists)
     }
 }

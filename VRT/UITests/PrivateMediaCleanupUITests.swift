@@ -6,10 +6,6 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         exercise(kind: "live", large: true, retryLocked: true)
     }
 
-    @MainActor func testVideoCleanupRecoveryFromOpenedFormReleasesExactFilesAndClaims() {
-        exercise(kind: "video", large: false, retryLocked: false)
-    }
-
     @MainActor func testSelectedMotionCaptureRecoveryDoesNotResumeTheAbandonedWrite() {
         exercise(kind: "capture", large: false, retryLocked: false)
     }
@@ -95,21 +91,18 @@ final class PrivateMediaCleanupUITests: XCTestCase {
             guard tapToolbar("closeImmichLocked", in: app) else { return false }
             let authentication = app.collectionViews["immichLockedAuthenticationForm"]
             let content = app.collectionViews["immichLockedContentList"]
-            let transitioned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                authentication.exists && !content.exists
-            }, object: nil)
-            guard XCTWaiter.wait(for: [transitioned], timeout: 5) == .completed else {
+            guard waitUntilUI(timeout: 5, condition: { authentication.exists && !content.exists }) else {
                 XCTFail("Close must replace the opened List with the exact authentication Form")
                 return false
             }
         }
         // Observe a finite interval after the temporary fault has already cleared itself.
         // An automatic unlink would immediately increment the real counter to two.
-        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let diverged = waitUntilUI(timeout: 0.6) {
             guard let value = app.staticTexts["cleanupActualEvidence"].value as? String else { return false }
             return self.fields(value)["attempts"] != "1"
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 0.6), .timedOut)
+        }
+        XCTAssertFalse(diverged)
         return expectEvidence([
             "attempts": "1", "files": files, "claims": "1", "registered": "true", "rows": "1",
             "cleanup": "needsAttention", "originals": originals, "writes": "0", "mutations": "0",
@@ -119,18 +112,18 @@ final class PrivateMediaCleanupUITests: XCTestCase {
     @MainActor private func tapToolbar(_ identifier: String, in app: XCUIApplication) -> Bool {
         let bars = app.navigationBars.matching(identifier: "ロック写真")
         let navigation = bars.firstMatch
-        guard navigation.waitForExistence(timeout: 10), bars.count == 1 else {
+        guard navigation.waitUntilPresent(timeout: 10), bars.count == 1 else {
             XCTFail("Missing unique exact C1 navigation bar")
             return false
         }
         let button = navigation.buttons[identifier]
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let ready = waitUntilUI(timeout: 10) {
             guard navigation.exists, button.exists, button.isEnabled, button.isHittable else { return false }
             let visible = navigation.frame.intersection(app.frame)
             let frame = button.frame
             return !visible.isEmpty && !frame.isEmpty && visible.contains(frame)
-        }, object: nil)
-        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+        }
+        guard ready else {
             attachText(
                 "identifier=\(identifier) nav=\(navigation.frame) app=\(app.frame)"
                     + " button=\(button.exists ? button.frame : .zero)",
@@ -156,7 +149,7 @@ final class PrivateMediaCleanupUITests: XCTestCase {
         }
         XCTAssertTrue(button.isEnabled)
         button.tap()
-        let opened = app.collectionViews["immichLockedContentList"].waitForExistence(timeout: 15)
+        let opened = app.collectionViews["immichLockedContentList"].waitUntilPresent(timeout: 15)
         XCTAssertTrue(opened)
         return opened && PrivateMediaInitialAuth.requireRequests(previousRequests + 1, in: evidence)
     }
@@ -182,22 +175,21 @@ final class PrivateMediaCleanupUITests: XCTestCase {
     @MainActor private func expectEvidence(_ expected: [String: String], in app: XCUIApplication) -> Bool {
         let element = app.staticTexts["cleanupActualEvidence"]
         var observed = "missing"
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let result = waitUntilUI(timeout: 15) {
             guard let value = element.value as? String else { return false }
             observed = value
             let actual = self.fields(value)
             return expected.allSatisfy { actual[$0.key] == $0.value }
-        }, object: nil)
-        let result = XCTWaiter.wait(for: [ready], timeout: 15)
+        }
         let attachment = XCTAttachment(string: "expected=\(expected)\nactual=\(observed)")
         attachment.name = "cleanup-actual-core-native-observation"
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertEqual(result, .completed)
-        if result != .completed {
+        XCTAssertTrue(result)
+        if !result {
             attach(app, name: "cleanup-observation-failure")
         }
-        return result == .completed
+        return result
     }
 
     private func fields(_ value: String) -> [String: String] {

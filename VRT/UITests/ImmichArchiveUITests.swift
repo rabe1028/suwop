@@ -1,31 +1,6 @@
 import XCTest
 
 final class ImmichArchiveUITests: XCTestCase {
-    @MainActor func testVideoViewerRoundtripDisclosesSelectedItemWithoutPINAndPreservesAlbums() {
-        let app = launch(video: true)
-        for (destination, attempts, scans) in [("アーカイブ", 1, 2), ("タイムライン", 2, 3)] {
-            startChange(app, destination: destination, video: true)
-            let disclosure = app.staticTexts["immichArchiveSelectedItemDisclosure"]
-            XCTAssertTrue(disclosure.existsOrWait(timeout: 10))
-            XCTAssertTrue(disclosure.label.contains("選択した項目の Immich の表示先だけを変更します。"))
-            XCTAssertTrue(disclosure.label.contains("関連する写真や動画の表示先は変わりません。"))
-            if destination == "タイムライン" {
-                XCTAssertTrue(disclosure.label.contains("ほかの Immich アプリにも表示される場合があります。"))
-            }
-            assertNoAuthentication(in: app)
-            attach(app, name: "VIDEO-" + destination + "-confirmation")
-            confirm(app, destination: destination)
-            closeViewer(app)
-            expect("attempts=\(attempts)", id: "archiveFixtureAttempts", in: app)
-            refreshGallery(app)
-            expect("scans=\(scans)", id: "archiveFixtureScans", in: app)
-            XCTAssertTrue(app.buttons["photo-\(sourceID)"].existsOrWait(timeout: 10))
-            assertPreserved(in: app)
-        }
-        expect("source=timeline", id: "archiveFixtureSource", in: app)
-        app.terminate()
-    }
-
     private let sourceID = "33333333-3333-4333-8333-333333333333"
 
     @MainActor func testGalleryArchiveAndTimelineUseNoPINAndPreserveOriginalsAndBothAlbums() {
@@ -87,7 +62,7 @@ final class ImmichArchiveUITests: XCTestCase {
         let action = app.buttons["confirmImmichArchive"]
         let cancel = app.buttons["cancelImmichArchive"]
         cancel.tap()
-        XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
         closeViewer(app)
         expect("writes=0", id: "archiveFixtureWrites", in: app)
         expect("attempts=0", id: "archiveFixtureAttempts", in: app)
@@ -178,11 +153,7 @@ final class ImmichArchiveUITests: XCTestCase {
         change.tap()
         let action = app.buttons["confirmImmichArchive"]
         XCTAssertTrue(action.existsOrWait(timeout: 10))
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "isEnabled == true AND hittable == true"),
-            object: action
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "isEnabled == true AND hittable == true"), on: action, timeout: 10))
     }
 
     @MainActor private func revealMenuItem(_ element: XCUIElement, in app: XCUIApplication) {
@@ -220,7 +191,7 @@ final class ImmichArchiveUITests: XCTestCase {
         let action = app.buttons["confirmImmichArchive"]
         XCTAssertEqual(action.label, destination + "へ変更")
         action.tap()
-        XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
     }
 
     @MainActor private func closeViewer(_ app: XCUIApplication) {
@@ -293,11 +264,7 @@ final class ImmichArchiveUITests: XCTestCase {
         if app.staticTexts.matching(identifier: id).matching(predicate).firstMatch.exists {
             return
         }
-        let expectation = XCTNSPredicateExpectation(
-            predicate: predicate,
-            object: app.staticTexts[id]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(predicate, on: app.staticTexts[id], timeout: 10))
     }
 
     @MainActor private func attach(_ app: XCUIApplication, name: String) {

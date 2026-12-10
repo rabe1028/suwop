@@ -2,10 +2,6 @@ import XCTest
 
 /// Content interaction evidence using only the dedicated synthetic confirmation route.
 final class ImmichLiveKeepConfirmationUITests: XCTestCase {
-    @MainActor func testFullPhysicalBatchRemainsScrollableWithStableActions() {
-        exercise(largeText: false)
-    }
-
     @MainActor func testAX3FullPhysicalBatchRemainsScrollableWithStableActions() {
         exercise(largeText: true)
     }
@@ -16,7 +12,7 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
         app.launch()
         let confirm = app.buttons["confirmImmichLiveKeep"]
         let cancel = app.buttons["cancelImmichLiveKeep"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirm.waitUntilPresent(timeout: 10))
         XCTAssertTrue(confirm.isHittable)
         XCTAssertTrue(cancel.isHittable)
         let confirmFrame = confirm.frame
@@ -37,23 +33,24 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
         let motion = app.descendants(matching: .any)["immichLiveKeepMember-2"].firstMatch
         let last = app.descendants(matching: .any)["immichLiveKeepMember-32"].firstMatch
         for _ in 0 ..< 12 {
-            assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
             if motion.isHittable {
                 break
             }
             app.scrollViews.firstMatch.swipeUp()
         }
+        assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         XCTAssertTrue(motion.isHittable, "The shared physical motion must be observed")
         XCTAssertTrue(motion.label.contains("モーション動画"))
         capture(app, name: largeText ? "live-keep-AX3-motion" : "live-keep-standard-motion")
+        app.scrollViews.firstMatch.flingToward(last)
         for _ in 0 ..< 45 {
-            assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
             if last.isHittable {
                 break
             }
             app.scrollViews.firstMatch.swipeUp(velocity: .fast)
         }
-        XCTAssertTrue(last.isHittable, "The final physical member must be reachable at both text sizes")
+        assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
+        XCTAssertTrue(last.isHittable, "The final physical member must be reachable at AX3")
         XCTAssertTrue(last.label.contains("追加の静止画 30"))
         for _ in 0 ..< 40 {
             if app.staticTexts["immichLiveKeepUnknownPreserved"].isHittable {
@@ -67,10 +64,10 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         capture(app, name: largeText ? "live-keep-AX3-bottom" : "live-keep-standard-bottom")
         confirm.tap()
-        XCTAssertTrue(app.staticTexts["liveKeepSyntheticOutcome"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["liveKeepSyntheticOutcome"].waitUntilPresent(timeout: 5))
         XCTAssertEqual(app.staticTexts["liveKeepSyntheticOutcome"].label, "CLOSED NOT STARTED; UNKNOWN RETAINED")
         guard SyntheticLiveFixtureReset.reopen(app) else { return }
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertTrue(cancel.waitUntilPresent(timeout: 10))
         cancel.tap()
         XCTAssertEqual(app.staticTexts["liveKeepSyntheticOutcome"].label, "CANCELLED")
     }

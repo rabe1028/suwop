@@ -6,11 +6,7 @@ extension XCUIApplication {
     @MainActor @discardableResult func openRecordsMenu(retryOpening: Bool = false) -> Bool {
         let menu = buttons["galleryOptions"]
         // While the viewer is dismissing, the gallery toolbar can exist behind it.
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in menu.exists && menu.isEnabled && menu.isHittable },
-            object: nil
-        )
-        guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+        guard menu.waitUntilReady(timeout: 10) else {
             XCTFail("Gallery options must be hittable before opening the records menu")
             return false
         }

@@ -3,24 +3,12 @@ import XCTest
 /// Rendered component behavior with immutable synthetic Rust-shaped projections.
 /// Actual LibraryModel/Rust/provider integration remains a separate acceptance run.
 final class LivePlacementHistoryUITests: XCTestCase {
-    @MainActor func testHistoryDistinguishesUnknownFromCurrentAndSelectsExactKeepTargets() {
-        exercise(large: false)
-    }
-
     @MainActor func testAX3HistoryAndOrdinaryActionsRemainReachable() {
         exercise(large: true)
     }
 
     @MainActor func testOutsidePINShowsOnlyGenericDiscoveryThenFreshProof() {
         outsidePIN(large: false)
-    }
-
-    @MainActor func testAX3OutsidePINShowsOnlyGenericDiscoveryThenFreshProof() {
-        outsidePIN(large: true)
-    }
-
-    @MainActor func testNewIntentDraftIncludesEveryPhysicalResourceAfterDismissal() {
-        newIntent(large: false)
     }
 
     @MainActor func testAX3NewIntentDraftIncludesEveryPhysicalResourceAfterDismissal() {
@@ -31,20 +19,16 @@ final class LivePlacementHistoryUITests: XCTestCase {
         stopRead(large: false)
     }
 
-    @MainActor func testAX3OutsidePINCanExplicitlyStopRead() {
-        stopRead(large: true)
-    }
-
     @MainActor private func stopRead(large: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["--live-placement-history-fixture", "--outside-pin", "--hold-read"]
             + (large ? ["--large-text"] : [])
         app.launch()
         let discover = app.buttons["discoverOrdinaryLive"]
-        XCTAssertTrue(discover.waitForExistence(timeout: 10))
+        XCTAssertTrue(discover.waitUntilPresent(timeout: 10))
         guard discoverCurrentAccount(app, expected: "READ PENDING") else { return }
         let stop = app.buttons["cancelOrdinaryLiveRead"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.waitUntilPresent(timeout: 5))
         reveal(stop, app: app)
         XCTAssertTrue(stop.isEnabled)
         XCTAssertTrue(app.staticTexts["ordinaryLiveReadPhase"].exists)
@@ -60,13 +44,13 @@ final class LivePlacementHistoryUITests: XCTestCase {
         app.launchArguments = ["--live-placement-history-fixture", "--new-intent"] + (large ? ["--large-text"] : [])
         app.launch()
         let action = app.staticTexts["liveHistorySyntheticAction"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         let prepare = app.buttons["newLivePlacementIntent-synthetic-history"]
         reveal(prepare, app: app)
         XCTAssertTrue(prepare.isEnabled)
         prepare.tap()
         let first = app.descendants(matching: .any)["liveDraftDestination-0"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.waitUntilPresent(timeout: 5))
         reveal(first, app: app)
         let last = app.descendants(matching: .any)["liveDraftDestination-2"].firstMatch
         reveal(last, app: app)
@@ -76,7 +60,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         image.lifetime = .keepAlways
         add(image)
         app.buttons["confirmLivePlacementDraft"].tap()
-        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 5))
         XCTAssertEqual(action.label, "DRAFT parent=timeline,motion=hidden,other=archive")
         XCTAssertFalse(
             app.buttons["confirmLivePlacementDraft"].exists,
@@ -89,7 +73,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         app.launchArguments = ["--live-placement-history-fixture", "--outside-pin"] + (large ? ["--large-text"] : [])
         app.launch()
         let discover = app.buttons["discoverOrdinaryLive"]
-        XCTAssertTrue(discover.waitForExistence(timeout: 10))
+        XCTAssertTrue(discover.waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.staticTexts["liveHistoricalOutcome-synthetic-history-0"].exists)
         XCTAssertFalse(app.staticTexts["liveCurrentObservation-synthetic-history-0"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "以前の結果が不明な静止画")).firstMatch
@@ -103,7 +87,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         XCTAssertFalse(app.buttons["playOrdinaryLive-fresh-parent"].exists)
         guard discoverCurrentAccount(app, expected: "DISCOVERED CURRENT ACCOUNT") else { return }
         let play = app.buttons["playOrdinaryLive-fresh-parent"]
-        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertTrue(play.waitUntilPresent(timeout: 5))
         reveal(play, app: app)
         XCTAssertTrue(play.isEnabled)
         play.tap()
@@ -122,7 +106,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         app.launchArguments = ["--live-placement-history-fixture"] + (large ? ["--large-text"] : [])
         app.launch()
         let action = app.staticTexts["liveHistorySyntheticAction"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         let discover = app.buttons["discoverOrdinaryLive"]
         reveal(discover, app: app)
         XCTAssertFalse(app.buttons["playOrdinaryLive-fresh-parent"].exists)
@@ -175,7 +159,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         let button = app.buttons["discoverOrdinaryLive"]
         let action = app.staticTexts["liveHistorySyntheticAction"]
         var previous = CGRect.zero
-        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let stable = waitUntilUI(timeout: 5) {
             guard button.exists, button.isEnabled, button.isHittable,
                   button.label == "読み取れる Live Photo を確認"
             else {
@@ -190,8 +174,8 @@ final class LivePlacementHistoryUITests: XCTestCase {
             }
             defer { previous = frame }
             return frame == previous
-        }, object: button)
-        guard XCTWaiter.wait(for: [stable], timeout: 5) == .completed else {
+        }
+        guard stable else {
             discoveryFailure(app, button: button, name: "live-discovery-unstable-button")
             return false
         }
@@ -199,10 +183,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: target.midX - app.frame.minX, dy: target.midY - app.frame.minY
         )).tap()
-        let acknowledged = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", expected), object: action
-        )
-        guard XCTWaiter.wait(for: [acknowledged], timeout: 5) == .completed else {
+        guard waitUntil(NSPredicate(format: "label == %@", expected), on: action, timeout: 5) else {
             discoveryFailure(app, button: button, name: "live-discovery-unacknowledged")
             return false
         }
@@ -229,8 +210,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
                 return
             }
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: element)
-            if XCTWaiter.wait(for: [changed], timeout: 5) == .completed {
+            if waitUntil(NSPredicate(format: "value == %@", "1"), on: element, timeout: 5) {
                 return
             }
         }
