@@ -1,0 +1,277 @@
+use crate::support::Flows;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const HOME: &str = "\
+context: home
+title: Home
+entries:
+  start: {launch: [--fixture]}
+states:
+  start: {title: Start, identify: {all: [{id: startScreen}]}}
+  detail: {title: Detail, identify: {all: [{id: detailScreen}]}}
+transitions:
+  - {from: start, to: detail, name: Open, do: [{tap: open}]}
+  - {from: detail, to: start, name: Close, do: [{back: true}]}
+";
+
+const ARRIVED: &str = r#"{"kind": "arrived"}"#;
+const TIMED_OUT: &str = r#"{"kind": "timed_out"}"#;
+const NOT_RUN: &str = r#"{"kind": "not_run"}"#;
+
+struct Capture {
+    dir: PathBuf,
+}
+
+impl Capture {
+    fn of(profile: &str, arrivals: [(&str, Option<&[&str]>); 3]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "trace-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        fs::create_dir_all(dir.join("trees")).unwrap();
+        let recorded: Vec<String> = arrivals
+            .iter()
+            .enumerate()
+            .map(|(step, (outcome, screen))| {
+                let snapshot = screen.map_or_else(
+                    || "null".to_owned(),
+                    |ids| {
+                        let tree = format!("trees/p01-{step}.json");
+                        fs::write(dir.join(&tree), tree_with(ids)).unwrap();
+                        format!(r#"{{"shot": "shots/p01-{step}.png", "tree": "{tree}"}}"#)
+                    },
+                );
+                format!(r#"{{"outcome": {outcome}, "snapshot": {snapshot}}}"#)
+            })
+            .collect();
+        let trace = format!(
+            r#"{{"version": 1, "plan_digest": "00",
+              "provenance": {{"app_sha": "a", "runner_sha": "b",
+                "toolchain": {{"xcode": "27.2", "runtime": "iOS-27-2", "device": "iPhone-17-Pro"}},
+                "profile": "{profile}"}},
+              "paths": [{{"id": "p01", "entry": "home/start", "launch": {},
+                "steps": [
+                  {{"edge": {{"from": "home/start", "name": "Open", "to": "home/detail"}}, "reach": [], "arrival": {}}},
+                  {{"edge": {{"from": "home/detail", "name": "Close", "to": "home/start"}}, "reach": [], "arrival": {}}}
+                ]}}]}}"#,
+            recorded[0], recorded[1], recorded[2]
+        );
+        fs::write(dir.join("trace.json"), trace).unwrap();
+        Self { dir }
+    }
+
+    fn verify(&self, flows: &Flows) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_flowreview"))
+            .arg("verify")
+            .arg(flows.dir())
+            .arg("--trace")
+            .arg(&self.dir)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn tree_with(ids: &[&str]) -> String {
+    let children: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"{{"role": "other", "id": "{id}", "label": "", "value": null, "enabled": true,
+                    "selected": false, "frame": {{"x": 0, "y": 0, "width": 10, "height": 10}}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"root": {{"role": "application", "id": null, "label": "Home", "enabled": true, "selected": false,
+            "frame": {{"x": 0, "y": 0, "width": 402, "height": 874}}, "children": [{}]}}, "probes": []}}"#,
+        children.join(", ")
+    )
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[test]
+fn passes_when_every_arrival_classifies_as_its_state() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "ok p01 step 0: expected home/start, arrived, reached home/start\n\
+         ok p01 step 1: expected home/detail, arrived, reached home/detail\n\
+         ok p01 step 2: expected home/start, arrived, reached home/start\n\
+         3 arrivals reached their states\n"
+    );
+}
+
+#[test]
+fn names_the_state_a_timed_out_step_reached_instead() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (TIMED_OUT, Some(&["startScreen"])),
+            (NOT_RUN, None),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stdout),
+        "ok p01 step 0: expected home/start, arrived, reached home/start\n\
+         FAIL p01 step 1: expected home/detail, timed_out, reached home/start\n\
+         FAIL p01 step 2: expected home/start, not_run\n\
+         2 of 3 arrivals did not reach their states\n"
+    );
+}
+
+#[test]
+fn fails_an_arrival_that_classifies_as_another_state() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout)
+            .contains("FAIL p01 step 1: expected home/detail, arrived, reached home/start\n"),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn names_the_fingerprint_of_an_unknown_screen() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (TIMED_OUT, Some(&["settings", "notifications"])),
+            (NOT_RUN, None),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout).contains(
+            "FAIL p01 step 1: expected home/detail, timed_out, \
+             reached an unknown screen [other:notifications, other:settings]\n"
+        ),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn names_the_candidates_of_an_ambiguous_screen() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["startScreen", "detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout).contains(
+            "FAIL p01 step 1: expected home/detail, arrived, \
+             reached an ambiguous screen: home/detail, home/start\n"
+        ),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn reports_a_failed_action_without_a_snapshot() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (
+                r#"{"kind": "action_failed", "action": 0, "message": "no element matches {id: open}"}"#,
+                None,
+            ),
+            (NOT_RUN, None),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stdout).contains(
+            "FAIL p01 step 1: expected home/detail, \
+             action_failed at action 0 (no element matches {id: open}), no snapshot\n"
+        ),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn rejects_a_trace_from_a_profile_the_flows_do_not_declare() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        "tablet",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr),
+        "flowreview: the trace was captured on profile tablet, which the flows do not declare\n"
+    );
+}
+
+#[test]
+fn usage_errors_exit_with_2() {
+    for args in [
+        &["verify"][..],
+        &["verify", "flows"],
+        &["verify", "--trace"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_flowreview"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(text(&output.stderr).starts_with("usage:"), "{args:?}");
+    }
+}

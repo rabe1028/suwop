@@ -17,16 +17,17 @@ flowreview replaces `experiments/video-flow`. That pilot measured one hard-coded
 flows/*.yaml ──check──▶ Spec
 Spec + context + profile ──plan──▶ plan.json
 plan.json ──FlowReviewRunner (XCUITest, once per revision)──▶ trace directory
-Spec + base trace + head trace ──review──▶ review.html
-Spec + base trace + head trace ──caption (ACP agent)──▶ captions.json ──review──▶ review.html
+Spec + base trace + head trace ──review──▶ index.html + shots/
+Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache ──review──▶ index.html + shots/
 ```
 
 | Command | Input | Output |
 | --- | --- | --- |
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
 | `flowreview plan <flows> --context <id> --profile <id>` | Flow directory | `plan.json` on standard output |
-| `flowreview review <flows> --base <trace> --head <trace> --out <html>` | Two trace directories | One self-contained HTML file |
-| `flowreview caption <flows> --base <trace> --head <trace> --agent <command>` | Two trace directories | `captions.json` next to the head trace |
+| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state. |
+| `flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]` | Two trace directories | Offline review directory with index.html and its screenshots |
+| `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per changed state |
 
 The app owns the build and the `xcodebuild` call, because both depend on the app's project. flowreview owns the plan, the runner source, and everything after the trace.
 
@@ -141,6 +142,11 @@ The plan has no spec digest. The trace records the SHA-256 of the plan file inst
 
 For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. A failed step ends its path and the runner moves to the next path.
 
+- `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
+- The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
+- An action waits up to 10 seconds for its target to exist. When the target is absent or not hittable after that, the runner tries the reach tactics in order. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
+- `scroll` drags the nearest scrolling ancestor of the target inside the part of it that its ancestors leave visible above the keyboard and its input bar. `menu_page` drags the frontmost collection view outside the keyboard, starting on an enabled button row, and allows two pans that move nothing. A native menu at a large text size creates a cell only when it scrolls into view, so while the target is not in the tree, `menu_page` pages by half the menu's height, down first and then up, until the target appears. `swipe_up` swipes the window up to four times.
+
 To compare two revisions, run head's runner on both revisions. In suwop, the UI-test target imports only XCTest, Foundation, and notify, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
 
 ```
@@ -178,11 +184,13 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
 
+`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead.
+
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
 ## Comparison
 
-flowreview pairs states by `context/state` and transitions by `(from, name, to)`. Each layer below runs only when the layer above found a difference.
+flowreview pairs states by `context/state` and transitions by `(from, name, to)`. Different screenshot bytes trigger the tree diff and make the state eligible for an optional caption. Checks run on every arrival.
 
 | Layer | Input | Result | Deterministic |
 | --- | --- | --- | --- |
@@ -190,9 +198,11 @@ flowreview pairs states by `context/state` and transitions by `(from, name, to)`
 | Tree | Tree snapshots | Elements added or removed, and label, value, enabled, or frame changes | Yes |
 | Caption | Two screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
 
-A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label.
+A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label, scoped to their parent.
 
-A state or a transition gets one status: same, changed, only in head, only in base, unreached in head, or unreached in base. head's flow files drive both runs. A state that head's flow files removed comes from the diff of the base and head flow files and shows as removed.
+Head's flow files drive classification on both traces. A state uses the first arrival that classifies as that state, in recorded path and step order. A transition uses the first step with its key, including a failed or unexecuted step. A missing screenshot pair yields unreached in base, in head, or in both according to the missing side. Different PNG bytes yield changed even if the trees match. Every launch and step retains its own check result, independently of screenshot status.
+
+With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same.
 
 ## Captions over ACP
 
@@ -209,7 +219,7 @@ A state or a transition gets one status: same, changed, only in head, only in ba
 {"summary": "…", "changes": [{"kind": "text", "element": "…", "before": "…", "after": "…"}], "impact": "cosmetic"}
 ```
 
-`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, both screenshots, and the tree changes. The review shows each caption with the agent name and its time. CI runs no captions.
+`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, both screenshots, and the context text (screen title and id, head arrival transition or launch, and ordered tree changes). A command-independent lookup under `agents/` records which command produced the caption for this request. The review reads the cache locally and shows the command and the caption file timestamp. CI runs no captions.
 
 ## Review page
 

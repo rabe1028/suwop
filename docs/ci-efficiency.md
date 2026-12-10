@@ -179,6 +179,54 @@ Kept on macOS deliberately:
   which Zig does not support, and it would test a library built by a different
   C compiler than developers and releases use. Re-measure before revisiting.
 
+## Change scope (2026-12)
+
+A pull request that changes only the flowreview tool, its flows, the video-flow
+pilot, or Markdown at the repository root or under `docs/` cannot change what
+the app jobs build or test. Other Markdown can: the app targets bundle files
+under `App/` as resources, and fixtures cite their README.
+
+The **Change scope** job lists three sets of paths, and
+`scripts/repo/ci_scope.py` decides whether any of them can affect the app:
+what the merge commit changes on the pull request's base
+(`git diff HEAD^1 HEAD`), what the merge commit holds that the default branch
+does not (`git diff origin/main...HEAD`), which includes a lower layer's
+change made after this layer branched, and what the pull request's head
+changes since it left the default branch (`git diff origin/main...HEAD^2`).
+The first catches a pull request that restores its base's app change to
+main's version, which the other two cannot see. The third set
+depends only on the head and the current default branch, so it still covers
+the change that would reach main after a retarget, even on a rerun that
+reuses the old merge commit. A rerun also reuses a merge commit whose base has
+since moved, which a later merge can resolve differently, for example by
+carrying an edit into a file that main moved under `App/`. The scope is
+therefore trusted only while the merge commit's first parent is still the tip
+of the base branch, and otherwise every app job runs.
+
+Like the full suite, the scope describes the merge commit of its run. A pull
+request merged after its base moved, without a new run, lands a merge that no
+pull request run tested, with or without the scope. The push to main runs
+every job on that merge.
+When none can, the Immich, Apple verify and iOS jobs and their gates are
+skipped, and the Linux lint and test jobs still run. A stacked pull request is
+scoped together with every layer below it, so it runs the app jobs while a
+lower layer that touches the app is unmerged, and a retargeted base cannot
+hide a layer. The list of app-independent paths is short on purpose:
+`Makefile`, `ci.yml`, `.github/actions`, `scripts/vrt/vrt.py` and the VRT
+environment run the app jobs, because each one feeds them.
+
+The app jobs skip only when Change scope succeeds and says `app=false`. The
+step writes its output only after the whole pipeline succeeds, so a diff that
+fails partway cannot leave a partial `app=false`. A push to main or a manual
+run skips Change scope itself, and a failed or skipped Change scope job runs
+every app job. Cancelling the workflow skips the app jobs that have not
+started.
+
+Apple verify may depend on Change scope because only its job-level `if` reads
+the result. `scripts/apple/apple-release-workflow.rb` still disables
+release-slice reuse when anything else in the job mentions `needs`, since an
+upstream output could reach the build.
+
 ## Resource metrics (2026-10)
 
 Every job except the `vrt` aggregate runs `.github/actions/ci-metrics`. It

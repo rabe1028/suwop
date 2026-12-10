@@ -21,9 +21,7 @@ states:
   menu:
     title: Edit menu
     identify:
-      all: [{id: lockDisplayedImmichPhoto}]
-    expect:
-      - {id: lockDisplayedImmichPhoto, label: Immich の PIN で変更可否を確認, enabled: true}
+      all: [{role: button, label: 編集をコピー}]
 transitions:
   - from: gallery
     to: viewer
@@ -40,4 +38,4 @@ transitions:
   - from: menu
     to: immich-pin/credentials
     name: Verify with PIN
-    do: [{tap: lockDisplayedImmichPhoto}]
+    do: [{tap: {id: lockDisplayedImmichPhoto, label: Immich の PIN で変更可否を確認, enabled: true}}]

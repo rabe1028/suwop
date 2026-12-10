@@ -264,3 +264,25 @@ An action has a `kind` and the keys of its kind:
 | `swipe` | `direction`, and `on` when the flow file sets it |
 | `back` | None |
 | `wait` | `target`, `present` |
+
+## `flowreview verify`
+
+`flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the tree files it names, and classifies every arrival against the flows on the trace's profile. It writes one line per arrival to standard output, then a count:
+
+```
+ok p01 step 0: expected library/gallery, arrived, reached library/gallery
+FAIL p01 step 1: expected library/viewer, timed_out, reached library/menu
+FAIL p01 step 2: expected library/menu, not_run
+FAIL p02 step 0: expected library/gallery, arrived, reached an ambiguous screen: library/gallery, library/viewer
+FAIL p02 step 1: expected library/viewer, action_failed at action 0 (…), reached an unknown screen [button:galleryOptions]
+FAIL p02 step 2: expected library/menu, not_run
+5 of 6 arrivals did not reach their states
+```
+
+Step 0 is the launch arrival. An arrival passes when its outcome is `arrived` and its tree classifies as the expected state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match. `no snapshot` means the runner took no tree, because the app was not running.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every arrival reached its state |
+| 1 | An arrival did not reach its state, or the flows, the trace, or a tree file cannot be read |
+| 2 | Wrong arguments |

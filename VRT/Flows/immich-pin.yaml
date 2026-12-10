@@ -7,7 +7,7 @@ states:
   credentials:
     title: PIN sign-in
     identify:
-      all: [{id: immichLockedEmail}, {id: immichLockedPIN}]
+      all: [{id: immichLockedEmail}, {id: immichLockedPassword}]
       none: [{id: cancelImmichVisibility}]
   confirmation:
     title: Lock confirmation
