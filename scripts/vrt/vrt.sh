@@ -16,7 +16,7 @@ LANE=""
 if [[ "${1:-}" == --record && $# == 1 ]]; then RECORD=1
 elif [[ "${1:-}" == --capture && $# == 1 ]]; then CAPTURE=1
 elif [[ "${1:-}" == --ci-lane && $# == 2 ]]; then
-    case "$2" in host-snapshots|ui-[1-9]) LANE="$2" ;; *) echo 'Unknown CI VRT lane' >&2; exit 1 ;; esac
+    case "$2" in host-snapshots|ui-[1-9]|ui-[1-9][0-9]) LANE="$2" ;; *) echo 'Unknown CI VRT lane' >&2; exit 1 ;; esac
 elif [[ $# != 0 ]]; then echo 'Usage: vrt.sh [--record|--capture|--ci-lane host-snapshots|ui-N]' >&2; exit 1
 fi
 if [[ ( "$RECORD" == 1 || "$CAPTURE" == 1 ) && -n "${CI:-}" ]]; then
@@ -345,16 +345,15 @@ collect_host_workers() {
     done
 }
 if [[ -n "$LANE" ]]; then
-    ENUMERATION_ARGS=("${ARGS[@]}")
-    # The host lane still enumerates the full plan for the aggregate coverage check.
-    if [[ "$LANE" != "host-snapshots" ]]; then ENUMERATION_ARGS+=(-only-testing:SuwopVRTUI); fi
-    stage enumerate xcodebuild "${ENUMERATION_ARGS[@]}" test-without-building -enumerate-tests \
-        -test-enumeration-style flat -test-enumeration-format json \
-        -test-enumeration-output-path "$ARTIFACTS/registered-raw.json"
-    stage inventory uv run --no-project python -m scripts.vrt.vrt_lanes inventory \
-        "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json" "$LANE"
-    # UI lanes enumerate the entire UI target; organization/selection classes each have one
-    # explicit owner and remaining tests balance deterministically by duration.
+    # Only the host lane enumerates the full plan; the aggregate checks every UI lane against it.
+    if [[ "$LANE" == host-snapshots ]]; then
+        stage enumerate xcodebuild "${ARGS[@]}" test-without-building -enumerate-tests \
+            -test-enumeration-style flat -test-enumeration-format json \
+            -test-enumeration-output-path "$ARTIFACTS/registered-raw.json"
+        stage inventory uv run --no-project python -m scripts.vrt.vrt_lanes inventory \
+            "$ARTIFACTS/registered-raw.json" "$ARTIFACTS/registered-tests.json"
+    fi
+    # UI lanes select from committed durations; the last shard skips the others' tests.
     if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
         stage select uv run --no-project python -m scripts.vrt.vrt_lanes select-host-workers "$ARTIFACTS"
         stage compare compare_host_workers
@@ -362,6 +361,7 @@ if [[ -n "$LANE" ]]; then
         stage select uv run --no-project python -m scripts.vrt.vrt_lanes select "$ARTIFACTS" "$LANE"
         ONLY=()
         while IFS= read -r selected; do ONLY+=("-only-testing:$selected"); done < "$ARTIFACTS/only-testing.txt"
+        while IFS= read -r selected; do ONLY+=("-skip-testing:$selected"); done < "$ARTIFACTS/skip-testing.txt"
         stage compare xcodebuild "${ARGS[@]}" "${ONLY[@]}" \
             -resultBundlePath "$ARTIFACTS/Tests.xcresult" test-without-building
     fi

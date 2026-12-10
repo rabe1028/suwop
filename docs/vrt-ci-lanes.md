@@ -16,11 +16,12 @@ baselines and artifacts, with recording off. Lanes then run
 packages nor XcodeGen. Run locally without `SUWOP_SIMULATOR_PRODUCTS`, a lane
 builds its own products first.
 
-The host lane enumerates the entire built scheme. Each UI lane enumerates the UI
-target using `-only-testing:SuwopVRTUI`. The `select` stage derives the whole
-host bundle or one shard of the UI bundle. Shards are assigned longest-first from the measured seconds in
-`VRT/ui-test-durations.json`; a test missing from that file counts as the
-median, so new tests are always selected exactly once. Each lane must execute
+Only the host lane enumerates the built scheme. UI lanes select their tests
+from `VRT/ui-test-durations.json` alone, using `-only-testing` and
+`-skip-testing`, which saves about 68 s of enumeration per shard. Tests are
+assigned longest-first, and pinned classes follow their owner by class. The last
+shard owns every test not assigned elsewhere, so a new test runs exactly once and
+is balanced after the next durations refresh. Each lane must execute
 exactly its selected IDs once, pass with zero skips, and retain the pinned
 device/configuration. A lane report always says `full_suite_passed: false`.
 
@@ -34,13 +35,15 @@ failed. To run the same host partition locally, set `SUWOP_VRT_HOST_WORKERS=2`
 for `make vrt-ci-host`. The next two-worker run reclaims a remaining worker
 from the same checkout before creating a fresh one.
 
-UI tests dominate VRT time (61 tests took 2,732s serially in run
-39049104153), so three shards run on separate macOS runners. The host lane runner
+UI tests dominate VRT time (102 tests took 3,765s in run 48508518520, 76
+after the review in [CI efficiency](ci-efficiency.md#ui-test-time-2026-12)),
+so three shards run on separate macOS runners. The host lane runner
 then runs `make apple-native-test` with the same products. PhotoKit service
 changes therefore always follow that runner's screenshot comparisons. When tests are added
 or change cost, refresh the durations from every UI shard's `compare.log`:
 `uv run --no-project python -m scripts.vrt.vrt_lanes durations ui-*/compare.log`.
-Stale durations only affect balance, never coverage.
+The committed values come from one local run; CI takes about 1.5 times as
+long. Stale durations only affect balance, never coverage.
 
 Each simulator job downloads the artifact ID published by its build
 dependency. GitHub retains that output when only a downstream job is rerun.
@@ -58,9 +61,8 @@ pass. Lane artifacts are retained for 14 days.
 
 All raw lane results must match the aggregate checkout, workflow run,
 producer artifact ID, environment, and baseline hashes. The aggregate
-recomputes every shard from its registered inventory and durations. Each UI lane
-must agree with the host lane's independent full enumeration, and the union of
-executed IDs must cover the full UI bundle exactly once. The aggregate requires
+checks each UI lane's executed IDs against the host lane's full enumeration, and
+the union of executed IDs must cover the full UI bundle exactly once. The aggregate requires
 the simulator matrix to succeed, including the PhotoKit phase and outcome
 checks.
 
@@ -69,8 +71,8 @@ checks.
 The xcresult parser uses real completed Xcode 26.4.1 JSON fixtures. Unfiltered
 flat enumeration was captured after a matching Rust simulator build and normal
 build-for-testing and contains 168 host and 61 UI method IDs. The adapter rejects
-disabled, unknown, duplicate and malformed registrations. Each lane enumerates
-the relevant targets in its current build.
+disabled, unknown, duplicate and malformed registrations. The host lane enumerates
+the full plan in its current build.
 
 Complete native lane runs and aggregate CI acceptance remain separate gates.
 Pure Python checks and enumeration alone do not establish native success.
