@@ -3,6 +3,7 @@
 mod classify;
 mod cli;
 mod plan;
+mod review;
 mod spec;
 mod support;
 mod trace;

@@ -209,6 +209,14 @@ impl Drop for TemporaryDirectory {
     }
 }
 
+pub(crate) fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let staging = TemporaryDirectory::inside(dir)?;
+    let file = staging.0.join("data");
+    fs::write(&file, bytes)?;
+    fs::rename(file, path)
+}
+
 pub fn caption_pair(
     request: &CaptionRequest,
     command: &[String],
@@ -230,14 +238,11 @@ pub fn caption_pair(
     let session = client.new_session(&cwd.0, meta, timeout)?;
     let caption = caption_in_session(&mut client, &session, request, timeout)?;
     if let (Some(dir), Some(path)) = (cache, entry) {
-        fs::create_dir_all(dir)?;
-        let staging = TemporaryDirectory::inside(dir)?;
-        let file = staging.0.join("caption.json");
-        fs::write(
-            &file,
-            serde_json::to_vec(&caption).map_err(CaptionError::CacheEncoding)?,
+        publish(
+            dir,
+            &path,
+            &serde_json::to_vec(&caption).map_err(CaptionError::CacheEncoding)?,
         )?;
-        fs::rename(file, path)?;
     }
     Ok(caption)
 }

@@ -17,8 +17,8 @@ flowreview replaces `experiments/video-flow`. That pilot measured one hard-coded
 flows/*.yaml ──check──▶ Spec
 Spec + context + profile ──plan──▶ plan.json
 plan.json ──FlowReviewRunner (XCUITest, once per revision)──▶ trace directory
-Spec + base trace + head trace ──review──▶ review.html
-Spec + base trace + head trace ──caption (ACP agent)──▶ captions.json ──review──▶ review.html
+Spec + base trace + head trace ──review──▶ index.html + shots/
+Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache ──review──▶ index.html + shots/
 ```
 
 | Command | Input | Output |
@@ -26,8 +26,8 @@ Spec + base trace + head trace ──caption (ACP agent)──▶ captions.json 
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
 | `flowreview plan <flows> --context <id> --profile <id>` | Flow directory | `plan.json` on standard output |
 | `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state. |
-| `flowreview review <flows> --base <trace> --head <trace> --out <html>` | Two trace directories | One self-contained HTML file |
-| `flowreview caption <flows> --base <trace> --head <trace> --agent <command>` | Two trace directories | `captions.json` next to the head trace |
+| `flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]` | Two trace directories | Offline review directory with index.html and its screenshots |
+| `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per changed state |
 
 The app owns the build and the `xcodebuild` call, because both depend on the app's project. flowreview owns the plan, the runner source, and everything after the trace.
 
@@ -190,7 +190,7 @@ A fingerprint is the sorted set of `(role, id)` pairs of the elements that have 
 
 ## Comparison
 
-flowreview pairs states by `context/state` and transitions by `(from, name, to)`. Each layer below runs only when the layer above found a difference.
+flowreview pairs states by `context/state` and transitions by `(from, name, to)`. Different screenshot bytes trigger the tree diff and make the state eligible for an optional caption. Checks run on every arrival.
 
 | Layer | Input | Result | Deterministic |
 | --- | --- | --- | --- |
@@ -198,9 +198,11 @@ flowreview pairs states by `context/state` and transitions by `(from, name, to)`
 | Tree | Tree snapshots | Elements added or removed, and label, value, enabled, or frame changes | Yes |
 | Caption | Two screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
 
-A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label.
+A tree element's key is its `id`. An element without an `id` uses its role, its label, and its position among siblings with the same role and label, scoped to their parent.
 
-A state or a transition gets one status: same, changed, only in head, only in base, unreached in head, or unreached in base. head's flow files drive both runs. A state that head's flow files removed comes from the diff of the base and head flow files and shows as removed.
+Head's flow files drive classification on both traces. A state uses the first arrival that classifies as that state, in recorded path and step order. A transition uses the first step with its key, including a failed or unexecuted step. A missing screenshot pair yields unreached in base, in head, or in both according to the missing side. Different PNG bytes yield changed even if the trees match. Every launch and step retains its own check result, independently of screenshot status.
+
+With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same.
 
 ## Captions over ACP
 
@@ -217,7 +219,7 @@ A state or a transition gets one status: same, changed, only in head, only in ba
 {"summary": "…", "changes": [{"kind": "text", "element": "…", "before": "…", "after": "…"}], "impact": "cosmetic"}
 ```
 
-`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, both screenshots, and the tree changes. The review shows each caption with the agent name and its time. CI runs no captions.
+`impact` is `none`, `cosmetic`, `content`, or `behavior`. A caption's cache key is the SHA-256 of the prompt version, the agent command, both screenshots, and the context text (screen title and id, head arrival transition or launch, and ordered tree changes). A command-independent lookup under `agents/` records which command produced the caption for this request. The review reads the cache locally and shows the command and the caption file timestamp. CI runs no captions.
 
 ## Review page
 

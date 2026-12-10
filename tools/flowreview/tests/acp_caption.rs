@@ -81,17 +81,11 @@ fn cli_cache_hit_skips_agent_process() {
 
     let temp = std::env::temp_dir().join(format!("flowreview-cli-test-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
-    fs::write(temp.join("agent.sh"), r#"set -eu
-echo called >> calls
-echo diagnostic >&2
-read -r init
-echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}}}'
-read -r session
-echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
-read -r prompt
-echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"{\"summary\":\"CLI result\",\"changes\":[],\"impact\":\"none\"}"}}}}'
-echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
-"#).unwrap();
+    fs::write(
+        temp.join("agent.sh"),
+        include_str!("fixtures/caption-agent.sh"),
+    )
+    .unwrap();
     fs::write(temp.join("base.png"), b"base bytes").unwrap();
     fs::write(temp.join("head.png"), b"head bytes").unwrap();
     let run = || {
