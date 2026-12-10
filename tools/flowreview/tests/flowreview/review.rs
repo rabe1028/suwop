@@ -468,7 +468,8 @@ fn screenshot_decode_error_names_the_file() {
     let mut bad_idat_crc = valid.clone();
     bad_idat_crc[idat + 4 + idat_len] ^= 0xff;
     set_tolerance(&f, 2);
-    for invalid in [b"not a PNG".as_slice(), &no_idat, &bad_idat_crc] {
+    let truncated = &valid[..valid.len() - 1];
+    for invalid in [b"not a PNG".as_slice(), &no_idat, &bad_idat_crc, truncated] {
         screenshot_pair(&f, &valid, invalid);
         let output = cli_output(&f, REVIEW_ARGS);
         assert_eq!(output.status.code(), Some(1));

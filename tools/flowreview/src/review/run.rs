@@ -46,44 +46,71 @@ pub(super) struct Capture {
     pub tree: Tree,
 }
 
+const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+// Not every chunk: zune-png inflates iCCP and zTXt metadata without a limit.
+const SAMPLE_CHUNKS: [&[u8; 4]; 5] = [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"];
+
 #[derive(PartialEq, Eq)]
 struct PngHeader {
-    dimensions: (usize, usize),
+    width: u32,
+    height: u32,
     depth: u8,
     color: u8,
 }
 
-struct Png<'a> {
+struct SamplePng {
     header: PngHeader,
-    decoder: PngDecoder<ZCursor<&'a [u8]>>,
+    bytes: Vec<u8>,
 }
 
-fn read_png_header(bytes: &[u8]) -> Result<Png<'_>, PngDecodeErrors> {
-    let options = DecoderOptions::default()
-        .png_set_confirm_crc(true)
-        .inflate_set_confirm_adler(true);
-    let mut decoder = PngDecoder::new_with_options(ZCursor::new(bytes), options);
-    decoder.decode_headers()?;
-    let dimensions = decoder.dimensions().ok_or("missing PNG dimensions")?;
-    // Not the decoded format, which can expand sub-byte depth and palette colors.
-    let (depth, color) = (bytes[24], bytes[25]);
-    Ok(Png {
-        header: PngHeader {
-            dimensions,
-            depth,
-            color,
-        },
-        decoder,
+fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
+    let mut rest = bytes.strip_prefix(&PNG_SIGNATURE).ok_or("not a PNG")?;
+    let mut kept = PNG_SIGNATURE.to_vec();
+    let mut header = None;
+    while !rest.is_empty() {
+        let (length, _) = rest.split_first_chunk::<4>().ok_or("truncated PNG chunk")?;
+        let size = usize::try_from(u32::from_be_bytes(*length))
+            .ok()
+            .and_then(|length| length.checked_add(12))
+            .ok_or("PNG chunk too long")?;
+        let (chunk, next) = rest.split_at_checked(size).ok_or("truncated PNG chunk")?;
+        let kind = chunk.get(4..8).ok_or("truncated PNG chunk")?;
+        if kind == b"IHDR" {
+            let data: &[u8; 13] = chunk
+                .get(8..21)
+                .and_then(|data| data.try_into().ok())
+                .filter(|_| size == 25)
+                .ok_or("invalid PNG header")?;
+            let [w0, w1, w2, w3, h0, h1, h2, h3, depth, color, ..] = *data;
+            header = Some(PngHeader {
+                width: u32::from_be_bytes([w0, w1, w2, w3]),
+                height: u32::from_be_bytes([h0, h1, h2, h3]),
+                depth,
+                color,
+            });
+        }
+        if SAMPLE_CHUNKS.iter().any(|sample| sample.as_slice() == kind) {
+            kept.extend_from_slice(chunk);
+        }
+        rest = next;
+    }
+    Ok(SamplePng {
+        header: header.ok_or("missing PNG header")?,
+        bytes: kept,
     })
 }
 
-fn read_png_samples(png: &mut Png<'_>) -> Result<Vec<u8>, PngDecodeErrors> {
-    let size = png
-        .decoder
+fn decode_samples(png: &SamplePng) -> Result<Vec<u8>, PngDecodeErrors> {
+    let options = DecoderOptions::default()
+        .png_set_confirm_crc(true)
+        .inflate_set_confirm_adler(true);
+    let mut decoder = PngDecoder::new_with_options(ZCursor::new(png.bytes.as_slice()), options);
+    decoder.decode_headers()?;
+    let size = decoder
         .output_buffer_size()
         .ok_or("invalid PNG sample count")?;
     let mut samples = vec![0; size];
-    png.decoder.decode_into(&mut samples)?;
+    decoder.decode_into(&mut samples)?;
     Ok(samples)
 }
 
@@ -111,13 +138,13 @@ impl Capture {
 
     pub(super) fn within_tolerance(&self, other: &Self, tolerance: u8) -> io::Result<bool> {
         let (left_bytes, right_bytes) = (self.png()?, other.png()?);
-        let mut left = self.decoding(read_png_header(&left_bytes))?;
-        let mut right = other.decoding(read_png_header(&right_bytes))?;
+        let left = self.decoding(sample_png(&left_bytes))?;
+        let right = other.decoding(sample_png(&right_bytes))?;
         if left.header != right.header || left.header.depth != 8 {
             return Ok(false);
         }
-        let left_samples = self.decoding(read_png_samples(&mut left))?;
-        let right_samples = other.decoding(read_png_samples(&mut right))?;
+        let left_samples = self.decoding(decode_samples(&left))?;
+        let right_samples = other.decoding(decode_samples(&right))?;
         Ok(left_samples.len() == right_samples.len()
             && left_samples
                 .iter()
