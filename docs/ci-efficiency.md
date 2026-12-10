@@ -226,9 +226,10 @@ it whose `if` has no status function, so while Change scope skipped pushes
 failed the VRT gate. A failed Change scope job runs the app jobs whose `if`
 names a status function, but the lanes skip for the same reason, so the VRT
 gate fails and the run stays red until a rerun. Cancelling the workflow skips
-the app jobs that have not started, except the Immich API and VRT gates. Their
-`if` uses `always()`, so they still run, and they fail when a job they check
-did not succeed.
+the app jobs that have not started. The Immich API and VRT gates are the
+exception: their `if` uses `always()`, so unless Change scope said
+`app=false`, they can still run after a cancel, and they fail when a job they
+check did not succeed.
 
 Apple verify may depend on Change scope because only its job-level `if` reads
 the result. `scripts/apple/apple-release-workflow.rb` still disables
