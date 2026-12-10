@@ -230,11 +230,13 @@ I/O-bound slim simulator boot (about 113s) and xcodebuild start-up. On a
 | Each test launch costs about 5.6s | Launch 0.75s, automation session 2.9s (it loads the accessibility bundles of the linked frameworks, including WebKit and MapKit), first idle 2s | None |
 | Every UI lane enumerated the built bundle (about 68s) | Lane `enumerate` and `inventory` stages | UI lanes select from the committed durations alone ([VRT CI lanes](vrt-ci-lanes.md)) |
 
-The remaining 76 UI tests took 1,366s locally. That estimates about 15 minutes
-per job with three shards. A five-minute job would leave about 85s of tests
-after the fixed cost, which needs more than 20 shards. Even if all 76 tests
-were as short as the shortest one (5s locally, mostly the app launch), a job
-would take 6.6 minutes with three shards and 5.8 with four. The account runs at most
-five macOS jobs, and Apple verify runs beside the lanes, so extra shards would
-queue rather than finish sooner. The lanes stay at three. VRT + PhotoKit (24
-minutes in the same run) becomes the longest simulator job.
+In run [48548553597](https://github.com/rabe1028/suwop/actions/runs/48548553597)
+the remaining 76 UI tests took 2,230s, and the three UI jobs took 16.0, 15.4
+and 17.4 minutes. Each job still spent 3.6–4.4 minutes outside the tests, which
+leaves about 87s of tests in a five-minute job. Even if all 76 tests were as
+short as the shortest on CI (8.0s, mostly the app launch), a job would take 6.9
+minutes with three shards, 6.1 with four and 5.6 with five. The account runs at
+most five macOS jobs, and Apple verify runs beside the lanes, so extra shards
+would queue rather than finish sooner. The lanes stay at three, balanced with
+that run's durations at about 744s each. VRT + PhotoKit (26 minutes in the same
+run) is now the longest simulator job.
