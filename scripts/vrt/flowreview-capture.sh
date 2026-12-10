@@ -49,14 +49,15 @@ fi
 mkdir -p DerivedData
 mkdir DerivedData/VRT.lock || { echo 'Another VRT run owns DerivedData/VRT.lock.' >&2; exit 1; }
 artifacts="$checkout/DerivedData/FlowReviewArtifacts/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-runner="$checkout/VRT/UITests/FlowReviewRunner.swift"
+runner=""
+checkout_lock=""
 base_tests=""
 udid=""
 appearance=""
 cleanup() {
     local status=$?
     trap '' INT TERM
-    rm -f "$runner"
+    if [[ -n "$runner" ]]; then rm -f "$runner"; fi
     if [[ -n "$base_tests" ]]; then
         rm -rf "$checkout/VRT/UITests"
         mv "$base_tests" "$checkout/VRT/UITests" || status=1
@@ -65,6 +66,7 @@ cleanup() {
     if [[ -n "$udid" ]]; then
         vrt bounded-simctl 20 shutdown "$udid" > "$artifacts/shutdown.log" 2>&1 || status=1
     fi
+    if [[ -n "$checkout_lock" ]]; then rmdir "$checkout_lock" || status=1; fi
     rmdir "$head/DerivedData/VRT.lock" || status=1
     echo "flowreview capture logs: $artifacts"
     exit "$status"
@@ -72,6 +74,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ "$checkout" != "$head" ]]; then
+    mkdir -p "$checkout/DerivedData"
+    mkdir "$checkout/DerivedData/VRT.lock" || { echo "Another VRT run owns $checkout/DerivedData/VRT.lock." >&2; exit 1; }
+    checkout_lock="$checkout/DerivedData/VRT.lock"
+fi
 mkdir -p "$artifacts"
 stage() {
     local label=$1 started=$SECONDS status=0
@@ -107,7 +114,8 @@ if [[ "$checkout" != "$head" ]]; then
     base_tests="$artifacts/base-UITests"
     cp -R "$head/VRT/UITests" "$checkout/VRT/UITests"
 fi
-cp tools/flowreview/runner/FlowReviewRunner.swift "$runner"
+cp tools/flowreview/runner/FlowReviewRunner.swift "$checkout/VRT/UITests/FlowReviewRunner.swift"
+runner="$checkout/VRT/UITests/FlowReviewRunner.swift"
 udid="$(xcrun simctl list --json | vrt device)"
 if [[ -z "$udid" ]]; then
     udid="$(xcrun simctl create "$(vrt name)" "$(vrt config device)" "$(vrt config runtime)")"
