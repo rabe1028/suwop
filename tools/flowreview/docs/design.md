@@ -142,6 +142,11 @@ The plan has no spec digest. The trace records the SHA-256 of the plan file inst
 
 For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. A failed step ends its path and the runner moves to the next path.
 
+- `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
+- The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
+- An action waits up to 10 seconds for its target to exist. When the target is absent or not hittable after that, the runner tries the reach tactics in order. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
+- `scroll` drags the nearest scrolling ancestor of the target inside the part of it that its ancestors leave visible above the keyboard and its input bar. `menu_page` drags the frontmost collection view outside the keyboard, starting on an enabled button row, and allows two pans that move nothing. A native menu at a large text size creates a cell only when it scrolls into view, so while the target is not in the tree, `menu_page` pages by half the menu's height, down first and then up, until the target appears. `swipe_up` swipes the window up to four times.
+
 To compare two revisions, run head's runner on both revisions. In suwop, the UI-test target imports only XCTest, Foundation, and notify, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
 
 ```
