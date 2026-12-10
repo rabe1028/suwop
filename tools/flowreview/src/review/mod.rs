@@ -82,8 +82,8 @@ fn reached(check: &Check) -> Option<&run::Capture> {
     })
 }
 
-fn compare_position(base: &Check, head: &Check) -> PositionDifference {
-    match (reached(base), reached(head)) {
+fn compare_position(base: &Check, head: &Check, tolerance: u8) -> io::Result<PositionDifference> {
+    Ok(match (reached(base), reached(head)) {
         (None, None) => PositionDifference::Neither,
         (Some(_), None) => PositionDifference::BaseOnly,
         (None, Some(_)) => PositionDifference::HeadOnly,
@@ -93,14 +93,16 @@ fn compare_position(base: &Check, head: &Check) -> PositionDifference {
                 Status::Changed
             } else if !base.screenshot_settled || !head.screenshot_settled {
                 Status::Inconclusive
-            } else if left.digest != right.digest {
-                Status::Changed
-            } else {
+            } else if left.digest == right.digest
+                || (tolerance > 0 && left.within_tolerance(right, tolerance)?)
+            {
                 Status::Same
+            } else {
+                Status::Changed
             };
             PositionDifference::Paired(status, changes)
         }
-    }
+    })
 }
 
 fn difference(
@@ -189,8 +191,8 @@ pub fn compare(
         .checks
         .iter()
         .zip(&head.checks)
-        .map(|(left, right)| compare_position(left, right))
-        .collect();
+        .map(|(left, right)| compare_position(left, right, head.tolerance))
+        .collect::<io::Result<_>>()?;
     let mut contexts = BTreeMap::new();
     let mut states = BTreeMap::new();
     let mut edges = BTreeMap::new();

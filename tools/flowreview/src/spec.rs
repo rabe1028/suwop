@@ -590,6 +590,8 @@ struct RawProfile {
     launch: Vec<String>,
     #[serde(default)]
     mask: Vec<PixelRect>,
+    #[serde(default)]
+    tolerance: u8,
 }
 
 impl RawProfile {
@@ -614,6 +616,7 @@ impl RawProfile {
             status_bar_time: self.status_bar_time,
             launch: self.launch,
             mask: self.mask,
+            tolerance: self.tolerance,
         }
     }
 }

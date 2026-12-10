@@ -1,4 +1,4 @@
-use crate::support::{Flows, context, profile};
+use crate::support::{Flows, context, profile, profiles_with_tolerance};
 use flowreview::diagnostic::{Diagnostic, Problem};
 use flowreview::model::{
     Context, ContextId, EdgeKey, Matcher, MatcherFields, ProfileId, Spec, StateRef,
@@ -42,6 +42,14 @@ transitions:
 
 fn shop() -> Flows {
     Flows::with(&[("shop.yaml", SHOP), ("account.yaml", ACCOUNT)])
+}
+
+#[test]
+fn screenshot_tolerance_does_not_change_the_plan_digest() {
+    let flows = shop();
+    let digest = flows.plan_digest("phone", None);
+    std::fs::write(flows.file("profiles.yaml"), profiles_with_tolerance("2")).unwrap();
+    assert_eq!(flows.plan_digest("phone", None), digest);
 }
 
 fn plan_for(spec: &Spec, context_id: &str, profile_id: &str) -> Plan {

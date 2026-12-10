@@ -356,6 +356,8 @@ function inspect(key) {
       "Gray rectangles are masked by the profile and excluded from the comparison.",
       "secondary",
     ));
+  if (data.head.tolerance_note)
+    screenshots.append(el("p", data.head.tolerance_note, "secondary"));
   const capIndex = state
     ? index
     : data.states.findIndex(

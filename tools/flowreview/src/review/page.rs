@@ -113,8 +113,14 @@ fn shots(
 }
 
 fn run_data(run: &Run, shots: &BTreeMap<usize, String>) -> Value {
+    let tolerance_note = (run.tolerance != 0).then(|| {
+        format!(
+            "Screenshot comparison allows a difference of up to {} per pixel channel.",
+            run.tolerance
+        )
+    });
     json!({ "app": run.provenance.app_sha, "runner": run.provenance.runner_sha, "profile": run.provenance.profile,
-        "mask": run.mask, "checks": run.checks, "shots": shots })
+        "mask": run.mask, "tolerance_note": tolerance_note, "checks": run.checks, "shots": shots })
 }
 
 pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(), Box<dyn Error>> {

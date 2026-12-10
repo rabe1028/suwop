@@ -9,6 +9,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use zune_png::PngDecoder;
+use zune_png::error::PngDecodeErrors;
+use zune_png::zune_core::bytestream::ZCursor;
+use zune_png::zune_core::options::DecoderOptions;
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
     let bytes =
@@ -42,9 +46,120 @@ pub(super) struct Capture {
     pub tree: Tree,
 }
 
+const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+// Not every chunk: zune-png inflates iCCP and zTXt metadata without a limit.
+const SAMPLE_CHUNKS: [&[u8; 4]; 5] = [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"];
+
+#[derive(PartialEq, Eq)]
+struct PngHeader {
+    width: u32,
+    height: u32,
+    depth: u8,
+    color: u8,
+}
+
+struct SamplePng {
+    header: PngHeader,
+    bytes: Vec<u8>,
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())
+        })
+    })
+}
+
+fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
+    let mut rest = bytes.strip_prefix(&PNG_SIGNATURE).ok_or("not a PNG")?;
+    let mut kept = PNG_SIGNATURE.to_vec();
+    let mut header = None;
+    loop {
+        let (length, _) = rest.split_first_chunk::<4>().ok_or("truncated PNG chunk")?;
+        let size = usize::try_from(u32::from_be_bytes(*length))
+            .ok()
+            .and_then(|length| length.checked_add(12))
+            .ok_or("PNG chunk too long")?;
+        let (chunk, next) = rest.split_at_checked(size).ok_or("truncated PNG chunk")?;
+        let (kind_and_data, crc) = chunk
+            .get(4..)
+            .and_then(<[u8]>::split_last_chunk::<4>)
+            .ok_or("truncated PNG chunk")?;
+        let kind = kind_and_data.get(..4).ok_or("truncated PNG chunk")?;
+        // Not only the kept chunks: a dropped chunk is still part of the file that must be intact.
+        if crc32(kind_and_data) != u32::from_be_bytes(*crc) {
+            return Err("PNG chunk CRC mismatch".into());
+        }
+        if (kind == b"IHDR") == header.is_some() {
+            return Err("PNG must start with exactly one header".into());
+        }
+        if kind == b"IHDR" {
+            let data: &[u8; 13] = chunk
+                .get(8..21)
+                .and_then(|data| data.try_into().ok())
+                .filter(|_| size == 25)
+                .ok_or("invalid PNG header")?;
+            let [w0, w1, w2, w3, h0, h1, h2, h3, depth, color, ..] = *data;
+            header = Some(PngHeader {
+                width: u32::from_be_bytes([w0, w1, w2, w3]),
+                height: u32::from_be_bytes([h0, h1, h2, h3]),
+                depth,
+                color,
+            });
+        }
+        if SAMPLE_CHUNKS.iter().any(|sample| sample.as_slice() == kind) {
+            kept.extend_from_slice(chunk);
+        }
+        // Not past IEND: zune-png stops there, so a later chunk must not change the header.
+        if kind == b"IEND" {
+            break;
+        }
+        rest = next;
+    }
+    Ok(SamplePng {
+        header: header.ok_or("missing PNG header")?,
+        bytes: kept,
+    })
+}
+
+fn decode_samples(png: &SamplePng) -> Result<Vec<u8>, PngDecodeErrors> {
+    // Not png_set_add_alpha_channel: in zune-png 0.5.2 it overwrites the alpha that tRNS sets for RGB and gray.
+    let options = DecoderOptions::default()
+        .png_set_confirm_crc(true)
+        .inflate_set_confirm_adler(true);
+    let mut decoder = PngDecoder::new_with_options(ZCursor::new(png.bytes.as_slice()), options);
+    decoder.decode_headers()?;
+    let size = decoder
+        .output_buffer_size()
+        .ok_or("invalid PNG sample count")?;
+    let mut samples = vec![0; size];
+    decoder.decode_into(&mut samples)?;
+    Ok(samples)
+}
+
+fn with_opaque_alpha(samples: &[u8], channels: usize) -> Vec<u8> {
+    samples
+        .chunks_exact(channels)
+        .flat_map(|pixel| pixel.iter().copied().chain([u8::MAX]))
+        .collect()
+}
+
+fn with_same_channels(left: Vec<u8>, right: Vec<u8>, pixels: usize) -> (Vec<u8>, Vec<u8>) {
+    let (left_channels, right_channels) = (left.len() / pixels, right.len() / pixels);
+    if left_channels > 0 && left_channels + 1 == right_channels {
+        (with_opaque_alpha(&left, left_channels), right)
+    } else if right_channels > 0 && right_channels + 1 == left_channels {
+        (left, with_opaque_alpha(&right, right_channels))
+    } else {
+        (left, right)
+    }
+}
+
 impl Capture {
     pub(super) fn png(&self) -> io::Result<Vec<u8>> {
-        let bytes = fs::read(&self.shot)?;
+        let bytes = fs::read(&self.shot)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", self.shot.display())))?;
         if hex_digest(&bytes) != self.digest {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -52,6 +167,41 @@ impl Capture {
             ));
         }
         Ok(bytes)
+    }
+
+    fn decoding<T>(&self, result: Result<T, PngDecodeErrors>) -> io::Result<T> {
+        result.map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {e}", self.shot.display()),
+            )
+        })
+    }
+
+    pub(super) fn within_tolerance(&self, other: &Self, tolerance: u8) -> io::Result<bool> {
+        let (left_bytes, right_bytes) = (self.png()?, other.png()?);
+        let left = self.decoding(sample_png(&left_bytes))?;
+        let right = other.decoding(sample_png(&right_bytes))?;
+        if left.header != right.header || left.header.depth != 8 {
+            return Ok(false);
+        }
+        let Some(pixels) =
+            usize::try_from(u64::from(left.header.width) * u64::from(left.header.height))
+                .ok()
+                .filter(|&pixels| pixels > 0)
+        else {
+            return Ok(false);
+        };
+        let (left_samples, right_samples) = with_same_channels(
+            self.decoding(decode_samples(&left))?,
+            other.decoding(decode_samples(&right))?,
+            pixels,
+        );
+        Ok(left_samples.len() == right_samples.len()
+            && left_samples
+                .iter()
+                .zip(&right_samples)
+                .all(|(a, b)| a.abs_diff(*b) <= tolerance))
     }
 }
 
@@ -76,6 +226,7 @@ pub struct Run {
     pub plan_digest: String,
     pub provenance: Provenance,
     pub mask: Vec<PixelRect>,
+    pub tolerance: u8,
     pub checks: Vec<Check>,
     pub(super) states: BTreeMap<StateRef, Vec<usize>>,
     pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
@@ -152,6 +303,7 @@ impl Run {
             plan_digest: trace.plan_digest,
             provenance: trace.provenance,
             mask: profile.mask.clone(),
+            tolerance: profile.tolerance,
             checks: Vec::new(),
             states: BTreeMap::new(),
             edges: BTreeMap::new(),
