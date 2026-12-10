@@ -1292,6 +1292,82 @@ fn known_date_baseline(
 }
 
 #[test]
+fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<(), String> {
+    use crux_core::App as _;
+    use suwop_core::app::PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    let mut state = fixture_state(Provider::Apple, ScanAccess::Full);
+    let photo = &state.snapshots[0].assets[0];
+    let key = photo.key.clone();
+    let record = known_date_baseline(std::slice::from_ref(photo))?;
+    let operation_id = record.id.clone();
+    let edit = record.edit.clone();
+    state.metadata_operations = vec![record];
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        let mut model = Model {
+            ready: true,
+            state: state.clone(),
+            ..Model::default()
+        };
+        model.set_persistence_uncertain(reason, true);
+        let view = Suwop.view(&model);
+        let target = view
+            .metadata_targets
+            .values()
+            .flatten()
+            .next()
+            .ok_or("metadata target")?;
+        assert_eq!(target.disabled_reason.is_some(), denied, "{reason:?}");
+        assert_eq!(target.can_remove_location, !denied, "{reason:?}");
+        let editor = view
+            .editing_targets
+            .values()
+            .flatten()
+            .next()
+            .ok_or("editing target")?;
+        assert_eq!(editor.disabled_reason.is_some(), denied, "{reason:?}");
+        assert_eq!(view.metadata_operations.len(), 1);
+        assert_eq!(
+            view.metadata_restore_availability.is_empty(),
+            denied,
+            "{reason:?}"
+        );
+        for event in [
+            Event::EditMetadata {
+                keys: vec![key.clone()],
+                edit: edit.clone(),
+                id: ID.into(),
+            },
+            Event::EditImage {
+                key: key.clone(),
+                id: ID.into(),
+            },
+            Event::RestoreMetadata {
+                id: ID.into(),
+                operation_id: operation_id.clone(),
+                original: false,
+            },
+            Event::RestoreMetadata {
+                id: ID.into(),
+                operation_id: operation_id.clone(),
+                original: true,
+            },
+        ] {
+            let _command = Suwop.update(event, &mut model);
+            assert_eq!(model.busy, !denied, "{reason:?}");
+            model.busy = false;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn immich_missing_original_location_is_explained_before_undo_and_never_submitted()
 -> Result<(), String> {
     use suwop_core::metadata::{MetadataEdit, restore_availability};

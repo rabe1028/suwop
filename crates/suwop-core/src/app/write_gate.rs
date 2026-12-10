@@ -30,8 +30,6 @@ choices! {
         BeforeProtectionMutation,
         LibraryWorkflow,
         LibraryAllowedWhileUncertain,
-        AppleHideOffer,
-        TransferOffer,
         ProtectionMutation,
         ProtectionRecovery,
         ArchiveMutation,
@@ -40,13 +38,11 @@ choices! {
         VisibilityMutation,
         VisibilityInspect,
         VisibilityRecovery,
-        VisibilityRecoveryOffer,
         LockedMembership,
         LockedMedia,
         LockedLiveMetadata,
         LivePlacementPrepare,
         LivePlacementRecovery,
-        LivePlacementHistoryOffer,
         OrdinaryLiveProof,
         LiveResources,
         OrdinarySelected,
@@ -89,7 +85,6 @@ impl WriteGate {
         let exempt: &[_] = match gate {
             Gate::AppleScanPreview
             | Gate::LibraryWorkflow
-            | Gate::TransferOffer
             | Gate::ArchiveMutation
             | Gate::ArchiveInspect
             | Gate::VisibilityMutation
@@ -99,10 +94,10 @@ impl WriteGate {
             Gate::BeforeProtectionMutation | Gate::VisibilityInspect | Gate::LockedMedia => {
                 &[ProtectionMembership, ImmichArchive, ImmichLivePlacement]
             }
-            Gate::AppleHideOffer | Gate::ProtectionMutation | Gate::LockedMembership => {
+            Gate::ProtectionMutation | Gate::LockedMembership => {
                 &[ImmichVisibility, ImmichArchive, ImmichLivePlacement]
             }
-            Gate::ProtectionRecovery | Gate::ArchiveRecovery | Gate::VisibilityRecoveryOffer => &[
+            Gate::ProtectionRecovery | Gate::ArchiveRecovery => &[
                 ProtectionMembership,
                 ImmichVisibility,
                 ImmichArchive,
@@ -113,9 +108,6 @@ impl WriteGate {
             }
             Gate::LockedLiveMetadata | Gate::LivePlacementPrepare | Gate::LivePlacementRecovery => {
                 &[ProtectionMembership, ImmichArchive]
-            }
-            Gate::LivePlacementHistoryOffer => {
-                &[ProtectionMembership, ImmichVisibility, ImmichArchive]
             }
             Gate::OrdinaryLiveProof => &[ImmichArchive],
             Gate::LibraryAllowedWhileUncertain => return false,
@@ -142,8 +134,6 @@ mod tests {
             (BeforeProtectionMutation, &[M, A, L]),
             (LibraryWorkflow, &[A, L]),
             (LibraryAllowedWhileUncertain, PersistenceUncertainty::ALL),
-            (AppleHideOffer, &[V, A, L]),
-            (TransferOffer, &[A, L]),
             (ProtectionMutation, &[V, A, L]),
             (ProtectionRecovery, &[M, V, A, L]),
             (ArchiveMutation, &[A, L]),
@@ -152,13 +142,11 @@ mod tests {
             (VisibilityMutation, &[A, L]),
             (VisibilityInspect, &[M, A, L]),
             (VisibilityRecovery, &[M, V, L]),
-            (VisibilityRecoveryOffer, &[M, V, A, L]),
             (LockedMembership, &[V, A, L]),
             (LockedMedia, &[M, A, L]),
             (LockedLiveMetadata, &[M, A]),
             (LivePlacementPrepare, &[M, A]),
             (LivePlacementRecovery, &[M, A]),
-            (LivePlacementHistoryOffer, &[M, V, A]),
             (OrdinaryLiveProof, &[A]),
             (LiveResources, &[A, L]),
             (OrdinarySelected, &[A, L]),

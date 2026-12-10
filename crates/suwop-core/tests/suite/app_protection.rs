@@ -360,15 +360,15 @@ fn successful_protection_preserves_canonical_sources_but_ordinary_operations_sta
 }
 
 #[test]
-fn apple_hide_admission_preserves_the_existing_uncertainty_exemptions() {
+fn apple_hide_offer_matches_dispatch_under_each_uncertainty() {
     use PersistenceUncertainty::{
         ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
     };
-    for (reason, offered, denied) in [
-        (ProtectionMembership, false, true),
-        (ImmichVisibility, true, true),
-        (ImmichArchive, true, false),
-        (ImmichLivePlacement, true, false),
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
     ] {
         let state = saved();
         let key = state.snapshots[0].assets[0].key.clone();
@@ -380,7 +380,7 @@ fn apple_hide_admission_preserves_the_existing_uncertainty_exemptions() {
         model.set_persistence_uncertain(reason, true);
         assert_eq!(
             Suwop.view(&model).apple_visibility_hide_keys.contains(&key),
-            offered,
+            !denied,
             "{reason:?}"
         );
         let _command = Suwop.update(
@@ -392,6 +392,61 @@ fn apple_hide_admission_preserves_the_existing_uncertainty_exemptions() {
         );
         assert_eq!(model.busy, !denied, "{reason:?}");
         assert_eq!(model.error.is_some(), denied, "{reason:?}");
+    }
+}
+
+#[test]
+fn apple_visibility_history_offers_match_dispatch_under_each_uncertainty() {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    use suwop_core::apple_visibility::{
+        AppleVisibilityOperation, VisibilityAction, VisibilityOutcome, VisibilityTarget,
+    };
+    let mut state = saved();
+    let key = state.snapshots[0].assets[0].key.clone();
+    state
+        .apple_visibility_operations
+        .push(AppleVisibilityOperation {
+            id: ENTRY.into(),
+            scope: key.scope.clone(),
+            action: VisibilityAction::Hide,
+            outcome: VisibilityOutcome::Applied,
+            targets: vec![VisibilityTarget {
+                key,
+                witness_digest: "a".repeat(64),
+                observation: None,
+            }],
+        });
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        let mut model = Model {
+            state: state.clone(),
+            ready: true,
+            ..Model::default()
+        };
+        model.set_persistence_uncertain(reason, true);
+        let history = Suwop.view(&model).state.apple_visibility_operations;
+        assert_eq!(history[0].can_inspect, !denied, "{reason:?}");
+        assert_eq!(history[0].can_unhide, !denied, "{reason:?}");
+        for event in [
+            Event::InspectAppleVisibility {
+                record_id: ENTRY.into(),
+            },
+            Event::UnhideApple {
+                record_id: ENTRY.into(),
+                id: OPERATION.into(),
+            },
+        ] {
+            let _command = Suwop.update(event, &mut model);
+            assert_eq!(model.busy, !denied, "{reason:?}");
+            assert_eq!(model.error.is_some(), denied, "{reason:?}");
+            model.busy = false;
+        }
     }
 }
 

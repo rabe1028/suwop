@@ -56,6 +56,13 @@ pub(crate) fn gate_write_hint(
         hint.can_show_archive = false;
     }
 }
+
+pub(crate) fn unavailable_write_hint(hint: &mut ImmichVisibilityActionHint) {
+    hint.reason
+        .get_or_insert(ImmichVisibilityUnsupportedReason::Unavailable);
+    gate_write_hint(hint, ImmichVisibilityWriteAvailability::Unsupported);
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -180,7 +187,7 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
     ImmichVisibilityView {
         persistence_uncertain: uncertain,
         can_recover: uncertain
-            && !model.write_gate().blocks(Gate::VisibilityRecoveryOffer)
+            && !model.write_gate().blocks(Gate::VisibilityRecovery)
             && authorized.is_some()
             && !model.busy,
         scene_id: authorized.as_ref().map(|c| c.scene_id.clone()),
@@ -225,6 +232,12 @@ pub(crate) fn actions_for_public(
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichVisibilityActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
+    let available = mutation_available(model);
+    let supported = crate::immich_locked::write_supported(model);
+    let session = model.session.as_ref();
+    let verification = session
+        .is_some_and(|s| (s.version.major, s.version.minor, s.version.patch) == (3, 3, 3))
+        && !crate::immich_locked::write_checked(model);
     public
         .snapshots
         .iter()
@@ -234,16 +247,16 @@ pub(crate) fn actions_for_public(
         .filter(|asset| access.can_operate(&asset.key))
         .map(|asset| {
             let mut action = hint(asset, false);
-            let supported = crate::immich_locked::write_supported(model);
-            let verification = model
-                .session
-                .as_ref()
-                .is_some_and(|s| (s.version.major, s.version.minor, s.version.patch) == (3, 3, 3));
+            let current_scope = session.is_some_and(|s| s.scope == asset.key.scope);
+            if !available || !current_scope {
+                unavailable_write_hint(&mut action);
+                return action;
+            }
             gate_write_hint(
                 &mut action,
                 if supported {
                     ImmichVisibilityWriteAvailability::Supported
-                } else if verification && !crate::immich_locked::write_checked(model) {
+                } else if verification {
                     ImmichVisibilityWriteAvailability::VerificationRequired
                 } else {
                     ImmichVisibilityWriteAvailability::Unsupported
@@ -813,6 +826,27 @@ fn preparation_failed(model: &mut Model, message: String) {
     model.immich_archive.active_operation = None;
 }
 
+pub(crate) fn mutation_available(model: &Model) -> bool {
+    !model.busy
+        && model.ready
+        && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
+        && !model.write_gate().blocks(Gate::VisibilityMutation)
+}
+
+pub(crate) fn mutation_key_available(model: &Model, key: &AssetKey, scope: &str) -> bool {
+    key.scope == scope
+        && key.provider == crate::domain::Provider::Immich
+        && !crate::immich_live_writes::fences(&model.state, key)
+        && !model.state.protected_entries.iter().any(|e| e.key == *key)
+        && !model.protection.denied.contains(key)
+        && !model.state.immich_visibility_operations.iter().any(|o| {
+            o.key == *key
+                && (o.selected_observation.is_some()
+                    || o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
+                        && o.observation.is_none())
+        })
+}
+
 pub(crate) fn capture_authority(
     model: &Model,
     key: &AssetKey,
@@ -821,26 +855,12 @@ pub(crate) fn capture_authority(
     scene_id: &str,
     reserved: bool,
 ) -> Option<crate::immich_archive::VisibilityAuthority> {
-    if model.busy
-        || !model.ready
-        || model.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        || crate::immich_live_writes::fences(&model.state, key)
-        || model.write_gate().blocks(Gate::VisibilityMutation)
-    {
+    if !mutation_available(model) {
         return None;
     }
     let capability = crate::immich_locked::visibility_session(model, grant_id, scene_id)?;
     if !crate::immich_locked::write_supported(model)
-        || key.scope != capability.scope()
-        || key.provider != crate::domain::Provider::Immich
-        || model.state.protected_entries.iter().any(|e| e.key == *key)
-        || model.protection.denied.contains(key)
-        || model.state.immich_visibility_operations.iter().any(|o| {
-            o.key == *key
-                && (o.selected_observation.is_some()
-                    || o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
-                        && o.observation.is_none())
-        })
+        || !mutation_key_available(model, key, capability.scope())
         || crate::apple_visibility::valid_operation_id(operation_id).is_err()
         || model
             .state

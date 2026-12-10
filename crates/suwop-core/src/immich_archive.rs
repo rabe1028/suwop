@@ -166,16 +166,20 @@ pub fn view(model: &Model) -> ImmichArchiveView {
                 .write_gate()
                 .is_uncertain(PersistenceUncertainty::ImmichArchive)
             && !model.write_gate().blocks(Gate::ArchiveRecovery)
-            && !model.busy,
+            && model
+                .immich_archive
+                .scene_id
+                .as_deref()
+                .is_some_and(|scene| can_acquire_owner(model, scene)),
         status: active
             .then(|| model.immich_durable.archive.message.clone())
             .flatten(),
     }
 }
-// Shared durable prerequisites for the advisory destination and mutation entry.
-// Busy/scene ownership and operation IDs remain request-specific.
-fn durable_state_available(model: &Model) -> bool {
+fn mutation_available(model: &Model) -> bool {
     model.ready
+        && !model.busy
+        && !model.immich_archive.working
         && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
         && !model.write_gate().blocks(Gate::ArchiveMutation)
 }
@@ -192,6 +196,7 @@ pub(crate) fn actions_for_public(
     state: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichArchiveActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
+    let available = mutation_available(model);
     state
         .snapshots
         .iter()
@@ -206,7 +211,7 @@ pub(crate) fn actions_for_public(
                 Some(ImmichVisibility::Archive) => Some(ImmichArchiveDestination::Timeline),
                 _ => None,
             };
-            if !durable_state_available(model) {
+            if !available {
                 reason =
                     Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unavailable);
             }
@@ -497,12 +502,14 @@ pub(crate) fn invalidate(model: &mut Model) {
         .fetch_add(1, Ordering::SeqCst);
     model.immich_archive.active_operation = None;
 }
+fn can_acquire_owner(model: &Model, scene: &str) -> bool {
+    model.session.is_some()
+        && model.immich_archive.active_scenes.contains(scene)
+        && !model.busy
+        && !model.immich_archive.working
+}
 fn acquire_owner(model: &mut Model, scene: &str) -> bool {
-    if model.session.is_none()
-        || !model.immich_archive.active_scenes.contains(scene)
-        || model.busy
-        || model.immich_archive.working
-    {
+    if !can_acquire_owner(model, scene) {
         return false;
     }
     if model.immich_archive.scene_id.as_deref() != Some(scene) {
@@ -614,8 +621,7 @@ pub(crate) fn capture_authority(
     scene: &str,
     reserved: bool,
 ) -> Option<VisibilityAuthority> {
-    if model.busy
-        || !durable_state_available(model)
+    if !mutation_available(model)
         || crate::immich_visibility::fences(&model.state, key)
         || crate::apple_visibility::valid_operation_id(id).is_err()
         || model.state.immich_visibility_operations.iter().any(|o| {
@@ -628,7 +634,6 @@ pub(crate) fn capture_authority(
         || !allowed(model, key)
         || model.session.is_none()
         || !model.immich_archive.active_scenes.contains(scene)
-        || model.immich_archive.working
     {
         return None;
     }

@@ -241,6 +241,17 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
         _ => None,
     }
 }
+fn placement_idle(model: &Model) -> bool {
+    model.ready
+        && !model.busy
+        && model.live_placement.work.is_none()
+        && model.live_placement.recovery.is_none()
+}
+
+fn prepare_available(model: &Model) -> bool {
+    placement_idle(model) && !model.write_gate().blocks(Gate::LivePlacementPrepare)
+}
+
 fn begin(
     model: &mut Model,
     mut parents: Vec<AssetKey>,
@@ -251,14 +262,10 @@ fn begin(
     explicit: Option<Explicit>,
 ) -> Command<Effect, Event> {
     parents.sort();
-    if model.busy
-        || !model.ready
+    if !prepare_available(model)
         || parents.is_empty()
         || parents.len() > 16
         || parents.windows(2).any(|p| p[0] == p[1])
-        || model.live_placement.work.is_some()
-        || model.live_placement.recovery.is_some()
-        || model.write_gate().blocks(Gate::LivePlacementPrepare)
         || crate::immich::valid_id(&batch_id).is_err()
     {
         return Command::done();

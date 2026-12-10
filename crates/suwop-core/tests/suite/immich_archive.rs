@@ -749,6 +749,48 @@ fn indeterminate_intent_disables_hint_until_exact_state_recovery() -> Result<(),
 }
 
 #[test]
+fn archive_and_transfer_offers_match_dispatch_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        let mut m = model()?;
+        m.set_persistence_uncertain(reason, true);
+        let (c, _) = started(m)?;
+        let view = c.view();
+        assert_eq!(view.can_transfer, !denied, "{reason:?}");
+        assert_eq!(
+            view.immich_archive_actions[0].to.is_none(),
+            denied,
+            "{reason:?}"
+        );
+        assert_eq!(
+            c.process_event(prepare(ID, ImmichArchiveDestination::Archive))
+                .is_empty(),
+            denied,
+            "{reason:?}"
+        );
+        let mut m = model()?;
+        m.set_persistence_uncertain(reason, true);
+        let c = Core::new_with(Suwop, m);
+        let _effects = c.process_event(Event::CopyTo {
+            keys: vec![key()],
+            destination: Provider::Apple,
+            intent: suwop_core::domain::TransferIntent::Copy,
+            id: ID.into(),
+            now: 1.0,
+        });
+        assert_eq!(c.view().busy, !denied, "{reason:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_validation()
 -> Result<(), String> {
     for ready in [false, true] {
