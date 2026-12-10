@@ -211,6 +211,16 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_bar_time: Option<String>,
     pub launch: Vec<String>,
+    pub mask: Vec<PixelRect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Profile {

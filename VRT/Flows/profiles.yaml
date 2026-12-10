@@ -1,3 +1,5 @@
 toolchain: ../environment.json
 profiles:
-  iphone-ax3-ja: {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41}
+  iphone-ax3-ja:
+    {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}]}

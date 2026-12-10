@@ -1,5 +1,7 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
+import ImageIO
 import XCTest
 
 final class FlowReviewRunner: XCTestCase {
@@ -31,7 +33,7 @@ final class FlowReviewRunner: XCTestCase {
         let output = try Output(directory: URL(fileURLWithPath: outDirectory, isDirectory: true))
         var paths: [PathTrace] = []
         for path in plan.paths {
-            try paths.append(walk(path, probes: plan.probes, output: output))
+            try paths.append(walk(path, probes: plan.probes, mask: plan.profile.mask, output: output))
         }
         let trace = Trace(
             version: 1,
@@ -44,11 +46,13 @@ final class FlowReviewRunner: XCTestCase {
         try output.write(trace, to: "trace.json")
     }
 
-    @MainActor private func walk(_ path: PlannedPath, probes: [Matcher], output: Output) throws -> PathTrace {
+    @MainActor private func walk(
+        _ path: PlannedPath, probes: [Matcher], mask: [PixelRect], output: Output
+    ) throws -> PathTrace {
         let app = XCUIApplication()
         app.launchArguments = path.launch
         app.launch()
-        let screen = Screen(app: app, probes: probes, output: output)
+        let screen = Screen(app: app, probes: probes, mask: mask, output: output)
         let launch = try screen.arrive(at: path.arrive, timeout: Timeout.launch, name: "\(path.id)-0")
         var stopped = launch.outcome != .arrived
         var steps: [StepTrace] = []
@@ -110,19 +114,57 @@ private enum Timeout {
     return true
 }
 
-@MainActor private func stillScreenshot(sample: () -> Data) -> (data: Data, settled: Bool) {
-    var shot = sample()
-    let settled = poll(Timeout.settle) {
-        let next = sample()
-        defer { shot = next }
-        return next == shot
+@MainActor private func stillScreenshot(sample: () throws -> Data) throws -> (data: Data, settled: Bool) {
+    var shot = try sample()
+    let deadline = ProcessInfo.processInfo.systemUptime + Timeout.settle
+    while true {
+        let next = try sample()
+        if next == shot {
+            return (shot, true)
+        }
+        shot = next
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return (shot, false) }
+        Thread.sleep(forTimeInterval: 0.25)
     }
-    return (shot, settled)
+}
+
+private struct PixelRect: Decodable {
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+}
+
+private func masking(_ png: Data, with mask: [PixelRect]) throws -> Data {
+    guard !mask.isEmpty else { return png }
+    guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(
+              data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          )
+    else { throw RunnerFailure(description: "The screenshot could not be decoded for masking") }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+    for rect in mask {
+        context.fill(CGRect(x: rect.x, y: image.height - rect.y - rect.height, width: rect.width, height: rect.height))
+    }
+    let output = NSMutableData()
+    guard let masked = context.makeImage(),
+          let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil)
+    else { throw RunnerFailure(description: "The masked screenshot could not be encoded") }
+    CGImageDestinationAddImage(destination, masked, nil)
+    guard CGImageDestinationFinalize(destination) else {
+        throw RunnerFailure(description: "The masked screenshot could not be encoded")
+    }
+    return output as Data
 }
 
 private struct Plan: Decodable {
     struct Profile: Decodable {
         let id: String
+        let mask: [PixelRect]
     }
 
     let version: Int
@@ -412,6 +454,7 @@ private extension Matcher {
 @MainActor private struct Screen {
     let app: XCUIApplication
     let probes: [Matcher]
+    let mask: [PixelRect]
     let output: Output
 
     func arrive(at identify: Identify, timeout: TimeInterval, name: String) throws -> Arrival {
@@ -424,7 +467,7 @@ private extension Matcher {
 
     func capture(_ name: String) throws -> Snapshot? {
         guard app.state == .runningForeground else { return nil }
-        let shot = stillScreenshot { app.screenshot().pngRepresentation }
+        let shot = try stillScreenshot { try masking(app.screenshot().pngRepresentation, with: mask) }
         guard let root = tree() else { return nil }
         let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json", settled: shot.settled)
         try output.write(Tree(root: root, probes: probes.map { $0.probe(in: app) }), to: snapshot.tree)

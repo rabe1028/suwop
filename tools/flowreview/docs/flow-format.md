@@ -42,6 +42,7 @@ A profile has these keys:
 | `appearance` | `light` or `dark` | No | `light` | Appearance trait |
 | `status_bar_time` | String | No | | Time that the capture shows in the status bar |
 | `launch` | List of strings | No | `[]` | Launch arguments that follow each entry's arguments |
+| `mask` | List of `{x, y, width, height}` | No | `[]` | Screenshot rectangles in pixels, from the top left, that the runner paints gray before it compares or saves a screenshot. Each value is a non-negative integer. |
 
 ## Toolchain file
 
@@ -211,7 +212,7 @@ The plan covers every transition that the profile keeps in every context, or in 
 {
 	"version": 1,
 	"contexts": ["immich-pin"],
-	"profile": {"id": "iphone-ax3-ja", "platform": "ios", "language": "ja", "region": "JP", "text_size": "AX3", "appearance": "light", "status_bar_time": "9:41", "launch": ["--large-text"]},
+	"profile": {"id": "iphone-ax3-ja", "platform": "ios", "language": "ja", "region": "JP", "text_size": "AX3", "appearance": "light", "status_bar_time": "9:41", "launch": ["--large-text"], "mask": [{"x": 380, "y": 2576, "width": 446, "height": 30}]},
 	"toolchain": {"xcode": "27.2", "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-2", "device": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"},
 	"probes": [],
 	"paths": [{

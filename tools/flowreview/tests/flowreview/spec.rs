@@ -2,7 +2,7 @@ use crate::support::{Flows, context, id, labelled, locate, profile};
 use flowreview::diagnostic::{ActionProblem, Diagnostic, Problem};
 use flowreview::model::{
     Action, ContextId, Direction, EdgeKey, EntryRoute, IdKind, InvalidId, Matcher, MatcherFields,
-    ProfileId, Role, StateId, StateRef, TraitKey,
+    PixelRect, ProfileId, Role, StateId, StateRef, TraitKey,
 };
 
 fn state(text: &str) -> StateRef {
@@ -116,6 +116,33 @@ transitions:
         profile(&spec, "phone").status_bar_time.as_deref(),
         Some("9:41")
     );
+    assert_eq!(profile(&spec, "mac").mask, []);
+}
+
+#[test]
+fn reads_a_screenshot_mask_and_rejects_a_misspelled_side() {
+    let profiles = |mask: &str| {
+        format!(
+            "toolchain: toolchain.json\nprofiles:\n  phone: {{platform: ios, language: ja, region: JP, text_size: L, mask: [{mask}]}}\n"
+        )
+    };
+    let good = profiles("{x: 380, y: 2576, width: 446, height: 30}");
+    let flows = Flows::with(&[("home.yaml", HOME), ("profiles.yaml", &good)]);
+    assert_eq!(
+        profile(&flows.load(), "phone").mask,
+        [PixelRect {
+            x: 380,
+            y: 2576,
+            width: 446,
+            height: 30
+        }]
+    );
+    let bad = profiles("{x: 380, y: 2576, wdth: 446, height: 30}");
+    let flows = Flows::with(&[("home.yaml", HOME), ("profiles.yaml", &bad)]);
+    let errors = flows.errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].position, Some(locate(&bad, "wdth")));
+    assert!(matches!(&errors[0].problem, Problem::Yaml(message) if message.contains("wdth")));
 }
 
 const HOME: &str = "\

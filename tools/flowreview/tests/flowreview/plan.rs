@@ -414,7 +414,7 @@ transitions:
             "contexts": ["app"],
             "profile": {
                 "id": "mac", "platform": "macos", "language": "ja", "region": "JP",
-                "text_size": "L", "appearance": "light", "launch": []
+                "text_size": "L", "appearance": "light", "launch": [], "mask": []
             },
             "toolchain": {"xcode": "27.2", "runtime": "iOS-27-2", "device": "iPhone-17-Pro"},
             "probes": [],

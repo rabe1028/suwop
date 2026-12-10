@@ -115,16 +115,18 @@ An entry says how a run reaches a state from outside the context. `launch` start
 | Layer | Holds | Depends on the device | Place |
 | --- | --- | --- | --- |
 | Graph | Contexts, states, transitions, `identify`, `expect` | No. A `label` depends on the language. | Context files |
-| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments | Yes | `profiles.yaml` |
+| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments, screenshot mask | Yes | `profiles.yaml` |
 | Reach | Scrolling, native-menu paging, keyboard avoidance | Yes | The runner |
 
 ```yaml
 toolchain: ../environment.json
 profiles:
-  iphone-ax3-ja: {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41}
+  iphone-ax3-ja:
+    {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}]}
 ```
 
-The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one profile, on every context or on one. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific.
+The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one profile, on every context or on one. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific. A profile's `mask` lists screenshot rectangles, in pixels, that the runner paints gray before it compares or saves a screenshot. The simulator shows the home indicator after a launch and hides it a moment later, so one of six captures of the same app saved it on three screens that the other five saved without it. The status bar has `simctl status_bar`; the home indicator has no such switch, so suwop masks its strip.
 
 When `X` exists but is not hittable, the runner tries each reach tactic in order: scroll the enclosing scroll view, page a native menu, and swipe up a bounded number of times. The trace records the tactic that worked.
 
@@ -284,6 +286,7 @@ pub struct Profile {
 	pub appearance: Appearance,        // light, dark
 	pub status_bar_time: Option<String>,
 	pub launch: Vec<String>,
+	pub mask: Vec<PixelRect>,         // x, y, width, height in screenshot pixels
 }
 pub struct Context {
 	pub id: ContextId,
