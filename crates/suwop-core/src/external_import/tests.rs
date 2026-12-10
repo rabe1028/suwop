@@ -221,11 +221,15 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
         (ImmichLivePlacement, false),
     ] {
         model.set_persistence_uncertain(reason, true);
-        assert_eq!(
-            Suwop.view(&model).import_notices[0].can_inspect,
-            !denied,
-            "{reason:?}"
-        );
+        for busy in [false, true] {
+            model.busy = busy;
+            assert_eq!(
+                Suwop.view(&model).import_notices[0].can_inspect,
+                !denied,
+                "{reason:?}, busy={busy}"
+            );
+        }
+        model.busy = false;
         let _command = Suwop.update(Event::InspectImport { id: "item".into() }, &mut model);
         assert_eq!(model.busy, !denied, "{reason:?}");
         model.busy = false;

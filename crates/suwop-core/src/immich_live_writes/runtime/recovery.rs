@@ -72,7 +72,8 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
     }
 }
 pub(super) fn available(model: &Model) -> bool {
-    super::placement_idle(model)
+    model.ready
+        && super::placement_idle(model)
         && model.live_placement.held.is_empty()
         && !model.write_gate().blocks(Gate::LivePlacementRecovery)
 }

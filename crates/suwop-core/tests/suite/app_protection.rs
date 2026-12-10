@@ -430,9 +430,13 @@ fn apple_visibility_history_offers_match_dispatch_under_each_uncertainty() {
             ..Model::default()
         };
         model.set_persistence_uncertain(reason, true);
-        let history = Suwop.view(&model).state.apple_visibility_operations;
-        assert_eq!(history[0].can_inspect, !denied, "{reason:?}");
-        assert_eq!(history[0].can_unhide, !denied, "{reason:?}");
+        for busy in [false, true] {
+            model.busy = busy;
+            let history = Suwop.view(&model).state.apple_visibility_operations;
+            assert_eq!(history[0].can_inspect, !denied, "{reason:?}, busy={busy}");
+            assert_eq!(history[0].can_unhide, !denied, "{reason:?}, busy={busy}");
+        }
+        model.busy = false;
         for event in [
             Event::InspectAppleVisibility {
                 record_id: ENTRY.into(),

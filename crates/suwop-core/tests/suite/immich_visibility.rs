@@ -533,6 +533,66 @@ fn opened(protected: bool) -> Result<(Core<Suwop>, Shell), String> {
 }
 
 #[test]
+fn archive_and_pin_visibility_offers_survive_busy_but_dispatch_is_refused() -> Result<(), String> {
+    use suwop_core::{
+        domain::{LibrarySnapshot, ScanAccess},
+        immich_archive::ImmichArchiveDestination,
+        immich_visibility::{ImmichVisibility, ImmichVisibilityWriteAvailability},
+    };
+
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
+    model.state.snapshots = vec![LibrarySnapshot {
+        provider: Provider::Immich,
+        scope: key().scope,
+        assets: vec![native.record(&key().scope, None, None)],
+        access: ScanAccess::Full,
+        scanned_at: None,
+    }];
+    let c = Core::new_with(Suwop, model);
+    let mut shell = Shell::default();
+    shell.run(&c, open(GRANT))?;
+    activate_archive(&mut shell, &c)?;
+    let work = c.process_event(refresh());
+    assert!(!work.is_empty());
+    let view = c.view();
+    assert!(view.busy);
+    let archive = view.immich_archive_actions.first().ok_or("archive hint")?;
+    assert_eq!(archive.to, Some(ImmichArchiveDestination::Archive));
+    assert_eq!(archive.reason, None);
+    let hint = view
+        .immich_visibility_actions
+        .first()
+        .ok_or("PIN lock hint")?;
+    assert_eq!(
+        hint.write_availability,
+        ImmichVisibilityWriteAvailability::Supported
+    );
+    assert!(hint.can_lock);
+    assert_eq!(hint.reason, None);
+
+    let archive = Event::PrepareImmichArchive {
+        key: key(),
+        to: ImmichArchiveDestination::Archive,
+        operation_id: NEXT.into(),
+        scene_id: SCENE.into(),
+    };
+    assert!(c.process_event(archive.clone()).is_empty());
+    assert!(
+        c.process_event(prepare(OP, ImmichVisibility::Locked))
+            .is_empty()
+    );
+    assert!(
+        c.view().busy,
+        "the refused actions must not release existing work"
+    );
+    shell.drain(&c, work)?;
+    assert!(!c.view().busy);
+    assert!(!c.process_event(archive).is_empty());
+    Ok(())
+}
+
+#[test]
 fn pin_lock_offer_matches_prepare_under_each_uncertainty() -> Result<(), String> {
     use PersistenceUncertainty::{
         ImmichArchive, ImmichLivePlacement, ImmichVisibility as VisibilityUncertain,
@@ -1955,6 +2015,8 @@ fn drain_until(
     Err("expected effect boundary".into())
 }
 fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), String> {
+    use suwop_core::immich_visibility::ImmichVisibility;
+
     let c = core(false);
     let mut locked = asset();
     locked["visibility"] = json!("locked");
@@ -2000,25 +2062,26 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
         }),
         |op| matches!(op, ShellOperation::Persist(_)),
     )?;
-    let after = c.view().immich_locked_view;
+    let view = c.view();
+    assert!(view.busy);
+    let after = view.immich_locked_view;
     assert_eq!(after.image, before.image);
-    let mut entries = before.entries.ok_or("locked entries")?;
-    for entry in &mut entries {
+    let entries = before.entries.ok_or("locked entries")?;
+    assert!(!entries.is_empty());
+    for entry in &entries {
         assert!(
             entry.visibility_action.can_show_timeline && entry.visibility_action.can_show_archive
         );
-        entry.visibility_action.can_show_timeline = false;
-        entry.visibility_action.can_show_archive = false;
-        entry.visibility_action.write_availability =
-            suwop_core::immich_visibility::ImmichVisibilityWriteAvailability::Unsupported;
-        entry.visibility_action.reason =
-            Some(suwop_core::immich_visibility::ImmichVisibilityUnsupportedReason::Unavailable);
     }
     assert_eq!(
         serde_json::to_value(after.entries).map_err(|e| e.to_string())?,
         serde_json::to_value(entries).map_err(|e| e.to_string())?
     );
     assert_eq!(after.grant_id, before.grant_id);
+    assert!(
+        c.process_event(prepare(NEXT, ImmichVisibility::Timeline))
+            .is_empty()
+    );
     if pending {
         let Effect::Io(mut read) = held.remove(0);
         assert!(matches!(

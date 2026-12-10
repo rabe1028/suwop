@@ -8,7 +8,7 @@ use crate::{
 /// entered the ordinary catalog. Never exposes resource names, hashes or IDs.
 pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice> {
     let access = crate::privacy::ContentAccess::new(&model.state);
-    let can_inspect = !model.busy && !model.write_gate().blocks(Gate::LibraryWorkflow);
+    let can_inspect = !model.write_gate().blocks(Gate::LibraryWorkflow);
     model
         .state
         .external_imports

@@ -2012,7 +2012,7 @@ fn with_apple_visibility_availability(
     model: &Model,
     mut public: crate::privacy::PublishedLibrary,
 ) -> crate::privacy::PublishedLibrary {
-    if model.busy || model.write_gate().blocks(Gate::LibraryWorkflow) {
+    if model.write_gate().blocks(Gate::LibraryWorkflow) {
         for record in &mut public.apple_visibility_operations {
             record.can_inspect = false;
             record.can_unhide = false;

@@ -738,6 +738,15 @@ fn live_placement_candidate_matches_prepare_under_each_uncertainty() -> Result<(
             scanned_at: None,
         }];
         model.set_persistence_uncertain(reason, true);
+        model.busy = true;
+        assert_eq!(
+            crux_core::App::view(&Suwop, &model)
+                .live_placement_candidates
+                .contains(&key()),
+            !denied,
+            "{reason:?}, busy"
+        );
+        model.busy = false;
         let c = Core::new_with(Suwop, model);
         assert_eq!(
             c.view().live_placement_candidates.contains(&key()),

@@ -166,20 +166,20 @@ pub fn view(model: &Model) -> ImmichArchiveView {
                 .write_gate()
                 .is_uncertain(PersistenceUncertainty::ImmichArchive)
             && !model.write_gate().blocks(Gate::ArchiveRecovery)
+            && !model.busy
             && model
                 .immich_archive
                 .scene_id
                 .as_deref()
-                .is_some_and(|scene| can_acquire_owner(model, scene)),
+                .is_some_and(|scene| model.immich_archive.active_scenes.contains(scene)),
         status: active
             .then(|| model.immich_durable.archive.message.clone())
             .flatten(),
     }
 }
-fn mutation_available(model: &Model) -> bool {
+// Keep the hint stable during work. Capture checks transient admission separately.
+fn durable_state_available(model: &Model) -> bool {
     model.ready
-        && !model.busy
-        && !model.immich_archive.working
         && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
         && !model.write_gate().blocks(Gate::ArchiveMutation)
 }
@@ -196,7 +196,7 @@ pub(crate) fn actions_for_public(
     state: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichArchiveActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
-    let available = mutation_available(model);
+    let available = durable_state_available(model);
     state
         .snapshots
         .iter()
@@ -621,7 +621,9 @@ pub(crate) fn capture_authority(
     scene: &str,
     reserved: bool,
 ) -> Option<VisibilityAuthority> {
-    if !mutation_available(model)
+    if model.busy
+        || model.immich_archive.working
+        || !durable_state_available(model)
         || crate::immich_visibility::fences(&model.state, key)
         || crate::apple_visibility::valid_operation_id(id).is_err()
         || model.state.immich_visibility_operations.iter().any(|o| {

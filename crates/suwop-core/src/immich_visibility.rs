@@ -232,7 +232,7 @@ pub(crate) fn actions_for_public(
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichVisibilityActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
-    let available = mutation_available(model);
+    let available = durable_state_available(model);
     let supported = crate::immich_locked::write_supported(model);
     let session = model.session.as_ref();
     let verification = session
@@ -826,9 +826,8 @@ fn preparation_failed(model: &mut Model, message: String) {
     model.immich_archive.active_operation = None;
 }
 
-pub(crate) fn mutation_available(model: &Model) -> bool {
-    !model.busy
-        && model.ready
+pub(crate) fn durable_state_available(model: &Model) -> bool {
+    model.ready
         && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
         && !model.write_gate().blocks(Gate::VisibilityMutation)
 }
@@ -855,7 +854,7 @@ pub(crate) fn capture_authority(
     scene_id: &str,
     reserved: bool,
 ) -> Option<crate::immich_archive::VisibilityAuthority> {
-    if !mutation_available(model) {
+    if model.busy || !durable_state_available(model) {
         return None;
     }
     let capability = crate::immich_locked::visibility_session(model, grant_id, scene_id)?;

@@ -100,14 +100,10 @@ pub(crate) fn candidates(
     model: &Model,
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<AssetKey> {
-    if model.write_gate().blocks(Gate::LockedMembership) {
+    if !super::prepare_state_available(model) || model.write_gate().blocks(Gate::LockedMembership) {
         return vec![];
     }
-    let Some(session) = model
-        .session
-        .as_ref()
-        .filter(|_| super::prepare_available(model))
-    else {
+    let Some(session) = model.session.as_ref() else {
         return vec![];
     };
     public

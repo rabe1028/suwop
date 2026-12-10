@@ -242,14 +242,15 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
     }
 }
 fn placement_idle(model: &Model) -> bool {
-    model.ready
-        && !model.busy
-        && model.live_placement.work.is_none()
-        && model.live_placement.recovery.is_none()
+    !model.busy && model.live_placement.work.is_none() && model.live_placement.recovery.is_none()
+}
+
+fn prepare_state_available(model: &Model) -> bool {
+    model.ready && !model.write_gate().blocks(Gate::LivePlacementPrepare)
 }
 
 fn prepare_available(model: &Model) -> bool {
-    placement_idle(model) && !model.write_gate().blocks(Gate::LivePlacementPrepare)
+    placement_idle(model) && prepare_state_available(model)
 }
 
 fn begin(

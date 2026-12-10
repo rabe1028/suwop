@@ -397,7 +397,7 @@ fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry
                 Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unknown);
         }
     }
-    if !crate::immich_visibility::mutation_available(model)
+    if !crate::immich_visibility::durable_state_available(model)
         || !model.session.as_ref().is_some_and(|session| {
             crate::immich_visibility::mutation_key_available(
                 model,
