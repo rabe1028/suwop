@@ -2,7 +2,7 @@
 
 flowreview reviews how an app's screens connect. You declare the screen-transition graph in YAML files. A generic XCUITest runner walks every declared transition on two app revisions. flowreview compares the two runs and writes one HTML review with the graph, the screenshots, the accessibility-tree differences, and optional captions that a local agent writes.
 
-flowreview replaces `experiments/video-flow`. That pilot measured one hard-coded scenario, drew a straight line of screens, and compared screenshots by their bytes.
+flowreview replaced the `experiments/video-flow` pilot, which measured one hard-coded scenario, drew a straight line of screens, and compared screenshots by their bytes.
 
 ## Goals
 
