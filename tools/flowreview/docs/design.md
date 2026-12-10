@@ -93,7 +93,7 @@ An action says what to do, never how to reach the element:
 | Action | Meaning |
 | --- | --- |
 | `{tap: X}` | Tap the element that matches `X`. |
-| `{type: X, text: T, secure: true}` | Focus `X` and type `T`. `secure` hides `T` in the review. |
+| `{type: X, text: T, secure: true}` | Focus `X` and type `T`. `secure` marks `T` as a secret but changes no behavior: the plan and XCTest's log hold `T`. |
 | `{swipe: up}` or `{swipe: up, on: X}` | Swipe in a direction, on the window or on `X`. |
 | `{back: true}` | Leave the screen the way a person would: the navigation back button, or a sheet dismissal. |
 | `{wait: X}` or `{wait: X, present: false}` | Wait until `X` exists, or until it is gone. |

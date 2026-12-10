@@ -124,12 +124,14 @@ An action is a map with exactly one of the keys `tap`, `type`, `swipe`, `back`, 
 | Form | Keys | Meaning |
 | --- | --- | --- |
 | `{tap: X}` | | Tap the element that matches `X`. |
-| `{type: X, text: T}` | `text` is required. `secure` defaults to `false`. | Focus `X` and type `T`. `secure: true` hides `T` in the review. |
+| `{type: X, text: T}` | `text` is required. `secure` defaults to `false`. | Focus `X` and type `T`. `secure: true` marks `T` as a secret. |
 | `{swipe: D}` | `on` is optional. | Swipe `up`, `down`, `left`, or `right` on the window, or on the element that matches `on`. |
 | `{back: true}` | `back` takes only `true`. | Leave the screen with the navigation back button or a sheet dismissal. |
 | `{wait: X}` | `present` defaults to `true`. | Wait until `X` exists, or until it is gone when `present` is `false`. |
 
 `text` and `secure` belong only to `type`. `on` belongs only to `swipe`. `present` belongs only to `wait`.
+
+`secure` changes no behavior today. flowreview puts no typed text into the review page or the caption prompt, with or without it, and iOS shows a secure field's text as dots in screenshots and trees. The capture still holds `T`: the plan carries it to the runner, and XCTest's own log records each typed string. A capture's log directory, and the CI artifact that keeps it when a capture fails, therefore contain `T`. Use only fixture secrets in flow files.
 
 ### Conditions
 
