@@ -219,7 +219,8 @@ The app jobs skip only when Change scope succeeds and says `app=false`. The
 step writes its output only after the whole pipeline succeeds, so a diff that
 fails partway cannot leave a partial `app=false`. A push to main or a manual
 run skips Change scope itself, and a failed or skipped Change scope job runs
-every app job. Cancelling the workflow cancels them all.
+every app job. Cancelling the workflow skips the app jobs that have not
+started.
 
 Apple verify may depend on Change scope because only its job-level `if` reads
 the result. `scripts/apple/apple-release-workflow.rb` still disables
