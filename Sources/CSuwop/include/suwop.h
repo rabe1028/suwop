@@ -8,4 +8,6 @@ void suwop_free(char *value);
 uint64_t suwop_hash_new(void);
 void suwop_hash_cancel(uint64_t handle);
 void suwop_hash_drop(uint64_t handle);
+uint64_t suwop_presentation_new(void);
+void suwop_presentation_drop(uint64_t handle);
 #endif

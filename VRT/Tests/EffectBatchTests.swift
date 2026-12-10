@@ -11,7 +11,11 @@ import XCTest
             ]).decode(EffectRequest.self)
         }
         let probe = ConcurrentEffectProbe()
-        let replies = await EffectBatch.execute(requests, context: nil, execute: probe.execute)
+        var replies: [EffectBatch.Reply] = []
+        try await EffectBatch.drain(requests, context: nil, execute: probe.execute) { reply in
+            replies.append(reply)
+            return []
+        }
         XCTAssertEqual(probe.peak, 32)
         XCTAssertEqual(Set(replies.map(\.id)), Set(0 ..< 32))
         XCTAssertEqual(replies.filter {
@@ -44,6 +48,74 @@ import XCTest
         XCTAssertLessThanOrEqual(probe.peak, 32)
         XCTAssertTrue(probe.refilledBeforeSlowFinished)
         XCTAssertEqual(probe.activeAtNativeStart, 0)
+    }
+
+    func testSessionCancellationAndFailuresKeepTheirWireValues() async throws {
+        let requests = try [sessionRequest(1), sessionRequest(2)]
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out reading /private/staged-name.jpg",
+        ])
+        let labels: [(EffectBatch.FailureLabel, String)] = [
+            (.locked, "locked session unavailable"),
+            (.protected, "protected operation unavailable"),
+            (.archive, "archive operation unavailable"),
+        ]
+        for (label, expected) in labels {
+            var replies: [UInt32: JSONValue] = [:]
+            try await EffectBatch.drain(
+                requests,
+                context: nil,
+                session: .init(command: currentCommand, failureLabel: label),
+                execute: { operation, _ in
+                    if operation.data == .number(1) {
+                        throw CancellationError()
+                    }
+                    throw error
+                },
+                resolve: { reply in
+                    XCTAssertNil(reply.value)
+                    replies[reply.id] = try .from(XCTUnwrap(reply.failure))
+                    return []
+                }
+            )
+            XCTAssertEqual(replies[1]?["type"], .string("cancelled"))
+            XCTAssertEqual(replies[2]?["type"], .string("failed"))
+            XCTAssertEqual(replies[2]?["data"], .string(expected))
+        }
+    }
+
+    func testSessionResolvesEachHTTPReplyBeforeStartingTheNextEffect() async throws {
+        let requests = try [sessionRequest(1), sessionRequest(2)]
+        let followUp = try sessionRequest(3)
+        var order: [String] = []
+        try await EffectBatch.drain(
+            requests,
+            context: nil,
+            session: .init(command: currentCommand, failureLabel: .locked),
+            execute: { operation, _ in
+                let id = try XCTUnwrap(operation.data).decode(UInt32.self)
+                order.append("execute \(id)")
+                try await Task.sleep(for: .milliseconds(10))
+                return .null
+            },
+            resolve: { reply in
+                XCTAssertNil(reply.failure)
+                order.append("resolve \(reply.id)")
+                return reply.id == 1 ? [followUp] : []
+            }
+        )
+        XCTAssertEqual(order, ["execute 1", "resolve 1", "execute 2", "resolve 2", "execute 3", "resolve 3"])
+    }
+
+    private var currentCommand: SessionCommandLane.Command {
+        .init(runtimeIsCurrent: { true }, isCurrent: { true }, revocation: false)
+    }
+
+    private func sessionRequest(_ id: UInt32) throws -> EffectRequest {
+        try JSONValue.object([
+            "id": .number(Double(id)),
+            "effect": .object(["Io": .object(["type": .string("http"), "data": .number(Double(id))])]),
+        ]).decode(EffectRequest.self)
     }
 }
 

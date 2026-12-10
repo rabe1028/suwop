@@ -34,13 +34,13 @@ import SuwopShell
     func receive(_ snapshot: RuntimeSnapshot) {
         guard snapshot.revision >= revision else { return }
         revision = snapshot.revision
-        connected = snapshot.view.remoteVersion != nil
+        let fresh = snapshot.view.immichArchiveView
+        connected = fresh.connected
         coreBusy = snapshot.view.busy
         busy = coreBusy || pendingCommands > 0
-        if let generation = projection?.generation, generation != snapshot.view.immichArchiveView.generation {
+        if let generation = projection?.generation, generation != fresh.generation {
             shell?.archiveConfirmation.invalidate()
         }
-        let fresh = snapshot.view.immichArchiveView
         projection = fresh.sceneID.flatMap { shell?.archiveAccess.isClosed(sceneID: $0) } == true ? nil : fresh
         shell?.archiveAccess.receive(snapshot)
     }
@@ -156,31 +156,22 @@ import SuwopShell
     ) async {
         guard command.mayStart, let runtime, let shell else { return }
         do {
-            var requests = try await runtime.update(.object(event))
+            let requests = try await runtime.update(.object(event))
             await synchronize(command)
-            while !requests.isEmpty {
-                let request = requests.removeFirst()
-                requests += try await command.resolve(
-                    request,
-                    runtime: runtime,
-                    failureMessage: "archive operation unavailable"
-                ) { operation in
-                    #if SUWOP_VRT
-                        if let executeEffect {
-                            return try await executeEffect(operation, context)
-                        }
-                    #endif
-                    return try await shell.execute(operation, context: context)
-                }
-                await synchronize(command)
-            }
+            try await EffectBatch.drainSession(
+                requests, runtime: runtime, session: .init(command: command, failureLabel: .archive)
+            ) { operation in
+                #if SUWOP_VRT
+                    if let executeEffect = self.executeEffect {
+                        return try await executeEffect(operation, context)
+                    }
+                #endif
+                return try await shell.execute(operation, context: context)
+            } synchronize: { await synchronize(command) }
         } catch { await synchronize(command) }
     }
 
     private func synchronize(_ command: SessionCommandLane.Command) async {
-        guard command.isCurrent(), let runtime, let snapshot = try? await runtime.snapshot(),
-              command.isCurrent() else { return }
-        publish?(snapshot)
-        receive(snapshot)
+        try? await command.publishSnapshot(from: runtime, publish: { publish?($0) }, receive: receive)
     }
 }
