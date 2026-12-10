@@ -2054,6 +2054,41 @@ fn locked_raster_read(op: &ShellOperation) -> bool {
         }
     )
 }
+fn assert_pending_read_still_publishes(
+    c: &Core<Suwop>,
+    shell: &mut Shell,
+    held: Effect,
+) -> Result<(), String> {
+    let Effect::Io(mut read) = held;
+    assert!(locked_raster_read(&read.operation));
+    let value = shell.respond(&read.operation)?;
+    let publication = c
+        .resolve(
+            &mut read,
+            ShellResponse {
+                value: Some(value),
+                error: None,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let publication = drain_until(c, shell, publication, |op| {
+        matches!(
+            op,
+            ShellOperation::PublishStagedImage {
+                ticket: StagedImageTicket {
+                    authority: StagedImageAuthority::ImmichLocked(_),
+                    ..
+                },
+                ..
+            } | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
+        )
+    })?;
+    assert!(publication.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::PublishStagedImage { ticket: StagedImageTicket { authority: StagedImageAuthority::ImmichLocked(_), .. }, .. }))), "unrelated pending read must remain authorized for publication");
+    Ok(())
+}
 fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), String> {
     use suwop_core::immich_visibility::ImmichVisibility;
 
@@ -2126,34 +2161,7 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
             .is_empty()
     );
     if pending {
-        let Effect::Io(mut read) = held.remove(0);
-        assert!(locked_raster_read(&read.operation));
-        let value = shell.respond(&read.operation)?;
-        let publication = c
-            .resolve(
-                &mut read,
-                ShellResponse {
-                    value: Some(value),
-                    error: None,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-        let publication = drain_until(&c, &mut shell, publication, |op| {
-            matches!(
-                op,
-                ShellOperation::PublishStagedImage {
-                    ticket: StagedImageTicket {
-                        authority: StagedImageAuthority::ImmichLocked(_),
-                        ..
-                    },
-                    ..
-                } | ShellOperation::ReleaseStagedImage {
-                    authority: StagedImageAuthorityKind::ImmichLocked,
-                    ..
-                }
-            )
-        })?;
-        assert!(publication.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::PublishStagedImage { ticket: StagedImageTicket { authority: StagedImageAuthority::ImmichLocked(_), .. }, .. }))), "unrelated pending read must remain authorized for publication");
+        assert_pending_read_still_publishes(&c, &mut shell, held.remove(0))?;
     }
     assert_eq!(shell.persist_calls, 0);
     assert_eq!(shell.ordinary_writes, 0);
