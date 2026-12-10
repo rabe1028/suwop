@@ -1,9 +1,20 @@
 import Foundation
 import SuwopShell
 
-/// Executes only the independent requests already issued by Rust. The caller
-/// bounds each batch and keeps non-HTTP native operations serialized.
 @MainActor enum EffectBatch {
+    typealias Executor = @MainActor @Sendable (ShellOperation, ContentPresentationContext?) async throws -> JSONValue
+
+    enum FailureLabel: String {
+        case locked = "locked session unavailable"
+        case protected = "protected operation unavailable"
+        case archive = "archive operation unavailable"
+    }
+
+    struct Session {
+        let command: SessionCommandLane.Command
+        let failureLabel: FailureLabel
+    }
+
     struct Reply: Sendable {
         let request: EffectRequest
         var id: UInt32 {
@@ -14,22 +25,24 @@ import SuwopShell
         let failure: ShellFailure?
     }
 
-    /// Refill each free HTTP slot immediately. A native effect is a barrier:
-    /// it cannot start until the earlier HTTP requests have all resolved.
     static func drain(
         _ initial: [EffectRequest],
+        runtime: RustRuntime? = nil,
         context: ContentPresentationContext?,
-        execute: @escaping @MainActor @Sendable (ShellOperation, ContentPresentationContext?) async throws -> JSONValue,
-        admit: @escaping @MainActor @Sendable (EffectRequest) async throws -> Void = { _ in },
-        resolve: @escaping @MainActor (Reply) async throws -> [EffectRequest]
+        session: Session? = nil,
+        execute: @escaping Executor,
+        deferEffect: (@MainActor (EffectRequest, ShellOperation) -> Bool)? = nil,
+        resolve: @MainActor (Reply) async throws -> [EffectRequest]
     ) async throws {
         try await withThrowingTaskGroup(of: Reply.self) { group in
             var pending = initial
             var active = 0
             while !pending.isEmpty || active > 0 {
-                while active < 32, pending.first?.effect["Io"]?.type == "http" {
+                while session == nil, active < 32, pending.first?.effect["Io"]?.type == "http" {
                     let request = pending.removeFirst()
-                    group.addTask { try await perform(request, context: context, execute: execute, admit: admit) }
+                    group.addTask {
+                        try await perform(request, runtime: runtime, session: nil) { try await execute($0, context) }
+                    }
                     active += 1
                 }
                 if active > 0, let reply = try await group.next() {
@@ -37,7 +50,12 @@ import SuwopShell
                     pending += try await resolve(reply)
                 } else if !pending.isEmpty {
                     let request = pending.removeFirst()
-                    let reply = try await perform(request, context: context, execute: execute, admit: admit)
+                    if let operation = request.effect["Io"], deferEffect?(request, operation) == true {
+                        continue
+                    }
+                    let reply = try await perform(request, runtime: runtime, session: session) {
+                        try await execute($0, context)
+                    }
                     pending += try await resolve(reply)
                 }
             }
@@ -48,8 +66,8 @@ import SuwopShell
         _ initial: [EffectRequest],
         runtime: RustRuntime,
         context: ContentPresentationContext?,
-        execute: @escaping @MainActor @Sendable (ShellOperation, ContentPresentationContext?) async throws -> JSONValue,
-        didResolve: @escaping @MainActor () async throws -> Void
+        execute: @escaping Executor,
+        didResolve: @MainActor () async throws -> Void
     ) async throws {
         PerformanceTrace.startMonitoring()
         let refreshSpan = PerformanceTrace.begin(.refresh)
@@ -57,71 +75,86 @@ import SuwopShell
             PerformanceTrace.end(refreshSpan)
             PerformanceTrace.export()
         }
+        try await Self.drain(initial, runtime: runtime, context: context, execute: execute) { reply in
+            let requests = try await resolve(reply, runtime: runtime, traced: true)
+            try await didResolve()
+            return requests
+        }
+    }
+
+    static func drainSession(
+        _ initial: [EffectRequest],
+        runtime: RustRuntime,
+        session: Session,
+        deferEffect: (@MainActor (EffectRequest, ShellOperation) -> Bool)? = nil,
+        execute: @escaping @MainActor @Sendable (ShellOperation) async throws -> JSONValue,
+        synchronize: @MainActor () async -> Void
+    ) async throws {
         try await drain(
             initial,
-            context: context,
-            execute: execute,
-            admit: { try await runtime.requireCurrent($0) },
+            runtime: runtime,
+            context: nil,
+            session: session,
+            execute: { operation, _ in try await execute(operation) },
+            deferEffect: deferEffect,
             resolve: { reply in
-                let requests = try await resolve(reply, runtime: runtime)
-                try await didResolve()
+                let requests = try await resolve(reply, runtime: runtime, traced: false)
+                await synchronize()
                 return requests
             }
         )
     }
 
-    private static func resolve(_ reply: Reply, runtime: RustRuntime) async throws -> [EffectRequest] {
-        let span = PerformanceTrace.begin(.resolve)
-        defer { PerformanceTrace.end(span) }
+    static func resolveDeferred(
+        _ request: EffectRequest,
+        result: Result<JSONValue, Error>,
+        runtime: RustRuntime,
+        session: Session
+    ) async throws -> [EffectRequest] {
+        let reply = try await Self.perform(request, runtime: runtime, session: session) { _ in try result.get() }
+        return try await resolve(reply, runtime: runtime, traced: false)
+    }
+
+    private static func resolve(_ reply: Reply, runtime: RustRuntime, traced: Bool) async throws -> [EffectRequest] {
+        let span = traced ? PerformanceTrace.begin(.resolve) : nil
+        defer {
+            if let span {
+                PerformanceTrace.end(span)
+            }
+        }
         return try await runtime.resolve(reply.request, value: reply.value, error: reply.failure)
     }
 
     private static func perform(
         _ request: EffectRequest,
-        context: ContentPresentationContext?,
-        execute: @escaping @MainActor @Sendable (ShellOperation, ContentPresentationContext?) async throws -> JSONValue,
-        admit: @escaping @MainActor @Sendable (EffectRequest) async throws -> Void
+        runtime: RustRuntime?,
+        session: Session?,
+        execute: @MainActor (ShellOperation) async throws -> JSONValue
     ) async throws -> Reply {
-        try await admit(request)
+        if let runtime {
+            try await runtime.requireCurrent(request)
+        }
         guard let operation = request.effect["Io"] else {
+            if session != nil {
+                throw CancellationError()
+            }
             return Reply(request: request, value: nil, failure: .failed("未知の Rust effect です。"))
         }
-        let span = PerformanceTrace.begin(operation.type == "http" ? .http : .nativeEffect)
-        defer { PerformanceTrace.end(span) }
-        do {
-            return try await Reply(request: request, value: execute(operation, context), failure: nil)
-        } catch is CancellationError {
-            return Reply(request: request, value: nil, failure: .cancelled)
-        } catch {
-            return Reply(request: request, value: nil, failure: .failed(error.userFacingMessage))
+        let span = session == nil ? PerformanceTrace.begin(operation.type == "http" ? .http : .nativeEffect) : nil
+        defer {
+            if let span {
+                PerformanceTrace.end(span)
+            }
         }
-    }
-
-    static func execute(
-        _ requests: [EffectRequest],
-        context: ContentPresentationContext?,
-        execute: @escaping @MainActor @Sendable (ShellOperation, ContentPresentationContext?) async throws -> JSONValue
-    ) async -> [Reply] {
-        await withTaskGroup(of: Reply.self) { group in
-            for request in requests {
-                group.addTask {
-                    guard let operation = request.effect["Io"] else {
-                        return Reply(request: request, value: nil, failure: .failed("未知の Rust effect です。"))
-                    }
-                    do {
-                        return try await Reply(request: request, value: execute(operation, context), failure: nil)
-                    } catch is CancellationError {
-                        return Reply(request: request, value: nil, failure: .cancelled)
-                    } catch {
-                        return Reply(request: request, value: nil, failure: .failed(error.userFacingMessage))
-                    }
-                }
-            }
-            var results: [Reply] = []
-            for await result in group {
-                results.append(result)
-            }
-            return results
+        do {
+            try session?.command.checkExecution(of: operation)
+            return try await Reply(request: request, value: execute(operation), failure: nil)
+        } catch {
+            return Reply(
+                request: request,
+                value: nil,
+                failure: ShellFailure(executionError: error, failureMessage: session?.failureLabel.rawValue)
+            )
         }
     }
 }

@@ -185,7 +185,10 @@ fn unknown_response_is_not_recovered_by_guessing_an_existing_checksum() -> Resul
 #[test]
 fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -> Result<(), String>
 {
-    use crate::app::{Model, SavedLibrary, Suwop};
+    use crate::app::{Event, Model, PersistenceUncertainty, SavedLibrary, Suwop};
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
     use crux_core::App;
     let mut record = journal();
     record.phase = ImportPhase::Uncertain;
@@ -211,6 +214,27 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
     assert_eq!(notice.as_object().ok_or("notice object")?.len(), 3);
     assert!(notice.get("item").is_none());
     assert!(notice.get("destinationKeys").is_none());
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        model.set_persistence_uncertain(reason, true);
+        for busy in [false, true] {
+            model.busy = busy;
+            assert_eq!(
+                Suwop.view(&model).import_notices[0].can_inspect,
+                !denied,
+                "{reason:?}, busy={busy}"
+            );
+        }
+        model.busy = false;
+        let _command = Suwop.update(Event::InspectImport { id: "item".into() }, &mut model);
+        assert_eq!(model.busy, !denied, "{reason:?}");
+        model.busy = false;
+        model.set_persistence_uncertain(reason, false);
+    }
     model.state.apple_scope = "other-account".into();
     assert!(Suwop.view(&model).import_notices.is_empty());
     model.state.apple_scope = "library".into();

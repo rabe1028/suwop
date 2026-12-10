@@ -76,6 +76,7 @@ pub struct ImmichLockedImageAccess {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedView {
+    pub server_address: Option<String>,
     pub state: ImmichLockedState,
     pub generation: u64,
     #[serde(rename = "leaseID")]
@@ -371,7 +372,17 @@ fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry
                 Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unknown);
         }
     }
-    if !write_supported(model) {
+    if !crate::immich_visibility::durable_state_available(model)
+        || !model.session.as_ref().is_some_and(|session| {
+            crate::immich_visibility::mutation_key_available(
+                model,
+                &entry.asset.key,
+                &session.scope,
+            )
+        })
+    {
+        crate::immich_visibility::unavailable_write_hint(&mut entry.visibility_action);
+    } else if !write_supported(model) {
         crate::immich_visibility::gate_write_hint(
             &mut entry.visibility_action,
             crate::immich_visibility::ImmichVisibilityWriteAvailability::Unsupported,
@@ -385,6 +396,13 @@ pub fn view(model: &Model) -> ImmichLockedView {
     let locked = &model.immich_locked;
     let open = current(model);
     ImmichLockedView {
+        server_address: model
+            .state
+            .connection
+            .as_ref()
+            .map(|settings| &settings.address)
+            .filter(|address| !address.is_empty())
+            .cloned(),
         state: if open {
             ImmichLockedState::Open
         } else if locked.state == ImmichLockedState::Connecting {
@@ -1301,6 +1319,27 @@ pub fn invalidates(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn locked_login_shows_only_a_nonempty_configured_server_address() {
+        let mut model = Model::default();
+        assert!(view(&model).server_address.is_none());
+        let mut settings = crate::app::ConnectionSettings {
+            address: String::new(),
+            allow_http: false,
+            credential_id: "stored".into(),
+        };
+        model.state.connection = Some(settings.clone());
+        assert!(view(&model).server_address.is_none());
+        settings.address = "https://fixture.invalid".into();
+        model.state.connection = Some(settings);
+        let projection = view(&model);
+        assert_eq!(
+            projection.server_address.as_deref(),
+            Some("https://fixture.invalid")
+        );
+        assert_eq!(projection.state, ImmichLockedState::Locked);
+    }
+
     fn open_model() -> Model {
         let ordinary = Session {
             ordinary_content_guard: None,

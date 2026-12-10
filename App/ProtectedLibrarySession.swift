@@ -5,7 +5,6 @@ import SuwopShell
 /// One session shares the canonical runtime across windows. Only the scene named
 /// by Rust's current grant may render its protected projection.
 @MainActor final class ProtectedLibrarySession: ObservableObject {
-    private static let operationUnavailable = "protected operation unavailable"
     @Published private(set) var projection: ProtectedView?
     @Published private(set) var shielded = true
     @Published private(set) var ownerSceneID: String?
@@ -218,23 +217,20 @@ import SuwopShell
     ) async {
         guard command.runtimeIsCurrent(), let runtime, let shell else { return }
         do {
-            var requests = try await start()
+            let requests = try await start()
             await synchronize(command)
-            while !requests.isEmpty {
-                let request = requests.removeFirst()
-                if let operation = request.effect["Io"], operation.kind == .authenticateProtected {
+            try await EffectBatch.drainSession(
+                requests,
+                runtime: runtime,
+                session: .init(command: command, failureLabel: .protected),
+                deferEffect: { [self] request, operation in
+                    guard operation.kind == .authenticateProtected else { return false }
                     authenticate(request, operation: operation, context: context, command: command)
-                    continue
-                }
-                requests += try await command.resolve(
-                    request,
-                    runtime: runtime,
-                    failureMessage: Self.operationUnavailable
-                ) { operation in
-                    try await execute(operation, context: context, shell: shell)
-                }
-                await synchronize(command)
-            }
+                    return true
+                },
+                execute: { [self] operation in try await execute(operation, context: context, shell: shell) },
+                synchronize: { await synchronize(command) }
+            )
         } catch {
             if command.isCurrent() {
                 self.error = "保護された写真の操作を完了できませんでした。"
@@ -261,11 +257,12 @@ import SuwopShell
             }
             commands.enqueue { [self] _ in
                 await drain(context: context, command: command) {
-                    try await command.resolve(
+                    try await EffectBatch.resolveDeferred(
                         request,
+                        result: result,
                         runtime: runtime,
-                        failureMessage: Self.operationUnavailable
-                    ) { _ in try result.get() }
+                        session: .init(command: command, failureLabel: .protected)
+                    )
                 }
             }
         }
@@ -283,12 +280,8 @@ import SuwopShell
     }
 
     private func synchronize(_ command: SessionCommandLane.Command) async {
-        guard command.isCurrent(), let runtime else { return }
         do {
-            let snapshot = try await runtime.snapshot()
-            guard command.isCurrent() else { return }
-            publish?(snapshot)
-            receive(snapshot)
+            try await command.publishSnapshot(from: runtime, publish: { publish?($0) }, receive: receive)
         } catch {
             if command.isCurrent() {
                 shielded = true

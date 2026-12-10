@@ -10,17 +10,16 @@ import XCTest
         var view = try XCTUnwrap(model.view)
         let expected = Array(view.photos.reversed().prefix(2))
         view.browser.photoIDs = expected.map(\.id) + ["missing-photo"]
-        model.publish(RuntimeSnapshot(revision: 2, view: view))
+        try model.publish(RuntimeSnapshot(revision: 2, view: view))
         XCTAssertEqual(model.visiblePhotos.map(\.id), expected.map(\.id))
         XCTAssertEqual(model.visibleRows.map(\.id), expected.map(\.id))
         view.browser.photoIDs = []
         view.photos = []
-        model.publish(RuntimeSnapshot(revision: 1, view: view))
+        try model.publish(RuntimeSnapshot(revision: 1, view: view))
         XCTAssertEqual(model.visibleRows.map(\.id), expected.map(\.id))
-        model.publish(RuntimeSnapshot(revision: 3, view: view))
+        try model.publish(RuntimeSnapshot(revision: 3, view: view))
         XCTAssertTrue(model.visiblePhotos.isEmpty)
         XCTAssertTrue(model.photoIDs.isEmpty)
-        XCTAssertTrue(model.publishedAssetKeys.isEmpty)
     }
 
     func testProgressDoesNotInvalidateGalleryAndAuthorityIndexIsReplaced() throws {
@@ -34,7 +33,7 @@ import XCTest
         XCTAssertFalse(model.operationKeys(photo).isEmpty)
         var view = try XCTUnwrap(model.view)
         view.ordinaryContentKeys = []
-        model.publish(RuntimeSnapshot(revision: 1, view: view))
+        try model.publish(RuntimeSnapshot(revision: 1, view: view))
         XCTAssertTrue(model.operationKeys(photo).isEmpty, "A removed permission must not survive in the index")
         withExtendedLifetime(observation) {}
     }
@@ -45,10 +44,10 @@ import XCTest
         let key = try XCTUnwrap(view.photos.first?.assets.first?.key)
         let before = model.thumbnailGeneration
         view.previewSources["new-photo"] = key
-        model.publish(RuntimeSnapshot(revision: 1, view: view))
+        try model.publish(RuntimeSnapshot(revision: 1, view: view))
         XCTAssertEqual(model.thumbnailGeneration, before)
         view.previewSources.removeValue(forKey: "new-photo")
-        model.publish(RuntimeSnapshot(revision: 2, view: view))
+        try model.publish(RuntimeSnapshot(revision: 2, view: view))
         XCTAssertNotEqual(model.thumbnailGeneration, before)
     }
 

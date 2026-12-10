@@ -15,6 +15,21 @@ import UniformTypeIdentifiers
     typealias ThumbnailPayload = Data
 #endif
 
+// PhotoKit image requests can be cancelled from the executor that delivers callbacks.
+// The manager stays private so only cancellation can cross executors.
+// swiftlint:disable:next no_force_sendable
+private struct PhotoImageRequestCanceller: @unchecked Sendable {
+    private let manager: PHImageManager
+
+    init(manager: PHImageManager) {
+        self.manager = manager
+    }
+
+    func cancel(_ id: PHImageRequestID) {
+        manager.cancelImageRequest(id)
+    }
+}
+
 @MainActor final class ApplePhotosStore {
     let provider: Provider = .apple
     let scope: String
@@ -246,7 +261,8 @@ extension ApplePhotosStore {
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .exact
         options.isNetworkAccessAllowed = true
-        let gate = CallbackGate<ThumbnailPayload> { [imageManager] in imageManager.cancelImageRequest($0) }
+        let canceller = PhotoImageRequestCanceller(manager: imageManager)
+        let gate = CallbackGate<ThumbnailPayload> { canceller.cancel($0) }
         let payload = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<
