@@ -52,6 +52,7 @@ checkout_lock=""
 base_tests=""
 udid=""
 appearance=""
+status_bar_set=0
 changing=0
 deferred_status=0
 cleanup() {
@@ -63,6 +64,7 @@ cleanup() {
         mv "$base_tests" "$checkout/VRT/UITests" || status=1
     fi
     if [[ -n "$appearance" ]]; then xcrun simctl ui "$udid" appearance "$appearance" || status=1; fi
+    if [[ "$status_bar_set" == 1 ]]; then xcrun simctl status_bar "$udid" clear || status=1; fi
     if [[ -n "$udid" ]]; then
         vrt bounded-simctl 20 shutdown "$udid" > "$artifacts/shutdown.log" 2>&1 || status=1
     fi
@@ -135,7 +137,21 @@ for key in xcode runtime device; do
 done
 app_sha="$(git -C "$checkout" describe --always --dirty --abbrev=40)"
 runner_sha="$(git -C "$head" describe --always --dirty --abbrev=40)"
+copy_ui_tests() {
+    shopt -s dotglob nullglob
+    local file
+    local -a sources=()
+    for file in "$head/VRT/UITests/"*; do
+        if [[ "${file##*/}" != FlowReviewRunner.swift ]]; then sources+=("$file"); fi
+    done
+    shopt -u dotglob nullglob
+    mutate mkdir "$checkout/VRT/UITests" || return
+    if [[ "${#sources[@]}" != 0 ]]; then
+        mutate cp -R "${sources[@]}" "$checkout/VRT/UITests/"
+    fi
+}
 if [[ "$checkout" != "$head" ]]; then
+    require_runner_absent
     status=0
     changing=1
     if mutate mv "$checkout/VRT/UITests" "$artifacts/base-UITests"; then
@@ -145,14 +161,23 @@ if [[ "$checkout" != "$head" ]]; then
     fi
     finish_change "$status"
     changing=1
-    mutate cp -R "$head/VRT/UITests" "$checkout/VRT/UITests" || status=$?
+    copy_ui_tests || status=$?
     finish_change "$status"
 fi
+reserve_runner() (
+    trap '' INT TERM
+    set -o noclobber
+    require_runner_absent
+    : > "$runner_path"
+)
 status=0
 changing=1
-runner="$checkout/VRT/UITests/FlowReviewRunner.swift"
-# Not a user file: the ignored runner path belongs to this capture.
-mutate cp tools/flowreview/runner/FlowReviewRunner.swift "$runner" || status=$?
+if reserve_runner; then
+    runner="$runner_path"
+    mutate cp tools/flowreview/runner/FlowReviewRunner.swift "$runner" || status=$?
+else
+    status=$?
+fi
 finish_change "$status"
 udid="$(xcrun simctl list --json | vrt device)"
 if [[ -z "$udid" ]]; then
@@ -163,7 +188,14 @@ stage verify-profile simslim verify "$udid" --profile VRT/simslim.json --json
 appearance="$(xcrun simctl ui "$udid" appearance)"
 xcrun simctl ui "$udid" appearance "$(planned profile.appearance)"
 if clock="$(planned profile.status_bar_time 2> /dev/null)"; then
-    xcrun simctl status_bar "$udid" override --time "$clock"
+    status=0
+    changing=1
+    if mutate xcrun simctl status_bar "$udid" override --time "$clock"; then
+        status_bar_set=1
+    else
+        status=$?
+    fi
+    finish_change "$status"
 fi
 in_checkout() { (cd "$checkout" && "$@"); }
 stage rust-simulator in_checkout bash scripts/apple/build-rust-apple.sh --simulator
