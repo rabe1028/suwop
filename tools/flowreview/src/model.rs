@@ -591,12 +591,15 @@ pub struct Matcher {
 pub struct MatcherFields {
     #[serde(default, deserialize_with = "MatcherFields::read_id")]
     pub id: Option<StringMatcher>,
+    #[serde(default, deserialize_with = "MatcherFields::read_role")]
     pub role: Option<Role>,
     #[serde(default, deserialize_with = "MatcherFields::read_label")]
     pub label: Option<StringMatcher>,
     #[serde(default, deserialize_with = "MatcherFields::read_value")]
     pub value: Option<StringMatcher>,
+    #[serde(default, deserialize_with = "MatcherFields::read_enabled")]
     pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "MatcherFields::read_hittable")]
     pub hittable: Option<bool>,
     #[serde(default, deserialize_with = "MatcherFields::read_selected")]
     pub selected: Option<bool>,
@@ -607,12 +610,24 @@ impl MatcherFields {
         read_matcher_field(de, "id")
     }
 
+    fn read_role<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<Role>, D::Error> {
+        read_matcher_field(de, "role")
+    }
+
     fn read_label<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<StringMatcher>, D::Error> {
         read_matcher_field(de, "label")
     }
 
     fn read_value<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<StringMatcher>, D::Error> {
         read_matcher_field(de, "value")
+    }
+
+    fn read_enabled<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+        read_matcher_field(de, "enabled")
+    }
+
+    fn read_hittable<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+        read_matcher_field(de, "hittable")
     }
 
     fn read_selected<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
@@ -624,7 +639,9 @@ fn read_matcher_field<'de, T: Deserialize<'de>, D: de::Deserializer<'de>>(
     deserializer: D,
     field: &str,
 ) -> Result<Option<T>, D::Error> {
-    Option::deserialize(deserializer)
+    // Not Option::deserialize: it reads an explicit null as an omitted field, which drops the check.
+    T::deserialize(deserializer)
+        .map(Some)
         .map_err(|error| de::Error::custom(format!("{field}: {error}")))
 }
 

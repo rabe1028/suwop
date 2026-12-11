@@ -178,7 +178,14 @@ fn rejects_malformed_matcher_fields() {
             );
         }
     }
-    for (target, field) in [("\"\"", "id"), ("{id: open, selected: maybe}", "selected")] {
+    for (target, field) in [
+        ("\"\"", "id"),
+        ("{id: open, selected: maybe}", "selected"),
+        ("{id: open, role: null}", "role"),
+        ("{id: open, enabled: null}", "enabled"),
+        ("{id: open, hittable: ~}", "hittable"),
+        ("{id: open, selected: }", "selected"),
+    ] {
         let home = HOME.replace("tap: open", &format!("tap: {target}"));
         let errors = Flows::with(&[("home.yaml", &home)]).errors();
         assert!(
