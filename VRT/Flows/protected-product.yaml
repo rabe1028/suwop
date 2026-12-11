@@ -1,0 +1,62 @@
+context: protected-product
+title: Protect the displayed photo from the viewer
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--protected-fixture, --product-entry]}
+states:
+  gallery:
+    title: Gallery with the original copy
+    only: {language: ja, text_size: L}
+    identify:
+      all: [photo-protected-original]
+      none: [{role: button, label: 写真を閉じる}]
+  viewer:
+    title: Viewer
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, label: 写真を閉じる}, {role: button, label: 写真を編集}]
+      none: [authenticateProtectedPhotos]
+  authentication:
+    title: Protection asks for authentication
+    only: {language: ja, text_size: L}
+    identify:
+      all: [authenticateProtectedPhotos]
+      none: [protectExactSource]
+  exact-source:
+    title: Protect the exact displayed copy
+    only: {language: ja, text_size: L}
+    identify:
+      all: [protectExactSource]
+  protected:
+    title: Gallery after protecting only that copy
+    only: {language: ja, text_size: L}
+    identify:
+      all: [photo-protected-original-1]
+      none: [photo-protected-original, {role: button, label: 写真を閉じる}]
+    expect:
+      - {id: protectionFixtureWrites, label: writes=1}
+      - {id: protectionFixtureReads, label: reads=0}
+      - {id: protectionFixtureExactSource, label: exactSource=true}
+transitions:
+  - from: gallery
+    to: viewer
+    name: Open the photo
+    do: [{tap: photo-protected-original}]
+  - from: viewer
+    to: authentication
+    name: Protect the displayed copy
+    do:
+      - {tap: {role: button, label: 写真を編集}}
+      - {tap: protectDisplayedSource}
+  - from: authentication
+    to: exact-source
+    name: Authenticate
+    do: [{tap: authenticateProtectedPhotos}]
+  - from: exact-source
+    to: protected
+    name: Protect and close the viewer
+    do:
+      - {tap: protectExactSource}
+      - {wait: protectExactSource, present: false}
+      - {tap: {role: button, label: 写真を閉じる}}

@@ -1,0 +1,46 @@
+context: semantic-failure
+title: Semantic analysis of an unreadable photo
+language: ja
+isolated: true
+entries:
+  library: {launch: [--semantic-fixture, --semantic-failure]}
+states:
+  library:
+    title: Library tab
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, label: ライブラリ, selected: true}]
+  name-search:
+    title: Name and date search
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, label: 名前・日付, selected: true}]
+  failed:
+    title: Analysis stopped at an unreadable photo
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, label: 写真の内容, selected: true}
+        - excludeFailedInference
+  excluded:
+    title: Unreadable photo excluded, analysis can resume
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, label: 写真の内容, selected: true}
+        - skippedInferenceCount
+        - {id: resumeInference, label: 解析を開始・再開}
+      none: [excludeFailedInference, pauseInference]
+transitions:
+  - from: library
+    to: name-search
+    name: Open search
+    do: [{tap: {role: button, label: 検索}}]
+  - from: name-search
+    to: failed
+    name: Search by content
+    do: [{tap: {role: button, label: 写真の内容}}]
+  - from: failed
+    to: excluded
+    name: Exclude the unreadable photo
+    do: [{tap: excludeFailedInference}]

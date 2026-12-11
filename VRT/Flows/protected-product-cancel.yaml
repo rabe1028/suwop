@@ -1,0 +1,55 @@
+context: protected-product-cancel
+title: Failed authentication leaves the photo unprotected
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--protected-fixture, --product-entry, --cancel-auth]}
+states:
+  gallery:
+    title: Gallery with the original copy, nothing written
+    only: {language: ja, text_size: L}
+    identify:
+      all: [photo-protected-original]
+      none: [{role: button, label: 写真を閉じる}]
+    expect:
+      - {id: protectionFixtureWrites, label: writes=0}
+      - {id: protectionFixtureExactSource, label: exactSource=false}
+  viewer:
+    title: Viewer
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, label: 写真を閉じる}, {role: button, label: 写真を編集}]
+      none: [authenticateProtectedPhotos]
+  authentication:
+    title: Protection asks for authentication
+    only: {language: ja, text_size: L}
+    identify:
+      all: [authenticateProtectedPhotos]
+      none: [protectExactSource, {role: staticText, label: 認証を完了できませんでした。}]
+  failed:
+    title: Authentication failed, retry offered
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: staticText, label: 認証を完了できませんでした。}, authenticateProtectedPhotos]
+      none: [protectExactSource]
+transitions:
+  - from: gallery
+    to: viewer
+    name: Open the photo
+    do: [{tap: photo-protected-original}]
+  - from: viewer
+    to: authentication
+    name: Protect the displayed copy
+    do:
+      - {tap: {role: button, label: 写真を編集}}
+      - {tap: protectDisplayedSource}
+  - from: authentication
+    to: failed
+    name: Authentication is cancelled
+    do: [{tap: authenticateProtectedPhotos}]
+  - from: failed
+    to: gallery
+    name: Close the sheet and the viewer
+    do:
+      - {tap: closeProtectedPhotos}
+      - {tap: {role: button, label: 写真を閉じる}}

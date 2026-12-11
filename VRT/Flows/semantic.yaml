@@ -1,0 +1,60 @@
+context: semantic
+title: Semantic search settings
+language: ja
+isolated: true
+entries:
+  library: {launch: [--semantic-fixture]}
+states:
+  library:
+    title: Library tab
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, label: ライブラリ, selected: true}]
+  name-search:
+    title: Name and date search
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, label: 名前・日付, selected: true}]
+  content-256:
+    title: Content search, 256 dimensions, analysis paused
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, label: 写真の内容, selected: true}
+        - {id: resumeInference, label: 解析を開始・再開}
+      none: [pauseInference]
+    expect:
+      - semanticQuery
+      - {id: semanticDimensions, label: 精度と容量、256次元・容量を節約}
+  content-512:
+    title: Content search, 512 dimensions, no index yet
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, label: 写真の内容, selected: true}
+        - {id: resumeInference, label: 解析を開始}
+      none: [pauseInference]
+    expect:
+      - {id: semanticSearch, enabled: false}
+      - {id: semanticDimensions, label: 精度と容量、512次元・情報量を優先}
+transitions:
+  - from: library
+    to: name-search
+    name: Open search
+    do: [{tap: {role: button, label: 検索}}]
+  - from: name-search
+    to: content-256
+    name: Search by content
+    do: [{tap: {role: button, label: 写真の内容}}]
+  - from: content-256
+    to: content-512
+    name: Choose 512 dimensions
+    do:
+      - {tap: semanticDimensions}
+      - {tap: {role: button, label: 512次元・情報量を優先}}
+  - from: content-512
+    to: content-256
+    name: Return to 256 dimensions
+    do:
+      - {tap: semanticDimensions}
+      - {tap: {role: button, label: 256次元・容量を節約}}
