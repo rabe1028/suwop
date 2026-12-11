@@ -35,7 +35,7 @@ pub struct StepTrace {
     pub edge: EdgeKey,
     pub reach: Vec<Reach>,
     #[serde(default)]
-    pub wait_trees: BTreeMap<usize, String>,
+    pub wait_trees: BTreeMap<String, String>,
     pub arrival: Arrival,
 }
 

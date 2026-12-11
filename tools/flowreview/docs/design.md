@@ -163,7 +163,7 @@ For each path, the runner launches the app, records the arrival at the entry sta
 
 At launch and after a step, the runner checks `forbid` on the tree where `identify` first holds, each tree sampled while settling, the snapshot tree, and any app snapshot a probe takes while the snapshot's probes are recorded. The first match supplies the `forbidden_tree` artifact. The normal snapshot and the rest of the path still run. The tree alone decides each forbidden matcher.
 
-During a step, a wait with checks polls the accessibility tree and saves the first sample that satisfies the target, with a probe if the target uses `hittable`. The runner saves the sample for every completed checked wait and continues to the next action. Verify and review evaluate both check lists on that sample, before considering the later arrival snapshot.
+During a step, a wait with checks polls the accessibility tree and saves the first successful snapshot that satisfies the target and `present` value. The target and both check lists use tree matchers. The runner saves the sample for every completed checked wait and continues to the next action. Verify and review evaluate both check lists on that sample, before considering the later arrival snapshot.
 
 - `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
 - The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
@@ -216,7 +216,7 @@ Step 0 is the arrival after launch. Step `n` is the arrival after the plan's ste
 }
 ```
 
-A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`, `id`, `label`, `value`, `enabled`, `selected`, `frame` (`x`, `y`, `width`, `height`), and `children`. In the snapshot tree, `probes` holds one result per plan probe: the matcher, `matched`, the number of elements that match it without `hittable`, and `hittable`, the number of those that are hittable. A probe with `hittable: true` holds when `hittable` is above 0, and a probe with `hittable: false` holds when `matched` is above `hittable`. The optional `forbidden_tree` arrival field names the saved evidence tree, which has an empty `probes` list.
+A tree file holds `root`, the snapshot of the app with `role`, `id`, `label`, `value`, `enabled`, `selected`, `frame` (`x`, `y`, `width`, `height`), and `children`. In the arrival snapshot tree, `probes` holds one result per plan probe: the matcher, `matched`, the number of elements that match it without `hittable`, and `hittable`, the number of those that are hittable. A probe with `hittable: true` holds when `hittable` is above 0, and a probe with `hittable: false` holds when `matched` is above `hittable`. The optional `forbidden_tree` arrival field names a tree with an empty `probes` list. Each checked-wait tree holds only `root`.
 
 ## Classification and fingerprints
 
@@ -228,7 +228,7 @@ The spec loader computes the launch sets once. Each context contributes its own 
 
 In review, both traces use head's spec and the same profile and launch list for each paired path. The viewer and caption selection use the resulting arrival checks.
 
-One matching state identifies the screen. Multiple matches within the scope make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Isolated contexts with distinct launch lists can use identical `identify` matchers. An arrival passes only when the runner reports arrival, the snapshot classifies as its target state, and all state and wait checks pass. Verify and review evaluate the matchers themselves. A wait check failure names its action index, matcher, and file. A named state forbidden tree must contain a match. Each completed checked wait must name a tree that satisfies its target and `present` value. If either requirement fails, the trace is invalid.
+One matching state identifies the screen. Multiple matches within the scope make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Isolated contexts with distinct launch lists can use identical `identify` matchers. An arrival passes only when the runner reports arrival, the snapshot classifies as its target state, and all state and wait checks pass. Verify and review evaluate the matchers themselves. A wait check failure names its action index, matcher, and file. A named state forbidden tree must contain a match. A step must name exactly the completed checked waits in `wait_trees`, using the filename `trees/<path id>-<step number>-wait<action index>.json` for each. Each named wait tree must satisfy its target and `present` value. A trace that breaks these requirements is invalid.
 
 `flowreview verify` checks one trace this way, without a base. It uses the expected state's scope for a timed-out or failed snapshot and names the state the app reached if exactly one state's `identify` matches, including an error state with no incoming transition. It reports the matching states for an ambiguous snapshot or the fingerprint for an unknown one. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
 
@@ -381,7 +381,7 @@ pub struct ClassificationScope(BTreeSet<StateRef>);
 pub struct Trace { pub version: u32, pub plan_digest: String, pub provenance: Provenance, pub paths: Vec<PathTrace> }
 pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolchain: Toolchain, pub profile: ProfileId }
 pub struct PathTrace { pub id: String, pub entry: StateRef, pub launch: Arrival, pub steps: Vec<StepTrace> }
-pub struct StepTrace { pub edge: EdgeKey, pub reach: Vec<Reach>, pub wait_trees: BTreeMap<usize, String>, pub arrival: Arrival }
+pub struct StepTrace { pub edge: EdgeKey, pub reach: Vec<Reach>, pub wait_trees: BTreeMap<String, String>, pub arrival: Arrival }
 pub struct Arrival { pub outcome: StepOutcome, pub snapshot: Option<Snapshot>, pub forbidden_tree: Option<String> }
 pub struct Snapshot { pub shot: String, pub tree: String, pub settled: bool }
 pub struct Reach { pub action: usize, pub tactic: ReachTactic }

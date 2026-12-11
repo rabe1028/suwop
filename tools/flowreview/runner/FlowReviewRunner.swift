@@ -87,7 +87,7 @@ final class FlowReviewRunner: XCTestCase {
         var waitTrees: [Int: String] = [:]
         let driver = Driver(screen: screen)
         for (index, action) in actions.enumerated() {
-            var waitTree: Tree?
+            var waitTree: Element?
             actionIssues = []
             let result = Result { try driver.run(action) { waitTree = $0 } }
             let issues = actionIssues ?? []
@@ -99,7 +99,7 @@ final class FlowReviewRunner: XCTestCase {
                 }
                 if let waitTree {
                     let file = "trees/\(name)-wait\(index).json"
-                    try screen.output.write(waitTree, to: file)
+                    try screen.output.write(["root": waitTree], to: file)
                     waitTrees[index] = file
                 }
             case .success:
@@ -629,14 +629,11 @@ private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
         return snapshot
     }
 
-    func wait(for target: Matcher, present: Bool) -> Tree? {
-        var evidence: Tree?
+    func wait(for target: Matcher, present: Bool) -> Element? {
+        var evidence: Element?
         _ = poll(Timeout.step) {
-            guard let root = tree() else { return false }
-            let probe = target.hittable.map { _ in target.probe(in: app) }
-            let matched = target.hittable.flatMap { probe?.matches($0) } ?? root.contains(target)
-            guard matched == present else { return false }
-            evidence = Tree(root: root, probes: probe.map { [$0] } ?? [])
+            guard let root = tree(), root.contains(target) == present else { return false }
+            evidence = root
             return true
         }
         return evidence
@@ -703,7 +700,7 @@ private struct RunnerFailure: Error, CustomStringConvertible {
         screen.app
     }
 
-    func run(_ action: Action, recordWait: (Tree) -> Void) throws -> Tactic? {
+    func run(_ action: Action, recordWait: (Element) -> Void) throws -> Tactic? {
         switch action {
         case let .tap(target):
             let (element, tactic) = try reachable(target)

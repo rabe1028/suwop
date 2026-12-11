@@ -77,6 +77,36 @@ fn check_rejects_hittable_in_wait_checks() {
 }
 
 #[test]
+fn check_rejects_hittable_only_on_checked_wait_targets() {
+    for flag in ["true", "false"] {
+        let matcher = format!("{{id: photo, hittable: {flag}}}");
+        for checks in [
+            ", forbid: [stale]",
+            ", expect: [share]",
+            ", forbid: [], expect: []",
+        ] {
+            let home = HOME.replace("{tap: open}", &format!("{{wait: {matcher}{checks}}}"));
+            let flows = Flows::with(&[("home.yaml", &home)]);
+            let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+            let stderr = text(&output.stderr);
+            if checks == ", forbid: [], expect: []" {
+                assert!(output.status.success(), "{stderr}");
+            } else {
+                let at = locate(&home, &matcher);
+                assert_eq!(output.status.code(), Some(1), "hittable: {flag}{checks}");
+                assert!(
+                    stderr.contains(&format!(
+                        "home.yaml:{}:{}: checked wait target matchers cannot use hittable",
+                        at.line, at.column
+                    )),
+                    "{stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn check_rejects_hittable_in_forbid_matchers() {
     for flag in ["true", "false"] {
         let matcher = format!("{{id: privateName, hittable: {flag}}}");

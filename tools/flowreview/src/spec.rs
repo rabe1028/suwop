@@ -506,7 +506,20 @@ impl FileReader<'_> {
         let tap = action.tap.as_ref().map(|target| self.matcher(target));
         let typed = action.type_.as_ref().map(|target| self.matcher(target));
         let on = action.on.as_ref().map(|target| self.matcher(target));
-        let wait = action.wait.as_ref().map(|target| self.matcher(target));
+        let wait = action.wait.as_ref().map(|target| {
+            let matcher = self.matcher(target)?;
+            let has_checks = [action.forbid.as_ref(), action.expect.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|checks| !checks.is_empty());
+            if has_checks && matcher.hittable().is_some() {
+                self.report(
+                    target.referenced,
+                    Problem::HittableInTreeCheck("checked wait target"),
+                );
+            }
+            Some(matcher)
+        });
         if !problems.is_empty() {
             for problem in problems {
                 self.report(

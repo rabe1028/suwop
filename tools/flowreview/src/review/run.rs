@@ -2,10 +2,10 @@ use crate::classify::{self, Classification, Fingerprint, PathClassificationScope
 use crate::model::{Action, ContextId, EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
 use crate::plan::{self, Plan, PlannedStep};
 use crate::sha256::hex_digest;
-use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
-use serde::Serialize;
+use crate::trace::{Arrival, Element, Provenance, StepOutcome, Trace, Tree};
 use serde::de::DeserializeOwned;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -384,11 +384,16 @@ impl Run {
     }
 }
 
+#[derive(Deserialize)]
+struct WaitTree {
+    root: Element,
+}
+
 fn inspect_waits(
     root: &Path,
     (path, step): (&str, usize),
     planned: &PlannedStep,
-    trees: &BTreeMap<usize, String>,
+    trees: &BTreeMap<String, String>,
     outcome: &StepOutcome,
 ) -> io::Result<Vec<WaitFailure>> {
     let completed = match outcome {
@@ -396,6 +401,13 @@ fn inspect_waits(
         StepOutcome::ActionFailed { action, .. } => *action,
         StepOutcome::NotRun => 0,
     };
+    let invalid = |problem: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: {path} step {step}: {problem}", root.display()),
+        )
+    };
+    let mut remaining = trees.keys().map(String::as_str).collect::<BTreeSet<_>>();
     let mut failures = Vec::new();
     for (action, planned) in planned.actions.iter().take(completed).enumerate() {
         let Action::Wait {
@@ -410,20 +422,24 @@ fn inspect_waits(
         if forbid.is_empty() && expect.is_empty() {
             continue;
         }
-        let file = trees.get(&action).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{path} step {step}: wait action {action} has no saved tree"),
-            )
-        })?;
-        let tree: Tree = read_json(&artifact(root, file)?)?;
-        if classify::matches(target, &tree) != *present
-            || (target.hittable().is_some() && !tree.probes.iter().any(|p| p.matcher == *target))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{path} step {step}: {file} does not satisfy wait action {action}"),
-            ));
+        let key = action.to_string();
+        let file = trees
+            .get(&key)
+            .ok_or_else(|| invalid(&format!("wait action {action} has no saved tree")))?;
+        remaining.remove(key.as_str());
+        let expected = format!("trees/{path}-{step}-wait{action}.json");
+        if *file != expected {
+            return Err(invalid(&format!(
+                "wait action {action} saved tree is {file:?}, expected {expected:?}"
+            )));
+        }
+        let tree: WaitTree = artifact(root, file)
+            .and_then(|path| read_json(&path))
+            .map_err(|error| invalid(&format!("wait action {action}: {error}")))?;
+        if classify::contains(&tree.root, target) != *present {
+            return Err(invalid(&format!(
+                "{file} does not satisfy wait action {action}"
+            )));
         }
         for (matchers, forbidden, problem) in [
             (forbid, true, "forbidden element"),
@@ -432,7 +448,7 @@ fn inspect_waits(
             failures.extend(
                 matchers
                     .iter()
-                    .filter(|matcher| classify::matches(matcher, &tree) == forbidden)
+                    .filter(|matcher| classify::contains(&tree.root, matcher) == forbidden)
                     .map(|matcher| WaitFailure {
                         action,
                         matcher: matcher.clone(),
@@ -441,6 +457,11 @@ fn inspect_waits(
                     }),
             );
         }
+    }
+    if let Some(action) = remaining.first() {
+        return Err(invalid(&format!(
+            "unexpected wait tree for action {action:?}"
+        )));
     }
     Ok(failures)
 }
@@ -451,7 +472,7 @@ fn inspect(
     scopes: &PathClassificationScopes,
     (path, step): (&str, usize),
     entry: &StateRef,
-    planned: Option<(PlannedStep, &BTreeMap<usize, String>)>,
+    planned: Option<(PlannedStep, &BTreeMap<String, String>)>,
     arrival: &Arrival,
 ) -> io::Result<Check> {
     let wait_failures = planned
