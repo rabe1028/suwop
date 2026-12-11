@@ -135,8 +135,23 @@ for key in xcode runtime device; do
         exit 1
     fi
 done
-app_sha="$(git -C "$checkout" describe --always --dirty --abbrev=40)"
-runner_sha="$(git -C "$head" describe --always --dirty --abbrev=40)"
+revision() {
+    local described index tree
+    described="$(git -C "$1" describe --always --abbrev=40)"
+    if [[ -z "$(git -C "$1" status --porcelain --untracked-files=all)" ]]; then
+        printf '%s\n' "$described"
+        return
+    fi
+    # Not `describe --dirty`: two captures of different uncommitted edits would claim one revision.
+    index="$(mktemp)"
+    cp "$(git -C "$1" rev-parse --path-format=absolute --git-path index)" "$index"
+    GIT_INDEX_FILE="$index" git -C "$1" add -A
+    tree="$(GIT_INDEX_FILE="$index" git -C "$1" write-tree)"
+    rm -f "$index"
+    printf '%s-dirty-%s\n' "$described" "$tree"
+}
+app_sha="$(revision "$checkout")"
+runner_sha="$(revision "$head")"
 copy_ui_tests() {
     shopt -s dotglob nullglob
     local file

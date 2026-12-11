@@ -228,16 +228,25 @@ pub fn compare_profiles(
             ));
         }
     }
-    base.into_values()
+    let pairs = base
+        .into_values()
         .zip(head.into_values())
-        .map(|(base, head)| {
-            compare_runs(
-                spec,
-                Run::from_trace(spec, base)?,
-                Run::from_trace(spec, head)?,
-                base_flows,
-            )
-        })
+        .map(|(base, head)| Ok((Run::from_trace(spec, base)?, Run::from_trace(spec, head)?)))
+        .collect::<io::Result<Vec<_>>>()?;
+    if let Some((first, _)) = pairs.first()
+        && let Some((other, _)) = pairs.iter().find(|(run, _)| run.contexts != first.contexts)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "profiles {} and {} were captured over different contexts; capture every profile with the same CONTEXT",
+                first.provenance.profile, other.provenance.profile
+            ),
+        ));
+    }
+    pairs
+        .into_iter()
+        .map(|(base, head)| compare_runs(spec, base, head, base_flows))
         .collect()
 }
 

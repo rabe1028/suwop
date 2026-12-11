@@ -1,5 +1,5 @@
 use crate::classify::{self, Classification, Fingerprint};
-use crate::model::{EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
+use crate::model::{ContextId, EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
 use crate::plan::{self, Plan};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
@@ -226,6 +226,7 @@ pub struct Run {
     pub plan_digest: String,
     pub provenance: Provenance,
     pub profile: Profile,
+    pub contexts: Vec<ContextId>,
     pub checks: Vec<Check>,
     pub(super) states: BTreeMap<StateRef, Vec<usize>>,
     pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
@@ -326,6 +327,7 @@ impl Run {
             plan_digest: trace.plan_digest,
             provenance: trace.provenance,
             profile: profile.clone(),
+            contexts: plan.contexts,
             checks: Vec::new(),
             states: BTreeMap::new(),
             edges: BTreeMap::new(),

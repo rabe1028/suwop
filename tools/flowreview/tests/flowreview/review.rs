@@ -1168,23 +1168,15 @@ fn default_caption_session_disables_tools_and_settings_sources() {
     );
 }
 
-#[test]
-fn context_map_counts_outgoing_edges_and_links_external_states() {
-    let library =
-        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
-    let f = Flows::with(&[
-        ("library.yaml", &library),
-        (
-            "settings.yaml",
-            "
+const SETTINGS: &str = "
 context: settings
 title: Settings
 entries: {options: {via: library/home}}
 states:
   options: {title: Options, identify: {all: [options]}}
-",
-        ),
-    ]);
+";
+
+fn paths_into_settings() -> [Value; 2] {
     let mut bridge = path(&[step(
         "Preferences",
         "options",
@@ -1192,7 +1184,64 @@ states:
     )]);
     bridge["id"] = "p02".into();
     bridge["steps"][0]["edge"]["to"] = "settings/options".into();
-    let paths = [path(&[step("Open", "photo", &arrival("photo"))]), bridge];
+    [path(&[step("Open", "photo", &arrival("photo"))]), bridge]
+}
+
+#[test]
+fn review_refuses_profiles_captured_over_different_contexts() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[("library.yaml", &library), ("settings.yaml", SETTINGS)]);
+    let paths = paths_into_settings();
+    for (dir, profile) in [
+        ("base", "phone"),
+        ("head", "phone"),
+        ("old", "mac"),
+        ("new", "mac"),
+    ] {
+        profile_trace(&f, &f.file(dir), profile, "Photo", &paths);
+    }
+    for dir in ["old", "new"] {
+        let file = f.file(dir).join("trace.json");
+        let mut trace: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        trace["plan_digest"] = f.plan_digest("mac", Some("library")).into();
+        fs::write(&file, trace.to_string()).unwrap();
+    }
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "old",
+            "--head",
+            "new",
+            "--out",
+            "library-only",
+        ],
+    );
+    let run = cli_output(
+        &f,
+        &[
+            "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head", "new",
+            "--out", "out",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("profiles mac and phone were captured over different contexts"),
+        "{stderr}"
+    );
+    assert!(!f.file("out").exists());
+}
+
+#[test]
+fn context_map_counts_outgoing_edges_and_links_external_states() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[("library.yaml", &library), ("settings.yaml", SETTINGS)]);
+    let paths = paths_into_settings();
     trace(&f, &f.file("base"), "Old", &paths);
     trace(&f, &f.file("head"), "New", &paths);
     let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);
