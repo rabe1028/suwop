@@ -10,7 +10,8 @@ pub use page::write_page;
 pub use run::{Check, Run};
 
 use crate::classify::Classification;
-use crate::model::{ContextId, EdgeKey, EntryRoute, Spec, StateRef};
+use crate::model::{ContextId, EdgeKey, EntryRoute, ProfileId, Spec, StateRef};
+use run::TraceInput;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io;
@@ -181,6 +182,59 @@ pub fn compare(
             "base and head traces use different profiles",
         ));
     }
+    compare_runs(spec, base, head, base_flows)
+}
+
+fn traces(dirs: &[&Path], side: &str) -> io::Result<BTreeMap<ProfileId, TraceInput>> {
+    let mut traces = BTreeMap::new();
+    for dir in dirs {
+        let trace = TraceInput::read(dir)?;
+        let id = trace.profile().clone();
+        if traces.insert(id.clone(), trace).is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("duplicate {side} trace for profile {id}"),
+            ));
+        }
+    }
+    Ok(traces)
+}
+
+pub fn compare_profiles(
+    spec: &Spec,
+    base_dirs: &[&Path],
+    head_dirs: &[&Path],
+    base_flows: Option<&Spec>,
+) -> io::Result<Vec<Review>> {
+    let base = traces(base_dirs, "base")?;
+    let head = traces(head_dirs, "head")?;
+    for (given, other, missing) in [(&base, &head, "head"), (&head, &base, "base")] {
+        if let Some(id) = given.keys().find(|id| !other.contains_key(*id)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("profile {id} has no {missing} trace"),
+            ));
+        }
+    }
+    base.into_values()
+        .zip(head.into_values())
+        .map(|(base, head)| {
+            compare_runs(
+                spec,
+                Run::from_trace(spec, base)?,
+                Run::from_trace(spec, head)?,
+                base_flows,
+            )
+        })
+        .collect()
+}
+
+fn compare_runs(
+    spec: &Spec,
+    base: Run,
+    head: Run,
+    base_flows: Option<&Spec>,
+) -> io::Result<Review> {
     if base.plan_digest != head.plan_digest {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -191,7 +245,7 @@ pub fn compare(
         .checks
         .iter()
         .zip(&head.checks)
-        .map(|(left, right)| compare_position(left, right, head.tolerance))
+        .map(|(left, right)| compare_position(left, right, head.profile.tolerance))
         .collect::<io::Result<_>>()?;
     let mut contexts = BTreeMap::new();
     let mut states = BTreeMap::new();

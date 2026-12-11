@@ -336,13 +336,13 @@ impl<'a> Graph<'a> {
             .filter_map(|id| self.spec.contexts.get(id))
             .filter_map(|context| {
                 let language = context.language.as_ref()?;
-                (*language != self.profile.language).then(|| Diagnostic {
+                (*language != self.profile.app_language).then(|| Diagnostic {
                     file: context.file.clone(),
                     position: None,
                     problem: Problem::LanguageMismatch {
                         language: language.clone(),
                         profile: self.profile.id.clone(),
-                        profile_language: self.profile.language.clone(),
+                        app_language: self.profile.app_language.clone(),
                     },
                 })
             })

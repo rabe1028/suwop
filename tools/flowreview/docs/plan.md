@@ -11,6 +11,7 @@ This plan builds flowreview as described in [design.md](design.md). Each pull re
 | 3. Runner and trace capture | `claude/flowreview-runner` | PR 1 | `tools/flowreview/runner/**`, `tools/flowreview/src/{classify,trace}.rs`, `scripts/vrt/**`, `Makefile` |
 | 4. Review page | `claude/flowreview-review` | PR 1, and PR 2 for captions | `tools/flowreview/src/{graph,diff,layout,render}.rs`, `tools/flowreview/viewer/**` |
 | 5. CI and pilot removal | `claude/flowreview-ci` | PR 3, PR 4 | `.github/workflows/**`, `experiments/video-flow/**`, `tools/flowreview/{src,tests,docs}/**`, `scripts/vrt/**`, `scripts/README.md`, `Makefile` |
+| 6. Profiles side by side | `claude/flowreview-profiles` | PR 5 | `tools/flowreview/**`, `VRT/Flows/profiles.yaml`, `Makefile`, `.github/workflows/flow-review.yml` |
 
 PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because PR 1 defines the trace types.
 
@@ -64,3 +65,12 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 - [x] Verification, live: one workflow run on a pull request produces the review artifact. Evidence: the Flow review runs of #234 and #238 uploaded `flow-review-iphone-ax3-ja`.
 - [x] Builds, after the first hosted review: `iphone-ax3-ja` sets review-only screenshot tolerance to 2. Evidence: an unchanged library screen's two Liquid Glass renderings differed at 399 of 3,162,132 pixels, with a maximum channel difference of 2 of 255.
 - [x] Builds, after the first label-change review: the tree diff reports no changes for two trees that differ only in sibling order. Evidence: in that review, `library/gallery` was changed at its second launch, where XCUITest listed the library screen's two unnamed containers in the other order. The two trees were equal once siblings were sorted, and the other three gallery arrivals were byte-identical. Reviewed again, the gallery is same, and the PIN screen keeps the same 39 changes as before. `tree_diff_reports_nothing_when_only_sibling_order_differs` fails without the order-free comparison, without folding `-0` into `0`, and with an `id` present on one side only in that comparison. `tree_diff_reports_moves_that_a_sibling_reorder_could_hide` fails without the `id`s present in both trees in it.
+
+## PR 6. Profiles side by side
+
+- [x] Verification, CLI: a profile can use Japanese app labels with an English launch language, a mismatched label language fails check and plan, and `app_language` does not change the plan bytes. Evidence: `check_uses_app_language_for_labels_and_launch_language_for_traits`, `check_and_plan_reject_a_mismatched_app_language`, and `app_language_does_not_change_plan_bytes` in `tests/flowreview/cli.rs`.
+- [x] Verification, CLI: `profiles` prints only ids in id order and reports invalid flow files like check. Evidence: `profiles_prints_ids_in_id_order` and `profiles_reports_load_errors_like_check` in `tests/flowreview/cli.rs`.
+- [x] Verification, CLI: review pairs traces by profile regardless of argument order, rejects missing or duplicate profiles on either side, and includes both profiles in the page with shared screenshots. Caption covers the changed second profile and skips the unchanged first profile. Evidence: the multi-profile tests in `tests/flowreview/review.rs`.
+- [ ] Verification, live: every profile captures and passes `flowreview verify`.
+- [ ] Verification, live: the page switches profiles while keeping the selected context, state, or transition when available.
+- [ ] Verification, live: one hosted workflow run produces the `flow-review` artifact.

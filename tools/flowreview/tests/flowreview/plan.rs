@@ -387,7 +387,7 @@ transitions:
     let problem = Problem::LanguageMismatch {
         language: "ja".into(),
         profile: ProfileId::parse("mac").unwrap(),
-        profile_language: "en".into(),
+        app_language: "en".into(),
     };
     assert_eq!(
         plan_errors(&spec, "app", "mac"),

@@ -205,6 +205,8 @@ pub struct Profile {
     pub id: ProfileId,
     pub platform: Platform,
     pub language: String,
+    #[serde(skip)]
+    pub app_language: String,
     pub region: String,
     pub text_size: TextSize,
     pub appearance: Appearance,

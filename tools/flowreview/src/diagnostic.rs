@@ -70,7 +70,7 @@ pub enum Problem {
     LanguageMismatch {
         language: String,
         profile: ProfileId,
-        profile_language: String,
+        app_language: String,
     },
 }
 
@@ -161,10 +161,10 @@ impl fmt::Display for Problem {
             Self::LanguageMismatch {
                 language,
                 profile,
-                profile_language,
+                app_language,
             } => write!(
                 f,
-                "labels are in {language}, but profile {profile} runs in {profile_language}"
+                "labels are in {language}, but profile {profile} has app_language {app_language}"
             ),
         }
     }
