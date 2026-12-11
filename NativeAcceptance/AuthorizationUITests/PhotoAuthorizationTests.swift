@@ -1,6 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 import XCTest
 
 final class PhotoAuthorizationTests: XCTestCase {
@@ -68,7 +66,7 @@ final class PhotoAuthorizationTests: XCTestCase {
     @MainActor func testLimitedMembership() throws {
         let app = XCUIApplication(bundleIdentifier: bundleID)
         let initial = try openFreshHost(app)
-        try answerPermission(app, labels: ["Limit Access", "Limit Access…", "アクセスを制限…"])
+        try answerPermission(app, labels: ["Limit Access", "Limit Access…", "アクセスを制限…", "Select Photos", "写真を選択"])
         try choosePhoto(app, marker: "red-landscape", title: "Initial Limited picker")
         let limited = try verifyAndPublish(app)
         assertSameProcessAndScene(initial, limited)
@@ -236,13 +234,17 @@ final class PhotoAuthorizationTests: XCTestCase {
 
     @MainActor private func answerPermission(_ app: XCUIApplication, labels: [String]) throws {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for surface in [springboard, app] {
-            let alert = permissionAlert(surface)
-            let button = alert.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
-            if button.waitForExistence(timeout: 5) {
-                attachPicker("Initial authorization prompt", surface)
-                button.tap()
-                return
+        // iOS 27 renders photo previews before presenting the prompt, which can exceed a 5 second wait per surface.
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            for surface in [springboard, app] {
+                let button = permissionAlert(surface).buttons
+                    .matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+                if button.waitForExistence(timeout: 1) {
+                    attachPicker("Initial authorization prompt", surface)
+                    button.tap()
+                    return
+                }
             }
         }
         attachPicker("Authorization prompt unavailable", springboard)
@@ -258,28 +260,12 @@ final class PhotoAuthorizationTests: XCTestCase {
     @MainActor private func choosePhoto(
         _ app: XCUIApplication, marker: String, previouslySelected: Bool = false, title: String
     ) throws {
-        let cells = app.images.matching(identifier: "PXGGridLayout-Info")
-        guard cells.firstMatch.waitForExistence(timeout: 8) else {
-            attachPicker(title, app)
-            throw PhotoAuthorizationFailure("Missing native thumbnail images in \(title)")
-        }
-        attachPicker(title, app)
-        let screenshot = XCUIScreen.main.screenshot()
-        let source = try XCTUnwrap(CGImageSourceCreateWithData(screenshot.pngRepresentation as CFData, nil))
-        let pixels = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        let bounds = app.frame
-        let scale = CGAffineTransform(
-            scaleX: CGFloat(pixels.width) / bounds.width,
-            y: CGFloat(pixels.height) / bounds.height
-        )
-        let matches = cells.allElementsBoundByIndex.filter { cell in
-            guard cell.isSelected == previouslySelected else { return false }
-            let rect = cell.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY).applying(scale).integral
-            guard let thumbnail = pixels.cropping(to: rect) else { return false }
-            return fixtureMarker(thumbnail) == marker
+        let matches = try generatedPickerTiles(in: app, title: title).filter {
+            $0.marker == marker && $0.element.isSelected == previouslySelected
         }
         XCTAssertEqual(matches.count, 1, "Expected one exact generated thumbnail for \(marker).")
-        let photo = try XCTUnwrap(matches.first)
+        let photo = try XCTUnwrap(matches.first?.element)
+        let bounds = app.frame
         // The photo overlay exposes the raster's frame but no accessible hit point.
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: photo.frame.midX - bounds.minX, dy: photo.frame.midY - bounds.minY
@@ -287,36 +273,6 @@ final class PhotoAuthorizationTests: XCTestCase {
         let done = app.buttons["Update"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
-    }
-
-    /// Photos exposes thumbnails using OS-specific labels. Match the distinctive
-    /// generated raster in the native picker, then confirm native ID and dimensions.
-    private func fixtureMarker(_ image: CGImage) -> String? {
-        guard let sample = CGContext(
-            data: nil,
-            width: 12,
-            height: 12,
-            bitsPerComponent: 8,
-            bytesPerRow: 48,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ),
-            let pixels = sample.data?.assumingMemoryBound(to: UInt8.self)
-        else { return nil }
-        sample.draw(image, in: CGRect(x: 0, y: 0, width: 12, height: 12))
-        let grid = stride(from: 0, to: 12 * 48, by: 4)
-        let light = grid.count { min(pixels[$0], pixels[$0 + 1], pixels[$0 + 2]) > 180 }
-        guard light >= 30 else { return nil }
-        // Relative channel contrast survives the dimming when a tile is selected.
-        let red = grid.count { Int(pixels[$0]) - Int(max(pixels[$0 + 1], pixels[$0 + 2])) > 40 }
-        let blue = grid.count { Int(pixels[$0 + 2]) - Int(max(pixels[$0], pixels[$0 + 1])) > 40 }
-        if red >= 28, red > blue * 2 {
-            return "red-landscape"
-        }
-        if blue >= 28, blue > red * 2 {
-            return "blue-portrait"
-        }
-        return nil
     }
 
     @MainActor private func verifyAndPublish(_ app: XCUIApplication) throws -> Evidence {
