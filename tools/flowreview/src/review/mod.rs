@@ -185,6 +185,10 @@ pub fn compare(
     compare_runs(spec, base, head, base_flows)
 }
 
+fn names_content(revision: &str) -> bool {
+    !revision.trim().is_empty() && !revision.ends_with("-dirty")
+}
+
 fn traces(dirs: &[&Path], side: &str) -> io::Result<BTreeMap<ProfileId, TraceInput>> {
     let mut traces: BTreeMap<ProfileId, TraceInput> = BTreeMap::new();
     for dir in dirs {
@@ -203,12 +207,12 @@ fn traces(dirs: &[&Path], side: &str) -> io::Result<BTreeMap<ProfileId, TraceInp
             ));
         }
         if let Some((other, _)) = traces.iter().next()
-            && trace.app_sha().ends_with("-dirty")
+            && !names_content(trace.app_sha())
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "{side} traces for profiles {other} and {id} record the uncommitted build {} without its content, so they may come from different builds; capture them again",
+                    "{side} traces for profiles {other} and {id} record the app revision {:?}, which names no content, so they may come from different builds; capture them again",
                     trace.app_sha()
                 ),
             ));
@@ -283,11 +287,11 @@ fn compare_runs(
             ),
         ));
     }
-    if runner.ends_with("-dirty") {
+    if !names_content(runner) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "base and head traces of profile {profile} record the uncommitted runner build {runner} without its content, so they may come from different builds; capture them again"
+                "base and head traces of profile {profile} record the runner revision {runner:?}, which names no content, so they may come from different builds; capture them again"
             ),
         ));
     }

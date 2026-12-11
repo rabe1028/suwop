@@ -568,7 +568,7 @@ fn set_provenance(f: &Flows, dir: &str, field: &str, value: &str) {
 
 #[test]
 fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
-    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false)] {
+    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false), ("", false)] {
         let f = profile_traces();
         for dir in ["base", "old"] {
             set_provenance(&f, dir, "app_sha", app_sha);
@@ -584,7 +584,9 @@ fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
         assert_eq!(run.status.success(), accepted, "{app_sha}: {stderr}");
         if !accepted {
             assert!(
-                stderr.contains("record the uncommitted build abc-dirty without its content"),
+                stderr.contains(&format!(
+                    "record the app revision {app_sha:?}, which names no content"
+                )),
                 "{stderr}"
             );
             assert!(!f.file("out").exists());
@@ -625,7 +627,12 @@ fn review_compares_a_pair_only_from_one_runner_build_with_its_content() {
         (
             "runner-dirty",
             "runner-dirty",
-            Some("record the uncommitted runner build runner-dirty without its content"),
+            Some("record the runner revision \"runner-dirty\", which names no content"),
+        ),
+        (
+            "",
+            "",
+            Some("record the runner revision \"\", which names no content"),
         ),
         ("runner-dirty-0123", "runner-dirty-0123", None),
     ] {
