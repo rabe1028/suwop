@@ -401,8 +401,8 @@ jobs:
     needs: ios-test-build
     if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
-    # Within this job, the host lane compares snapshots on one owned simulator.
-    # After its shutdown, PhotoKit acceptance uses its own simulator profile.
+    # Within this job, the host lane compares snapshots on two owned simulators.
+    # After their shutdown, PhotoKit acceptance uses its own simulator profile.
     strategy:
       fail-fast: false
       matrix:
