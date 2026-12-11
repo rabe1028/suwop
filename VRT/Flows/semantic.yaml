@@ -25,11 +25,11 @@ states:
     identify:
       all:
         - {role: button, label: 写真の内容, selected: true}
-        - {role: textField, id: semanticQuery}
         - {role: button, id: resumeInference, label: 解析を開始・再開}
     forbid:
       - {role: button, id: pauseInference}
     expect:
+      - {role: textField, id: semanticQuery}
       - {role: button, id: semanticDimensions, label: 精度と容量、256次元・容量を節約}
   content-512:
     title: Content search, 512 dimensions, no index yet

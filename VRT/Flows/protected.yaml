@@ -20,7 +20,9 @@ states:
       all:
         - {role: button, id: protectedPreview-44444444-4444-4444-8444-444444444444}
         - {role: staticText, label: PRIVATE-PROTECTED.JPG}
-      none: [{role: image, id: protectedRaster}]
+      none:
+        - {role: image, id: protectedRaster}
+        - {role: button, id: authenticateProtectedPhotos}
   previewing:
     title: Preview shown without unprotecting
     only: {language: ja, text_size: L}
@@ -28,6 +30,7 @@ states:
       all:
         - {role: image, id: protectedRaster}
         - {role: staticText, id: protectionFixtureReads, label: reads=1}
+      none: [{role: button, id: authenticateProtectedPhotos}]
     expect:
       - {role: staticText, id: protectionFixtureWrites, label: writes=0}
       - {role: button, id: unprotectPhoto-44444444-4444-4444-8444-444444444444}

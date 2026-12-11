@@ -26,6 +26,7 @@ states:
       all:
         - {role: button, label: 写真の内容, selected: true}
         - {role: button, id: excludeFailedInference}
+      none: [{role: staticText, id: skippedInferenceCount}]
   excluded:
     title: Unreadable photo excluded, analysis can resume
     only: {language: ja, text_size: L}
@@ -33,11 +34,10 @@ states:
       all:
         - {role: button, label: 写真の内容, selected: true}
         - {role: staticText, id: skippedInferenceCount}
+        - {role: button, id: resumeInference, label: 解析を開始・再開}
     forbid:
       - {role: button, id: excludeFailedInference}
       - {role: button, id: pauseInference}
-    expect:
-      - {role: button, id: resumeInference, label: 解析を開始・再開}
 transitions:
   - from: library
     to: name-search

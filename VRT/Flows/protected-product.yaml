@@ -9,7 +9,9 @@ states:
     title: Gallery with the original copy
     only: {language: ja, text_size: L}
     identify:
-      all: [{role: button, id: photo-protected-original}]
+      all:
+        - {role: button, id: photo-protected-original}
+        - {role: staticText, id: protectionFixtureWrites, label: writes=0}
       none:
         - {role: button, label: 写真を閉じる}
         - {role: button, id: closeProtectedPhotos}

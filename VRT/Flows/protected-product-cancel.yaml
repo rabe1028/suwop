@@ -41,9 +41,10 @@ states:
       all:
         - {role: button, id: closeProtectedPhotos}
         - {role: staticText, label: 認証を完了できませんでした。}
-        - {role: button, id: authenticateProtectedPhotos}
     forbid:
       - {role: button, id: protectExactSource}
+    expect:
+      - {role: button, id: authenticateProtectedPhotos}
 transitions:
   - from: gallery
     to: viewer
