@@ -1,6 +1,7 @@
 use crate::support::{Flows, profile};
 use flowreview::classify::{Classification, classify, matches};
-use flowreview::model::{Matcher, Role, StateRef};
+use flowreview::model::{Matcher, Role, Spec, StateRef};
+use flowreview::plan::ReachableStates;
 use flowreview::trace::Tree;
 use serde_json::json;
 
@@ -39,6 +40,7 @@ transitions:
   - {from: detail, to: list, name: Close item, do: [{tap: {role: button, label: 閉じる}}]}
   - {from: detail, to: checkout, name: Buy, do: [{tap: buy}]}
   - {from: list, to: overlap, name: Coupon, do: [{tap: coupon}]}
+  - {from: list, to: sidebar, name: Show sidebar, do: []}
 ";
 
 fn tree(children: &str, probes: &str) -> Tree {
@@ -66,10 +68,15 @@ fn state(text: &str) -> StateRef {
     StateRef::parse(text).unwrap()
 }
 
+fn scope(spec: &Spec, profile_id: &str) -> ReachableStates {
+    ReachableStates::from_entry(spec, profile(spec, profile_id), &state("shop/list"))
+}
+
 #[test]
 fn names_the_one_state_whose_identify_holds() {
     let flows = Flows::with(&[("shop.yaml", FLOW)]);
     let spec = flows.load();
+    let scope = scope(&spec, "phone");
     let list = tree(&element("button", "cart", "カート"), "");
     let detail = tree(
         &[
@@ -80,13 +87,13 @@ fn names_the_one_state_whose_identify_holds() {
         "",
     );
     assert_eq!(
-        classify(&spec, profile(&spec, "phone"), &list),
+        classify(&spec, &scope, &list),
         Classification::Known {
             state: state("shop/list")
         }
     );
     assert_eq!(
-        classify(&spec, profile(&spec, "phone"), &detail),
+        classify(&spec, &scope, &detail),
         Classification::Known {
             state: state("shop/detail")
         }
@@ -107,7 +114,7 @@ fn a_none_matcher_rules_a_state_out() {
         "",
     );
     assert_eq!(
-        classify(&spec, profile(&spec, "phone"), &both),
+        classify(&spec, &scope(&spec, "phone"), &both),
         Classification::Known {
             state: state("shop/detail")
         }
@@ -127,7 +134,7 @@ fn an_unknown_screen_carries_the_role_and_id_pairs() {
         .join(","),
         "",
     );
-    let classification = classify(&spec, profile(&spec, "phone"), &settings);
+    let classification = classify(&spec, &scope(&spec, "phone"), &settings);
     let pairs = match &classification {
         Classification::Unknown { fingerprint } => fingerprint.pairs().collect::<Vec<_>>(),
         _ => Vec::new(),
@@ -152,7 +159,7 @@ fn lists_every_state_that_holds_when_several_do() {
         "",
     );
     assert_eq!(
-        classify(&spec, profile(&spec, "phone"), &both),
+        classify(&spec, &scope(&spec, "phone"), &both),
         Classification::Ambiguous {
             states: vec![state("shop/list"), state("shop/overlap")]
         }
@@ -165,13 +172,13 @@ fn ignores_states_the_profile_leaves_out() {
     let spec = flows.load();
     let list = tree(&element("button", "cart", "カート"), "");
     assert_eq!(
-        classify(&spec, profile(&spec, "mac"), &list),
+        classify(&spec, &scope(&spec, "mac"), &list),
         Classification::Ambiguous {
             states: vec![state("shop/list"), state("shop/sidebar")]
         }
     );
     assert_eq!(
-        classify(&spec, profile(&spec, "phone"), &list),
+        classify(&spec, &scope(&spec, "phone"), &list),
         Classification::Known {
             state: state("shop/list")
         }
@@ -182,6 +189,7 @@ fn ignores_states_the_profile_leaves_out() {
 fn reads_hittable_from_the_recorded_probes() {
     let flows = Flows::with(&[("shop.yaml", FLOW)]);
     let spec = flows.load();
+    let scope = scope(&spec, "phone");
     let pay = element("button", "pay", "支払う");
     let covered = tree(
         &pay,
@@ -193,17 +201,17 @@ fn reads_hittable_from_the_recorded_probes() {
     );
     let unprobed = tree(&pay, "");
     assert!(matches!(
-        classify(&spec, profile(&spec, "phone"), &covered),
+        classify(&spec, &scope, &covered),
         Classification::Unknown { .. }
     ));
     assert_eq!(
-        classify(&spec, profile(&spec, "phone"), &reachable),
+        classify(&spec, &scope, &reachable),
         Classification::Known {
             state: state("shop/checkout")
         }
     );
     assert!(matches!(
-        classify(&spec, profile(&spec, "phone"), &unprobed),
+        classify(&spec, &scope, &unprobed),
         Classification::Unknown { .. }
     ));
 }

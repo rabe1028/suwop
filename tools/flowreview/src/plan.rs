@@ -34,6 +34,39 @@ pub struct PlannedStep {
     pub arrive: Identify,
 }
 
+#[derive(Debug)]
+pub struct ReachableStates(BTreeSet<StateRef>);
+
+impl ReachableStates {
+    #[must_use]
+    pub fn from_entry(spec: &Spec, profile: &Profile, entry: &StateRef) -> Self {
+        let mut states = BTreeSet::new();
+        if kept(spec, profile, entry).is_none() {
+            return Self(states);
+        }
+        let mut pending = vec![entry.clone()];
+        while let Some(state) = pending.pop() {
+            if !states.insert(state.clone()) {
+                continue;
+            }
+            if let Some(context) = spec.contexts.get(&state.context) {
+                pending.extend(
+                    context
+                        .transitions
+                        .iter()
+                        .filter(|t| t.key.from == state && keeps(spec, profile, t))
+                        .map(|t| t.key.to.clone()),
+                );
+            }
+        }
+        Self(states)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &StateRef> {
+        self.0.iter()
+    }
+}
+
 pub fn render(plan: &Plan) -> serde_json::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(plan)?;
     bytes.push(b'\n');

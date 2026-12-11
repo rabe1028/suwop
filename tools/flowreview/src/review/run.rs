@@ -1,6 +1,6 @@
 use crate::classify::{self, Classification, Fingerprint};
 use crate::model::{ContextId, EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
-use crate::plan::{self, Plan};
+use crate::plan::{self, Plan, ReachableStates};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
 use serde::Serialize;
@@ -333,6 +333,7 @@ impl Run {
             edges: BTreeMap::new(),
         };
         for (planned, recorded) in plan.paths.into_iter().zip(trace.paths) {
+            let scope = ReachableStates::from_entry(spec, profile, &planned.entry);
             let arrivals = std::iter::once((None, recorded.launch)).chain(
                 planned
                     .steps
@@ -344,7 +345,7 @@ impl Run {
                 let check = inspect(
                     &root,
                     spec,
-                    profile,
+                    &scope,
                     (&planned.id, step),
                     &planned.entry,
                     edge,
@@ -368,7 +369,7 @@ impl Run {
 fn inspect(
     root: &Path,
     spec: &Spec,
-    profile: &Profile,
+    scope: &ReachableStates,
     (path, step): (&str, usize),
     entry: &StateRef,
     edge: Option<EdgeKey>,
@@ -388,7 +389,7 @@ fn inspect(
         })
         .transpose()?;
     let tree = capture.as_ref().map(|c| &c.tree);
-    let classification = tree.map(|tree| classify::classify(spec, profile, tree));
+    let classification = tree.map(|tree| classify::classify(spec, scope, tree));
     let failed_expectations = spec
         .state(expected)
         .into_iter()

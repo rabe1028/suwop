@@ -145,7 +145,7 @@ When `X` exists but is not hittable, the runner tries each reach tactic in order
 
 `flowreview plan` covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions that leave a context. One plan for every context lets one capture and one review show the whole app. For each transition it takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path, also when the longer path belongs to another context. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
 
-The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. Probes preserve the string operators and selection flag. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
+The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries every distinct `hittable` matcher from the `identify` or `expect` of a state that the profile keeps in any context. These probes record hit-test results, which a tree snapshot lacks. Probes preserve the string operators and selection flag. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
 The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The plan omits `app_language` and the review-only `tolerance`, so neither changes the plan bytes or digest. The runner's exact settle check is unchanged.
 
@@ -205,7 +205,9 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 ## Classification and fingerprints
 
-flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
+`ReachableStates` is the set of state references reachable from a path's recorded launch entry in the spec on the trace's profile. It includes the entry and follows every transition the profile keeps, including transitions across contexts into `via` entries and branches beyond the path's recorded steps. flowreview computes the set once per trace path and classifies each arrival against the `identify` of those states. In review, both traces use head's spec and the same profile and entry for each paired path.
+
+One matching state identifies the screen. Multiple matches within the set make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Different fixture launches can use identical `identify` matchers when their states are unreachable from each other's paths. A step passes only when the arrival classifies as its target state.
 
 `flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
 
@@ -346,6 +348,7 @@ pub struct Diagnostic { pub file: PathBuf, pub position: Option<Position>, pub p
 pub struct Plan { pub version: u32, pub contexts: Vec<ContextId>, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
 pub struct PlannedPath { pub id: String, pub entry: StateRef, pub launch: Vec<String>, pub arrive: Identify, pub steps: Vec<PlannedStep> }
 pub struct PlannedStep { pub edge: EdgeKey, pub actions: Vec<Action>, pub arrive: Identify }
+pub struct ReachableStates(BTreeSet<StateRef>);
 
 pub struct Trace { pub version: u32, pub plan_digest: String, pub provenance: Provenance, pub paths: Vec<PathTrace> }
 pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolchain: Toolchain, pub profile: ProfileId }

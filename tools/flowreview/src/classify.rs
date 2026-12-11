@@ -1,4 +1,5 @@
-use crate::model::{Identify, Matcher, Profile, Role, Spec, StateRef};
+use crate::model::{Identify, Matcher, Role, Spec, StateRef};
+use crate::plan::ReachableStates;
 use crate::trace::{Element, Tree};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -37,22 +38,14 @@ pub enum Classification {
 }
 
 #[must_use]
-pub fn classify(spec: &Spec, profile: &Profile, tree: &Tree) -> Classification {
-    let mut states: Vec<StateRef> = spec
-        .contexts
-        .values()
-        .flat_map(|context| {
-            context
-                .states
-                .iter()
-                .filter(|(_, state)| {
-                    state.condition.admits(profile) && holds(&state.identify, tree)
-                })
-                .map(|(state, _)| StateRef {
-                    context: context.id.clone(),
-                    state: state.clone(),
-                })
+pub fn classify(spec: &Spec, scope: &ReachableStates, tree: &Tree) -> Classification {
+    let mut states: Vec<StateRef> = scope
+        .iter()
+        .filter(|at| {
+            spec.state(at)
+                .is_some_and(|state| holds(&state.identify, tree))
         })
+        .cloned()
         .collect();
     match (states.pop(), states.is_empty()) {
         (None, _) => Classification::Unknown {
