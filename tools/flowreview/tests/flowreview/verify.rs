@@ -333,18 +333,59 @@ fn wait_timeout_keeps_checks_for_completed_actions() {
 
 #[test]
 fn arrival_timeout_reports_failed_checks_from_earlier_waits() {
-    let (flows, capture) = wait_capture(&format!("{CHECKED_WAIT}, {{tap: open}}"), TIMED_OUT);
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{tap: open}}, {CHECKED_WAIT}"),
+        TIMED_OUT,
+    );
     save_wait_tree(&capture, 0, &tree_with(&["photo", "share", "staleRaster"]));
+    save_wait_tree(&capture, 2, &tree_with(&["photo", "share", "staleBadge"]));
     let output = capture.verify(&flows);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     assert_eq!(output.stderr, b"");
     let stdout = text(&output.stdout);
     assert!(
         stdout.contains(
-            r#"FAIL p01 step 1: expected home/detail, timed_out, reached home/detail, wait action 0: forbidden element {"id":{"prefix":"stale"}} in trees/p01-1-wait0.json"#
+            r#"FAIL p01 step 1: expected home/detail, timed_out, reached home/detail, wait action 0: forbidden element {"id":{"prefix":"stale"}} in trees/p01-1-wait0.json, wait action 2: forbidden element {"id":{"prefix":"stale"}} in trees/p01-1-wait2.json"#
         ),
         "{stdout}"
     );
+}
+
+#[test]
+fn wait_tree_must_not_resolve_through_a_link() {
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{tap: open}}, {CHECKED_WAIT}"),
+        ARRIVED,
+    );
+    let clean_tree = tree_with(&["photo", "share"]);
+    save_wait_tree(&capture, 2, &clean_tree);
+    record_wait_tree(&capture, "0", "trees/p01-1-wait0.json");
+    let link = capture.dir.join("trees/p01-1-wait0.json");
+    std::os::unix::fs::symlink("p01-1-wait2.json", &link).unwrap();
+    let resolved = capture
+        .dir
+        .join("trees/p01-1-wait2.json")
+        .canonicalize()
+        .unwrap();
+    assert_wait_trace_error(
+        &capture,
+        &flows,
+        &format!(
+            "wait action 0: trees/p01-1-wait0.json resolves to {}",
+            resolved.display()
+        ),
+    );
+
+    let outside = capture.dir.with_extension("outside.json");
+    fs::write(&outside, &clean_tree).unwrap();
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert_wait_trace_error(
+        &capture,
+        &flows,
+        "wait action 0: artifact outside trace: trees/p01-1-wait0.json",
+    );
+    fs::remove_file(outside).unwrap();
 }
 
 fn forbidden_capture(detail: &[&str]) -> (Flows, Capture) {

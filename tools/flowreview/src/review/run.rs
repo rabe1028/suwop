@@ -433,8 +433,15 @@ fn inspect_waits(
                 "wait action {action} saved tree is {file:?}, expected {expected:?}"
             )));
         }
-        let tree: WaitTree = artifact(root, file)
-            .and_then(|path| read_json(&path))
+        let resolved = artifact(root, file)
+            .map_err(|error| invalid(&format!("wait action {action}: {error}")))?;
+        if resolved != root.join(file) {
+            return Err(invalid(&format!(
+                "wait action {action}: {file} resolves to {}",
+                resolved.display()
+            )));
+        }
+        let tree: WaitTree = read_json(&resolved)
             .map_err(|error| invalid(&format!("wait action {action}: {error}")))?;
         if classify::contains(&tree.root, target) != *present {
             return Err(invalid(&format!(
