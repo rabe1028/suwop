@@ -44,12 +44,16 @@ fn count_ids<'a>(element: &'a Element, counts: &mut BTreeMap<&'a str, usize>) {
     }
 }
 
-fn ids_unique_in_both<'a>(base: &'a Tree, head: &'a Tree) -> BTreeSet<&'a str> {
+fn ids_in_both<'a>(
+    base: &'a Tree,
+    head: &'a Tree,
+    keep: impl Fn(usize, usize) -> bool,
+) -> BTreeSet<&'a str> {
     let (mut left, mut right) = (BTreeMap::new(), BTreeMap::new());
     count_ids(&base.root, &mut left);
     count_ids(&head.root, &mut right);
     left.into_iter()
-        .filter(|&(id, count)| count == 1 && right.get(id) == Some(&1))
+        .filter(|&(id, count)| right.get(id).is_some_and(|&other| keep(count, other)))
         .map(|(id, _)| id)
         .collect()
 }
@@ -122,10 +126,11 @@ fn describe(element: &Element) -> String {
 #[must_use]
 pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
     // Not a screen-order key for unnamed siblings: a resize that flips that order pairs the wrong elements.
-    let ids = ids_unique_in_both(base, head);
-    if unordered_shape(&base.root, &ids) == unordered_shape(&head.root, &ids) {
+    let shared = ids_in_both(base, head, |_, _| true);
+    if unordered_shape(&base.root, &shared) == unordered_shape(&head.root, &shared) {
         return Vec::new();
     }
+    let ids = ids_in_both(base, head, |left, right| left == 1 && right == 1);
     let (mut left, mut right) = (Elements::new(), Elements::new());
     index(std::slice::from_ref(&base.root), None, &ids, &mut left);
     index(std::slice::from_ref(&head.root), None, &ids, &mut right);
