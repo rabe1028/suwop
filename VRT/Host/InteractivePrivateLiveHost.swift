@@ -12,7 +12,7 @@ import UIKit
     @Environment(\.scenePhase) private var phase
     private let sceneID = ImmichLockedFixtureData.sceneID
     private var large: Bool {
-        CommandLine.arguments.contains("--large-text")
+        VRTLaunch.arguments.contains("--large-text")
     }
 
     private func finished(_ session: ImmichLockedLibrarySession) -> Int {
@@ -44,7 +44,7 @@ import UIKit
                             .accessibilityIdentifier("privateLiveUIMotion")
                             .accessibilityValue(evidence.snapshot.accessibilityValue)
                     }.font(.system(size: 8))
-                    if CommandLine.arguments.contains("--hold-live-inspect") {
+                    if VRTLaunch.arguments.contains("--hold-live-inspect") {
                         PrivateLiveInspectionUIControls(evidence: inspection)
                     }
                 }
@@ -74,13 +74,13 @@ import UIKit
                 let model = try await created.start(authenticate: false)
                 model.immichLocked.waitForTimer = ImmichLockedLibrarySession
                     .sleepUntilDeadline // Actual C1 timers/Check, not negative-test held scheduling.
-                if CommandLine.arguments.contains("--invalid-live-pair") {
+                if VRTLaunch.arguments.contains("--invalid-live-pair") {
                     var record = try created.server.additionalRecords[created.motionID]?
                         .decode([String: JSONValue].self) ?? [:]
                     record["ownerId"] = .string("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
                     created.server.additionalRecords[created.motionID] = .object(record)
                 }
-                if CommandLine.arguments.contains("--hold-live-inspect") {
+                if VRTLaunch.arguments.contains("--hold-live-inspect") {
                     created.after = { operation, _ in
                         // Hold an actual first HTTP response before Rust receives it, never synthesize a reply.
                         await inspection.holdFirstReply(operation, session: model.immichLocked)

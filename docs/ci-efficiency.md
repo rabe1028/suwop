@@ -285,7 +285,7 @@ I/O-bound slim simulator boot (about 113s) and xcodebuild start-up. On a
 | Many standard and AX3 variants ran the same flow | 26 of 102 tests repeated a flow at the other text size or were covered by another test, about 1,030s of CI time | Removed. AX3 stays where its layout differs |
 | A held drag still flings | `press(…thenHoldForDuration:)` still left about 1.8s of idle wait per drag and moved less, so the AX3 placement confirmation took 131s instead of 95s | Reverted |
 | Long AX3 confirmation lists needed about 25 swipes of 3s each | 135s of idle waits in the placement and keep confirmations | `flingToward` drags at 10,000 px/s while the target is more than one fling away: 95 → 64s and 74 → 58s |
-| Each test launch costs about 5.6s | Launch 0.75s, automation session 2.9s (it loads the accessibility bundles of the linked frameworks, including WebKit and MapKit), first idle 2s | None |
+| Each test launch costs about 5.6s | Launch 0.75s, automation session 2.9s (it loads the accessibility bundles of the linked frameworks, including WebKit and MapKit), first idle 2s | Tests switch the running host's fixture (below) |
 | Every UI lane enumerated the built bundle (about 68s) | Lane `enumerate` and `inventory` stages | UI lanes select from the committed durations alone ([VRT CI lanes](vrt-ci-lanes.md)) |
 
 In run [48548553597](https://github.com/rabe1028/suwop/actions/runs/48548553597)
@@ -298,6 +298,25 @@ most five macOS jobs, and Apple verify runs beside the lanes, so extra shards
 would queue rather than finish sooner. The lanes stay at three, balanced with
 that run's durations at about 744s each. VRT + PhotoKit (26 minutes in the same
 run) is now the longest simulator job.
+
+UI tests now start with `launch(fixture:)`. When the previous test left the host
+in the foreground, the helper opens `suwop-vrt://launch` with
+`XCUIDevice.shared.system.open` and the host rebuilds its whole view tree for the
+new arguments. The switch takes 0.1–0.2s instead of about 6s, so only the first
+test of a lane pays for a launch. `XCUIApplication.open(_:)` was measured too: it
+sets up a new automation session for every URL and saved only about 1s. In run
+[48725688165](https://github.com/rabe1028/suwop/actions/runs/48725688165)
+each lane set up one automation session, the 76 UI tests took 1,479s instead
+of 2,230s, and the three UI jobs took 10.2, 13.5 and 12.6 minutes. The lanes
+were still balanced for launches (412, 548 and 519s of tests); the durations
+from that run balance them at about 493s each. Each job still spends
+3.3–4.3 minutes outside its tests, including a slim boot of 85–106s.
+
+A reused process keeps what a relaunch cleared. Two `static let` flags kept the
+first test's arguments, and hiding every non-fixture window on a switch also hid
+the keyboard's system windows. Both failed tests until fixed. Fixtures read
+`VRTLaunch.arguments` when they start, and the first query after a switch has to
+wait, because the switch does not wait for a fixture's asynchronous start.
 
 ## Simulator boot (2026-12)
 

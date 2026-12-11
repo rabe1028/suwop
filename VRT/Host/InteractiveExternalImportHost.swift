@@ -24,7 +24,7 @@ struct InteractiveExternalImportHost: View {
                 initialItems: Self.items
             )
         }
-        .dynamicTypeSize(CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .dynamicTypeSize(VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
     }
 
     private static var items: [NativeImportItem] {

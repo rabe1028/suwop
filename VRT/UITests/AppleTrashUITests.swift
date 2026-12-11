@@ -3,8 +3,7 @@ import XCTest
 final class AppleTrashUITests: XCTestCase {
     @MainActor func testPendingVisibilityActionIsReachableAtAccessibilityTextSize() {
         let app = XCUIApplication()
-        app.launchArguments = ["--trash-fixture", "--pending", "--large-text"]
-        app.launch()
+        app.launch(fixture: ["--trash-fixture", "--pending", "--large-text"])
         XCTAssertTrue(app.buttons["閉じる"].waitUntilPresent(timeout: 10))
         let action = app.buttons["appleTrashInspect-33333333-3333-4333-8333-333333333333"]
         for _ in 0 ..< 15 {
@@ -15,14 +14,11 @@ final class AppleTrashUITests: XCTestCase {
         }
         XCTAssertTrue(action.exists)
         XCTAssertTrue(action.isHittable)
-        app.terminate()
     }
 
     @MainActor func testAppleOnlyPhotoInfoExposesDestinationSpecificDeletionAndDisablesWhenBusy() {
         let app = XCUIApplication()
-        app.launchArguments = ["--trash-fixture", "--cycle-trash-states"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--trash-fixture", "--cycle-trash-states"])
         assertDeletion(in: app, busy: false, multiple: false)
         app.buttons["trashFixtureBusy"].tap()
         assertDeletion(in: app, busy: true, multiple: false)

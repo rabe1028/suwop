@@ -121,6 +121,9 @@ targets:
         NSFaceIDUsageDescription: 検証用の保護された写真を表示するために認証します。
         CFBundleLocalizations: [ja]
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: jp.rabe1028.suwop.vrt.launch
+            CFBundleURLSchemes: [suwop-vrt]
   SuwopVRT:
     type: bundle.unit-test
     platform: iOS
@@ -149,6 +152,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: VRT/Host/InteractiveSemanticHost.swift
+      - path: VRT/Host/VRTLaunch.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
       - path: VRT/Host/ImmichLockedTimerBarrier.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift

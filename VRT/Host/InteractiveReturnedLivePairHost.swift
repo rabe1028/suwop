@@ -19,7 +19,7 @@ import SwiftUI
         }
         .background(NativeScenePresentationAnchor(sceneID: ImmichLockedFixtureData.sceneID))
         .environment(\.protectionSceneID, ImmichLockedFixtureData.sceneID)
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .onChange(of: phase) { _, value in
             let phase: ProtectionScenePhase = value == .active ? .active : value == .inactive ? .inactive : .background
             if let model = fixture?.model {
@@ -36,7 +36,7 @@ import SwiftUI
         .onDisappear { fixture?.stop() }
         .task {
             do {
-                if CommandLine.arguments.contains("--large-text") {
+                if VRTLaunch.arguments.contains("--large-text") {
                     for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
                         for window in scene.windows {
                             window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge

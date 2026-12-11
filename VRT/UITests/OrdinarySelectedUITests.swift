@@ -11,18 +11,15 @@ final class OrdinarySelectedUITests: XCTestCase {
 
     @MainActor func testRejectedRasterShowsGuidanceInsteadOfIndefiniteLoading() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ordinary-selected-fixture", "--reject-selected-admission"]
-        app.launch()
+        app.launch(fixture: ["--ordinary-selected-fixture", "--reject-selected-admission"])
         let failure = app.staticTexts["写真を表示できませんでした。現在の状態を確認してから、もう一度写真を選んでください。"].firstMatch
         XCTAssertTrue(failure.waitUntilPresent(timeout: 15))
         XCTAssertFalse(app.images["ordinarySelectedPreview"].exists)
-        app.terminate()
     }
 
     @MainActor func testReadFailureRevokesTheSelectedProofAndKeepsIndependentAppleAvailable() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ordinary-selected-fixture", "--reject-selected-raster"]
-        app.launch()
+        app.launch(fixture: ["--ordinary-selected-fixture", "--reject-selected-raster"])
         let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch
         XCTAssertTrue(tile.waitUntilPresent(timeout: 15))
         tile.tap()
@@ -32,13 +29,11 @@ final class OrdinarySelectedUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["お気に入りは Apple Photos・Immich の両方に反映します"].exists)
         XCTAssertTrue(app.buttons["原本ファイルを共有"].isEnabled)
         XCTAssertTrue(app.buttons["previewSource"].label.contains("Apple Photos"))
-        app.terminate()
     }
 
     @MainActor func testActualSourceSwitchKeepsAppleOperationsSeparateFromReadOnlyImmich() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ordinary-selected-fixture"]
-        app.launch()
+        app.launch(fixture: ["--ordinary-selected-fixture"])
         let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch
         XCTAssertTrue(tile.waitUntilPresent(timeout: 15))
         tile.tap()
@@ -56,7 +51,6 @@ final class OrdinarySelectedUITests: XCTestCase {
         XCTAssertFalse(app.buttons["原本ファイルを共有"].isEnabled)
         XCTAssertFalse(app.buttons["写真を編集"].isEnabled)
         XCTAssertFalse(app.secureTextFields["immichLockedPIN"].exists)
-        app.terminate()
     }
 
     @MainActor private func chooseSource(_ prefix: String, in app: XCUIApplication) {
@@ -69,8 +63,7 @@ final class OrdinarySelectedUITests: XCTestCase {
 
     @MainActor private func exerciseReadOnly(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--ordinary-selected-fixture"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--ordinary-selected-fixture"] + (large ? ["--large-text"] : []))
         let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch
         XCTAssertTrue(tile.waitUntilPresent(timeout: 15))
         tile.tap()
@@ -99,6 +92,5 @@ final class OrdinarySelectedUITests: XCTestCase {
         add(screenshot)
         app.buttons["写真を閉じる"].tap()
         XCTAssertTrue(tile.waitUntilPresent(timeout: 10))
-        app.terminate()
     }
 }

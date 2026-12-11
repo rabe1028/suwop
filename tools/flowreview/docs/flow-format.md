@@ -290,7 +290,7 @@ Review counts an arrival only when its snapshot classifies as the expected state
 
 ## `flowreview verify`
 
-`flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
+`flowreview verify <flows> --trace <dir> [--settled]` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
 
 ```
 ok p01 step 0: expected library/gallery, arrived, reached library/gallery, screenshot did not settle
@@ -304,7 +304,7 @@ FAIL p02 step 2: expected library/menu, not_run, no snapshot
 
 Step 0 is the launch arrival. An arrival passes when its outcome is `arrived`, its tree classifies as the expected state, and the tree meets every `expect` matcher of that state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match, followed by each unmet expectation. `no snapshot` means the runner took no tree, because the step did not run or the app was not running.
 
-When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict. The review page shows the same note with the arrival check.
+When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict, unless `--settled` is given, which fails that arrival. The review page shows the same note with the arrival check.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -319,6 +319,6 @@ flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--bas
 flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]
 ```
 
-Repeat `--base <trace>` and `--head <trace>` for multiple profiles. Both commands pair the traces by the profile id in their provenance, regardless of argument order. Every profile must have exactly one base and one head trace with the same plan digest. All base traces must have the same `app_sha`, and so must all head traces. suwop's capture records a checkout with uncommitted changes to tracked files as `<commit>-dirty-<tree>`, where the tree id covers those changes, so two such builds share an `app_sha` only when their tracked files match. Untracked files, such as a capture's own output inside the checkout, are not part of it. Two traces of one side may not share an `app_sha` that is empty or ends in `-dirty`, because it names no content. A profile's base and head traces must also have the same `runner_sha`, the revision of the runner that captured them, and it may not be empty or end in `-dirty`. suwop's capture stamps `runner_sha` with the head checkout's revision, so a tracked edit in the head checkout between the two captures makes them differ. Every profile must also be captured over the same contexts, all of them or the same one. The other options are single-use.
+Repeat `--base <trace>` and `--head <trace>` for multiple profiles. Both commands pair the traces by the profile id in their provenance, regardless of argument order. Every profile must have exactly one base and one head trace with the same plan digest. All base traces must have the same `app_sha`, and so must all head traces. suwop's capture records a checkout with uncommitted changes to tracked files as `<commit>-dirty-<tree>`, where the tree id covers those changes, so two such builds share an `app_sha` only when their tracked files match. Untracked files, such as a capture's own output inside the checkout, are not part of it. Two traces of one side may not share an `app_sha` that is empty or ends in `-dirty`, because it names no content. A profile's base and head traces must also have the same `runner_sha`, the revision of the runner that captured them, and it may not be empty or end in `-dirty`. suwop's capture stamps `runner_sha` with the SHA-256 of the head checkout's runner inputs, its UI tests, flows, runner, tool, capture scripts, and pinned tool versions, uncommitted and untracked files included. A base captured earlier with the same inputs therefore pairs with a new head, and an edit to any of them between two captures makes them differ. Every profile must also be captured over the same contexts, all of them or the same one. The other options are single-use.
 
 Review writes one page with the pairs in profile id order. Caption writes captions for changed screenshot pairs across all supplied profiles to one cache. Give that cache to review as `--captions` to display the captions.

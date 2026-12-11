@@ -18,7 +18,7 @@ import SwiftUI
                 PhotoViewer(model: model, key: key)
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .task {
             do {
                 let created = try ImmichArchivePhotoFixture()

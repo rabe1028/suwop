@@ -12,10 +12,8 @@ final class PrivateMediaCleanupUITests: XCTestCase {
 
     @MainActor private func exercise(kind: String, large: Bool, retryLocked: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--private-media-cleanup-fixture", "--cleanup-" + kind] + (large ? ["--large-text"] : [])
-            + [PrivateMediaInitialAuth.launchArgument]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--private-media-cleanup-fixture", "--cleanup-" + kind] + (large ? ["--large-text"] : [])
+            + [PrivateMediaInitialAuth.launchArgument])
         guard authenticate(app, prefilled: true, previousRequests: 0),
               acquire(app, video: kind == "video", fresh: false) else { return }
         let trigger = kind == "capture"

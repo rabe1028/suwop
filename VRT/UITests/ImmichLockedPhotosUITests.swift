@@ -30,7 +30,6 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         guard openFromGallery(app) else { return }
         XCTAssertFalse(app.buttons["openImmichLocked"].isEnabled)
         assertPrivateContentAbsent(app)
-        app.terminate()
     }
 
     @MainActor func testWrongPINPublishesNoContentAndClearsAllSubmittedFields() {
@@ -50,7 +49,6 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         XCTAssertTrue(app.buttons["openImmichLocked"].existsOrWait(timeout: 10))
         assertPrivateContentAbsent(app)
         XCTAssertFalse(app.buttons["openImmichLocked"].isEnabled)
-        app.terminate()
     }
 
     @MainActor private func verifyFailure(password: String, pin: String) {
@@ -69,13 +67,11 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         app.buttons["closeImmichLocked"].tap()
         expectLabel("writes=0", element: app.staticTexts["lockedFixtureWrites"])
         expectLabel("reads=0", element: app.staticTexts["lockedFixtureReads"])
-        app.terminate()
     }
 
     @MainActor private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--immich-locked-fixture"]
-        app.launch()
+        app.launch(fixture: ["--immich-locked-fixture"])
         return app
     }
 

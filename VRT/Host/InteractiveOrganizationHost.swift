@@ -54,9 +54,9 @@ import UIKit
         guard model == nil else { return }
         do {
             nativeContentSize = try OrganizationFixtureTraits.apply(
-                largeText: CommandLine.arguments.contains("--large-text")
+                largeText: VRTLaunch.arguments.contains("--large-text")
             )
-            if CommandLine.arguments.contains("--organization-merged") {
+            if VRTLaunch.arguments.contains("--organization-merged") {
                 inventory = .merged
             }
             let library = try LibraryModel(
@@ -64,7 +64,7 @@ import UIKit
                 shell: AppleShell(),
                 initialAppleAuthorization: .authorized,
                 thumbnailEffect: { [weak self] _, preview in
-                    if preview, CommandLine.arguments.contains("--revoke-on-preview"), self?.previewRevoked == false {
+                    if preview, VRTLaunch.arguments.contains("--revoke-on-preview"), self?.previewRevoked == false {
                         self?.previewRevoked = true
                         Task { @MainActor in self?.change(.revoked) }
                     }
@@ -135,7 +135,7 @@ import UIKit
     private static let selectionTransitions: [OrganizationUIFixture.Inventory] = [
         .merged, .split, .merged, .split, .revoked, .separate,
     ]
-    private let usesSelectionTransitions = CommandLine.arguments.contains("--gallery-selection-transitions")
+    private let usesSelectionTransitions = VRTLaunch.arguments.contains("--gallery-selection-transitions")
     @StateObject private var fixture = OrganizationUIFixture()
     @State private var selectionTransitionIndex = 0
     @State private var selectionTransitionReceipt = ""
@@ -168,7 +168,7 @@ import UIKit
                 ProgressView()
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .task { await fixture.start() }
     }
 
@@ -204,7 +204,7 @@ private struct OrganizationFixtureGallery: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(model.isBusy ? "busy" : "ready").font(.caption).accessibilityIdentifier("fixtureStatus")
-            if CommandLine.arguments.contains("--start-at-organization-browser") {
+            if VRTLaunch.arguments.contains("--start-at-organization-browser") {
                 GalleryView(organizationFixtureModel: model)
             } else {
                 GalleryView(model: model)

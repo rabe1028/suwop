@@ -151,7 +151,7 @@ struct InteractiveMetadataHost: View {
                 ProgressView("生成メタデータを準備")
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .task { await fixture.prepare() }
     }
 }
