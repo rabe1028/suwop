@@ -243,3 +243,30 @@ The Rust tests use hand-built traces. The simulator results below were recorded 
 
   Only the wait check sees a leak that has cleared by the time the state is identified.
 - [ ] Hosted: the Flow lanes pass with the new runner, review pairs the base and head captures when the app changes, and each job stays under 15 minutes.
+
+## PR 15. Sharded Flow lanes
+
+`VRT/flow-shards.json` supplies the head and cache-miss base matrices, the VRT gate's expected names, and the cap check. AX3 Japanese and default English run in one shard each, and default Japanese in two. A migration that adds arrivals raises its profile's count in the same change. Each shard takes whole paths, assigning the longest first to the shard with the fewest planned arrivals. A path weighs one launch plus its steps. Equal weights keep plan order and equal shard loads favor the lower number.
+
+The runner hashes the full version 1 plan and takes a separate list of path IDs. Linux merges the shards in plan order, requiring the expected digest, common provenance, and every planned path exactly once. Head merge verifies the merged traces. Review merges newly captured base traces before settled verification, saving and pairing. Whole-profile traces and saved base captures keep their version 1 format.
+
+`make check` caps shards at 30 planned arrivals. The slowest rate and fixed cost from run 48873723880 give `30 × 11.9 s + 244 s = 601 s`, leaving 299 seconds before the 15-minute limit. The current shards have 15 arrivals for AX3 Japanese, 15 for default English, and 22 and 19 for default Japanese.
+
+| Contract | Test | Local revert |
+| --- | --- | --- |
+| Whole paths balance by arrivals and retain plan order. | `splits_whole_paths_by_arrivals_in_stable_plan_order` | Skip longest-first sorting or always assign to the first shard |
+| Merge preserves the original path order and carries all evidence. | `merges_version_one_traces_and_evidence_in_plan_order` | Reverse the merged path order or skip copying evidence |
+| Merge rejects different plan digests. | `rejects_a_shard_with_another_plan_digest` | Skip the digest comparison |
+| Merge rejects overlapping paths. | `rejects_a_path_in_two_shards` | Allow replacement of an existing path |
+| Merge rejects a missing path. | `rejects_a_missing_path` | Skip missing paths when collecting the merged trace |
+| Merge rejects mixed app revisions. | `rejects_shards_from_different_app_revisions` | Skip comparing shard provenance |
+| The cap names the over-budget shard and passes when another shard is added. | `check_names_the_over_cap_shard_and_passes_after_adding_one` | Disable the cap check |
+| CI emits all shard rows and rejects zero counts. | `test_matrix_output_names_every_shard_once`, `test_invalid_shard_count_cannot_create_an_empty_matrix` | Emit one row per profile or allow zero |
+| A base cache miss schedules the full matrix. | `FlowReviewBaseTest` cache-miss and invalid-restore tests | Return unsharded profile IDs |
+| The gate requires each named head shard to succeed. | `FlowReviewVerifiedTest` | Use unsharded names, accept missing jobs, or accept unsuccessful conclusions |
+| Head verifies only merged traces and propagates verification failures. | `test_head_verification_uses_only_successfully_merged_traces`, `test_head_merge_fails_if_whole_profile_verification_fails` | Verify a failed merge or ignore a verification failure |
+| Base leaves settled verification to the cache step. | `test_base_merge_leaves_settled_verification_to_the_cache_step` | Run head verification during base merge |
+| Capture passes the selected IDs separately from the full plan. | `test_shard_selection_uses_the_full_plan_and_reaches_the_runner` | Drop the runner's selection environment variable |
+
+- [x] Local, on the simulator: `iphone-default-ja` captured as shard 1 of 2 with paths `p01`, `p03`, `p04`, `p05` and `p07` in 95 s, and as shard 2 of 2 with `p02`, `p06`, `p08` and `p09` in 87 s. `flowreview merge` joined them, and the merged trace passed `verify --settled` with 41 of 41 arrivals.
+- [ ] Hosted: all head shards and cache-miss base shards finish under 15 minutes. `Flow head merge` and `VRT gate` pass, `Flow review` pairs whole-profile traces, and a settled set saves and restores through the existing base cache. On a main push, `Flow base save` saves the whole verified set.

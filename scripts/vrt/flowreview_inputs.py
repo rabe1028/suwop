@@ -31,6 +31,7 @@ APP = (
 RUNNER = (
     "VRT/UITests/",
     "VRT/Flows/",
+    "VRT/flow-shards.json",
     "VRT/environment.json",
     "VRT/simslim.json",
     "tools/flowreview/.gitignore",

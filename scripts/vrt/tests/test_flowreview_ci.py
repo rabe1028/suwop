@@ -10,16 +10,19 @@ from scripts.vrt.flowreview_ci import (
     FLOWREVIEW,
     FLOWS,
     flow_profiles,
-    head_matrix_profiles,
     key_outputs,
     main,
+    merge_traces,
     plan_base,
     review_pairs,
+    shard_counts,
+    shard_matrix,
 )
 from scripts.vrt.flowreview_inputs import APP, RUNNER
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
+COUNTS = ROOT / "VRT/flow-shards.json"
 
 
 def job(name):
@@ -29,7 +32,33 @@ def job(name):
 
 class FlowReviewWorkflowTest(TestCase):
     def test_head_matrix_covers_the_flowreview_profiles(self):
-        self.assertCountEqual(head_matrix_profiles(WORKFLOW), flow_profiles(ROOT))
+        self.assertCountEqual(shard_counts(COUNTS), flow_profiles(ROOT))
+
+    def test_matrix_output_names_every_shard_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "counts.json"
+            config.write_text('{"ax":1,"default":2}')
+            output = Path(directory) / "output"
+            with (
+                patch("scripts.vrt.flowreview_ci.SHARD_COUNTS", config),
+                patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}),
+            ):
+                run_ci("matrix")
+            self.assertEqual(
+                json.loads(output.read_text().removeprefix("shards=")),
+                [
+                    {"profile": "ax", "shard": 1, "count": 1},
+                    {"profile": "default", "shard": 1, "count": 2},
+                    {"profile": "default", "shard": 2, "count": 2},
+                ],
+            )
+
+    def test_invalid_shard_count_cannot_create_an_empty_matrix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "counts.json"
+            config.write_text('{"profile":0}')
+            with self.assertRaisesRegex(ValueError, "invalid shard count for profile profile"):
+                shard_counts(config)
 
     def test_base_rust_cache_matches_ios_test_build(self):
         build, base = job("ios-test-build"), job("flow-base")
@@ -52,12 +81,17 @@ class FlowReviewVerifiedTest(TestCase):
         self.addCleanup(directory.cleanup)
         self.jobs = Path(directory.name) / "jobs.json"
         self.head = [
-            {"name": f"Flow {profile}", "conclusion": "success"}
-            for profile in head_matrix_profiles(WORKFLOW)
+            {"name": f"Flow {profile} {index}/{count}", "conclusion": "success"}
+            for profile, count in shard_counts(COUNTS).items()
+            for index in range(1, count + 1)
         ]
         self.other = [
             {"name": "Flow base plan", "conclusion": "success"},
-            {"name": self.head[0]["name"].replace("Flow ", "Flow base "), "conclusion": "success"},
+            {
+                "name": self.head[-1]["name"].replace("Flow ", "Flow base ", 1),
+                "conclusion": "success",
+            },
+            {"name": "Flow head merge", "conclusion": "success"},
             {"name": "Flow review", "conclusion": "success"},
         ]
 
@@ -71,23 +105,23 @@ class FlowReviewVerifiedTest(TestCase):
     def test_slurped_pages_include_head_jobs_and_ignore_other_jobs(self):
         self.verify([self.head[0], *self.other], self.head[1:])
 
-    def test_missing_profile_fails(self):
-        profile = self.head[0]["name"].removeprefix("Flow ")
-        with self.assertRaisesRegex(SystemExit, f"{profile}: missing"):
-            self.verify([*self.head[1:], *self.other])
+    def test_missing_shard_fails_even_if_another_shard_of_the_profile_succeeded(self):
+        name = self.head[-1]["name"]
+        with self.assertRaisesRegex(SystemExit, f"{name}: missing"):
+            self.verify([*self.head[:-1], *self.other])
 
-    def test_non_successful_profile_fails(self):
-        profile = self.head[0]["name"].removeprefix("Flow ")
+    def test_non_successful_shard_fails(self):
+        name = self.head[-1]["name"]
         for conclusion in ("cancelled", "failure", "skipped"):
             with (
                 self.subTest(conclusion=conclusion),
-                self.assertRaisesRegex(SystemExit, f"{profile}: {conclusion}"),
+                self.assertRaisesRegex(SystemExit, f"{name}: {conclusion}"),
             ):
-                self.verify([{**self.head[0], "conclusion": conclusion}, *self.head[1:]])
+                self.verify([*self.head[:-1], {**self.head[-1], "conclusion": conclusion}])
 
 
-def run_ci(command, path):
-    with patch("sys.argv", ["flowreview_ci", command, str(WORKFLOW), str(path)]):
+def run_ci(command, *paths):
+    with patch("sys.argv", ["flowreview_ci", command, *map(str, paths)]):
         main()
 
 
@@ -99,7 +133,9 @@ class FlowReviewBaseTest(TestCase):
         self.traces = self.root / "traces"
         self.summary = self.root / "summary"
         self.output = self.root / "output"
-        self.profiles = head_matrix_profiles(WORKFLOW)
+        self.counts = shard_counts(COUNTS)
+        self.profiles = list(self.counts)
+        self.matrix = shard_matrix(self.counts)
 
     def trace(self, *parts, app_sha="a" * 40):
         trace = self.root.joinpath(*parts, "trace.json")
@@ -111,7 +147,7 @@ class FlowReviewBaseTest(TestCase):
             self.trace("traces", profile)
 
     def plan(self, app_changed=True, cache_hit=True):
-        return plan_base(app_changed, cache_hit, WORKFLOW, self.traces)
+        return plan_base(app_changed, cache_hit, self.counts, self.traces)
 
     def test_unchanged_app_needs_no_base_even_on_cache_misses(self):
         self.assertEqual(self.plan(app_changed=False, cache_hit=False), [])
@@ -123,21 +159,85 @@ class FlowReviewBaseTest(TestCase):
     def test_mixed_restored_revisions_need_every_base_capture(self):
         self.write_full_set()
         self.trace("traces", self.profiles[-1], app_sha="b" * 40)
-        self.assertEqual(self.plan(), self.profiles)
+        self.assertEqual(self.plan(), self.matrix)
 
     def test_incomplete_restore_needs_every_base_capture(self):
         self.write_full_set()
         (self.traces / self.profiles[-1] / "trace.json").unlink()
-        self.assertEqual(self.plan(), self.profiles)
+        self.assertEqual(self.plan(), self.matrix)
 
     def test_restore_without_an_exact_hit_needs_every_base_capture(self):
         self.write_full_set()
-        self.assertEqual(self.plan(cache_hit=False), self.profiles)
+        self.assertEqual(self.plan(cache_hit=False), self.matrix)
 
     def test_invalid_revision_needs_every_base_capture(self):
         self.write_full_set()
         self.trace("traces", self.profiles[-1], app_sha=None)
-        self.assertEqual(self.plan(), self.profiles)
+        self.assertEqual(self.plan(), self.matrix)
+
+    def test_head_verification_uses_only_successfully_merged_traces(self):
+        shards = self.root / "shards"
+        with (
+            patch("scripts.vrt.flowreview_ci.shard_counts", return_value={"first": 1, "second": 2}),
+            patch("scripts.vrt.flowreview_ci.subprocess.run") as run,
+        ):
+            run.side_effect = [SimpleNamespace(returncode=code) for code in (1, 0, 0, 0)]
+            with self.assertRaisesRegex(SystemExit, r"first \(merge\)"):
+                run_ci("merge", shards, self.traces, "--verify")
+        self.assertEqual(
+            run.call_args_list,
+            [
+                call(
+                    [
+                        *FLOWREVIEW,
+                        "merge",
+                        FLOWS,
+                        "first",
+                        str(self.traces / "first"),
+                        str(shards / "first/1"),
+                    ],
+                    check=False,
+                ),
+                call(
+                    [
+                        *FLOWREVIEW,
+                        "merge",
+                        FLOWS,
+                        "second",
+                        str(self.traces / "second"),
+                        str(shards / "second/1"),
+                        str(shards / "second/2"),
+                    ],
+                    check=False,
+                ),
+                call(
+                    [*FLOWREVIEW, "verify", FLOWS, "--trace", str(self.traces / "second")],
+                    check=False,
+                ),
+            ],
+        )
+
+    def test_head_merge_fails_if_whole_profile_verification_fails(self):
+        with patch("scripts.vrt.flowreview_ci.subprocess.run") as run:
+            run.side_effect = [SimpleNamespace(returncode=code) for code in (0, 1)]
+            with self.assertRaisesRegex(SystemExit, r"first \(verify\)"):
+                merge_traces({"first": 1}, self.root / "shards", self.traces, verify=True)
+
+    def test_base_merge_leaves_settled_verification_to_the_cache_step(self):
+        with patch("scripts.vrt.flowreview_ci.subprocess.run") as run:
+            run.return_value.returncode = 0
+            merge_traces({"base": 1}, self.root / "shards", self.traces, verify=False)
+        run.assert_called_once_with(
+            [
+                *FLOWREVIEW,
+                "merge",
+                FLOWS,
+                "base",
+                str(self.traces / "base"),
+                str(self.root / "shards/base/1"),
+            ],
+            check=False,
+        )
 
     def test_complete_set_verifies_every_trace_before_allowing_cache_save(self):
         self.write_full_set()

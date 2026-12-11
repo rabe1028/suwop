@@ -50,6 +50,7 @@ case "$tool" in
             printf 'runner-env %s %s %s %s\\n' "$TEST_RUNNER_FLOWREVIEW_PLAN" \\
                 "$TEST_RUNNER_FLOWREVIEW_OUT" "$TEST_RUNNER_FLOWREVIEW_APP_SHA" \\
                 "$TEST_RUNNER_FLOWREVIEW_RUNNER_SHA" >> "$CALLS"
+            printf 'runner-paths %s\\n' "$TEST_RUNNER_FLOWREVIEW_PATHS" >> "$CALLS"
             for path in tools/flowreview/runner/FlowReviewRunner.swift \\
                 VRT/UITests/FlowReviewRunner.swift; do
                 if [[ -f "$CAPTURE_CHECKOUT/$path" ]]; then
@@ -63,7 +64,13 @@ case "$tool" in
             if [[ "$FAIL_CAPTURE" == 1 ]]; then exit 73; fi
             echo '{}' > "$TEST_RUNNER_FLOWREVIEW_OUT/trace.json"
         fi ;;
-    cargo) echo '{}' ;;
+    cargo)
+        if [[ "${*: -4:1}" == shard ]]; then
+            printf 'select-shard %s %s %s\\n' "${@: -3}" >> "$CALLS"
+            echo '["p02","p04"]'
+        else
+            echo '{}'
+        fi ;;
     plutil)
         case "$2" in
             profile.platform) echo ios ;;
@@ -175,11 +182,12 @@ class FlowReviewCaptureTest(unittest.TestCase):
         *,
         shared=False,
         fail_capture=False,
+        shard=(),
     ):
         if shared:
             (self.head / "DerivedData" / "staged products").mkdir(parents=True, exist_ok=True)
         return subprocess.run(  # noqa: S603
-            ["/bin/bash", self.script, checkout, self.head, "", "fixture", self.root / out],
+            ["/bin/bash", self.script, checkout, self.head, "", "fixture", self.root / out, *shard],
             env={
                 **os.environ,
                 "PATH": f"{self.bin}:/usr/bin:/bin",
@@ -248,6 +256,16 @@ class FlowReviewCaptureTest(unittest.TestCase):
             f"runner-env {artifacts}/plan.json {self.root}/out {sha} fixture-runner-sha", calls
         )
         self.assertFalse(prepared.exists())
+
+    def test_shard_selection_uses_the_full_plan_and_reaches_the_runner(self):
+        self.prepare()
+        result = self.capture(self.head, "out", simulator=True, shard=("2", "3"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (artifacts,) = (self.head / "DerivedData/FlowReviewArtifacts").iterdir()
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertIn(f"select-shard {artifacts / 'plan.json'} 2 3", calls)
+        self.assertIn('runner-paths ["p02","p04"]', calls)
+        self.assertEqual((artifacts / "plan.json").read_text(), "{}\n")
 
     def test_source_head_builds_without_installing_a_runner(self):
         self.prepare()

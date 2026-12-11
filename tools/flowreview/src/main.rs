@@ -1,5 +1,6 @@
 mod caption_cli;
 mod review_cli;
+mod shards;
 
 use flowreview::cli;
 use flowreview::verify::verify;
@@ -11,6 +12,9 @@ const USAGE: &str = "usage:
   flowreview check <flows>
   flowreview profiles <flows>
   flowreview plan <flows> [--context <id>] --profile <id>
+  flowreview shard <plan.json> <index> <count>
+  flowreview check-shards <flows> <counts.json>
+  flowreview merge <flows> <profile> <out> <shard-dir>...
   flowreview verify <flows> --trace <dir> [--settled]
   flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--base-flows <dir>] [--captions <dir>]
   flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]
@@ -24,6 +28,13 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "check" => cli::check(rest, &mut out, &mut err),
         Some((command, rest)) if command == "profiles" => cli::profiles(rest, &mut out, &mut err),
         Some((command, rest)) if command == "plan" => cli::plan(rest, &mut out, &mut err),
+        Some((command, rest)) if command == "shard" => {
+            report(shards::select(rest, &mut out), &mut err)
+        }
+        Some((command, rest)) if command == "check-shards" => {
+            report(shards::check(rest, &mut out), &mut err)
+        }
+        Some((command, rest)) if command == "merge" => report(shards::merge(rest), &mut err),
         Some((command, rest)) if command == "verify" => verify(rest, &mut out, &mut err),
         Some((command, rest)) if command == "review" || command == "caption" => {
             report(review_cli::run(command, rest), &mut err)
