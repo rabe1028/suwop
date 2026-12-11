@@ -65,6 +65,118 @@ fn tree_fields_and_anonymous_siblings() {
     assert!(diff[..3].iter().all(|c| c.element.ends_with("[2]")));
 }
 
+fn unnamed(mut element: Value) -> Value {
+    element["id"] = Value::Null;
+    element
+}
+
+fn container(x: f64, y: f64, height: u32, children: Value) -> Value {
+    let mut container = unnamed(element("", ""));
+    container["role"] = "other".into();
+    container["frame"]["x"] = x.into();
+    container["frame"]["y"] = y.into();
+    container["frame"]["height"] = height.into();
+    container["children"] = children;
+    container
+}
+
+fn gallery(children: Value) -> Tree {
+    let mut root = element("gallery", "Gallery");
+    root["children"] = children;
+    tree(&root)
+}
+
+fn changed_fields(base: Value, head: Value) -> Vec<(String, &'static str)> {
+    tree_diff(&gallery(base), &gallery(head))
+        .into_iter()
+        .map(|c| (c.element, c.field))
+        .collect()
+}
+
+#[test]
+fn tree_diff_reports_nothing_when_only_sibling_order_differs() {
+    let (left, right) = (
+        container(0.0, 0.0, 1, json!([])),
+        container(4.0, 0.0, 1, json!([])),
+    );
+    let grid = |children| container(0.0, 0.0, 654, children);
+    let counters = container(0.0, 62.0, 778, json!([unnamed(element("", "Counters"))]));
+    let base = json!([grid(json!([left, right])), counters]);
+    assert_eq!(
+        changed_fields(base.clone(), json!([counters, grid(json!([right, left]))])),
+        []
+    );
+    let negative_zero = container(0.0, -0.0, 654, json!([left, right]));
+    assert_eq!(changed_fields(base, json!([counters, negative_zero])), []);
+    let tab = element("photo.on.rectangle", "Library");
+    assert_eq!(
+        changed_fields(
+            json!([grid(json!([left, right])), counters, unnamed(tab.clone())]),
+            json!([counters, grid(json!([right, left])), tab])
+        ),
+        []
+    );
+}
+
+#[test]
+fn tree_diff_reports_moves_that_a_sibling_reorder_could_hide() {
+    let photos = element("photos", "Photos");
+    let totals = element("totals", "Totals");
+    assert_eq!(
+        changed_fields(
+            json!([
+                container(0.0, 0.0, 80, json!([photos])),
+                container(0.0, 0.0, 120, json!([totals]))
+            ]),
+            json!([
+                container(0.0, 0.0, 120, json!([photos])),
+                container(0.0, 0.0, 80, json!([totals]))
+            ])
+        ),
+        [
+            ("gallery/other \"\" [1]".into(), "frame"),
+            ("gallery/other \"\" [2]".into(), "frame")
+        ]
+    );
+    let labelled =
+        |height, label| container(0.0, 0.0, height, json!([unnamed(element("", label))]));
+    assert_eq!(
+        changed_fields(
+            json!([labelled(80, "Photos"), labelled(120, "Totals")]),
+            json!([labelled(130, "Photos"), labelled(120, "Totals")])
+        ),
+        [("gallery/other \"\" [1]".into(), "frame")]
+    );
+    let button = |id, y: f64| {
+        let mut button = element(id, "Share");
+        button["frame"]["y"] = y.into();
+        button
+    };
+    assert_eq!(
+        changed_fields(
+            json!([button("a", 0.0), button("b", 100.0)]),
+            json!([button("a", 100.0), button("b", 0.0)])
+        ),
+        [("a".into(), "frame"), ("b".into(), "frame")]
+    );
+    let elsewhere = container(
+        0.0,
+        500.0,
+        1,
+        json!([button("a", 500.0), button("b", 600.0)]),
+    );
+    assert_eq!(
+        changed_fields(
+            json!([button("a", 0.0), button("b", 100.0), elsewhere]),
+            json!([button("a", 100.0), button("b", 0.0), elsewhere])
+        ),
+        [
+            ("gallery/button \"Share\" [1]".into(), "frame"),
+            ("gallery/button \"Share\" [2]".into(), "frame")
+        ]
+    );
+}
+
 #[test]
 fn tree_diff_ignores_identifiers_that_come_and_go_and_reports_role_and_selection() {
     let tab = element("photo.on.rectangle", "Library");
