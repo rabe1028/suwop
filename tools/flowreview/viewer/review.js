@@ -1,6 +1,7 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
-const data = JSON.parse(byId("data").textContent);
+const { profiles } = JSON.parse(byId("data").textContent);
+let data = profiles[0];
 const names = {
   same: "Same",
   changed: "Changed",
@@ -13,6 +14,8 @@ const names = {
 const statusClass = (status) =>
   status.startsWith("unreached") ? "missing" : status;
 const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+const differenceCount = (profile) =>
+  profile.contexts.reduce((n, c) => n + c.differences, 0);
 const short = (text, n) =>
   [...text].length > n ? [...text].slice(0, n - 1).join("") + "…" : text;
 let context = null;
@@ -159,7 +162,7 @@ function openContext(next) {
   byId("title").textContent = next ? next.title : "Context map";
   const count = next
     ? next.differences
-    : data.contexts.reduce((n, c) => n + c.differences, 0);
+    : differenceCount(data);
   byId("stats").textContent =
     (next
       ? plural(
@@ -308,7 +311,7 @@ function changeRow(element, field, before, after) {
   if (after != null) row.append(el("ins", after));
   return row;
 }
-function inspect(key) {
+function inspect(key, focus = true) {
   if (!key) {
     openContext(context);
     return;
@@ -405,20 +408,59 @@ function inspect(key) {
         c.edge?.name === item.key.name,
   );
   graph();
-  panel.focus({ preventScroll: true });
-  if (window.matchMedia("(max-width:900px)").matches)
-    panel.scrollIntoView({ block: "start" });
+  if (focus) {
+    panel.focus({ preventScroll: true });
+    if (window.matchMedia("(max-width:900px)").matches)
+      panel.scrollIntoView({ block: "start" });
+  }
+}
+function switchProfile(next) {
+  const contextId = context?.id;
+  const state = selected?.startsWith("s");
+  const index = Number(selected?.slice(1));
+  const item = selected && (state ? data.states[index] : data.edges[index]);
+  data = next;
+  for (const button of byId("profiles").children)
+    button.setAttribute("aria-pressed", String(button.title === data.id));
+  byId("revision").textContent =
+    data.id + "  ·  " + short(data.base.app, 12) + " → " + short(data.head.app, 12);
+  const all = byId("all-checks");
+  all.replaceChildren();
+  if (byId("runs").open) checks(all, () => true);
+  openContext(data.contexts.find((c) => c.id === contextId) ?? null);
+  if (context && item) {
+    if (state) {
+      const node = Object.values(context.graph.nodes).find(
+        (n) => data.states[n.id].id === item.id,
+      );
+      if (node) inspect("s" + node.id, false);
+    } else {
+      const link = context.graph.links.find((l) => {
+        const key = data.edges[l.id].key;
+        return key.from === item.key.from && key.name === item.key.name && key.to === item.key.to;
+      });
+      if (link) inspect("e" + link.id, false);
+    }
+  }
 }
 byId("home").onclick = () => openContext(null);
 byId("items").onchange = (event) => inspect(event.target.value);
-byId("revision").textContent =
-  data.head.profile +
-  "  ·  " +
-  short(data.base.app, 12) +
-  " → " +
-  short(data.head.app, 12);
+if (profiles.length > 1) {
+  const switcher = byId("profiles");
+  switcher.hidden = false;
+  for (const profile of profiles) {
+    const button = el("button", profile.language + " · " + profile.text_size);
+    button.type = "button";
+    button.title = profile.id;
+    button.append(el("span", plural(differenceCount(profile), "difference")));
+    button.onclick = () => {
+      if (profile !== data) switchProfile(profile);
+    };
+    switcher.append(button);
+  }
+}
 byId("runs").addEventListener("toggle", () => {
   const all = byId("all-checks");
   if (byId("runs").open && !all.firstChild) checks(all, () => true);
 });
-openContext(null);
+switchProfile(data);

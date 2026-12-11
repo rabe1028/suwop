@@ -9,10 +9,11 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage:
   flowreview check <flows>
+  flowreview profiles <flows>
   flowreview plan <flows> [--context <id>] --profile <id>
   flowreview verify <flows> --trace <dir>
-  flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]
-  flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]
+  flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--base-flows <dir>] [--captions <dir>]
+  flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]
   flowreview caption-pair --base <png> --head <png> --context <text> --agent <command> [--agent-meta <json>] [--cache <dir>] [--timeout-secs <n>]";
 
 fn main() -> ExitCode {
@@ -21,6 +22,7 @@ fn main() -> ExitCode {
     let mut err = std::io::stderr().lock();
     match args.split_first() {
         Some((command, rest)) if command == "check" => cli::check(rest, &mut out, &mut err),
+        Some((command, rest)) if command == "profiles" => cli::profiles(rest, &mut out, &mut err),
         Some((command, rest)) if command == "plan" => cli::plan(rest, &mut out, &mut err),
         Some((command, rest)) if command == "verify" => verify(rest, &mut out, &mut err),
         Some((command, rest)) if command == "review" || command == "caption" => {
