@@ -514,13 +514,17 @@ private extension Matcher {
 
     // Not CONTAINS or BEGINSWITH: they compare canonically equivalent text as equal, so they admit and drop
     // elements that the tree's literal comparison decides the other way, and they raise on a numeric value.
-    @MainActor func query(in app: XCUIApplication) -> XCUIElementQuery? {
+    @MainActor func query(in app: XCUIApplication, observe: (Element) -> Void = { _ in }) -> XCUIElementQuery? {
         let elements = app.descendants(matching: role.flatMap(Roles.type(named:)) ?? .any)
         var conditions = flagConditions
         if let exact = exactTextConditions {
             conditions += exact
         } else {
-            let found = (try? app.snapshot()).map { $0.children.flatMap(preorder) } ?? []
+            var found: [any XCUIElementSnapshot] = []
+            if let snapshot = try? app.snapshot() {
+                observe(Element(snapshot))
+                found = snapshot.children.flatMap(preorder)
+            }
             let texts = found.filter { describes(Element($0, withChildren: false)) }.map(textIdentity(of:))
             guard !texts.isEmpty else { return nil }
             conditions.append(NSCompoundPredicate(orPredicateWithSubpredicates: texts))
@@ -549,8 +553,8 @@ private extension Matcher {
         return element.exists ? element : nil
     }
 
-    @MainActor func probe(in app: XCUIApplication) -> ProbeResult {
-        let elements = query(in: app)?.allElementsBoundByIndex.filter(\.exists) ?? []
+    @MainActor func probe(in app: XCUIApplication, observe: (Element) -> Void = { _ in }) -> ProbeResult {
+        let elements = query(in: app, observe: observe)?.allElementsBoundByIndex.filter(\.exists) ?? []
         return ProbeResult(matcher: self, matched: elements.count, hittable: elements.count { $0.isHittable })
     }
 }
@@ -600,7 +604,8 @@ private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
         let shot = try stillScreenshot { try masking(app.screenshot().pngRepresentation, with: mask) }
         guard let root = tree(observe: observe) else { return nil }
         let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json", settled: shot.settled)
-        try output.write(Tree(root: root, probes: probes.map { $0.probe(in: app) }), to: snapshot.tree)
+        let results = probes.map { $0.probe(in: app, observe: observe) }
+        try output.write(Tree(root: root, probes: results), to: snapshot.tree)
         try output.write(shot.data, to: snapshot.shot)
         return snapshot
     }

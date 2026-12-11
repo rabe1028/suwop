@@ -96,6 +96,18 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 - [x] Verification, live: a head capture from `make simulator-products` output passes `flowreview verify` for every profile, with the profile's language and region applied on the simulator. Evidence: at fb14339 on the local Mac, the products built in 224 s and the head captures took 204 s, 93 s, and 103 s for `iphone-ax3-ja`, `iphone-default-en`, and `iphone-default-ja`, each passing `verify --settled`. Reviewed against source-built captures of `origin/main` at 480d425, `iphone-default-en` and `iphone-default-ja` were 14 of 14 same. In `iphone-ax3-ja`, 12 of 14 were same, and `library/menu` and the transition into it differed only in a strip 9 pixels wide at the right edge, up to 128 per channel: the scroll indicator this plan records under PR 7. At 5edd1d9, before the locale fix, all 14 items of `iphone-default-en` changed: the viewer title read `2026年1月1日 9:00` from the products and `2026年1月1日 午前9:00` from source, because the products' `-AppleLocale ja_JP` launch argument kept the Japanese region.
 - [x] Verification, live: a source capture passes `flowreview verify` on a base without the runner in `project.yml` and on a base with it. Evidence: `origin/main` at 480d425, without it, passed `verify --settled` in all three profiles with captures from 5edd1d9 and fb14339. 5edd1d9, with it, passed in `iphone-default-ja` in 260 s. `git status --ignored` of both base checkouts was empty afterwards.
 
+## PR 9. Flow lanes in CI
+
+- [x] Tests: `test_flowreview_ci.py` compares the head matrix with `flowreview profiles VRT/Flows` and checks that base captures use the iOS test build's Rust cache key and Cargo settings.
+- [x] Tests: every flowreview input runs the app jobs, and changes just to documentation still skip them. Evidence: `test_flowreview_inputs.py` and `test_ci_scope.py`.
+- [x] Tests: an unchanged app and a complete cache hit from one app revision need no macOS base captures. A missing profile or mismatched revision requires every profile to capture base from source. Only a complete set that passes settled verification is eligible for saving. Evidence: `test_flowreview_ci.py`.
+- [x] Tests: the VRT gate requires a successful latest job for every exact head-lane name across paginated results. Missing, cancelled, failed, or skipped lanes fail the check. The review summary reports missing head profiles in both review modes. Evidence: `test_flowreview_ci.py`.
+- [ ] Hosted: every `Flow <profile>` job finishes in under 15 minutes using the shared test build.
+- [ ] Hosted: a `Flow base <profile>` job finishes in under 15 minutes when capturing from source.
+- [ ] Hosted: a pull request with an unchanged app runs no `Flow base <profile>` job and uploads a head-only review artifact. Both review modes name any missing head traces in their summaries.
+- [ ] Hosted: `Flow base save` saves one settled set on a main push, and a pull request that changes the app with the same runner inputs restores that set on Linux.
+- [ ] Hosted: after a cache miss, `Flow review` saves one settled set for a pull request. An unsettled set is reviewed without saving a cache entry.
+
 ## PR 10. Matchers that are not exact
 
 - [x] YAML accepts exact strings, substring and prefix maps, and both selection flags. It rejects malformed fields by name and still requires an ID, role, or label. Evidence is in `reads_string_forms_and_selected_flags`, `rejects_malformed_matcher_fields`, `rejects_matcher_without_id_role_or_label`, and `requires_language_for_labels`.
@@ -136,7 +148,7 @@ The verify and viewer tests use synthetic traces and are in `tests/flowreview/re
 
 ## PR 12. Forbidden elements at arrival
 
-A state can declare `forbid` beside `identify` and `expect`. Launches and steps check it the first time `identify` holds, on each settle tree, and on the snapshot tree. A match saves the first offending tree as `trees/<path>-<step>-forbidden.json`; the arrival names it in `forbidden_tree`. The runner still captures the snapshot and follows the path. Verify and review match both saved trees themselves and fail the arrival if either contains a forbidden element. A named evidence tree without a match is an error.
+A state can declare `forbid` beside `identify` and `expect`. Launches and steps check it the first time `identify` holds, on each settle tree, on the snapshot tree, and on any app snapshot a probe takes while the snapshot's probes are recorded. A match saves the first offending tree as `trees/<path>-<step>-forbidden.json`; the arrival names it in `forbidden_tree`. The runner still captures the snapshot and follows the path. Verify and review match both saved trees themselves and fail the arrival if either contains a forbidden element. A named evidence tree without a match is an error.
 
 Plan and trace stay at version 1. The plan omits empty `forbid` lists, and older traces without `forbidden_tree` still load. The existing Flow review cache key includes the runner and flows, so the rollout recaptures the base app with the new runner and head's plan when the previous key misses.
 
@@ -150,7 +162,12 @@ Plan and trace stay at version 1. The plan omits empty `forbid` lists, and older
 | Review reports the failed arrival, matcher and file even when the snapshots compare as the same. | `review_marks_an_arrival_with_a_forbidden_element_as_failing` | Ignore forbidden matches in the verdict |
 | The plan carries the launch and step target's forbidden matchers and omits empty lists. | `plan_carries_forbid_for_launch_and_step_targets` | Omit launch and step target matchers in separate runs |
 
-- [ ] Hosted verification: the Flow review artifact compares both sides after rollout, and verify fails a capture where Close relocks while the protected raster is still present.
+The Rust tests build their traces by hand, so the simulator proves the runner side. The proof uses `protected.yaml` from PR 13, which forbids the private filename and the raster on the locked screen, captured on `iphone-default-ja`:
+
+- [x] On the unchanged app, `verify --settled` passed 7 of 7 arrivals.
+- [x] The app was changed to keep a `protectedRaster` image on the relocked screen for 2 seconds. `verify` failed only the relock arrival, naming the raster in `trees/p01-3-forbidden.json` and in the snapshot tree. On the same build, the flow with those absences in `identify.none` instead of `forbid` passed 7 of 7, because the runner waited the 2 seconds out.
+- [x] With the probe trees also checked, the same change with a 1 second linger failed only the relock arrival the same way. The runner saved `trees/p01-3-forbidden.json`, which only its observer writes, and the other 6 arrivals passed. Settling and the screenshot pair finish within that second, so the snapshot tree still showed the raster too. A clean snapshot with a forbidden first tree is covered by `fails_when_only_the_saved_forbidden_tree_contains_a_match`.
+- [ ] Hosted: the Flow lanes pass with the new runner and stay under 15 minutes. This PR leaves the app unchanged, so CI uploads a head-only artifact and the two-sided comparison is first seen on the next app change.
 
 ## PR 13. Semantic search and protected photo tests as flows
 
@@ -160,8 +177,25 @@ Five flow files replace seven XCUITests. Each context is `isolated: true`, so fi
 - `protected.yaml` replaces `testLockedSurfaceDisclosesNoNamesOrRasterAndCloseRelocks`, `testDisplayButtonDoesNotUnprotectOrWriteMembership` and `testUnprotectButtonDoesNotReadOrDisplayImage`.
 - `protected-product.yaml` replaces `testGalleryViewerProtectionPersistsOnlyTheDisplayedPhysicalCopy`, and `protected-product-cancel.yaml` replaces `testGalleryViewerFailedAuthenticationDoesNotPersistProtection`.
 
-- [x] Each assertion of those tests is an `identify` or `expect` of a state. Absences are `identify.none`. A label that a test waited for after an action, such as `writes=1`, is in the target state's `identify` or `expect`.
-- [x] On the simulator, on `iphone-default-ja`, the semantic capture passed `verify --settled` with 9 of 9 arrivals in 46 s of capture, and the protected capture with 17 of 17 in 69 s.
-- [x] The flows catch the behavior the tests guarded. With `excludeFailed()` doing nothing and the `disabled` modifier removed from `semanticSearch`, `verify` failed exactly the exclusion step, which timed out at `semantic-failure/failed`, and `semantic/content-512` on `{id: semanticSearch, enabled: false}`. With the protected sheet's Close no longer closing the session and Unprotect also requesting the image, `verify` failed exactly the close step, which timed out at `protected/previewing`, and `protected/unprotected` on `{id: protectionFixtureReads, label: reads=0}`. The other arrivals passed.
+- [x] Each assertion is a matcher of the state the test checked it in, with the element type the test queried.
+  - An absence a test checked right after a wait is in `forbid`, so a lingering element fails instead of delaying arrival.
+  - An absence a test waited for, such as the filename after Unprotect, stays in `identify.none`.
+  - Sheet states require `closeProtectedPhotos`, and the gallery and viewer states exclude it.
+  - The name search state requires the `photoSearch` field.
+- [x] Two assertions changed form. The tests found the Search tab inside the tab bar, but matchers have no container, so `library` requires a button labelled 検索 and the next state requires the name search field. The test waited for the viewer's Close button after protecting; the flow's tap waits for that button.
+- [x] On the simulator, on `iphone-default-ja`, every repository flow passed `verify --settled`, 41 of 41 arrivals in 166 s of capture while another build ran.
+- [x] The flows catch the behavior the tests guarded. One build combined four app changes:
+  - `excludeFailed()` does nothing
+  - `semanticSearch` loses its `disabled` modifier
+  - the protected sheet's Close no longer closes the session
+  - Unprotect also requests the image
+
+  `verify` failed exactly four arrivals:
+  - The exclusion step timed out at `semantic-failure/failed`, with `excludeFailedInference` forbidden.
+  - `semantic/content-512` showed `semanticSearch` enabled, in both the first tree and the snapshot.
+  - The close step timed out at `protected/previewing`, with the filename and raster forbidden.
+  - `protected/unprotected` missed `reads=0`.
+
+  The other 37 arrivals passed.
 - [x] `testSlowModelPreparationDoesNotBlockNameSearchOrGallery` stays an XCUITest. Its preparing state shows an indeterminate `ProgressView`, so the screenshot never settles and no base could be saved. `testBackgroundRelocksAnActuallyVisibleProtectedRaster` stays too, because flows cannot send the app to the background.
 - [ ] Hosted: `Flow iphone-default-ja` stays under 15 minutes with the new paths, and the UI lanes no longer run the seven tests.
