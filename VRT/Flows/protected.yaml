@@ -42,7 +42,9 @@ states:
       all:
         - {role: staticText, id: protectionFixtureWrites, label: writes=1}
         - {role: staticText, label: 現在表示できる写真はありません。保存先のアクセス権限と一覧を確認してください。}
-      none: [{role: staticText, label: PRIVATE-PROTECTED.JPG}]
+      none:
+        - {role: staticText, label: PRIVATE-PROTECTED.JPG}
+        - {role: button, id: authenticateProtectedPhotos}
     forbid:
       - {role: image, id: protectedRaster}
     expect:

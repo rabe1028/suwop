@@ -38,6 +38,8 @@ states:
       all:
         - {role: button, id: closeProtectedPhotos}
         - {role: button, id: protectExactSource}
+    forbid:
+      - {role: button, id: authenticateProtectedPhotos}
   protected:
     title: Gallery after protecting only that copy
     only: {language: ja, text_size: L}
