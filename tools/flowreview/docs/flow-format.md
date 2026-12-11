@@ -57,6 +57,7 @@ The toolchain file is JSON. It has the string keys `xcode`, `runtime`, and `devi
 | `context` | Context id | Yes | Unique across the flow directory |
 | `title` | String | Yes | Display name |
 | `language` | String | When a matcher in the file has `label` | Language of the labels in this file |
+| `isolated` | Boolean | No | Defaults to `false`. With `true`, arrivals expected in this context use [launch-set classification](#trace-json). |
 | `entries` | Map of state id to entry | Yes | At least one entry |
 | `states` | Map of state id to state | Yes | |
 | `transitions` | List of transitions | No | |
@@ -69,6 +70,8 @@ The key of an entry is a state of the same context. An entry has exactly one of 
 | --- | --- | --- |
 | `launch` | List of strings | Launch the app with these arguments. The state is the first screen. |
 | `via` | State reference | Reach that state of another context, then take a transition from it to this entry's state. |
+
+Each context's launch set contains the ordered argument lists of its own `launch` entries. For each `via` entry it also includes every list in the referenced state's context, including lists inherited through further `via` entries. The union is computed to a fixed point across all entries, before applying profile conditions or appending profile launch arguments.
 
 ### State
 
@@ -165,6 +168,7 @@ It reports these errors:
 - A `from` that names a state of another context
 - Two transitions with the same key
 - A context without entries, or an entry without exactly one of `launch` and `via`
+- A transition from another context into an isolated context when the source's launch set contains a list absent from the target's launch set. The check covers all declared transitions, including transitions that every profile drops and sources without isolation. The error gives a missing launch list at the transition's position.
 - An `identify` without matchers, or a matcher without `id`, `role`, and `label`
 - A `label` in a file without `language`
 - An `only` or `except` value that no profile has
@@ -290,6 +294,12 @@ An action has a `kind` and the keys of its kind:
 A version 1 trace records the launch arrival and each step's arrival. When an arrival has a snapshot, the snapshot contains the relative paths `shot` and `tree`. It may also contain a boolean `settled`, which defaults to `true` when absent. The runner writes `"settled": false` when no two consecutive screenshots match within 3 seconds and it saves the last screenshot instead.
 
 Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
+
+Verify and review choose a scope for each arrival using its expected state. At launch the expected state is the path's entry. After a step it is the transition's target. A timed-out or failed arrival with a snapshot uses the same rule.
+
+When the expected state's context is non-isolated, every state the profile keeps is eligible. When the context is isolated, every non-isolated context contributes the states the profile keeps, and an isolated context contributes those states only when its launch set contains the path's original entry argument list.
+
+If zero states in the scope match, the result is an unknown screen with its fingerprint. If several states in the scope match, the result is ambiguous. Review applies the same scope to both traces of a pair, and the viewer data and caption selection use those classifications.
 
 Review counts an arrival only when its snapshot classifies as the expected state. It reports `changed` for a tree difference, settled PNGs that differ by more than the profile's `tolerance`, or a position that only one side reached, and `inconclusive` when the trees match but either frame is unsettled. Matching trees and settled PNGs within the tolerance give `same`. Review reports `unreached_in_base`, `unreached_in_head`, or `unreached_in_both` when the respective sides reach the item at no position, and `removed` for a declaration found only in `--base-flows`.
 

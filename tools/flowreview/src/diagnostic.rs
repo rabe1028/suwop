@@ -38,6 +38,10 @@ pub enum Problem {
     ForeignFrom(StateRef),
     NoEntries,
     EntryShape,
+    TransitionIntoIsolatedContext {
+        edge: EdgeKey,
+        missing_launch: Vec<String>,
+    },
     EmptyIdentify,
     EmptyMatcher,
     LabelWithoutLanguage,
@@ -113,6 +117,15 @@ impl fmt::Display for Problem {
             ),
             Self::NoEntries => f.write_str("a context needs at least one entry"),
             Self::EntryShape => f.write_str("an entry needs exactly one of launch and via"),
+            Self::TransitionIntoIsolatedContext {
+                edge,
+                missing_launch,
+            } => {
+                write!(
+                    f,
+                    "transition {edge} enters an isolated context whose launch set lacks {missing_launch:?}"
+                )
+            }
             Self::EmptyIdentify => {
                 f.write_str("identify needs at least one matcher in all, any or none")
             }

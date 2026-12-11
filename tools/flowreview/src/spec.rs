@@ -1,8 +1,9 @@
 use crate::diagnostic::{self, ActionProblem, Diagnostic, Problem};
 use crate::model::{
     Action, Appearance, Condition, Context, ContextId, Direction, EdgeKey, Entry, EntryRoute,
-    Identify, Matcher, MatcherFields, PixelRect, Platform, Position, Profile, ProfileId, Spec,
-    State, StateId, StateRef, StringMatcher, TextSize, Toolchain, Trait, TraitKey, Transition,
+    Identify, LaunchSets, Matcher, MatcherFields, PixelRect, Platform, Position, Profile,
+    ProfileId, Spec, State, StateId, StateRef, StringMatcher, TextSize, Toolchain, Trait, TraitKey,
+    Transition,
 };
 use serde::Deserialize;
 use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
@@ -64,14 +65,46 @@ pub fn load(dir: &Path) -> Result<Spec, Vec<Diagnostic>> {
         };
         contexts.insert(id, reader.context(raw));
     }
+    let launch_sets = launch_sets(&contexts);
+    report.isolation(&contexts, &launch_sets);
 
     match toolchain {
         Some(toolchain) if report.0.is_empty() => Ok(Spec {
             contexts,
             profiles,
             toolchain,
+            launch_sets,
         }),
         _ => Err(diagnostic::sorted(report.0)),
+    }
+}
+
+fn launch_sets(contexts: &BTreeMap<ContextId, Context>) -> LaunchSets {
+    let mut sets = LaunchSets::new();
+    loop {
+        let next = contexts
+            .iter()
+            .map(|(id, context)| {
+                let mut launches = BTreeSet::new();
+                for entry in context.entries.values() {
+                    match &entry.route {
+                        EntryRoute::Launch(arguments) => {
+                            launches.insert(arguments.clone());
+                        }
+                        EntryRoute::Via(via) => {
+                            if let Some(inherited) = sets.get(&via.context) {
+                                launches.extend(inherited.iter().cloned());
+                            }
+                        }
+                    }
+                }
+                (id.clone(), launches)
+            })
+            .collect();
+        if next == sets {
+            return sets;
+        }
+        sets = next;
     }
 }
 
@@ -79,6 +112,29 @@ pub fn load(dir: &Path) -> Result<Spec, Vec<Diagnostic>> {
 struct Report(Vec<Diagnostic>);
 
 impl Report {
+    fn isolation(&mut self, contexts: &BTreeMap<ContextId, Context>, launch_sets: &LaunchSets) {
+        for context in contexts.values() {
+            for transition in &context.transitions {
+                let target = &transition.key.to.context;
+                if *target != context.id
+                    && contexts.get(target).is_some_and(|to| to.isolated)
+                    && let Some(missing_launch) = launch_sets[&context.id]
+                        .difference(&launch_sets[target])
+                        .next()
+                {
+                    self.push(
+                        &context.file,
+                        transition.at,
+                        Problem::TransitionIntoIsolatedContext {
+                            edge: transition.key.clone(),
+                            missing_launch: missing_launch.clone(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     fn push(&mut self, file: &Path, position: Option<Position>, problem: Problem) {
         self.0.push(Diagnostic {
             file: file.to_owned(),
@@ -296,6 +352,7 @@ impl FileReader<'_> {
             file: self.file.to_owned(),
             title: raw.title.clone(),
             language: raw.language.clone(),
+            isolated: raw.isolated,
             entries,
             states,
             transitions,
@@ -632,6 +689,8 @@ struct RawContext {
     context: Spanned<String>,
     title: String,
     language: Option<String>,
+    #[serde(default)]
+    isolated: bool,
     entries: Spanned<Pairs<Spanned<String>, Spanned<RawEntry>>>,
     states: Pairs<Spanned<String>, RawState>,
     #[serde(default)]

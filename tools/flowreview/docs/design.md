@@ -145,9 +145,11 @@ When `X` exists but is not hittable, the runner tries each reach tactic in order
 
 `flowreview plan` covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions that leave a context. One plan for every context lets one capture and one review show the whole app. For each transition it takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path, also when the longer path belongs to another context. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
 
-The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. Probes preserve the string operators and selection flag. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
+The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries every distinct `hittable` matcher from the `identify` or `expect` of a state that the profile keeps in any context. These probes record hit-test results, which a tree snapshot lacks. Probes preserve the string operators and selection flag. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
 The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The plan omits `app_language` and the review-only `tolerance`, so neither changes the plan bytes or digest. The runner's exact settle check is unchanged.
+
+`isolated` and the derived launch sets live in the spec. The runner waits on the planned target's `identify`. Suwop's capture records a digest of the flows in the trace's `runner_sha`, which review and caption compare across each pair. Classification reads the spec, and the plan digest covers the capture instructions.
 
 `flowreview check` plans every context on every profile. An unreachable transition, a `via` entry without its transition, a `via` cycle, and a context on a path whose `language` differs from the profile's `app_language` are errors before any simulator runs.
 
@@ -209,9 +211,17 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 ## Classification and fingerprints
 
-flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
+`ClassificationScope` is the sorted set of state references eligible to identify an arrival. `PathClassificationScopes` holds two scopes computed once per planned path. The profile-wide scope contains every state the trace's profile keeps. The launch-set scope contains all those states in non-isolated contexts and the states in isolated contexts whose launch sets include the path's original launch arguments. The classifier removes the profile's argument suffix from the planned launch before testing membership.
 
-`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
+Each arrival selects a scope from its expected state's context. The launch uses the path's entry and a step uses the transition's target. A non-isolated expected context selects the profile-wide scope, so an overlay matching an isolated error state can make that arrival ambiguous. An isolated expected context selects the launch-set scope.
+
+The spec loader computes the launch sets once. Each context contributes its own ordered `launch` lists and inherits the sets of the contexts referenced by its `via` entries. It repeats the union until the sets stop growing. The planner starts at a launch entry, builds any `via` prefix through entries, and walks inside the current context before the final transition. The inherited sets cover the launch arguments carried by those prefixes. To keep an isolated final target eligible, the loader requires the source launch set to be a subset of the isolated target's set on a cross-context transition. It checks every declaration before profile filtering.
+
+In review, both traces use head's spec and the same profile and launch list for each paired path. The viewer and caption selection use the resulting arrival checks.
+
+One matching state identifies the screen. Multiple matches within the scope make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Isolated contexts with distinct launch lists can use identical `identify` matchers. A step passes only when the runner reports arrival, the snapshot classifies as its target state, and the expectations hold.
+
+`flowreview verify` checks one trace this way, without a base. It uses the expected state's scope for a timed-out or failed snapshot and names the state the app reached if exactly one state's `identify` matches, including an error state with no incoming transition. It reports the matching states for an ambiguous snapshot or the fingerprint for an unknown one. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
 
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
@@ -296,7 +306,13 @@ pub struct StateRef { pub context: ContextId, pub state: StateId }        // "co
 pub struct EdgeKey { pub from: StateRef, pub name: String, pub to: StateRef }
 pub struct Position { pub line: u64, pub column: u64 }
 
-pub struct Spec { pub contexts: BTreeMap<ContextId, Context>, pub profiles: BTreeMap<ProfileId, Profile>, pub toolchain: Toolchain }
+pub(crate) type LaunchSets = BTreeMap<ContextId, BTreeSet<Vec<String>>>;
+pub struct Spec {
+	pub contexts: BTreeMap<ContextId, Context>,
+	pub profiles: BTreeMap<ProfileId, Profile>,
+	pub toolchain: Toolchain,
+	pub(crate) launch_sets: LaunchSets,
+}
 pub struct Toolchain { pub xcode: String, pub runtime: String, pub device: String }
 pub struct Profile {
 	pub id: ProfileId,
@@ -316,6 +332,7 @@ pub struct Context {
 	pub file: PathBuf,
 	pub title: String,
 	pub language: Option<String>,
+	pub isolated: bool,
 	pub entries: BTreeMap<StateId, Entry>,
 	pub states: BTreeMap<StateId, State>,
 	pub transitions: Vec<Transition>,
@@ -350,6 +367,7 @@ pub struct Diagnostic { pub file: PathBuf, pub position: Option<Position>, pub p
 pub struct Plan { pub version: u32, pub contexts: Vec<ContextId>, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
 pub struct PlannedPath { pub id: String, pub entry: StateRef, pub launch: Vec<String>, pub arrive: Identify, pub steps: Vec<PlannedStep> }
 pub struct PlannedStep { pub edge: EdgeKey, pub actions: Vec<Action>, pub arrive: Identify }
+pub struct ClassificationScope(BTreeSet<StateRef>);
 
 pub struct Trace { pub version: u32, pub plan_digest: String, pub provenance: Provenance, pub paths: Vec<PathTrace> }
 pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolchain: Toolchain, pub profile: ProfileId }

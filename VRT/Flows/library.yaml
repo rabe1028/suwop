@@ -1,5 +1,6 @@
 context: library
 title: Photo library
+isolated: true
 language: ja
 entries:
   gallery: {launch: [--immich-visibility-fixture, --selected-video-source]}

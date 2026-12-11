@@ -20,6 +20,9 @@ transitions:
   - {from: home, to: photo, name: Open, do: []}
 ";
 
+const SEMANTIC_LAUNCH: &str = "--semantic-fixture";
+const FAILURE_LAUNCH: &str = "--semantic-fixture, --semantic-failure";
+
 fn flows() -> Flows {
     Flows::with(&[("library.yaml", FLOW)])
 }
@@ -281,6 +284,415 @@ fn profile_trace(f: &Flows, dir: &Path, profile: &str, label: &str, paths: &[Val
     artifact(dir, "photo", label, label.as_bytes());
     fs::write(dir.join("trace.json"),json!({"version":1,"plan_digest":digest,"paths":paths,
         "provenance":{"app_sha":"sample","runner_sha":"runner","profile":profile,"toolchain":{"xcode":"27","runtime":"ios","device":"phone"}}}).to_string()).unwrap();
+}
+
+fn fixture_contexts(isolated: bool, second_launch: &str) -> [String; 2] {
+    let library = if isolated {
+        FLOW.replacen("title: Library", "title: Library\nisolated: true", 1)
+    } else {
+        FLOW.to_owned()
+    };
+    let second = library
+        .replace("context: library", "context: second")
+        .replace("launch: []", &format!("launch: [{second_launch}]"));
+    let library = library.replace("launch: []", &format!("launch: [{SEMANTIC_LAUNCH}]"));
+    [library, second]
+}
+
+fn fixture_flows(isolated: bool, second_launch: &str) -> Flows {
+    let [library, second] = fixture_contexts(isolated, second_launch);
+    Flows::with(&[("library.yaml", &library), ("second.yaml", &second)])
+}
+
+fn fixture_paths() -> [Value; 2] {
+    [
+        path(&[step("Open", "photo", &arrival("photo"))]),
+        json!({"id": "p02", "entry": "second/home", "launch": arrival("home"), "steps": [{
+            "edge": {"from": "second/home", "name": "Open", "to": "second/photo"},
+            "arrival": arrival("photo"), "reach": []
+        }]}),
+    ]
+}
+
+fn verify_fixture(f: &Flows, dir: &str, code: i32) -> String {
+    let output = cli_output(f, &["verify", ".", "--trace", dir]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    stdout
+}
+
+#[test]
+fn verify_accepts_identical_screens_in_isolated_contexts_with_distinct_launches() {
+    let f = fixture_flows(true, FAILURE_LAUNCH);
+    let global = fixture_flows(false, FAILURE_LAUNCH);
+    assert_eq!(
+        f.plan_digest("phone", None),
+        global.plan_digest("phone", None)
+    );
+    trace(&f, &f.file("head"), "Photo", &fixture_paths());
+
+    let output = verify_fixture(&f, "head", 0);
+    assert_eq!(
+        output,
+        "ok p01 step 0: expected library/home, arrived, reached library/home\n\
+         ok p01 step 1: expected library/photo, arrived, reached library/photo\n\
+         ok p02 step 0: expected second/home, arrived, reached second/home\n\
+         ok p02 step 1: expected second/photo, arrived, reached second/photo\n\
+         4 arrivals passed\n"
+    );
+}
+
+fn assert_fixture_ambiguity(f: &Flows) {
+    trace(f, &f.file("head"), "Photo", &fixture_paths());
+    let output = verify_fixture(f, "head", 1);
+    assert_eq!(
+        output,
+        "FAIL p01 step 0: expected library/home, arrived, reached an ambiguous screen: library/home, second/home\n\
+         FAIL p01 step 1: expected library/photo, arrived, reached an ambiguous screen: library/photo, second/photo\n\
+         FAIL p02 step 0: expected second/home, arrived, reached an ambiguous screen: library/home, second/home\n\
+         FAIL p02 step 1: expected second/photo, arrived, reached an ambiguous screen: library/photo, second/photo\n\
+         4 of 4 arrivals failed\n"
+    );
+}
+
+#[test]
+fn verify_reports_ambiguity_when_contexts_omit_isolated() {
+    assert_fixture_ambiguity(&fixture_flows(false, FAILURE_LAUNCH));
+}
+
+#[test]
+fn verify_reports_ambiguity_when_isolated_contexts_share_launch_arguments() {
+    assert_fixture_ambiguity(&fixture_flows(true, SEMANTIC_LAUNCH));
+}
+
+#[test]
+fn verify_reports_an_unknown_screen_if_only_another_isolated_context_matches() {
+    let [library, second] = fixture_contexts(true, FAILURE_LAUNCH);
+    let second = second.replace("all: [photo]", "all: [secondPhoto]");
+    let f = Flows::with(&[("library.yaml", &library), ("second.yaml", &second)]);
+    let mut paths = fixture_paths();
+    for path in &mut paths {
+        path["steps"][0]["arrival"] = arrival("secondPhoto");
+    }
+    let dir = f.file("head");
+    trace(&f, &dir, "Photo", &paths);
+    artifact(&dir, "secondPhoto", "Second photo", b"second photo");
+
+    let output = verify_fixture(&f, "head", 1);
+    assert!(
+        output.contains(
+            "FAIL p01 step 1: expected library/photo, arrived, \
+             reached an unknown screen [button:secondPhoto]\n"
+        ),
+        "{output}"
+    );
+    assert!(output.ends_with("1 of 4 arrivals failed\n"), "{output}");
+}
+
+#[test]
+fn verify_scopes_isolated_via_states_to_the_inherited_launch() {
+    let [library, second] = fixture_contexts(true, FAILURE_LAUNCH);
+    let library = library + "  - {from: photo, to: search/start, name: Search, do: []}\n";
+    let second = second.replace("all: [photo]", "all: [result]");
+    let search = "
+context: search
+title: Search
+isolated: true
+entries: {start: {via: library/photo}}
+states:
+  start: {title: Start, identify: {all: [searchStart]}}
+transitions:
+  - {from: start, to: details/result, name: Open result, do: []}
+";
+    let details = "
+context: details
+title: Result details
+isolated: true
+entries: {result: {via: search/start}}
+states:
+  result: {title: Result, identify: {all: [result]}}
+";
+    let f = Flows::with(&[
+        ("library.yaml", &library),
+        ("search.yaml", search),
+        ("details.yaml", details),
+        ("second.yaml", &second),
+    ]);
+    let [mut library, mut second] = fixture_paths();
+    library["steps"].as_array_mut().unwrap().extend([
+        json!({
+            "edge": {"from": "library/photo", "name": "Search", "to": "search/start"},
+            "arrival": arrival("searchStart"), "reach": []
+        }),
+        json!({
+            "edge": {"from": "search/start", "name": "Open result", "to": "details/result"},
+            "arrival": arrival("result"), "reach": []
+        }),
+    ]);
+    second["steps"][0]["arrival"] = arrival("result");
+    let dir = f.file("head");
+    trace(&f, &dir, "Photo", &[library, second]);
+    artifact(&dir, "searchStart", "Search", b"search");
+    artifact(&dir, "result", "Result", b"result");
+
+    let output = verify_fixture(&f, "head", 0);
+    for arrival in [
+        "ok p01 step 2: expected search/start, arrived, reached search/start",
+        "ok p01 step 3: expected details/result, arrived, reached details/result",
+        "ok p02 step 1: expected second/photo, arrived, reached second/photo",
+    ] {
+        assert!(output.contains(arrival), "{output}");
+    }
+    assert!(output.ends_with("6 arrivals passed\n"), "{output}");
+}
+
+fn shared_error_fixture() -> (Flows, [Value; 2]) {
+    let [library, second] = fixture_contexts(true, FAILURE_LAUNCH);
+    let second = second.replace("all: [photo]", "all: [secondPhoto]")
+        + "  - {from: photo, to: shared/loadError, name: Fail, do: []}\n";
+    let shared = "
+context: shared
+title: Shared
+entries: {loadError: {via: second/photo}}
+states:
+  loadError: {title: Load error, identify: {all: [loadError]}}
+";
+    let f = Flows::with(&[
+        ("library.yaml", &library),
+        ("second.yaml", &second),
+        ("shared.yaml", shared),
+    ]);
+    let mut paths = fixture_paths();
+    paths[1]["steps"][0]["arrival"] = arrival("secondPhoto");
+    paths[1]["steps"].as_array_mut().unwrap().push(json!({
+        "edge": {"from": "second/photo", "name": "Fail", "to": "shared/loadError"},
+        "arrival": arrival("loadError"), "reach": []
+    }));
+    (f, paths)
+}
+
+fn shared_error_trace(f: &Flows, side: &str, paths: &[Value]) {
+    let dir = f.file(side);
+    trace(f, &dir, "Photo", paths);
+    artifact(&dir, "secondPhoto", "Second photo", b"second photo");
+    artifact(&dir, "loadError", "Load error", b"load error");
+}
+
+#[test]
+fn verify_and_review_reject_an_arrival_also_matching_a_shared_error() {
+    let (f, paths) = shared_error_fixture();
+    for side in ["base", "head"] {
+        shared_error_trace(&f, side, &paths);
+    }
+    let mut root = element("photo", "Photo");
+    root["children"] = json!([element("loadError", "Load error")]);
+    fs::write(
+        f.file("head/photo.json"),
+        json!({"root": root, "probes": []}).to_string(),
+    )
+    .unwrap();
+
+    let output = verify_fixture(&f, "head", 1);
+    assert!(
+        output.contains(
+            "FAIL p01 step 1: expected library/photo, arrived, \
+             reached an ambiguous screen: library/photo, shared/loadError\n"
+        ),
+        "{output}"
+    );
+    assert!(output.ends_with("1 of 5 arrivals failed\n"), "{output}");
+
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    assert_eq!(data["base"]["checks"][1]["passed"], true);
+    let check = &data["head"]["checks"][1];
+    assert_eq!(
+        check["classification"],
+        json!({"kind": "ambiguous", "states": ["library/photo", "shared/loadError"]})
+    );
+    assert_eq!(check["passed"], false);
+    assert_eq!(
+        data["edges"][0]["difference"]["status"],
+        "unreached_in_head"
+    );
+}
+
+#[test]
+fn verify_names_a_shared_error_in_a_timed_out_snapshot() {
+    let (f, mut paths) = shared_error_fixture();
+    let mut timeout = arrival("loadError");
+    timeout["outcome"]["kind"] = "timed_out".into();
+    paths[0]["steps"][0]["arrival"] = timeout;
+    shared_error_trace(&f, "head", &paths);
+
+    let output = verify_fixture(&f, "head", 1);
+    assert!(
+        output.contains(
+            "FAIL p01 step 1: expected library/photo, timed_out, reached shared/loadError\n"
+        ),
+        "{output}"
+    );
+    assert!(output.ends_with("1 of 5 arrivals failed\n"), "{output}");
+}
+
+fn lock_overlay_fixture() -> (Flows, Value) {
+    let shared = "
+context: shared
+title: Shared
+entries: {home: {launch: []}}
+states:
+  home: {title: Home, identify: {all: [home]}}
+  viewer: {title: Viewer, identify: {all: [viewer]}}
+transitions:
+  - {from: home, to: fixture/photo, name: Open, do: []}
+";
+    let fixture = "
+context: fixture
+title: Fixture
+isolated: true
+entries: {photo: {via: shared/home}}
+states:
+  photo: {title: Photo, identify: {all: [photo]}}
+transitions:
+  - {from: photo, to: shared/viewer, name: View, do: [{tap: openViewer}]}
+";
+    let pin = "
+context: pin
+title: PIN
+isolated: true
+entries: {lock: {launch: [--pin]}}
+states:
+  lock: {title: Lock, identify: {all: [lock]}}
+  error: {title: Lock error, identify: {all: [lockError]}}
+  macError: {title: Mac lock error, only: {platform: macos}, identify: {all: [lockError]}}
+";
+    let f = Flows::with(&[
+        ("shared.yaml", shared),
+        ("fixture.yaml", fixture),
+        ("pin.yaml", pin),
+    ]);
+    let path = json!({"id": "p01", "entry": "shared/home", "launch": arrival("home"), "steps": [
+        {"edge": {"from": "shared/home", "name": "Open", "to": "fixture/photo"},
+         "arrival": arrival("photo"), "reach": []},
+        {"edge": {"from": "fixture/photo", "name": "View", "to": "shared/viewer"},
+         "arrival": arrival("viewer"), "reach": []}
+    ]});
+    (f, path)
+}
+
+fn lock_overlay_trace(f: &Flows, side: &str, path: &Value, overlays: &[&str]) {
+    let dir = f.file(side);
+    trace(f, &dir, "Photo", std::slice::from_ref(path));
+    artifact(&dir, "viewer", "Viewer", b"viewer");
+    for id in overlays {
+        let file = dir.join(format!("{id}.json"));
+        let mut snapshot: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        snapshot["root"]["children"] = json!([element("lockError", "Lock error")]);
+        fs::write(file, snapshot.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn verify_and_review_choose_scope_for_each_expected_state() {
+    let (f, path) = lock_overlay_fixture();
+    lock_overlay_trace(&f, "base", &path, &[]);
+    lock_overlay_trace(&f, "head", &path, &["home", "photo", "viewer"]);
+
+    assert_eq!(
+        verify_fixture(&f, "head", 1),
+        "FAIL p01 step 0: expected shared/home, arrived, reached an ambiguous screen: pin/error, shared/home\n\
+         ok p01 step 1: expected fixture/photo, arrived, reached fixture/photo\n\
+         FAIL p01 step 2: expected shared/viewer, arrived, reached an ambiguous screen: pin/error, shared/viewer\n\
+         2 of 3 arrivals failed\n"
+    );
+
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    let checks = data["head"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 3);
+    for ((check, classification), passed) in checks
+        .iter()
+        .zip([
+            json!({"kind": "ambiguous", "states": ["pin/error", "shared/home"]}),
+            json!({"kind": "known", "state": "fixture/photo"}),
+            json!({"kind": "ambiguous", "states": ["pin/error", "shared/viewer"]}),
+        ])
+        .zip([false, true, false])
+    {
+        assert_eq!(check["classification"], classification);
+        assert_eq!(check["passed"], passed);
+    }
+    let view = data["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| edge["key"]["to"] == "shared/viewer")
+        .unwrap();
+    assert_eq!(view["difference"]["status"], "unreached_in_head");
+}
+
+#[test]
+fn verify_uses_the_expected_scope_for_timed_out_and_failed_snapshots() {
+    let (f, mut path) = lock_overlay_fixture();
+    let [timeout, failed] = [
+        json!({"kind": "timed_out"}),
+        json!({"kind": "action_failed", "action": 0, "message": "missing control"}),
+    ]
+    .map(|outcome| {
+        path["steps"][1]["arrival"]["outcome"] = outcome;
+        lock_overlay_trace(&f, "head", &path, &["viewer"]);
+        verify_fixture(&f, "head", 1)
+    });
+    assert_eq!(
+        [
+            timeout.lines().nth(2).unwrap(),
+            failed.lines().nth(2).unwrap()
+        ],
+        [
+            "FAIL p01 step 2: expected shared/viewer, timed_out, reached an ambiguous screen: pin/error, shared/viewer",
+            "FAIL p01 step 2: expected shared/viewer, action_failed [0]: missing control, reached an ambiguous screen: pin/error, shared/viewer",
+        ]
+    );
+}
+
+#[test]
+fn review_shows_isolated_fixture_classifications_on_both_sides() {
+    let f = fixture_flows(true, FAILURE_LAUNCH);
+    let paths = fixture_paths();
+    for side in ["base", "head"] {
+        trace(&f, &f.file(side), "Photo", &paths);
+    }
+
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    for side in ["base", "head"] {
+        let states = [
+            "library/home",
+            "library/photo",
+            "second/home",
+            "second/photo",
+        ];
+        let checks = data[side]["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), states.len());
+        for (check, state) in checks.iter().zip(states) {
+            assert_eq!(
+                check["classification"],
+                json!({"kind": "known", "state": state})
+            );
+            assert_eq!(check["passed"], true);
+        }
+    }
+    for item in ["states", "edges"] {
+        for entry in data[item].as_array().unwrap() {
+            assert_eq!(entry["difference"]["status"], "same", "{entry}");
+            assert_eq!(entry["difference"]["compared"], 1, "{entry}");
+        }
+    }
 }
 
 fn state(review: &Review, id: &str) -> Status {

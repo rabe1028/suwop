@@ -1,6 +1,6 @@
 use serde::de::{self, DeserializeSeed, EnumAccess, VariantAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -180,11 +180,14 @@ pub struct Position {
     pub column: u64,
 }
 
+pub(crate) type LaunchSets = BTreeMap<ContextId, BTreeSet<Vec<String>>>;
+
 #[derive(Debug)]
 pub struct Spec {
     pub contexts: BTreeMap<ContextId, Context>,
     pub profiles: BTreeMap<ProfileId, Profile>,
     pub toolchain: Toolchain,
+    pub(crate) launch_sets: LaunchSets,
 }
 
 impl Spec {
@@ -418,6 +421,7 @@ pub struct Context {
     pub file: PathBuf,
     pub title: String,
     pub language: Option<String>,
+    pub isolated: bool,
     pub entries: BTreeMap<StateId, Entry>,
     pub states: BTreeMap<StateId, State>,
     pub transitions: Vec<Transition>,
