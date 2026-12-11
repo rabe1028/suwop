@@ -96,6 +96,18 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 - [x] Verification, live: a head capture from `make simulator-products` output passes `flowreview verify` for every profile, with the profile's language and region applied on the simulator. Evidence: at fb14339 on the local Mac, the products built in 224 s and the head captures took 204 s, 93 s, and 103 s for `iphone-ax3-ja`, `iphone-default-en`, and `iphone-default-ja`, each passing `verify --settled`. Reviewed against source-built captures of `origin/main` at 480d425, `iphone-default-en` and `iphone-default-ja` were 14 of 14 same. In `iphone-ax3-ja`, 12 of 14 were same, and `library/menu` and the transition into it differed only in a strip 9 pixels wide at the right edge, up to 128 per channel: the scroll indicator this plan records under PR 7. At 5edd1d9, before the locale fix, all 14 items of `iphone-default-en` changed: the viewer title read `2026年1月1日 9:00` from the products and `2026年1月1日 午前9:00` from source, because the products' `-AppleLocale ja_JP` launch argument kept the Japanese region.
 - [x] Verification, live: a source capture passes `flowreview verify` on a base without the runner in `project.yml` and on a base with it. Evidence: `origin/main` at 480d425, without it, passed `verify --settled` in all three profiles with captures from 5edd1d9 and fb14339. 5edd1d9, with it, passed in `iphone-default-ja` in 260 s. `git status --ignored` of both base checkouts was empty afterwards.
 
+## PR 9. Flow lanes in CI
+
+- [x] Tests: `test_flowreview_ci.py` compares the head matrix with `flowreview profiles VRT/Flows` and checks that base captures use the iOS test build's Rust cache key and Cargo settings.
+- [x] Tests: every flowreview input runs the app jobs, and changes just to documentation still skip them. Evidence: `test_flowreview_inputs.py` and `test_ci_scope.py`.
+- [x] Tests: an unchanged app and a complete cache hit from one app revision need no macOS base captures. A missing profile or mismatched revision requires every profile to capture base from source. Only a complete set that passes settled verification is eligible for saving. Evidence: `test_flowreview_ci.py`.
+- [x] Tests: the VRT gate requires a successful latest job for every exact head-lane name across paginated results. Missing, cancelled, failed, or skipped lanes fail the check. The review summary reports missing head profiles in both review modes. Evidence: `test_flowreview_ci.py`.
+- [ ] Hosted: every `Flow <profile>` job finishes in under 15 minutes using the shared test build.
+- [ ] Hosted: a `Flow base <profile>` job finishes in under 15 minutes when capturing from source.
+- [ ] Hosted: a pull request with an unchanged app runs no `Flow base <profile>` job and uploads a head-only review artifact. Both review modes name any missing head traces in their summaries.
+- [ ] Hosted: `Flow base save` saves one settled set on a main push, and a pull request that changes the app with the same runner inputs restores that set on Linux.
+- [ ] Hosted: after a cache miss, `Flow review` saves one settled set for a pull request. An unsettled set is reviewed without saving a cache entry.
+
 ## PR 10. Matchers that are not exact
 
 - [x] YAML accepts exact strings, substring and prefix maps, and both selection flags. It rejects malformed fields by name and still requires an ID, role, or label. Evidence is in `reads_string_forms_and_selected_flags`, `rejects_malformed_matcher_fields`, `rejects_matcher_without_id_role_or_label`, and `requires_language_for_labels`.
