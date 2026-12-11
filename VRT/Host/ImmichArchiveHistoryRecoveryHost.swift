@@ -31,7 +31,7 @@ import SwiftUI
         for id in [ImmichArchivePhotoFixture.sceneID, other] {
             let window = UIWindow(windowScene: scene)
             let destination = id == other ? ImmichArchivePhotoFixture.sceneID : other
-            let largeText = CommandLine.arguments.contains("--large-text")
+            let largeText = VRTLaunch.arguments.contains("--large-text")
             window.traitOverrides.preferredContentSizeCategory = largeText ? .accessibilityExtraLarge : .large
             window.rootViewController = UIHostingController(rootView: ArchiveHistoryWindow(
                 fixture: created,

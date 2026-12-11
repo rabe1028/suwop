@@ -3,9 +3,7 @@ import XCTest
 final class EditorUITests: XCTestCase {
     @MainActor func testSliderUndoRedoFilterAndConfirmedDraft() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--editor-fixture"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--editor-fixture"])
         let exposure = app.sliders["photoColor-exposure"]
         XCTAssertTrue(exposure.waitUntilPresent(timeout: 10))
         let save = app.buttons["savePhotoEdit"]
@@ -47,14 +45,12 @@ final class EditorUITests: XCTestCase {
 
     @MainActor func testCancelClosesWithoutReturningADraft() {
         let app = XCUIApplication()
-        app.launchArguments = ["--editor-fixture"]
-        app.launch()
+        app.launch(fixture: ["--editor-fixture"])
         XCTAssertTrue(app.buttons["cancelPhotoEdit"].waitUntilPresent(timeout: 10))
         app.buttons["cancelPhotoEdit"].tap()
         let result = app.staticTexts["editorTestResult"]
         XCTAssertTrue(result.waitUntilPresent(timeout: 10))
         XCTAssertEqual(result.label, "cancelled")
-        app.terminate()
     }
 
     @MainActor private func waitReady(app: XCUIApplication, exposure: XCUIElement) -> Bool {

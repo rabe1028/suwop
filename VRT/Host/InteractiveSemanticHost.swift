@@ -50,8 +50,8 @@ import SwiftUI
             do {
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 let store = try LocalStore(root: root)
-                let failedPhoto = CommandLine.arguments.contains("--semantic-failure")
-                let slowWarmup = CommandLine.arguments.contains("--semantic-warmup")
+                let failedPhoto = VRTLaunch.arguments.contains("--semantic-failure")
+                let slowWarmup = VRTLaunch.arguments.contains("--semantic-warmup")
                 if failedPhoto || slowWarmup {
                     try await store.persist(Wire.decoder().decode(JSONValue.self, from: Data(Self.failedPhoto.utf8)))
                 }

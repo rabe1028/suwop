@@ -9,7 +9,6 @@ extension ImmichVisibilityUITests {
 
     @MainActor private func exerciseSelectedObservation(largeText: Bool) async throws {
         let app = launch(lost: true, largeText: largeText, selectedLinked: true, startAtLockConfirmation: true)
-        defer { app.terminate() }
         confirm(app, destination: "ロック", lock: true)
         let list = app.collectionViews["immichLockedContentList"]
         let unknown = list.staticTexts[unknownOperation]

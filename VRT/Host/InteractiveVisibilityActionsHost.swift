@@ -54,7 +54,7 @@ import UIKit
             guard try data["keys"].decode([AssetKey].self) == [key] else {
                 throw SuwopError("Fixture received unexpected physical keys")
             }
-            let unavailable = hidden && CommandLine.arguments.contains("--hidden-unavailable")
+            let unavailable = hidden && VRTLaunch.arguments.contains("--hidden-unavailable")
             return try .from(AppleVisibilityInspection(
                 assets: unavailable ? [] : [facts],
                 fullAccess: true,

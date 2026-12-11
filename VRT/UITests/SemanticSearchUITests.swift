@@ -3,9 +3,7 @@ import XCTest
 final class SemanticSearchUITests: XCTestCase {
     @MainActor func testSearchTabSwitchesDimensionWithoutResumingPausedAnalysis() {
         let app = XCUIApplication()
-        app.launchArguments = ["--semantic-fixture"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--semantic-fixture"])
         XCTAssertTrue(app.tabBars.buttons["検索"].waitUntilPresent(timeout: 10))
         app.tabBars.buttons["検索"].tap()
         app.segmentedControls.buttons["写真の内容"].tap()
@@ -24,9 +22,7 @@ final class SemanticSearchUITests: XCTestCase {
 
     @MainActor func testSlowModelPreparationDoesNotBlockNameSearchOrGallery() {
         let app = XCUIApplication()
-        app.launchArguments = ["--semantic-fixture", "--semantic-warmup"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--semantic-fixture", "--semantic-warmup"])
         let searchTab = app.tabBars.buttons["検索"]
         XCTAssertTrue(searchTab.waitUntilPresent(timeout: 10))
         searchTab.tap()
@@ -53,9 +49,7 @@ final class SemanticSearchUITests: XCTestCase {
 
     @MainActor func testUnreadablePhotoCanBeExcludedAndAnalysisContinues() {
         let app = XCUIApplication()
-        app.launchArguments = ["--semantic-fixture", "--semantic-failure"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--semantic-fixture", "--semantic-failure"])
         XCTAssertTrue(app.tabBars.buttons["検索"].waitUntilPresent(timeout: 10))
         app.tabBars.buttons["検索"].tap()
         app.segmentedControls.buttons["写真の内容"].tap()

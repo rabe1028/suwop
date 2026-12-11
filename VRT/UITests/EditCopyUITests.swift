@@ -3,8 +3,7 @@ import XCTest
 final class EditCopyUITests: XCTestCase {
     @MainActor func testExcludeCategoriesAndCopyOnlyGeometry() {
         let app = XCUIApplication()
-        app.launchArguments = ["--copy-fixture"]
-        app.launch()
+        app.launch(fixture: ["--copy-fixture"])
         let copy = app.buttons["copyPhotoEdits"]
         XCTAssertTrue(copy.waitUntilPresent(timeout: 10))
         XCTAssertTrue(copy.isEnabled)
@@ -17,7 +16,6 @@ final class EditCopyUITests: XCTestCase {
         let result = app.staticTexts["copyTestResult"]
         XCTAssertTrue(result.waitUntilPresent(timeout: 10))
         XCTAssertEqual(result.label, "source;adjustments=false;filter=false;geometry=true")
-        app.terminate()
     }
 
     @MainActor private func toggle(_ element: XCUIElement, expected: String) {

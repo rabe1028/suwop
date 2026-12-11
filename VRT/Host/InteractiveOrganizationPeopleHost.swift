@@ -26,7 +26,7 @@ import UIKit
         guard model == nil else { return }
         do {
             nativeContentSize = try OrganizationFixtureTraits.apply(
-                largeText: CommandLine.arguments.contains("--large-text")
+                largeText: VRTLaunch.arguments.contains("--large-text")
             )
             journal = try .from(SavedLibrary(
                 appleScope: "organization-people-apple",
@@ -203,7 +203,7 @@ import UIKit
             Text(fixture.heldPage ? "held" : "ready").font(.caption).accessibilityIdentifier("fixturePeoplePage")
             Text("\(fixture.peopleReads)").font(.caption).accessibilityIdentifier("fixturePeopleReads")
             if let model = fixture.model {
-                if CommandLine.arguments.contains("--start-at-organization-browser") {
+                if VRTLaunch.arguments.contains("--start-at-organization-browser") {
                     GalleryView(organizationFixtureModel: model)
                 } else {
                     GalleryView(model: model)
@@ -214,7 +214,7 @@ import UIKit
                 ProgressView()
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .task { await fixture.start() }
     }
 }

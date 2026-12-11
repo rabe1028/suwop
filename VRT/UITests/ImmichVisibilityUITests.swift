@@ -22,7 +22,6 @@ final class ImmichVisibilityUITests: XCTestCase {
         app.buttons["closeImmichLocked"].tap()
         expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("source=archive", element: app.staticTexts["visibilityFixtureSource"])
-        app.terminate()
     }
 
     @MainActor func returnFromLockedViewerToGallery(_ app: XCUIApplication, video: Bool = false) -> Bool {
@@ -110,7 +109,6 @@ final class ImmichVisibilityUITests: XCTestCase {
             app.buttons["写真を閉じる"].tap()
         }
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
-        app.terminate()
     }
 
     @MainActor func testLiveSourceHasVisibleUnsupportedReasonAndCannotOpenMutation() {
@@ -141,14 +139,12 @@ final class ImmichVisibilityUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
             XCTFail("The exact explanation must have a visible nonempty frame: " + app.debugDescription)
-            app.terminate()
             return
         }
         XCTAssertTrue(reason.exists)
         XCTAssertFalse(reason.frame.isEmpty)
         XCTAssertTrue(app.frame.intersects(reason.frame))
         XCTAssertFalse(app.buttons["confirmImmichVisibility"].exists)
-        app.terminate()
     }
 
     @MainActor func testInteractiveConfirmationDismissalDoesNotCreateIntentOrMutation() {
@@ -167,7 +163,6 @@ final class ImmichVisibilityUITests: XCTestCase {
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitUntilPresent(timeout: 10))
-        app.terminate()
     }
 
     @MainActor func testBackgroundDuringConfirmationCancelsNativeSheetAndDoesNotCreateIntent() {
@@ -186,7 +181,6 @@ final class ImmichVisibilityUITests: XCTestCase {
         expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitUntilPresent(timeout: 10))
-        app.terminate()
     }
 
     @MainActor func assertReachable(_ element: XCUIElement, in app: XCUIApplication) {
@@ -208,7 +202,7 @@ final class ImmichVisibilityUITests: XCTestCase {
         startAtLockedHistory: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--immich-visibility-fixture"]
+        app.launch(fixture: ["--immich-visibility-fixture"]
             + (lost ? ["--lost-visibility-response"] : []) + (live ? ["--unsupported-live"] : [])
             + (video ? ["--selected-video-source"] : [])
             + (selectedLinked ? ["--selected-linked-after-mutation"] : [])
@@ -216,8 +210,7 @@ final class ImmichVisibilityUITests: XCTestCase {
             + (initiallyLocked ? ["--initially-locked"] : [])
             + (startAtLockConfirmation ? ["--start-at-lock-confirmation"] : [])
             + (startAtLockedHistory ? ["--start-at-locked-history"] : [])
-            + (largeText ? ["--large-text"] : [])
-        app.launch()
+            + (largeText ? ["--large-text"] : []))
         return app
     }
 
@@ -269,7 +262,6 @@ extension ImmichVisibilityUITests {
         app.buttons["写真を閉じる"].tap()
         expect("logins=0", element: app.staticTexts["visibilityFixtureLogins"])
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
-        app.terminate()
     }
 
     @MainActor func testAX3UnsupportedWriteServerKeepsPreviewAndCloseReachableAfterScrolling() {
@@ -316,7 +308,6 @@ extension ImmichVisibilityUITests {
         app.buttons["closeImmichLocked"].tap()
         expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("pins=1", element: app.staticTexts["visibilityFixturePINs"])
-        app.terminate()
     }
 
     @MainActor private func revealVerificationEntry(in app: XCUIApplication) -> XCUIElement {

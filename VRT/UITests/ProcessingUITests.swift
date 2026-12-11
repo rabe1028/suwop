@@ -7,9 +7,7 @@ final class ProcessingUITests: XCTestCase {
 
     @MainActor private func verifyLayout(largeText: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--processing-fixture"] + (largeText ? ["--large-text"] : [])
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--processing-fixture"] + (largeText ? ["--large-text"] : []))
         let share = app.buttons["原本ファイルを共有"]
         XCTAssertTrue(share.waitUntilPresent(timeout: 20))
         let previous = app.buttons["前の写真"]

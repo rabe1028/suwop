@@ -3,10 +3,13 @@ import SwiftUI
 
 /// Actual Gallery/viewer/session navigation backed by one disposable C2 server.
 @MainActor struct InteractiveImmichVisibilityHost: View {
-    private static let opensLockConfirmation = CommandLine.arguments.contains("--start-at-lock-confirmation")
+    private static var opensLockConfirmation: Bool {
+        VRTLaunch.arguments.contains("--start-at-lock-confirmation")
+    }
+
     @State private var fixture: ImmichVisibilityPhotoFixture?
     @State private var showLockedPhotos = opensLockConfirmation ||
-        CommandLine.arguments.contains("--start-at-locked-history")
+        VRTLaunch.arguments.contains("--start-at-locked-history")
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -29,9 +32,9 @@ import SwiftUI
                 ProgressView("Fixture loading")
             }
         }.background(NativeScenePresentationAnchor(sceneID: ImmichLockedFixtureData.sceneID))
-            .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+            .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
             .onAppear {
-                if CommandLine.arguments.contains("--large-text") {
+                if VRTLaunch.arguments.contains("--large-text") {
                     // UIKit dialogs inherit the real accessibility size too;
                     // SwiftUI-only environment changes are insufficient evidence.
                     for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
@@ -47,21 +50,21 @@ import SwiftUI
             }.task {
                 do {
                     let kind = sourceKind()
-                    let visibility = CommandLine.arguments.contains("--initially-locked") ? "locked" : "timeline"
+                    let visibility = VRTLaunch.arguments.contains("--initially-locked") ? "locked" : "timeline"
                     let created = try ImmichVisibilityPhotoFixture(visibility: visibility, kind: kind)
-                    if CommandLine.arguments.contains("--unsupported-write-server") {
+                    if VRTLaunch.arguments.contains("--unsupported-write-server") {
                         created.server.serverVersion = .object([
                             "major": .number(3), "minor": .number(2), "patch": .number(4), "prerelease": .null,
                         ])
                     }
-                    if CommandLine.arguments.contains("--lost-visibility-response") {
+                    if VRTLaunch.arguments.contains("--lost-visibility-response") {
                         created.server.fault = .lostMutationReply
                     }
-                    if CommandLine.arguments.contains("--selected-linked-after-mutation") {
+                    if VRTLaunch.arguments.contains("--selected-linked-after-mutation") {
                         created.server.configurationAfterMutation = .live
                     }
                     _ = try await created.start()
-                    if CommandLine.arguments.contains("--reject-next-intent") {
+                    if VRTLaunch.arguments.contains("--reject-next-intent") {
                         created.persistFault = .nextIntentAfterApplied
                     }
                     // UI acceptance uses the actual native dialog, not an injected answer.
@@ -84,16 +87,16 @@ import SwiftUI
     }
 
     private func sourceKind() -> ImmichVisibilityFixtureServer.SourceKind {
-        if CommandLine.arguments.contains("--selected-video-source") {
+        if VRTLaunch.arguments.contains("--selected-video-source") {
             return .video
         }
-        if CommandLine.arguments.contains("--stacked-source") {
+        if VRTLaunch.arguments.contains("--stacked-source") {
             return .stacked
         }
-        if CommandLine.arguments.contains("--unknown-stack-source") {
+        if VRTLaunch.arguments.contains("--unknown-stack-source") {
             return .unknownStack
         }
-        return CommandLine.arguments.contains("--unsupported-live") ? .live : .image
+        return VRTLaunch.arguments.contains("--unsupported-live") ? .live : .image
     }
 }
 
