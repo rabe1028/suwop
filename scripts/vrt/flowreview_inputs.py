@@ -25,6 +25,7 @@ APP = (
     "mise.toml",
     "mise.lock",
     ".cargo/",
+    ".gitattributes",
 )
 RUNNER = (
     "VRT/UITests/",
@@ -39,7 +40,10 @@ RUNNER = (
     "mise.lock",
     "rust-toolchain.toml",
     ".cargo/",
+    ".gitattributes",
     ".python-version",
+    "scripts/__init__.py",
+    "scripts/vrt/__init__.py",
     ".github/actions/setup-ci/",
     ".github/workflows/flow-review.yml",
 )

@@ -28,6 +28,9 @@ on:
       - mise.toml
       - mise.lock
       - .cargo/**
+      - .gitattributes
+      - scripts/__init__.py
+      - scripts/vrt/__init__.py
       - .python-version
       - .github/actions/setup-ci/**
       - .github/workflows/flow-review.yml
@@ -61,6 +64,9 @@ on:
       - mise.toml
       - mise.lock
       - .cargo/**
+      - .gitattributes
+      - scripts/__init__.py
+      - scripts/vrt/__init__.py
       - .python-version
       - .github/actions/setup-ci/**
       - .github/workflows/flow-review.yml
@@ -134,7 +140,7 @@ jobs:
             while IFS= read -r profile; do
               echo "Checking base $profile before saving it"
               cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-                verify VRT/Flows --trace "$RUNNER_TEMP/flowreview/base/$profile" || verified=false
+                verify VRT/Flows --trace "$RUNNER_TEMP/flowreview/base/$profile" --settled || verified=false
             done < "$RUNNER_TEMP/flowreview-profiles.txt"
             echo "base-verified=$verified" >> "$GITHUB_OUTPUT"
           fi
@@ -232,7 +238,7 @@ jobs:
           while IFS= read -r profile; do
             echo "Verifying $profile"
             cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-              verify VRT/Flows --trace "$RUNNER_TEMP/flowreview/base/$profile" || failed=1
+              verify VRT/Flows --trace "$RUNNER_TEMP/flowreview/base/$profile" --settled || failed=1
           done < "$RUNNER_TEMP/flowreview-profiles.txt"
           exit "$failed"
       - name: Save the captures

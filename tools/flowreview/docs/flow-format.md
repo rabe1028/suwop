@@ -290,7 +290,7 @@ Review counts an arrival only when its snapshot classifies as the expected state
 
 ## `flowreview verify`
 
-`flowreview verify <flows> --trace <dir>` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
+`flowreview verify <flows> --trace <dir> [--settled]` reads `<dir>/trace.json` and the files it names, and checks every arrival against the flows on the trace's profile with the same check as the review. It writes one line per arrival to standard output, then a count:
 
 ```
 ok p01 step 0: expected library/gallery, arrived, reached library/gallery, screenshot did not settle
@@ -304,7 +304,7 @@ FAIL p02 step 2: expected library/menu, not_run, no snapshot
 
 Step 0 is the launch arrival. An arrival passes when its outcome is `arrived`, its tree classifies as the expected state, and the tree meets every `expect` matcher of that state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match, followed by each unmet expectation. `no snapshot` means the runner took no tree, because the step did not run or the app was not running.
 
-When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict. The review page shows the same note with the arrival check.
+When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict, unless `--settled` is given, which fails that arrival. The review page shows the same note with the arrival check.
 
 | Exit code | Meaning |
 | --- | --- |
