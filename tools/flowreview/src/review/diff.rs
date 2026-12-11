@@ -53,6 +53,14 @@ fn ids_unique_in_both<'a>(base: &'a Tree, head: &'a Tree) -> BTreeSet<&'a str> {
         .collect()
 }
 
+fn on_screen_order(a: &Element, b: &Element) -> std::cmp::Ordering {
+    let (a, b) = (a.frame, b.frame);
+    a.y.total_cmp(&b.y)
+        .then(a.x.total_cmp(&b.x))
+        .then(a.height.total_cmp(&b.height))
+        .then(a.width.total_cmp(&b.width))
+}
+
 fn index<'a>(
     siblings: &'a [Element],
     parent: Option<&Key<'a>>,
@@ -60,7 +68,10 @@ fn index<'a>(
     result: &mut Elements<'a>,
 ) {
     let mut positions = BTreeMap::new();
-    for element in siblings {
+    let mut ordered: Vec<_> = siblings.iter().collect();
+    // Not tree order: XCUITest lists overlapping siblings in either order on two launches of one build.
+    ordered.sort_by(|a, b| on_screen_order(a, b));
+    for element in ordered {
         let key = if let Some(id) = element.id.as_deref().filter(|id| ids.contains(id)) {
             Key::Id(id)
         } else {

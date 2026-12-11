@@ -66,6 +66,46 @@ fn tree_fields_and_anonymous_siblings() {
 }
 
 #[test]
+fn tree_diff_pairs_unnamed_siblings_by_screen_position_not_tree_order() {
+    let container = |y: u32, label: &str| {
+        let mut container = element("", "");
+        container["id"] = Value::Null;
+        container["role"] = "other".into();
+        container["frame"]["y"] = y.into();
+        let mut text = element("", label);
+        text["id"] = Value::Null;
+        container["children"] = json!([text]);
+        container
+    };
+    let screen = |children: Value| {
+        let mut root = element("gallery", "Gallery");
+        root["children"] = children;
+        tree(&root)
+    };
+    let (top, bottom) = (container(0, "Photos"), container(62, "Counters"));
+    assert_eq!(
+        tree_diff(
+            &screen(json!([top.clone(), bottom.clone()])),
+            &screen(json!([bottom.clone(), top.clone()]))
+        ),
+        []
+    );
+    let diff = tree_diff(
+        &screen(json!([top.clone(), bottom])),
+        &screen(json!([container(62, "Totals"), top])),
+    );
+    assert_eq!(
+        diff.iter()
+            .map(|c| (c.element.as_str(), c.field))
+            .collect::<Vec<_>>(),
+        [
+            ("gallery/other \"\" [2]/button \"Counters\" [1]", "removed"),
+            ("gallery/other \"\" [2]/button \"Totals\" [1]", "added")
+        ]
+    );
+}
+
+#[test]
 fn tree_diff_ignores_identifiers_that_come_and_go_and_reports_role_and_selection() {
     let tab = element("photo.on.rectangle", "Library");
     let mut unnamed = tab.clone();
