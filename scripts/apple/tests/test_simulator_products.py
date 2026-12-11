@@ -184,7 +184,7 @@ class ProductTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lacks the VRT environment"):
             products.prepare_vrt(self.output, self.root / "artifacts")
 
-    def test_products_reject_a_source_edit_between_recording_and_staging(self):
+    def tracked_source(self):
         products.verify.capture(["git", "init", "-q"], self.root)
         (self.root / ".gitignore").write_text(
             f"/{self.output.name}/\n/{products.BUILD_PRODUCTS}/\n"
@@ -192,22 +192,39 @@ class ProductTests(unittest.TestCase):
         source = self.root / "source.swift"
         source.write_text("original")
         products.verify.capture(["git", "add", "--", source.name], self.root)
+        return source
 
-        def current_identity():
-            return {**IDENTITY, "source": products.verify.fingerprint(self.root)}
+    def current_identity(self):
+        return {**IDENTITY, "source": products.verify.fingerprint(self.root)}
 
-        with patch.object(products, "identity", current_identity):
-            recorded = io.StringIO()
-            with (
-                patch("sys.argv", ["simulator_products", "identity"]),
-                contextlib.redirect_stdout(recorded),
-            ):
-                self.assertEqual(products.main(), 0)
+    def recorded_identity(self):
+        recorded = io.StringIO()
+        with (
+            patch("sys.argv", ["simulator_products", "identity"]),
+            contextlib.redirect_stdout(recorded),
+        ):
+            self.assertEqual(products.main(), 0)
+        return recorded.getvalue()
+
+    def test_staging_refuses_a_source_edited_during_the_build(self):
+        source = self.tracked_source()
+        with patch.object(products, "identity", self.current_identity):
+            recorded = self.recorded_identity()
             source.write_text("changed during build")
-            with patch(
-                "sys.argv", ["simulator_products", "stage", str(self.output), recorded.getvalue()]
+            with (
+                patch("sys.argv", ["simulator_products", "stage", str(self.output), recorded]),
+                self.assertRaisesRegex(ValueError, "changed while the products were built"),
             ):
+                products.main()
+        self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_products_reject_a_source_edited_after_staging(self):
+        source = self.tracked_source()
+        with patch.object(products, "identity", self.current_identity):
+            recorded = self.recorded_identity()
+            with patch("sys.argv", ["simulator_products", "stage", str(self.output), recorded]):
                 self.assertEqual(products.main(), 0)
+            source.write_text("changed after staging")
             consumers = ((products.prepare_flow, ("en", "US")), (products.prepare_vrt, ()))
             for prepare, locale in consumers:
                 with (

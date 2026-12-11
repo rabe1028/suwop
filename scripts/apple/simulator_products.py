@@ -84,6 +84,7 @@ def stage(output, source_identity, *, defer_photokit=False):
             "Simulator Rust framework changed while staging",
         )
         (output / PHOTOKIT_INPUTS).write_text(json.dumps(expected, indent=2) + "\n")
+    require(identity() == source_identity, "Source changed while the products were built")
     (output / "manifest.json").write_text(json.dumps(source_identity, indent=2) + "\n")
 
 
