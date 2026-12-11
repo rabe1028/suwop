@@ -2,7 +2,7 @@ use crate::diagnostic::{self, ActionProblem, Diagnostic, Problem};
 use crate::model::{
     Action, Appearance, Condition, Context, ContextId, Direction, EdgeKey, Entry, EntryRoute,
     Identify, Matcher, MatcherFields, PixelRect, Platform, Position, Profile, ProfileId, Spec,
-    State, StateId, StateRef, TextSize, Toolchain, Trait, TraitKey, Transition,
+    State, StateId, StateRef, StringMatcher, TextSize, Toolchain, Trait, TraitKey, Transition,
 };
 use serde::Deserialize;
 use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
@@ -552,7 +552,10 @@ impl<'de> Deserialize<'de> for RawMatcher {
 
             fn visit_str<E: de::Error>(self, id: &str) -> Result<RawMatcher, E> {
                 Ok(RawMatcher(MatcherFields {
-                    id: Some(id.to_owned()),
+                    id: Some(
+                        StringMatcher::exact(id.to_owned())
+                            .map_err(|error: E| E::custom(format!("id: {error}")))?,
+                    ),
                     ..MatcherFields::default()
                 }))
             }

@@ -2,8 +2,9 @@ use crate::support::{Flows, context, id, labelled, locate, profile, profiles_wit
 use flowreview::diagnostic::{ActionProblem, Diagnostic, Problem};
 use flowreview::model::{
     Action, ContextId, Direction, EdgeKey, EntryRoute, IdKind, InvalidId, Matcher, MatcherFields,
-    PixelRect, ProfileId, Role, StateId, StateRef, TraitKey,
+    PixelRect, ProfileId, Role, StateId, StateRef, StringMatcher, TraitKey,
 };
+use serde_json::json;
 
 fn state(text: &str) -> StateRef {
     StateRef::parse(text).unwrap()
@@ -99,7 +100,10 @@ transitions:
     let spec = flows.load();
     let home = context(&spec, "home");
     let start = &home.states[&StateId::parse("start").unwrap()];
-    assert_eq!(start.identify.all()[0].label(), Some("no"));
+    assert_eq!(
+        start.identify.all()[0].label(),
+        Some(&StringMatcher::Exact("no".into()))
+    );
     assert_eq!(
         home.entries.values().next().unwrap().route,
         EntryRoute::Launch(vec!["no".into()])
@@ -117,6 +121,78 @@ transitions:
         Some("9:41")
     );
     assert_eq!(profile(&spec, "mac").mask, []);
+}
+
+#[test]
+fn reads_string_forms_and_selected_flags() {
+    let home = HOME
+        .replace("title: Home\n", "title: Home\nlanguage: ja\n")
+        .replace(
+            "all: [{id: startScreen}]",
+            "all: [startScreen, {id: {prefix: appleVisibilityInspect-}}, {label: {contains: 保存}}, \
+             {id: 0042, label: no, value: 0x10}, {role: button, value: {prefix: 0042}, selected: false}, \
+             {id: {contains: row}, selected: true}, {id: prefix}]",
+        );
+    let flows = Flows::with(&[("home.yaml", &home)]);
+    let spec = flows.load();
+    let start = &context(&spec, "home").states[&StateId::parse("start").unwrap()];
+    assert_eq!(
+        serde_json::to_value(start.identify.all()).unwrap(),
+        json!([
+            {"id": "startScreen"},
+            {"id": {"prefix": "appleVisibilityInspect-"}},
+            {"label": {"contains": "保存"}},
+            {"id": "0042", "label": "no", "value": "0x10"},
+            {"role": "button", "value": {"prefix": "0042"}, "selected": false},
+            {"id": {"contains": "row"}, "selected": true},
+            {"id": "prefix"}
+        ])
+    );
+}
+
+#[test]
+fn rejects_malformed_matcher_fields() {
+    for field in ["id", "label", "value"] {
+        for bad in [
+            r#""""#,
+            "{}",
+            "[]",
+            "{unknown: text}",
+            "{contains: text, prefix: text}",
+            "{prefix: text, prefix: other}",
+            "{contains: ''}",
+            "{prefix: ''}",
+            "{contains: null}",
+            "{prefix: [text]}",
+        ] {
+            let home = HOME.replace(
+                "tap: open",
+                &format!("tap: {{role: button, {field}: {bad}}}"),
+            );
+            let errors = Flows::with(&[("home.yaml", &home)]).errors();
+            assert_eq!(errors.len(), 1, "{field}: {bad}: {errors:?}");
+            assert!(errors[0].position.is_some(), "{errors:?}");
+            assert!(
+                matches!(&errors[0].problem, Problem::Yaml(message) if message.contains(&format!("{field}:"))),
+                "{field}: {bad}: {errors:?}"
+            );
+        }
+    }
+    for (target, field) in [
+        ("\"\"", "id"),
+        ("{id: open, selected: maybe}", "selected"),
+        ("{id: open, role: null}", "role"),
+        ("{id: open, enabled: null}", "enabled"),
+        ("{id: open, hittable: ~}", "hittable"),
+        ("{id: open, selected: }", "selected"),
+    ] {
+        let home = HOME.replace("tap: open", &format!("tap: {target}"));
+        let errors = Flows::with(&[("home.yaml", &home)]).errors();
+        assert!(
+            matches!(&errors[0].problem, Problem::Yaml(message) if message.contains(&format!("{field}:"))),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -406,13 +482,18 @@ fn rejects_matcher_without_id_role_or_label() {
             "{all: [{id: startScreen}]}",
             "{all: [{id: startScreen}], any: [{value: x}]}",
         )
-        .replace("do: [{tap: open}]", "do: [{tap: {enabled: true}}]");
+        .replace("do: [{tap: open}]", "do: [{tap: {selected: true}}]");
     let flows = Flows::with(&[("home.yaml", &home)]);
     assert_eq!(
         flows.errors(),
         vec![
             flows.error_at("home.yaml", &home, "{value: x}", Problem::EmptyMatcher),
-            flows.error_at("home.yaml", &home, "{enabled: true}", Problem::EmptyMatcher),
+            flows.error_at(
+                "home.yaml",
+                &home,
+                "{selected: true}",
+                Problem::EmptyMatcher
+            ),
         ]
     );
 }
@@ -422,7 +503,7 @@ fn requires_language_for_labels() {
     let home = HOME
         .replace(
             "{all: [{id: startScreen}]}",
-            "{all: [{role: button, label: 写真を編集}]}",
+            "{all: [{label: {contains: 写真を編集}}]}",
         )
         .replace(
             "do: [{tap: open}]",
@@ -434,7 +515,7 @@ fn requires_language_for_labels() {
         vec![flows.error_at(
             "home.yaml",
             &home,
-            "{role: button, label: 写真を編集}",
+            "{label: {contains: 写真を編集}}",
             Problem::LabelWithoutLanguage
         )]
     );

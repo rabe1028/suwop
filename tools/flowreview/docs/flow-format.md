@@ -96,14 +96,19 @@ A string `X` means `{id: X}`. A map has these keys:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `id` | String | Accessibility identifier |
+| `id` | String matcher | Accessibility identifier |
 | `role` | Role | Element type |
-| `label` | String | Accessibility label |
-| `value` | String | Accessibility value |
+| `label` | String matcher | Accessibility label |
+| `value` | String matcher | Accessibility value |
 | `enabled` | Boolean | Element is enabled |
 | `hittable` | Boolean | Element receives a tap at its center |
+| `selected` | Boolean | Element is selected |
 
-A matcher has at least one of `id`, `role`, and `label`.
+A bare string matches exactly. A string matcher can also be a map with exactly one key, `contains` for a substring or `prefix` for the start of the string. The text must be nonempty in all forms. Comparisons are case-sensitive and literal.
+
+For example, `{label: {contains: 保存}}` matches a label of `変更を保存しました`, and `{id: {prefix: appleVisibilityInspect-}, selected: true}` matches any selected element whose identifier starts with `appleVisibilityInspect-`.
+
+A matcher has at least one of `id`, `role`, and `label`. Either map form of `id` or `label` satisfies that rule. Review pairs elements using the identifiers recorded in their trees.
 
 A role is the name of an `XCUIElement.ElementType` case except `any`: `other`, `application`, `group`, `window`, `sheet`, `drawer`, `alert`, `dialog`, `button`, `radioButton`, `radioGroup`, `checkBox`, `disclosureTriangle`, `popUpButton`, `comboBox`, `menuButton`, `toolbarButton`, `popover`, `keyboard`, `key`, `navigationBar`, `tabBar`, `tabGroup`, `toolbar`, `statusBar`, `table`, `tableRow`, `tableColumn`, `outline`, `outlineRow`, `browser`, `collectionView`, `slider`, `pageIndicator`, `progressIndicator`, `activityIndicator`, `segmentedControl`, `picker`, `pickerWheel`, `switch`, `toggle`, `link`, `image`, `icon`, `searchField`, `scrollView`, `scrollBar`, `staticText`, `textField`, `secureTextField`, `datePicker`, `textView`, `menu`, `menuItem`, `menuBar`, `menuBarItem`, `map`, `webView`, `incrementArrow`, `decrementArrow`, `timeline`, `ratingIndicator`, `valueIndicator`, `splitGroup`, `splitter`, `relevanceIndicator`, `colorWell`, `helpTag`, `matte`, `dockItem`, `ruler`, `rulerMarker`, `grid`, `levelIndicator`, `cell`, `layoutArea`, `layoutItem`, `handle`, `stepper`, `tab`, `touchBar`, and `statusItem`.
 
@@ -268,7 +273,7 @@ A step:
 | `actions` | List of actions | The transition's actions |
 | `arrive` | Identify | The `identify` of the `to` state |
 
-An identify always has the arrays `all`, `any`, and `none`. A matcher has only the keys that the flow file sets.
+An identify always has the arrays `all`, `any`, and `none`. A matcher has only the keys that the flow file sets. In arrivals, action targets, and probes, exact text stays a JSON string, `contains` and `prefix` are single-key JSON objects, and `selected` is a JSON boolean when present.
 
 An action has a `kind` and the keys of its kind:
 

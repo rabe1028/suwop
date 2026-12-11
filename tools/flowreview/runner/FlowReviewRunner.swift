@@ -211,18 +211,78 @@ private struct Identify: Decodable {
     let none: [Matcher]
 }
 
+private enum StringMatcher: Codable, Equatable, CustomStringConvertible {
+    case exact(String)
+    case contains(String)
+    case prefix(String)
+
+    init(from decoder: any Decoder) throws {
+        let field = try decoder.singleValueContainer()
+        if let text = try? field.decode(String.self), !text.isEmpty {
+            self = .exact(text)
+            return
+        }
+        if let pattern = try? field.decode([String: String].self),
+           pattern.count == 1, let (key, text) = pattern.first, !text.isEmpty {
+            switch key {
+            case "contains":
+                self = .contains(text)
+                return
+            case "prefix":
+                self = .prefix(text)
+                return
+            default: break
+            }
+        }
+        throw DecodingError.dataCorruptedError(
+            in: field, debugDescription: "expected nonempty text or a map with one of contains and prefix"
+        )
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+        case let .exact(text): try text.encode(to: encoder)
+        case let .contains(text): try ["contains": text].encode(to: encoder)
+        case let .prefix(text): try ["prefix": text].encode(to: encoder)
+        }
+    }
+
+    var description: String {
+        switch self {
+        case let .exact(text): text
+        case let .contains(text): "{contains: \(text)}"
+        case let .prefix(text): "{prefix: \(text)}"
+        }
+    }
+
+    func matches(_ candidate: String?) -> Bool {
+        guard let candidate else { return false }
+        switch self {
+        case let .exact(text): return candidate.utf8.elementsEqual(text.utf8)
+        case let .contains(text): return candidate.range(of: text, options: .literal) != nil
+        case let .prefix(text): return candidate.range(of: text, options: [.literal, .anchored]) != nil
+        }
+    }
+
+    var exactText: String? {
+        if case let .exact(text) = self { text } else { nil }
+    }
+}
+
 private struct Matcher: Codable, Equatable, CustomStringConvertible {
-    let id: String?
+    let id: StringMatcher?
     let role: String?
-    let label: String?
-    let value: String?
+    let label: StringMatcher?
+    let value: StringMatcher?
     let enabled: Bool?
     let hittable: Bool?
+    let selected: Bool?
 
     var description: String {
         let fields: [(String, String?)] = [
-            ("id", id), ("role", role), ("label", label), ("value", value),
+            ("id", id?.description), ("role", role), ("label", label?.description), ("value", value?.description),
             ("enabled", enabled.map(String.init)), ("hittable", hittable.map(String.init)),
+            ("selected", selected.map(String.init)),
         ]
         return "{" + fields.compactMap { key, value in value.map { "\(key): \($0)" } }.joined(separator: ", ") + "}"
     }
@@ -391,7 +451,7 @@ private struct Element: Encodable, Equatable {
     let frame: Frame
     let children: [Element]
 
-    @MainActor init(_ snapshot: any XCUIElementSnapshot) {
+    @MainActor init(_ snapshot: any XCUIElementSnapshot, withChildren: Bool = true) {
         role = Roles.name(of: snapshot.elementType)
         id = snapshot.identifier.isEmpty ? nil : snapshot.identifier
         label = snapshot.label
@@ -403,7 +463,7 @@ private struct Element: Encodable, Equatable {
         enabled = snapshot.isEnabled
         selected = snapshot.isSelected
         frame = Frame(snapshot.frame)
-        children = snapshot.children.map { Element($0) }
+        children = withChildren ? snapshot.children.map { Element($0) } : []
     }
 
     func contains(_ matcher: Matcher) -> Bool {
@@ -425,24 +485,57 @@ private struct Element: Encodable, Equatable {
 
 private extension Matcher {
     func describes(_ element: Element) -> Bool {
-        (id == nil || element.id == id) && (role == nil || element.role == role)
-            && (label == nil || element.label == label) && (value == nil || element.value == value)
+        (id?.matches(element.id) ?? true) && (role == nil || element.role == role)
+            && (label?.matches(element.label) ?? true) && (value?.matches(element.value) ?? true)
             && (enabled == nil || element.enabled == enabled)
+            && (selected == nil || element.selected == selected)
     }
 
-    @MainActor func query(in app: XCUIApplication) -> XCUIElementQuery {
+    var flagConditions: [NSPredicate] {
+        [enabled.map { flag("enabled", $0) }, selected.map { flag("isSelected", $0) }].compactMap(\.self)
+    }
+
+    var exactTextConditions: [NSPredicate]? {
+        guard value == nil else { return nil }
+        var conditions: [NSPredicate] = []
+        for (key, field) in [("identifier", id), ("label", label)] {
+            guard let field else { continue }
+            guard let text = field.exactText else { return nil }
+            conditions.append(NSPredicate(format: "%K == %@", key, text))
+        }
+        return conditions
+    }
+
+    // Not CONTAINS or BEGINSWITH: they compare canonically equivalent text as equal, so they admit and drop
+    // elements that the tree's literal comparison decides the other way, and they raise on a numeric value.
+    @MainActor func query(in app: XCUIApplication) -> XCUIElementQuery? {
         let elements = app.descendants(matching: role.flatMap(Roles.type(named:)) ?? .any)
-        let conditions: [(String, Any)] = [
-            id.map { ("identifier == %@", $0) }, label.map { ("label == %@", $0) },
-            value.map { ("value == %@", $0) }, enabled.map { ("enabled == %@", NSNumber(value: $0)) },
-        ].compactMap(\.self)
+        var conditions = flagConditions
+        if let exact = exactTextConditions {
+            conditions += exact
+        } else {
+            let found = (try? app.snapshot()).map { $0.children.flatMap(preorder) } ?? []
+            let texts = found.filter { describes(Element($0, withChildren: false)) }.map(textIdentity(of:))
+            guard !texts.isEmpty else { return nil }
+            conditions.append(NSCompoundPredicate(orPredicateWithSubpredicates: texts))
+        }
         guard !conditions.isEmpty else { return elements }
-        let format = conditions.map(\.0).joined(separator: " AND ")
-        return elements.matching(NSPredicate(format: format, argumentArray: conditions.map(\.1)))
+        return elements.matching(NSCompoundPredicate(andPredicateWithSubpredicates: conditions))
+    }
+
+    @MainActor func textIdentity(of snapshot: any XCUIElementSnapshot) -> NSPredicate {
+        let fields: [(String, Any?, Bool)] = [
+            ("identifier", snapshot.identifier, id != nil), ("label", snapshot.label, label != nil),
+            ("value", snapshot.value, value != nil),
+        ]
+        return NSCompoundPredicate(andPredicateWithSubpredicates: fields.compactMap { key, actual, constrained in
+            guard constrained, let actual else { return nil }
+            return NSPredicate(format: "%K == %@", argumentArray: [key, actual])
+        })
     }
 
     @MainActor func first(in app: XCUIApplication, defaultHittable: Bool? = nil) -> XCUIElement? {
-        let matches = query(in: app)
+        guard let matches = query(in: app) else { return nil }
         if let wanted = hittable ?? defaultHittable {
             return matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable == wanted }
         }
@@ -451,9 +544,17 @@ private extension Matcher {
     }
 
     @MainActor func probe(in app: XCUIApplication) -> ProbeResult {
-        let elements = query(in: app).allElementsBoundByIndex.filter(\.exists)
+        let elements = query(in: app)?.allElementsBoundByIndex.filter(\.exists) ?? []
         return ProbeResult(matcher: self, matched: elements.count, hittable: elements.count { $0.isHittable })
     }
+}
+
+@MainActor private func preorder(_ snapshot: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+    [snapshot] + snapshot.children.flatMap(preorder)
+}
+
+private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
+    NSPredicate(format: wanted ? "%K == YES" : "%K == NO", key)
 }
 
 @MainActor private struct Screen {
@@ -579,7 +680,7 @@ private struct RunnerFailure: Error, CustomStringConvertible {
                     return (element, tactic)
                 }
             }
-            if target.query(in: app).firstMatch.exists {
+            if target.query(in: app)?.firstMatch.exists == true {
                 throw RunnerFailure(description: "\(target) exists but no reach tactic made it hittable")
             }
         }

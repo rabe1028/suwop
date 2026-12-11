@@ -1,7 +1,7 @@
-use crate::support::{Flows, context, profile, profiles_with_tolerance};
+use crate::support::{Flows, context, id, profile, profiles_with_tolerance};
 use flowreview::diagnostic::{Diagnostic, Problem};
 use flowreview::model::{
-    Context, ContextId, EdgeKey, Matcher, MatcherFields, ProfileId, Spec, StateRef,
+    Context, ContextId, EdgeKey, Matcher, MatcherFields, ProfileId, Spec, StateRef, StringMatcher,
 };
 use flowreview::plan::{Plan, plan};
 use serde_json::json;
@@ -238,8 +238,8 @@ fn walks_the_other_context_for_a_via_entry() {
         path.launch,
         vec!["--seed".to_owned(), "--large-text".to_owned()]
     );
-    assert_eq!(path.arrive.all()[0].id(), Some("home"));
-    assert_eq!(path.steps[2].arrive.all()[0].id(), Some("done"));
+    assert_eq!(path.arrive.all(), &[id("home")]);
+    assert_eq!(path.steps[2].arrive.all(), &[id("done")]);
 }
 
 #[test]
@@ -300,7 +300,7 @@ transitions:
     let plan = plan_for(&flows.load(), "app", "phone");
     let probe = |id: &str, hittable| {
         Matcher::try_from(MatcherFields {
-            id: Some(id.into()),
+            id: Some(StringMatcher::Exact(id.into())),
             hittable: Some(hittable),
             ..MatcherFields::default()
         })
@@ -444,4 +444,65 @@ transitions:
             }]
         })
     );
+}
+
+#[test]
+fn round_trips_plan_matchers() {
+    let app = "\
+context: app
+title: App
+language: ja
+entries:
+  a: {launch: []}
+states:
+  a:
+    title: A
+    identify: {all: [{id: {prefix: appleVisibilityInspect-}, selected: true, hittable: true}]}
+    expect: [{id: {prefix: appleVisibilityInspect-}, selected: true, hittable: true}]
+  b:
+    title: B
+    identify: {all: [{label: {contains: 保存}, selected: false}]}
+transitions:
+  - from: a
+    to: b
+    name: Go
+    do:
+      - {tap: {id: {prefix: appleVisibilityInspect-}, selected: true}}
+      - {type: {role: textField, value: {prefix: 0042}}, text: test}
+      - {swipe: up, on: {label: {contains: 保存}}}
+      - {wait: {id: spinner, value: {contains: loading}, selected: false}, present: false}
+";
+    let flows = Flows::with(&[("app.yaml", app)]);
+    let plan = plan_for(&flows.load(), "app", "phone");
+    let bytes = flowreview::plan::render(&plan).unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let probe =
+        json!({"id": {"prefix": "appleVisibilityInspect-"}, "selected": true, "hittable": true});
+    let arrival = json!({"label": {"contains": "保存"}, "selected": false});
+    let actions = json!([
+        {"kind": "tap", "target": {"id": {"prefix": "appleVisibilityInspect-"}, "selected": true}},
+        {"kind": "type", "target": {"role": "textField", "value": {"prefix": "0042"}}, "text": "test", "secure": false},
+        {"kind": "swipe", "direction": "up", "on": {"label": {"contains": "保存"}}},
+        {"kind": "wait", "target": {"id": "spinner", "value": {"contains": "loading"}, "selected": false}, "present": false}
+    ]);
+    let path = &wire["paths"][0];
+    let step = &path["steps"][0];
+    assert_eq!(wire["probes"], json!([probe]));
+    assert_eq!(path["arrive"]["all"], json!([probe]));
+    assert_eq!(step["arrive"]["all"], json!([arrival]));
+    assert_eq!(step["actions"], actions);
+
+    for value in [
+        &wire["probes"][0],
+        &path["arrive"]["all"][0],
+        &step["arrive"]["all"][0],
+        &step["actions"][0]["target"],
+        &step["actions"][1]["target"],
+        &step["actions"][2]["on"],
+        &step["actions"][3]["target"],
+    ] {
+        let bytes = serde_json::to_vec(value).unwrap();
+        let decoded: Matcher = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), *value);
+    }
 }

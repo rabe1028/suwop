@@ -1,7 +1,8 @@
 use crate::support::{Flows, profile};
-use flowreview::classify::{Classification, classify};
-use flowreview::model::{Role, StateRef};
+use flowreview::classify::{Classification, classify, matches};
+use flowreview::model::{Matcher, Role, StateRef};
 use flowreview::trace::Tree;
+use serde_json::json;
 
 const FLOW: &str = "\
 context: shop
@@ -205,4 +206,86 @@ fn reads_hittable_from_the_recorded_probes() {
         classify(&spec, profile(&spec, "phone"), &unprobed),
         Classification::Unknown { .. }
     ));
+}
+
+#[test]
+fn string_matchers_are_literal_and_case_sensitive_in_every_field() {
+    for field in ["id", "label", "value"] {
+        for (pattern, matching, different) in [
+            (json!("A.*é"), "A.*é", "A.*é suffix"),
+            (
+                json!({"contains": "A.*é"}),
+                "before A.*é after",
+                "before Axé after",
+            ),
+            (json!({"prefix": "A.*é"}), "A.*é suffix", "before A.*é"),
+        ] {
+            let matcher: Matcher =
+                serde_json::from_value(json!({"role": "button", (field): pattern})).unwrap();
+            let candidate = |text: Option<&str>| {
+                let mut tree = tree(&element("button", "", ""), "");
+                let child = &mut tree.root.children[0];
+                match field {
+                    "id" => child.id = text.map(str::to_owned),
+                    "label" => child.label = text.unwrap_or_default().to_owned(),
+                    "value" => child.value = text.map(str::to_owned),
+                    _ => unreachable!(),
+                }
+                tree
+            };
+            assert!(
+                matches(&matcher, &candidate(Some(matching))),
+                "{field}: {pattern}"
+            );
+            for bad in [
+                different,
+                &matching.replace('A', "a"),
+                &matching.replace('é', "e\u{301}"),
+            ] {
+                assert!(
+                    !matches(&matcher, &candidate(Some(bad))),
+                    "{field}: {pattern} matched {bad:?}"
+                );
+            }
+            assert!(!matches(&matcher, &candidate(None)), "{field}: {pattern}");
+        }
+    }
+}
+
+#[test]
+fn selection_filters_the_same_element_in_both_directions() {
+    let mut snapshot = tree(
+        &[
+            element("button", "tab-library", ""),
+            element("button", "other", ""),
+        ]
+        .join(","),
+        "",
+    );
+    snapshot.root.children[0].selected = true;
+    for selected in [true, false] {
+        let matcher: Matcher = serde_json::from_value(json!({
+            "id": {"prefix": "tab-"},
+            "selected": selected
+        }))
+        .unwrap();
+        assert_eq!(matches(&matcher, &snapshot), selected);
+    }
+}
+
+#[test]
+fn recorded_probes_distinguish_pattern_and_selection() {
+    let matcher: Matcher = serde_json::from_value(json!({
+        "id": {"prefix": "tab-"}, "selected": true, "hittable": true
+    }))
+    .unwrap();
+    let mut snapshot = tree(
+        &element("button", "tab-library", ""),
+        r#"{"matcher": {"id": {"contains": "tab-"}, "selected": true, "hittable": true}, "matched": 1, "hittable": 1},
+           {"matcher": {"id": {"prefix": "tab-"}, "selected": false, "hittable": true}, "matched": 1, "hittable": 1},
+           {"matcher": {"id": {"prefix": "tab-"}, "selected": true, "hittable": true}, "matched": 1, "hittable": 0}"#,
+    );
+    assert!(!matches(&matcher, &snapshot));
+    snapshot.probes[2].hittable = 1;
+    assert!(matches(&matcher, &snapshot));
 }

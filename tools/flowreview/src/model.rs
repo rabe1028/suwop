@@ -1,3 +1,4 @@
+use serde::de::{self, DeserializeSeed, EnumAccess, VariantAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -479,32 +480,169 @@ impl Identify {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(untagged)]
+pub enum StringMatcher {
+    Exact(String),
+    Contains { contains: String },
+    Prefix { prefix: String },
+}
+
+impl StringMatcher {
+    pub(crate) fn exact<E: de::Error>(text: String) -> Result<Self, E> {
+        nonempty(text).map(Self::Exact)
+    }
+
+    #[must_use]
+    pub fn matches(&self, candidate: &str) -> bool {
+        match self {
+            Self::Exact(text) => candidate == text,
+            Self::Contains { contains } => candidate.contains(contains),
+            Self::Prefix { prefix } => candidate.starts_with(prefix),
+        }
+    }
+}
+
+fn nonempty<E: de::Error>(text: String) -> Result<String, E> {
+    if text.is_empty() {
+        Err(E::custom("matcher text cannot be empty"))
+    } else {
+        Ok(text)
+    }
+}
+
+impl<'de> Deserialize<'de> for StringMatcher {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringMatcherVisitor;
+
+        impl<'de> Visitor<'de> for StringMatcherVisitor {
+            type Value = StringMatcher;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string or a map with exactly one of contains and prefix")
+            }
+
+            fn visit_enum<A: EnumAccess<'de>>(self, input: A) -> Result<Self::Value, A::Error> {
+                let (name, variant) = input.variant::<String>()?;
+                let mut has_payload = false;
+                let result = variant.newtype_variant_seed(PatternPayload {
+                    name: &name,
+                    present: &mut has_payload,
+                });
+                if has_payload {
+                    result
+                } else {
+                    StringMatcher::exact(name)
+                }
+            }
+        }
+
+        // Not deserialize_any, which can coerce plain YAML text to numbers or booleans.
+        deserializer.deserialize_enum("StringMatcher", &[], StringMatcherVisitor)
+    }
+}
+
+struct PatternPayload<'a> {
+    name: &'a str,
+    present: &'a mut bool,
+}
+
+impl<'de> DeserializeSeed<'de> for PatternPayload<'_> {
+    type Value = StringMatcher;
+
+    fn deserialize<D: de::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        *self.present = true;
+        match self.name {
+            "contains" => Ok(StringMatcher::Contains {
+                contains: nonempty(String::deserialize(deserializer)?)?,
+            }),
+            "prefix" => Ok(StringMatcher::Prefix {
+                prefix: nonempty(String::deserialize(deserializer)?)?,
+            }),
+            key => Err(de::Error::unknown_field(key, &["contains", "prefix"])),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "MatcherFields")]
 pub struct Matcher {
     #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
+    id: Option<StringMatcher>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
+    label: Option<StringMatcher>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<String>,
+    value: Option<StringMatcher>,
     #[serde(skip_serializing_if = "Option::is_none")]
     enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hittable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatcherFields {
-    pub id: Option<String>,
+    #[serde(default, deserialize_with = "MatcherFields::read_id")]
+    pub id: Option<StringMatcher>,
+    #[serde(default, deserialize_with = "MatcherFields::read_role")]
     pub role: Option<Role>,
-    pub label: Option<String>,
-    pub value: Option<String>,
+    #[serde(default, deserialize_with = "MatcherFields::read_label")]
+    pub label: Option<StringMatcher>,
+    #[serde(default, deserialize_with = "MatcherFields::read_value")]
+    pub value: Option<StringMatcher>,
+    #[serde(default, deserialize_with = "MatcherFields::read_enabled")]
     pub enabled: Option<bool>,
+    #[serde(default, deserialize_with = "MatcherFields::read_hittable")]
     pub hittable: Option<bool>,
+    #[serde(default, deserialize_with = "MatcherFields::read_selected")]
+    pub selected: Option<bool>,
+}
+
+impl MatcherFields {
+    fn read_id<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<StringMatcher>, D::Error> {
+        read_matcher_field(de, "id")
+    }
+
+    fn read_role<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<Role>, D::Error> {
+        read_matcher_field(de, "role")
+    }
+
+    fn read_label<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<StringMatcher>, D::Error> {
+        read_matcher_field(de, "label")
+    }
+
+    fn read_value<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<StringMatcher>, D::Error> {
+        read_matcher_field(de, "value")
+    }
+
+    fn read_enabled<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+        read_matcher_field(de, "enabled")
+    }
+
+    fn read_hittable<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+        read_matcher_field(de, "hittable")
+    }
+
+    fn read_selected<'de, D: de::Deserializer<'de>>(de: D) -> Result<Option<bool>, D::Error> {
+        read_matcher_field(de, "selected")
+    }
+}
+
+fn read_matcher_field<'de, T: Deserialize<'de>, D: de::Deserializer<'de>>(
+    deserializer: D,
+    field: &str,
+) -> Result<Option<T>, D::Error> {
+    // Not Option::deserialize: it reads an explicit null as an omitted field, which drops the check.
+    T::deserialize(deserializer)
+        .map(Some)
+        .map_err(|error| de::Error::custom(format!("{field}: {error}")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -530,14 +668,15 @@ impl TryFrom<MatcherFields> for Matcher {
             value: fields.value,
             enabled: fields.enabled,
             hittable: fields.hittable,
+            selected: fields.selected,
         })
     }
 }
 
 impl Matcher {
     #[must_use]
-    pub fn id(&self) -> Option<&str> {
-        self.id.as_deref()
+    pub fn id(&self) -> Option<&StringMatcher> {
+        self.id.as_ref()
     }
 
     #[must_use]
@@ -546,13 +685,13 @@ impl Matcher {
     }
 
     #[must_use]
-    pub fn label(&self) -> Option<&str> {
-        self.label.as_deref()
+    pub fn label(&self) -> Option<&StringMatcher> {
+        self.label.as_ref()
     }
 
     #[must_use]
-    pub fn value(&self) -> Option<&str> {
-        self.value.as_deref()
+    pub fn value(&self) -> Option<&StringMatcher> {
+        self.value.as_ref()
     }
 
     #[must_use]
@@ -563,6 +702,11 @@ impl Matcher {
     #[must_use]
     pub fn hittable(&self) -> Option<bool> {
         self.hittable
+    }
+
+    #[must_use]
+    pub fn selected(&self) -> Option<bool> {
+        self.selected
     }
 }
 

@@ -1356,7 +1356,7 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
         "library.yaml",
         &FLOW.replace(
             "identify: {all: [photo]}",
-            "identify: {all: [photo]}, expect: [missing]",
+            "identify: {all: [photo]}, expect: [{id: {prefix: pho}, selected: true}]",
         ),
     )]);
     let spec = f.load();
@@ -1368,8 +1368,8 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
     assert_eq!(state(&r, "photo"), Status::Same);
     assert!(!r.head.checks[1].passed);
     assert_eq!(
-        r.head.checks[1].failed_expectations[0].id(),
-        Some("missing")
+        serde_json::to_value(&r.head.checks[1].failed_expectations).unwrap(),
+        serde_json::json!([{"id": {"prefix": "pho"}, "selected": true}])
     );
     let file = head.join("trace.json");
     let mut metadata: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();

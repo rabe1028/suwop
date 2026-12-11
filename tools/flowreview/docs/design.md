@@ -83,7 +83,7 @@ A state has two predicates over the accessibility tree.
 - `identify` says that the screen is this state. It uses the fewest elements that stay the same across revisions. flowreview uses it to classify each captured screen, independently of how arrivals are paired for comparison.
 - `expect` says what the screen must show. A change in an `expect` value is a reported difference. An `expect` that fails is a failed check.
 
-`identify` takes `all`, `any`, and `none` lists. At least one list is non-empty. A matcher selects elements by `id`, `role`, `label`, and `value`, and filters them by `enabled` and `hittable`. A matcher names at least one of `id`, `role`, or `label`. Prefer `id`, because `label` depends on the language. A file that uses `label` declares that language with `language`.
+`identify` takes `all`, `any`, and `none` lists. At least one list is non-empty. A matcher selects elements by `id`, `role`, `label`, and `value`, and filters them by `enabled`, `hittable`, and `selected`. An `id`, `label`, or `value` can match exact text, a substring with `contains`, or the start of the string with `prefix`. Each comparison uses nonempty, case-sensitive, literal text. A matcher names at least one of `id`, `role`, or `label`. Prefer `id`, because `label` depends on the language. A file that uses `label` declares that language with `language`.
 
 ### Transitions and actions
 
@@ -145,7 +145,7 @@ When `X` exists but is not hittable, the runner tries each reach tactic in order
 
 `flowreview plan` covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions that leave a context. One plan for every context lets one capture and one review show the whole app. For each transition it takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path, also when the longer path belongs to another context. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
 
-The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
+The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. Probes preserve the string operators and selection flag. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
 The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The plan omits `app_language` and the review-only `tolerance`, so neither changes the plan bytes or digest. The runner's exact settle check is unchanged.
 
@@ -159,7 +159,7 @@ For each path, the runner launches the app, records the arrival at the entry sta
 
 - `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
 - The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
-- Action target lookup requires an existing element that matches every specified field, including `hittable`. For taps and typing, the runner waits up to 10 seconds for a match and tries reach tactics when it still needs a hittable target. It does not try to make an explicitly non-hittable target hittable. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
+- Action target lookup requires an existing element that matches every specified field, including `hittable`. The runner uses the same device query for actions, waits, and probes. A matcher with only exact text and no `value` becomes one predicate: `==` on the identifier and label, and `== YES` or `== NO` on `enabled` and `isSelected`. For a matcher with `contains`, `prefix` or `value`, the runner takes one snapshot of the app, finds the elements that the tree's comparison matches, and queries the device for the actual identifier, label or value of each, with `==`, on only the fields that the matcher names. The runner never uses `CONTAINS` or `BEGINSWITH`. They treat canonically equivalent text as equal, which both admits and drops elements that the literal comparison decides the other way, and they raise on a numeric value. For taps and typing, the runner waits up to 10 seconds for a match and tries reach tactics when it still needs a hittable target. It does not try to make an explicitly non-hittable target hittable. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
 - `scroll` drags the nearest scrolling ancestor of the target inside the part of it that its ancestors leave visible above the keyboard and its input bar. `menu_page` drags the frontmost collection view outside the keyboard, starting on an enabled button row, and allows two pans that move nothing. A native menu at a large text size creates a cell only when it scrolls into view, so while the target is not in the tree, `menu_page` pages by half the menu's height, down first and then up, until the target appears. `swipe_up` swipes the window up to four times.
 
 To compare two revisions, run head's runner on both revisions. Suwop's UI tests don't import the app module, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
@@ -286,7 +286,7 @@ An explorer starts at an entry, taps each hittable element of the current tree, 
 
 ## Data shapes
 
-These Rust types are the contract between modules. Parse functions build them from YAML and JSON at the boundary. Code inside the crate trusts them. `Identify` and `Matcher` keep their fields private: `Identify::new` refuses three empty lists, and `Matcher::try_from` refuses a matcher without `id`, `role`, or `label`, for YAML and JSON alike.
+These Rust types are the contract between modules. Parse functions build them from YAML and JSON at the boundary. Code inside the crate trusts them. `Identify::new` refuses three empty lists, and `Matcher::try_from` refuses a matcher without `id`, `role`, or `label`. `StringMatcher` validates the text and map shape on input. Review pairs elements by the identifiers in their snapshots, so an ID pattern can identify a screen while the tree diff still uses each element's actual ID.
 
 ```rust
 pub struct ContextId(String);      // [a-z0-9-]+
@@ -324,13 +324,15 @@ pub struct Entry { pub route: EntryRoute, pub at: Option<Position> }
 pub enum EntryRoute { Launch(Vec<String>), Via(StateRef) }
 pub struct State { pub title: String, pub identify: Identify, pub expect: Vec<Matcher>, pub condition: Condition }
 pub struct Identify { all: Vec<Matcher>, any: Vec<Matcher>, none: Vec<Matcher> }
+pub enum StringMatcher { Exact(String), Contains { contains: String }, Prefix { prefix: String } }
 pub struct Matcher {
-	id: Option<String>,
+	id: Option<StringMatcher>,
 	role: Option<Role>,                // an XCUIElement.ElementType name
-	label: Option<String>,
-	value: Option<String>,
+	label: Option<StringMatcher>,
+	value: Option<StringMatcher>,
 	enabled: Option<bool>,
 	hittable: Option<bool>,
+	selected: Option<bool>,
 }
 pub struct Condition { pub only: Vec<Trait>, pub except: Vec<Trait> }
 pub struct Trait { pub key: TraitKey, pub value: String }       // platform, language, region, text_size, appearance
