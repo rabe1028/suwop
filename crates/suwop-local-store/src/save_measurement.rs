@@ -1,3 +1,5 @@
+#[path = "../tests/fixtures/fingerprint_batch.rs"]
+mod fingerprint_batch;
 #[path = "../tests/fixtures/catalog.rs"]
 mod fixture;
 
@@ -8,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 use suwop_core::analysis::AnalysisBudget;
-use suwop_core::domain::{PhotoResource, ResourceRole};
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 const GROUPS: [&str; 9] = [
@@ -77,13 +78,7 @@ fn change_fixture(state: &mut suwop_core::app::SavedLibrary, scenario: &str) {
     match scenario {
         "one-change" => state.snapshots[0].assets[0].revision = "2".into(),
         "one-growth" => state.snapshots[0].assets[0].revision = "2-longer-revision".into(),
-        "fingerprint-batch" => {
-            for asset in state.snapshots[0].assets.iter_mut().take(20) {
-                asset.resources[0].sha1 = Some("a".repeat(40));
-                asset.resources[0].bytes = Some(123_456);
-                asset.inventory_complete = true;
-            }
-        }
+        "fingerprint-batch" => fingerprint_batch::change(state),
         _ => {}
     }
 }
@@ -120,16 +115,7 @@ fn measure_resave() -> Result {
             let mut store = Store::open(root.path())?;
             let mut state = fixture::state(*count);
             if *scenario == "fingerprint-batch" {
-                assert!(*count >= 20);
-                for asset in state.snapshots[0].assets.iter_mut().take(20) {
-                    asset.resources.push(PhotoResource {
-                        id: asset.key.asset_id.clone(),
-                        name: asset.name.clone(),
-                        role: ResourceRole::Image,
-                        sha1: None,
-                        bytes: None,
-                    });
-                }
+                fingerprint_batch::prepare(&mut state);
             }
             store.register(&fixture::model(), &AnalysisBudget::default())?;
             store.persist(&state)?;

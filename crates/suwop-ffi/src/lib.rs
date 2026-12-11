@@ -46,6 +46,8 @@ fn verify_current_media_input(input: &str) -> Result<Value, String> {
 #[cfg(test)]
 use suwop_core::workflow::HashResult;
 
+#[cfg(test)]
+mod catalog_roundtrip;
 mod compact;
 mod input_limits;
 #[cfg(test)]
