@@ -445,11 +445,29 @@ jobs:
         run: |
           mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
           tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
+      - name: Choose the simulator seed
+        id: seed-key
+        run: echo "key=simulator-seed-v1-${ImageOS:-}-${ImageVersion:-}-${{ hashFiles('VRT/environment.json', 'VRT/simslim.json') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the simulator seed
+        id: seed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simulator-seed
+          key: ${{ steps.seed-key.outputs.key }}
       - name: Run the selected pinned simulator lane
         id: lane
         env:
           SUITE: ${{ matrix.suite }}
+          SUWOP_SIMULATOR_SEED: ${{ runner.temp }}/simulator-seed
+          # Not every lane: each capture costs a reboot, and only one save of a key can win.
+          SUWOP_SIMULATOR_SEED_SAVE: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'vrt-ci-ui-1' && steps.seed.outputs.cache-hit != 'true' && '1' || '' }}
         run: make "$SUITE"
+      - name: Save the simulator seed
+        if: ${{ !cancelled() && steps.lane.outputs.simulator-seed-saved == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simulator-seed
+          key: ${{ steps.seed-key.outputs.key }}
       - name: Verify unchanged PhotoKit acceptance after the screenshots
         if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outputs.simulators-stopped == 'true' }}
         run: make apple-native-test

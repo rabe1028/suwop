@@ -56,8 +56,10 @@ FIRST_WORKER_PID=""
 SECOND_WORKER_PID=""
 SIMULATORS="$(xcrun simctl list --json)"
 UDID="$(uv run --no-project python -m scripts.vrt.vrt device <<< "$SIMULATORS")"
+PRIMARY_CREATED=0
 if [[ -z "$UDID" ]]; then
     UDID="$(xcrun simctl create "$(uv run --no-project python -m scripts.vrt.vrt name)" "$(config device)" "$(config runtime)")"
+    PRIMARY_CREATED=1
 fi
 ARTIFACTS="$PWD/DerivedData/VRTArtifacts/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$ARTIFACTS" VRT/Baselines
@@ -92,6 +94,32 @@ report_result() {
     fi
 }
 bounded_simctl() { uv run --no-project python -m scripts.vrt.vrt bounded-simctl "$@"; }
+SEED="${SUWOP_SIMULATOR_SEED:-}"
+seed_ready() { [[ -n "$SEED" && -f "$SEED/complete" ]]; }
+device_data() {
+    xcrun simctl list --json devices | uv run --no-project python -m scripts.vrt.vrt data-path "$1"
+}
+plant_seed() {
+    local data attempt
+    data="$(device_data "$1")" || return
+    for attempt in 1 2 3; do
+        # Not one attempt: CoreSimulator still creates the new device's tmp after create returns.
+        # Not rsync's quick check: a new device's file can match a seed file in size and second.
+        if rsync -a --ignore-times --delete "$SEED/data/" "$data/"; then return; fi
+        if [[ "$attempt" != 3 ]]; then sleep 1; fi
+    done
+    return 1
+}
+capture_seed() {
+    local data
+    data="$(device_data "$UDID")" || return
+    bounded_simctl 30 shutdown "$UDID" || return
+    mkdir -p "$SEED/data"
+    rsync -a --ignore-times --delete "$data/" "$SEED/data/"
+    touch "$SEED/complete"
+    bounded_simctl 30 boot "$UDID" || return
+    bounded_simctl 300 bootstatus "$UDID" -b
+}
 remove_second_device() (
     trap '' INT TERM
     local label=$1
@@ -259,6 +287,7 @@ boot_workers() {
         bounded_simctl 25 create "$SECOND_DEVICE_NAME" "$(config device)" "$(config runtime)"
     )" || return
     SECOND_CREATE_PENDING=0
+    if seed_ready; then plant_seed "$SECOND_DEVICE" || return; fi
     begin_worker_launch
     simslim on "$UDID" --profile VRT/simslim.json &
     FIRST_WORKER_PID=$!
@@ -271,12 +300,17 @@ verify_profiles() {
     simslim verify "$UDID" --profile VRT/simslim.json --json || return
     simslim verify "$SECOND_DEVICE" --profile VRT/simslim.json --json > "$ARTIFACTS/second-profile.json"
 }
+if [[ "$PRIMARY_CREATED" == 1 ]] && seed_ready; then stage seed plant_seed "$UDID"; fi
 if [[ "$HOST_WORKER_COUNT" == 2 ]]; then
     stage slim boot_workers
     stage verify-profile verify_profiles
     simslim measure "$SECOND_DEVICE" --json > "$ARTIFACTS/second-memory.json"
 else
     stage slim simslim on "$UDID" --profile VRT/simslim.json
+    if [[ -n "$SEED" && "${SUWOP_SIMULATOR_SEED_SAVE:-}" == 1 ]] && ! seed_ready; then
+        stage seed-capture capture_seed
+        if [[ -n "${GITHUB_OUTPUT:-}" ]]; then printf 'simulator-seed-saved=true\n' >> "$GITHUB_OUTPUT"; fi
+    fi
     stage verify-profile simslim verify "$UDID" --profile VRT/simslim.json --json
 fi
 stage memory simslim measure "$UDID" --json

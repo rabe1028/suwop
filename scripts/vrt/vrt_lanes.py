@@ -56,6 +56,7 @@ STAGES = {
     "lane-validation",
 }
 UI_STAGES = STAGES - {"enumerate", "inventory"}
+SEED_STAGES = {"seed", "seed-capture"}
 
 
 def read(path):
@@ -248,7 +249,10 @@ def validate_stages(values, scope, *, final):
     require(scope in SCOPES, "Unknown lane")
     stage_set = STAGES if scope == "host-snapshots" else UI_STAGES
     expected = stage_set if final else stage_set - {"lane-validation"}
-    require(len(names) == len(set(names)) and set(names) == expected, "Missing/duplicate stages")
+    require(
+        len(names) == len(set(names)) and expected <= set(names) <= expected | SEED_STAGES,
+        "Missing/duplicate stages",
+    )
     require(all(len(value) == 3 and value[2] == "0" for value in values), "A stage failed")
     return values
 

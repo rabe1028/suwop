@@ -600,6 +600,16 @@ class LaneTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 self.aggregate(list(reports.values()))
 
+    def test_seed_stages_are_optional_but_not_repeated(self):
+        stages = self.report("ui-1")["stages"]
+        for extra in (["seed"], ["seed-capture"]):
+            values = stages + [[name, "1", "0"] for name in extra]
+            self.assertEqual(lanes.validate_stages(values, "ui-1", final=True), values)
+        with self.assertRaisesRegex(ValueError, "Missing/duplicate stages"):
+            lanes.validate_stages(stages + [["seed", "1", "0"]] * 2, "ui-1", final=True)
+        with self.assertRaisesRegex(ValueError, "A stage failed"):
+            lanes.validate_stages([*stages, ["seed-capture", "1", "1"]], "ui-1", final=True)
+
     def test_duplicate_failed_and_missing_stage_are_rejected(self):
         stages = self.report("ui-1")["stages"]
         for values in (stages[:-1], stages + stages[:1], [["compare", "1", "65"]]):

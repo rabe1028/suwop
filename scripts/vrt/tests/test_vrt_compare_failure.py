@@ -34,6 +34,14 @@ sleep() {
         command sleep "$@"
     fi
 }
+rsync() {
+    if [[ "$MOCK_RESULT" == seed-retry && ! -e rsync-failed-once ]]; then
+        touch rsync-failed-once
+        echo 'rsync: error: tmp: fstatat: No such file or directory' >&2
+        return 23
+    fi
+    command rsync "$@"
+}
 simslim() {
     if [[ "$1" == --version ]]; then echo 'simslim 0.12.2';
     elif [[ "$MOCK_RESULT" == teardown || "$MOCK_RESULT" == stuck-delete ||
@@ -82,7 +90,11 @@ uv() {
     case "$helper:$1" in
         vrt.py:device)
             cat > /dev/null
-            if [[ $# == 1 ]]; then echo MOCK-VRT-DEVICE;
+            if [[ $# == 1 ]]; then
+                case "$MOCK_RESULT" in
+                    seed-plant|seed-capture|seed-retry) ;;
+                    *) echo MOCK-VRT-DEVICE ;;
+                esac
             elif [[ -e worker-installed ]]; then echo MOCK-SECOND-DEVICE; fi
             ;;
         vrt.py:bounded-simctl)
@@ -125,6 +137,27 @@ xcodebuild() {
 }
 """
 XCRUN = """#!/bin/bash
+if [[ "$MOCK_RESULT" == seed-* ]]; then
+    case "$1:$2" in
+        simctl:list)
+            printf '{"devices":{"mock-runtime":[{"udid":"MOCK-VRT-DEVICE","state":"Shutdown",'
+            printf '"dataPath":"%s/devices/MOCK-VRT-DEVICE"}]}}\n' "$PWD"
+            exit
+            ;;
+        simctl:create)
+            mkdir -p devices/MOCK-VRT-DEVICE
+            echo cold > devices/MOCK-VRT-DEVICE/boot
+            seed_boot="${SUWOP_SIMULATOR_SEED:-}/data/boot"
+            if [[ -f "$seed_boot" ]]; then touch -r "$seed_boot" devices/MOCK-VRT-DEVICE/boot; fi
+            echo MOCK-VRT-DEVICE
+            exit
+            ;;
+        simctl:boot|simctl:bootstatus)
+            echo "$2 $3" >> simctl-boots
+            exit
+            ;;
+    esac
+fi
 case "$1:$2" in
     simctl:list)
         if [[ "$MOCK_RESULT" == create && -e create-started && ! -e worker-installed ]]; then
@@ -583,3 +616,76 @@ class CompareFailureTests(unittest.TestCase):
                         (artifacts / "test-inventory.stderr.log").read_text(),
                         "synthetic tool stderr\n",
                     )
+
+    def run_seeded_lane(self, root, scenario, *, complete_seed, save):
+        script, env = self.fixture(root, scenario, "{}")
+        seed = root / "seed"
+        if complete_seed:
+            (seed / "data").mkdir(parents=True)
+            (seed / "data/boot").write_text("warm\n")
+            (seed / "complete").touch()
+        output = root / "github-output"
+        env.update(SUWOP_SIMULATOR_SEED=str(seed), GITHUB_OUTPUT=str(output))
+        if save:
+            env.update(SUWOP_SIMULATOR_SEED_SAVE="1")
+        result = subprocess.run(  # noqa: S603 - fixed shell and isolated fake tool fixture
+            ["/bin/bash", str(script), "--ci-lane", SCOPE],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)  # The fake compare fails.
+        (artifacts,) = (root / "DerivedData/VRTArtifacts").iterdir()
+        lines = (artifacts / "stages.tsv").read_text().splitlines()
+        stages = [line.split("\t")[0] for line in lines]
+        return seed, output, stages
+
+    def test_new_simulator_boots_from_a_complete_seed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, output, stages = self.run_seeded_lane(
+                root, "seed-plant", complete_seed=True, save=True
+            )
+            self.assertEqual((root / "devices/MOCK-VRT-DEVICE/boot").read_text(), "warm\n")
+            self.assertEqual(stages[:3], ["begin", "seed", "slim"])
+            self.assertNotIn("seed-capture", stages)
+            self.assertFalse(output.exists())
+
+    def test_seed_copy_retries_while_the_new_device_settles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, _, stages = self.run_seeded_lane(root, "seed-retry", complete_seed=True, save=False)
+            self.assertTrue((root / "rsync-failed-once").exists())
+            self.assertEqual((root / "devices/MOCK-VRT-DEVICE/boot").read_text(), "warm\n")
+            self.assertEqual(stages[:3], ["begin", "seed", "slim"])
+
+    def test_requested_capture_saves_the_first_boot_and_boots_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            seed, output, stages = self.run_seeded_lane(
+                root, "seed-capture", complete_seed=False, save=True
+            )
+            self.assertEqual((seed / "data/boot").read_text(), "cold\n")
+            self.assertTrue((seed / "complete").exists())
+            self.assertEqual(stages[:4], ["begin", "slim", "seed-capture", "verify-profile"])
+            self.assertEqual(
+                (root / "simctl-boots").read_text(),
+                "boot MOCK-VRT-DEVICE\nbootstatus MOCK-VRT-DEVICE\n",
+            )
+            self.assertEqual(output.read_text(), "simulator-seed-saved=true\n")
+
+    def test_seed_neither_overwrites_an_existing_simulator_nor_captures_without_request(self):
+        for scenario, complete_seed in (("seed-existing", True), ("seed-plant", False)):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                seed, output, stages = self.run_seeded_lane(
+                    root, scenario, complete_seed=complete_seed, save=False
+                )
+                self.assertNotIn("seed", stages)
+                self.assertNotIn("seed-capture", stages)
+                self.assertFalse((root / "simctl-boots").exists())
+                self.assertFalse(output.exists())
+                if not complete_seed:
+                    self.assertFalse(seed.exists())

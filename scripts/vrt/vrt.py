@@ -103,6 +103,14 @@ def require_stopped_device(udid):
         raise SystemExit("The owned simulator is not confirmed shut down.")
 
 
+def data_path(udid):
+    devices = json.load(sys.stdin)["devices"]
+    matching = [device for group in devices.values() for device in group if device["udid"] == udid]
+    if len(matching) != 1 or not matching[0].get("dataPath"):
+        raise SystemExit("The owned simulator's data path is unavailable.")
+    print(matching[0]["dataPath"])
+
+
 def bounded_simctl(seconds, command, *arguments):
     # xcrun execs simctl. Keep it in the VRT group for forced cancellation.
     try:
@@ -145,6 +153,8 @@ if __name__ == "__main__":
         device(*args[1:])
     elif operation == "require-stopped-device":
         require_stopped_device(args[1])
+    elif operation == "data-path":
+        data_path(args[1])
     elif operation == "bounded-simctl":
         sys.exit(bounded_simctl(*args[1:]))
     elif operation == "baseline-check":
