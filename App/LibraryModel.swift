@@ -35,6 +35,7 @@ import SwiftUI
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     private var publishedRevision: UInt64 = 0
+    private var publishedPresentation: LibraryPresentationRevision?
     private var timelineSectionCache = TimelineSectionCache()
     private(set) var started = false
     var pendingInitialization = false
@@ -52,11 +53,18 @@ import SwiftUI
     let ordinarySelected = OrdinarySelectedImageSession()
     let ordinaryLivePairImages = OrdinaryLivePairImageSession()
 
+    var beforeAppleChange: (@MainActor () throws -> Void)?
+    var beforeGallerySelection: (@MainActor () throws -> Void)?
+    var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool) async throws -> PlatformImage = loadShellThumbnail
+    var validateImageRevision: @MainActor (LibraryModel, AssetKey, ContentPresentationContext?, String?) async throws
+        -> String? = validateShellImageRevision
+    var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster
+
+    private var previousPresentation: @MainActor (LibraryModel) throws -> LibraryPresentationRevision? = {
+        $0.publishedPresentation
+    }
+
     #if SUWOP_VRT
-        var beforeAppleChange: (@MainActor () throws -> Void)?
-        var beforeGallerySelection: (@MainActor () throws -> Void)?
-        var thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)?
-        private(set) var snapshotImages: [AssetKey: PlatformImage] = [:]
         init(
             runtime: RustRuntime,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,
@@ -64,33 +72,32 @@ import SwiftUI
         ) {
             self.runtime = runtime
             self.executeEffect = { operation, _ in try await executeEffect(operation) }
-            self.thumbnailEffect = thumbnailEffect
+            if let thumbnailEffect {
+                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+            }
+            validateImageRevision = { _, key, _, revision in
+                try await runtime.ordinaryContentRevision(
+                    keys: [key], expectedRevision: revision, requiresPublishedKey: true
+                )
+            }
             started = true
         }
 
         init(snapshotView: ViewModel, images: [AssetKey: PlatformImage], semanticSearch: SemanticSearchModel? = nil) {
             view = snapshotView
             presentationIndex = LibraryPresentationIndex(view: snapshotView)
-            snapshotImages = images
+            cachedImage = { key, id, cache in images[key] ?? cache.object(forKey: id) }
+            validateImageRevision = { model, key, _, _ in
+                guard images[key] != nil else { throw CancellationError() }
+                return model.view?.privateContentRevision
+            }
+            previousPresentation = { model in
+                try model.publishedPresentation ?? model.view.map { try LibraryPresentationRevision(fixture: $0) }
+            }
             self.semanticSearch = semanticSearch
             started = true
         }
 
-        convenience init(
-            coldStartRuntime runtime: RustRuntime,
-            shell: AppleShell,
-            initialAppleAuthorization: PHAuthorizationStatus,
-            initiallyStarted: Bool,
-            executeEffect: @escaping @MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue
-        ) {
-            self.init(
-                runtime: runtime,
-                shell: shell,
-                initialAppleAuthorization: initialAppleAuthorization,
-                executeEffect: executeEffect
-            )
-            started = initiallyStarted
-        }
     #endif
 
     #if SUWOP_VRT || SUWOP_NATIVE_ACCEPTANCE
@@ -101,17 +108,23 @@ import SwiftUI
             initiallyStarted: Bool = true,
             observeNativePhotoChanges: (@MainActor (Bool) -> Void)? = nil,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,
+            sessionExecuteEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws
+                -> JSONValue)? = nil,
             executeEffect: @escaping @MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue
         ) {
             self.runtime = runtime
             self.shell = shell
             appleAuthorization = initialAppleAuthorization
-            #if SUWOP_VRT
-                self.thumbnailEffect = thumbnailEffect
-                protection.executeEffect = executeEffect
-                immichLocked.executeEffect = executeEffect
-                immichArchive.executeEffect = executeEffect
-            #endif
+            if let thumbnailEffect {
+                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+            }
+            let sessionExecute = sessionExecuteEffect ?? executeEffect
+            let sessionExecutor: AppleShell.SessionExecutor = { _, operation, context in
+                try await sessionExecute(operation, context)
+            }
+            protection.executeEffect = sessionExecutor
+            immichLocked.executeEffect = sessionExecutor
+            immichArchive.executeEffect = sessionExecutor
             self.executeEffect = { operation, context in
                 guard let context else { throw CancellationError() }
                 return try await executeEffect(operation, context)
@@ -145,7 +158,7 @@ import SwiftUI
             installEffectExecutor { operation, context in
                 try await nativeShell.execute(operation, context: context)
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
         if let runtime, let shell {
             configurePrivateSessions(runtime: runtime, shell: shell)
             photoObservation = PhotoObserverRegistration(model: self)
@@ -223,7 +236,7 @@ import SwiftUI
                 publish(snapshot)
             } catch {
                 if !Task.isCancelled, generation == browseGeneration {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -263,15 +276,13 @@ import SwiftUI
             }
             do {
                 try Task.checkCancellation()
-                #if SUWOP_VRT
-                    try beforeGallerySelection?()
-                #endif
+                try beforeGallerySelection?()
                 let requests = try await runtime.update(.object(event))
                 try await readView()
                 try await resolveRequests(requests, context: shell?.beginWorkflow())
             } catch {
                 if !Task.isCancelled {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -287,13 +298,13 @@ import SwiftUI
             do {
                 try Task.checkCancellation()
                 let requests = try await runtime.update(.object(event))
-                try await publish(runtime.snapshot())
+                try await publish(runtime.presentationSnapshot())
                 if !requests.isEmpty {
                     try await resolveRequests(requests, context: shell?.beginWorkflow())
                 }
             } catch {
                 if !Task.isCancelled {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -313,7 +324,7 @@ import SwiftUI
                 }
             } catch {
                 if !Task.isCancelled {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
             }
         }
@@ -357,7 +368,7 @@ import SwiftUI
                 completion?(view?.error == nil)
             } catch {
                 if !preservingError || errorMessage == nil {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
                 completion?(false)
             }
@@ -377,7 +388,7 @@ extension LibraryModel {
         let version = try await runtime.progress().version // First: a racing change forces another read.
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
-        try await publish(runtime.snapshot())
+        try await publish(runtime.presentationSnapshot())
         effectViewVersion = version
     }
 
@@ -390,49 +401,17 @@ extension LibraryModel {
         // receives the new snapshot. Other owners may still release on MainActor.
         let retiredView = view
         let retiredIndex = presentationIndex
+        let retiredPresentation = publishedPresentation
         defer {
             Task.detached(priority: .utility) {
-                withExtendedLifetime((retiredView, retiredIndex)) {}
+                withExtendedLifetime((retiredView, retiredIndex, retiredPresentation)) {}
             }
         }
         publishedRevision = snapshot.revision
+        shell?.presentationEpoch.independentProviders = Set(snapshot.view.contentChangeIndependentProviders)
         progress.value = nil
-        let previousKeys = presentationIndex?.assetKeys ?? []
-        let currentKeys = snapshot.presentationIndex.assetKeys
-        let removed = !previousKeys.isSubset(of: currentKeys)
-        let contentChanged = view != nil && view?.privateContentRevision != snapshot.view.privateContentRevision
-        if contentChanged {
-            shell?.invalidateProtectedPresentations()
-        }
-        if removed {
-            let removedKeys = previousKeys.subtracting(currentKeys)
-            let priorReadOnly =
-                Set((view?.ordinarySelectedPresentation.map(\.key) ?? []) +
-                    (view?.ordinaryLivePairs.map(\.parentKey) ?? []))
-            let priorOperations = presentationIndex?.operationKeys ?? []
-            let isolatedProofLoss = !contentChanged &&
-                view?.ordinarySelectedGeneration == snapshot.view.ordinarySelectedGeneration &&
-                removedKeys.isSubset(of: priorReadOnly) && removedKeys.isDisjoint(with: priorOperations)
-            // Read-only proof loss is reconciled exactly below. It cannot revoke
-            // a newly issued operation for an independent ordinary source.
-            if !isolatedProofLoss {
-                shell?.invalidateContentPresentations()
-            }
-        }
-        let pairProofChanged = view?.ordinaryLivePairs.map { "\($0.proofID)|\($0.generation)" } != snapshot.view
-            .ordinaryLivePairs.map { "\($0.proofID)|\($0.generation)" }
-        let replacedSource = view?.previewSources.contains { id, key in
-            snapshot.view.previewSources[id] != key
-        } ?? false
-        if contentChanged || removed || replacedSource || pairProofChanged {
-            invalidateThumbnails()
-        }
-        redactErrorIfAccessReduced(
-            to: snapshot.view,
-            replacedSource: replacedSource,
-            lostKeys: removed || !(presentationIndex?.operationKeys ?? [])
-                .isSubset(of: snapshot.presentationIndex.operationKeys)
-        )
+        applyInvalidations(from: snapshot.presentationRevision)
+        publishedPresentation = snapshot.presentationRevision
         ordinaryLivePairImages.receive(snapshot)
         presentationIndex = snapshot.presentationIndex
         timelineSectionCache = TimelineSectionCache()
@@ -445,6 +424,30 @@ extension LibraryModel {
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
         if let failure = view?.error, errorMessage == nil {
             errorMessage = failure
+        }
+    }
+
+    private func applyInvalidations(from current: LibraryPresentationRevision?) {
+        do {
+            guard let current else { throw CancellationError() }
+            let changes = try current.invalidations(since: previousPresentation(self))
+            if changes.protectedContent {
+                shell?.invalidateProtectedPresentations()
+            }
+            if changes.ordinaryContent {
+                shell?.invalidateContentPresentations()
+            }
+            if changes.thumbnails {
+                invalidateThumbnails()
+            }
+            if changes.redactError {
+                redactErrorAfterAccessChange()
+            }
+        } catch {
+            shell?.invalidateProtectedPresentations()
+            shell?.invalidateContentPresentations()
+            invalidateThumbnails()
+            redactErrorAfterAccessChange()
         }
     }
 }
@@ -483,7 +486,7 @@ private extension LibraryModel {
         deferredRefreshes = LibraryDeferredRefreshes()
         pendingInitialization = false
         retirePresentation(at: revision)
-        errorMessage = error.localizedDescription
+        errorMessage = error.userFacingMessage
         releaseAppleBarriers(appleAuthorizationBarriers)
 
         // An in-flight effect can still finish a durable write after cancellation.
@@ -513,7 +516,7 @@ private extension LibraryModel {
                     notifyPhotoChange()
                 }
                 runtimeSceneEpoch &+= 1
-                errorMessage = error.localizedDescription
+                errorMessage = error.userFacingMessage
             } catch {
                 runtimeRecovery = .unavailable
                 errorMessage = "写真ライブラリの操作を中止しました。再起動できなかったため、アプリを開き直してください。"
@@ -527,6 +530,7 @@ private extension LibraryModel {
         organizationNavigationWork?.cancel()
         previewWork?.cancel()
         publishedRevision = max(publishedRevision, revision)
+        publishedPresentation = nil
         view = nil
         presentationIndex = nil
         progress.value = nil
@@ -570,9 +574,7 @@ private extension LibraryModel {
                 resumeDeferredWork()
             }
             do {
-                #if SUWOP_VRT
-                    try beforeAppleChange?()
-                #endif
+                try beforeAppleChange?()
                 let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
                 // Reopen native admission only after Rust revoked old catalog
                 // authority. New reads still require the subsequent fresh scan.
@@ -587,7 +589,7 @@ private extension LibraryModel {
                 }
             } catch {
                 if errorMessage == nil {
-                    errorMessage = error.localizedDescription
+                    errorMessage = error.userFacingMessage
                 }
                 await previous?.value
             }

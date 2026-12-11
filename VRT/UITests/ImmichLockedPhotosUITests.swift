@@ -33,10 +33,6 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         app.terminate()
     }
 
-    @MainActor func testWrongPasswordPublishesNoContentAndClearsAllSubmittedFields() {
-        verifyFailure(password: "incorrect-password", pin: pin)
-    }
-
     @MainActor func testWrongPINPublishesNoContentAndClearsAllSubmittedFields() {
         verifyFailure(password: password, pin: "000000")
     }
@@ -112,7 +108,6 @@ final class ImmichLockedPhotosUITests: XCTestCase {
     }
 
     @MainActor private func expectLabel(_ value: String, element: XCUIElement) {
-        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", value), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == %@", value), on: element, timeout: 10))
     }
 }

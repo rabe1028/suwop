@@ -46,23 +46,23 @@ pub(super) fn initial(binding: Binding) -> Command<crate::app::Effect, Event> {
                 let a = b.authority()?;
                 let observed = coordinator::observe(&ctx, &a, &b.expected).await?;
                 a.valid()?;
-                let quote_deadline = now_ms()?
-                    .checked_add(
-                        u64::try_from(
-                            observed
-                                .deadline()
-                                .min(a.session.lease_deadline)
-                                .saturating_duration_since(Instant::now())
-                                .as_millis(),
-                        )
-                        .map_err(|_| ERROR)?,
-                    )
-                    .ok_or(ERROR)?;
+                let remaining_milliseconds = u64::try_from(
+                    observed
+                        .deadline()
+                        .min(a.session.lease_deadline)
+                        .saturating_duration_since(Instant::now())
+                        .as_millis(),
+                )
+                .map_err(|_| ERROR)?;
+                let quote_deadline = now_ms()?.checked_add(remaining_milliseconds).ok_or(ERROR)?;
                 let storage: ImmichLockedLiveStorageFacts = io(
                     &ctx,
-                    ShellOperation::InspectImmichLockedLiveStorage {
-                        pending: b.pending.clone(),
-                        quote_deadline_unix_milliseconds: quote_deadline,
+                    ShellOperation::InspectImmichLockedMediaStorage {
+                        inspection: crate::immich_locked::media::LockedMediaInspection::Live {
+                            pending: b.pending.clone(),
+                            quote_deadline_unix_milliseconds: quote_deadline,
+                            remaining_milliseconds,
+                        },
                     },
                 )
                 .await?;
@@ -462,14 +462,10 @@ pub(super) fn schedule(b: &Binding) -> Command<crate::app::Effect, Event> {
     let Ok((lease, _)) = k.leases() else {
         return Command::done();
     };
-    let pending = b.pending.clone();
-    Command::new(move |ctx| async move {
-        let _: Result<serde_json::Value, _> = io(
-            &ctx,
-            ShellOperation::ScheduleImmichLockedLiveAcquisitionExpiry { pending, lease },
-        )
-        .await;
-    })
+    super::super::media::schedule(
+        super::super::media::LockedMediaPending::Live(b.pending.clone()),
+        lease,
+    )
 }
 pub(super) fn release(
     retired: Retired,

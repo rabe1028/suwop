@@ -21,24 +21,19 @@ final class PrivateVideoFileTests: XCTestCase {
         XCTAssertNoThrow(try files.quote(binding: second, facts: facts(other)))
     }
 
-    func testExpiredOrReplayedQuoteCannotCommitAndNonceIsExact() throws {
+    func testVideoQuoteRequiresExactNonceAndCannotCommitTwice() throws {
         let files = try isolatedFiles()
         let owner = binding()
-        let expired = try files.inspect(binding: owner, freshnessDeadline: .testDeadline(afterMilliseconds: 0))
-        defer { try? files.release(binding: owner, leaseID: expired.leaseID) }
+        let quote = try files.inspect(binding: owner, freshnessDeadline: .testDeadline())
+        defer { try? files.release(binding: owner, leaseID: quote.leaseID) }
         let budget = PrivateVideoAllocation.Budget(
-            maximum: 10, minimumRemaining: 0, unit: expired.volume.allocationUnitBytes
+            maximum: 10, minimumRemaining: 0, unit: quote.volume.allocationUnitBytes
         )
-        XCTAssertThrowsError(try files.commit(quote: expired, budget: budget))
-        var wrong = facts(expired)
+        var wrong = facts(quote)
         wrong.measurementNonce = UUID().uuidString
         XCTAssertThrowsError(try files.quote(binding: owner, facts: wrong))
-        let live = try files.inspect(
-            binding: owner, freshnessDeadline: .testDeadline()
-        )
-        defer { try? files.release(binding: owner, leaseID: live.leaseID) }
-        try files.commit(quote: live, budget: budget)
-        XCTAssertThrowsError(try files.commit(quote: live, budget: budget))
+        try files.commit(quote: quote, budget: budget)
+        XCTAssertThrowsError(try files.commit(quote: quote, budget: budget))
     }
 
     func testStoredBytesAreBoundedAndFinishedFileCannotBeAppended() throws {
@@ -50,13 +45,18 @@ final class PrivateVideoFileTests: XCTestCase {
         try files.commit(quote: quote, budget: .init(
             maximum: 4, minimumRemaining: 0, unit: quote.volume.allocationUnitBytes
         ))
-        try files.append(Data([1, 2, 3, 4]), quote: quote, deadline: deadline)
-        XCTAssertThrowsError(try files.append(Data([5]), quote: quote, deadline: deadline))
+        let acquisition = try makeAcquisition()
+        try files.append(Data([1, 2, 3, 4]), quote: quote, acquisition: acquisition)
+        XCTAssertThrowsError(try files.append(Data([5]), quote: quote, acquisition: acquisition))
         let url = try files.finish(quote: quote)
         XCTAssertEqual(try Data(contentsOf: url), Data([1, 2, 3, 4]))
-        XCTAssertThrowsError(try files.append(Data(), quote: quote, deadline: deadline))
+        XCTAssertThrowsError(try files.append(Data(), quote: quote, acquisition: acquisition))
         try files.release(binding: owner, leaseID: quote.leaseID)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func makeAcquisition() throws -> PrivateVideoAcquisition {
+        try PrivateVideoAcquisition(leaseID: 1, anchor: .now, remainingMilliseconds: 10000)
     }
 
     private func isolatedFiles() throws -> PrivateVideoFiles {

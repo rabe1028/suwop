@@ -1,0 +1,1394 @@
+use super::support::{Flows, profiles_with_tolerance};
+use flowreview::review::layout::layout;
+use flowreview::review::{Change, Review, Status, compare, tree_diff};
+use flowreview::trace::Tree;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use zune_png::PngEncoder;
+use zune_png::zune_core::{bit_depth::BitDepth, colorspace::ColorSpace, options::EncoderOptions};
+
+const FLOW: &str = "
+context: library
+title: Library
+entries: {home: {launch: []}}
+states:
+  home: {title: Library, identify: {all: [home]}}
+  photo: {title: Photo, identify: {all: [photo]}}
+transitions:
+  - {from: home, to: photo, name: Open, do: []}
+";
+
+fn flows() -> Flows {
+    Flows::with(&[("library.yaml", FLOW)])
+}
+
+fn element(id: &str, label: &str) -> Value {
+    json!({"role":"button","id": id,"label":label,"enabled":true,"selected":false,
+        "frame":{"x":1,"y":1,"width":1,"height":1}})
+}
+
+fn tree(root: &Value) -> Tree {
+    serde_json::from_value(json!({"root":root,"probes":[]})).unwrap()
+}
+
+#[test]
+fn tree_fields_and_anonymous_siblings() {
+    let mut root = element("photo", "Old");
+    let mut next = root.clone();
+    next["label"] = "New".into();
+    assert_eq!(
+        tree_diff(&tree(&root), &tree(&next)),
+        [Change {
+            element: "photo".into(),
+            field: "label",
+            before: Some("Old".into()),
+            after: Some("New".into())
+        }]
+    );
+    assert_eq!(tree_diff(&tree(&root), &tree(&root)), []);
+    let mut anonymous = element("", "Control");
+    anonymous["id"] = Value::Null;
+    root["children"] = json!([anonymous, anonymous, element("removed", "Lost")]);
+    next = root.clone();
+    let children = next["children"].as_array_mut().unwrap();
+    children[1]["enabled"] = false.into();
+    children[1]["value"] = "2".into();
+    children[1]["frame"]["x"] = 2.into();
+    children[2] = element("added", "Found");
+    let diff = tree_diff(&tree(&root), &tree(&next));
+    assert_eq!(
+        diff.iter().map(|c| c.field).collect::<Vec<_>>(),
+        ["value", "enabled", "added", "removed", "frame"]
+    );
+    assert!(
+        [&diff[0], &diff[1], &diff[4]]
+            .iter()
+            .all(|c| c.element.ends_with("[2]"))
+    );
+}
+
+fn unnamed(mut element: Value) -> Value {
+    element["id"] = Value::Null;
+    element
+}
+
+fn container(x: f64, y: f64, height: u32, children: Value) -> Value {
+    let mut container = unnamed(element("", ""));
+    container["role"] = "other".into();
+    container["frame"]["x"] = x.into();
+    container["frame"]["y"] = y.into();
+    container["frame"]["height"] = height.into();
+    container["children"] = children;
+    container
+}
+
+fn gallery(children: Value) -> Tree {
+    let mut root = element("gallery", "Gallery");
+    root["children"] = children;
+    tree(&root)
+}
+
+fn changed_fields(base: Value, head: Value) -> Vec<(String, &'static str)> {
+    tree_diff(&gallery(base), &gallery(head))
+        .into_iter()
+        .map(|c| (c.element, c.field))
+        .collect()
+}
+
+#[test]
+fn tree_diff_reports_nothing_when_only_sibling_order_differs() {
+    let (left, right) = (
+        container(0.0, 0.0, 1, json!([])),
+        container(4.0, 0.0, 1, json!([])),
+    );
+    let grid = |children| container(0.0, 0.0, 654, children);
+    let counters = container(0.0, 62.0, 778, json!([unnamed(element("", "Counters"))]));
+    let base = json!([grid(json!([left, right])), counters]);
+    assert_eq!(
+        changed_fields(base.clone(), json!([counters, grid(json!([right, left]))])),
+        []
+    );
+    let negative_zero = container(0.0, -0.0, 654, json!([left, right]));
+    assert_eq!(changed_fields(base, json!([counters, negative_zero])), []);
+    let tab = element("photo.on.rectangle", "Library");
+    assert_eq!(
+        changed_fields(
+            json!([grid(json!([left, right])), counters, unnamed(tab.clone())]),
+            json!([counters, grid(json!([right, left])), tab])
+        ),
+        []
+    );
+}
+
+#[test]
+fn tree_diff_reports_moves_that_a_sibling_reorder_could_hide() {
+    let photos = element("photos", "Photos");
+    let totals = element("totals", "Totals");
+    assert_eq!(
+        changed_fields(
+            json!([
+                container(0.0, 0.0, 80, json!([photos])),
+                container(0.0, 0.0, 120, json!([totals]))
+            ]),
+            json!([
+                container(0.0, 0.0, 120, json!([photos])),
+                container(0.0, 0.0, 80, json!([totals]))
+            ])
+        ),
+        [
+            ("gallery/other \"\" [1]".into(), "frame"),
+            ("gallery/other \"\" [2]".into(), "frame")
+        ]
+    );
+    let labelled =
+        |height, label| container(0.0, 0.0, height, json!([unnamed(element("", label))]));
+    assert_eq!(
+        changed_fields(
+            json!([labelled(80, "Photos"), labelled(120, "Totals")]),
+            json!([labelled(130, "Photos"), labelled(120, "Totals")])
+        ),
+        [("gallery/other \"\" [1]".into(), "frame")]
+    );
+    let button = |id, y: f64| {
+        let mut button = element(id, "Share");
+        button["frame"]["y"] = y.into();
+        button
+    };
+    assert_eq!(
+        changed_fields(
+            json!([button("a", 0.0), button("b", 100.0)]),
+            json!([button("a", 100.0), button("b", 0.0)])
+        ),
+        [("a".into(), "frame"), ("b".into(), "frame")]
+    );
+    let elsewhere = container(
+        0.0,
+        500.0,
+        1,
+        json!([button("a", 500.0), button("b", 600.0)]),
+    );
+    assert_eq!(
+        changed_fields(
+            json!([button("a", 0.0), button("b", 100.0), elsewhere]),
+            json!([button("a", 100.0), button("b", 0.0), elsewhere])
+        ),
+        [
+            ("gallery/button \"Share\" [1]".into(), "frame"),
+            ("gallery/button \"Share\" [2]".into(), "frame")
+        ]
+    );
+}
+
+#[test]
+fn tree_diff_ignores_identifiers_that_come_and_go_and_reports_role_and_selection() {
+    let tab = element("photo.on.rectangle", "Library");
+    let mut unnamed = tab.clone();
+    unnamed["id"] = Value::Null;
+    let bar = |children: Value| {
+        let mut bar = element("tabs", "Tabs");
+        bar["children"] = children;
+        tree(&bar)
+    };
+    assert_eq!(
+        tree_diff(&bar(json!([unnamed.clone()])), &bar(json!([tab.clone()]))),
+        []
+    );
+    let icon = element("magnifyingglass", "Search");
+    assert_eq!(
+        tree_diff(
+            &bar(json!([icon.clone(), unnamed])),
+            &bar(json!([icon, element("magnifyingglass", "Library")]))
+        ),
+        []
+    );
+    let mut text = tab.clone();
+    text["role"] = "staticText".into();
+    text["selected"] = true.into();
+    let diff = tree_diff(&bar(json!([tab])), &bar(json!([text])));
+    assert_eq!(
+        diff.iter()
+            .map(|c| (c.field, c.before.as_deref(), c.after.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("role", Some("button"), Some("staticText")),
+            ("selected", Some("false"), Some("true"))
+        ]
+    );
+}
+
+#[test]
+fn layout_uses_entry_distances_neighbor_order_and_back_arcs() {
+    let graph = layout(
+        &[0, 1, 2, 3, 4],
+        &[0],
+        &[
+            (0, 0, 1),
+            (1, 0, 2),
+            (2, 1, 4),
+            (3, 2, 3),
+            (4, 3, 0),
+            (5, 4, 4),
+        ],
+    );
+    assert_eq!(graph.nodes[&0].rank, 0);
+    assert_eq!(graph.nodes[&1].rank, 1);
+    assert_eq!(graph.nodes[&2].rank, 1);
+    assert_eq!(graph.nodes[&3].rank, 2);
+    assert_eq!(graph.nodes[&4].rank, 2);
+    assert_eq!(
+        graph.nodes[&1].x < graph.nodes[&2].x,
+        graph.nodes[&4].x < graph.nodes[&3].x
+    );
+    assert!(graph.links[..4].iter().all(|e| !e.arc));
+    assert!(
+        graph.links[4..]
+            .iter()
+            .all(|e| e.arc && e.path.contains(" A "))
+    );
+}
+
+fn arrival(name: &str) -> Value {
+    json!({"outcome":{"kind":"arrived"}, "snapshot":{"shot":format!("{name}.png"),"tree":format!("{name}.json")}})
+}
+
+fn step(name: &str, to: &str, arrival: &Value) -> Value {
+    json!({"edge":{"from":"library/home","name":name,"to":format!("library/{to}")},"arrival":arrival,"reach":[]})
+}
+
+fn path(steps: &[Value]) -> Value {
+    json!({"id":"p01","entry":"library/home","launch":arrival("home"),"steps":steps})
+}
+
+fn artifact(dir: &Path, id: &str, label: &str, png: &[u8]) {
+    fs::write(dir.join(format!("{id}.png")), png).unwrap();
+    fs::write(
+        dir.join(format!("{id}.json")),
+        json!({"root":element(id,label),"probes":[]}).to_string(),
+    )
+    .unwrap();
+}
+
+fn trace(f: &Flows, dir: &Path, label: &str, paths: &[Value]) {
+    profile_trace(f, dir, "phone", label, paths);
+}
+
+fn profile_trace(f: &Flows, dir: &Path, profile: &str, label: &str, paths: &[Value]) {
+    let digest = f.plan_digest(profile, None);
+    fs::create_dir_all(dir).unwrap();
+    artifact(dir, "home", "Home", b"home");
+    artifact(dir, "photo", label, label.as_bytes());
+    fs::write(dir.join("trace.json"),json!({"version":1,"plan_digest":digest,"paths":paths,
+        "provenance":{"app_sha":"sample","runner_sha":"runner","profile":profile,"toolchain":{"xcode":"27","runtime":"ios","device":"phone"}}}).to_string()).unwrap();
+}
+
+fn state(review: &Review, id: &str) -> Status {
+    review
+        .states
+        .iter()
+        .find(|s| s.id.state.as_str() == id)
+        .unwrap()
+        .difference
+        .status
+}
+
+fn two_opens() -> Flows {
+    let repeated = format!(
+        "{}  detail: {{title: Detail, identify: {{all: [detail]}}}}\n  archive: {{title: Archive, identify: {{all: [archive]}}}}\ntransitions:\n  - {{from: home, to: photo, name: Open, do: []}}\n  - {{from: photo, to: detail, name: Detail, do: []}}\n  - {{from: photo, to: archive, name: Archive, do: []}}\n",
+        FLOW.split_once("transitions:").unwrap().0,
+    );
+    Flows::with(&[("library.yaml", &repeated)])
+}
+
+fn not_run() -> Value {
+    json!({"outcome":{"kind":"not_run"}})
+}
+
+fn two_open_paths(first: &Value, second: &Value) -> [Value; 2] {
+    let follow = |name: &str, to: &str| {
+        let mut follow = step(name, to, &not_run());
+        follow["edge"]["from"] = "library/photo".into();
+        follow
+    };
+    let mut later = path(&[step("Open", "photo", second), follow("Archive", "archive")]);
+    later["id"] = "p02".into();
+    [
+        path(&[step("Open", "photo", first), follow("Detail", "detail")]),
+        later,
+    ]
+}
+
+#[test]
+fn review_pairs_all_arrivals_by_their_planned_position() {
+    let f = two_opens();
+    let (base, head) = (f.file("base"), f.file("head"));
+    let not_run = not_run();
+    let paths = two_open_paths;
+    let photo = arrival("photo");
+    trace(&f, &base, "Same", &paths(&not_run, &photo));
+    trace(&f, &head, "Same", &paths(&photo, &photo));
+
+    let args = [
+        "review", ".", "--base", "base", "--head", "head", "--out", "out",
+    ];
+    let inspect =
+        |status: &str, position: usize, compared: usize, changed: usize, one_sided: usize| {
+            cli(&f, &args);
+            let data = page_data(&f);
+            for (group, field, key) in
+                [("states", "id", "library/photo"), ("edges", "name", "Open")]
+            {
+                let item = data[group]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| {
+                        let fields = if group == "edges" { &item["key"] } else { item };
+                        fields[field] == key
+                    })
+                    .unwrap();
+                let d = &item["difference"];
+                assert_eq!(d["status"], status, "{group}: {d}");
+                assert_eq!(d["base"], position, "{group}: {d}");
+                assert_eq!(d["head"], position, "{group}: {d}");
+                assert_eq!(d["compared"], compared, "{group}: {d}");
+                assert_eq!(d["changed"], changed, "{group}: {d}");
+                assert_eq!(d["one_sided"], one_sided, "{group}: {d}");
+            }
+            data
+        };
+    let data = inspect("changed", 1, 1, 0, 1);
+    assert_eq!(data["base"]["checks"].as_array().unwrap().len(), 6);
+    assert_eq!(data["base"]["checks"][1]["outcome"], "not_run");
+    assert_eq!(data["base"]["checks"][4]["path"], "p02");
+
+    trace(&f, &base, "Same", &paths(&photo, &photo));
+    let unexpected = arrival("home");
+    let mut first = photo.clone();
+    first["snapshot"]["settled"] = false.into();
+    trace(&f, &head, "Same", &paths(&photo, &first));
+    inspect("inconclusive", 1, 2, 0, 0);
+    trace(&f, &head, "Same", &paths(&first, &unexpected));
+    let data = inspect("changed", 4, 1, 0, 1);
+    assert_eq!(data["head"]["checks"][4]["expected"], "library/photo");
+    assert_eq!(
+        data["head"]["checks"][4]["classification"]["state"],
+        "library/home"
+    );
+    assert_eq!(data["head"]["checks"][4]["passed"], false);
+    let home = data["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|state| state["id"] == "library/home")
+        .unwrap();
+    assert_eq!(home["difference"]["status"], "same");
+    assert_eq!(home["difference"]["compared"], 2);
+
+    trace(&f, &base, "Same", &paths(&photo, &not_run));
+    trace(&f, &head, "Same", &paths(&not_run, &photo));
+    inspect("changed", 1, 0, 0, 2);
+
+    trace(&f, &base, "Same", &paths(&not_run, &not_run));
+    inspect("unreached_in_base", 4, 0, 0, 1);
+    trace(&f, &head, "Same", &paths(&not_run, &not_run));
+    inspect("unreached_in_both", 1, 0, 0, 0);
+    trace(&f, &base, "Same", &paths(&not_run, &photo));
+    inspect("unreached_in_head", 4, 0, 0, 1);
+
+    let home = arrival("home");
+    trace(&f, &base, "Same", &paths(&home, &home));
+    trace(&f, &head, "Same", &paths(&home, &home));
+    inspect("unreached_in_both", 1, 0, 0, 0);
+}
+
+fn cli_output(f: &Flows, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_flowreview"))
+        .current_dir(f.dir())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn cli(f: &Flows, args: &[&str]) {
+    let run = cli_output(f, args);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+fn page_payload(f: &Flows) -> Value {
+    let html = fs::read_to_string(f.file("out/index.html")).unwrap();
+    let data = html
+        .split_once("<script type=\"application/json\" id=\"data\">")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    serde_json::from_str(data).unwrap()
+}
+
+fn page_data(f: &Flows) -> Value {
+    let mut data = page_payload(f);
+    assert_eq!(data["profiles"].as_array().unwrap().len(), 1);
+    data["profiles"][0].take()
+}
+
+const REVIEW_ARGS: &[&str] = &[
+    "review", ".", "--base", "base", "--head", "head", "--out", "out",
+];
+
+fn profile_traces() -> Flows {
+    let profiles = super::support::PROFILES.replace(
+        "language: ja, region: JP, text_size: L",
+        "language: en, region: US, text_size: L, appearance: dark, tolerance: 2",
+    );
+    let f = Flows::with(&[("library.yaml", FLOW), ("profiles.yaml", &profiles)]);
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    for (dir, profile, value) in [
+        ("base", "phone", 100),
+        ("head", "phone", 102),
+        ("old", "mac", 100),
+        ("new", "mac", 101),
+    ] {
+        let dir = f.file(dir);
+        profile_trace(&f, &dir, profile, "Photo", &paths);
+        fs::write(dir.join("photo.png"), rgb((1, 1), &[value, 0, 0])).unwrap();
+    }
+    f
+}
+
+#[test]
+fn review_pairs_by_profile_in_either_order_and_lists_all_profiles() {
+    let f = profile_traces();
+    for [base_first, base_second, head_first, head_second] in [
+        ["base", "old", "new", "head"],
+        ["old", "base", "head", "new"],
+    ] {
+        cli(
+            &f,
+            &[
+                "review",
+                ".",
+                "--base",
+                base_first,
+                "--base",
+                base_second,
+                "--head",
+                head_first,
+                "--head",
+                head_second,
+                "--out",
+                "out",
+            ],
+        );
+        let data = page_payload(&f);
+        let profiles = data["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 2);
+        for (profile, (id, language, region, size, appearance, status)) in profiles.iter().zip([
+            ("mac", "en", "US", "L", "dark", "same"),
+            ("phone", "ja", "JP", "AX3", "light", "changed"),
+        ]) {
+            assert_eq!(profile["id"], id);
+            assert_eq!(profile["language"], language);
+            assert_eq!(profile["region"], region);
+            assert_eq!(profile["text_size"], size);
+            assert_eq!(profile["appearance"], appearance);
+            assert_eq!(profile["base"]["profile"], id);
+            assert_eq!(profile["head"]["profile"], id);
+            assert_eq!(profile["map"]["nodes"]["0"]["id"], 0);
+            assert_eq!(profile["contexts"][0]["id"], "library");
+            assert_eq!(profile["states"][1]["difference"]["status"], status);
+            assert_eq!(profile["edges"][0]["difference"]["status"], status);
+            assert_eq!(profile["captions"], json!({}));
+        }
+        assert!(profiles[0]["head"]["tolerance_note"].is_string());
+        assert!(profiles[1]["head"]["tolerance_note"].is_null());
+        assert_eq!(profiles[0]["base"]["shots"], profiles[1]["base"]["shots"]);
+        assert_ne!(profiles[0]["head"]["shots"], profiles[1]["head"]["shots"]);
+        assert_eq!(fs::read_dir(f.file("out/shots")).unwrap().count(), 4);
+    }
+}
+
+#[test]
+fn review_refuses_an_unpaired_profile_on_either_side() {
+    let f = profile_traces();
+    for (extra, dir, missing) in [("--base", "old", "head"), ("--head", "new", "base")] {
+        let mut args = REVIEW_ARGS.to_vec();
+        args.extend([extra, dir]);
+        let run = cli_output(&f, &args);
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("profile mac has no {missing} trace")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
+#[test]
+fn review_refuses_a_duplicate_profile_on_either_side() {
+    let f = profile_traces();
+    for (side, original) in [("base", "base"), ("head", "head")] {
+        let duplicate = format!("{side}-copy");
+        fs::create_dir_all(f.file(&duplicate)).unwrap();
+        for artifact in fs::read_dir(f.file(original)).unwrap() {
+            let artifact = artifact.unwrap();
+            fs::copy(
+                artifact.path(),
+                f.file(&duplicate).join(artifact.file_name()),
+            )
+            .unwrap();
+        }
+        let flag = format!("--{side}");
+        let mut args = REVIEW_ARGS.to_vec();
+        args.extend([flag.as_str(), duplicate.as_str()]);
+        let run = cli_output(&f, &args);
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("duplicate {side} trace for profile phone")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
+fn set_provenance(f: &Flows, dir: &str, field: &str, value: &str) {
+    let path = f.file(dir).join("trace.json");
+    let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    trace["provenance"][field] = value.into();
+    fs::write(&path, trace.to_string()).unwrap();
+}
+
+#[test]
+fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
+    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false), ("", false)] {
+        let f = profile_traces();
+        for dir in ["base", "old"] {
+            set_provenance(&f, dir, "app_sha", app_sha);
+        }
+        let run = cli_output(
+            &f,
+            &[
+                "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head",
+                "new", "--out", "out",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), accepted, "{app_sha}: {stderr}");
+        if !accepted {
+            assert!(
+                stderr.contains(&format!(
+                    "record the app revision {app_sha:?}, which names no content"
+                )),
+                "{stderr}"
+            );
+            assert!(!f.file("out").exists());
+        }
+    }
+}
+
+#[test]
+fn review_refuses_one_side_from_two_app_revisions() {
+    for (side, dir) in [("base", "old"), ("head", "new")] {
+        let f = profile_traces();
+        set_provenance(&f, dir, "app_sha", "other");
+        let run = cli_output(
+            &f,
+            &[
+                "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head",
+                "new", "--out", "out",
+            ],
+        );
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("{side} traces come from different app revisions")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
+#[test]
+fn review_compares_a_pair_only_from_one_runner_build_with_its_content() {
+    for (base, head, refusal) in [
+        (
+            "runner",
+            "other",
+            Some("traces of profile phone come from different runner builds: runner and other"),
+        ),
+        (
+            "runner-dirty",
+            "runner-dirty",
+            Some("record the runner revision \"runner-dirty\", which names no content"),
+        ),
+        (
+            "",
+            "",
+            Some("record the runner revision \"\", which names no content"),
+        ),
+        ("runner-dirty-0123", "runner-dirty-0123", None),
+    ] {
+        let f = profile_traces();
+        set_provenance(&f, "base", "runner_sha", base);
+        set_provenance(&f, "head", "runner_sha", head);
+        let run = cli_output(&f, REVIEW_ARGS);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), refusal.is_none(), "{head}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{stderr}");
+            assert!(!f.file("out").exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn caption_includes_changes_in_the_second_profile_and_skips_an_unchanged_profile() {
+    let f = profile_traces();
+    fs::write(
+        f.file("agent.sh"),
+        include_str!("../fixtures/caption-agent.sh"),
+    )
+    .unwrap();
+    let traces = [
+        "--base", "old", "--head", "new", "--base", "base", "--head", "head",
+    ];
+    let mut caption = vec!["caption", ".", "--agent", "sh agent.sh", "--cache", "cache"];
+    caption.extend(traces);
+    cli(&f, &caption);
+    assert_eq!(fs::read_to_string(f.file("calls")).unwrap(), "called\n");
+    let mut review = vec!["review", ".", "--out", "out", "--captions", "cache"];
+    review.extend(traces);
+    cli(&f, &review);
+    let data = page_payload(&f);
+    assert_eq!(data["profiles"][0]["captions"], json!({}));
+    assert_eq!(
+        data["profiles"][1]["captions"]["1"]["caption"]["summary"],
+        "CLI result"
+    );
+}
+
+fn set_tolerance(f: &Flows, value: u8) {
+    fs::write(
+        f.file("profiles.yaml"),
+        profiles_with_tolerance(&value.to_string()),
+    )
+    .unwrap();
+}
+
+fn photo_traces() -> Flows {
+    let f = flows();
+    let arrivals = [path(&[step("Open", "photo", &arrival("photo"))])];
+    for side in ["base", "head"] {
+        trace(&f, &f.file(side), "Same", &arrivals);
+    }
+    f
+}
+
+fn png(
+    (width, height): (usize, usize),
+    color: ColorSpace,
+    depth: BitDepth,
+    samples: &[u8],
+    exif: Option<&[u8]>,
+) -> Vec<u8> {
+    let options = EncoderOptions::new(width, height, color, depth);
+    let mut encoder = PngEncoder::new(samples, options);
+    if let Some(exif) = exif {
+        encoder.add_exif_segment(exif);
+    }
+    let mut bytes = Vec::new();
+    encoder.encode(&mut bytes).unwrap();
+    bytes
+}
+
+fn rgb(dimensions: (usize, usize), samples: &[u8]) -> Vec<u8> {
+    png(dimensions, ColorSpace::RGB, BitDepth::Eight, samples, None)
+}
+
+fn screenshot_pair(f: &Flows, base: &[u8], head: &[u8]) {
+    assert_ne!(base, head);
+    fs::write(f.file("base/photo.png"), base).unwrap();
+    fs::write(f.file("head/photo.png"), head).unwrap();
+}
+
+fn assert_photo_status(f: &Flows, status: &str) {
+    cli(f, REVIEW_ARGS);
+    let data = page_data(f);
+    for difference in [
+        &data["states"][1]["difference"],
+        &data["edges"][0]["difference"],
+    ] {
+        assert_eq!(difference["status"], status, "{difference}");
+        assert_eq!(difference["changes"], json!([]));
+    }
+    assert_eq!(data["states"][0]["difference"]["status"], "same");
+}
+
+#[test]
+fn screenshot_samples_within_tolerance_are_same() {
+    let f = photo_traces();
+    screenshot_pair(
+        &f,
+        &rgb((2, 1), &[0, 255, 8, 40, 60, 80]),
+        &rgb((2, 1), &[2, 253, 8, 41, 60, 80]),
+    );
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "same");
+}
+
+#[test]
+fn one_screenshot_sample_over_tolerance_is_changed() {
+    let f = photo_traces();
+    screenshot_pair(
+        &f,
+        &rgb((2, 1), &[0, 255, 8, 40, 60, 80]),
+        &rgb((2, 1), &[2, 253, 8, 40, 60, 83]),
+    );
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn screenshots_with_different_dimensions_are_changed() {
+    let f = photo_traces();
+    let samples = [0, 255, 8, 40, 60, 80];
+    screenshot_pair(&f, &rgb((2, 1), &samples), &rgb((1, 2), &samples));
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn a_header_after_the_end_does_not_hide_different_dimensions() {
+    let f = photo_traces();
+    let samples = [255, 0, 0, 0, 0, 255];
+    let tall = rgb((1, 2), &samples);
+    let wide_with_tall_header = [&rgb((2, 1), &samples)[..], &tall[8..33]].concat();
+    screenshot_pair(&f, &tall, &wide_with_tall_header);
+    set_tolerance(&f, 2);
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn screenshots_with_different_png_color_types_are_changed() {
+    let f = photo_traces();
+    set_tolerance(&f, 255);
+    screenshot_pair(
+        &f,
+        &rgb_with_black_transparent(&[12, 34, 56]),
+        &png(
+            (1, 1),
+            ColorSpace::RGBA,
+            BitDepth::Eight,
+            &[12, 34, 56, 255],
+            None,
+        ),
+    );
+    assert_photo_status(&f, "changed");
+}
+
+const TRNS_BLACK: &[u8] = b"\0\0\0\x06tRNS\0\0\0\0\0\0\x6e\xa6\x07\x91";
+
+fn rgb_with_black_transparent(samples: &[u8]) -> Vec<u8> {
+    let mut png = rgb((1, 1), samples);
+    png.splice(33..33, TRNS_BLACK.iter().copied());
+    png
+}
+
+#[test]
+fn transparency_declared_on_one_side_compares_alpha() {
+    let opaque = photo_traces();
+    set_tolerance(&opaque, 2);
+    screenshot_pair(
+        &opaque,
+        &rgb((1, 1), &[12, 34, 56]),
+        &rgb_with_black_transparent(&[12, 34, 56]),
+    );
+    assert_photo_status(&opaque, "same");
+
+    let transparent = photo_traces();
+    set_tolerance(&transparent, 2);
+    screenshot_pair(
+        &transparent,
+        &rgb((1, 1), &[0, 0, 0]),
+        &rgb_with_black_transparent(&[0, 0, 0]),
+    );
+    assert_photo_status(&transparent, "changed");
+}
+
+#[test]
+fn screenshots_with_sixteen_bit_depth_are_changed() {
+    let f = photo_traces();
+    set_tolerance(&f, 255);
+    let sixteen = |exif| png((1, 1), ColorSpace::Luma, BitDepth::Sixteen, &[0, 0], exif);
+    screenshot_pair(&f, &sixteen(None), &sixteen(Some(b"II\x2a\0")));
+    assert_photo_status(&f, "changed");
+}
+
+#[test]
+fn zero_screenshot_tolerance_compares_png_bytes_not_samples() {
+    let f = photo_traces();
+    let pixels = [0, 255, 8];
+    screenshot_pair(
+        &f,
+        &rgb((1, 1), &pixels),
+        &png(
+            (1, 1),
+            ColorSpace::RGB,
+            BitDepth::Eight,
+            &pixels,
+            Some(b"II\x2a\0"),
+        ),
+    );
+    assert_photo_status(&f, "changed");
+    set_tolerance(&f, 0);
+    assert_photo_status(&f, "changed");
+    set_tolerance(&f, 1);
+    assert_photo_status(&f, "same");
+}
+
+#[test]
+fn screenshot_decode_error_names_the_file() {
+    let f = photo_traces();
+    let valid = rgb((1, 1), &[0, 255, 8]);
+    let no_idat = [&valid[..33], &valid[valid.len() - 12..]].concat();
+    let idat = valid.windows(4).position(|w| w == b"IDAT").unwrap();
+    let idat_len = u32::from_be_bytes(valid[idat - 4..idat].try_into().unwrap()) as usize;
+    let mut bad_idat_crc = valid.clone();
+    bad_idat_crc[idat + 4 + idat_len] ^= 0xff;
+    set_tolerance(&f, 2);
+    let truncated = &valid[..valid.len() - 1];
+    let two_headers = [&valid[..33], &valid[8..]].concat();
+    let mut bad_exif = png(
+        (1, 1),
+        ColorSpace::RGB,
+        BitDepth::Eight,
+        &[0, 255, 8],
+        Some(b"II\x2a\0"),
+    );
+    let exif = bad_exif.windows(4).position(|w| w == b"eXIf").unwrap();
+    bad_exif[exif + 4] ^= 0xff;
+    for invalid in [
+        b"not a PNG".as_slice(),
+        &no_idat,
+        &bad_idat_crc,
+        truncated,
+        &two_headers,
+        &bad_exif,
+    ] {
+        screenshot_pair(&f, &valid, invalid);
+        let output = cli_output(&f, REVIEW_ARGS);
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("head/photo.png"), "{stderr}");
+        assert!(!f.file("out/index.html").exists());
+    }
+}
+
+#[test]
+fn review_page_notes_only_nonzero_screenshot_tolerance() {
+    let f = photo_traces();
+    set_tolerance(&f, 0);
+    cli(&f, REVIEW_ARGS);
+    assert!(page_data(&f)["head"]["tolerance_note"].is_null());
+    set_tolerance(&f, 2);
+    cli(&f, REVIEW_ARGS);
+    assert_eq!(
+        page_data(&f)["head"]["tolerance_note"],
+        "Screenshot comparison allows a difference of up to 2 per pixel channel."
+    );
+}
+
+#[test]
+fn cli_reviews_changed_and_identical_traces_and_escapes_hostile_labels() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    let hostile = "</script><img src=x onerror='alert(1)'>&";
+    trace(&f, &f.file("base"), "Original", &paths);
+    trace(&f, &f.file("head"), hostile, &paths);
+    cli(
+        &f,
+        &[
+            "review", ".", "--base", "base", "--head", "head", "--out", "out",
+        ],
+    );
+    let data = page_data(&f);
+    assert_eq!(data["states"][1]["difference"]["status"], "changed");
+    assert_eq!(data["edges"][0]["difference"]["status"], "changed");
+    let edit = &data["states"][1]["difference"]["changes"][0];
+    assert_eq!(edit["field"], "label");
+    assert_eq!(edit["before"], "Original");
+    assert_eq!(edit["after"], hostile);
+    assert!(
+        !fs::read_to_string(f.file("out/index.html"))
+            .unwrap()
+            .contains(hostile)
+    );
+    for side in ["base", "head"] {
+        for shot in data[side]["shots"].as_object().unwrap().values() {
+            assert!(f.file("out").join(shot.as_str().unwrap()).is_file());
+        }
+    }
+    cli(
+        &f,
+        &[
+            "review", ".", "--base", "base", "--head", "base", "--out", "out",
+        ],
+    );
+    let data = page_data(&f);
+    assert_eq!(data["contexts"][0]["differences"], 0);
+    for group in ["states", "edges"] {
+        assert!(
+            data[group]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["difference"]["status"] == "same")
+        );
+    }
+}
+
+#[test]
+fn review_reports_accessibility_changes_even_when_pixels_match() {
+    let f = flows();
+    let (base, head) = (f.file("base"), f.file("head"));
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &base, "Same", &paths);
+    trace(&f, &head, "Same", &paths);
+    let args = [
+        "review", ".", "--base", "base", "--head", "head", "--out", "out",
+    ];
+    artifact(&head, "photo", "New label", b"Same");
+    cli(&f, &args);
+    let data = page_data(&f);
+    for diff in [
+        &data["states"][1]["difference"],
+        &data["edges"][0]["difference"],
+    ] {
+        assert_eq!(diff["status"], "changed");
+        assert_eq!(diff["changes"][0]["field"], "label");
+    }
+    artifact(&head, "photo", "Same", b"new pixels");
+    cli(&f, &args);
+    let data = page_data(&f);
+    assert_eq!(data["states"][1]["difference"]["status"], "changed");
+    assert_eq!(data["states"][1]["difference"]["changes"], json!([]));
+}
+
+#[test]
+fn review_reports_unsettled_frames_without_failing_arrival_checks() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &f.file("base"), "Same", &paths);
+    let mut head = paths;
+    head[0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
+    trace(&f, &f.file("head"), "Same", &head);
+    set_tolerance(&f, 2);
+    let args = [
+        "review", ".", "--base", "base", "--head", "head", "--out", "out",
+    ];
+    for pixels in [b"Same".as_slice(), b"new pixels".as_slice()] {
+        artifact(&f.file("head"), "photo", "Same", pixels);
+        cli(&f, &args);
+        let data = page_data(&f);
+        assert_eq!(data["states"][1]["difference"]["status"], "inconclusive");
+        assert_eq!(data["edges"][0]["difference"]["status"], "inconclusive");
+        assert_eq!(data["contexts"][0]["differences"], 2);
+        assert_eq!(data["contexts"][0]["inconclusive"], 2);
+        assert_eq!(data["base"]["checks"][1]["screenshot_settled"], true);
+        assert_eq!(data["head"]["checks"][1]["screenshot_settled"], false);
+        assert_eq!(data["head"]["checks"][1]["passed"], true);
+    }
+    artifact(&f.file("head"), "photo", "New label", b"new pixels");
+    cli(&f, &args);
+    let data = page_data(&f);
+    assert_eq!(data["states"][1]["difference"]["status"], "changed");
+    assert_eq!(data["edges"][0]["difference"]["status"], "changed");
+    assert_eq!(data["contexts"][0]["inconclusive"], 0);
+}
+
+#[test]
+fn review_rejects_two_traces_from_other_flows_or_with_changed_paths() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &f.file("base"), "Old", &paths);
+    trace(&f, &f.file("head"), "New", &paths);
+    let stale = f.file("library.yaml");
+    fs::write(&stale, FLOW.replace("do: []", "do: [{tap: next}]")).unwrap();
+    let rejects = || {
+        let run = Command::new(env!("CARGO_BIN_EXE_flowreview"))
+            .current_dir(f.dir())
+            .args([
+                "review", ".", "--base", "base", "--head", "head", "--out", "out",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&run.stderr)
+                .contains("captured from other flows and must be captured again"),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(!f.file("out/index.html").exists());
+    };
+    rejects();
+    fs::write(stale, FLOW).unwrap();
+    let mut edited = paths;
+    edited[0]["id"] = "p02".into();
+    trace(&f, &f.file("head"), "New", &edited);
+    rejects();
+}
+
+#[cfg(unix)]
+#[test]
+fn caption_caches_each_meta_and_review_reads_its_cache() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &f.file("base"), "Original", &paths);
+    trace(&f, &f.file("head"), "Updated", &paths);
+    fs::write(
+        f.file("agent.sh"),
+        include_str!("../fixtures/caption-agent.sh"),
+    )
+    .unwrap();
+    let args = |meta| {
+        [
+            "caption",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--agent",
+            "sh agent.sh",
+            "--agent-meta",
+            meta,
+            "--cache",
+            "cache",
+        ]
+    };
+    cli(&f, &args("{}"));
+    let second = args(r#"{"model":"second"}"#);
+    cli(&f, &second);
+    assert_eq!(
+        fs::read_to_string(f.file("calls")).unwrap(),
+        "called\ncalled\n"
+    );
+    fs::remove_file(f.file("agent.sh")).unwrap();
+    cli(&f, &second);
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--out",
+            "out",
+            "--captions",
+            "cache",
+        ],
+    );
+    let [record]: [_; 1] = fs::read_dir(f.file("cache/agents"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        json!({"command":["sh","agent.sh"],"meta":{"model":"second"}})
+    );
+    let data = page_data(&f);
+    assert_eq!(data["captions"].as_object().unwrap().len(), 1);
+    assert_eq!(data["captions"]["1"]["agent"], "sh agent.sh");
+    assert_eq!(data["captions"]["1"]["caption"]["summary"], "CLI result");
+    artifact(&f.file("head"), "photo", "Another label", b"Updated");
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--out",
+            "out",
+            "--captions",
+            "cache",
+        ],
+    );
+    assert_eq!(page_data(&f)["captions"], json!({}));
+}
+
+#[cfg(unix)]
+#[test]
+fn captions_only_a_pair_that_both_sides_reached_and_that_changed() {
+    let f = two_opens();
+    let paths = two_open_paths(&arrival("home"), &arrival("photo"));
+    trace(&f, &f.file("base"), "Same", &paths);
+    let paths = two_open_paths(&arrival("photo"), &arrival("photo"));
+    trace(&f, &f.file("head"), "Same", &paths);
+    fs::write(
+        f.file("agent.sh"),
+        include_str!("../fixtures/caption-agent.sh"),
+    )
+    .unwrap();
+    cli(
+        &f,
+        &[
+            "caption",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--agent",
+            "sh agent.sh",
+            "--cache",
+            "cache",
+        ],
+    );
+    assert!(!f.file("calls").exists());
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--out",
+            "out",
+            "--captions",
+            "cache",
+        ],
+    );
+    let data = page_data(&f);
+    assert_eq!(data["captions"], json!({}));
+    let photo = data["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "library/photo")
+        .unwrap();
+    assert_eq!(photo["difference"]["status"], "changed");
+    assert_eq!(photo["difference"]["one_sided"], 1);
+    assert_eq!(photo["difference"]["paired"], false);
+    assert_eq!(data["head"]["mask"], json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn default_caption_session_disables_tools_and_settings_sources() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &f.file("base"), "Old", &paths);
+    trace(&f, &f.file("head"), "New", &paths);
+    let npx = f.file("npx");
+    fs::write(
+        &npx,
+        concat!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > npx-args\n",
+            include_str!("../fixtures/caption-agent.sh")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(npx, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_flowreview"))
+        .current_dir(f.dir())
+        .env("PATH", format!("{}:/usr/bin:/bin", f.dir().display()))
+        .args([
+            "caption", ".", "--base", "base", "--head", "head", "--cache", "cache",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(f.file("npx-args")).unwrap(),
+        "-y @agentclientprotocol/claude-agent-acp@0.116.0\n"
+    );
+    let session: Value = serde_json::from_slice(&fs::read(f.file("sessions")).unwrap()).unwrap();
+    assert_eq!(session["method"], "session/new");
+    assert_eq!(session["params"]["mcpServers"], json!([]));
+    assert_eq!(
+        session["params"]["_meta"],
+        json!({"claudeCode":{"options":{"tools":[],"settingSources":[]}}})
+    );
+}
+
+const SETTINGS: &str = "
+context: settings
+title: Settings
+entries: {options: {via: library/home}}
+states:
+  options: {title: Options, identify: {all: [options]}}
+";
+
+fn paths_into_settings() -> [Value; 2] {
+    let mut bridge = path(&[step(
+        "Preferences",
+        "options",
+        &json!({"outcome":{"kind":"not_run"}}),
+    )]);
+    bridge["id"] = "p02".into();
+    bridge["steps"][0]["edge"]["to"] = "settings/options".into();
+    [path(&[step("Open", "photo", &arrival("photo"))]), bridge]
+}
+
+#[test]
+fn review_refuses_profiles_captured_over_different_contexts() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[("library.yaml", &library), ("settings.yaml", SETTINGS)]);
+    let paths = paths_into_settings();
+    for (dir, profile) in [
+        ("base", "phone"),
+        ("head", "phone"),
+        ("old", "mac"),
+        ("new", "mac"),
+    ] {
+        profile_trace(&f, &f.file(dir), profile, "Photo", &paths);
+    }
+    for dir in ["old", "new"] {
+        let file = f.file(dir).join("trace.json");
+        let mut trace: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        trace["plan_digest"] = f.plan_digest("mac", Some("library")).into();
+        fs::write(&file, trace.to_string()).unwrap();
+    }
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "old",
+            "--head",
+            "new",
+            "--out",
+            "library-only",
+        ],
+    );
+    let run = cli_output(
+        &f,
+        &[
+            "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head", "new",
+            "--out", "out",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("profiles mac and phone were captured over different contexts"),
+        "{stderr}"
+    );
+    assert!(!f.file("out").exists());
+}
+
+#[test]
+fn context_map_counts_outgoing_edges_and_links_external_states() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[("library.yaml", &library), ("settings.yaml", SETTINGS)]);
+    let paths = paths_into_settings();
+    trace(&f, &f.file("base"), "Old", &paths);
+    trace(&f, &f.file("head"), "New", &paths);
+    let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "base",
+            "--head",
+            "head",
+            "--base-flows",
+            old.dir().to_str().unwrap(),
+            "--out",
+            "out",
+        ],
+    );
+    let data = page_data(&f);
+    assert_eq!(data["map"]["links"].as_array().unwrap().len(), 1);
+    let bridge = &data["map"]["links"][0];
+    assert_eq!(bridge["from"], 0);
+    assert_eq!(bridge["to"], 1);
+    assert_eq!(
+        data["edges"][usize::try_from(bridge["id"].as_u64().unwrap()).unwrap()]["key"]["name"],
+        "Preferences"
+    );
+    assert_eq!(data["contexts"][0]["differences"], 5);
+    assert_eq!(data["contexts"][1]["differences"], 1);
+    assert_eq!(
+        data["contexts"][1]["graph"]["nodes"]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(data["contexts"][1]["graph"]["links"][0]["id"], bridge["id"]);
+}
+
+#[test]
+fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
+    let f = Flows::with(&[(
+        "library.yaml",
+        &FLOW.replace(
+            "identify: {all: [photo]}",
+            "identify: {all: [photo]}, expect: [missing]",
+        ),
+    )]);
+    let spec = f.load();
+    let (base, head) = (f.file("base"), f.file("head"));
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    trace(&f, &base, "Same", &paths);
+    trace(&f, &head, "Same", &paths);
+    let r = compare(&spec, &base, &head, None).unwrap();
+    assert_eq!(state(&r, "photo"), Status::Same);
+    assert!(!r.head.checks[1].passed);
+    assert_eq!(
+        r.head.checks[1].failed_expectations[0].id(),
+        Some("missing")
+    );
+    let file = head.join("trace.json");
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    metadata["provenance"]["profile"] = "mac".into();
+    metadata["plan_digest"] = f.plan_digest("mac", None).into();
+    fs::write(&file, metadata.to_string()).unwrap();
+    assert!(
+        compare(&spec, &base, &head, None)
+            .unwrap_err()
+            .to_string()
+            .contains("different profiles")
+    );
+    metadata["provenance"]["profile"] = "phone".into();
+    metadata["plan_digest"] = "another plan".into();
+    fs::write(&file, metadata.to_string()).unwrap();
+    assert!(
+        compare(&spec, &base, &head, None)
+            .unwrap_err()
+            .to_string()
+            .contains("captured from other flows and must be captured again")
+    );
+}

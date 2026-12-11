@@ -53,7 +53,7 @@ final class PrivateLivePresentationFilesTests: XCTestCase {
     }
 
     @MainActor func testExpiryDuringPresentationNamingNeverStartsPhotoKitBeforeActualCleanupJoin() async throws {
-        let ledger = PrivateMediaAllocationLedger(testingAfterRename: { _ in
+        let ledger = PrivateMediaAllocationLedger(afterRename: { _ in
             Thread.sleep(forTimeInterval: 1.1) // Bounded real naming I/O stall under the retained controller.
         })
         let fixture = try PresentationPairFixture(ledger: ledger, leaseMilliseconds: 1000)
@@ -106,7 +106,7 @@ final class PrivateLivePresentationFilesTests: XCTestCase {
             if refusal.withLock({ $0 }) {
                 throw CancellationError()
             }
-            try PrivateLiveFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         defer { refusal.withLock { $0 = false }
             fixture.cleanup()
@@ -142,7 +142,7 @@ private final class PresentationPairFixture: Sendable {
     init(
         ledger: PrivateMediaAllocationLedger = .init(),
         leaseMilliseconds: Int64 = 10000,
-        unlink: @escaping @Sendable (URL) throws -> Void = PrivateLiveFiles.removeDirectory
+        unlink: @escaping @Sendable (URL) throws -> Void = PrivateMediaDirectory.remove
     ) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("presentation-pair-\(UUID().uuidString)")
         files = try PrivateLiveFiles(

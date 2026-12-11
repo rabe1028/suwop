@@ -174,6 +174,6 @@ struct PhotoMetadataEditor: View {
                     failure = model.errorMessage ?? "保存結果を確認してください。再送は行いません。"
                 }
             }
-        } catch { failure = error.localizedDescription }
+        } catch { failure = error.userFacingMessage }
     }
 }

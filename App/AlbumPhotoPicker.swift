@@ -65,7 +65,7 @@ extension LibraryModel {
         guard let runtime else { return }
         Task {
             do { try await publish(runtime.browseAlbumCandidates(key)) } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = error.userFacingMessage
             }
         }
     }

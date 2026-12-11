@@ -15,7 +15,7 @@ impl Runtime<'_> {
         directory: &str,
     ) -> Result<CurrentImageExport, String> {
         let original = format!("{directory}/current-original");
-        let session = self.session.as_ref().ok_or("Immichに接続してください。")?;
+        let session = self.session()?;
         let input = session
             .current_image_input(self.ctx, expected, &original)
             .await?;

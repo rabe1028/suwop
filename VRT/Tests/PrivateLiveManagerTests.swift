@@ -39,7 +39,7 @@ final class PrivateLiveManagerTests: XCTestCase {
         do {
             let model = try await fixture.start()
             try await fixture.open()
-            fixture.shell.immichVisibilityConfirmationEffect = { _, _ in true }
+            fixture.shell.presentVisibilityConfirmation = { _, _ in true }
             let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first)
             XCTAssertTrue(fixture.shell.immichLockedLiveAccess.owners.isEmpty)
             model.immichLocked.visibility.prepare(
@@ -139,7 +139,7 @@ final class PrivateLiveManagerTests: XCTestCase {
             var held: CheckedContinuation<Void, Never>?
             defer { held?.resume() }
             fixture.before = { operation in
-                if operation.type == "inspectImmichLockedLiveStorage" {
+                if case .live(.inspect) = try operation.lockedMediaEffect() {
                     await withCheckedContinuation { held = $0 }
                 }
             }
@@ -258,13 +258,13 @@ final class PrivateLiveManagerTests: XCTestCase {
             // Live release fails first; only then does VIDEO inspection start and wait on the same unconfirmed JOIN.
             // Only the inspection's own failure proves the VIDEO consumer was rejected. Finishing the Live operation
             // after the release failure alone lets that pending inspection proceed and race fixture teardown.
-            let rejected = video
-                ? ["inspectImmichLockedVideoStorage"]
-                : ["releaseImmichLockedLive", "inspectImmichLockedVideoStorage", "readImmichLockedImage"]
             // Observe the real effect pipeline; this is not a manually invoked callback or fake ACK.
+            let earlierVideoFailures = fixture.videoInspectionFailures
+            let otherRejections = ["releaseImmichLockedLive", "readStagedImage"]
             let observer = Task { @MainActor in
                 while !Task.isCancelled {
-                    if fixture.failures.contains(where: rejected.contains) {
+                    let videoRejected = fixture.videoInspectionFailures > earlierVideoFailures
+                    if videoRejected || (!video && fixture.failures.contains(where: otherRejections.contains)) {
                         failed.fulfill()
                         return
                     }
@@ -335,7 +335,7 @@ final class PrivateLiveManagerTests: XCTestCase {
 
 extension PrivateLiveManagerTests {
     @MainActor func testExpiryBeforeHiddenPublicationCannotReviveLateIssuedPublish() async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(briefLease: true) { fixture, model in
             var held: CheckedContinuation<Void, Never>?
             var ticket: ImmichLockedLiveTicket?
             var publication: ImmichLockedLivePublication?
@@ -353,7 +353,7 @@ extension PrivateLiveManagerTests {
             let issued = try XCTUnwrap(publication)
             let owner = try XCTUnwrap(manager.matching(issued.pending))
             let acquisition = try XCTUnwrap(owner.acquisition)
-            // Actual production monotonic deadline; no shortened lease or fabricated expiry ACK.
+            // Actual monotonic deadline that Rust derives from the server's PIN expiry; no fabricated expiry ACK.
             _ = try await acquisition.waitForExpiry(leaseID: issued.expectedAcquisitionLeaseID)
             try await fixture.settle(stage: "native-expiry-winner") { owner.retired }
             XCTAssertNil(manager.currentAccess)
@@ -388,7 +388,7 @@ extension PrivateLiveManagerTests {
                 }
             }
             fixture.after = { operation, response in
-                if operation.type == "renewImmichLockedLiveAcquisition" {
+                if case .live(.renew) = try operation.lockedMediaEffect() {
                     await withCheckedContinuation { acknowledgement = $0 }
                 } else if operation.type == "readImmichLockedLiveMember" {
                     result = try response.decode(ImmichLockedLiveOriginal.self)
@@ -423,7 +423,7 @@ extension PrivateLiveManagerTests {
         let fail = OSAllocatedUnfairLock(initialState: true)
         let fixture = try PrivateLiveManagerFixture(unlink: { directory in
             guard !fail.withLock({ $0 }) else { throw CancellationError() }
-            try PrivateLiveFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         var held: CheckedContinuation<Void, Never>?
         defer { held?.resume() }
@@ -498,9 +498,13 @@ extension PrivateLiveManagerTests {
     }
 
     @MainActor private func withFixture(
+        briefLease: Bool = false,
         _ body: @MainActor (PrivateLiveManagerFixture, LibraryModel) async throws -> Void
     ) async throws {
         let fixture = try PrivateLiveManagerFixture()
+        if briefLease {
+            fixture.server.elevatePinBriefly()
+        }
         do {
             let model = try await fixture.start()
             try await body(fixture, model)
@@ -519,7 +523,7 @@ extension PrivateLiveManagerTests {
             var held: CheckedContinuation<Void, Never>?
             defer { held?.resume() }
             fixture.before = { operation in
-                if operation.type == "inspectImmichLockedLiveStorage" {
+                if case .live(.inspect) = try operation.lockedMediaEffect() {
                     await withCheckedContinuation { held = $0 }
                 }
             }

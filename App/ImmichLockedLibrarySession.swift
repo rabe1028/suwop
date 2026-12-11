@@ -36,10 +36,11 @@ import SuwopShell
     private var pendingRefresh: (id: UUID, grantID: String)?
     private var expiryTask: (leaseID: Int64, task: Task<Void, Never>)?
     private var checkTask: (leaseID: Int64, task: Task<Void, Never>)?
+    var executeEffect: AppleShell.SessionExecutor = AppleShell.executeSessionEffect
+    var waitForTimer: @MainActor (ImmichLockedTimer) async throws -> Void = sleepUntilDeadline
+
     #if SUWOP_VRT
         private(set) var drainedLiveInspectionsForTesting: Set<String> = []
-        var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue)?
-        var timerEffect: (@MainActor (ImmichLockedTimer) async throws -> Void)?
         var refreshCompleted: (@MainActor (String) -> Void)?
     #endif
 
@@ -119,9 +120,7 @@ import SuwopShell
         error = nil
         let context = shell.beginWorkflow()
         commands.enqueue { [self] command in
-            let active: [String: JSONValue] = [
-                "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
-            ]
+            let active = SceneSubsystem.immichLocked.changeEvent(sceneID: sceneID, phase: .active)
             await start(active, context: context, command: command)?()
             guard command.isCurrent(), expectedGrantID == id, phases[sceneID] == .active else { return }
             shell.immichLockedAccess.activate(sceneID: sceneID)
@@ -157,10 +156,7 @@ import SuwopShell
             shield()
             expectedGrantID = nil
         }
-        enqueue([
-            "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID),
-            "phase": .string(phase.rawValue),
-        ], revocation: phase != .active)
+        enqueue(SceneSubsystem.immichLocked.changeEvent(sceneID: sceneID, phase: phase), revocation: phase != .active)
     }
 
     func refresh(sceneID: String) {
@@ -221,9 +217,8 @@ import SuwopShell
         privateMediaCleanup = snapshot.view.privateMediaCleanup
         coreBusy = snapshot.view.busy
         busy = coreBusy || pendingRefresh != nil
-        let address = snapshot.view.state.connection?.address
-        serverAddress = address?.isEmpty == false ? address : nil
         var fresh = snapshot.view.immichLockedView
+        serverAddress = fresh.serverAddress
         if fresh.video?.pending.requestID != expectedVideoID {
             fresh.video = nil
         }
@@ -242,9 +237,9 @@ import SuwopShell
         if let old = projection?.image, old.stagedID != fresh.image?.stagedID {
             shell?.immichLockedAccess.release(stagedID: old.stagedID)
         }
-        let mayRender = ownerSceneID != nil && phases[ownerSceneID ?? ""] == .active
-            && fresh.state == .open && fresh.sceneID == ownerSceneID
-            && expectedGrantID != nil && fresh.grantID == expectedGrantID
+        let mayRender = fresh.state == .open && fresh.sceneID == ownerSceneID
+            && ownerSceneID.map { phases[$0] == .active } == true
+            && expectedGrantID.map { fresh.grantID == $0 } == true
         if projection?.state == .open && !mayRender {
             shield()
         }
@@ -322,7 +317,7 @@ extension ImmichLockedLibrarySession {
     private func enqueue(_ event: [String: JSONValue], revocation: Bool = false) -> Task<Void, Never>? {
         guard let shell else { return nil }
         let context = shell.beginWorkflow()
-        if Self.drainsIndependently(event["type"]?.string, hasMedia: expectedVideoID != nil || expectedLiveID != nil) {
+        if SessionDrain.isIndependent(event["type"]?.string, media: expectedVideoID != nil || expectedLiveID != nil) {
             return commands.enqueueIndependent { [self] command in
                 await start(event, context: context, command: command)
             }
@@ -350,15 +345,10 @@ extension ImmichLockedLibrarySession {
             await synchronize(command)
             return { [self] in
                 do {
-                    try await command.drain(
-                        requests, runtime: runtime, failureMessage: "locked session unavailable"
+                    try await EffectBatch.drainSession(
+                        requests, runtime: runtime, session: .init(command: command, failureLabel: .locked)
                     ) { operation in
-                        #if SUWOP_VRT
-                            if let executeEffect {
-                                return try await executeEffect(operation, context)
-                            }
-                        #endif
-                        return try await shell.execute(operation, context: context)
+                        try await self.executeEffect(shell, operation, context)
                     } synchronize: { await synchronize(command) }
                     #if SUWOP_VRT
                         if event["type"]?.string == "inspectImmichLiveResources", let id = event["requestID"]?.string {
@@ -380,10 +370,7 @@ extension ImmichLockedLibrarySession {
     }
 
     private func synchronize(_ command: SessionCommandLane.Command) async {
-        guard command.isCurrent(), let runtime, let snapshot = try? await runtime.snapshot(),
-              command.isCurrent() else { return }
-        publish?(snapshot)
-        receive(snapshot)
+        try? await command.publishSnapshot(from: runtime, publish: { publish?($0) }, receive: receive)
     }
 
     func discardRuntimePresentation(at revision: UInt64? = nil) {
@@ -549,6 +536,10 @@ extension ImmichLockedLibrarySession {
 }
 
 extension ImmichLockedLibrarySession {
+    static func sleepUntilDeadline(_ timer: ImmichLockedTimer) async throws {
+        try await ContinuousClock().sleep(until: timer.deadline, tolerance: .zero)
+    }
+
     private func cancelTimers() {
         expiryTask?.task.cancel()
         checkTask?.task.cancel()
@@ -577,15 +568,8 @@ extension ImmichLockedLibrarySession {
         }
         let task = Task { [weak self] in
             do {
-                #if SUWOP_VRT
-                    if let effect = self?.timerEffect {
-                        try await effect(timer)
-                    } else {
-                        try await ContinuousClock().sleep(until: timer.deadline.monotonic, tolerance: .zero)
-                    }
-                #else
-                    try await ContinuousClock().sleep(until: timer.deadline.monotonic, tolerance: .zero)
-                #endif
+                let wait = self?.waitForTimer ?? Self.sleepUntilDeadline
+                try await wait(timer)
                 try Task.checkCancellation()
                 await self?.fire(timer)
             } catch { return }

@@ -1,5 +1,10 @@
+import Combine
 import SuwopShell
-import UIKit
+#if os(iOS)
+    import UIKit
+#else
+    import AppKit
+#endif
 
 /// Generated raster and fake persistence only. Authentication, authorization,
 /// staging, publish and lifecycle pass through the actual runtime and shell.
@@ -13,7 +18,8 @@ import UIKit
     private(set) var model: LibraryModel?
     @Published private(set) var writes = 0
     @Published private(set) var reads = 0
-    private(set) var submittedImageRequests: [ProtectedImageTicket] = []
+    private(set) var submittedImageEntryIDs: [String] = []
+    private(set) var refreshedAppleKeys: [AssetKey] = []
     private(set) var journal: SavedLibrary
     var authSucceeds = true
     var holdAuthentication = false
@@ -69,15 +75,19 @@ import UIKit
     }
 
     func start() async throws -> LibraryModel {
-        shell.protectedAccess.authentication.evaluationEffect = { [weak self] _, reply in
-            guard let self else { return }
-            if holdAuthentication {
-                authenticationReply = reply
-            } else {
-                reply(authSucceeds)
-            }
+        shell.protectedAccess.authentication.makeEvaluation = { [weak self] in
+            .init(start: { _, reply in
+                if let self {
+                    if self.holdAuthentication {
+                        self.authenticationReply = { reply($0 ? .success : .failed) }
+                    } else {
+                        reply(self.authSucceeds ? .success : .failed)
+                    }
+                }
+                return true
+            })
         }
-        shell.protectedAccess.imageEffect = { [weak self] ticket in
+        shell.protectedAccess.fetchRaster = { [weak self] ticket, _, _ in
             guard let self else { throw CancellationError() }
             guard let selected = assets.first(where: { $0.key == ticket.key }) else {
                 throw SuwopError("Unexpected fixture physical source")
@@ -87,6 +97,13 @@ import UIKit
                 return try await withCheckedThrowingContinuation { imageReply = $0 }
             }
             return (Self.raster(), selected)
+        }
+        shell.protectedAccess.refreshAppleAsset = { [weak self] key in
+            guard let self, let asset = assets.first(where: { $0.key == key }) else {
+                throw CancellationError()
+            }
+            refreshedAppleKeys.append(key)
+            return asset
         }
         let library = LibraryModel(
             runtime: runtime,
@@ -119,8 +136,11 @@ import UIKit
             journal = try (operation.data ?? .null).decode(SavedLibrary.self)
             writes += 1
             return .null
-        case "readProtectedImage":
-            try submittedImageRequests.append((operation.data ?? .null)["ticket"].decode(ProtectedImageTicket.self))
+        case "readStagedImage":
+            let ticket = try (operation.data ?? .null)["ticket"].decode(StagedImageTicket.self)
+            if case let .protected(authority) = ticket.authority {
+                submittedImageEntryIDs.append(authority.entryID)
+            }
             return try await shell.execute(operation, context: context)
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple, scope: asset.key.scope, assets: hidden ? [] : assets, access: .full
@@ -135,16 +155,20 @@ import UIKit
         try await settle { session.view(for: Self.sceneID) != nil }
     }
 
-    static func raster() -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: 360, height: 240), format: format).image { context in
-            UIColor.systemTeal.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 360, height: 240))
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 90, y: 60, width: 180, height: 120))
-        }
+    static func raster() -> PlatformImage {
+        #if os(iOS)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            return UIGraphicsImageRenderer(size: CGSize(width: 360, height: 240), format: format).image { context in
+                UIColor.systemTeal.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 360, height: 240))
+                UIColor.systemOrange.setFill()
+                context.fill(CGRect(x: 90, y: 60, width: 180, height: 120))
+            }
+        #else
+            return PlatformImage(size: CGSize(width: 360, height: 240))
+        #endif
     }
 
     func settle(_ condition: @MainActor () async throws -> Bool) async throws {

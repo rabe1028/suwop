@@ -45,7 +45,7 @@ import UIKit
                 let created = try PrivateVideoFixture()
                 let model = try await created.start()
                 // UI acceptance uses real C1 timers/status renewal, not the held-negative-test seam.
-                model.immichLocked.timerEffect = nil
+                model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
                 fixture = created
             } catch { failed = true }
         }

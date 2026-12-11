@@ -40,7 +40,7 @@ import SuwopShell
             !model.isBusy && model.view?.ordinarySelectedPresentation.contains(where: { $0.key == self.key }) == true
         }
         model.ordinarySelected.sceneChanged(sceneID: sceneID, phase: .active)
-        visibility.shell.ordinarySelectedAccess.imageEffect = { _ in ProtectedPhotoFixture.raster() }
+        visibility.shell.ordinarySelectedAccess.fetchRaster = { _, _, _ in ProtectedPhotoFixture.raster() }
         return model
     }
 

@@ -9,6 +9,8 @@ use suwop_core::{
     },
 };
 
+mod index_cost;
+
 fn asset(index: u32) -> StoredAsset {
     StoredAsset {
         key: AssetKey {
@@ -405,6 +407,67 @@ fn compact_view_expands_to_the_exact_full_view() -> Result<(), String> {
         assert!(table.iter().all(|asset| copies.contains(&asset)));
         suwop_drop(handle);
     }
+    Ok(())
+}
+
+#[test]
+fn presentation_changes_are_relative_to_the_displayed_not_last_requested_revision()
+-> Result<(), String> {
+    use crate::presentation::{suwop_presentation_drop, suwop_presentation_new};
+    let handle = install(model(1))?;
+    let [displayed, skipped, incoming] = [
+        suwop_presentation_new(),
+        suwop_presentation_new(),
+        suwop_presentation_new(),
+    ];
+    let take = |id: u64| parse(&call(handle, 25, &json!(id.to_string()).to_string())?);
+    let displayed_view = take(displayed)?;
+    assert_eq!(
+        expand_wire(&displayed_view["value"])?,
+        parse(&call(handle, 2, "")?)?["value"]
+    );
+    let _ = call(handle, 0, r#"{"type":"appleChanged"}"#)?;
+    assert!(
+        take(skipped)?["value"]["photoAssets"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert_eq!(take(skipped)?["value"], Value::Null);
+    let _ = take(incoming)?;
+    suwop_drop(handle);
+    let changes = |previous: u64| {
+        parse(&call(
+            0,
+            26,
+            &json!({
+                "previous": previous.to_string(),
+                "current": incoming.to_string(),
+            })
+            .to_string(),
+        )?)
+    };
+    assert_eq!(
+        changes(displayed)?["value"],
+        json!({
+            "ordinaryContent": true,
+            "protectedContent": false,
+            "thumbnails": true,
+            "redactError": true
+        })
+    );
+    assert_eq!(
+        changes(skipped)?["value"],
+        json!({
+            "ordinaryContent": false,
+            "protectedContent": false,
+            "thumbnails": false,
+            "redactError": false
+        })
+    );
+    suwop_presentation_drop(displayed);
+    assert!(changes(displayed)?["error"].is_string());
+    suwop_presentation_drop(skipped);
+    suwop_presentation_drop(incoming);
     Ok(())
 }
 

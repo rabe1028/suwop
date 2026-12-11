@@ -30,6 +30,12 @@ final class ImmichArchiveSubmissionTests: XCTestCase {
         var body = try issued.body.decode([String: JSONValue].self)
         body["isFavorite"] = .bool(true)
         extraField.body = .object(body)
+        var wrongMethod = issued
+        wrongMethod.method = "POST"
+        wrongMethod.immichArchiveAuthorization?.method = wrongMethod.method
+        var wrongBody = issued
+        wrongBody.body = .object(["visibility": .string("timeline")])
+        wrongBody.immichArchiveAuthorization?.body = wrongBody.body
         var ordinary = issued
         let revision = try await fixture.runtime.view().privateContentRevision
         ordinary.ordinaryContentAuthorization = OrdinaryContentAuthorization(
@@ -37,13 +43,13 @@ final class ImmichArchiveSubmissionTests: XCTestCase {
         )
         var locked = issued
         locked.immichVisibilityAuthorization = ImmichVisibilityAuthorization(
-            deadlineUnixMilliseconds: Int64(Date().timeIntervalSince1970 * 1000) + 30000,
             generation: authority.generation,
             grantID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
             operationID: authority.operationID,
+            remainingMilliseconds: 30000,
             sceneID: authority.sceneID
         )
-        for malformed in [extraField, ordinary, locked, bulk, wrongTarget, withIDs] {
+        for malformed in [extraField, ordinary, locked, bulk, wrongTarget, withIDs, wrongMethod, wrongBody] {
             let operation = try JSONValue.object([
                 "type": .string("http"), "data": .from(malformed),
             ]).decode(ShellOperation.self)

@@ -72,7 +72,8 @@ import UIKit
             do {
                 let created = try PrivateLiveManagerFixture()
                 let model = try await created.start(authenticate: false)
-                model.immichLocked.timerEffect = nil // Actual C1 timers/Check, not negative-test held scheduling.
+                model.immichLocked.waitForTimer = ImmichLockedLibrarySession
+                    .sleepUntilDeadline // Actual C1 timers/Check, not negative-test held scheduling.
                 if CommandLine.arguments.contains("--invalid-live-pair") {
                     var record = try created.server.additionalRecords[created.motionID]?
                         .decode([String: JSONValue].self) ?? [:]

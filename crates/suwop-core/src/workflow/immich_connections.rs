@@ -82,6 +82,12 @@ impl Runtime<'_> {
             .await
     }
 
+    pub(super) fn session(&self) -> Result<&Session, String> {
+        self.session
+            .as_ref()
+            .ok_or_else(|| "Immich に接続してください。".into())
+    }
+
     pub(super) async fn ensure_session(&mut self) -> Result<(), String> {
         let expected = self.active_immich_scope()?;
         if let Some(session) = &self.session {

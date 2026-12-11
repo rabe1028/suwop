@@ -14,7 +14,7 @@ final class LivePlacementCancellationTests: XCTestCase {
         let probe = LiveCancellationProbe(shell: shell, context: context)
         defer {
             probe.releaseWorker()
-            shell.httpTransportEffect = nil
+            shell.httpTransport = shell.http.execute
             shell.livePlacementConfirmationCurrent = nil
         }
         try await shell.localStore.persist(.from(SavedLibrary(appleScope: "before-cancel", schemaVersion: 12)))
@@ -36,7 +36,8 @@ final class LivePlacementCancellationTests: XCTestCase {
         let captured = try probe.captureData(key: key)
         _ = try await shell.execute(probe.operation("capturePrivateMediaBatch", data: captured), context: context)
         probe.drainData = captured
-        shell.httpTransportEffect = { _ in
+        shell.httpTransport = { _, submission in
+            try submission?.submit {}
             probe.networkCalls += 1
             return HttpResponse(body: .null, status: 204)
         }

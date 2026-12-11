@@ -100,7 +100,7 @@ final class MetadataParityUITests: XCTestCase {
         XCTAssertTrue(waitForElement(usePlace, timeout: 5))
         XCTAssertTrue(usePlace.isEnabled)
         usePlace.tap()
-        XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(query.waitUntilAbsent(timeout: 5))
         return true
     }
 
@@ -120,8 +120,7 @@ final class MetadataParityUITests: XCTestCase {
             guard reveal(field, app) else { return false }
             if !focused.evaluate(with: field) {
                 field.tap()
-                let ready = XCTNSPredicateExpectation(predicate: focused, object: field)
-                guard XCTWaiter.wait(for: [ready], timeout: 5) == .completed else {
+                guard waitUntil(focused, on: field, timeout: 5) else {
                     XCTFail("Metadata field did not acquire keyboard focus: \(field.identifier)")
                     return false
                 }
@@ -188,7 +187,7 @@ final class MetadataParityUITests: XCTestCase {
                 dy: viewport.minY + viewport.height * (downward ? 0.8 : 0.2)
             ))
             start.press(forDuration: 0.05, thenDragTo: end)
-            let settled = element.waitForExistence(timeout: 0.3) && element.isHittable
+            let settled = element.waitUntilPresent(timeout: 0.3) && element.isHittable
             if settled, formViewport(form, app).contains(element.frame) {
                 return true
             }
@@ -208,7 +207,7 @@ final class MetadataParityUITests: XCTestCase {
     }
 
     @MainActor private func waitForElement(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
-        element.exists || element.waitForExistence(timeout: timeout)
+        element.exists || element.waitUntilPresent(timeout: timeout)
     }
 
     @MainActor private func dismissKeyboard(_ app: XCUIApplication) -> Bool {
@@ -220,7 +219,7 @@ final class MetadataParityUITests: XCTestCase {
         let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.4))
         let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.9))
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
-        guard app.keyboards.firstMatch.waitForNonExistence(timeout: 5) else {
+        guard app.keyboards.firstMatch.waitUntilAbsent(timeout: 5) else {
             XCTFail("Metadata keyboard remained after Form dismissal gesture: \(app.debugDescription)")
             return false
         }

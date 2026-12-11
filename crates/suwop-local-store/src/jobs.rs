@@ -213,7 +213,21 @@ impl Store {
     }
     pub fn status(&self) -> Result<Vec<AnalysisStatus>> {
         let worker_error = crate::worker::failure(&self.root);
-        let mut query = self.db.prepare("SELECT m.id,m.json,m.latest,m.active,g.state,g.budget,g.error FROM models m JOIN generations g ON g.id=m.latest ORDER BY m.id").map_err(error)?;
+        let statuses = self.analysis_statuses(worker_error).map_err(|_| {
+            worker_error
+                .unwrap_or("Analysis status is unavailable")
+                .to_owned()
+        })?;
+        if statuses.is_empty()
+            && let Some(message) = worker_error
+        {
+            return Err(message.into());
+        }
+        Ok(statuses)
+    }
+
+    fn analysis_statuses(&self, worker_error: Option<&str>) -> Result<Vec<AnalysisStatus>> {
+        let mut query = self.db.prepare("SELECT m.id,m.json,m.latest,m.active,g.state,g.budget,g.error IS NOT NULL FROM models m JOIN generations g ON g.id=m.latest ORDER BY m.id").map_err(error)?;
         let rows = query
             .query_map([], |r| {
                 Ok((
@@ -223,13 +237,20 @@ impl Store {
                     r.get::<_, Option<i64>>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
-                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, bool>(6)?,
                 ))
             })
             .map_err(error)?;
-        let statuses = rows.map(|r| {
-            let (model_key, model, generation, active_generation, state, budget, error_message) =
-                r.map_err(error)?;
+        rows.map(|r| {
+            let (
+                model_key,
+                model,
+                generation,
+                active_generation,
+                state,
+                budget,
+                has_generation_error,
+            ) = r.map_err(error)?;
             let count = |state: &str| {
                 self.db
                     .query_row(
@@ -251,16 +272,13 @@ impl Store {
                 indexed: count("done")?,
                 skipped: count("skipped")?,
                 budget: serde_json::from_str(&budget).map_err(error)?,
-                error: error_message.or_else(|| worker_error.clone()),
+                error: has_generation_error
+                    .then_some(crate::worker::STEP_FAILURE)
+                    .or(worker_error)
+                    .map(str::to_owned),
             })
         })
-        .collect::<Result<Vec<_>>>()?;
-        if statuses.is_empty()
-            && let Some(message) = worker_error
-        {
-            return Err(message);
-        }
-        Ok(statuses)
+        .collect()
     }
 }
 pub(crate) fn normalized(vector: &[f32], dimensions: u32) -> Result<Vec<f32>> {

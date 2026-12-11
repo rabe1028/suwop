@@ -1,6 +1,7 @@
 //! Product effects only. Setup and independent server observations never enter this trace.
 use super::*;
 use suwop_core::protection::ProtectionScenePhase;
+use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 pub(super) struct RecoveryShell<'a> {
     agent: &'a ureq::Agent,
     directory: &'a Path,
@@ -72,7 +73,8 @@ impl<'a> RecoveryShell<'a> {
     ) -> Result<(), String> {
         self.run(
             core,
-            Event::ImmichLockedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                 scene_id: SCENE.into(),
                 phase: ProtectionScenePhase::Active,
             },
@@ -112,8 +114,13 @@ impl<'a> RecoveryShell<'a> {
                 self.save(&serde_json::to_value(raw).map_err(|_| "persist encode")?)?;
                 Ok(Value::Null)
             }
-            ShellOperation::ReleaseImmichLockedImage { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. } => {
+            ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            } => {
                 self.trace.push("release-image".into());
                 Ok(Value::Null)
             }

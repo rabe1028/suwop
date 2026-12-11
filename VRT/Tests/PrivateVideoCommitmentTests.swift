@@ -25,7 +25,7 @@ extension PrivateVideoFileTests {
         XCTAssertEqual(try XCTUnwrap(files.stateForTesting(leaseID: upfront.leaseID)).claimed, unit * 4)
         // Empty payloads have not allocated data blocks, so both outstanding commitments are exact.
         XCTAssertEqual(try files.otherUnallocated(excluding: "none"), unit * 5)
-        try files.append(Data([1]), quote: incremental, deadline: deadline)
+        try files.append(Data([1]), quote: incremental, acquisition: makeAcquisition())
         _ = try files.finish(quote: incremental)
         let finished = try XCTUnwrap(files.stateForTesting(leaseID: incremental.leaseID))
         XCTAssertTrue(finished.finished)
@@ -80,19 +80,20 @@ extension PrivateVideoFileTests {
             maximum: unit * 8, minimumRemaining: 0, unit: unit, mode: .incremental
         ))
         let url = try XCTUnwrap(files.stateForTesting(leaseID: quote.leaseID)).url
+        let acquisition = try makeAcquisition()
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
         XCTAssertThrowsError(try files.append(
             Data(repeating: 1, count: Int(unit + 1)),
             quote: quote,
-            deadline: deadline
+            acquisition: acquisition
         ))
         let failed = try XCTUnwrap(files.stateForTesting(leaseID: quote.leaseID))
         XCTAssertTrue(failed.failed)
         XCTAssertEqual(failed.written, 0)
         XCTAssertEqual(failed.claimed, unit + 1)
         XCTAssertEqual(try files.otherUnallocated(excluding: "none"), unit * 2)
-        XCTAssertThrowsError(try files.append(Data([1]), quote: quote, deadline: deadline))
+        XCTAssertThrowsError(try files.append(Data([1]), quote: quote, acquisition: acquisition))
         XCTAssertThrowsError(try files.finish(quote: quote))
         try files.release(binding: owner, leaseID: quote.leaseID)
         XCTAssertEqual(try files.otherUnallocated(excluding: "none"), 0)

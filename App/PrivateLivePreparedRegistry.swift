@@ -53,7 +53,7 @@ struct PrivateLivePreparedHandle: Sendable, Hashable {
         var retiring = false
         var publication: Publication?
         var surfaces: [UUID: @MainActor () -> Void] = [:]
-        var work: [UUID: PrivateLiveKnownWork] = [:]
+        var work: [UUID: BoundedJoin<Never>] = [:]
         var drainLoading: (@MainActor (ContinuousClock.Instant) async throws -> Void)?
     }
 
@@ -166,7 +166,9 @@ struct PrivateLivePreparedHandle: Sendable, Hashable {
     func retainWork(_ task: Task<Void, Never>, handle: PrivateLivePreparedHandle) throws -> UUID {
         guard var entry = exact(handle), !entry.retiring, entry.publication == nil else { throw CancellationError() }
         let id = UUID()
-        entry.work[id] = PrivateLiveKnownWork(task)
+        entry.work[id] = BoundedJoin(
+            task, timeout: PrivateLivePhotoKitRequest.Failure.cleanupUnconfirmed, policy: .waitOnly
+        )
         entries[handle.id] = entry
         return id
     }
@@ -253,53 +255,5 @@ struct PrivateLivePreparedHandle: Sendable, Hashable {
     private func exact(_ handle: PrivateLivePreparedHandle) -> Entry? {
         guard let entry = entries[handle.id], entry.files.owner == handle.owner else { return nil }
         return entry
-    }
-}
-
-/// One retained observer per worker, including after a bounded wait fails. No losing task-group JOIN.
-@MainActor private final class PrivateLiveKnownWork {
-    private let task: Task<Void, Never>
-    private var observer: Task<Void, Never>?
-    private var completed = false
-    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
-
-    init(_ task: Task<Void, Never>) {
-        self.task = task
-        observer = Task { @MainActor [weak self] in
-            await task.value
-            self?.didComplete()
-        }
-    }
-
-    func cancel() {
-        task.cancel()
-    }
-
-    func join(deadline: ContinuousClock.Instant) async throws {
-        if completed {
-            return
-        }
-        guard ContinuousClock.now < deadline else {
-            throw PrivateLivePhotoKitRequest.Failure.cleanupUnconfirmed
-        }
-        let id = UUID()
-        let timeout = Task { @MainActor [weak self] in
-            do { try await ContinuousClock().sleep(until: deadline) } catch { return }
-            self?.waiters.removeValue(forKey: id)?.resume(
-                throwing: PrivateLivePhotoKitRequest.Failure.cleanupUnconfirmed
-            )
-        }
-        defer { timeout.cancel() }
-        try await withCheckedThrowingContinuation { waiters[id] = $0 }
-    }
-
-    private func didComplete() {
-        completed = true
-        observer = nil
-        let pending = Array(waiters.values)
-        waiters.removeAll()
-        for waiting in pending {
-            waiting.resume()
-        }
     }
 }

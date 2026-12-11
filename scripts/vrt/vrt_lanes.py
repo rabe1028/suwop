@@ -13,7 +13,6 @@ from scripts.lib.actions_jobs import carried_job
 from scripts.vrt import vrt
 from scripts.vrt.vrt_test_inventory import (
     BUNDLES,
-    UI_BUNDLES,
     enumerate_inventory,
     executed_inventory,
     failed_identifiers,
@@ -56,6 +55,7 @@ STAGES = {
     "test-summary",
     "lane-validation",
 }
+UI_STAGES = STAGES - {"enumerate", "inventory"}
 
 
 def read(path):
@@ -64,14 +64,6 @@ def read(path):
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
-
-
-def lane_inventory(data, scope):
-    require(scope in SCOPES, "Unknown lane")
-    # Older UI artifacts include the complete plan. Keep validating both
-    # bundles when those artifacts are replayed against the full host inventory.
-    ui_only = scope != "host-snapshots" and set(data.get("bundles", {})) == UI_BUNDLES
-    return registered_inventory(data, bundles=UI_BUNDLES if ui_only else BUNDLES)
 
 
 def identity(root):
@@ -104,35 +96,61 @@ def durations():
     return seconds
 
 
-def selection(registered, scope):
-    """Deterministic longest-first UI shards; the host lane selects its whole bundle."""
-    require(scope in SCOPES, "Unknown lane")
-    tests = registered[SCOPES[scope]]
-    if scope == "host-snapshots":
-        return tests
+def ui_index(scope):
+    require(scope in SCOPES and scope != "host-snapshots", "Unknown UI lane")
+    return int(scope.removeprefix("ui-")) - 1
+
+
+def ui_class(test):
+    return "/".join(test.split("/")[:2])
+
+
+def ui_plans():
+    """Longest-first UI shards from committed durations alone; the last shard owns the rest."""
     seconds = durations()
-    # Unmeasured new tests count as a typical test until durations are refreshed.
-    default = sorted(seconds.values())[len(seconds) // 2]
+    last = UI_SHARDS - 1
+    require(
+        all(index < last for index in PINNED_UI_CLASSES.values()),
+        "Pinned UI class on the remainder shard",
+    )
     loads = [0] * UI_SHARDS
-    shards = [[] for _ in range(UI_SHARDS)]
-    pinned = {
-        test: PINNED_UI_CLASSES[test.split("/")[1]]
-        for test in tests
-        if test.split("/")[1] in PINNED_UI_CLASSES
-    }
-    for test, index in sorted(pinned.items()):
-        loads[index] += seconds.get(test, default)
-        shards[index].append(test)
-    for test in sorted(
-        (test for test in tests if test not in pinned),
-        key=lambda test: (-seconds.get(test, default), test),
-    ):
+    only = [set() for _ in range(UI_SHARDS)]
+    for test in sorted(seconds):
+        name = test.split("/")[1]
+        if name in PINNED_UI_CLASSES:
+            index = PINNED_UI_CLASSES[name]
+            loads[index] += seconds[test]
+            only[index].add(ui_class(test))
+    unpinned = (test for test in seconds if test.split("/")[1] not in PINNED_UI_CLASSES)
+    for test in sorted(unpinned, key=lambda test: (-seconds[test], test)):
         index = min(range(UI_SHARDS), key=lambda index: (loads[index], index))
-        loads[index] += seconds.get(test, default)
-        shards[index].append(test)
-    selected = sorted(shards[int(scope.removeprefix("ui-")) - 1])
-    require(selected, "Empty UI shard")
-    return selected
+        loads[index] += seconds[test]
+        only[index].add(test)
+    require(all(only[:last]), "Empty UI shard")
+    earlier = sorted(set().union(*only[:last]))
+    return [
+        *({"only": sorted(group), "skip": []} for group in only[:last]),
+        {"only": [SCOPES["ui-1"]], "skip": earlier},
+    ]
+
+
+def ui_owner(test, plans):
+    for index, plan in enumerate(plans[:-1]):
+        if test in plan["only"] or ui_class(test) in plan["only"]:
+            return index
+    return len(plans) - 1
+
+
+def ui_selection(tests, scope, plans=None):
+    index = ui_index(scope)
+    plans = plans or ui_plans()
+    return sorted(test for test in tests if ui_owner(test, plans) == index)
+
+
+def lane_plan(scope):
+    if scope == "host-snapshots":
+        return {"only": [SCOPES[scope]], "skip": []}
+    return ui_plans()[ui_index(scope)]
 
 
 def host_worker_selection(registered):
@@ -160,12 +178,6 @@ def host_worker_selection(registered):
         load[worker] += weights[name]
     require(all(assigned), "Empty host worker")
     return [sorted(tests) for tests in assigned]
-
-
-def only_testing(registered, scope):
-    if scope == "host-snapshots":
-        return [SCOPES[scope]]
-    return selection(registered, scope)
 
 
 def failed_result_identifiers(artifacts):
@@ -213,10 +225,15 @@ def report_compare_failure(artifacts, scope):
             print(f"VRT: Failed XCTest identifiers unavailable for {folder.name}.", file=sys.stderr)
     identifiers = sorted(failures)
     require(identifiers, "No failed XCTest case identifiers")
-    if scope:
-        registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
+    if scope == "host-snapshots":
+        registered = registered_inventory(read(artifacts / "registered-tests.json"))
+        require(set(identifiers) <= set(registered["SuwopVRT"]), "Unexpected failed case in lane")
+    elif scope:
+        plans = ui_plans()
+        index = ui_index(scope)
         require(
-            set(identifiers) <= set(selection(registered, scope)), "Unexpected failed case in lane"
+            all(ui_owner(test, plans) == index for test in identifiers),
+            "Unexpected failed case in lane",
         )
     limit = 8
     print("VRT: Failed XCTest cases:")
@@ -226,17 +243,19 @@ def report_compare_failure(artifacts, scope):
         print("VRT: Additional failed XCTest identifiers omitted.")
 
 
-def validate_stages(values, *, final):
+def validate_stages(values, scope, *, final):
     names = [value[0] for value in values]
-    expected = STAGES if final else STAGES - {"lane-validation"}
+    require(scope in SCOPES, "Unknown lane")
+    stage_set = STAGES if scope == "host-snapshots" else UI_STAGES
+    expected = stage_set if final else stage_set - {"lane-validation"}
     require(len(names) == len(set(names)) and set(names) == expected, "Missing/duplicate stages")
     require(all(len(value) == 3 and value[2] == "0" for value in values), "A stage failed")
     return values
 
 
-def stages(artifacts, *, final):
+def stages(artifacts, scope, *, final):
     values = [line.split("\t") for line in (artifacts / "stages.tsv").read_text().splitlines()]
-    return validate_stages(values, final=final)
+    return validate_stages(values, scope, final=final)
 
 
 def host_worker_results(artifacts, scope, registered):
@@ -289,18 +308,38 @@ def validate_lane(artifacts, scope, before, after):
     require(
         set(before["baselines"]) == {name + ".png" for name in vrt.SCREENS}, "Baseline set changed"
     )
-    registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
-    actual = host_worker_results(artifacts, scope, registered)
-    require(
-        actual == {SCOPES[scope]: selection(registered, scope)},
-        "Executed IDs differ from the complete lane selection",
-    )
+    if scope == "host-snapshots":
+        registered = registered_inventory(read(artifacts / "registered-tests.json"))
+        actual = host_worker_results(artifacts, scope, registered)
+        require(
+            actual == {"SuwopVRT": registered["SuwopVRT"]},
+            "Executed IDs differ from the complete lane selection",
+        )
+        evidence = {"registered": registered, "executed": actual}
+    else:
+        plans = ui_plans()
+        plan = plans[ui_index(scope)]
+        for name, key in (("only-testing.txt", "only"), ("skip-testing.txt", "skip")):
+            require(
+                (artifacts / name).read_text() == "".join(f"{item}\n" for item in plan[key]),
+                "Lane selection files differ from the UI plan",
+            )
+        actual = executed_inventory(
+            read(artifacts / "test-inventory.log"), read(artifacts / "test-summary.log"), vrt.CONFIG
+        )
+        require(
+            set(actual) == {"SuwopVRTUI"}
+            and actual["SuwopVRTUI"]
+            and all(ui_owner(test, plans) == ui_index(scope) for test in actual["SuwopVRTUI"]),
+            "Executed IDs differ from the complete lane selection",
+        )
+        evidence = {"plan": plan, "executed": actual}
     captures = {p.name.removesuffix("-actual.png") for p in artifacts.glob("*-actual.png")}
     require(
         captures == (vrt.SCREENS if scope == "host-snapshots" else set()), "Wrong screen coverage"
     )
     require(not list(artifacts.glob("*-diff.png")), "Snapshot differences exist")
-    return {"registered": registered, "executed": actual, "screens": sorted(captures)}
+    return {**evidence, "screens": sorted(captures)}
 
 
 def validate_shutdown(artifacts):
@@ -328,7 +367,7 @@ def complete(root, artifacts, scope, status, passed):
         before = read(artifacts / "before.json")
         result["identity"] = before
         result["evidence"] = validate_lane(artifacts, scope, before, identity(root))
-        result["stages"] = stages(artifacts, final=True)
+        result["stages"] = stages(artifacts, scope, final=True)
         # Shell includes owned-device shutdown in status before calling this function.
         validate_shutdown(artifacts)
         result["lane_passed"] = True
@@ -411,7 +450,7 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             and report.get("record") is False,
             "Not a successful explicitly partial lane",
         )
-        validate_stages(report.get("stages", []), final=True)
+        validate_stages(report.get("stages", []), scope, final=True)
         bound = report["identity"]
         require(
             (bound["head"], bound["run_id"], bound["attempt"])
@@ -423,33 +462,37 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             "Baseline set differs",
         )
         evidence = report["evidence"]
-        registered = lane_inventory({"schema_version": 1, "bundles": evidence["registered"]}, scope)
-        require(
-            evidence["executed"] == {SCOPES[scope]: selection(registered, scope)}, "Wrong lane IDs"
-        )
+        if scope == "host-snapshots":
+            registered = registered_inventory(
+                {"schema_version": 1, "bundles": evidence["registered"]}
+            )
+            require(evidence["executed"] == {"SuwopVRT": registered["SuwopVRT"]}, "Wrong lane IDs")
+        else:
+            require(evidence["plan"] == ui_plans()[ui_index(scope)], "UI plan differs")
         require(
             evidence["screens"] == sorted(vrt.SCREENS if scope == "host-snapshots" else []),
             "Wrong aggregate screenshot coverage",
         )
         by_scope[scope] = report
     host = by_scope["host-snapshots"]
+    host_registered = registered_inventory(
+        {"schema_version": 1, "bundles": host["evidence"]["registered"]}
+    )
     executed_ui = []
     for scope, report in by_scope.items():
         require(
             {**host["identity"], "attempt": attempt} == {**report["identity"], "attempt": attempt},
             "Lane source/environment/baseline identity differs",
         )
-        require(
-            all(
-                host["evidence"]["registered"][bundle] == tests
-                for bundle, tests in report["evidence"]["registered"].items()
-            ),
-            "Registered inventories differ from the complete host enumeration",
-        )
         if scope != "host-snapshots":
+            require(
+                report["evidence"]["executed"]
+                == {"SuwopVRTUI": ui_selection(host_registered["SuwopVRTUI"], scope)},
+                "Wrong lane IDs",
+            )
             executed_ui += report["evidence"]["executed"]["SuwopVRTUI"]
     require(
-        sorted(executed_ui) == host["evidence"]["registered"]["SuwopVRTUI"],
+        sorted(executed_ui) == host_registered["SuwopVRTUI"],
         "UI shards are not an exact partition of the registered UI bundle",
     )
     return {
@@ -472,15 +515,12 @@ def main():
     if operation == "begin":
         write(Path(args[0]) / "before.json", identity(root))
     elif operation == "inventory":
-        source, output, *requested_scope = args
-        scope = requested_scope[0] if requested_scope else "host-snapshots"
-        require(len(requested_scope) <= 1 and scope in SCOPES, "Unknown lane")
-        bundles = BUNDLES if scope == "host-snapshots" else UI_BUNDLES
+        source, output = args
         write(
             Path(output),
             {
                 "schema_version": 1,
-                "bundles": enumerate_inventory(read(Path(source)), bundles=bundles),
+                "bundles": enumerate_inventory(read(Path(source)), bundles=BUNDLES),
             },
         )
     elif operation == "durations":
@@ -496,10 +536,10 @@ def main():
         write(DURATIONS, {"schema_version": 1, "seconds": dict(sorted(seconds.items()))})
     elif operation == "select":
         artifacts, scope = Path(args[0]), args[1]
-        registered = lane_inventory(read(artifacts / "registered-tests.json"), scope)
-        (artifacts / "only-testing.txt").write_text(
-            "".join(f"{item}\n" for item in only_testing(registered, scope))
-        )
+        require(scope in SCOPES, "Unknown lane")
+        plan = lane_plan(scope)
+        for name, key in (("only-testing.txt", "only"), ("skip-testing.txt", "skip")):
+            (artifacts / name).write_text("".join(f"{item}\n" for item in plan[key]))
     elif operation == "select-host-workers":
         artifacts = Path(args[0])
         registered = registered_inventory(read(artifacts / "registered-tests.json"))
@@ -511,7 +551,7 @@ def main():
         report_compare_failure(Path(args[0]), args[1])
     elif operation == "validate":
         artifacts, scope = Path(args[0]), args[1]
-        stages(artifacts, final=False)
+        stages(artifacts, scope, final=False)
         write(
             artifacts / "validation.json",
             validate_lane(artifacts, scope, read(artifacts / "before.json"), identity(root)),
@@ -557,7 +597,10 @@ def main():
                 artifacts, report["scope"], read(artifacts / "before.json"), report["identity"]
             )
             require(evidence == report.get("evidence"), "Report differs from raw completed result")
-            require(stages(artifacts, final=True) == report.get("stages"), "Reported stages differ")
+            require(
+                stages(artifacts, report["scope"], final=True) == report.get("stages"),
+                "Reported stages differ",
+            )
             validate_shutdown(artifacts)
             reports.append(report)
         write(

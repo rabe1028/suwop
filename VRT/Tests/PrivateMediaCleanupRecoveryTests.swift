@@ -134,7 +134,7 @@ final class PrivateMediaCleanupRecoveryTests: XCTestCase {
             if counter.withLock({ $0.unlink(directory) }) {
                 throw CancellationError()
             }
-            try PrivateLiveFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         let gate = RecoveryGate()
         defer { gate.open() }
@@ -213,7 +213,7 @@ final class PrivateMediaCleanupRecoveryTests: XCTestCase {
             if counter.withLock({ $0.unlink(directory) }) {
                 throw CancellationError()
             }
-            try PrivateVideoFiles.removeDirectory(directory)
+            try PrivateMediaDirectory.remove(directory)
         })
         do {
             let model = try await source.start()

@@ -15,7 +15,7 @@ final class PrivateLiveUITests: XCTestCase {
         expect("pending=true", in: app.staticTexts["privateLiveUIInspectionPending"])
         expect("drained=false completed=false", in: app.staticTexts["privateLiveUIInspectionTerminal"])
         let cancel = app.buttons["cancelImmichLockedLive"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.waitUntilPresent(timeout: 5))
         guard reveal(cancel, in: app) else { return }
         cancel.tap() // One real production cancel action; never retry the tap.
         expect("pending=false", in: app.staticTexts["privateLiveUIInspectionPending"])
@@ -47,7 +47,7 @@ final class PrivateLiveUITests: XCTestCase {
         XCTAssertEqual(check.label, "Live Photoを確認して再生")
         check.tap()
         let failure = app.staticTexts["immichLockedLiveSelectionFailure"]
-        XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        XCTAssertTrue(failure.waitUntilPresent(timeout: 10))
         guard reveal(failure, in: app) else { return }
         XCTAssertTrue(failure.isHittable)
         XCTAssertTrue(app.frame.contains(failure.frame))
@@ -84,7 +84,7 @@ final class PrivateLiveUITests: XCTestCase {
         guard let previous = playbackBeforeReplay(motion, replay: replay, in: app) else { return }
         let observations = PlaybackTrace()
         replay.tap() // Exactly one explicit replay after positioning; no automatic retry to manufacture motion.
-        let fresh = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let fresh = waitUntilUI(timeout: 5) {
             guard let value = motion.value as? String else {
                 observations.record("poll: missing scalar observation")
                 return false
@@ -93,10 +93,9 @@ final class PrivateLiveUITests: XCTestCase {
             guard let current = PlaybackObservation(value) else { return false }
             return current.binding == previous.binding && current.generation > previous.generation
                 && current.begin > previous.begin && current.playing && current.motion && current.changes >= 2
-        }, object: nil)
-        let result = XCTWaiter.wait(for: [fresh], timeout: 5)
+        }
         attachText(observations.description, name: "private-live-single-replay-observations")
-        guard result == .completed else {
+        guard fresh else {
             capture(app, name: "private-live-no-current-generation-motion")
             XCTFail(
                 "New full playback must currently play with three distinct rendered markers and fresh frame changes"
@@ -114,10 +113,10 @@ final class PrivateLiveUITests: XCTestCase {
         expect("live=stopped", in: app.staticTexts["privateLiveUIState"])
         XCTAssertFalse(surface.exists)
         let close = app.navigationBars.buttons["closeImmichLocked"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.waitUntilPresent(timeout: 5))
         XCTAssertTrue(close.isHittable)
         close.tap()
-        XCTAssertTrue(app.textFields["immichLockedEmail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["immichLockedEmail"].waitUntilPresent(timeout: 5))
         XCTAssertFalse(check.exists)
         XCTAssertFalse(surface.exists)
     }
@@ -127,16 +126,15 @@ final class PrivateLiveUITests: XCTestCase {
     ) -> PlaybackObservation? {
         // The lazy row can expose its controls while the native attachment still awaits its first full begin.
         let observations = PlaybackTrace()
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let ready = waitUntilUI(timeout: 5) {
             let value = motion.exists ? motion.value as? String : nil
             observations.record("pre-Replay poll: " + (value ?? "missing scalar observation"))
             return value.flatMap(PlaybackObservation.init)?.hasNativeBegin == true
-        }, object: nil)
-        let result = XCTWaiter.wait(for: [ready], timeout: 5)
+        }
         let latest = motion.exists ? motion.value as? String : nil
         observations.record("pre-Replay latest: " + (latest ?? "missing scalar observation"))
         attachText(observations.description, name: "private-live-pre-replay-observations")
-        guard result == .completed, let observation = latest.flatMap(PlaybackObservation.init),
+        guard ready, let observation = latest.flatMap(PlaybackObservation.init),
               observation.hasNativeBegin
         else {
             attachText(app.debugDescription, name: "private-live-pre-replay-no-native-begin-hierarchy")
@@ -173,7 +171,7 @@ final class PrivateLiveUITests: XCTestCase {
         XCTAssertTrue(authenticate.isEnabled)
         authenticate.tap()
         let opened = app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"]
-            .waitForExistence(timeout: 15)
+            .waitUntilPresent(timeout: 15)
         XCTAssertTrue(opened)
         return opened && (!verifyRequests || PrivateMediaInitialAuth.requireRequests(1, in: evidence))
     }
@@ -193,8 +191,7 @@ final class PrivateLiveUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
                 dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY
             )).tap()
-            let focus = XCTNSPredicateExpectation(predicate: focused, object: field)
-            if XCTWaiter.wait(for: [focus], timeout: 2) == .completed {
+            if waitUntil(focused, on: field, timeout: 2) {
                 field.typeText(value)
                 return true
             }
@@ -362,10 +359,6 @@ final class PrivateLiveUITests: XCTestCase {
     }
 
     @MainActor private func expect(_ label: String, in element: XCUIElement) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", label),
-            object: element
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == %@", label), on: element, timeout: 15))
     }
 }

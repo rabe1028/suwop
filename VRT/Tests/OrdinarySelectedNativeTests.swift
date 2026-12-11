@@ -44,7 +44,7 @@ final class OrdinarySelectedNativeTests: XCTestCase {
             key: secondKey, sceneID: other, requestID: UUID().uuidString, kind: .preview
         )
         let generation = model.view?.ordinarySelectedGeneration
-        fixture.visibility.shell.ordinarySelectedAccess.imageEffect = { ticket in
+        fixture.visibility.shell.ordinarySelectedAccess.fetchRaster = { ticket, _, _ in
             XCTAssertEqual(ticket.key, fixture.key)
             throw SuwopError("Synthetic one-key raster failure")
         }
@@ -120,7 +120,7 @@ final class OrdinarySelectedNativeTests: XCTestCase {
         let model = try await fixture.start()
         defer { fixture.close() }
         var held: CheckedContinuation<Void, Never>?
-        fixture.visibility.shell.ordinarySelectedAccess.imageEffect = { _ in
+        fixture.visibility.shell.ordinarySelectedAccess.fetchRaster = { _, _, _ in
             await withCheckedContinuation { held = $0 }
             return ProtectedPhotoFixture.raster()
         }

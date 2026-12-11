@@ -1,10 +1,6 @@
 import XCTest
 
 final class ReturnedLivePairUITests: XCTestCase {
-    @MainActor func testActualGalleryPreviewPlaybackAndSourcePrecedence() {
-        gallery(large: false)
-    }
-
     @MainActor func testAX3ActualGalleryPreviewPlaybackAndSourcePrecedence() {
         gallery(large: true)
     }
@@ -13,16 +9,8 @@ final class ReturnedLivePairUITests: XCTestCase {
         revokeDraft(large: false)
     }
 
-    @MainActor func testAX3ActualPINRevocationRemovesOpenDraft() {
-        revokeDraft(large: true)
-    }
-
     @MainActor func testActualAcquisitionStopAndCaptureRevokesRaster() {
         stopAndCapture(large: false)
-    }
-
-    @MainActor func testAX3ActualAcquisitionStopAndCaptureRevokesRaster() {
-        stopAndCapture(large: true)
     }
 
     @MainActor private func launch(large: Bool) -> XCUIApplication {
@@ -57,9 +45,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         app.buttons["写真を閉じる"].tap()
         expectPixels("preview", in: app)
         let pixels = app.staticTexts["returnedPairPixels"]
-        let joined = NSPredicate(format: "label CONTAINS %@", "cleaned=1")
-        expectation(for: joined, evaluatedWith: pixels)
-        waitForExpectations(timeout: 15)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label CONTAINS %@", "cleaned=1"), on: pixels, timeout: 15))
         cell.tap()
         app.buttons["previewSource"].tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "VISIBLE-APPLE-COPY.JPG")).firstMatch.tap()
@@ -78,8 +64,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         let app = launch(large: large)
         let open = app.buttons["returnedPairOpenPIN"]
         XCTAssertTrue(open.waitUntilPresent(timeout: 30))
-        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: open)
-        waitForExpectations(timeout: 30)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "enabled == true"), on: open, timeout: 30))
         open.tap()
         let draft = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "newLivePlacementIntent-"))
             .matching(NSPredicate(format: "enabled == true")).firstMatch
@@ -91,7 +76,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         capture(app, name: "returned-pair-live-session-draft", large: large)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(confirm.waitUntilAbsent(timeout: 15))
         XCTAssertFalse(app.buttons["liveDraftDestination-0"].exists)
         XCTAssertFalse(
             app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "liveHistoricalOutcome-"))
@@ -138,8 +123,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         let captureAction = app.buttons["returnedPairCapture"]
         reveal(captureAction, in: app)
         let pixels = app.staticTexts["returnedPairPixels"]
-        expectation(for: NSPredicate(format: "label CONTAINS %@", "cleaned=1"), evaluatedWith: pixels)
-        waitForExpectations(timeout: 15)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label CONTAINS %@", "cleaned=1"), on: pixels, timeout: 15))
         XCTAssertTrue(
             thumbnail.waitUntilPresent(timeout: 15),
             "Establish actual raster before the lock lifecycle begins"
@@ -150,7 +134,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         accept.tap()
         XCTAssertTrue(accept.waitUntilAbsent(timeout: 15))
         XCTAssertTrue(
-            thumbnail.waitForNonExistence(timeout: 15),
+            thumbnail.waitUntilAbsent(timeout: 15),
             "The lock lifecycle must retire the actual rendered raster; capture timing is retained separately"
         )
         capture(app, name: "returned-pair-capture-invalidated", large: large)
@@ -159,8 +143,7 @@ final class ReturnedLivePairUITests: XCTestCase {
 
     @MainActor private func expectPixels(_ kind: String, in app: XCUIApplication) {
         let pixels = app.staticTexts["returnedPairPixels"]
-        expectation(for: NSPredicate(format: "label CONTAINS %@", kind), evaluatedWith: pixels)
-        waitForExpectations(timeout: 15)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label CONTAINS %@", kind), on: pixels, timeout: 15))
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {

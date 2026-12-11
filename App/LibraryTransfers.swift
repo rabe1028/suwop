@@ -51,8 +51,7 @@ extension LibraryModel {
     }
 
     var libraryReady: Bool {
-        // Mirrors Rust `immich_live_writes::CURRENT_SCHEMA_VERSION`; Rust still gates every write.
-        view?.state.schemaVersion == 12
+        view?.libraryReadiness == .ready
     }
 
     var amazonConnections: [AmazonConnection] {
@@ -95,24 +94,6 @@ extension LibraryModel {
         return storageConnections.filter { keys.contains($0.id) }
     }
 
-    var copyDestinations: [GalleryStorageChoice] {
-        storageConnections.filter { destination in
-            switch destination.id.provider {
-            case .apple: true
-            case .immich: configuredImmich.contains { $0.scope == destination.id.scope }
-            case .amazon: amazonConnections.contains { $0.scope == destination.id.scope }
-            }
-        }
-    }
-
-    func hasConnection(_ provider: Provider) -> Bool {
-        switch provider {
-        case .apple: true
-        case .immich: !configuredImmich.isEmpty
-        case .amazon: !amazonConnections.isEmpty
-        }
-    }
-
     func connectionTitle(_ key: GalleryDestinationKey) -> String {
         storageConnections.first { $0.id == key }?.title ?? key.provider.title
     }
@@ -149,38 +130,26 @@ extension LibraryModel {
                 "destination": .from(key),
                 "name": .string(name),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
-    func copy(keys: [AssetKey], to destination: GalleryDestinationKey, move: Bool = false) {
+    func transfer(keys: [AssetKey], to target: TransferTarget, intent: TransferIntent) {
         do {
+            let connection = target.scopedTransfer ? target.connection : nil
+            let destination: JSONValue = if let connection {
+                try .from(connection)
+            } else {
+                try .from(target.provider)
+            }
             try send([
-                "type": .string("copyToConnection"),
+                "type": .string(connection == nil ? "copyTo" : "copyToConnection"),
                 "keys": .from(keys),
-                "intent": .string(move ? "move" : "copy"),
+                "intent": .from(intent),
                 "id": .string(UUID().uuidString),
                 "now": .number(Date().timeIntervalSince1970),
-                "destination": .from(destination),
+                "destination": destination,
             ])
             showTransfers = true
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func copy(_ photo: UnifiedPhoto, from provider: Provider, to destination: Provider? = nil, move: Bool = false) {
-        do {
-            let keys = photo.assets.filter { $0.key.provider == provider }.map(\.key)
-            var event: [String: JSONValue] = try [
-                "type": .string(destination == nil ? "copy" : "copyTo"),
-                "keys": .from(keys),
-                "intent": .string(move ? "move" : "copy"),
-                "id": .string(UUID().uuidString),
-                "now": .number(Date().timeIntervalSince1970),
-            ]
-            if let destination {
-                event["destination"] = try .from(destination)
-            }
-            send(event)
-            showTransfers = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }

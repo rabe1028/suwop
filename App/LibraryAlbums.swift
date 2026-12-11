@@ -7,7 +7,7 @@ extension LibraryModel {
 
     func editCollection(provider: Provider, edit: CollectionEdit) {
         do { try send(["type": .string("editCollection"), "provider": .string(provider.rawValue), "edit": .from(edit)])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     func createAlbum(provider: Provider, title: String) {
@@ -21,6 +21,6 @@ extension LibraryModel {
                 "key": .from(key),
                 "edit": .from(AlbumEdit(action: action, keys: keys, title: title)),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 }

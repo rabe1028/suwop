@@ -124,18 +124,7 @@ import SuwopShell
         images = fresh.ordinarySelectedImages.filter { requests[$0.requestID]?.scene == $0.sceneID }
     }
 
-    #if SUWOP_VRT
-        var requestIDEffect: (@MainActor () -> String)?
-    #endif
-
-    func makeRequestID() -> String {
-        #if SUWOP_VRT
-            if let requestIDEffect {
-                return requestIDEffect()
-            }
-        #endif
-        return UUID().uuidString
-    }
+    var makeRequestID: @MainActor () -> String = { UUID().uuidString }
 
     func canRequest(key: AssetKey, sceneID: String) -> Bool {
         !blocked && activeScenes.contains(sceneID) && descriptor(for: key) != nil

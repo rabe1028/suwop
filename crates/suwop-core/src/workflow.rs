@@ -1,5 +1,8 @@
 use crate::{
-    app::{AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, io},
+    app::{
+        AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, WorkflowKind,
+        io,
+    },
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferIntent, TransferPhase, TransferReceipt,
@@ -47,6 +50,18 @@ mod trash;
 mod trash_fence;
 mod upload_intents;
 mod uploads;
+
+#[derive(Clone, Copy)]
+enum VerifiedWrite {
+    Properties,
+    AppleEdit,
+    AppleReversion,
+}
+
+enum CatalogAccess {
+    Full,
+    Readable,
+}
 
 #[derive(Debug, Clone)]
 pub struct Outcome {
@@ -156,14 +171,7 @@ pub async fn run_guarded(
         scoped_import: None,
         injected_registry: None,
     };
-    let metadata_change = metadata_event(&event);
-    let sharing = matches!(
-        event,
-        Event::Share { .. } | Event::ShareCurrentImage { .. } | Event::ShareCurrentImages { .. }
-    );
-    let playback = matches!(event, Event::Play { .. });
-    let reverting = matches!(event, Event::RevertImage { .. });
-    let editing = editing_event(&event);
+    let kind = event.policy().workflow;
     let mut result = runtime.execute(event).await;
     if let Some(token) = runtime.editing_token.take() {
         let close: Result<Value, _> = io(ctx, ShellOperation::AppleEditClose { token }).await;
@@ -176,7 +184,7 @@ pub async fn run_guarded(
     }
     if let Some(path) = runtime.workspace.take() {
         let cleanup: Result<Value, _> = io(ctx, ShellOperation::Cleanup { path }).await;
-        if (sharing || playback || editing)
+        if kind.reports_workspace_cleanup()
             && let Err(error) = cleanup
         {
             result = Err(format!("作業ファイルを片付けられませんでした: {error}"));
@@ -202,16 +210,22 @@ pub async fn run_guarded(
             preview_to_select: runtime.preferred_preview,
             state: runtime.state,
             session: runtime.session,
-            status: if sharing {
-                "共有処理で問題が発生しました。写真と転送履歴は変更していません。"
-            } else if playback {
-                "再生処理で問題が発生しました。写真と転送履歴は変更していません。"
-            } else if reverting && !runtime.reversion_started {
-                "原本への復元を開始できませんでした。写真は変更していません。"
-            } else if metadata_change {
-                "変更が保存済みの場合があります。一覧を更新して確認してください。"
-            } else {
-                "処理を完了できませんでした。元データと転送履歴を確認してください。"
+            status: match kind {
+                WorkflowKind::Share => {
+                    "共有処理で問題が発生しました。写真と転送履歴は変更していません。"
+                }
+                WorkflowKind::Playback => {
+                    "再生処理で問題が発生しました。写真と転送履歴は変更していません。"
+                }
+                WorkflowKind::Revert if !runtime.reversion_started => {
+                    "原本への復元を開始できませんでした。写真は変更していません。"
+                }
+                WorkflowKind::Revert | WorkflowKind::Edit | WorkflowKind::Metadata => {
+                    "変更が保存済みの場合があります。一覧を更新して確認してください。"
+                }
+                WorkflowKind::CopyEdits | WorkflowKind::Other => {
+                    "処理を完了できませんでした。元データと転送履歴を確認してください。"
+                }
             }
             .into(),
             error: Some(error),
@@ -600,24 +614,44 @@ impl Runtime<'_> {
             }
         }
     }
+    fn replace_property_records(&mut self, mut fresh: Vec<StoredAsset>) {
+        self.preserve_original_fingerprints(&mut fresh);
+        self.replace_records(fresh);
+    }
     async fn finish_verified_write(
         &mut self,
         keys: &[AssetKey],
         result: Result<Vec<StoredAsset>, String>,
+        write: VerifiedWrite,
     ) -> Result<(), String> {
+        let invalidate = |runtime: &mut Self| match write {
+            VerifiedWrite::Properties => runtime.invalidate_key_accounts(keys),
+            VerifiedWrite::AppleEdit | VerifiedWrite::AppleReversion => {
+                runtime.invalidate(Provider::Apple);
+            }
+        };
         match result {
-            Ok(mut fresh) => {
-                self.preserve_original_fingerprints(&mut fresh);
-                self.replace_records(fresh);
+            Ok(fresh) => {
+                match write {
+                    VerifiedWrite::Properties => self.replace_property_records(fresh),
+                    VerifiedWrite::AppleEdit | VerifiedWrite::AppleReversion => {
+                        self.replace_records(fresh);
+                    }
+                }
+                if matches!(write, VerifiedWrite::AppleReversion)
+                    && self.read_io().check_apple().is_err()
+                {
+                    invalidate(self);
+                }
                 if let Err(error) = self.persist().await {
-                    self.invalidate_key_accounts(keys);
+                    invalidate(self);
                     return Err(error);
                 }
                 Ok(())
             }
             Err(error) => {
                 // A lost response may follow a committed write, so do not retry.
-                self.invalidate_key_accounts(keys);
+                invalidate(self);
                 self.persist().await?;
                 Err(error)
             }
@@ -625,6 +659,7 @@ impl Runtime<'_> {
     }
     async fn index(&mut self, id: &str) -> Result<String, String> {
         self.workspace(id).await?;
+        let access = crate::privacy::ContentAccess::new(&self.state);
         let keys: Vec<_> = self
             .state
             .snapshots
@@ -635,12 +670,13 @@ impl Runtime<'_> {
             })
             .flat_map(|s| &s.assets)
             .filter(|a| {
-                self.state.apple_content_visible(&a.key)
+                access.visible(&a.key)
                     && !self.denied_content.contains(&a.key)
                     && !a.fingerprints_complete()
             })
             .map(|a| a.key.clone())
             .collect();
+        drop(access);
         let mut failures = 0;
         for (n, key) in keys.iter().enumerate() {
             self.ctx.send_event(Event::FetchProgress {
@@ -1199,6 +1235,46 @@ impl Runtime<'_> {
         self.check_content_keys(keys)?;
         self.check_identity_keys(keys)
     }
+    fn current_assets(
+        &self,
+        keys: &[AssetKey],
+        access: CatalogAccess,
+    ) -> Result<Vec<&StoredAsset>, String> {
+        let refresh = "選択した写真を確認できません。一覧を更新してください。";
+        let first = keys.first().ok_or(refresh)?;
+        let current = match first.provider {
+            Provider::Apple => first.scope == self.state.apple_scope,
+            Provider::Immich => {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| s.scope == first.scope)
+                    || self
+                        .state
+                        .immich_connections
+                        .iter()
+                        .any(|c| c.scope == first.scope)
+            }
+            Provider::Amazon => self.amazon_connection_for_scope(&first.scope).is_ok(),
+        };
+        if !current {
+            return Err(refresh.into());
+        }
+        let snapshot =
+            LibrarySnapshot::unique_in_scope(&self.state.snapshots, first.provider, &first.scope)
+                .ok_or(refresh)?;
+        match (access, snapshot.access) {
+            (CatalogAccess::Full, ScanAccess::Limited | ScanAccess::Unavailable) => {
+                return Err("選択した写真をフルアクセスの一覧で確認してください。".into());
+            }
+            (CatalogAccess::Readable, ScanAccess::Unavailable) => return Err(refresh.into()),
+            _ => {}
+        }
+        let selected: BTreeSet<_> = keys.iter().collect();
+        let current = snapshot.unique_assets(|key| selected.contains(key));
+        keys.iter()
+            .map(|key| current.get(key).copied().ok_or_else(|| refresh.into()))
+            .collect()
+    }
     fn check_ordinary_generation(&self) -> Result<(), String> {
         self.read_io().check_ordinary()
     }
@@ -1278,12 +1354,7 @@ impl Runtime<'_> {
         let first = self.check_key_fences(keys)?;
         let scope = match first.provider {
             Provider::Apple => self.state.apple_scope.as_str(),
-            Provider::Immich => self
-                .session
-                .as_ref()
-                .ok_or("Immich に接続してください。")?
-                .scope
-                .as_str(),
+            Provider::Immich => self.session()?.scope.as_str(),
             Provider::Amazon => self
                 .state
                 .amazon_connection
@@ -1363,7 +1434,7 @@ impl Runtime<'_> {
     }
 
     async fn immich_record(&self, asset: &Asset) -> Result<StoredAsset, String> {
-        let session = self.session.clone().ok_or("Immich に接続してください。")?;
+        let session = self.session()?.clone();
         ImmichBackend::new(session)
             .record(&self.read_io(), asset)
             .await
@@ -1832,7 +1903,7 @@ pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
     }
     raw["schemaVersion"] = Value::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION);
     let state: SavedLibrary = serde_json::from_value(raw)
-        .map_err(|e| format!("カタログを読み出せません。既存ファイルは変更しません。{e}"))?;
+        .map_err(|_| "カタログを読み出せません。既存ファイルは変更しません。".to_owned())?;
     let mut ids = BTreeSet::new();
     for op in &state.apple_visibility_operations {
         crate::apple_visibility::validate_operation(op, &state.apple_scope)?;
@@ -1907,32 +1978,4 @@ fn bind_ordinary_context(
         expected_revision: revision.into(),
         purpose: crate::immich::OrdinaryContentPurpose::Read,
     });
-}
-
-fn metadata_event(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::SetFavorite { .. }
-            | Event::EditMetadata { .. }
-            | Event::RestoreMetadata { .. }
-            | Event::CreateAlbum { .. }
-            | Event::EditAlbum { .. }
-            | Event::EditImage { .. }
-            | Event::RevertImage { .. }
-            | Event::PastePhotoEdits { .. }
-            | Event::PasteSelectedPhotoEdits { .. }
-            | Event::ResolveEditPaste { .. }
-    )
-}
-
-fn editing_event(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::EditImage { .. }
-            | Event::RevertImage { .. }
-            | Event::CopyPhotoEdits { .. }
-            | Event::PastePhotoEdits { .. }
-            | Event::PasteSelectedPhotoEdits { .. }
-            | Event::ResolveEditPaste { .. }
-    )
 }

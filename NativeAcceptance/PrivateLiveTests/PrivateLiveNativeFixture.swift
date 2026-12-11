@@ -74,7 +74,7 @@ import SuwopShell
         try await send(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
         manager.activate(sceneID: sceneID)
         try await send([
-            "type": .string("immichLockedSceneChanged"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichLocked"),
             "sceneID": .string(sceneID),
             "phase": .string("active"),
         ])
@@ -171,10 +171,16 @@ import SuwopShell
 
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
-        if ImmichLockedLiveEffects.types.contains(operation.type) {
+        if case let .immichLocked(.live(route)) = operation.kind?.appleShellRoute {
             return try await ImmichLockedLiveEffects.execute(
-                operation.type, data: data, access: manager, receivedAt: operation.receipt
+                route, data: data, access: manager
             )
+        }
+        switch try operation.lockedMediaEffect() {
+        case let .live(effect):
+            return try await ImmichLockedLiveEffects.execute(effect, access: manager, receivedAt: operation.receipt)
+        case .video(.release): return .null
+        case .video, nil: break
         }
         switch operation.type {
         case "readState": return try .from(saved)
@@ -196,8 +202,7 @@ import SuwopShell
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
             try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
-        case "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
-             "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages", "releaseImmichLockedVideos":
+        case "releaseStagedImage", "releaseAllStagedImages":
             // This isolated component runner instantiates no raster or VIDEO owners/work.
             return .null
         default: throw SuwopError("Unexpected native Live fixture effect")
@@ -206,18 +211,14 @@ import SuwopShell
 
     private func schedule(_ data: JSONValue, expiry: Bool, receivedAt receipt: ShellOperation.Receipt) throws {
         let grant = try data["grantID"].decode(String.self), generation = try data["generation"].decode(Int64.self)
-        let lease = try data["leaseID"].decode(Int64.self),
-            deadline = try data["deadlineUnixMilliseconds"].decode(Int64.self)
-        let delay = try data["milliseconds"].decode(Int64.self)
-        let anchored = NativeSubmissionGate.AnchoredDeadline(
-            unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay)
-        )
+        let lease = try data["leaseID"].decode(Int64.self)
+        let deadline = try receipt.deadline(remainingMilliseconds: data["milliseconds"].decode(Int64.self))
         if expiry {
-            manager.deadline(grantID: grant, generation: generation, leaseID: lease, deadline: anchored)
+            manager.deadline(grantID: grant, generation: generation, leaseID: lease, deadline: deadline)
         }
         let id = UUID(), captured = timerEpoch
         timers[id] = Task { @MainActor [weak self] in
-            do { try await ContinuousClock().sleep(until: anchored.monotonic, tolerance: .zero) } catch { return }
+            do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) } catch { return }
             guard let self, timerEpoch == captured, !Task.isCancelled,
                   projection?.grantID == grant, projection?.generation == generation,
                   projection?.leaseID == lease else { return }

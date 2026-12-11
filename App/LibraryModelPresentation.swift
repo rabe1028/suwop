@@ -13,36 +13,11 @@ extension LibraryModel {
                 "keys": .from(photo.assets.map(\.key)),
                 "id": .string(UUID().uuidString),
             ])
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     var snapshots: [LibrarySnapshot] {
         view?.state.snapshots ?? []
-    }
-
-    func redactErrorIfAccessReduced(to current: ViewModel, replacedSource: Bool, lostKeys: Bool) {
-        guard errorMessage != nil, let previous = view else { return }
-        let lostPairProof = previous.ordinaryLivePairs.contains { before in
-            !current.ordinaryLivePairs.contains { after in
-                before.proofID == after.proofID && before.generation == after.generation
-            }
-        }
-        // A provisional catalog can regroup retained keys as rows arrive.
-        let replacedEstablishedSource = replacedSource && !previous.appleScanPreview && !current.appleScanPreview
-        let lostCatalogAccess = catalogAccessReduced(from: previous.state.snapshots, to: current.state.snapshots)
-        if lostKeys || replacedEstablishedSource || lostPairProof || lostCatalogAccess {
-            redactErrorAfterAccessChange()
-        }
-    }
-
-    private func catalogAccessReduced(from previous: [LibrarySnapshot], to current: [LibrarySnapshot]) -> Bool {
-        previous.contains { before in
-            guard before.access != .unavailable else { return false }
-            return !current.contains { after in
-                before.provider == after.provider && before.scope == after.scope
-                    && (after.access == .full || before.access == .limited && after.access == .limited)
-            }
-        }
     }
 
     func redactErrorAfterAccessChange() {
@@ -82,7 +57,7 @@ extension LibraryModel {
     }
 
     var publishedAssetKeys: Set<AssetKey> {
-        presentationIndex?.assetKeys ?? []
+        Set(photos.flatMap { $0.assets.map(\.key) })
     }
 
     func playbackKind(_ photo: UnifiedPhoto) -> PlaybackKind? {

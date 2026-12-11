@@ -6,12 +6,12 @@ import XCTest
 /// Delivery faults preserve genuine Rust-issued work and native results; none returns a synthetic ACK.
 final class PrivateLiveManagerRaceTests: XCTestCase {
     @MainActor func testMissingScheduleStillArmsNativeExpiryForRealPreparedOwner() async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(briefLease: true) { fixture, model in
             let publish = PrivateLiveManagerHold()
             defer { publish.release() }
             var schedules = 0
             fixture.before = { operation in
-                if operation.type == "scheduleImmichLockedLiveAcquisitionExpiry" {
+                if case .live(.schedule) = try operation.lockedMediaEffect() {
                     schedules += 1
                     throw CancellationError() // Lost notification, not a successful fake Schedule receipt.
                 }
@@ -26,7 +26,7 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
             let acquisition = try XCTUnwrap(owner.acquisition)
             let leaseID = try acquisition.completedLeaseID()
             XCTAssertGreaterThan(schedules, 0)
-            XCTAssertTrue(fixture.deliveryFailures.contains("before:scheduleImmichLockedLiveAcquisitionExpiry"))
+            XCTAssertTrue(fixture.deliveryFailures.contains("before:scheduleImmichLockedMediaAcquisitionExpiry"))
             XCTAssertNotNil(owner.prepared)
             _ = try await acquisition.waitForExpiry(leaseID: leaseID)
             try await fixture.settle(stage: "automatic-native-watchdog") { owner.retired }
@@ -52,10 +52,10 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
             fixture.before = { operation in
                 // Deliver the candidate Schedule before allowing the native Renew.
                 // Independent effect tasks otherwise make this ordering incidental.
-                if operation.type == "renewImmichLockedLiveAcquisition" {
+                if case .live(.renew) = try operation.lockedMediaEffect() {
                     await scheduled.wait()
                 }
-                if operation.type == "scheduleImmichLockedLiveAcquisitionExpiry" {
+                if case .live(.schedule) = try operation.lockedMediaEffect() {
                     let lease = try (operation.data ?? .null)["lease"].decode(ImmichLockedVideoAcquisitionLease.self)
                     if lease.leaseID == 1 {
                         throw CancellationError()
@@ -68,14 +68,14 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
             }
             fixture.after = { operation, response in
                 let manager = fixture.shell.immichLockedLiveAccess
-                if operation.type == "scheduleImmichLockedLiveAcquisitionExpiry" {
+                if case .live(.schedule) = try operation.lockedMediaEffect() {
                     let lease = try (operation.data ?? .null)["lease"].decode(ImmichLockedVideoAcquisitionLease.self)
                     if lease.leaseID == 2, scheduledOld == nil {
                         let owner = try XCTUnwrap(manager.owners.values.first { !$0.retired })
                         scheduledOld = try XCTUnwrap(owner.acquisition).completedLeaseID()
                         scheduled.release()
                     }
-                } else if operation.type == "renewImmichLockedLiveAcquisition" {
+                } else if case .live(.renew) = try operation.lockedMediaEffect() {
                     applied = try response.decode(ImmichLockedLiveRenewed.self).leaseID
                 }
             }
@@ -108,7 +108,7 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
                 }
             }
             fixture.after = { operation, response in
-                if operation.type == "renewImmichLockedLiveAcquisition" {
+                if case .live(.renew) = try operation.lockedMediaEffect() {
                     renewed = try response.decode(ImmichLockedLiveRenewed.self)
                     await acknowledgement.wait()
                     throw CancellationError() // Drop an actual CAS receipt; never substitute another lease/ACK.
@@ -129,7 +129,7 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
             try await fixture.settle(stage: "lost-ack-cleaned") { owner.released }
             XCTAssertNil(manager.currentAccess)
             XCTAssertNil(model.immichLocked.projection?.live)
-            XCTAssertTrue(fixture.deliveryFailures.contains("after:renewImmichLockedLiveAcquisition"))
+            XCTAssertTrue(fixture.deliveryFailures.contains("after:renewImmichLockedMediaAcquisition"))
             XCTAssertFalse(fixture.effects.contains("prepareImmichLockedLive"))
             XCTAssertFalse(fixture.effects.contains("publishImmichLockedLive"))
             XCTAssertEqual(fixture.server.mutationAttempts, 0)
@@ -161,9 +161,13 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
     }
 
     @MainActor private func withFixture(
+        briefLease: Bool = false,
         _ body: @MainActor (PrivateLiveManagerFixture, LibraryModel) async throws -> Void
     ) async throws {
         let fixture = try PrivateLiveManagerFixture()
+        if briefLease {
+            fixture.server.elevatePinBriefly()
+        }
         do {
             let model = try await fixture.start()
             try await body(fixture, model)

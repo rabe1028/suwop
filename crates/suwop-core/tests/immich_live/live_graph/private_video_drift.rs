@@ -90,9 +90,13 @@ fn hold(host: &mut Shell<'_>, core: &Core<Suwop>, point: Point) -> Result<Effect
             }
             (ShellOperation::ReadImmichLockedVideo { .. }, Point::AfterAcquisition)
             | (ShellOperation::PrepareImmichLockedVideo { .. }, Point::BeforeFinalApproval)
-            | (ShellOperation::InspectImmichLockedVideoStorage { .. }, Point::QuoteAfterClose) => {
-                true
-            }
+            | (
+                ShellOperation::InspectImmichLockedMediaStorage {
+                    inspection:
+                        suwop_core::immich_locked::media::LockedMediaInspection::Video { .. },
+                },
+                Point::QuoteAfterClose,
+            ) => true,
             _ => false,
         };
         if selected {

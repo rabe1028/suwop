@@ -65,25 +65,6 @@ impl SavedLibrary {
             })
             .collect()
     }
-
-    pub(crate) fn recorded_assets(&self) -> impl Iterator<Item = &StoredAsset> {
-        self.snapshots
-            .iter()
-            .flat_map(|s| &s.assets)
-            .chain(
-                self.receipts
-                    .iter()
-                    .flat_map(|r| r.source.iter().chain(&r.destination)),
-            )
-            .chain(self.pending_apple_trash.iter().flat_map(|o| &o.assets))
-            .chain(self.pending_uploads.iter().map(|u| &u.source))
-            .chain(self.upload_intents.iter().map(|u| &u.source))
-            .chain(
-                self.pending_edit_pastes
-                    .iter()
-                    .flat_map(|p| &p.before.assets),
-            )
-    }
 }
 
 /// Build exact current physical membership once; content-equivalent copies grant no access.
@@ -96,15 +77,11 @@ pub(crate) struct ContentAccess {
 }
 impl ContentAccess {
     pub(crate) fn new(state: &SavedLibrary) -> Self {
-        let snapshots: Vec<_> = state
-            .snapshots
-            .iter()
-            .filter(|s| s.provider == Provider::Apple && s.scope == state.apple_scope)
-            .collect();
         let mut visible = BTreeSet::new();
         let mut hidden = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
-        if let [snapshot] = snapshots.as_slice()
+        if let Some(snapshot) =
+            LibrarySnapshot::unique_in_scope(&state.snapshots, Provider::Apple, &state.apple_scope)
             && snapshot.access != ScanAccess::Unavailable
         {
             let mut seen = BTreeSet::new();
@@ -403,49 +380,6 @@ fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     asset.is_favorite = false;
     asset.inventory_complete = false;
     asset.deletion_blockers = vec!["可視性を確認できない写真です。".into()];
-}
-
-/// Remove sensitive tokens from stale operation text without losing generic recovery guidance.
-pub(crate) fn public_text(state: &SavedLibrary, text: &str) -> String {
-    let access = ContentAccess::new(state);
-    let mut result = text.to_owned();
-    for asset in state.recorded_assets().filter(|a| !access.visible(&a.key)) {
-        for token in std::iter::once(asset.name.as_str())
-            .chain(std::iter::once(asset.revision.as_str()))
-            .chain(asset.immich_parent_revision.as_deref())
-            .chain(asset.resources.iter().map(|r| r.name.as_str()))
-        {
-            if !token.is_empty() {
-                result = result.replace(token, "非公開の写真");
-            }
-        }
-        for token in [asset.latitude, asset.longitude]
-            .into_iter()
-            .flatten()
-            .map(|v| v.to_string())
-        {
-            result = result.replace(&token, "非公開");
-        }
-    }
-    if let Some(clipboard) = &state.edit_clipboard
-        && clipboard
-            .source_key
-            .as_ref()
-            .is_none_or(|key| !access.visible(key))
-        && !clipboard.source_name.is_empty()
-    {
-        result = result.replace(&clipboard.source_name, "非公開の写真");
-    }
-    for paste in &state.pending_edit_pastes {
-        if !access.visible(&paste.key) {
-            for file in &paste.before.files {
-                if !file.path.is_empty() {
-                    result = result.replace(&file.path, "非公開のファイル");
-                }
-            }
-        }
-    }
-    result
 }
 
 pub(crate) fn public_asset_name(state: &SavedLibrary, asset: &StoredAsset) -> String {

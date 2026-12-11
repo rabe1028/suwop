@@ -136,12 +136,7 @@ impl Runtime<'_> {
         self.ensure_connections([destination]).await?;
         let scope = match destination {
             Provider::Apple => self.state.apple_scope.clone(),
-            Provider::Immich => self
-                .session
-                .as_ref()
-                .ok_or("Immich に接続してください。")?
-                .scope
-                .clone(),
+            Provider::Immich => self.session()?.scope.clone(),
             Provider::Amazon => unreachable!(),
         };
         let mut records = Vec::new();

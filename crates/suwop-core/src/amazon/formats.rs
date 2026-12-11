@@ -15,7 +15,7 @@ pub fn check_resource(resource: &PhotoResource) -> Result<(), String> {
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let fail = |reason: &str| {
         format!(
-            "Amazon Photosに「{name}」を保存できません: {reason}。原本は残します。Apple PhotosまたはImmichを保存先に選んでください。"
+            "Amazon Photosに保存できない原本があります: {reason}。原本は残します。Apple PhotosまたはImmichを保存先に選んでください。"
         )
     };
     if name.is_empty()

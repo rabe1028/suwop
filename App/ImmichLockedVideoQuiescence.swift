@@ -3,26 +3,19 @@ import Foundation
 import SuwopShell
 
 extension ImmichLockedVideoNativeAccess {
-    /// Synchronous full-binding retirement, not a key-wide cancellation or quote-absence ACK.
     func retireCapturedPending(
         _ pending: ImmichLockedVideoPending,
         deadline: ContinuousClock.Instant,
         retryCleanup: Bool
     ) throws -> Task<Void, Error> {
         let binding = PrivateVideoBinding(pending)
-        if !capturedPendingRetirements.contains(binding) {
-            guard capturedPendingRetirements.count < 64
-            else { throw PrivateMediaConsumerRegistry.Failure.captureCapacity }
-            capturedPendingRetirements.append(binding)
+        return try consumerRegistry.retireCapturedPending(
+            binding, tombstones: &capturedPendingRetirements, deadline: deadline, retryCleanup: retryCleanup
+        ) {
+            guard let owner = consumerOwners.values.first(where: { $0.binding == binding }) else { return nil }
+            guard let handle = owner.handle else { throw PrivateMediaConsumerRegistry.Failure.unknownOwner }
+            return handle
         }
-        guard let owner = consumerOwners.values.first(where: { $0.binding == binding }) else {
-            // All effect lifetimes register before first await. A future queued Inspect
-            // is rejected by the exact tombstone before registration or original I/O.
-            return Task {}
-        }
-        guard let handle = owner.handle else { throw PrivateMediaConsumerRegistry.Failure.unknownOwner }
-        let join = try consumerRegistry.captureOwnerForCleanup(owner: handle, retryCleanup: retryCleanup)
-        return Task { @MainActor in try await join(deadline) }
     }
 
     func release(generation: Int64, retryCleanup: Bool = false) async throws {

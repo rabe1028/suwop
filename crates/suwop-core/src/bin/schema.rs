@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use std::io::Write;
 use suwop_core::{
-    app::{SavedLibrary, ShellFailure, ShellOperation, ViewModel},
+    app::{Event, SavedLibrary, ShellFailure, ShellOperation, ViewModel},
     domain::{AppleFacts, AppleImportPlan, TransferBundle},
     immich::{HttpRequest, HttpResponse},
     workflow::HashResult,
@@ -18,6 +18,11 @@ struct Protocol {
     collection_snapshot: suwop_core::albums::AlbumSnapshot,
     metadata_edit: suwop_core::metadata::MetadataEdit,
 
+    staged_image_ticket: suwop_core::staged_image::StagedImageTicket,
+    staged_image_authority_kind: suwop_core::staged_image::StagedImageAuthorityKind,
+    staged_image_release_scope: suwop_core::staged_image::StagedImageReleaseScope,
+    staged_image_result: suwop_core::staged_image::StagedImageResult,
+    scene_subsystem: suwop_core::app::SceneSubsystem,
     pair_image_ticket: suwop_core::immich_live_writes::PairImageTicket,
     pair_image_result: suwop_core::immich_live_writes::PairImageResult,
     live_resource_destination: suwop_core::immich_live_writes::LiveResourceDestination,
@@ -29,6 +34,11 @@ struct Protocol {
     amazon_response: suwop_core::amazon::Response,
     amazon_upload_submission: suwop_core::amazon::UploadSubmission,
     amazon_hash: suwop_core::amazon::Hash,
+    locked_media_inspection: suwop_core::immich_locked::media::LockedMediaInspection,
+    locked_media_ticket: suwop_core::immich_locked::media::LockedMediaTicket,
+    locked_media_pending: suwop_core::immich_locked::media::LockedMediaPending,
+    locked_media_quiescence: suwop_core::immich_locked::media::LockedMediaQuiescence,
+    locked_media_kind: suwop_core::immich_locked::media::LockedMediaKind,
     immich_locked_live_storage_facts: suwop_core::immich_locked::live::ImmichLockedLiveStorageFacts,
     immich_locked_live_read: suwop_core::immich_locked::live::ImmichLockedLiveRead,
     immich_locked_live_original: suwop_core::immich_locked::live::ImmichLockedLiveOriginal,
@@ -51,16 +61,10 @@ struct Protocol {
     embedding_job: suwop_core::analysis::EmbeddingJob,
     analysis_status: suwop_core::analysis::AnalysisStatus,
     similarity_hit: suwop_core::analysis::SimilarityHit,
-    ordinary_selected_image_ticket: suwop_core::ordinary_selected::OrdinarySelectedImageTicket,
-    ordinary_selected_image_result: suwop_core::ordinary_selected::OrdinarySelectedImageResult,
     immich_archive_prompt: suwop_core::immich_archive::ImmichArchivePrompt,
     immich_visibility_prompt: suwop_core::immich_visibility::ImmichVisibilityPrompt,
-    immich_locked_image_result: suwop_core::immich_locked::ImmichLockedImageResult,
-    immich_locked_image_ticket: suwop_core::immich_locked::ImmichLockedImageTicket,
     protected_scene_phase: suwop_core::protection::ProtectionScenePhase,
     protected_auth_result: suwop_core::protection::ProtectedAuthResult,
-    protected_image_result: suwop_core::protection::ProtectedImageResult,
-    protected_image_ticket: suwop_core::protection::ProtectedImageTicket,
     protected_challenge: suwop_core::protection::ProtectedChallenge,
 
     apple_visibility_inspection: suwop_core::apple_visibility::AppleVisibilityInspection,
@@ -69,6 +73,7 @@ struct Protocol {
     apple_visibility_result: suwop_core::apple_visibility::AppleVisibilityResult,
     state: SavedLibrary,
     view: ViewModel,
+    presentation_invalidations: suwop_core::presentation::PresentationInvalidations,
     apple: AppleFacts,
     import: AppleImportPlan,
     bundle: TransferBundle,
@@ -132,6 +137,33 @@ fn shell_operation_tags() -> Result<(Vec<String>, Vec<String>), &'static str> {
     Ok((kinds, completion_effects))
 }
 
+fn session_drain_policy() -> Result<std::collections::BTreeMap<String, &'static str>, &'static str>
+{
+    let events = schemars::schema_for!(Event);
+    let variants = events.as_value()["oneOf"]
+        .as_array()
+        .ok_or("Expected a tagged event schema")?;
+    variants
+        .iter()
+        .filter_map(|variant| {
+            variant
+                .get("x-suwop-session-drain")
+                .map(|policy| (variant, policy))
+        })
+        .map(|(variant, policy)| {
+            let tag = variant["properties"]["type"]["const"]
+                .as_str()
+                .ok_or("Missing session command tag")?;
+            let policy = match policy.as_str() {
+                Some("independent") => "independent",
+                Some("independentWithMedia") => "independentWithMedia",
+                _ => return Err("Unknown session command drain policy"),
+            };
+            Ok((tag.to_owned(), policy))
+        })
+        .collect()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut schema = schemars::schema_for!(Protocol);
     let (kinds, completion_effects) = shell_operation_tags()?;
@@ -142,6 +174,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     schema.insert(
         "x-suwop-completion-effects".into(),
         serde_json::to_value(completion_effects)?,
+    );
+    schema.insert(
+        "x-suwop-session-drain-policy".into(),
+        serde_json::to_value(session_drain_policy()?)?,
     );
     std::io::stdout().write_all(serde_json::to_string_pretty(&schema)?.as_bytes())?;
     Ok(())

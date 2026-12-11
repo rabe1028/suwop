@@ -82,6 +82,12 @@ custom_rules:
     regex: '\.requestContentEditingInput\s*\([^)]*\)\s*\{(?!\s*@Sendable\b)'
     message: 'PhotoKit editing input callbacks must explicitly use @Sendable, without inheriting MainActor.'
     severity: error
+  user_facing_error_text:
+    included: '/(App|Sources/SuwopShell)/'
+    excluded: '/(Tests|VRT|NativeAcceptance)/'
+    regex: '\.localizedDescription\b'
+    message: 'Use error.userFacingMessage: Foundation and PhotoKit descriptions can embed file names.'
+    severity: error
   no_force_sendable:
     regex: '@unchecked\s+Sendable'
     message: 'Use checked isolation, or document a narrow adapter exception in this configuration.'

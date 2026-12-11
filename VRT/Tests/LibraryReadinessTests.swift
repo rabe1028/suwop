@@ -35,12 +35,14 @@ final class LibraryReadinessTests: XCTestCase {
         }
         // The view is published before the initialization effects finish.
         XCTAssertNotNil(model.view)
+        XCTAssertFalse(model.libraryReady)
         XCTAssertFalse(model.settled)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(waited)
         effects.firstSave?.resume()
         effects.firstSave = nil
         await waiter.value
+        XCTAssertTrue(model.libraryReady)
         XCTAssertTrue(model.settled)
         XCTAssertNil(model.errorMessage)
     }

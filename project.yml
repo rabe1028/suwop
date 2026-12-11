@@ -179,6 +179,7 @@ targets:
       - path: VRT/Host/ImmichLockedPhotoFixture.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
       - path: VRT/Tests/AppleTrashCompletionTests.swift
+      - path: VRT/Tests/BoundedJoinTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift
       - path: VRT/Tests/CollectionSubmissionTests.swift
       - path: VRT/Tests/ConnectionTitleTests.swift
@@ -212,6 +213,7 @@ targets:
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
+      - path: VRT/Tests/StagedRasterAuthorityTests.swift
       - path: VRT/Tests/TransferSubmissionTests.swift
     dependencies:
       - target: SuwopHostLogicSupport
@@ -527,6 +529,8 @@ targets:
       - path: App/ImmichLockedVideoSurface.swift
       - path: App/PrivateVideoAcquisition.swift
       - path: App/PrivateMediaAcquisition.swift
+      - path: App/PrivateMediaFiles.swift
+      - path: App/BoundedJoin.swift
       - path: App/PrivateMediaConsumerRegistry.swift
       - path: App/PrivateVideoBinding.swift
       - path: App/PrivateVideoAllocation.swift
@@ -593,6 +597,8 @@ targets:
       - path: App/PrivateLivePhotoKitRequest.swift
       - path: App/PrivateLivePreparedRegistry.swift
       - path: App/PrivateMediaAcquisition.swift
+      - path: App/PrivateMediaFiles.swift
+      - path: App/BoundedJoin.swift
       - path: App/PrivateMediaConsumerRegistry.swift
       - path: App/PrivateMediaAllocationTypes.swift
       - path: App/PrivateMediaAllocationLedger.swift
@@ -653,6 +659,8 @@ targets:
       - path: App/PrivateLivePhotoKitRequest.swift
       - path: App/PrivateLivePreparedRegistry.swift
       - path: App/PrivateMediaAcquisition.swift
+      - path: App/PrivateMediaFiles.swift
+      - path: App/BoundedJoin.swift
       - path: App/PrivateMediaConsumerRegistry.swift
       - path: App/PrivateMediaAllocationTypes.swift
       - path: App/PrivateMediaAllocationLedger.swift

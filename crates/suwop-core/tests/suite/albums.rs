@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use suwop_core::{
     albums::{
         AlbumAction, AlbumEdit, AlbumKey, AlbumMembershipExpectation, AlbumPermissions,
-        AlbumSnapshot, StoredAlbum,
+        AlbumSnapshot, AlbumView, StoredAlbum,
     },
     app::{
         ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
@@ -12,10 +12,19 @@ use suwop_core::{
     },
     domain::{
         AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
+        UnifiedPhoto,
     },
     immich::{Asset, HttpRequest, HttpResponse, Session, Version},
     trash::{AppleTrashOperation, AppleTrashOutcome},
 };
+
+pub(super) fn views(
+    snapshots: &[AlbumSnapshot],
+    photos: &[UnifiedPhoto],
+    libraries: &[LibrarySnapshot],
+) -> Vec<AlbumView> {
+    suwop_core::albums::views_for_picker(snapshots, photos, libraries, None)
+}
 
 fn photo_key() -> AssetKey {
     AssetKey {
@@ -288,7 +297,7 @@ fn same_named_albums_remain_separate_and_unavailable_snapshots_are_read_only() -
     first.access = ScanAccess::Unavailable;
     second.scope = "different".into();
     second.albums[0].key.scope.clone_from(&second.scope);
-    let views = suwop_core::albums::views(&[first, second], &[], &[]);
+    let views = views(&[first, second], &[], &[]);
     assert_eq!(views.len(), 2);
     assert_ne!(views[0].album.key, views[1].album.key);
     assert!(views.iter().any(|a| !a.album.permissions.delete));
@@ -446,7 +455,10 @@ impl RemoteAlbum {
     }
 }
 
-fn fenced_remote_album(members: Vec<String>) -> Result<(Core<Suwop>, Native), String> {
+fn fenced_remote_album(
+    members: Vec<String>,
+    configure_catalogs: impl FnOnce(&mut Vec<LibrarySnapshot>),
+) -> Result<(Core<Suwop>, Native), String> {
     let mut state = fixture_state();
     let mut original = state.snapshots[0].assets[0].clone();
     original.resources = vec![PhotoResource {
@@ -480,6 +492,7 @@ fn fenced_remote_album(members: Vec<String>) -> Result<(Core<Suwop>, Native), St
         access: ScanAccess::Full,
         scanned_at: Some(1.0),
     });
+    configure_catalogs(&mut state.snapshots);
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -528,6 +541,55 @@ fn remote_edit(action: AlbumAction, keys: Vec<AssetKey>, title: Option<&str>) ->
 }
 
 #[test]
+fn adding_to_an_album_admits_a_limited_catalog() -> Result<(), String> {
+    let (core, mut native) = fenced_remote_album(vec![COUNTERPART.into()], |catalogs| {
+        catalogs[1].access = ScanAccess::Limited;
+    })?;
+    native.run(
+        &core,
+        remote_edit(AlbumAction::Add, vec![remote_key(UNRELATED)], None),
+    )?;
+    let view = core.view();
+    assert_eq!(view.error, None);
+    assert_eq!(native.writes, 1);
+    assert_eq!(native.persists, 1);
+    assert!(
+        view.state.albums.iter().flat_map(|s| &s.albums).any(|a| {
+            a.key.album_id == REMOTE_ALBUM && a.members.contains(&remote_key(UNRELATED))
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn adding_to_an_album_rejects_ambiguous_catalogs_and_duplicate_records() -> Result<(), String> {
+    for duplicate_snapshot in [true, false] {
+        let (core, mut native) = fenced_remote_album(vec![COUNTERPART.into()], |catalogs| {
+            if duplicate_snapshot {
+                let mut duplicate = catalogs[1].clone();
+                duplicate.access = ScanAccess::Unavailable;
+                duplicate.assets.clear();
+                catalogs.push(duplicate);
+            } else {
+                let duplicate = catalogs[1].assets[1].clone();
+                catalogs[1].assets.push(duplicate);
+            }
+        })?;
+        native.run(
+            &core,
+            remote_edit(AlbumAction::Add, vec![remote_key(UNRELATED)], None),
+        )?;
+        assert_eq!(
+            core.view().error.as_deref(),
+            Some("選択した写真を確認できません。一覧を更新してください。")
+        );
+        assert_eq!(native.writes, 0);
+        assert_eq!(native.persists, 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn pending_apple_delete_allows_album_only_edits_and_unrelated_members() -> Result<(), String> {
     for action in [
         AlbumAction::Rename,
@@ -539,7 +601,7 @@ fn pending_apple_delete_allows_album_only_edits_and_unrelated_members() -> Resul
         if matches!(action, AlbumAction::Remove) {
             members.push(UNRELATED.into());
         }
-        let (core, mut native) = fenced_remote_album(members)?;
+        let (core, mut native) = fenced_remote_album(members, |_| {})?;
         let before = serde_json::to_value(core.view().state).map_err(|e| e.to_string())?;
         let keys = if matches!(action, AlbumAction::Add | AlbumAction::Remove) {
             vec![remote_key(UNRELATED)]
@@ -585,7 +647,7 @@ fn pending_apple_delete_still_fences_target_album_members_and_owner_changes() ->
         } else {
             vec![]
         };
-        let (core, mut native) = fenced_remote_album(members)?;
+        let (core, mut native) = fenced_remote_album(members, |_| {})?;
         let before = serde_json::to_value(core.view().state).map_err(|e| e.to_string())?;
         native.run(
             &core,
@@ -604,7 +666,7 @@ fn pending_apple_delete_still_fences_target_album_members_and_owner_changes() ->
             before
         );
     }
-    let (core, mut native) = fenced_remote_album(vec![COUNTERPART.into()])?;
+    let (core, mut native) = fenced_remote_album(vec![COUNTERPART.into()], |_| {})?;
     native.remote.as_mut().ok_or("missing remote album")?.owner = UNRELATED.into();
     native.run(
         &core,
@@ -747,6 +809,37 @@ fn indexed_album_members_preserve_album_order_and_candidate_authority() {
 }
 
 #[test]
+fn album_picker_requires_unique_readable_catalog_records() {
+    use crux_core::App;
+    let state = fixture_state();
+    let photos = Suwop
+        .view(&Model {
+            state: state.clone(),
+            ready: true,
+            ..Model::default()
+        })
+        .photos;
+    let candidates = |libraries: &[LibrarySnapshot]| {
+        suwop_core::albums::views_for_picker(&state.albums, &photos, libraries, Some(&album().key))
+            .remove(0)
+            .candidates
+    };
+    let mut limited = state.snapshots[0].clone();
+    limited.access = ScanAccess::Limited;
+    let visible = candidates(std::slice::from_ref(&limited));
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].key, photo_key());
+
+    let mut unavailable = limited.clone();
+    unavailable.access = ScanAccess::Unavailable;
+    assert!(candidates(std::slice::from_ref(&unavailable)).is_empty());
+    assert!(candidates(&[limited.clone(), unavailable]).is_empty());
+
+    limited.assets.push(limited.assets[0].clone());
+    assert!(candidates(&[limited]).is_empty());
+}
+
+#[test]
 #[ignore = "explicit local performance comparison"]
 fn indexed_album_large_library_comparison() -> Result<(), std::io::Error> {
     use crux_core::App;
@@ -801,7 +894,7 @@ fn indexed_album_large_library_comparison() -> Result<(), std::io::Error> {
         .collect();
     let before_seconds = start.elapsed().as_secs_f64();
     let start = Instant::now();
-    let after = suwop_core::albums::views(&state.albums, &photos, &state.snapshots);
+    let after = views(&state.albums, &photos, &state.snapshots);
     let after_seconds = start.elapsed().as_secs_f64();
     assert_eq!(
         before,

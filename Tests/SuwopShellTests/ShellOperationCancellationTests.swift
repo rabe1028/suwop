@@ -4,7 +4,7 @@ import Testing
 @Test @MainActor func cancelledShellOperationsUseTheGeneratedPolicy() async throws {
     for (type, completes) in [
         ("releaseImportStaging", true),
-        ("releaseImmichLockedVideos", true),
+        ("releaseImmichLockedMediaGeneration", true),
         ("randomId", false),
     ] {
         let operation = try JSONValue.object(["type": .string(type)]).decode(ShellOperation.self)

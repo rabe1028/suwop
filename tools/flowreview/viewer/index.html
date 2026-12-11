@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow review</title>
+<style>{{FLOWREVIEW_STYLE}}</style>
+</head>
+<body>
+<header><div class="brand"><span class="mark" aria-hidden="true">↗</span> flowreview</div><div id="profiles" role="group" aria-label="Capture profile" hidden></div><div id="revision"></div></header>
+<main>
+<nav aria-label="Breadcrumb"><button id="home" type="button">Context map</button><span id="crumb"></span></nav>
+<div class="heading"><div><h1 id="title">Context map</h1><p id="stats"></p></div>
+<label id="picker" hidden>Inspect <select id="items"></select></label></div>
+<div id="workspace">
+<section class="diagram" aria-label="Transition graph"><div id="scroll" tabindex="0"><svg id="graph" aria-label="Interactive flow graph"></svg></div>
+<div class="legend"><span class="same">Same</span><span class="changed">Changed</span><span class="inconclusive">Inconclusive</span><span class="missing">Unreached</span><span class="removed">Removed</span></div></section>
+<section id="detail" aria-label="Comparison detail" tabindex="-1" hidden></section></div>
+<details id="runs"><summary>All arrival checks</summary><div id="all-checks"></div></details>
+</main>
+<script type="application/json" id="data">{{FLOWREVIEW_DATA}}</script>
+<script>{{FLOWREVIEW_SCRIPT}}</script>
+</body></html>

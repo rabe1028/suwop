@@ -183,15 +183,6 @@ pub fn validate_snapshot(
     validate_collections(snapshot)
 }
 
-#[must_use]
-pub fn views(
-    snapshots: &[AlbumSnapshot],
-    photos: &[UnifiedPhoto],
-    libraries: &[LibrarySnapshot],
-) -> Vec<AlbumView> {
-    views_for_picker(snapshots, photos, libraries, None)
-}
-
 /// Candidate inventories are materialized only for the currently open picker.
 #[must_use]
 pub fn views_for_picker(
@@ -209,11 +200,6 @@ pub fn views_for_picker(
                 .push(position);
         }
     }
-    let current: BTreeSet<_> = libraries
-        .iter()
-        .filter(|s| s.access != ScanAccess::Unavailable)
-        .flat_map(|s| s.assets.iter().map(|a| &a.key))
-        .collect();
     let mut result = Vec::new();
     for snapshot in snapshots {
         for album in &snapshot.albums {
@@ -237,14 +223,16 @@ pub fn views_for_picker(
             if picker == Some(&album.key)
                 && album.permissions.add
                 && snapshot.access == ScanAccess::Full
+                && let Some(library) = LibrarySnapshot::readable_in_scope(
+                    libraries,
+                    album.key.provider,
+                    &album.key.scope,
+                )
             {
+                let current = library.unique_assets(|key| !members.contains(key));
                 for photo in photos {
                     for asset in &photo.assets {
-                        if asset.key.provider == album.key.provider
-                            && asset.key.scope == album.key.scope
-                            && current.contains(&asset.key)
-                            && !members.contains(&asset.key)
-                        {
+                        if current.contains_key(&asset.key) {
                             candidates.push(AlbumCandidate {
                                 photo_id: crate::browser::photo_id(photo),
                                 key: asset.key.clone(),

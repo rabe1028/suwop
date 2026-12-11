@@ -1,5 +1,8 @@
 use crux_core::Core;
 use serde_json::{Value, json};
+use suwop_core::staged_image::{
+    StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
+};
 use suwop_core::{
     app::{
         ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
@@ -91,6 +94,7 @@ struct Shell {
     lock_fail: bool,
     logout_fail: bool,
     stages: usize,
+    mismatch_publication: bool,
     releases: Vec<String>,
 }
 impl Shell {
@@ -171,20 +175,47 @@ impl Shell {
                 };
                 Ok(json!({"status":200,"body":body}))
             }
-            ShellOperation::ReadImmichLockedImage { ticket } => {
+            ShellOperation::ReadStagedImage { .. }
+            | ShellOperation::PublishStagedImage { .. }
+            | ShellOperation::ReleaseStagedImage { .. } => self.raster_response(op),
+            ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
+            | ShellOperation::ScheduleImmichLockedExpiry { .. }
+            | ShellOperation::ScheduleImmichLockedCheck { .. } => Ok(Value::Null),
+            _ => Err("unexpected ordinary/native mutation".into()),
+        }
+    }
+    fn raster_response(&mut self, op: &ShellOperation) -> Result<Value, String> {
+        match op {
+            ShellOperation::ReadStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+            } => {
                 self.stages += 1;
                 Ok(json!({"requestID":ticket.request_id,"stagedID":format!("stage{}",self.stages)}))
             }
-            ShellOperation::PublishImmichLockedImage { ticket, staged_id } => {
-                Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id}))
-            }
-            ShellOperation::ReleaseImmichLockedImage { staged_id } => {
+            ShellOperation::PublishStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+                staged_id,
+            } => Ok(json!({
+                "requestID":ticket.request_id,
+                "stagedID": if self.mismatch_publication { "unrelated-stage" } else { staged_id },
+            })),
+            ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                staged_id,
+            } => {
                 self.releases.push(staged_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ScheduleImmichLockedCheck { .. } => Ok(Value::Null),
             _ => Err("unexpected ordinary/native mutation".into()),
         }
     }
@@ -192,7 +223,8 @@ impl Shell {
         if matches!(event, Event::OpenImmichLocked { .. }) {
             self.drain(
                 c,
-                c.process_event(Event::ImmichLockedSceneChanged {
+                c.process_event(Event::SceneChanged {
+                    subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                     scene_id: SCENE.into(),
                     phase: suwop_core::protection::ProtectionScenePhase::Active,
                 }),
@@ -264,6 +296,32 @@ fn dedicated_session_never_enters_ordinary_projection_or_persistence() -> Result
     let view = serde_json::to_string(&c.view()).map_err(|_| "serialize")?;
     assert!(!view.contains("PRIVATE-LOCKED"));
     assert!(!view.contains(ASSET));
+    assert_eq!(
+        c.view().immich_locked_view.remote_lock_confirmed,
+        Some(true)
+    );
+    Ok(())
+}
+#[test]
+fn gallery_browse_keeps_locked_access_but_apple_changes_revoke_it() -> Result<(), String> {
+    let c = core(false);
+    let mut shell = Shell::default();
+    shell.run(&c, open(GRANT))?;
+    shell.run(&c, image())?;
+    assert!(c.view().immich_locked_view.image.is_some());
+
+    shell.run(
+        &c,
+        Event::Browse {
+            options: suwop_core::browser::BrowserOptions::default(),
+        },
+    )?;
+    assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Open);
+    assert!(c.view().immich_locked_view.image.is_some());
+
+    shell.run(&c, Event::AppleChanged)?;
+    assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Locked);
+    assert!(c.view().immich_locked_view.image.is_none());
     assert_eq!(
         c.view().immich_locked_view.remote_lock_confirmed,
         Some(true)
@@ -345,17 +403,41 @@ fn lost_elevation_before_and_after_staging_never_publishes_and_releases_exact_st
     Ok(())
 }
 #[test]
+fn mismatched_raster_publication_releases_the_requested_stage_and_closes_the_grant()
+-> Result<(), String> {
+    let c = core(false);
+    let mut shell = Shell {
+        mismatch_publication: true,
+        ..Shell::default()
+    };
+    shell.run(&c, open(GRANT))?;
+    shell.run(&c, image())?;
+
+    let view = c.view().immich_locked_view;
+    assert_eq!(view.state, ImmichLockedState::Locked);
+    assert!(view.image.is_none());
+    assert_eq!(shell.releases, ["stage1"]);
+    Ok(())
+}
+
+#[test]
 fn stale_login_response_is_cleaned_up_and_cannot_reopen_closed_surface() -> Result<(), String> {
     let c = core(false);
     let mut s = Shell::default();
     s.run(
         &c,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },
     )?;
     let mut effects = c.process_event(open(GRANT));
+    let connecting = c.view().immich_locked_view;
+    assert_eq!(connecting.state, ImmichLockedState::Connecting);
+    assert!(connecting.scene_id.is_none());
+    assert!(connecting.grant_id.is_none());
+    assert!(connecting.entries.is_none());
     let Effect::Io(mut preflight) = effects.remove(0);
     let value = s.respond(&preflight.operation)?;
     effects.extend(
@@ -375,7 +457,8 @@ fn stale_login_response_is_cleaned_up_and_cannot_reopen_closed_surface() -> Resu
     let Effect::Io(mut request) = effects.remove(index);
     s.run(
         &c,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Background,
         },
@@ -435,11 +518,10 @@ fn lease_renewal_ignores_old_timer_and_current_expiry_revokes_locally_even_if_lo
             lease_id: new.lease_id,
         },
     )?;
-    assert_eq!(c.view().immich_locked_view.state, ImmichLockedState::Locked);
-    assert_eq!(
-        c.view().immich_locked_view.remote_lock_confirmed,
-        Some(false)
-    );
+    let locked = c.view().immich_locked_view;
+    assert_eq!(locked.state, ImmichLockedState::Locked);
+    assert_eq!(locked.lease_id, new.lease_id);
+    assert_eq!(locked.remote_lock_confirmed, Some(false));
     assert!(s.paths.contains(&"auth/logout".into()));
     Ok(())
 }
@@ -455,14 +537,16 @@ fn inactive_scene_rejects_queued_open_without_credentials_or_server_side_session
         let mut s = Shell::default();
         s.run(
             &c,
-            Event::ImmichLockedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                 scene_id: SCENE.into(),
                 phase: suwop_core::protection::ProtectionScenePhase::Active,
             },
         )?;
         s.run(
             &c,
-            Event::ImmichLockedSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                 scene_id: SCENE.into(),
                 phase,
             },
@@ -581,7 +665,8 @@ fn cancelled_late_login_cleanup_reports_truth_and_never_overwrites_newer_grant()
             };
             s.run(
                 &c,
-                Event::ImmichLockedSceneChanged {
+                Event::SceneChanged {
+                    subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                     scene_id: SCENE.into(),
                     phase: suwop_core::protection::ProtectionScenePhase::Active,
                 },

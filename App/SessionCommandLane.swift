@@ -11,52 +11,27 @@ import SuwopShell
             runtimeIsCurrent() && (revocation || isCurrent())
         }
 
-        func resolve(
-            _ request: EffectRequest,
-            runtime: RustRuntime,
-            failureMessage: String,
-            execute: @MainActor (ShellOperation) async throws -> JSONValue
-        ) async throws -> [EffectRequest] {
-            try await runtime.requireCurrent(request)
-            guard let operation = request.effect["Io"] else { throw CancellationError() }
-            let value: JSONValue?
-            let failure: ShellFailure?
-            do {
-                if !revocation, !isCurrent(), !Self.isRemoteCleanup(operation) {
-                    try operation.checkCancellation(revoked: true)
-                }
-                value = try await execute(operation)
-                failure = nil
-            } catch {
-                value = nil
-                failure = error is CancellationError ? .cancelled : .failed(failureMessage)
+        func checkExecution(of operation: ShellOperation) throws {
+            if !revocation, !isCurrent(), !Self.isRemoteCleanup(operation) {
+                try operation.checkCancellation(revoked: true)
             }
-            return try await runtime.resolve(request, value: value, error: failure)
         }
 
-        func drain(
-            _ initial: [EffectRequest],
-            runtime: RustRuntime,
-            failureMessage: String,
-            execute: @MainActor (ShellOperation) async throws -> JSONValue,
-            synchronize: @MainActor () async -> Void
+        func publishSnapshot(
+            from runtime: RustRuntime?,
+            publish: @MainActor (RuntimeSnapshot) -> Void,
+            receive: @MainActor (RuntimeSnapshot) -> Void
         ) async throws {
-            var requests = initial
-            while !requests.isEmpty {
-                let request = requests.removeFirst()
-                requests += try await resolve(
-                    request,
-                    runtime: runtime,
-                    failureMessage: failureMessage,
-                    execute: execute
-                )
-                await synchronize()
-            }
+            guard isCurrent(), let runtime else { return }
+            let snapshot = try await runtime.presentationSnapshot()
+            guard isCurrent() else { return }
+            publish(snapshot)
+            receive(snapshot)
         }
 
         private static func isRemoteCleanup(_ operation: ShellOperation) -> Bool {
             // A late locked-library login can still return a token that must be locked and logged out.
-            guard operation.type == "http", operation.data?["method"].string == "POST",
+            guard operation.kind == .http, operation.data?["method"].string == "POST",
                   let url = operation.data?["url"].string else { return false }
             return url.hasSuffix("/auth/session/lock") || url.hasSuffix("/auth/logout")
         }

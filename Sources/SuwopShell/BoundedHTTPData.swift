@@ -4,13 +4,13 @@ import Foundation
 // Continuations and native task cancellation are invoked only after unlocking.
 // swiftlint:disable:next no_force_sendable
 public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    public struct LimitExceeded: LocalizedError {
+    public struct LimitExceeded: UserFacingError {
         public var errorDescription: String? {
             "HTTP 応答がサイズ上限を超えています。"
         }
     }
 
-    public struct DownloadLimitExceeded: LocalizedError {
+    public struct DownloadLimitExceeded: UserFacingError {
         public var errorDescription: String? {
             "HTTP ダウンロードがサイズ上限を超えています。"
         }

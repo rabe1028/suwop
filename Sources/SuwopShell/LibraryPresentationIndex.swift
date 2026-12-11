@@ -12,7 +12,6 @@ public struct LibraryPresentationIndex: Sendable {
     public let visibleRows: [Row]
     public let visiblePhotos: [UnifiedPhoto]
     public let visiblePositions: [String: Int]
-    public let assetKeys: Set<AssetKey>
     public let selectedPhotoIDs: Set<String>
     public let operationKeys: Set<AssetKey>
     public let organizationRevisions: [AssetKey: String]
@@ -35,7 +34,6 @@ public struct LibraryPresentationIndex: Sendable {
             }
         }
         catalogPositions = positions
-        assetKeys = Set(positions.keys)
         var albums: [AlbumKey: (photos: [UnifiedPhoto], positions: [String: Int])] = [:]
         for album in view.albums where albums[album.album.key] == nil {
             let members = album.photoIDs.compactMap { byID[$0] }

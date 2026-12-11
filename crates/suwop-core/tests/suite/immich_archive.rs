@@ -1,5 +1,6 @@
 use crux_core::Core;
 use serde_json::{Value, json};
+use suwop_core::app::PersistenceUncertainty;
 use suwop_core::{
     app::{
         ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
@@ -144,7 +145,10 @@ impl Shell {
             ShellOperation::DrainCapturedPrivateMedia { capture_id, .. } => {
                 Ok(json!({"captureID":capture_id,"cancelledBeforeCapture":false}))
             }
-            ShellOperation::QuiesceImmichLockedLive { pending, .. } => {
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { pending },
+                ..
+            } => {
                 if pending.is_some() {
                     return Err("unexpected native pair in ordinary fixture".into());
                 }
@@ -296,7 +300,8 @@ fn started(m: Model) -> Result<(Core<Suwop>, Shell), String> {
     };
     s.run(
         &c,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },
@@ -507,9 +512,9 @@ fn ordinary_history_inspect_and_recovery_cannot_change_locked_journal() -> Resul
         selected_observation: None,
     };
     m.state.immich_visibility_operations.push(op);
-    m.immich_archive.uncertain = true;
-    m.immich_visibility.persistence_uncertain = true;
-    m.immich_visibility.message = Some("PIN-only-status".into());
+    m.set_persistence_uncertain(PersistenceUncertainty::ImmichArchive, true);
+    m.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
+    m.immich_durable.visibility.message = Some("PIN-only-status".into());
     let before = serde_json::to_value(&m.state).map_err(|e| e.to_string())?;
     let (c, mut s) = started(m)?;
     assert_eq!(
@@ -590,7 +595,8 @@ fn uncertain_archive_recovery_accepts_before_or_desired_and_retains_proof_on_fai
         )?;
         s.run(
             &c,
-            Event::ImmichArchiveSceneChanged {
+            Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
                 scene_id: OTHER_SCENE.into(),
                 phase: ProtectionScenePhase::Active,
             },
@@ -748,6 +754,48 @@ fn indeterminate_intent_disables_hint_until_exact_state_recovery() -> Result<(),
 }
 
 #[test]
+fn archive_and_transfer_offers_match_dispatch_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (ImmichVisibility, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        let mut m = model()?;
+        m.set_persistence_uncertain(reason, true);
+        let (c, _) = started(m)?;
+        let view = c.view();
+        assert_eq!(view.can_transfer, !denied, "{reason:?}");
+        assert_eq!(
+            view.immich_archive_actions[0].to.is_none(),
+            denied,
+            "{reason:?}"
+        );
+        assert_eq!(
+            c.process_event(prepare(ID, ImmichArchiveDestination::Archive))
+                .is_empty(),
+            denied,
+            "{reason:?}"
+        );
+        let mut m = model()?;
+        m.set_persistence_uncertain(reason, true);
+        let c = Core::new_with(Suwop, m);
+        let _effects = c.process_event(Event::CopyTo {
+            keys: vec![key()],
+            destination: Provider::Apple,
+            intent: suwop_core::domain::TransferIntent::Copy,
+            id: ID.into(),
+            now: 1.0,
+        });
+        assert_eq!(c.view().busy, !denied, "{reason:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_validation()
 -> Result<(), String> {
     for ready in [false, true] {
@@ -758,7 +806,8 @@ fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_valida
         }
         let c = Core::new_with(Suwop, m);
         assert!(
-            c.process_event(Event::ImmichArchiveSceneChanged {
+            c.process_event(Event::SceneChanged {
+                subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
                 scene_id: SCENE.into(),
                 phase: ProtectionScenePhase::Active,
             })
@@ -845,7 +894,8 @@ fn other_scene_lifecycle_and_busy_open_cannot_revoke_held_confirmation() -> Resu
     let (c, mut s) = started(model()?)?;
     let generation = c.view().immich_archive_view.generation;
     s.confirmation_events = vec![
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: OTHER_SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },
@@ -858,7 +908,8 @@ fn other_scene_lifecycle_and_busy_open_cannot_revoke_held_confirmation() -> Resu
             operation_id: "88888888-8888-4888-8888-888888888888".into(),
             scene_id: OTHER_SCENE.into(),
         },
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: OTHER_SCENE.into(),
             phase: ProtectionScenePhase::Inactive,
         },
@@ -878,7 +929,8 @@ fn other_scene_lifecycle_and_busy_open_cannot_revoke_held_confirmation() -> Resu
 #[test]
 fn owner_background_revokes_confirmation_and_rejects_late_open() -> Result<(), String> {
     let (c, mut s) = started(model()?)?;
-    s.confirmation_events = vec![Event::ImmichArchiveSceneChanged {
+    s.confirmation_events = vec![Event::SceneChanged {
+        subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
         scene_id: SCENE.into(),
         phase: ProtectionScenePhase::Background,
     }];
@@ -900,7 +952,8 @@ fn explicit_idle_claim_and_close_require_fresh_open_without_faking_lifecycle() -
     let (c, mut s) = started(model()?)?;
     s.run(
         &c,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: OTHER_SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },

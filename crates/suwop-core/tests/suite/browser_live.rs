@@ -1,6 +1,7 @@
+use super::browser::browse;
 use serde_json::json;
 use suwop_core::{
-    browser::{BrowserOptions, PhotoFilter, browse},
+    browser::{BrowserOptions, PhotoFilter},
     domain::{LibrarySnapshot, Provider, ScanAccess, catalog},
     immich::Asset,
 };

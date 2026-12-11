@@ -53,7 +53,11 @@ import XCTest
         writes += 1
         order.append("delete")
         if outcome == .lost {
-            throw SuwopError("lost native response for \(asset.name)")
+            throw NSError(
+                domain: "PHPhotosErrorDomain",
+                code: 3300,
+                userInfo: [NSLocalizedDescriptionKey: "lost native response for \(asset.name)"]
+            )
         }
         return try .from(AppleTrashResult(
             applied: outcome == .applied,
@@ -130,9 +134,8 @@ final class AppleTrashCompletionTests: XCTestCase {
             if outcome == .applied {
                 XCTAssertNil(model.errorMessage)
             } else {
-                // The unresolved deletion has already removed the photo from the
-                // public catalog. Rust redacts its filename before projecting the error.
-                let diagnostic = outcome == .rejected ? "native rejected" : "lost native response for 非公開の写真"
+                // PhotoKit's description names the file, which the public catalog no longer shows.
+                let diagnostic = outcome == .rejected ? "native rejected" : "処理を完了できませんでした（PHPhotosErrorDomain 3300）。"
                 XCTAssertEqual(effects.errorDuringRefresh, diagnostic)
                 XCTAssertEqual(model.errorMessage, diagnostic)
                 XCTAssertTrue(model.showAppleTrash)

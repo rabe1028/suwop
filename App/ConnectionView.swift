@@ -239,7 +239,7 @@ struct ConnectionView: View {
             do {
                 let account = try await NativeKeychainRead.run { try AmazonCredentials.unambiguousSavedAccount() }
                 model.configureAmazon(account)
-            } catch { amazonError = error.localizedDescription }
+            } catch { amazonError = error.userFacingMessage }
         }
     }
 
@@ -250,7 +250,7 @@ struct ConnectionView: View {
             defer { loadingSavedKey = false }
             do {
                 key = try await NativeKeychainRead.run { try Credentials.read(account) }
-            } catch { keyError = error.localizedDescription }
+            } catch { keyError = error.userFacingMessage }
         }
     }
 }

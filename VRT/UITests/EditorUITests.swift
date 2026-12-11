@@ -7,18 +7,15 @@ final class EditorUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         let exposure = app.sliders["photoColor-exposure"]
-        XCTAssertTrue(exposure.waitForExistence(timeout: 10))
+        XCTAssertTrue(exposure.waitUntilPresent(timeout: 10))
         let save = app.buttons["savePhotoEdit"]
         XCTAssertFalse(save.isEnabled)
-        diagnostics("before-readiness", app: app, exposure: exposure, save: save)
         guard waitReady(app: app, exposure: exposure) else {
             diagnostics("initial-readiness-failed", app: app, exposure: exposure, save: save)
             XCTFail("Exposure must be enabled, hittable and rendered before its single adjustment")
             return
         }
-        diagnostics("before-adjustment", app: app, exposure: exposure, save: save)
         exposure.adjust(toNormalizedSliderPosition: 0.75)
-        diagnostics("after-single-adjustment", app: app, exposure: exposure, save: save)
         guard waitEnabled(save) else {
             diagnostics("adjustment-not-committed", app: app, exposure: exposure, save: save)
             XCTFail("The exposure adjustment did not produce a savable draft")
@@ -34,14 +31,17 @@ final class EditorUITests: XCTestCase {
         XCTAssertEqual(exposure.value as? String, "0.00 EV")
         XCTAssertFalse(save.isEnabled)
         app.buttons["redoPhotoEdit"].tap()
-        diagnostics("after-redo", app: app, exposure: exposure, save: save)
-        XCTAssertTrue(waitEnabled(save))
+        let redone = waitEnabled(save)
+        if !redone {
+            diagnostics("after-redo", app: app, exposure: exposure, save: save)
+        }
+        XCTAssertTrue(redone)
         XCTAssertEqual(exposure.value as? String, changed)
         app.segmentedControls["photoFilter"].buttons["セピア"].tap()
         XCTAssertTrue(waitEnabled(save))
         save.tap()
         let result = app.staticTexts["editorTestResult"]
-        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        XCTAssertTrue(result.waitUntilPresent(timeout: 10))
         XCTAssertEqual(result.label, "exposure=\(Int64((ev * 100).rounded()));filter=sepia")
     }
 
@@ -49,23 +49,21 @@ final class EditorUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--editor-fixture"]
         app.launch()
-        XCTAssertTrue(app.buttons["cancelPhotoEdit"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["cancelPhotoEdit"].waitUntilPresent(timeout: 10))
         app.buttons["cancelPhotoEdit"].tap()
         let result = app.staticTexts["editorTestResult"]
-        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        XCTAssertTrue(result.waitUntilPresent(timeout: 10))
         XCTAssertEqual(result.label, "cancelled")
         app.terminate()
     }
 
     @MainActor private func waitReady(app: XCUIApplication, exposure: XCUIElement) -> Bool {
-        let control = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: exposure
-        )
-        let rendered = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "ready=true;busy=false;pending=false;error=none"),
-            object: app.staticTexts["editorTestStatus"]
-        )
-        guard XCTWaiter.wait(for: [control, rendered], timeout: 10) == .completed else { return false }
+        let control = NSPredicate(format: "enabled == true AND hittable == true")
+        let rendered = NSPredicate(format: "label CONTAINS %@", "ready=true;busy=false;pending=false;error=none")
+        let status = app.staticTexts["editorTestStatus"]
+        guard waitUntilUI(timeout: 10, condition: {
+            control.evaluate(with: exposure) && rendered.evaluate(with: status)
+        }) else { return false }
         let frame = exposure.frame
         return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.contains(frame)
             && exposure.isEnabled && exposure.isHittable
@@ -99,7 +97,6 @@ final class EditorUITests: XCTestCase {
     }
 
     @MainActor private func waitEnabled(_ element: XCUIElement) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
-        return XCTWaiter.wait(for: [expectation], timeout: 10) == .completed
+        waitUntil(NSPredicate(format: "enabled == true"), on: element, timeout: 10)
     }
 }

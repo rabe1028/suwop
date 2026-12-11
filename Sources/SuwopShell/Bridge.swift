@@ -1,7 +1,7 @@
 import CSuwop
 import Foundation
 
-public struct SuwopError: Error, LocalizedError, Sendable {
+public struct SuwopError: UserFacingError, Sendable {
     public let message: String
     public var errorDescription: String? {
         message
@@ -13,14 +13,14 @@ public struct SuwopError: Error, LocalizedError, Sendable {
 }
 
 /// Rust rejected the input budget before consuming the pending effect ID.
-public struct BridgeInputRejected: Error, LocalizedError, Sendable {
+public struct BridgeInputRejected: UserFacingError, Sendable {
     public let message: String
     public var errorDescription: String? {
         message
     }
 }
 
-public struct BridgeRuntimeRetired: Error, LocalizedError, Sendable {
+public struct BridgeRuntimeRetired: UserFacingError, Sendable {
     public let message: String
     public var errorDescription: String? {
         "写真ライブラリの操作を中止しました。自動で再実行はしません。"
@@ -33,7 +33,7 @@ public struct BridgeRuntimeRetired: Error, LocalizedError, Sendable {
     }
 #endif
 
-public enum JSONValue: Codable, Sendable {
+public enum JSONValue: Codable, Equatable, Sendable {
     case object([String: JSONValue])
     case array([JSONValue])
     case string(String)
@@ -101,6 +101,15 @@ public enum JSONValue: Codable, Sendable {
     }
 }
 
+public extension SceneSubsystem {
+    func changeEvent(sceneID: String, phase: ProtectionScenePhase) -> [String: JSONValue] {
+        [
+            "type": .string("sceneChanged"), "subsystem": .string(rawValue),
+            "sceneID": .string(sceneID), "phase": .string(phase.rawValue),
+        ]
+    }
+}
+
 public enum Wire {
     public static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
@@ -157,10 +166,10 @@ public final class CoreBridge {
 
     /// `transform` runs inside the measured decode window, on the caller's actor.
     func callDecodedMeasured<Payload: Decodable, Value>(
-        _ action: UInt32, as type: Payload.Type, transform: (Payload) throws -> Value
+        _ action: UInt32, input: JSONValue = .null, as type: Payload.Type, transform: (Payload) throws -> Value
     ) throws -> DecodedMeasurement<Value> {
         let start = ProcessInfo.processInfo.systemUptime
-        let output = try Self.invokeData(handle: handle, action: action, input: .null)
+        let output = try Self.invokeData(handle: handle, action: action, input: input)
         let decodeStart = ProcessInfo.processInfo.systemUptime
         let payload = try Self.decodeEnvelope(Payload.self, from: output, action: action)
         let value = try transform(payload)
@@ -272,6 +281,10 @@ public struct ShellOperation: Decodable, Sendable {
         ) {
             self.monotonic = monotonic
             self.unixMilliseconds = unixMilliseconds
+        }
+
+        public func deadline(remainingMilliseconds: Int64) -> ContinuousClock.Instant {
+            monotonic + .milliseconds(max(0, remainingMilliseconds))
         }
     }
 

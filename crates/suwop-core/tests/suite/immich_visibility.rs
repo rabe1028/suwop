@@ -1,9 +1,12 @@
 use crux_core::Core;
 use serde_json::{Value, json};
+use suwop_core::staged_image::{
+    StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
+};
 use suwop_core::{
     app::{
-        ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
-        Suwop,
+        ConnectionSettings, Effect, Event, Model, PersistenceUncertainty, SavedLibrary,
+        ShellOperation, ShellResponse, Suwop,
     },
     domain::{AssetKey, Provider},
     immich::{Session, Version},
@@ -83,16 +86,14 @@ fn model_denials(
         },
         ..SavedLibrary::default()
     };
-    Model {
-        protection: suwop_core::protection::ProtectionModel {
-            denied,
-            ..suwop_core::protection::ProtectionModel::default()
-        },
+    let mut model = Model {
         state,
         session: Some(session),
         ready: true,
         ..Model::default()
-    }
+    };
+    model.protection.denied = denied;
+    model
 }
 fn open(id: &str) -> Event {
     Event::OpenImmichLocked {
@@ -209,10 +210,15 @@ impl Shell {
                 }
             }
             ShellOperation::ConfirmImmichArchive { .. } => Ok(json!(true)),
-            ShellOperation::QuiesceImmichLockedLive { key, .. } => self.live_quiesce_response(key),
-            ShellOperation::QuiesceImmichLockedVideo { key, pending } => {
-                self.quiesce_response(key, pending.as_ref())
-            }
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Live { .. },
+                key,
+                ..
+            } => self.live_quiesce_response(key),
+            ShellOperation::QuiesceImmichLockedMedia {
+                owner: suwop_core::immich_locked::media::LockedMediaQuiescence::Video { pending },
+                key,
+            } => self.quiesce_response(key, pending.as_ref()),
 
             ShellOperation::Http(request) => self.http_response(request),
             ShellOperation::ConfirmImmichVisibility { prompt } => {
@@ -229,7 +235,10 @@ impl Shell {
                     self.disk.clone().ok_or_else(|| "missing".into())
                 }
             }
-            ShellOperation::InspectImmichLockedVideoStorage { pending } => Ok(
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection:
+                    suwop_core::immich_locked::media::LockedMediaInspection::Video { pending },
+            } => Ok(
                 json!({"leaseID":pending.request_id,"measurementNonce":OP,"deadlineUnixMilliseconds":u64::MAX,"availableBytes":1_073_741_824_u64,"otherUnallocatedBytes":0,"allocationUnitBytes":4096,"capacityClass":"available"}),
             ),
             ShellOperation::ReadImmichLockedVideo { ticket } => {
@@ -241,16 +250,15 @@ impl Shell {
             ShellOperation::PrepareImmichLockedVideo { ticket, staged_id } => Ok(
                 json!({"requestID":ticket.pending.request_id,"stagedID":staged_id,"acquisitionLeaseID":ticket.acquisition_lease.lease_id}),
             ),
-            ShellOperation::RenewImmichLockedVideoAcquisition {
-                ticket,
+            ShellOperation::RenewImmichLockedMediaAcquisition {
+                ticket: suwop_core::immich_locked::media::LockedMediaTicket::Video(ticket),
                 previous_lease_id,
                 lease,
             } => Ok(json!({
                 "requestID":ticket.pending.request_id,"stagedID":ticket.storage.lease_id,
                 "previousLeaseID":previous_lease_id,"leaseID":lease.lease_id
             })),
-            ShellOperation::ReleaseImmichLockedVideos { retry_cleanup, .. }
-            | ShellOperation::ReleaseImmichLockedLives { retry_cleanup, .. } => {
+            ShellOperation::ReleaseImmichLockedMediaGeneration { retry_cleanup, .. } => {
                 assert!(
                     !retry_cleanup,
                     "Automatic generation cleanup cannot retry unlink"
@@ -272,24 +280,51 @@ impl Shell {
                 self.releases.push(pending.request_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::ReadImmichLockedImage { ticket } => {
+            ShellOperation::ReadStagedImage { .. }
+            | ShellOperation::PublishStagedImage { .. }
+            | ShellOperation::ReleaseStagedImage { .. } => self.raster_response(op),
+            ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: suwop_core::immich_locked::media::LockedMediaPending::Video(_),
+                ..
+            }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
+            | ShellOperation::ScheduleImmichLockedExpiry { .. }
+            | ShellOperation::ScheduleImmichLockedCheck { .. } => Ok(Value::Null),
+            _ => Err("unexpected ordinary/native mutation".into()),
+        }
+    }
+    fn raster_response(&mut self, op: &ShellOperation) -> Result<Value, String> {
+        match op {
+            ShellOperation::ReadStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+            } => {
                 self.stages += 1;
                 if let Some(patch) = self.patch_after_stage.take() {
                     self.facts_patch = Some(patch);
                 }
                 Ok(json!({"requestID":ticket.request_id,"stagedID":format!("stage{}",self.stages)}))
             }
-            ShellOperation::PublishImmichLockedImage { ticket, staged_id } => {
-                Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id}))
-            }
-            ShellOperation::ReleaseImmichLockedImage { staged_id } => {
+            ShellOperation::PublishStagedImage {
+                ticket:
+                    ticket @ StagedImageTicket {
+                        authority: StagedImageAuthority::ImmichLocked(_),
+                        ..
+                    },
+                staged_id,
+            } => Ok(json!({"requestID":ticket.request_id,"stagedID":staged_id})),
+            ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                staged_id,
+            } => {
                 self.releases.push(staged_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ScheduleImmichLockedCheck { .. } => Ok(Value::Null),
             _ => Err("unexpected ordinary/native mutation".into()),
         }
     }
@@ -399,6 +434,7 @@ impl Shell {
                     .ok_or("visibility permit")?;
                 assert!([GRANT, NEXT].contains(&permit.grant_id.as_str()));
                 assert_eq!(permit.scene_id, SCENE);
+                assert!((1..=30_000).contains(&permit.remaining_milliseconds));
                 assert!([OP, NEXT].contains(&permit.operation_id.as_str()));
                 self.writes += 1;
                 assert!(self.disk.as_ref().is_some_and(|d| {
@@ -469,7 +505,8 @@ impl Shell {
         if matches!(event, Event::OpenImmichLocked { .. }) {
             self.drain(
                 c,
-                c.process_event(Event::ImmichLockedSceneChanged {
+                c.process_event(Event::SceneChanged {
+                    subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
                     scene_id: SCENE.into(),
                     phase: suwop_core::protection::ProtectionScenePhase::Active,
                 }),
@@ -531,6 +568,210 @@ fn opened(protected: bool) -> Result<(Core<Suwop>, Shell), String> {
     };
     shell.run(&c, open(GRANT))?;
     Ok((c, shell))
+}
+
+#[test]
+fn archive_and_pin_visibility_offers_survive_busy_but_dispatch_is_refused() -> Result<(), String> {
+    use suwop_core::{
+        domain::{LibrarySnapshot, ScanAccess},
+        immich_archive::ImmichArchiveDestination,
+        immich_visibility::{ImmichVisibility, ImmichVisibilityWriteAvailability},
+    };
+
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
+    model.state.snapshots = vec![LibrarySnapshot {
+        provider: Provider::Immich,
+        scope: key().scope,
+        assets: vec![native.record(&key().scope, None, None)],
+        access: ScanAccess::Full,
+        scanned_at: None,
+    }];
+    let c = Core::new_with(Suwop, model);
+    let mut shell = Shell::default();
+    shell.run(&c, open(GRANT))?;
+    activate_archive(&mut shell, &c)?;
+    let work = c.process_event(refresh());
+    assert!(!work.is_empty());
+    let view = c.view();
+    assert!(view.busy);
+    let archive = view.immich_archive_actions.first().ok_or("archive hint")?;
+    assert_eq!(archive.to, Some(ImmichArchiveDestination::Archive));
+    assert_eq!(archive.reason, None);
+    let hint = view
+        .immich_visibility_actions
+        .first()
+        .ok_or("PIN lock hint")?;
+    assert_eq!(
+        hint.write_availability,
+        ImmichVisibilityWriteAvailability::Supported
+    );
+    assert!(hint.can_lock);
+    assert_eq!(hint.reason, None);
+
+    let archive = Event::PrepareImmichArchive {
+        key: key(),
+        to: ImmichArchiveDestination::Archive,
+        operation_id: NEXT.into(),
+        scene_id: SCENE.into(),
+    };
+    assert!(c.process_event(archive.clone()).is_empty());
+    assert!(
+        c.process_event(prepare(OP, ImmichVisibility::Locked))
+            .is_empty()
+    );
+    assert!(
+        c.view().busy,
+        "the refused actions must not release existing work"
+    );
+    shell.drain(&c, work)?;
+    assert!(!c.view().busy);
+    assert!(!c.process_event(archive).is_empty());
+    Ok(())
+}
+
+#[test]
+fn pin_lock_offer_matches_prepare_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility as VisibilityUncertain,
+        ProtectionMembership,
+    };
+    use suwop_core::{
+        domain::{LibrarySnapshot, ScanAccess},
+        immich_visibility::{
+            ImmichVisibility, ImmichVisibilityUnsupportedReason::Unavailable,
+            ImmichVisibilityWriteAvailability as Availability,
+        },
+    };
+    let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (VisibilityUncertain, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+        model.session.as_mut().ok_or("ordinary session")?.version = Version {
+            major: 3,
+            minor: 3,
+            patch: 3,
+        };
+        model.state.snapshots = vec![LibrarySnapshot {
+            provider: Provider::Immich,
+            scope: key().scope,
+            assets: vec![native.record(&key().scope, None, None)],
+            access: ScanAccess::Full,
+            scanned_at: None,
+        }];
+        model.set_persistence_uncertain(reason, true);
+        let c = Core::new_with(Suwop, model);
+        let hint = &c.view().immich_visibility_actions[0];
+        assert_eq!(
+            hint.write_availability,
+            if denied {
+                Availability::Unsupported
+            } else {
+                Availability::VerificationRequired
+            },
+            "{reason:?}"
+        );
+        assert!(!hint.can_lock);
+        assert_eq!(hint.reason, denied.then_some(Unavailable));
+        Shell::default().run(&c, open(GRANT))?;
+        let hint = &c.view().immich_visibility_actions[0];
+        assert_eq!(hint.can_lock, !denied, "{reason:?}");
+        assert_eq!(
+            c.process_event(prepare(OP, ImmichVisibility::Locked))
+                .is_empty(),
+            denied,
+            "{reason:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pin_restore_offers_match_prepare_under_each_uncertainty() -> Result<(), String> {
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility as VisibilityUncertain,
+        ProtectionMembership,
+    };
+    use suwop_core::immich_visibility::{
+        ImmichVisibility, ImmichVisibilityUnsupportedReason::Unavailable,
+    };
+    for (reason, denied) in [
+        (ProtectionMembership, true),
+        (VisibilityUncertain, true),
+        (ImmichArchive, false),
+        (ImmichLivePlacement, false),
+    ] {
+        for destination in [ImmichVisibility::Timeline, ImmichVisibility::Archive] {
+            let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+            model.set_persistence_uncertain(reason, true);
+            let c = Core::new_with(Suwop, model);
+            Shell {
+                visibility: Some("locked".into()),
+                pages: Some([locked_page()].into()),
+                ..Shell::default()
+            }
+            .run(&c, open(GRANT))?;
+            let entries = c.view().immich_locked_view.entries;
+            if reason == ProtectionMembership {
+                assert!(entries.is_none());
+            } else {
+                let entries = entries.ok_or("locked roster remains readable")?;
+                assert_eq!(
+                    entries[0].visibility_action.can_show_timeline, !denied,
+                    "{reason:?}"
+                );
+                assert_eq!(
+                    entries[0].visibility_action.can_show_archive, !denied,
+                    "{reason:?}"
+                );
+                assert_eq!(
+                    entries[0].visibility_action.reason,
+                    denied.then_some(Unavailable)
+                );
+            }
+            assert_eq!(
+                c.process_event(prepare(OP, destination)).is_empty(),
+                denied,
+                "{reason:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() -> Result<(), String>
+{
+    use PersistenceUncertainty::{
+        ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
+    };
+    for (other, denied) in [
+        (None, false),
+        (Some(ProtectionMembership), true),
+        (Some(ImmichArchive), true),
+        (Some(ImmichLivePlacement), false),
+    ] {
+        let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+        model.set_persistence_uncertain(ImmichVisibility, true);
+        if let Some(other) = other {
+            model.set_persistence_uncertain(other, true);
+        }
+        let c = Core::new_with(Suwop, model);
+        Shell::default().run(&c, open(GRANT))?;
+        let view = c.view().immich_visibility_view;
+        assert!(view.persistence_uncertain);
+        assert_eq!(view.can_recover, !denied, "{other:?}");
+        let effects = c.process_event(Event::RecoverImmichVisibilityState {
+            grant_id: GRANT.into(),
+            scene_id: SCENE.into(),
+        });
+        assert_eq!(effects.is_empty(), denied, "{other:?}");
+    }
+    Ok(())
 }
 #[test]
 fn durable_unknown_precedes_one_write_and_anonymous_history() -> Result<(), String> {
@@ -614,6 +855,18 @@ fn ambiguous_initial_persist_fences_every_ordinary_mutation_until_recovery() -> 
     assert_eq!(shell.writes, 0);
     assert!(c.view().immich_visibility_view.persistence_uncertain);
     assert!(!c.view().can_transfer);
+    shell.run(
+        &c,
+        Event::BrowseOrganization {
+            reference: suwop_core::organization::OrganizationDate {
+                year: 2026,
+                month: 1,
+                day: 1,
+                time_zone: "UTC".into(),
+            },
+        },
+    )?;
+    assert!(c.view().organization.reference_date.is_some());
     shell.run(
         &c,
         Event::SetFavorite {
@@ -1760,7 +2013,8 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
 fn activate_archive(shell: &mut Shell, core: &Core<Suwop>) -> Result<(), String> {
     shell.run(
         core,
-        Event::ImmichArchiveSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
             scene_id: SCENE.into(),
             phase: suwop_core::protection::ProtectionScenePhase::Active,
         },
@@ -1799,7 +2053,55 @@ fn drain_until(
     }
     Err("expected effect boundary".into())
 }
+fn locked_raster_read(op: &ShellOperation) -> bool {
+    matches!(
+        op,
+        ShellOperation::ReadStagedImage {
+            ticket: StagedImageTicket {
+                authority: StagedImageAuthority::ImmichLocked(_),
+                ..
+            },
+        }
+    )
+}
+fn assert_pending_read_still_publishes(
+    c: &Core<Suwop>,
+    shell: &mut Shell,
+    held: Effect,
+) -> Result<(), String> {
+    let Effect::Io(mut read) = held;
+    assert!(locked_raster_read(&read.operation));
+    let value = shell.respond(&read.operation)?;
+    let publication = c
+        .resolve(
+            &mut read,
+            ShellResponse {
+                value: Some(value),
+                error: None,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let publication = drain_until(c, shell, publication, |op| {
+        matches!(
+            op,
+            ShellOperation::PublishStagedImage {
+                ticket: StagedImageTicket {
+                    authority: StagedImageAuthority::ImmichLocked(_),
+                    ..
+                },
+                ..
+            } | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
+        )
+    })?;
+    assert!(publication.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::PublishStagedImage { ticket: StagedImageTicket { authority: StagedImageAuthority::ImmichLocked(_), .. }, .. }))), "unrelated pending read must remain authorized for publication");
+    Ok(())
+}
 fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), String> {
+    use suwop_core::immich_visibility::ImmichVisibility;
+
     let c = core(false);
     let mut locked = asset();
     locked["visibility"] = json!("locked");
@@ -1818,9 +2120,12 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
         request_id: NEXT.into(),
     };
     let mut held = if pending {
-        drain_until(&c, &mut shell, c.process_event(image_event), |op| {
-            matches!(op, ShellOperation::ReadImmichLockedImage { .. })
-        })?
+        drain_until(
+            &c,
+            &mut shell,
+            c.process_event(image_event),
+            locked_raster_read,
+        )?
     } else {
         shell.run(&c, image_event)?;
         vec![]
@@ -1845,37 +2150,28 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
         }),
         |op| matches!(op, ShellOperation::Persist(_)),
     )?;
-    let after = c.view().immich_locked_view;
+    let view = c.view();
+    assert!(view.busy);
+    let after = view.immich_locked_view;
     assert_eq!(after.image, before.image);
+    let entries = before.entries.ok_or("locked entries")?;
+    assert!(!entries.is_empty());
+    for entry in &entries {
+        assert!(
+            entry.visibility_action.can_show_timeline && entry.visibility_action.can_show_archive
+        );
+    }
     assert_eq!(
         serde_json::to_value(after.entries).map_err(|e| e.to_string())?,
-        serde_json::to_value(before.entries).map_err(|e| e.to_string())?
+        serde_json::to_value(entries).map_err(|e| e.to_string())?
     );
     assert_eq!(after.grant_id, before.grant_id);
+    assert!(
+        c.process_event(prepare(NEXT, ImmichVisibility::Timeline))
+            .is_empty()
+    );
     if pending {
-        let Effect::Io(mut read) = held.remove(0);
-        assert!(matches!(
-            read.operation,
-            ShellOperation::ReadImmichLockedImage { .. }
-        ));
-        let value = shell.respond(&read.operation)?;
-        let publication = c
-            .resolve(
-                &mut read,
-                ShellResponse {
-                    value: Some(value),
-                    error: None,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-        let publication = drain_until(&c, &mut shell, publication, |op| {
-            matches!(
-                op,
-                ShellOperation::PublishImmichLockedImage { .. }
-                    | ShellOperation::ReleaseImmichLockedImage { .. }
-            )
-        })?;
-        assert!(publication.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::PublishImmichLockedImage { .. }))), "unrelated pending read must remain authorized for publication");
+        assert_pending_read_still_publishes(&c, &mut shell, held.remove(0))?;
     }
     assert_eq!(shell.persist_calls, 0);
     assert_eq!(shell.ordinary_writes, 0);
@@ -1923,24 +2219,25 @@ fn old_release_pin_direct_video_lock_and_unlock_never_confirm_persist_or_write()
 #[path = "immich_visibility/selected_observation.rs"]
 mod selected_observation;
 
-#[path = "immich_visibility/write_contract.rs"]
+#[path = "immich_locked/write_contract.rs"]
 mod write_contract;
 
-#[path = "immich_visibility/ordinary_selected.rs"]
+#[path = "ordinary_selected/read_proof.rs"]
 mod ordinary_selected;
 
-#[path = "immich_visibility/selected_video.rs"]
+#[path = "immich_locked/video/visibility.rs"]
 mod selected_video;
 
-#[path = "immich_visibility/live_discovery.rs"]
+#[path = "immich_locked/live/discovery.rs"]
 mod live_discovery;
-#[path = "immich_visibility/live_resources.rs"]
+#[path = "immich_live_resources/inspect.rs"]
 mod live_resources;
 
-#[path = "immich_visibility/paired_read.rs"]
+#[path = "immich_locked/live/paired_read.rs"]
 mod paired_read;
 
-#[path = "immich_visibility/private_media_capture.rs"]
+#[path = "private_media_capture/visibility.rs"]
 mod private_media_capture;
 
+#[path = "immich_live_writes/live_placement.rs"]
 mod live_placement;

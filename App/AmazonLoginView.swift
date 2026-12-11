@@ -44,7 +44,7 @@ struct AmazonLoginView: View {
                                     let account = try AmazonCredentials.save(cookies)
                                     connected(account)
                                     dismiss()
-                                } catch { self.error = error.localizedDescription }
+                                } catch { self.error = error.userFacingMessage }
                             }
                         }.accessibilityIdentifier("amazonConnectAfterLogin")
                     }

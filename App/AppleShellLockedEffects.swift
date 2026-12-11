@@ -6,64 +6,49 @@ struct ImmichLockedTimer: Sendable {
     let grantID: String
     let generation: Int64
     let leaseID: Int64
-    let deadline: NativeSubmissionGate.AnchoredDeadline
+    let deadline: ContinuousClock.Instant
 }
 
 extension AppleShell {
     func immichLockedEffect(
-        _ operation: ShellOperation,
+        _ type: AppleShellRoute.ImmichLocked,
         data: JSONValue,
-        http: HTTPExecutor
+        receivedAt receipt: ShellOperation.Receipt
     ) async throws -> JSONValue {
-        let type = operation.type
-        if ImmichLockedLiveEffects.types.contains(type) {
-            return try await ImmichLockedLiveEffects.execute(
-                type, data: data, access: immichLockedLiveAccess, receivedAt: operation.receipt
-            )
-        }
-        if ImmichLockedVideoEffects.types.contains(type) {
-            return try await ImmichLockedVideoEffects.execute(
-                type, data: data, access: immichLockedVideoAccess, receivedAt: operation.receipt
-            )
-        }
-        if ["capturePrivateMediaKey", "drainCapturedPrivateMedia"].contains(type) {
-            return try await capturedMediaEffect(type, data: data)
-        }
         switch type {
-        case "readImmichLockedImage": return try await .from(immichLockedAccess.read(
-                data["ticket"].decode(ImmichLockedImageTicket.self), http: http
-            ))
-        case "publishImmichLockedImage": return try await .from(immichLockedAccess.publish(
-                data["ticket"].decode(ImmichLockedImageTicket.self), stagedID: data["stagedID"].decode(String.self)
-            ))
-        case "releaseImmichLockedImage":
-            try immichLockedAccess.release(stagedID: data["stagedID"].decode(String.self))
-            return .null
-        case "releaseImmichLockedImages":
-            try immichLockedAccess.release(generation: data["generation"].decode(Int64.self))
-            return .null
-        case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
+        case let .live(type):
+            return try await ImmichLockedLiveEffects.execute(
+                type, data: data, access: immichLockedLiveAccess
+            )
+        case let .video(type):
+            return try await ImmichLockedVideoEffects.execute(
+                type, data: data, access: immichLockedVideoAccess
+            )
+        case let .media(route):
+            switch try route.decode(data) {
+            case let .video(effect):
+                return try await ImmichLockedVideoEffects.execute(
+                    effect,
+                    access: immichLockedVideoAccess,
+                    receivedAt: receipt
+                )
+            case let .live(effect):
+                return try await ImmichLockedLiveEffects.execute(
+                    effect,
+                    access: immichLockedLiveAccess,
+                    receivedAt: receipt
+                )
+            }
+        case .scheduleImmichLockedExpiry, .scheduleImmichLockedCheck:
             try immichLockedTimerEffect?(ImmichLockedTimer(
-                expiry: type == "scheduleImmichLockedExpiry",
+                expiry: type == .scheduleImmichLockedExpiry,
                 grantID: data["grantID"].decode(String.self),
                 generation: data["generation"].decode(Int64.self),
                 leaseID: data["leaseID"].decode(Int64.self),
-                deadline: .init(
-                    unixMilliseconds: data["deadlineUnixMilliseconds"].decode(Int64.self),
-                    receivedAt: operation.receipt,
-                    maximumWindow: .milliseconds(data["milliseconds"].decode(Int64.self))
-                )
+                deadline: receipt.deadline(remainingMilliseconds: data["milliseconds"].decode(Int64.self))
             ))
             return .null
-        default: throw SuwopError("未知の Immich ロック写真の入出力です。")
-        }
-    }
-}
-
-extension AppleShell {
-    private func capturedMediaEffect(_ type: String, data: JSONValue) async throws -> JSONValue {
-        switch type {
-        case "capturePrivateMediaKey":
+        case .capturePrivateMediaKey:
             try immichLockedLiveAccess.consumers.captureForSelectedWrite(
                 key: data["key"].decode(AssetKey.self),
                 captureID: data["captureID"].decode(String.self),
@@ -77,8 +62,7 @@ extension AppleShell {
                 throw failure
             }
             return .null
-        case "drainCapturedPrivateMedia": return try await drainCapturedPrivateMedia(data)
-        default: throw CancellationError()
+        case .drainCapturedPrivateMedia: return try await drainCapturedPrivateMedia(data)
         }
     }
 
@@ -86,7 +70,7 @@ extension AppleShell {
         let pending = try data["livePending"].decode([ImmichLockedLivePending].self)
         guard pending.count <= 2 else { throw CancellationError() }
         let video = try data["videoPending"].decode([ImmichLockedVideoPending].self)
-        guard video.count <= 64 else { throw CancellationError() }
+        guard video.count <= PrivateMediaCaptureLimit.pending else { throw CancellationError() }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return try encoder.encode(JSONValue.object([

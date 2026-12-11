@@ -1,9 +1,14 @@
 use super::*;
+use crate::app::PersistenceUncertainty;
 use crate::{
     app::{Effect, ShellResponse, Suwop},
     immich::Session,
-    immich_locked::{DedicatedSession, ImmichLockedEntry, ImmichLockedState, Secret},
+    immich_locked::{
+        DedicatedSession, ImmichLockedEntry, ImmichLockedState, LockedSessionState,
+        OpenLockedSession, OpenedSession, Secret,
+    },
     protection::ProtectionScenePhase,
+    staged_image::StagedImageReleaseScope,
 };
 use crux_core::Core;
 use serde_json::json;
@@ -41,27 +46,28 @@ fn model(raw: &Value) -> Result<Model, String> {
     });
     model.ready = true;
     model.session = Some(session.clone());
-    model.immich_locked.session = Some(DedicatedSession {
-        ordinary: session,
-        token: Secret("dedicated-secret".into()),
-        write_contract: None,
-    });
-    model.immich_locked.state = ImmichLockedState::Open;
     model.immich_locked.phase = ProtectionScenePhase::Active;
     model.immich_locked.active_scene = Some(SCENE.into());
-    model.immich_locked.scene_id = Some(SCENE.into());
-    model.immich_locked.grant_id = Some(GRANT.into());
-    model.immich_locked.hard_deadline =
-        Some(std::time::Instant::now() + std::time::Duration::from_mins(15));
-    model.immich_locked.lease_deadline =
-        Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
-    model.immich_locked.entries.push(ImmichLockedEntry {
-        can_play_video: false,
-        live_discovery: crate::immich_locked::live::ImmichLockedLiveDiscovery::Unsupported,
-        id: ID.into(),
-        visibility_action: crate::immich_visibility::locked_action(asset.key.clone()),
-        asset,
-    });
+    model.immich_locked.state = LockedSessionState::Open(Box::new(OpenLockedSession::new(
+        SCENE.into(),
+        GRANT.into(),
+        OpenedSession {
+            session: DedicatedSession {
+                ordinary: session,
+                token: Secret("dedicated-secret".into()),
+                write_contract: None,
+            },
+            hard_deadline: std::time::Instant::now() + std::time::Duration::from_mins(15),
+            lease_deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            entries: vec![ImmichLockedEntry {
+                can_play_video: false,
+                live_discovery: crate::immich_locked::live::ImmichLockedLiveDiscovery::Unsupported,
+                id: ID.into(),
+                visibility_action: crate::immich_visibility::locked_action(asset.key.clone()),
+                asset,
+            }],
+        },
+    )));
     Ok(model)
 }
 fn core(raw: &Value) -> Result<Core<Suwop>, String> {
@@ -139,9 +145,9 @@ impl Shell {
                 };
                 Ok(json!({"status":200,"body":body}))
             }
-            ShellOperation::InspectImmichLockedVideoStorage { .. } => {
-                serde_json::to_value(&self.storage).map_err(|_| "storage".into())
-            }
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection: crate::immich_locked::media::LockedMediaInspection::Video { .. },
+            } => serde_json::to_value(&self.storage).map_err(|_| "storage".into()),
             ShellOperation::ReadImmichLockedVideo { ticket } => {
                 assert_eq!(
                     ticket.request.url,
@@ -193,8 +199,8 @@ impl Shell {
                 self.releases.push(lease_id.clone());
                 Ok(Value::Null)
             }
-            ShellOperation::RenewImmichLockedVideoAcquisition {
-                ticket,
+            ShellOperation::RenewImmichLockedMediaAcquisition {
+                ticket: crate::immich_locked::media::LockedMediaTicket::Video(ticket),
                 previous_lease_id,
                 lease,
             } => {
@@ -203,9 +209,17 @@ impl Shell {
                     json!({"requestID":ticket.pending.request_id,"stagedID":ticket.storage.lease_id,"previousLeaseID":previous_lease_id,"leaseID":lease.lease_id}),
                 )
             }
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ReleaseImmichLockedVideos { .. } => Ok(Value::Null),
+            ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: crate::immich_locked::media::LockedMediaPending::Video(_),
+                ..
+            }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            }
+            | ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: crate::immich_locked::media::LockedMediaKind::Video,
+                ..
+            } => Ok(Value::Null),
             _ => Err("unexpected privileged effect".into()),
         }
     }
@@ -354,7 +368,7 @@ fn queued_prepared_completion_checks_captured_deadline_even_with_current_grant()
 
 fn approved_model() -> Result<Model, String> {
     let mut model = model(&raw())?;
-    let entry = model.immich_locked.entries[0].clone();
+    let entry = model.immich_locked.open().ok_or("open session")?.entries[0].clone();
     let pending = ImmichLockedVideoPending {
         request_id: REQUEST.into(),
         entry_id: ID.into(),
@@ -397,12 +411,22 @@ fn approved_video_uses_renewed_live_lease_but_never_escapes_hard_identity_or_epo
         projection(&model).1.is_some(),
         "Current renewed model lease remains authoritative after approval"
     );
-    model.immich_locked.lease_deadline = Some(std::time::Instant::now());
+    model
+        .immich_locked
+        .open_mut()
+        .ok_or("open session")?
+        .lease_deadline = std::time::Instant::now();
     assert!(projection(&model).1.is_none());
     for reason in 0..5 {
         let mut model = approved_model()?;
         match reason {
-            0 => model.immich_locked.hard_deadline = Some(std::time::Instant::now()),
+            0 => {
+                model
+                    .immich_locked
+                    .open_mut()
+                    .ok_or("open session")?
+                    .hard_deadline = std::time::Instant::now();
+            }
             1 => {
                 model
                     .immich_locked
@@ -410,12 +434,22 @@ fn approved_video_uses_renewed_live_lease_but_never_escapes_hard_identity_or_epo
                     .fetch_add(1, Ordering::SeqCst);
             }
             2 => model.session.as_mut().ok_or("ordinary")?.user_id = "other".into(),
-            3 => model.immich_locked.entries[0].asset.revision = "changed".into(),
-            _ => {
+            3 => {
                 model
-                    .protection
-                    .denied
-                    .insert(model.immich_locked.entries[0].asset.key.clone());
+                    .immich_locked
+                    .open_mut()
+                    .ok_or("open session")?
+                    .entries[0]
+                    .asset
+                    .revision = "changed".into();
+            }
+            _ => {
+                model.protection.denied.insert(
+                    model.immich_locked.open().ok_or("open session")?.entries[0]
+                        .asset
+                        .key
+                        .clone(),
+                );
             }
         }
         assert!(projection(&model).1.is_none());
@@ -435,7 +469,10 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
         .protected_entries
         .push(crate::protection::PersistentProtectedEntry {
             id: "77777777-7777-4777-8777-777777777777".into(),
-            key: model.immich_locked.entries[0].asset.key.clone(),
+            key: model.immich_locked.open().ok_or("open session")?.entries[0]
+                .asset
+                .key
+                .clone(),
         });
     model.ordinary_generation.fetch_add(1, Ordering::SeqCst);
     let result = crate::workflow::Outcome {
@@ -457,7 +494,11 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
         },
         &mut model,
     );
-    assert!(model.immich_visibility.persistence_uncertain);
+    assert!(
+        model
+            .write_gate()
+            .is_uncertain(PersistenceUncertainty::ImmichVisibility)
+    );
     assert!(model.immich_locked.video.pending.is_none());
     assert!(command.effects().any(|effect|matches!(effect,Effect::Io(req) if matches!(&req.operation,ShellOperation::ReleaseImmichLockedVideo{lease_id,..} if lease_id==LEASE))));
     Ok(())
@@ -574,7 +615,12 @@ fn prequote_stop_has_an_exact_pending_cleanup_and_late_quote_cannot_restart_it()
     let core = core(&raw)?;
     let mut shell = Shell::new(raw);
     let held = renewal_cases::pause(&core, &mut shell, core.process_event(request()), |op| {
-        matches!(op, ShellOperation::InspectImmichLockedVideoStorage { .. })
+        matches!(
+            op,
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection: crate::immich_locked::media::LockedMediaInspection::Video { .. }
+            }
+        )
     })?;
     let effects = core.process_event(Event::StopImmichLockedVideo {
         scene_id: SCENE.into(),
@@ -621,7 +667,10 @@ fn bounded_retired_capacity_blocks_new_admission_without_evicting_any_owner() ->
         grant_id: GRANT.into(),
         scene_id: SCENE.into(),
         generation: 0,
-        key: state.immich_locked.entries[0].asset.key.clone(),
+        key: state.immich_locked.open().ok_or("open session")?.entries[0]
+            .asset
+            .key
+            .clone(),
         phase: ImmichLockedVideoPhase::Checking,
     };
     for n in 0..cleanup::CAPACITY - 1 {

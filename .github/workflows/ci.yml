@@ -17,6 +17,48 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Not a workflow paths filter: the Linux checks run for every change, and only the app jobs depend on this.
+  # Not skipped outside pull requests: a skipped job also skips every job below it whose if has no status function.
+  changes:
+    name: Change scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MISE_AUTO_INSTALL: 'false'
+    outputs:
+      app: ${{ steps.scope.outputs.app }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        if: github.event_name == 'pull_request'
+        with:
+          mise-tools: uv
+      # A rerun reuses the merge commit GitHub built when the run started, so it is not trusted once its base has moved.
+      # Not one diff: each of the three misses a case the others catch (a revert of the base, a retarget, a later lower layer).
+      - name: Decide whether the change can affect the app
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          scope=app=true
+          if [[ "$EVENT_NAME" == pull_request ]] &&
+            [[ "$(git rev-parse HEAD^1)" == "$(git rev-parse --verify --quiet "origin/$BASE_REF^{commit}")" ]]; then
+            scope="$({
+              git diff --name-only --no-renames -z HEAD^1 HEAD &&
+                git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD" &&
+                git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD^2"
+            } | uv run --no-project python -m scripts.repo.ci_scope)"
+          fi
+          echo "$scope" >> "$GITHUB_OUTPUT"
+
   # Linux checks
   rust-lint:
     name: Rust lint
@@ -109,6 +151,8 @@ jobs:
 
   immich-legacy:
     name: Immich 3.2.4
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
     uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
@@ -119,6 +163,8 @@ jobs:
 
   immich-current:
     name: Immich 3.3.3
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
     uses: ./.github/workflows/immich-integration.yml
     permissions:
       contents: read
@@ -132,10 +178,10 @@ jobs:
   # Require each job to complete successfully, including if one never starts.
   immich-api:
     name: Immich API
-    needs: [immich-legacy, immich-current]
+    needs: [changes, immich-legacy, immich-current]
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    if: always()
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
     permissions: {}
     steps:
       - name: Require both pinned server contracts to pass
@@ -147,6 +193,8 @@ jobs:
   # Reuse one macOS allocation for release slices and native acceptance.
   apple-verify:
     name: Apple verify
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
     runs-on: macos-15
     timeout-minutes: 165
     permissions:
@@ -252,6 +300,8 @@ jobs:
   # iOS Simulator → test build, parallel lanes, and final evidence gate.
   ios-test-build:
     name: iOS test build
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 60
     permissions:
@@ -349,6 +399,7 @@ jobs:
   ios-test-lanes:
     name: ${{ matrix.label }}
     needs: ios-test-build
+    if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
     # Within this job, the host lane compares snapshots on two owned simulators.
     # After their shutdown, PhotoKit acceptance uses its own simulator profile.
@@ -399,7 +450,6 @@ jobs:
         id: lane
         env:
           SUITE: ${{ matrix.suite }}
-          SUWOP_VRT_HOST_WORKERS: ${{ matrix.suite == 'vrt-ci-host' && '2' || '1' }}
         run: make "$SUITE"
       - name: Verify unchanged PhotoKit acceptance after the screenshots
         if: ${{ matrix.suite == 'vrt-ci-host' && !cancelled() && steps.lane.outputs.simulators-stopped == 'true' }}
@@ -424,13 +474,13 @@ jobs:
   # Report a final result even when an upstream suite skips, cancels or fails.
   ios-vrt-gate:
     name: VRT gate
-    needs: [ios-test-build, ios-test-lanes]
+    needs: [changes, ios-test-build, ios-test-lanes]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
       contents: read
-    if: always()
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
     env:
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}

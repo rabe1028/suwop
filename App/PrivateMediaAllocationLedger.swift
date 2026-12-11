@@ -9,16 +9,11 @@ final class PrivateMediaAllocationLedger: Sendable {
     static let shared = PrivateMediaAllocationLedger()
     private let consumers = OSAllocatedUnfairLock(initialState: [UUID: PrivateMediaAllocation.Consumer]())
 
-    #if SUWOP_VRT
-        private let afterRenameForTesting: (@Sendable (URL) throws -> Void)?
-        init() {
-            afterRenameForTesting = nil
-        }
+    private let afterRename: (@Sendable (URL) throws -> Void)?
 
-        init(testingAfterRename: @escaping @Sendable (URL) throws -> Void) {
-            afterRenameForTesting = testingAfterRename
-        }
-    #endif
+    init(afterRename: (@Sendable (URL) throws -> Void)? = nil) {
+        self.afterRename = afterRename
+    }
 
     func register(
         owner: PrivateMediaAllocation.Owner,
@@ -196,9 +191,7 @@ final class PrivateMediaAllocationLedger: Sendable {
                 try renameNoReplace(source, destination: destination, physicalID: file.physicalID, bytes: file.written)
                 // After a successful syscall, cleanup/accounting must address the new path even if validation fails.
                 file.file = .init(id: fileID, url: destination)
-                #if SUWOP_VRT
-                    try afterRenameForTesting?(destination)
-                #endif
+                try afterRename?(destination)
                 try validateOwnedFile(file, consumer: current, state: state)
                 var after = stat()
                 guard lstat(destination.path, &after) == 0, after.st_size == file.written else {

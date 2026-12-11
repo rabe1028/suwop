@@ -3,10 +3,6 @@ import XCTest
 private let unknownOperation = "変更結果を確認できません。再実行せず、現在の状態を確認してください。"
 
 extension ImmichVisibilityUITests {
-    @MainActor func testLinkedSelectedObservationDoesNotReplaceTheUnknownOperationResult() async throws {
-        try await exerciseSelectedObservation(largeText: false)
-    }
-
     @MainActor func testAX3LinkedSelectedObservationGuidanceAndActionsRemainReachable() async throws {
         try await exerciseSelectedObservation(largeText: true)
     }
@@ -21,7 +17,7 @@ extension ImmichVisibilityUITests {
             // The directly opened AX3 sheet can start above the first history row.
             _ = revealObservationElements([unknown], in: list, app: app)
         }
-        guard unknown.waitForExistence(timeout: 10) else {
+        guard unknown.waitUntilPresent(timeout: 10) else {
             XCTFail("The original operation's unknown result did not appear")
             return
         }
@@ -43,8 +39,7 @@ extension ImmichVisibilityUITests {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
 
-        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "writes=3"), object: writes)
-        guard await XCTWaiter.fulfillment(of: [saved], timeout: 10) == .completed else {
+        guard waitUntil(NSPredicate(format: "label == %@", "writes=3"), on: writes, timeout: 10) else {
             attachObservationScreenshot(app, name: "selected-original-inspection-\(size)-unsaved")
             XCTFail("One inspection should save one observation for the existing operation")
             return

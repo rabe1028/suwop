@@ -147,6 +147,34 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn catalog_admission_keeps_ordinary_and_bulk_rejection_boundaries() {
+        let rejected = "写真一覧のデータが受け渡し上限を超えました。処理を中止しました。";
+        let mut input = r#"{"root":"test","command":{"type":"read"}}"#.to_owned();
+        input.extend(std::iter::repeat_n(' ', ORDINARY - input.len()));
+        assert_eq!(admit_catalog_input(&input), Ok(()));
+        input.push(' ');
+        assert_eq!(admit_catalog_input(&input), Err(rejected.into()));
+        for kind in ["persist", "persistIfCurrent", "readVersioned", "unknown"] {
+            let mut input =
+                format!(r#"{{"root":"test","command":{{"extra":null,"type":"{kind}"}}}}"#);
+            input.extend(std::iter::repeat_n(' ', ORDINARY + 1 - input.len()));
+            let expected = if matches!(kind, "persist" | "persistIfCurrent") {
+                Ok(())
+            } else {
+                Err(rejected.into())
+            };
+            assert_eq!(admit_catalog_input(&input), expected);
+        }
+        assert_eq!(admit_envelope(15, CATALOG), Ok(()));
+        assert_eq!(admit_envelope(15, CATALOG + 1), Err(rejected.into()));
+        assert_eq!(admit_catalog(Some("persist"), CATALOG), Ok(()));
+        assert_eq!(
+            admit_catalog(Some("persist"), CATALOG + 1),
+            Err(rejected.into())
+        );
+    }
+
+    #[test]
     fn budgets_remain_bounded_and_network_replies_cannot_claim_bulk_authority() {
         let mut ids = BTreeSet::new();
         remember_replies(

@@ -106,12 +106,13 @@ impl<'a> Shell<'a> {
                 Ok(Value::Null)
             }
             ShellOperation::Http(request) => self.http(request),
-            ShellOperation::InspectImmichLockedVideoStorage { pending } => {
-                self.quote(core, pending)
-            }
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection:
+                    suwop_core::immich_locked::media::LockedMediaInspection::Video { pending },
+            } => self.quote(core, pending),
             ShellOperation::ReadImmichLockedVideo { ticket } => self.read(core, ticket),
-            ShellOperation::RenewImmichLockedVideoAcquisition {
-                ticket,
+            ShellOperation::RenewImmichLockedMediaAcquisition {
+                ticket: suwop_core::immich_locked::media::LockedMediaTicket::Video(ticket),
                 previous_lease_id,
                 lease,
             } => {
@@ -153,7 +154,11 @@ impl<'a> Shell<'a> {
             ShellOperation::RetireImmichLockedVideoPending { pending, .. } => {
                 self.retire_pending(pending)
             }
-            ShellOperation::ReleaseImmichLockedVideos { generation, .. } => {
+            ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: suwop_core::immich_locked::media::LockedMediaKind::Video,
+                generation,
+                ..
+            } => {
                 let ids = self
                     .leases
                     .iter()
@@ -165,15 +170,14 @@ impl<'a> Shell<'a> {
                 }
                 Ok(Value::Null)
             }
-            ShellOperation::ReleaseImmichLockedImage { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. }
-            | ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { .. }
+            ShellOperation::ReleaseStagedImage { .. }
+            | ShellOperation::ReleaseAllStagedImages { .. }
+            | ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: suwop_core::immich_locked::media::LockedMediaPending::Video(_),
+                ..
+            }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
-            | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ReleaseOrdinarySelectedImage { .. }
-            | ShellOperation::ReleaseOrdinarySelectedImages { .. }
-            | ShellOperation::ReleaseProtectedImage { .. }
-            | ShellOperation::ReleaseProtectedImages { .. } => {
+            | ShellOperation::ScheduleImmichLockedExpiry { .. } => {
                 self.trace.push("cleanup-or-timer".into());
                 Ok(Value::Null)
             }

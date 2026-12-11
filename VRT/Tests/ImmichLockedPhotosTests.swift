@@ -3,12 +3,12 @@ import SuwopShell
 import XCTest
 
 @MainActor private final class LockedRasterProbe {
-    private(set) var calls: [ImmichLockedImageTicket] = []
+    private(set) var calls: [StagedImageTicket] = []
     private(set) var active = 0
     private(set) var maximum = 0
     var waiting: CheckedContinuation<Void, Never>?
     private(set) var resumedCancelled = false
-    func load(_ ticket: ImmichLockedImageTicket) async -> PlatformImage {
+    func load(_ ticket: StagedImageTicket) async -> PlatformImage {
         calls.append(ticket)
         active += 1
         maximum = max(maximum, active)
@@ -34,8 +34,9 @@ final class ImmichLockedPhotosTests: XCTestCase {
         defer { session.close()
             fixture.releaseHeld()
         }
-        fixture.shell.protectedAccess.authentication.evaluationEffect = { _, _ in
+        fixture.shell.protectedAccess.authentication.makeEvaluation = {
             XCTFail("Immich authentication must not use device-owner authentication")
+            return .init(start: { _, _ in true })
         }
         try await fixture.open()
         let opened = try XCTUnwrap(session.view(for: ImmichLockedFixtureData.sceneID))
@@ -73,7 +74,7 @@ final class ImmichLockedPhotosTests: XCTestCase {
             let request = requests.removeFirst()
             let operation = try XCTUnwrap(request.effect["Io"])
             switch operation.type {
-            case "releaseImmichLockedImages", "releaseImmichLockedImage": break
+            case "releaseAllStagedImages", "releaseStagedImage": break
             case "http":
                 let http = try (operation.data ?? .null).decode(HttpRequest.self)
                 XCTAssertEqual(http.method, "POST")
@@ -171,7 +172,12 @@ final class ImmichLockedPhotosTests: XCTestCase {
                 session.view(for: ImmichLockedFixtureData.sceneID)?.image?.entryID == ImmichLockedFixtureData.latestID
             }
         XCTAssertEqual(probe.maximum, 1)
-        XCTAssertEqual(probe.calls.map(\.entryID), [ImmichLockedFixtureData.firstID, ImmichLockedFixtureData.latestID])
+        XCTAssertEqual(probe.calls.compactMap {
+            if case let .immichLocked(authority) = $0.authority {
+                return authority.entryID
+            }
+            return nil
+        }, [ImmichLockedFixtureData.firstID, ImmichLockedFixtureData.latestID])
         let image = try XCTUnwrap(session.view(for: ImmichLockedFixtureData.sceneID)?.image)
         _ = try await session.image(image, sceneID: ImmichLockedFixtureData.sceneID)
         session.sceneChanged(sceneID: ImmichLockedFixtureData.sceneID, phase: .inactive)
@@ -231,7 +237,10 @@ final class ImmichLockedPhotosTests: XCTestCase {
         native.release(generation: ticket.generation)
         // The cleanup decision happens before Rust receives the cancelled read.
         // Keep the real grant open here so session shielding cannot mask it.
-        XCTAssertEqual(session.view(for: ImmichLockedFixtureData.sceneID)?.grantID, ticket.grantID)
+        guard case let .immichLocked(authority) = ticket.authority else {
+            return XCTFail("Expected a locked raster ticket")
+        }
+        XCTAssertEqual(session.view(for: ImmichLockedFixtureData.sceneID)?.grantID, authority.grantID)
         XCTAssertFalse(session.shielded)
         probe.release()
         try await fixture.settle { probe.active == 0 && native.activeRequestID == nil }

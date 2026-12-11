@@ -84,7 +84,6 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::PrepareImmichArchive { .. }
         | Event::InspectImmichArchive { .. }
         | Event::RecoverImmichArchiveState { .. }
-        | Event::ImmichArchiveSceneChanged { .. }
         | Event::OpenImmichArchive { .. }
         | Event::CloseImmichArchive { .. }
         | Event::PrepareImmichLivePlacement { .. }
@@ -95,13 +94,10 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::RecoverImmichVisibilityState { .. }
         | Event::OpenImmichLocked { .. }
         | Event::CloseImmichLocked
-        | Event::ImmichLockedSceneChanged { .. }
         | Event::RequestOrdinarySelectedImage { .. }
         | Event::CancelOrdinarySelectedImage { .. }
         | Event::CloseOrdinarySelectedScene { .. }
         | Event::OrdinarySelectedRefreshFinished { .. }
-        | Event::OrdinarySelectedImageRead { .. }
-        | Event::OrdinarySelectedImagePublished { .. }
         | Event::RequestImmichLockedLive { .. }
         | Event::RetryPrivateMediaCleanup { .. }
         | Event::PrivateMediaVideoCleanupCompleted { .. }
@@ -123,20 +119,18 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::ImmichLockedOpened { .. }
         | Event::ImmichLockedClosed { .. }
         | Event::ImmichLockedChecked { .. }
-        | Event::ImmichLockedImageRead { .. }
-        | Event::ImmichLockedImagePublished { .. }
         | Event::BeginProtectedAccess { .. }
         | Event::LockProtectedAccess
         | Event::ReconcileProtectedState { .. }
         | Event::ProtectedReconciled { .. }
-        | Event::ProtectedSceneChanged { .. }
         | Event::ProtectPhotos { .. }
         | Event::UnprotectPhotos { .. }
+        | Event::SceneChanged { .. }
+        | Event::StagedImageRead { .. }
+        | Event::StagedImagePublished { .. }
         | Event::RequestProtectedImage { .. }
         | Event::ProtectedAuthCompleted { .. }
         | Event::ProtectedPersisted { .. }
-        | Event::ProtectedImageRead { .. }
-        | Event::ProtectedImagePublished { .. }
         | Event::ChoosePreview { .. }
         | Event::EditMetadata { .. }
         | Event::InspectMetadata { .. }

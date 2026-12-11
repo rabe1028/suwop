@@ -15,6 +15,7 @@ import SuwopShell
     private(set) var model: LibraryModel?
     private(set) var effects: [String] = []
     private(set) var failures: [String] = []
+    private(set) var videoInspectionFailures = 0
     private(set) var preparationFileObservations: [[String: String]] = []
     private(set) var deliveryFailures: [String] = []
     private(set) var persistedWrites = 0
@@ -57,15 +58,7 @@ import SuwopShell
         availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64 = { $0.availableBytes }
     ) throws {
         runtime = try RustRuntime()
-        shell = try AppleShell()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("live-manager-\(UUID().uuidString)")
-        if let unlink {
-            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
-                testingRoot: root, ledger: .shared, availableBytes: availableBytes, unlink: unlink
-            )
-        } else {
-            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(root: root)
-        }
         let videoFiles: PrivateVideoFiles = if let videoUnlink {
             try PrivateVideoFiles(
                 testingRoot: root.appendingPathExtension("video"),
@@ -76,7 +69,14 @@ import SuwopShell
         } else {
             try PrivateVideoFiles(root: root.appendingPathExtension("video"))
         }
-        shell.immichLockedVideoAccess.installFilesForTesting(videoFiles)
+        shell = try AppleShell(immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles))
+        if let unlink {
+            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
+                testingRoot: root, ledger: .shared, availableBytes: availableBytes, unlink: unlink
+            )
+        } else {
+            shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(root: root)
+        }
         let parent = try Self.bytes("synthetic-still", "jpg")
         let motion = try Self.bytes("synthetic-motion", "mov")
         ownsTransport = sharing == nil
@@ -146,7 +146,8 @@ import SuwopShell
                 version: Version(major: 2, minor: 0, patch: 0)
             ),
         ]
-        shell.httpTransportEffect = { [self] request in
+        shell.httpTransport = { [self] request, submission in
+            try submission?.submit {}
             guard request.url.hasPrefix(endpoint + "/") else { throw CancellationError() }
             var mapped = request
             mapped.url = ImmichLockedFixtureData.endpoint + request.url.dropFirst(endpoint.count)
@@ -171,7 +172,7 @@ import SuwopShell
                     result = try await shell.execute(op, context: context)
                 }
             } catch {
-                failures.append(op.type) // No tickets, URLs, headers or error descriptions.
+                recordEffectFailure(op)
                 #if DEBUG
                     joinDiagnostic?("effect-failure type=\(op.type) " + PrivateLivePreparedRegistry
                         .diagnosticFailure(error))
@@ -181,7 +182,7 @@ import SuwopShell
             try await deliverAfter(op, result: result)
             return result
         })
-        library.immichLocked.timerEffect = { [timers] in await timers.wait($0) }
+        library.immichLocked.waitForTimer = { [timers] in await timers.wait($0) }
         model = library
         library.send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
         try await settle { library.view != nil && !library.isBusy }
@@ -199,6 +200,13 @@ import SuwopShell
             && !library.immichLocked.busy
         }
         return library
+    }
+
+    private func recordEffectFailure(_ op: ShellOperation) {
+        failures.append(op.type) // No tickets, URLs, headers or error descriptions.
+        if case .video(.inspect) = try? op.lockedMediaEffect() {
+            videoInspectionFailures += 1
+        }
     }
 
     private func observePreparationFiles(_ operation: ShellOperation) throws {
@@ -298,7 +306,7 @@ import SuwopShell
             transport.stop()
         }
         timers.releaseAll()
-        shell.httpTransportEffect = nil
+        shell.httpTransport = shell.http.execute
         model = nil
     }
 }

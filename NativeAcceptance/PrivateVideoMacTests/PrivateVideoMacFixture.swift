@@ -65,7 +65,8 @@ import SuwopShell
         ])
         manager.activate(sceneID: sceneID)
         try await send([
-            "type": .string("immichLockedSceneChanged"), "sceneID": .string(sceneID), "phase": .string("active"),
+            "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(sceneID),
+            "phase": .string("active"),
         ])
         try await send([
             "type": .string("openImmichLocked"), "sceneID": .string(sceneID),
@@ -141,19 +142,22 @@ import SuwopShell
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
         effectTypes.append(operation.type)
-        if ImmichLockedVideoEffects.types.contains(operation.type) {
-            if operation.type == "readImmichLockedVideo" {
+        if case let .immichLocked(.video(route)) = operation.kind?.appleShellRoute {
+            if route == .readImmichLockedVideo {
                 acquired += 1
             }
-            if operation.type == "prepareImmichLockedVideo" {
+            if route == .prepareImmichLockedVideo {
                 prepared += 1
             }
-            if operation.type == "releaseImmichLockedVideo" {
+            if route == .releaseImmichLockedVideo {
                 try released.append(data["leaseID"].decode(String.self))
             }
             return try await ImmichLockedVideoEffects.execute(
-                operation.type, data: data, access: manager, receivedAt: operation.receipt
+                route, data: data, access: manager
             )
+        }
+        if case let .video(effect) = try operation.lockedMediaEffect() {
+            return try await ImmichLockedVideoEffects.execute(effect, access: manager, receivedAt: operation.receipt)
         }
         switch operation.type {
         case "readState": return try .from(saved)
@@ -174,8 +178,7 @@ import SuwopShell
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
             try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)
             return .null
-        case "releaseImmichLockedImage", "releaseImmichLockedImages", "releaseProtectedImage", "releaseProtectedImages",
-             "releaseOrdinarySelectedImage", "releaseOrdinarySelectedImages": return .null
+        case "releaseStagedImage", "releaseAllStagedImages": return .null
         default: throw SuwopError("Unexpected Mac private VIDEO effect: \(operation.type)")
         }
     }
@@ -184,23 +187,19 @@ import SuwopShell
         let grant = try data["grantID"].decode(String.self)
         let generation = try data["generation"].decode(Int64.self)
         let lease = try data["leaseID"].decode(Int64.self)
-        let deadline = try data["deadlineUnixMilliseconds"].decode(Int64.self)
-        let delay = try data["milliseconds"].decode(Int64.self)
-        let anchored = NativeSubmissionGate.AnchoredDeadline(
-            unixMilliseconds: deadline, receivedAt: receipt, maximumWindow: .milliseconds(delay)
-        )
+        let deadline = try receipt.deadline(remainingMilliseconds: data["milliseconds"].decode(Int64.self))
         if expiry {
             manager.deadline(
                 grantID: grant,
                 generation: generation,
                 leaseID: lease,
-                deadline: anchored
+                deadline: deadline
             )
         }
         let id = UUID()
         timers[id] = Task { [weak self] in
             do {
-                try await ContinuousClock().sleep(until: anchored.monotonic, tolerance: .zero)
+                try await ContinuousClock().sleep(until: deadline, tolerance: .zero)
                 try Task.checkCancellation()
                 guard let self else { return }
                 defer { timers.removeValue(forKey: id) }

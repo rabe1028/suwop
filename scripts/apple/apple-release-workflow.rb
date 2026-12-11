@@ -41,6 +41,18 @@ def scalar(node)
   node.value
 end
 
+# A job-level `if` only decides whether the job runs. Elsewhere, an upstream output could reach the build.
+def references_needs?(node)
+  case node
+  when Psych::Nodes::Scalar
+    node.value.match?(/\bneeds\b/i)
+  when Psych::Nodes::Sequence, Psych::Nodes::Mapping
+    node.children.any? { |child| references_needs?(child) }
+  else
+    false
+  end
+end
+
 def yaml_document(contents)
   docs = Psych.parse_stream(contents).children
   raise UnsupportedWorkflow unless docs.length == 1
@@ -117,7 +129,7 @@ begin
   documents = JSON.parse(STDIN.read)
   workflow = mapping(yaml_document(documents.fetch('.github/workflows/ci.yml')))
   job = mapping(mapping(workflow.fetch('jobs')).fetch('apple-verify'))
-  raise UnsupportedWorkflow if job.keys.any? { |key| key.casecmp?('needs') }
+  raise UnsupportedWorkflow if job.any? { |key, value| key != 'if' && references_needs?(value) }
   steps = job.fetch('steps')
   raise UnsupportedWorkflow unless steps.is_a?(Psych::Nodes::Sequence)
 

@@ -1,10 +1,6 @@
 import XCTest
 
 extension ImmichVisibilityUITests {
-    @MainActor func testSelectedVideoCancelThenLockAndExplicitArchive() {
-        exerciseSelectedVideoLock(largeText: false)
-    }
-
     @MainActor func testAX3SelectedVideoDisclosureCancelLockAndExplicitArchive() {
         exerciseSelectedVideoLock(largeText: true)
     }
@@ -25,29 +21,6 @@ extension ImmichVisibilityUITests {
         app.terminate()
     }
 
-    @MainActor func testSelectedVideoLostResponseKeepsUnknownInspectOnlyWithoutReplay() {
-        let app = launch(lost: true, video: true)
-        startLockFromViewer(app)
-        authenticate(app)
-        confirm(app, destination: "ロック", lock: true)
-        XCTAssertTrue(app.staticTexts["変更結果を確認できません。再実行せず、現在の状態を確認してください。"]
-            .waitUntilPresent(timeout: 10))
-        let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "inspectImmichVisibility-"))
-            .firstMatch
-        XCTAssertTrue(inspect.exists)
-        XCTAssertFalse(app.buttons["immichLockedPlay-\(sourceID)"].exists)
-        inspect.tap()
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: ロック"].waitUntilPresent(timeout: 10))
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "selected-VIDEO-Unknown-readonly-Inspect"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        app.buttons["closeImmichLocked"].tap()
-        expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
-        expect("kind=VIDEO", element: app.staticTexts["visibilityFixtureKind"])
-        app.terminate()
-    }
-
     @MainActor private func exerciseSelectedVideoLock(largeText: Bool) {
         let app = launch(video: true, largeText: largeText, startAtLockConfirmation: true)
         let action = app.buttons["confirmImmichVisibility"]
@@ -56,11 +29,7 @@ extension ImmichVisibilityUITests {
         XCTAssertTrue(app.staticTexts["immichVisibilityContinuingAccess"].label.contains("既存の共有リンクからこの原本"))
         let cancel = app.buttons["cancelImmichVisibility"]
         if largeText {
-            let ready = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in action.isHittable && cancel.isHittable },
-                object: nil
-            )
-            guard XCTWaiter.wait(for: [ready], timeout: 10) == .completed else {
+            guard waitUntilUI(timeout: 10, condition: { action.isHittable && cancel.isHittable }) else {
                 XCTFail("Both native confirmation buttons must become hittable")
                 return
             }

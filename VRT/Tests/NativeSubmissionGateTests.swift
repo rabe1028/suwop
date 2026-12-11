@@ -42,23 +42,17 @@ final class NativeSubmissionGateTests: XCTestCase {
         XCTAssertEqual(submissions.withLock { $0 }, 0)
     }
 
-    func testMonotonicPermitIgnoresWallClockJumpsAndExpiresAtDeadline() throws {
+    func testMonotonicPermitExpiresAtDeadline() throws {
         let deadline = ContinuousClock.now
         let monotonicNow = OSAllocatedUnfairLock(initialState: deadline.advanced(by: .nanoseconds(-1)))
-        let wallClockNow = OSAllocatedUnfairLock(initialState: Int64(1000))
-        let gate = NativeSubmissionGate(
-            monotonicNow: { monotonicNow.withLock { $0 } },
-            wallClockNow: { wallClockNow.withLock { $0 } }
-        )
+        let gate = NativeSubmissionGate(monotonicNow: { monotonicNow.withLock { $0 } })
         let permit = gate.permit(for: .nanoseconds(1))
         let submissions = OSAllocatedUnfairLock(initialState: 0)
         let submit: @Sendable () -> Void = { submissions.withLock { $0 += 1 } }
 
-        wallClockNow.withLock { $0 = 3000 }
         XCTAssertNoThrow(try permit.submit(submit))
 
         monotonicNow.withLock { $0 = deadline }
-        wallClockNow.withLock { $0 = 0 }
         XCTAssertThrowsError(try permit.submit(submit)) { error in
             XCTAssertTrue(error is CancellationError)
         }
@@ -85,26 +79,43 @@ final class NativeSubmissionGateTests: XCTestCase {
         XCTAssertThrowsError(try permit.submit {})
     }
 
-    @MainActor func testVisibilitySubmissionKeepsDeadlineAcrossSnapshotDelayAndWallJump() async throws {
+    @MainActor func testVisibilitySubmissionUsesRemainingWindowAcrossSnapshotDelay() async throws {
         let clock = SubmissionClock()
         let access = ImmichLockedNativeAccess(submissionGate: clock.gate())
         let view = lockedView()
-        let receipt = clock.receipt()
-        clock.move(to: 2000, wallOffset: -60000)
         access.activate(sceneID: "scene")
         access.configure(view: {
             await Task.yield()
-            clock.move(to: 4000, wallOffset: -60000)
+            clock.move(to: 4000)
             return view
         })
-        let permit = try await access.visibilitySubmission(ImmichVisibilityAuthorization(
-            deadlineUnixMilliseconds: clock.wallStart + 10000,
+        let authorization = ImmichVisibilityAuthorization(
             generation: view.generation,
             grantID: "grant",
             operationID: "operation",
+            remainingMilliseconds: 10000,
             sceneID: "scene"
-        ), receivedAt: receipt)
-        assertLockedExpiry(permit, clock: clock, wallDeadline: 10000)
+        )
+        for unixMilliseconds in [Int64.min, Int64.max] {
+            clock.move(to: 0)
+            let receipt = clock.receipt(unixMilliseconds: unixMilliseconds)
+            clock.move(to: 2000)
+            let permit = try await access.visibilitySubmission(authorization, receivedAt: receipt)
+            assertLockedExpiry(permit, clock: clock)
+        }
+
+        clock.move(to: 0)
+        let receipt = clock.receipt(unixMilliseconds: Int64.min)
+        access.configure(view: {
+            clock.move(to: 10000)
+            return view
+        })
+        do {
+            _ = try await access.visibilitySubmission(authorization, receivedAt: receipt)
+            XCTFail("An expired visibility authorization issued a permit")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
     }
 
     @MainActor func testVideoSubmissionKeepsDeadlineFromFirstTimerReceiptAcrossWallJump() throws {
@@ -113,37 +124,31 @@ final class NativeSubmissionGateTests: XCTestCase {
         let view = lockedView()
         access.activate(sceneID: "scene")
         access.receive(view)
-        let receipt = clock.receipt()
-        clock.move(to: 2000, wallOffset: -60000)
+        let receipt = clock.receipt(unixMilliseconds: Int64.max)
+        clock.move(to: 2000)
         let receiveTimer = { (receipt: ShellOperation.Receipt) in
             access.deadline(
                 grantID: "grant",
                 generation: view.generation,
                 leaseID: view.leaseID,
-                deadline: .init(
-                    unixMilliseconds: clock.wallStart + 20000, receivedAt: receipt, maximumWindow: .seconds(10)
-                )
+                deadline: receipt.deadline(remainingMilliseconds: 10000)
             )
         }
         receiveTimer(receipt)
-        clock.move(to: 4000, wallOffset: -60000)
-        receiveTimer(clock.receipt())
+        clock.move(to: 4000)
+        receiveTimer(clock.receipt(unixMilliseconds: Int64.min))
         let permit = try access.displaySubmissionPermit()
-        assertLockedExpiry(permit, clock: clock, wallDeadline: 20000)
+        assertLockedExpiry(permit, clock: clock)
     }
 
     private func lockedView() -> ImmichLockedView {
         ImmichLockedView(generation: 1, grantID: "grant", leaseID: 2, sceneID: "scene", state: .open)
     }
 
-    private func assertLockedExpiry(_ permit: NativeSubmissionPermit, clock: SubmissionClock, wallDeadline: Int64) {
-        clock.move(to: 9999, wallOffset: -60000)
+    private func assertLockedExpiry(_ permit: NativeSubmissionPermit, clock: SubmissionClock) {
+        clock.move(to: 9999)
         XCTAssertNoThrow(try permit.submit {})
-        clock.move(to: 9999, wallOffset: wallDeadline - 9999)
-        XCTAssertThrowsError(try permit.submit { XCTFail("Submission ran at the Unix deadline") }) { error in
-            XCTAssertTrue(error is CancellationError)
-        }
-        clock.move(to: 10000, wallOffset: -60000)
+        clock.move(to: 10000)
         XCTAssertThrowsError(try permit.submit { XCTFail("Submission ran at the monotonic deadline") }) { error in
             XCTAssertTrue(error is CancellationError)
         }
@@ -152,23 +157,17 @@ final class NativeSubmissionGateTests: XCTestCase {
 
 private final class SubmissionClock: Sendable {
     private let start = ContinuousClock.now
-    let wallStart = Int64(Date().timeIntervalSince1970 * 1000)
-    private let elapsed = OSAllocatedUnfairLock(initialState: (monotonic: Int64(0), wall: Int64(0)))
+    private let elapsed = OSAllocatedUnfairLock(initialState: Int64(0))
 
     func gate() -> NativeSubmissionGate {
-        NativeSubmissionGate(
-            monotonicNow: { self.start + .milliseconds(self.elapsed.withLock { $0.monotonic }) },
-            wallClockNow: { self.wallStart + self.elapsed.withLock { $0.wall } }
-        )
+        NativeSubmissionGate(monotonicNow: { self.start + .milliseconds(self.elapsed.withLock { $0 }) })
     }
 
-    func receipt() -> ShellOperation.Receipt {
-        elapsed.withLock {
-            .init(monotonic: start + .milliseconds($0.monotonic), unixMilliseconds: wallStart + $0.wall)
-        }
+    func receipt(unixMilliseconds: Int64) -> ShellOperation.Receipt {
+        .init(monotonic: start + .milliseconds(elapsed.withLock { $0 }), unixMilliseconds: unixMilliseconds)
     }
 
-    func move(to milliseconds: Int64, wallOffset: Int64) {
-        elapsed.withLock { $0 = (milliseconds, milliseconds + wallOffset) }
+    func move(to milliseconds: Int64) {
+        elapsed.withLock { $0 = milliseconds }
     }
 }

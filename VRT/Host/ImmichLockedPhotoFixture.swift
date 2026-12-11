@@ -24,11 +24,11 @@ import SuwopShell
     var heldCleanup: CheckedContinuation<Void, Never>?
     var holdRaster = false
     var heldRaster: CheckedContinuation<Void, Never>?
-    private(set) var submittedReads: [ImmichLockedImageTicket] = []
 
     init(
         multiple: Bool = false,
         protectedSource: Bool = false,
+        videoFiles: PrivateVideoFiles? = nil,
         fetchRaster: ImmichLockedNativeAccess.RasterFetch? = nil
     ) throws {
         runtime = try RustRuntime()
@@ -37,7 +37,9 @@ import SuwopShell
             guard let fixture else { throw CancellationError() }
             return try await fixture.raster(ticket)
         })
-        shell = try AppleShell(immichLockedAccess: access)
+        shell = try AppleShell(
+            immichLockedAccess: access, immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles)
+        )
         if multiple {
             server.records = [
                 ImmichLockedFixtureData.asset(ImmichLockedFixtureData.firstID),
@@ -77,7 +79,7 @@ import SuwopShell
         fixture = self
     }
 
-    private func raster(_ ticket: ImmichLockedImageTicket) async throws -> PlatformImage {
+    private func raster(_ ticket: StagedImageTicket) async throws -> PlatformImage {
         guard server.records.contains(where: { $0["id"].string == ticket.key.assetID }) else {
             throw SuwopError("Unexpected locked fixture raster source")
         }
@@ -106,7 +108,7 @@ import SuwopShell
                 return try await execute(operation, context: context)
             }
         )
-        library.immichLocked.timerEffect = { [timerBarrier] in await timerBarrier.wait($0) }
+        library.immichLocked.waitForTimer = { [timerBarrier] in await timerBarrier.wait($0) }
         library.send(["type": .string("initialize"), "scope": .string(journal.appleScope)])
         try await settle { !library.isBusy && !library.status.isEmpty }
         library.refresh()
@@ -143,9 +145,6 @@ import SuwopShell
                 await withCheckedContinuation { heldStatus = $0 }
             }
             return try .from(response)
-        case "readImmichLockedImage":
-            try submittedReads.append((operation.data ?? .null)["ticket"].decode(ImmichLockedImageTicket.self))
-            return try await shell.execute(operation, context: context)
         default: return try await shell.execute(operation, context: context)
         }
     }

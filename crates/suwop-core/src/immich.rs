@@ -228,7 +228,7 @@ impl Session {
         }
         check_status(response.status)?;
         serde_json::from_value(response.body)
-            .map_err(|e| format!("Immich の応答形式が不正です: {e}"))
+            .map_err(|_| "Immich の応答形式が不正です。".to_owned())
     }
     pub async fn asset(&self, ctx: &Context, id: &str) -> Result<Asset, String> {
         let a = self.owned_asset(ctx, id).await?;

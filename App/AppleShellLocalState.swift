@@ -7,14 +7,13 @@ extension AppleShell {
         return value
     }
 
-    func stateEffect(_ type: String, data: JSONValue) async throws -> JSONValue {
-        if type == "readState" {
+    func stateEffect(_ type: AppleShellRoute.State, data: JSONValue) async throws -> JSONValue {
+        switch type {
+        case .readState:
             return try await localStore.read()
-        }
-        if type == "readStateVersioned" {
+        case .readStateVersioned:
             return try await localStore.readVersioned()
-        }
-        if type == "persistIfCurrent" {
+        case .persistIfCurrent:
             let written = try await localStore.persistIfCurrent(
                 revision: requiredString(data, "revision"),
                 state: data["state"]
@@ -23,9 +22,10 @@ extension AppleShell {
                 catalogChanged?()
             }
             return .bool(written)
+        case .persist:
+            try await localStore.persist(data)
+            catalogChanged?()
+            return .null
         }
-        try await localStore.persist(data)
-        catalogChanged?()
-        return .null
     }
 }

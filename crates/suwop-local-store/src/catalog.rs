@@ -1,11 +1,25 @@
-use crate::{Result, digest, error};
+use crate::{
+    Result, catalog_assets, catalog_rows,
+    catalog_rows::{invalid, io_error},
+    digest, error,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     time::Duration,
 };
 use suwop_core::{app::SavedLibrary, domain::StoredAsset};
+
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("migration-v1.sql")),
+    (2, include_str!("migration-v2.sql")),
+    (3, include_str!("migration-v3.sql")),
+    (4, include_str!("migration-v4.sql")),
+    (5, include_str!("migration-v5.sql")),
+    (6, include_str!("migration-v6.sql")),
+];
+const CATALOG_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
+pub(crate) const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
 
 #[derive(Debug)]
 pub struct Store {
@@ -49,33 +63,25 @@ impl Store {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(error)?;
-        if version > 5 {
-            return Err("Unsupported local catalog version".into());
+        if version > CATALOG_VERSION {
+            return Err(UNSUPPORTED_CATALOG_VERSION.into());
         }
         if version == 0 {
             // Set this before WAL initializes the database header.
             db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")
                 .map_err(error)?;
         }
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048;").map_err(error)?;
-        if version == 0 {
-            let tx = db
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(error)?;
-            tx.execute_batch(include_str!("schema.sql"))
-                .map_err(error)?;
-            tx.commit().map_err(error)?;
-        }
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; PRAGMA secure_delete=FAST;").map_err(error)?;
+        let version = if version == 0 {
+            initialize_catalog(&mut db)?
+        } else {
+            version
+        };
         // Each step re-reads the version inside its own write transaction, so a
         // concurrent opener that already migrated is not migrated twice.
-        for (from, sql) in [
-            (1, include_str!("migration-v2.sql")),
-            (2, include_str!("migration-v3.sql")),
-            (3, include_str!("migration-v4.sql")),
-            (4, include_str!("migration-v5.sql")),
-        ] {
-            if version <= from {
-                migrate(&mut db, from, sql)?;
+        for &(to, sql) in MIGRATIONS {
+            if version < to {
+                migrate(&mut db, to - 1, sql)?;
             }
         }
         // Retried on every open until every former Lance file is gone.
@@ -125,62 +131,43 @@ impl Store {
     }
     /// Import once, inside the new database transaction; keep the legacy file intact.
     pub fn read(&mut self) -> Result<Option<SavedLibrary>> {
-        let text: Option<String> = self
-            .db
-            .query_row("SELECT json FROM library_state WHERE id=1", [], |r| {
-                r.get(0)
-            })
-            .optional()
-            .map_err(error)?;
-        if let Some(text) = text {
-            return suwop_core::workflow::migrate(serde_json::from_str(&text).map_err(error)?)
-                .map(Some);
-        }
-        let path = self.root.join("library-v1.json");
-        if !path.try_exists().map_err(error)? {
-            return Ok(None);
-        }
-        if path.metadata().map_err(error)?.len() > 16 << 20 {
-            return Err("Legacy catalog exceeds bridge capacity".into());
-        }
-        let raw = serde_json::from_slice(&std::fs::read(path).map_err(error)?).map_err(error)?;
-        let state = suwop_core::workflow::migrate(raw)?;
-        self.save(&state, true, None)?;
-        // A second process may have completed migration or persisted newer state.
-        self.read()
+        self.read_versioned().map(|versioned| versioned.state)
     }
     /// Metadata and the analysis outbox commit together. Never takes the analysis lock.
     pub fn persist(&mut self, state: &SavedLibrary) -> Result<()> {
         self.save(state, false, None).map(|_| ())
     }
-    /// Token fingerprints the exact durable row bytes, never a migrated encoding.
-    /// State and token come from the same SELECT; reading does not rewrite that row.
+    /// Read the journal, its revision, and the catalog rows from one SQLite snapshot.
     pub fn read_versioned(&mut self) -> Result<VersionedLibrary> {
-        let mut text: Option<String> = self
-            .db
-            .query_row("SELECT json FROM library_state WHERE id=1", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(error)?;
-        if text.is_none() {
-            self.read()?; // Only the absent-row path can import a legacy file.
-            text = self
-                .db
-                .query_row("SELECT json FROM library_state WHERE id=1", [], |row| {
-                    row.get(0)
-                })
-                .optional()
-                .map_err(error)?;
+        if let Some(library) = self.read_committed()? {
+            return Ok(library);
         }
-        Ok(VersionedLibrary {
-            revision: row_revision(text.as_deref()),
-            state: text
-                .map(|text| {
-                    suwop_core::workflow::migrate(serde_json::from_str(&text).map_err(error)?)
+        let path = self.root.join("library-v1.json");
+        if path.try_exists().map_err(io_error)? {
+            if path.metadata().map_err(io_error)?.len() > 16 << 20 {
+                return Err("Legacy catalog exceeds bridge capacity".into());
+            }
+            let raw =
+                serde_json::from_slice(&std::fs::read(path).map_err(io_error)?).map_err(invalid)?;
+            let state = suwop_core::workflow::migrate(raw)?;
+            self.save(&state, true, None)?;
+        }
+        Ok(self.read_committed()?.unwrap_or_else(|| VersionedLibrary {
+            revision: row_revision(None),
+            state: None,
+        }))
+    }
+    fn read_committed(&mut self) -> Result<Option<VersionedLibrary>> {
+        let tx = self.db.transaction().map_err(io_error)?;
+        let current = current(&tx)?;
+        current
+            .map(|(journal, revision)| {
+                Ok(VersionedLibrary {
+                    revision: row_revision(Some(revision)),
+                    state: Some(catalog_rows::read(&tx, &journal)?),
                 })
-                .transpose()?,
-        })
+            })
+            .transpose()
     }
     pub fn persist_if_current(&mut self, revision: &str, state: &SavedLibrary) -> Result<bool> {
         self.save(state, false, Some(revision))
@@ -191,21 +178,17 @@ impl Store {
         import_only: bool,
         expected: Option<&str>,
     ) -> Result<bool> {
-        let text = serde_json::to_string(state).map_err(error)?;
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(error)?;
-        let current: Option<String> = tx
-            .query_row("SELECT json FROM library_state WHERE id=1", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(error)?;
+            .map_err(io_error)?;
+        let current = current(&tx)?;
         if import_only && current.is_some() {
             return Ok(false);
         }
-        if expected.is_some_and(|expected| expected != row_revision(current.as_deref())) {
+        if expected.is_some_and(|expected| {
+            expected != row_revision(current.as_ref().map(|(_, revision)| *revision))
+        }) {
             return Ok(false);
         }
         if state.schema_version != suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION {
@@ -214,8 +197,10 @@ impl Store {
         // Every writer, including old non-CAS workflows, must preserve the
         // durable journal. Reject stale state rather than silently merging it.
         let before = current
-            .as_deref()
-            .map(|raw| suwop_core::workflow::migrate(serde_json::from_str(raw).map_err(error)?))
+            .as_ref()
+            .map(|(journal, _)| {
+                suwop_core::workflow::migrate(serde_json::from_str(journal).map_err(invalid)?)
+            })
             .transpose()?
             .unwrap_or_else(|| SavedLibrary {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
@@ -227,73 +212,43 @@ impl Store {
         } else {
             suwop_core::immich_live_writes::validate_transition(&before, state)?;
         }
-        tx.execute("INSERT INTO library_state VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json", [&text]).map_err(error)?;
-        let (changed, removed) = {
-            let mut visible = HashMap::new();
-            // Do not replay duplicate rows: the first position and last projection used to win.
-            for (position, asset) in suwop_core::analysis::visible_assets(state).enumerate() {
-                visible
-                    .entry(asset_id(asset)?)
-                    .or_insert((position, asset))
-                    .1 = asset;
-            }
-            let mut removed = Vec::new();
-            {
-                let mut select = tx.prepare("SELECT id FROM assets").map_err(error)?;
-                let mut rows = select.query([]).map_err(error)?;
-                while let Some(row) = rows.next().map_err(error)? {
-                    let id = row.get_ref(0).map_err(error)?.as_str().map_err(error)?;
-                    if !visible.contains_key(id) {
-                        removed.push(id.to_owned());
-                    }
-                }
-            }
-            if !removed.is_empty() {
-                let mut delete = tx
-                    .prepare("DELETE FROM assets WHERE id=?1")
-                    .map_err(error)?;
-                for id in &removed {
-                    delete.execute([id]).map_err(error)?;
-                }
-            }
-            let mut ordered: Vec<_> = visible.into_iter().collect();
-            ordered.sort_unstable_by_key(|(_, (position, _))| *position);
-            let mut upsert = tx.prepare("INSERT INTO assets VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,json=excluded.json WHERE assets.revision!=excluded.revision OR assets.json!=excluded.json").map_err(error)?;
-            let mut changed = Vec::new();
-            for (id, (_, asset)) in ordered {
-                if upsert
-                    .execute(params![
-                        id,
-                        asset.revision,
-                        serde_json::to_string(asset).map_err(error)?
-                    ])
-                    .map_err(error)?
-                    != 0
-                {
-                    changed.push(id);
-                }
-            }
-            (changed, removed)
-        };
-        let changed_ids = serde_json::to_string(&changed).map_err(error)?;
+        write_journal(&tx, state)?;
+        let headers_changed = catalog_rows::write(&tx, state)?;
+        let (inventory_changed, projection) = catalog_assets::write(&tx, state, false)?;
+        let (changed, removed) = write_projection(&tx, projection)?;
+        let changed_ids = serde_json::to_string(&changed).map_err(io_error)?;
         if !changed.is_empty() {
-            tx.execute("INSERT OR IGNORE INTO analysis_asset_keys SELECT a.id,json_extract(a.json,'$.key') FROM json_each(?1) c CROSS JOIN assets a ON a.id=c.value", [&changed_ids]).map_err(error)?;
+            tx.execute("INSERT OR IGNORE INTO analysis_asset_keys SELECT a.id,json_extract(a.json,'$.key') FROM json_each(?1) c CROSS JOIN assets a ON a.id=c.value", [&changed_ids]).map_err(io_error)?;
         }
         // A changed/disappeared source cannot accept an old model result.
         // Explicit exclusions belong to this generation and revision, even while
         // visibility is unavailable. Only a new revision or rebuild retries them.
         if !changed.is_empty() || !removed.is_empty() {
-            let removed_ids = serde_json::to_string(&removed).map_err(error)?;
+            let removed_ids = serde_json::to_string(&removed).map_err(io_error)?;
             super::jobs::obsolete_changed(&tx, &changed_ids, &removed_ids)?;
+            tx.execute(
+                "DELETE FROM embedding_vectors WHERE job IN (
+                 SELECT id FROM jobs WHERE state='obsolete' AND asset IN (
+                    SELECT value FROM json_each(?1) UNION ALL SELECT value FROM json_each(?2)))",
+                params![changed_ids, removed_ids],
+            )
+            .map_err(io_error)?;
+            if !removed.is_empty() {
+                tx.execute(
+                    "DELETE FROM analysis_asset_keys WHERE id IN (SELECT value FROM json_each(?1))
+                     AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.asset=analysis_asset_keys.id AND j.shard IS NOT NULL)",
+                    [&removed_ids],
+                ).map_err(io_error)?;
+            }
         }
-        tx.execute("DELETE FROM embedding_vectors WHERE job IN (SELECT id FROM jobs WHERE state='obsolete')",[]).map_err(error)?;
-        super::presence::detach_confirmed_removed(&tx, state)?;
+        if headers_changed || inventory_changed || !changed.is_empty() || !removed.is_empty() {
+            super::presence::detach_confirmed_removed(&tx, state)?;
+        }
         if !changed.is_empty() {
             super::jobs::enqueue_changed(&tx, &changed_ids)?;
         }
         super::jobs::reopen_ready_generations(&tx)?;
-        tx.execute("DELETE FROM analysis_asset_keys WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.id=analysis_asset_keys.id) AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.asset=analysis_asset_keys.id AND j.shard IS NOT NULL)", []).map_err(error)?;
-        tx.commit().map_err(error)?;
+        tx.commit().map_err(io_error)?;
         Ok(true)
     }
 }
@@ -341,6 +296,26 @@ fn reclaim_lance_files(directory: &Path) -> bool {
     }
     complete
 }
+fn initialize_catalog(db: &mut Connection) -> Result<i64> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let version = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(error)?;
+    if version != 0 {
+        return Ok(version);
+    }
+    for &(_, sql) in MIGRATIONS {
+        tx.execute_batch(sql).map_err(error)?;
+    }
+    // Fresh catalogs have no legacy index to reclaim. Commit this together with the schema.
+    tx.execute("DELETE FROM pending_cleanup WHERE name='lance-files'", [])
+        .map_err(error)?;
+    tx.commit().map_err(error)?;
+    Ok(CATALOG_VERSION)
+}
+
 fn migrate(db: &mut Connection, from: i64, sql: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -349,17 +324,36 @@ fn migrate(db: &mut Connection, from: i64, sql: &str) -> Result<()> {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(error)?;
     if current == from {
-        tx.execute_batch(sql).map_err(error)?;
+        tx.execute_batch(sql).map_err(io_error)?;
+        if from == 5 {
+            upgrade_blob(&tx)?;
+        }
     }
-    tx.commit().map_err(error)
+    tx.commit().map_err(io_error)
 }
 pub(crate) fn asset_id(asset: &StoredAsset) -> Result<String> {
-    Ok(digest(serde_json::to_vec(&asset.key).map_err(error)?))
+    Ok(digest(serde_json::to_vec(&asset.key).map_err(invalid)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_connections_use_fast_secure_delete() -> Result<()> {
+        let root = tempfile::tempdir().map_err(error)?;
+        for store in [
+            Store::open(root.path())?,
+            Store::open_existing(root.path())?,
+        ] {
+            let mode = store
+                .db
+                .pragma_query_value(None, "secure_delete", |row| row.get::<_, i64>(0))
+                .map_err(error)?;
+            assert_eq!(mode, 2);
+        }
+        Ok(())
+    }
 
     #[test]
     fn late_legacy_import_does_not_replace_a_committed_catalog() -> Result<()> {
@@ -446,9 +440,93 @@ pub struct VersionedLibrary {
     pub revision: String,
     pub state: Option<SavedLibrary>,
 }
-fn row_revision(raw: Option<&str>) -> String {
-    match raw {
-        Some(raw) => format!("row:{}", digest(raw)),
-        None => "absent:v1".into(),
+fn row_revision(revision: Option<i64>) -> String {
+    revision.map_or_else(
+        || "absent:v1".into(),
+        |revision| format!("commit:v1:{revision}"),
+    )
+}
+
+fn current(db: &Connection) -> Result<Option<(String, i64)>> {
+    db.query_row(
+        "SELECT journal,revision FROM library_state WHERE id=1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(io_error)
+}
+
+fn write_journal(db: &Connection, state: &SavedLibrary) -> Result<()> {
+    db.execute(
+        "INSERT INTO library_state(id,journal,revision) VALUES(1,CAST(?1 AS TEXT),1)
+         ON CONFLICT(id) DO UPDATE SET journal=excluded.journal, revision=library_state.revision+1",
+        [catalog_rows::journal(state)?],
+    )
+    .map_err(io_error)?;
+    Ok(())
+}
+
+fn upgrade_blob(db: &Connection) -> Result<()> {
+    if let Some((raw, _)) = current(db)? {
+        let state = suwop_core::workflow::migrate(serde_json::from_str(&raw).map_err(invalid)?)?;
+        db.execute(
+            "UPDATE library_state SET journal=CAST(?1 AS TEXT) WHERE id=1",
+            [catalog_rows::journal(&state)?],
+        )
+        .map_err(io_error)?;
+        catalog_rows::write(db, &state)?;
+        catalog_assets::write(db, &state, true)?;
+        super::presence::detach_confirmed_removed(db, &state)?;
     }
+    Ok(())
+}
+
+fn write_projection(
+    db: &Connection,
+    mut projection: catalog_assets::Projection<'_>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let mut removed = Vec::new();
+    {
+        let mut select = db.prepare("SELECT id FROM assets").map_err(io_error)?;
+        let mut rows = select.query([]).map_err(io_error)?;
+        while let Some(row) = rows.next().map_err(io_error)? {
+            let id = row
+                .get_ref(0)
+                .map_err(io_error)?
+                .as_str()
+                .map_err(invalid)?;
+            if !projection.ids.contains(id) {
+                removed.push(id.to_owned());
+            }
+        }
+    }
+    if !removed.is_empty() {
+        let mut delete = db
+            .prepare("DELETE FROM assets WHERE id=?1")
+            .map_err(io_error)?;
+        for id in &removed {
+            delete.execute([id]).map_err(io_error)?;
+        }
+    }
+    let mut changed = Vec::new();
+    if !projection.upserts.is_empty() {
+        projection
+            .upserts
+            .sort_unstable_by_key(|(position, ..)| *position);
+        let mut upsert = db.prepare(
+            "INSERT INTO assets VALUES(?1,?2,CAST(?3 AS TEXT)) ON CONFLICT(id) DO UPDATE SET
+             revision=excluded.revision,json=excluded.json WHERE assets.revision!=excluded.revision OR assets.json!=excluded.json"
+        ).map_err(io_error)?;
+        for (_, id, revision, json) in projection.upserts {
+            if upsert
+                .execute(params![id, revision, json])
+                .map_err(io_error)?
+                != 0
+            {
+                changed.push(id);
+            }
+        }
+    }
+    Ok((changed, removed))
 }

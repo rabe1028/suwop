@@ -10,6 +10,15 @@ use crate::{
     transport::HttpRequest,
 };
 
+mod event_policy;
+mod write_gate;
+pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
+use event_policy::{OrdinaryAdmission, OrdinaryGeneration};
+pub(crate) use write_gate::Gate;
+pub use write_gate::{PersistenceUncertainty, WriteGate};
+
+const LIBRARY_UNCERTAIN: &str = "保存状態を先に確認してください。変更は開始しません。";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +99,26 @@ pub struct SavedLibrary {
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum ShellOperation {
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ReadStagedImage {
+        ticket: crate::staged_image::StagedImageTicket,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    PublishStagedImage {
+        ticket: crate::staged_image::StagedImageTicket,
+        #[serde(rename = "stagedID")]
+        staged_id: String,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseStagedImage {
+        authority: crate::staged_image::StagedImageAuthorityKind,
+        #[serde(rename = "stagedID")]
+        staged_id: String,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseAllStagedImages {
+        scope: crate::staged_image::StagedImageReleaseScope,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadOrdinaryLivePairImage {
         ticket: crate::immich_live_writes::ordinary_images::PairImageTicket,
     },
@@ -153,27 +182,32 @@ pub enum ShellOperation {
         prompt: crate::immich_visibility::ImmichVisibilityPrompt,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadOrdinarySelectedImage {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
+    InspectImmichLockedMediaStorage {
+        inspection: crate::immich_locked::media::LockedMediaInspection,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    PublishOrdinarySelectedImage {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
+    RenewImmichLockedMediaAcquisition {
+        ticket: crate::immich_locked::media::LockedMediaTicket,
+        #[serde(rename = "previousLeaseID")]
+        previous_lease_id: u64,
+        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
     },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseOrdinarySelectedImage {
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseOrdinarySelectedImages { generation: u64 },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    InspectImmichLockedLiveStorage {
-        pending: crate::immich_locked::live::ImmichLockedLivePending,
-        #[serde(rename = "quoteDeadlineUnixMilliseconds")]
-        quote_deadline_unix_milliseconds: u64,
+    ScheduleImmichLockedMediaAcquisitionExpiry {
+        pending: crate::immich_locked::media::LockedMediaPending,
+        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    QuiesceImmichLockedMedia {
+        key: crate::domain::AssetKey,
+        owner: crate::immich_locked::media::LockedMediaQuiescence,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    ReleaseImmichLockedMediaGeneration {
+        kind: crate::immich_locked::media::LockedMediaKind,
+        generation: u64,
+        #[serde(rename = "retryCleanup")]
+        retry_cleanup: bool,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedLiveMember {
@@ -185,18 +219,6 @@ pub enum ShellOperation {
         originals: [crate::immich_locked::live::ImmichLockedLiveOriginal; 2],
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    RenewImmichLockedLiveAcquisition {
-        ticket: crate::immich_locked::live::ImmichLockedLiveTicket,
-        #[serde(rename = "previousLeaseID")]
-        previous_lease_id: u64,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ScheduleImmichLockedLiveAcquisitionExpiry {
-        pending: crate::immich_locked::live::ImmichLockedLivePending,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     PublishImmichLockedLive {
         ticket: Box<crate::immich_locked::live::ImmichLockedLiveTicket>,
         publication: crate::immich_locked::live::ImmichLockedLivePublication,
@@ -206,12 +228,6 @@ pub enum ShellOperation {
         pending: crate::immich_locked::live::ImmichLockedLivePending,
         #[serde(rename = "pairLeaseID")]
         pair_lease_id: Option<String>,
-        #[serde(rename = "retryCleanup")]
-        retry_cleanup: bool,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedLives {
-        generation: u64,
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
@@ -269,15 +285,6 @@ pub enum ShellOperation {
         video_pending: Vec<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    QuiesceImmichLockedLive {
-        key: crate::domain::AssetKey,
-        pending: Option<crate::immich_locked::live::ImmichLockedLivePending>,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    InspectImmichLockedVideoStorage {
-        pending: crate::immich_locked::video::ImmichLockedVideoPending,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadImmichLockedVideo {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
     },
@@ -286,23 +293,6 @@ pub enum ShellOperation {
         ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
         #[serde(rename = "stagedID")]
         staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    RenewImmichLockedVideoAcquisition {
-        ticket: crate::immich_locked::video::ImmichLockedVideoTicket,
-        #[serde(rename = "previousLeaseID")]
-        previous_lease_id: u64,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ScheduleImmichLockedVideoAcquisitionExpiry {
-        pending: crate::immich_locked::video::ImmichLockedVideoPending,
-        lease: crate::immich_locked::video::ImmichLockedVideoAcquisitionLease,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    QuiesceImmichLockedVideo {
-        key: crate::domain::AssetKey,
-        pending: Option<crate::immich_locked::video::ImmichLockedVideoPending>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     RetireImmichLockedVideoPending {
@@ -318,29 +308,6 @@ pub enum ShellOperation {
         #[serde(rename = "retryCleanup")]
         retry_cleanup: bool,
     },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedVideos {
-        generation: u64,
-        #[serde(rename = "retryCleanup")]
-        retry_cleanup: bool,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadImmichLockedImage {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    PublishImmichLockedImage {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedImage {
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseImmichLockedImages { generation: u64 },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedExpiry {
         #[serde(rename = "grantID")]
@@ -349,8 +316,6 @@ pub enum ShellOperation {
         #[serde(rename = "leaseID")]
         lease_id: u64,
         milliseconds: u32,
-        #[serde(rename = "deadlineUnixMilliseconds")]
-        deadline_unix_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ScheduleImmichLockedCheck {
@@ -360,32 +325,10 @@ pub enum ShellOperation {
         #[serde(rename = "leaseID")]
         lease_id: u64,
         milliseconds: u32,
-        #[serde(rename = "deadlineUnixMilliseconds")]
-        deadline_unix_milliseconds: u64,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AuthenticateProtected {
         challenge: crate::protection::ProtectedChallenge,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadProtectedImage {
-        ticket: crate::protection::ProtectedImageTicket,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    PublishProtectedImage {
-        ticket: crate::protection::ProtectedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseProtectedImage {
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReleaseProtectedImages {
-        #[serde(rename = "grantID")]
-        grant_id: Option<String>,
     },
 
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
@@ -670,6 +613,15 @@ pub enum Effect {
 }
 pub type Context = CommandContext<Effect, Event>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SceneSubsystem {
+    Protected,
+    ImmichLocked,
+    ImmichArchive,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -743,6 +695,7 @@ pub enum Event {
         #[serde(rename = "requestID")]
         request_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     PlayOrdinaryLivePair {
         #[serde(rename = "parentKey")]
         parent_key: crate::domain::AssetKey,
@@ -802,6 +755,7 @@ pub enum Event {
         id: String,
         now: f64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     InspectImmichLiveResources {
         #[serde(rename = "parentKey")]
         parent_key: crate::domain::AssetKey,
@@ -851,11 +805,6 @@ pub enum Event {
     RecoverImmichArchiveState {
         #[serde(rename = "sceneID")]
         scene_id: String,
-    },
-    ImmichArchiveSceneChanged {
-        #[serde(rename = "sceneID")]
-        scene_id: String,
-        phase: crate::protection::ProtectionScenePhase,
     },
     OpenImmichArchive {
         #[serde(rename = "sceneID")]
@@ -918,10 +867,22 @@ pub enum Event {
         pin_code: crate::immich_locked::Secret,
     },
     CloseImmichLocked,
-    ImmichLockedSceneChanged {
+    SceneChanged {
+        subsystem: SceneSubsystem,
         #[serde(rename = "sceneID")]
         scene_id: String,
         phase: crate::protection::ProtectionScenePhase,
+    },
+    #[serde(skip)]
+    StagedImageRead {
+        ticket: crate::staged_image::StagedImageTicket,
+        result: Option<crate::staged_image::StagedImageResult>,
+    },
+    #[serde(skip)]
+    StagedImagePublished {
+        ticket: crate::staged_image::StagedImageTicket,
+        staged_id: String,
+        result: Option<crate::staged_image::StagedImageResult>,
     },
     RequestOrdinarySelectedImage {
         key: crate::domain::AssetKey,
@@ -948,18 +909,7 @@ pub enum Event {
         refresh_id: u64,
         origin: crate::ordinary_selected::RefreshOrigin,
     },
-    #[serde(skip)]
-    OrdinarySelectedImageRead {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-        result: Option<crate::ordinary_selected::OrdinarySelectedImageResult>,
-    },
-    #[serde(skip)]
-    OrdinarySelectedImagePublished {
-        ticket: crate::ordinary_selected::OrdinarySelectedImageTicket,
-        #[serde(rename = "stagedID")]
-        staged_id: String,
-        approved: bool,
-    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RequestImmichLockedLive {
         #[serde(rename = "planID")]
         plan_id: String,
@@ -970,6 +920,7 @@ pub enum Event {
         #[serde(rename = "grantID")]
         grant_id: String,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RetryPrivateMediaCleanup {
         #[serde(rename = "recoveryID")]
         recovery_id: String,
@@ -1009,6 +960,7 @@ pub enum Event {
     ImmichLockedLiveRenewed {
         completion: Box<crate::immich_locked::live::RenewalCompletion>,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independent")))]
     RequestImmichLockedVideo {
         #[serde(rename = "entryID")]
         entry_id: String,
@@ -1083,6 +1035,7 @@ pub enum Event {
         #[serde(rename = "leaseID")]
         lease_id: u64,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-session-drain" = "independentWithMedia")))]
     CheckImmichLockedSession {
         #[serde(rename = "grantID")]
         grant_id: String,
@@ -1109,17 +1062,6 @@ pub enum Event {
         video: Option<crate::immich_locked::video::VideoHeartbeat>,
         live: Option<Box<crate::immich_locked::live::HeartbeatCompletion>>,
     },
-    #[serde(skip)]
-    ImmichLockedImageRead {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-        result: Option<crate::immich_locked::ImmichLockedImageResult>,
-    },
-    #[serde(skip)]
-    ImmichLockedImagePublished {
-        ticket: crate::immich_locked::ImmichLockedImageTicket,
-        staged_id: String,
-        approved: bool,
-    },
     BeginProtectedAccess {
         #[serde(rename = "challengeID")]
         challenge_id: String,
@@ -1135,11 +1077,6 @@ pub enum Event {
     #[serde(skip)]
     ProtectedReconciled {
         state: Option<SavedLibrary>,
-    },
-    ProtectedSceneChanged {
-        #[serde(rename = "sceneID")]
-        scene_id: String,
-        phase: crate::protection::ProtectionScenePhase,
     },
     ProtectPhotos {
         keys: Vec<crate::domain::AssetKey>,
@@ -1174,17 +1111,6 @@ pub enum Event {
         state: SavedLibrary,
         keys: Vec<crate::domain::AssetKey>,
         outcome: crate::protection::ProtectedPersistOutcome,
-    },
-    #[serde(skip)]
-    ProtectedImageRead {
-        ticket: crate::protection::ProtectedImageTicket,
-        result: Option<crate::protection::ProtectedImageResult>,
-    },
-    #[serde(skip)]
-    ProtectedImagePublished {
-        staged_id: String,
-        ticket: crate::protection::ProtectedImageTicket,
-        result: Option<crate::protection::ProtectedImageResult>,
     },
 
     HideApple {
@@ -1442,9 +1368,11 @@ pub struct Model {
     pub ordinary_selected: crate::ordinary_selected::OrdinarySelectedModel,
     pub immich_archive: crate::immich_archive::ImmichArchiveModel,
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
+    pub immich_durable: crate::immich_visibility::DurableOperationModel,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub immich_locked: crate::immich_locked::ImmichLockedModel,
     pub protection: crate::protection::ProtectionModel,
+    pub persistence_uncertainties: WriteGate,
     /// Observation-only token shared with in-flight workflows; never persisted.
     pub apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A provisional native scan is only used by read projections.
@@ -1466,12 +1394,19 @@ pub struct Model {
     pub changed_during_work: bool,
 }
 impl Model {
+    pub(crate) fn write_gate(&self) -> &WriteGate {
+        &self.persistence_uncertainties
+    }
+
+    pub fn set_persistence_uncertain(&mut self, reason: PersistenceUncertainty, uncertain: bool) {
+        self.persistence_uncertainties.set(reason, uncertain);
+    }
+
     pub(crate) fn current_apple_scan_preview(&self) -> Option<&LibrarySnapshot> {
         use std::sync::atomic::Ordering;
         let preview = self.apple_scan_preview.as_ref()?;
         (self.busy
-            && !self.protection.membership_uncertain
-            && !self.immich_visibility.persistence_uncertain
+            && !self.write_gate().blocks(Gate::AppleScanPreview)
             && preview.apple_generation == self.apple_generation.load(Ordering::Relaxed)
             && preview.ordinary_generation == self.ordinary_generation.load(Ordering::SeqCst))
         .then_some(&preview.snapshot)
@@ -1481,7 +1416,20 @@ impl Model {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
+pub enum LibraryReadiness {
+    NotReady,
+    Ready,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct ViewModel {
+    pub library_readiness: LibraryReadiness,
+    pub content_change_independent_providers: Vec<crate::domain::Provider>,
+    pub transfer_targets: Vec<crate::transfer_presentation::TransferTarget>,
+    pub move_sources:
+        std::collections::BTreeMap<String, Vec<crate::browser::GalleryDestinationKey>>,
     pub import_notices: Vec<crate::external_import::ImportNotice>,
     pub external_imports: Vec<crate::external_import::ImportJournal>,
     pub metadata_restore_availability: Vec<crate::metadata::MetadataRestoreAvailability>,
@@ -1536,25 +1484,6 @@ pub struct ViewModel {
     pub pending_apple_count: usize,
     pub move_blockers: std::collections::BTreeMap<String, Vec<String>>,
 }
-impl Event {
-    pub(crate) fn changes_connections(&self) -> bool {
-        matches!(
-            self,
-            Self::Configure { .. }
-                | Self::Disconnect
-                | Self::AddImmichConnection { .. }
-                | Self::ActivateImmichConnection { .. }
-                | Self::DisconnectImmichConnection { .. }
-                | Self::ConfigureAmazon { .. }
-                | Self::DisconnectAmazon
-                | Self::AddAmazonConnection { .. }
-                | Self::ActivateAmazonConnection { .. }
-                | Self::ReconnectAmazonConnection { .. }
-                | Self::DisconnectAmazonConnection { .. }
-        )
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Suwop;
 impl crux_core::App for Suwop {
@@ -1637,24 +1566,6 @@ impl Suwop {
         ordinary_projection(model, &public)
     }
 
-    /// Fresh authority for native reads, without building the full gallery view.
-    #[must_use]
-    pub fn ordinary_content_projection(
-        model: &Model,
-        requested: &[crate::domain::AssetKey],
-    ) -> (Vec<crate::domain::AssetKey>, String) {
-        let (keys, revision) = Self::ordinary_content_membership(model);
-        let keys: std::collections::BTreeSet<_> = keys.into_iter().collect();
-        (
-            requested
-                .iter()
-                .filter(|key| keys.contains(*key))
-                .cloned()
-                .collect(),
-            revision,
-        )
-    }
-
     fn update_after_capture(event: Event, model: &mut Model) -> Command<Effect, Event> {
         if let Some(command) = crate::immich_live_writes::ordinary_runtime::update(&event, model) {
             return command;
@@ -1662,18 +1573,20 @@ impl Suwop {
         if let Some(command) = crate::immich_live_resources::update(&event, model) {
             return command;
         }
-        let connection_changed = event.changes_connections()
-            || matches!(&event, Event::Finished { session, .. }
-                if model.session.as_ref().map(|s| &s.scope) != session.as_ref().map(|s| &s.scope));
-        if connection_changed
-            || crate::ordinary_selected::security_progress_changed(&event, model)
-            || matches!(
-                event,
-                Event::ProtectedPersisted { .. }
-                    | Event::ProtectedReconciled { .. }
-                    | Event::Finished { .. }
-            )
-        {
+        let (advance_generation, connection_changed) = match event.policy().ordinary_generation {
+            OrdinaryGeneration::Keep => (false, false),
+            OrdinaryGeneration::Advance => (true, false),
+            OrdinaryGeneration::ConnectionChange => (true, true),
+            OrdinaryGeneration::CompareProgress(state) => (
+                crate::ordinary_selected::security_differs(&model.state, state),
+                false,
+            ),
+            OrdinaryGeneration::Finished(session) => (
+                true,
+                model.session.as_ref().map(|s| &s.scope) != session.map(|s| &s.scope),
+            ),
+        };
+        if advance_generation {
             model
                 .ordinary_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1683,7 +1596,9 @@ impl Suwop {
             crate::immich_archive::invalidate(model);
         }
         let selected_cleanup = crate::ordinary_selected::reconcile(&event, model);
-        if let Some(command) = crate::ordinary_selected::update(&event, model) {
+        if let Some(command) = crate::staged_image::update(&event, model)
+            .or_else(|| crate::ordinary_selected::update(&event, model))
+        {
             return selected_cleanup
                 .and(command)
                 .and(crate::ordinary_selected::reconcile_current(model))
@@ -1743,11 +1658,9 @@ impl Suwop {
             .and(crate::immich_locked::live::reconcile(model))
     }
     fn update_library(event: Event, model: &mut Model) -> Command<Effect, Event> {
-        if model.immich_visibility.persistence_uncertain
-            && matches!(
-                event,
-                Event::ProtectPhotos { .. } | Event::UnprotectPhotos { .. }
-            )
+        let admission = event.policy().ordinary_admission;
+        if admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
+            && model.write_gate().blocks(Gate::BeforeProtectionMutation)
         {
             model.error = Some("非表示変更の保存状態を先に確認してください。".into());
             return Command::done();
@@ -1755,8 +1668,8 @@ impl Suwop {
         if let Some(command) = crate::protection::update(event.clone(), model) {
             return command;
         }
-        if ordinary_event_denied(model, &event) {
-            model.error = Some("保存状態を先に確認してください。変更は開始しません。".into());
+        if model.write_gate().blocks(Gate::library_workflow(admission)) {
+            model.error = Some(LIBRARY_UNCERTAIN.into());
             return Command::done();
         }
         match event {
@@ -1911,25 +1824,30 @@ impl Suwop {
         let photos = crate::display_catalog::photos(&public.snapshots, &public.receipts);
         let preview_choices = photo_preview_choices(model, &public, &photos);
         let displayed_dates = displayed_dates(&preview_choices);
-        let metadata_access = crate::metadata::MetadataAccess::new(&operation_public.snapshots);
         let (ordinary_content_keys, private_content_revision) =
             ordinary_projection(model, &operation_public);
         let descriptions = public_descriptions(model, &photos, &ordinary_content_keys);
-        let (status, error) = public_messages(model, &ordinary);
+        let (status, error) = public_messages(model);
         let metadata_operations = public_metadata(model, &ordinary_content_keys);
+        let gallery_destinations = crate::browser::gallery_destinations(&public);
+        let (transfer_targets, move_sources) =
+            crate::transfer_presentation::project(&public, &photos, &gallery_destinations);
         ViewModel {
+            library_readiness: library_readiness(model),
+            content_change_independent_providers: vec![crate::domain::Provider::Immich],
+            transfer_targets,
+            move_sources,
             apple_scan_preview: model.current_apple_scan_preview().is_some(),
             import_notices: crate::external_import::history::notices(model, &ordinary_content_keys),
             external_imports: public_imports(model, &ordinary_content_keys),
-            metadata_restore_availability: crate::metadata::restore_availability(
-                &metadata_operations,
-            ),
+            metadata_restore_availability: public_metadata_restore(model, &metadata_operations),
             metadata_operations,
             live_placement_cleanup: crate::immich_live_writes::runtime::cleanup(model),
             ordinary_live_image_pending: crate::immich_live_writes::ordinary_images::pending(model),
             ordinary_live_images: crate::immich_live_writes::ordinary_images::images(model),
             ordinary_live_progress: crate::immich_live_writes::ordinary_runtime::progress(model),
             live_placement_candidates: crate::immich_live_writes::runtime::history::candidates(
+                model,
                 &operation_public,
             ),
             ordinary_live_actions: crate::immich_live_writes::ordinary_runtime::actions(model),
@@ -1943,7 +1861,7 @@ impl Suwop {
             ordinary_selected_pending: crate::ordinary_selected::pending(model),
             ordinary_selected_generation: crate::ordinary_selected::generation(model),
             organization: organization_view(model, &operation_public, &ordinary_content_keys),
-            gallery_destinations: crate::browser::gallery_destinations(&public),
+            gallery_destinations,
             gallery_selection: crate::gallery_selection::reconcile(
                 &photos,
                 &ordinary_content_keys,
@@ -1969,16 +1887,8 @@ impl Suwop {
             apple_visibility_hide_keys: apple_visibility_hide_keys(model, &ordinary),
             remote_version: model.session.as_ref().map(|s| s.version.clone()),
             editing_targets: public_editing_targets(model, &photos, &operation_public),
-            metadata_targets: photos
-                .iter()
-                .map(|p| (crate::browser::photo_id(p), metadata_access.targets(p)))
-                .collect(),
-            preview_sources: preview_choices
-                .iter()
-                .filter_map(|(id, choices)| {
-                    crate::media::selected_preview(choices).map(|key| (id.clone(), key))
-                })
-                .collect(),
+            metadata_targets: public_metadata_targets(model, &photos, &operation_public),
+            preview_sources: public_preview_sources(&preview_choices),
             preview_choices,
             media: public_media(&photos),
             albums: crate::albums::views_for_picker(
@@ -1995,7 +1905,7 @@ impl Suwop {
             ),
             photos,
             pending_apple_count: pending_apple_count(&public),
-            state: public,
+            state: with_apple_visibility_availability(model, public),
             busy: model.busy,
             status,
             error,
@@ -2005,15 +1915,93 @@ impl Suwop {
         }
     }
 }
+fn library_readiness(model: &Model) -> LibraryReadiness {
+    if model.ready {
+        LibraryReadiness::Ready
+    } else {
+        LibraryReadiness::NotReady
+    }
+}
+
+fn with_apple_visibility_availability(
+    model: &Model,
+    mut public: crate::privacy::PublishedLibrary,
+) -> crate::privacy::PublishedLibrary {
+    if model.write_gate().blocks(Gate::LibraryWorkflow) {
+        for record in &mut public.apple_visibility_operations {
+            record.can_inspect = false;
+            record.can_unhide = false;
+        }
+    }
+    public
+}
+
+fn public_metadata_restore(
+    model: &Model,
+    records: &[crate::metadata::MetadataRecord],
+) -> Vec<crate::metadata::MetadataRestoreAvailability> {
+    if model.write_gate().blocks(Gate::LibraryWorkflow) {
+        vec![]
+    } else {
+        crate::metadata::restore_availability(records)
+    }
+}
+
+fn public_metadata_targets(
+    model: &Model,
+    photos: &[UnifiedPhoto],
+    public: &crate::privacy::PublishedLibrary,
+) -> std::collections::BTreeMap<String, Vec<crate::metadata::MetadataTarget>> {
+    let access = crate::metadata::MetadataAccess::new(&public.snapshots);
+    let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
+    photos
+        .iter()
+        .map(|photo| {
+            let mut targets = access.targets(photo);
+            if blocked {
+                for target in &mut targets {
+                    target.can_remove_location = false;
+                    target
+                        .disabled_reason
+                        .get_or_insert_with(|| LIBRARY_UNCERTAIN.into());
+                }
+            }
+            (crate::browser::photo_id(photo), targets)
+        })
+        .collect()
+}
+
+fn public_preview_sources(
+    choices: &std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>>,
+) -> std::collections::BTreeMap<String, crate::domain::AssetKey> {
+    choices
+        .iter()
+        .filter_map(|(id, choices)| {
+            crate::media::selected_preview(choices).map(|key| (id.clone(), key))
+        })
+        .collect()
+}
+
 fn public_editing_targets(
     model: &Model,
     photos: &[UnifiedPhoto],
     public: &crate::privacy::PublishedLibrary,
 ) -> std::collections::BTreeMap<String, Vec<crate::editing::EditingTarget>> {
     let access = crate::editing::EditingAccess::new(&public.snapshots, &model.state.apple_scope);
+    let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
     photos
         .iter()
-        .map(|photo| (crate::browser::photo_id(photo), access.targets(photo)))
+        .map(|photo| {
+            let mut targets = access.targets(photo);
+            if blocked {
+                for target in &mut targets {
+                    target
+                        .disabled_reason
+                        .get_or_insert_with(|| LIBRARY_UNCERTAIN.into());
+                }
+            }
+            (crate::browser::photo_id(photo), targets)
+        })
         .collect()
 }
 
@@ -2048,23 +2036,20 @@ fn pending_apple_count(public: &crate::privacy::PublishedLibrary) -> usize {
         .filter(|a| !a.fingerprints_complete())
         .count()
 }
-fn public_messages(model: &Model, ordinary: &SavedLibrary) -> (String, Option<String>) {
+fn public_messages(model: &Model) -> (String, Option<String>) {
     (
         model
             .fetch_status
             .clone()
-            .unwrap_or_else(|| crate::privacy::public_text(ordinary, &model.status)),
-        model
-            .error
-            .as_ref()
-            .map(|error| crate::privacy::public_text(ordinary, error)),
+            .unwrap_or_else(|| model.status.clone()),
+        model.error.clone(),
     )
 }
 fn apple_visibility_hide_keys(
     model: &Model,
     ordinary: &SavedLibrary,
 ) -> Vec<crate::domain::AssetKey> {
-    if model.ready && !model.busy && !model.protection.membership_uncertain {
+    if model.ready && !model.busy && !model.write_gate().blocks(Gate::LibraryWorkflow) {
         crate::apple_visibility::hide_keys(ordinary)
     } else {
         vec![]
@@ -2224,7 +2209,7 @@ pub(crate) async fn io_with_failure<T: serde::de::DeserializeOwned>(
         return Err(error);
     }
     serde_json::from_value(response.value.unwrap_or(Value::Null))
-        .map_err(|e| ShellFailure::Failed(format!("入出力の形式が不正です: {e}")))
+        .map_err(|_| ShellFailure::Failed("入出力の形式が不正です。".into()))
 }
 
 impl std::fmt::Debug for EffectFfi {
@@ -2273,23 +2258,6 @@ fn ordinary_keys(public: &crate::privacy::PublishedLibrary) -> Vec<crate::domain
     keys
 }
 
-fn ordinary_event_denied(model: &Model, event: &Event) -> bool {
-    (model.protection.membership_uncertain || model.immich_visibility.persistence_uncertain)
-        && !matches!(
-            event,
-            Event::AppleChanged
-                | Event::FetchProgress { .. }
-                | Event::AppleScanPreview { .. }
-                | Event::Progress { .. }
-                | Event::Finished { .. }
-                | Event::EndOrganizationBrowse
-                | Event::BrowseOrganization { .. }
-                | Event::Browse { .. }
-                | Event::BrowseAlbumCandidates { .. }
-                | Event::ChoosePreview { .. }
-        )
-}
-
 fn can_transfer(model: &Model) -> bool {
     model.ready
         && (model.session.is_some()
@@ -2297,8 +2265,7 @@ fn can_transfer(model: &Model) -> bool {
             || !model.state.amazon_connections.is_empty()
             || model.state.amazon_connection.is_some())
         && !model.busy
-        && !model.protection.membership_uncertain
-        && !model.immich_visibility.persistence_uncertain
+        && !model.write_gate().blocks(Gate::LibraryWorkflow)
 }
 
 fn paired_public_library(

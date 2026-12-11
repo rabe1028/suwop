@@ -185,7 +185,8 @@ def emit_struct(name, node, strict=False):
         for field in order
         if isinstance(props[field], dict) and props[field].get(EXPLICIT_NULL) is True
     }
-    output = [f"public struct {name}: Codable, Sendable {{"]
+    equatable = ", Equatable" if node.get("x-suwop-swift-equatable") is True else ""
+    output = [f"public struct {name}: Codable, Sendable{equatable} {{"]
     output += [f"    public var {field}: {kind}" for field, kind in fields]
     args = []
     for field, kind in fields:
@@ -347,6 +348,33 @@ def generate(schema):
         else:
             output += ["    static let completionEffects: Set<String> = []"]
         output += ["}", ""]
+    if "x-suwop-session-drain-policy" in schema:
+        drain_policy = schema["x-suwop-session-drain-policy"]
+        output += [
+            "public enum SessionDrain {",
+            "    private enum Policy {",
+            "        case independent",
+            "        case independentWithMedia",
+            "    }",
+            "",
+            "    private static let overrides: [String: Policy] = [",
+        ]
+        output += [
+            f"        {json.dumps(tag)}: .{policy}," for tag, policy in sorted(drain_policy.items())
+        ]
+        output += [
+            "    ]",
+            "",
+            "    public static func isIndependent(_ eventType: String?, media: Bool) -> Bool {",
+            "        switch eventType.flatMap({ overrides[$0] }) {",
+            "        case .independent: true",
+            "        case .independentWithMedia: media",
+            "        case nil: false",
+            "        }",
+            "    }",
+            "}",
+            "",
+        ]
     if strict or any(
         "oneOf" in node
         or any(

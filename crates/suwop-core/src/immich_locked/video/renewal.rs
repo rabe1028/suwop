@@ -1,14 +1,15 @@
 //! VIDEO-only continuous acquisition authority; never changes ordinary or mutation grants.
+use super::super::media::{self, ExtensionError, LockedMediaPending, LockedMediaTicket};
 use super::{
     Command, Context, Deserialize, ERROR, Event, ImmichLockedVideoPending, ImmichLockedVideoTicket,
-    Model, Serialize, ShellOperation, VideoAcquisition, VisibilitySession, io, pending_current,
-    same_request, stop,
+    Model, Serialize, VideoAcquisition, VisibilitySession, pending_current, same_request, stop,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-swift-equatable" = true)))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichLockedVideoAcquisitionLease {
     #[serde(rename = "leaseID")]
@@ -162,17 +163,12 @@ pub(super) fn renew(
         return Command::done();
     };
     let deadline = deadline.min(current.capability.hard_deadline);
-    let Some(extension) = deadline.checked_duration_since(old_deadline) else {
-        return Command::done();
+    let (deadline, extension_milliseconds) = match media::rounded_successor(old_deadline, deadline)
+    {
+        Ok((_, 0)) | Err(ExtensionError::Shortened) => return Command::done(),
+        Err(ExtensionError::Overflow) => return stop(model),
+        Ok(successor) => successor,
     };
-    let Ok(extension_milliseconds) = u64::try_from(extension.as_millis()) else {
-        return stop(model);
-    };
-    // Round down the successor extension, never round authority up across the native boundary.
-    if extension_milliseconds == 0 {
-        return Command::done();
-    }
-    let deadline = old_deadline + std::time::Duration::from_millis(extension_milliseconds);
     let Some(next) = previous.checked_add(1) else {
         return stop(model);
     };
@@ -208,37 +204,25 @@ pub(super) fn renew(
     }
     model.immich_locked.video.renewal.ticket = Some(ticket.clone());
     model.immich_locked.video.renewal.candidate = Some((previous, next));
-    let expiry = schedule(ticket.pending.clone(), lease.clone());
-    expiry.and(Command::new(move |ctx| async move {
-        let result = io(
-            &ctx,
-            ShellOperation::RenewImmichLockedVideoAcquisition {
-                ticket: ticket.clone(),
-                previous_lease_id: previous,
-                lease,
-            },
-        )
-        .await;
-        ctx.send_event(Event::ImmichLockedVideoRenewalAcknowledged {
+    media::renew(
+        schedule(ticket.pending.clone(), lease.clone()),
+        LockedMediaTicket::Video(Box::new(ticket.clone())),
+        previous,
+        lease,
+        move |result| Event::ImmichLockedVideoRenewalAcknowledged {
             pending: ticket.pending,
             staged_id: ticket.storage.lease_id,
             previous_lease_id: previous,
             lease_id: next,
             result,
-        });
-    }))
+        },
+    )
 }
 pub(super) fn schedule(
     pending: ImmichLockedVideoPending,
     lease: ImmichLockedVideoAcquisitionLease,
 ) -> Command<crate::app::Effect, Event> {
-    Command::new(move |ctx| async move {
-        let _: Result<super::Value, _> = io(
-            &ctx,
-            ShellOperation::ScheduleImmichLockedVideoAcquisitionExpiry { pending, lease },
-        )
-        .await;
-    })
+    media::schedule(LockedMediaPending::Video(pending), lease)
 }
 pub(super) fn completion_current(
     model: &Model,

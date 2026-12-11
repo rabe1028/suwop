@@ -63,7 +63,7 @@ import XCTest
         initialAccess = access
         try await shell.localStore.persist(.from(SavedLibrary(appleScope: "foreground-generated", schemaVersion: 12)))
         let library = LibraryModel(
-            coldStartRuntime: runtime,
+            runtime: runtime,
             shell: shell,
             initialAppleAuthorization: authorization,
             initiallyStarted: initiallyStarted

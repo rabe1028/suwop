@@ -14,6 +14,7 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
         let firstGrant = try XCTUnwrap(session.view(for: sceneID)?.grantID)
 
         fixture.holdCleanup = true
+        let beforeClose = fixture.server.routes.count
         session.close()
         XCTAssertTrue(session.shielded)
         XCTAssertNil(session.view(for: sceneID))
@@ -24,11 +25,16 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(session.view(for: sceneID), "The replacement cannot open while close is still draining")
         XCTAssertEqual(fixture.server.logins, 1)
+        XCTAssertFalse(fixture.server.routes.dropFirst(beforeClose).contains("POST auth/logout"))
         fixture.holdCleanup = false
         fixture.releaseHeld()
         try await fixture.settle { session.view(for: sceneID) != nil && !session.connecting }
         XCTAssertNotEqual(session.view(for: sceneID)?.grantID, firstGrant)
         XCTAssertEqual(fixture.server.revokedTokens.count, 1)
+        let cleanup = fixture.server.routes.dropFirst(beforeClose).filter {
+            $0 == "POST auth/session/lock" || $0 == "POST auth/logout"
+        }
+        XCTAssertEqual(cleanup, ["POST auth/session/lock", "POST auth/logout"])
     }
 
     @MainActor func testRetiredRefreshFailureDoesNotApplyAfterClose() async throws {
@@ -57,12 +63,12 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
     }
 
     @MainActor func testScheduledRenewalAcknowledgesWhileOriginalReadIsHeld() async throws {
-        let fixture = try ImmichLockedPhotoFixture()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try fixture.shell.immichLockedVideoAccess.installFilesForTesting(PrivateVideoFiles(
+        let files = try PrivateVideoFiles(
             testingRoot: root, availableBytes: { _ in 1_000_000_000 }
-        ))
+        )
+        let fixture = try ImmichLockedPhotoFixture(videoFiles: files)
         let sceneID = ImmichLockedFixtureData.sceneID
         var video = try ImmichLockedFixtureData.asset(ImmichLockedFixtureData.firstID, name: "PRIVATE.MP4")
             .decode([String: JSONValue].self)
@@ -71,7 +77,7 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
         let session = try await fixture.start().immichLocked
         var read: CheckedContinuation<Void, Never>?
         let readStarted = expectation(description: "Rust issued the original video read")
-        session.executeEffect = { [weak fixture] operation, context in
+        session.executeEffect = { [weak fixture] _, operation, context in
             if operation.kind == .readImmichLockedVideo {
                 readStarted.fulfill()
                 await withCheckedContinuation { read = $0 }

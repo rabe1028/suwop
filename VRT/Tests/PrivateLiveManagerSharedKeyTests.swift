@@ -106,7 +106,7 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         _ matrix: PrivateLiveManagerMatrix, captured capture: PrivateLiveManagerCapture
     ) async throws {
         let model = try XCTUnwrap(matrix.first.model)
-        matrix.first.shell.immichVisibilityConfirmationEffect = { _, _ in true }
+        matrix.first.shell.presentVisibilityConfirmation = { _, _ in true }
         model.immichLocked.visibility.prepare(
             key: capture.pair.issued.motionKey,
             to: .archive,
@@ -145,7 +145,7 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         _ matrix: PrivateLiveManagerMatrix, captured capture: PrivateLiveManagerCapture
     ) async throws {
         matrix.replacement.before = { operation in
-            if operation.type == "inspectImmichLockedLiveStorage" {
+            if case .live(.inspect) = try operation.lockedMediaEffect() {
                 await matrix.newInspect.wait()
             }
         }
@@ -214,7 +214,7 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         quiescenceAck: PrivateLiveManagerHold? = nil
     ) {
         fixture.after = { operation, response in
-            if operation.type == "quiesceImmichLockedLive" {
+            if case .live(.quiesce) = try operation.lockedMediaEffect() {
                 await quiescenceAck?.wait()
                 return
             }

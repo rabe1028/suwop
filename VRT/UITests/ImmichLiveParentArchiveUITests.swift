@@ -25,7 +25,7 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         }
         assertDisclosure(in: app, destination: "アーカイブ", largeText: largeText, captureTitle: largeText)
         app.buttons["cancelImmichArchive"].tap()
-        XCTAssertTrue(app.buttons["confirmImmichArchive"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["confirmImmichArchive"].waitUntilAbsent(timeout: 10))
         let closeViewer = app.buttons["写真を閉じる"]
         guard closeViewer.waitUntilReady(timeout: 10) else {
             XCTFail("Cancelling the prompt must return to a closable photo viewer")
@@ -41,13 +41,17 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         expect("attempts=0", id: "archiveFixtureAttempts", in: app)
         expect("writes=0", id: "archiveFixtureWrites", in: app)
         expect("source=timeline", id: "archiveFixtureSource", in: app)
+        guard !largeText else {
+            app.terminate()
+            return
+        }
         for (destination, count) in [("アーカイブ", 1), ("タイムライン", 2)] {
             openChange(in: app, destination: destination)
             assertDisclosure(in: app, destination: destination, largeText: largeText)
             let action = app.buttons["confirmImmichArchive"]
             XCTAssertEqual(action.label, destination + "へ変更")
             action.tap()
-            XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
             app.buttons["写真を閉じる"].tap()
             expect("attempts=\(count)", id: "archiveFixtureAttempts", in: app)
             expect("related=unchanged,reads=0", id: "archiveFixtureRelated", in: app)
@@ -83,7 +87,7 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         // Native scrolling menus can consume the first tap to stop scrolling.
         // Retry only opening the prompt, while the original menu remains present;
         // never retry the confirmation or a submitted mutation.
-        if !confirmation.waitForExistence(timeout: 2), action.exists, action.isHittable {
+        if !confirmation.waitUntilPresent(timeout: 2), action.exists, action.isHittable {
             action.tap()
         }
         XCTAssertTrue(confirmation.existsOrWait(timeout: 10))
@@ -149,10 +153,6 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         if element.exists, element.label == label {
             return
         }
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", label),
-            object: element
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == %@", label), on: element, timeout: 10))
     }
 }

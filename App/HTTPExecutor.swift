@@ -1,26 +1,6 @@
 import Foundation
 import SuwopShell
 
-private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        guard let first = task.originalRequest?.url, let second = request.url else { completionHandler(nil)
-            return
-        }
-        let input: JSONValue = .object([
-            "first": .string(first.absoluteString),
-            "second": .string(second.absoluteString),
-        ])
-        let allowed = (try? CoreBridge.utility(6, input: input).decode(Bool.self)) == true
-        completionHandler(allowed ? request : nil)
-    }
-}
-
 actor HTTPExecutor {
     private static let replyByteLimit = 256 << 20
     private let session: URLSession
@@ -35,7 +15,7 @@ actor HTTPExecutor {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
-        session = URLSession(configuration: config, delegate: RedirectGuard(), delegateQueue: nil)
+        session = URLSession(configuration: config)
     }
 
     func execute(_ operation: HttpRequest, submission: NativeSubmissionPermit? = nil) async throws -> HttpResponse {

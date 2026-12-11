@@ -13,13 +13,11 @@ extension ImmichLockedLiveNativeAccess {
         guard let projection = view.liveAcquisition, projection.pairLeaseID == quote.leaseID,
               PrivateLiveBinding(projection.pending) == owner.binding,
               projection.acknowledgedLeaseID == previousLeaseID,
-              try PrivateLiveBinding.canonical(projection.initialLease)
-              == PrivateLiveBinding.canonical(ticket.initialAcquisitionLease),
-              try PrivateLiveBinding.canonical(ticket.acquisitionLease) == PrivateLiveBinding.canonical(lease),
-              try PrivateLiveBinding.canonical(projection.lease) == PrivateLiveBinding.canonical(lease),
+              projection.initialLease == ticket.initialAcquisitionLease,
+              ticket.acquisitionLease == lease,
+              projection.lease == lease,
               previousLeaseID > 0, !overflow, lease.leaseID == successorID,
               lease.extensionMilliseconds > 0, lease.remainingMilliseconds > 0,
-              lease.deadlineUnixMilliseconds > 0,
               owner.acquisition != nil || previousLeaseID == 1 else { throw CancellationError() }
         let acquisition = try controller(owner, initial: ticket.initialAcquisitionLease)
         try acquisition.renew(

@@ -27,7 +27,7 @@ import SuwopShell
         }
     }
 
-    private var injectedFiles: PrivateVideoFiles?
+    private let injectedFiles: PrivateVideoFiles?
     var files: Result<PrivateVideoFiles, any Error> {
         injectedFiles.map(Result.success) ?? PrivateVideoFiles.shared
     }
@@ -60,7 +60,7 @@ import SuwopShell
     var prepareLeaseID: String?
     private var prepareOperationID: UUID?
     private var displayLeaseID: Int64?
-    private var displaySubmissionDeadline: (leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline)?
+    private var displaySubmissionDeadline: (leaseID: Int64, deadline: ContinuousClock.Instant)?
     var currentGrantID: String?
     var currentGeneration: Int64?
     var currentAccess: ImmichLockedVideoAccess?
@@ -73,11 +73,12 @@ import SuwopShell
     var cancelOtherMedia: (@MainActor () -> Task<Void, Error>?)?
     var shieldPlayer: (@MainActor (PrivateVideoBinding?, String?) -> Task<Void, Never>?)?
 
+    var acquisitionExpiryDeliveryBarrier: (@MainActor () async -> Void)?
+    var preparationRegistrationBarrier: (@MainActor () async -> Void)?
+    var hashBarrier: (@MainActor @Sendable (URL) async -> Void)?
+    var preparationBarrier: (@MainActor (PrivateVideoBinding) async -> Void)?
+
     #if SUWOP_VRT
-        var acquisitionExpiryDeliveryBarrier: (@MainActor () async -> Void)?
-        var preparationRegistrationBarrier: (@MainActor () async -> Void)?
-        var hashBarrier: (@MainActor @Sendable (URL) async -> Void)?
-        var preparationBarrier: (@MainActor (PrivateVideoBinding) async -> Void)?
         func acquisitionForTesting(stagedID: String) -> PrivateVideoAcquisition? {
             acquisitions[stagedID]
         }
@@ -96,13 +97,6 @@ import SuwopShell
 
         var quotedVideoCount: Int {
             quotes.count
-        }
-    #endif
-
-    #if SUWOP_VRT
-        func installFilesForTesting(_ files: PrivateVideoFiles) {
-            precondition(runtime == nil && quotes.isEmpty && stages.isEmpty)
-            injectedFiles = files
         }
     #endif
 
@@ -138,24 +132,22 @@ import SuwopShell
     }
 
     func deadline(
-        grantID: String, generation: Int64, leaseID: Int64, deadline: NativeSubmissionGate.AnchoredDeadline
+        grantID: String, generation: Int64, leaseID: Int64, deadline: ContinuousClock.Instant
     ) {
         guard active, currentGrantID == grantID, currentGeneration == generation,
-              displayLeaseID == leaseID else { return }
-        if displaySubmissionDeadline?.leaseID != leaseID {
-            displaySubmissionDeadline = (leaseID, deadline)
-        }
+              displayLeaseID == leaseID, displaySubmissionDeadline?.leaseID != leaseID else { return }
+        displaySubmissionDeadline = (leaseID, deadline)
     }
 
     func displaySubmissionPermit() throws -> NativeSubmissionPermit {
         guard let displaySubmissionDeadline else { throw CancellationError() }
-        return submission.permit(.lockedExpiring(displaySubmissionDeadline.deadline))
+        return submission.permit(.monotonicExpiring(displaySubmissionDeadline.deadline))
     }
 
     func displayDeadlineIsCurrent(expectedLeaseID: Int64? = nil) -> Bool {
         guard let timer = displaySubmissionDeadline, timer.leaseID == displayLeaseID,
               expectedLeaseID == nil || expectedLeaseID == timer.leaseID else { return false }
-        return submission.isMonotonicCurrent(timer.deadline)
+        return submission.isCurrent(timer.deadline)
     }
 
     func receive(_ view: ImmichLockedView) {
@@ -233,7 +225,8 @@ import SuwopShell
         _ pending: ImmichLockedVideoPending, receivedAt: ShellOperation.Receipt
     ) async throws -> ImmichLockedVideoStorageFacts {
         let freshness = NativeSubmissionGate.AnchoredDeadline(
-            unixMilliseconds: receivedAt.unixMilliseconds + 10000, receivedAt: receivedAt
+            unixMilliseconds: receivedAt.unixMilliseconds + 10000,
+            monotonic: receivedAt.deadline(remainingMilliseconds: 10000)
         )
         let operation = try beginOperation(pending)
         defer { finishOperation(operation) }
@@ -287,7 +280,7 @@ import SuwopShell
         _ = await previous?.result
         let view = try await validate(ticket.pending, epoch: captured, revision: ticket.expectedRevision)
         guard let live = view.videoAcquisition, live.stagedID == ticket.storage.leaseID,
-              sameLease(live.initialLease, ticket.initialAcquisitionLease) else { throw CancellationError() }
+              live.initialLease == ticket.initialAcquisitionLease else { throw CancellationError() }
         let files = try files.get()
         let quote = try files.quote(binding: PrivateVideoBinding(ticket.pending), facts: ticket.storage)
         do {
@@ -302,9 +295,9 @@ import SuwopShell
             }
             let request = try PrivateVideoRequest.make(ticket.request)
             let download = PrivateVideoDownload(files: files, quote: quote, ticket: ticket, acquisition: acquisition)
-            #if SUWOP_VRT
+            if let hashBarrier {
                 download.setHashBarrier(hashBarrier)
-            #endif
+            }
             let permit = try displaySubmissionPermit()
             let task = Task { try await download.run(request: request, permit: permit) }
             let operationID = UUID()
@@ -325,7 +318,6 @@ import SuwopShell
             } onCancel: { task.cancel() }
             let current = try await validate(ticket.pending, epoch: captured, revision: ticket.expectedRevision)
             try acquisition.authorized {}
-            guard output.sha1 == ticket.expectedSha1 else { throw CancellationError() }
             let resource = current.entries?.first { $0.id == ticket.pending.entryID }?.asset.resources.first {
                 $0.id == ticket.pending.key.assetID && $0.role == .video
             }
@@ -355,7 +347,7 @@ extension ImmichLockedVideoNativeAccess {
         guard var stage = stages[stagedID], stagedID == ticket.storage.leaseID,
               stage.quote.binding == PrivateVideoBinding(ticket.pending),
               acquisitionContracts[stagedID] == PrivateVideoAcquisitionContract(ticket),
-              let initial = initialAcquisitionLeases[stagedID], sameLease(initial, ticket.initialAcquisitionLease),
+              let initial = initialAcquisitionLeases[stagedID], initial == ticket.initialAcquisitionLease,
               let acquisition = acquisitions[stagedID]
         else {
             throw CancellationError()
@@ -366,14 +358,12 @@ extension ImmichLockedVideoNativeAccess {
         _ = await previous?.result
         try await validate(ticket.pending, epoch: captured)
         let asset = PrivateVideoAVAsset.make(url: stage.url, mimeType: stage.mimeType)
-        #if SUWOP_VRT
-            let preparationOwner = stage.quote.binding
-        #endif
+        let preparationOwner = stage.quote.binding
         let preparation = PrivateVideoPreparation(asset: asset)
         let task = Task {
-            #if SUWOP_VRT
-                await preparationBarrier?(preparationOwner)
-            #endif
+            if let preparationBarrier {
+                await preparationBarrier(preparationOwner)
+            }
             try Task.checkCancellation()
             try await preparation.run()
             return try acquisition.completedLeaseID()
@@ -391,9 +381,9 @@ extension ImmichLockedVideoNativeAccess {
         }
         prepareBinding = stage.quote.binding
         prepareLeaseID = stagedID
-        #if SUWOP_VRT
-            await preparationRegistrationBarrier?()
-        #endif
+        if let preparationRegistrationBarrier {
+            await preparationRegistrationBarrier()
+        }
         let cancellation: UUID
         do {
             cancellation = try acquisition.onCancellation { task.cancel() }
@@ -492,8 +482,8 @@ extension ImmichLockedVideoNativeAccess {
         guard let live = view.videoAcquisition,
               PrivateVideoBinding(live.pending) == PrivateVideoBinding(ticket.pending),
               live.stagedID == stagedID, live.acknowledgedLeaseID == previousLeaseID,
-              sameLease(live.lease, lease), sameLease(ticket.acquisitionLease, lease),
-              sameLease(live.initialLease, ticket.initialAcquisitionLease),
+              live.lease == lease, ticket.acquisitionLease == lease,
+              live.initialLease == ticket.initialAcquisitionLease,
               quotes[stagedID]?.binding == PrivateVideoBinding(ticket.pending),
               acquisitionContracts[stagedID].map({ $0 == PrivateVideoAcquisitionContract(ticket) }) ?? true
         else { throw CancellationError() }
@@ -521,7 +511,7 @@ extension ImmichLockedVideoNativeAccess {
         let captured = epoch
         let view = try await validate(pending, epoch: captured)
         guard let live = view.videoAcquisition, PrivateVideoBinding(live.pending) == PrivateVideoBinding(pending),
-              sameLease(live.lease, lease), quotes[live.stagedID]?.binding == PrivateVideoBinding(pending)
+              live.lease == lease, quotes[live.stagedID]?.binding == PrivateVideoBinding(pending)
         else { throw CancellationError() }
         _ = try initialAcquisition(pending: pending, stagedID: live.stagedID, lease: live.initialLease)
         startAcquisitionExpiry(pending: pending, stagedID: live.stagedID, leaseID: lease.leaseID)
@@ -546,7 +536,7 @@ extension ImmichLockedVideoNativeAccess {
               quotes[stagedID]?.binding == PrivateVideoBinding(pending), lease.leaseID == 1,
               lease.extensionMilliseconds == 0 else { throw CancellationError() }
         if let existing = acquisitions[stagedID] {
-            guard let initial = initialAcquisitionLeases[stagedID], sameLease(initial, lease) else {
+            guard let initial = initialAcquisitionLeases[stagedID], initial == lease else {
                 throw CancellationError()
             }
             try existing.authorized {}
@@ -568,9 +558,9 @@ extension ImmichLockedVideoNativeAccess {
         acquisitionExpiryTasks[stagedID] = Task { [weak self] in
             do {
                 guard try await acquisition.waitForExpiry(leaseID: leaseID) else { return }
-                #if SUWOP_VRT
-                    await self?.acquisitionExpiryDeliveryBarrier?()
-                #endif
+                if let barrier = self?.acquisitionExpiryDeliveryBarrier {
+                    await barrier()
+                }
                 guard let self, epoch == captured, expectedRequestID == pending.requestID,
                       acquisitions[stagedID] === acquisition,
                       quotes[stagedID]?.binding == PrivateVideoBinding(pending) else { return }
@@ -580,14 +570,6 @@ extension ImmichLockedVideoNativeAccess {
                 acquisitionExpired?(pending, leaseID)
             } catch {}
         }
-    }
-
-    private func sameLease(
-        _ first: ImmichLockedVideoAcquisitionLease, _ second: ImmichLockedVideoAcquisitionLease
-    ) -> Bool {
-        first.leaseID == second.leaseID && first.remainingMilliseconds == second.remainingMilliseconds
-            && first.extensionMilliseconds == second.extensionMilliseconds
-            && first.deadlineUnixMilliseconds == second.deadlineUnixMilliseconds
     }
 
     func retireAcquisition(_ stagedID: String) {

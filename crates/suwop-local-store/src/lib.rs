@@ -1,6 +1,8 @@
 //! Local metadata transactions and a separately scheduled, rebuildable vector index.
 mod api;
 mod catalog;
+mod catalog_assets;
+mod catalog_rows;
 mod engine;
 mod inference;
 mod inference_jobs;

@@ -4,6 +4,7 @@ use super::{
     SavedLibrary, ShellOperation, durable, io, prepare,
 };
 use crate::{
+    app::{Gate, PersistenceUncertainty},
     domain::AssetKey,
     immich_live_writes::{
         Batch, Fact, Forward, LiveKeepPrompt, LiveKeepTarget, LivePlacementPromptAlias,
@@ -70,6 +71,13 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
         _ => None,
     }
 }
+pub(super) fn available(model: &Model) -> bool {
+    model.ready
+        && super::placement_idle(model)
+        && model.live_placement.held.is_empty()
+        && !model.write_gate().blocks(Gate::LivePlacementRecovery)
+}
+
 fn begin(
     model: &mut Model,
     batch_id: &str,
@@ -78,13 +86,7 @@ fn begin(
     grant: &str,
     scene: &str,
 ) -> Command<Effect, Event> {
-    if model.busy
-        || !model.ready
-        || model.live_placement.work.is_some()
-        || model.live_placement.recovery.is_some()
-        || !model.live_placement.held.is_empty()
-        || model.live_placement.persistence_uncertain
-        || model.immich_visibility.persistence_uncertain
+    if !available(model)
         || crate::immich::valid_id(id).is_err()
         || validate_library(&model.state).is_err()
     {
@@ -452,7 +454,9 @@ fn finish_saved(
             )
         }
     };
-    model.live_placement.persistence_uncertain |= uncertain;
+    if uncertain {
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
+    }
     if let Some(state) = state {
         if validate_transition(&model.state, &state).is_ok() {
             model.state.immich_live_operations = state.immich_live_operations;
@@ -460,16 +464,19 @@ fn finish_saved(
             model.state.immich_live_legacy_reconciliations =
                 state.immich_live_legacy_reconciliations;
         } else {
-            model.live_placement.persistence_uncertain = true;
+            model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
         }
     }
-    model.status = if saved && !model.live_placement.persistence_uncertain {
+    let uncertain = model
+        .write_gate()
+        .is_uncertain(PersistenceUncertainty::ImmichLivePlacement);
+    model.status = if saved && !uncertain {
         "現在の観測を記録しました。過去の送信結果は変更していません。"
     } else {
         "観測記録を完了できませんでした。元の処理は再送しません。"
     }
     .into();
-    if model.live_placement.persistence_uncertain {
+    if uncertain {
         model.error = Some(ERROR.into());
     }
     model.busy = false;

@@ -1,5 +1,5 @@
 //! Ephemeral selected-original still presentation; never operation authority.
-use crate::{domain::AssetKey, immich::HttpRequest};
+use crate::{domain::AssetKey, staged_image::StagedImageTicket};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -41,36 +41,6 @@ pub struct OrdinarySelectedImageAccess {
     #[serde(rename = "stagedID")]
     pub staged_id: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct OrdinarySelectedImageTicket {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    #[serde(rename = "sceneID")]
-    pub scene_id: String,
-    pub key: AssetKey,
-    pub kind: OrdinarySelectedImageKind,
-    #[serde(rename = "proofID")]
-    pub proof_id: String,
-    pub generation: u64,
-    pub expected_revision: String,
-    pub request: HttpRequest,
-}
-impl std::fmt::Debug for OrdinarySelectedImageTicket {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("OrdinarySelectedImageTicket([redacted])")
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct OrdinarySelectedImageResult {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    #[serde(rename = "stagedID")]
-    pub staged_id: String,
-}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -95,7 +65,7 @@ pub struct OrdinarySelectedModel {
     proofs: std::collections::BTreeMap<AssetKey, VerifiedPresentation>,
     pending: std::collections::BTreeMap<
         (String, AssetKey, OrdinarySelectedImageKind),
-        OrdinarySelectedImageTicket,
+        StagedImageTicket,
     >,
     images: Vec<OrdinarySelectedImageAccess>,
     used_requests: std::collections::BTreeSet<String>,
@@ -194,21 +164,24 @@ pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageReq
     model
         .ordinary_selected
         .pending
-        .values()
-        .filter(|t| {
-            model
-                .ordinary_selected
-                .proofs
-                .get(&t.key)
-                .is_some_and(|p| p.current(model) && proof_id(p) == t.proof_id)
-        })
-        .map(|t| OrdinarySelectedImageRequest {
-            request_id: t.request_id.clone(),
-            scene_id: t.scene_id.clone(),
-            key: t.key.clone(),
-            kind: t.kind,
-            proof_id: t.proof_id.clone(),
-            generation: t.generation,
+        .iter()
+        .filter_map(|((_, key, kind), t)| {
+            let crate::staged_image::StagedImageAuthority::OrdinarySelected(authority) =
+                &t.authority
+            else {
+                return None;
+            };
+            let proof = model.ordinary_selected.proofs.get(key)?;
+            (proof.current(model) && proof_id(proof) == authority.proof_id).then(|| {
+                OrdinarySelectedImageRequest {
+                    request_id: t.request_id.clone(),
+                    scene_id: t.scene_id.clone(),
+                    key: key.clone(),
+                    kind: *kind,
+                    proof_id: authority.proof_id.clone(),
+                    generation: t.generation,
+                }
+            })
         })
         .collect()
 }
@@ -224,12 +197,6 @@ pub(crate) fn security_differs(
             != serde_json::to_value(&after.protected_entries).ok()
         || serde_json::to_value(&before.immich_visibility_operations).ok()
             != serde_json::to_value(&after.immich_visibility_operations).ok()
-}
-pub(crate) fn security_progress_changed(
-    event: &crate::app::Event,
-    model: &crate::app::Model,
-) -> bool {
-    matches!(event,crate::app::Event::Progress{state,..} if security_differs(&model.state,state))
 }
 #[derive(Clone, Debug)]
 pub struct RefreshOrigin {
@@ -292,6 +259,8 @@ pub(crate) fn finish_refresh(
     refresh_id: u64,
     origin: &RefreshOrigin,
 ) -> crux_core::Command<crate::app::Effect, crate::app::Event> {
+    use crate::app::{Gate, PersistenceUncertainty};
+
     let owns = model.ordinary_selected.active_refresh == Some(refresh_id);
     let admitted = owns
         && model
@@ -299,11 +268,10 @@ pub(crate) fn finish_refresh(
             .load(std::sync::atomic::Ordering::SeqCst)
             == expected_generation
         && origin.accepts(model, &result)
-        && !model.protection.membership_uncertain
-        && !model.immich_visibility.persistence_uncertain;
+        && !model.write_gate().blocks(Gate::OrdinarySelected);
     if !admitted {
         if result.refresh_persist_issued && security_differs(&model.state, &result.state) {
-            model.immich_visibility.persistence_uncertain = true;
+            model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
             model
                 .protection
                 .denied

@@ -1,5 +1,7 @@
 #[path = "fixtures/catalog.rs"]
 mod catalog_fixture;
+#[path = "fixtures/v5.rs"]
+mod v5;
 
 use catalog_fixture::{model, state};
 use std::{
@@ -11,7 +13,7 @@ use suwop_core::{
     app::SavedLibrary,
     domain::{AssetKey, PhotoResource, Provider, ResourceRole, ScanAccess},
 };
-use suwop_local_store::{Store, wake};
+use suwop_local_store::{Command, Request, Store, dispatch, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 fn observe_asset_writes(root: &Path) -> rusqlite::Result<rusqlite::Connection> {
     let db = rusqlite::Connection::open(root.join("catalog.sqlite3"))?;
@@ -440,7 +442,7 @@ fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("CREATE TRIGGER fail_index BEFORE INSERT ON index_vectors BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
+    db.execute_batch("CREATE TRIGGER fail_index BEFORE INSERT ON index_vectors BEGIN SELECT RAISE(ABORT,'/private/catalog/IMG_1234.jpg'); END;")?;
     assert!(store.step().is_err());
     assert_eq!(
         db.query_row("SELECT count(*) FROM index_vectors", [], |r| r
@@ -449,7 +451,23 @@ fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
     );
     let status = store.status()?;
     assert_eq!(status[0].state, "paused");
-    assert!(status[0].error.is_some());
+    assert_eq!(
+        status[0].error.as_deref(),
+        Some("Analysis worker step failed")
+    );
+    assert_eq!(
+        db.query_row("SELECT error FROM generations", [], |row| row
+            .get::<_, String>(0))?,
+        "Analysis worker step failed"
+    );
+    db.execute(
+        "UPDATE generations SET error='/private/catalog/IMG_1234.jpg'",
+        [],
+    )?;
+    assert_eq!(
+        store.status()?[0].error.as_deref(),
+        Some("Analysis worker step failed")
+    );
     store.persist(&state(3))?;
     assert_eq!(
         store.read()?.ok_or("missing state")?.snapshots[0]
@@ -491,14 +509,11 @@ fn background_step_failure_is_visible_without_replaying_jobs() -> Result {
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("CREATE TRIGGER fail_claim BEFORE INSERT ON shards BEGIN SELECT RAISE(ABORT,'injected claim failure'); END;")?;
+    db.execute_batch("CREATE TRIGGER fail_claim BEFORE INSERT ON shards BEGIN SELECT RAISE(ABORT,'/private/catalog/IMG_1234.jpg'); END;")?;
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
-        status
-            .error
-            .as_deref()
-            .is_some_and(|message| message.contains("injected claim failure"))
+        status.error.as_deref() == Some("Analysis worker step failed")
     })?;
     db.execute_batch("DROP TRIGGER fail_claim;")?;
     std::thread::sleep(Duration::from_millis(100));
@@ -525,11 +540,17 @@ fn background_open_failure_is_visible_in_status() -> Result {
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
-        status
-            .error
-            .as_deref()
-            .is_some_and(|message| message.contains("no such table: pending_cleanup"))
+        status.error.as_deref() == Some("Analysis worker could not open catalog")
     })?;
+    assert_eq!(
+        dispatch(Request {
+            root: root.path().display().to_string(),
+            command: Command::Status,
+        })
+        .err()
+        .as_deref(),
+        Some("Local catalog could not be opened")
+    );
     db.execute_batch("ALTER TABLE withheld_cleanup RENAME TO pending_cleanup;")?;
     wake(root.path())?;
     wait_for_worker(&store, |status| {
@@ -559,7 +580,7 @@ fn sqlite_catalog_rejects_future_version_without_modification() -> Result {
     drop(store);
     let catalog = root.path().join("catalog.sqlite3");
     let db = rusqlite::Connection::open(&catalog)?;
-    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=6;")?;
+    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=7;")?;
     let before = std::fs::read(&catalog)?;
 
     assert_eq!(
@@ -568,7 +589,7 @@ fn sqlite_catalog_rejects_future_version_without_modification() -> Result {
     );
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        6
+        7
     );
     assert_eq!(
         db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))?,
@@ -696,6 +717,7 @@ fn v1_migration_preserves_queued_vectors_and_library() -> Result {
     drop(store);
     // Convert this populated fixture back to the original v1 layout.
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    restore_blob(&db, Some(&serde_json::to_string(&state(3))?))?;
     db.execute_batch(
         "ALTER TABLE jobs ADD COLUMN vector BLOB;
         UPDATE jobs SET vector=(SELECT vector FROM embedding_vectors WHERE job=jobs.id);
@@ -703,7 +725,7 @@ fn v1_migration_preserves_queued_vectors_and_library() -> Result {
     )?;
     let mut store = Store::open(root.path())?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     assert_eq!(
         store.read()?.ok_or("missing library")?.snapshots[0]
             .assets
@@ -716,7 +738,7 @@ fn v1_migration_preserves_queued_vectors_and_library() -> Result {
     // Also exercise an untouched v1 catalog without incremental vacuum enabled.
     let empty = tempfile::tempdir()?;
     let legacy = rusqlite::Connection::open(empty.path().join("catalog.sqlite3"))?;
-    legacy.execute_batch(include_str!("fixtures/schema-v1.sql"))?;
+    legacy.execute_batch(include_str!("../src/migration-v1.sql"))?;
     let mut migrated = Store::open(empty.path())?;
     migrated.persist(&state(1))?;
     assert_eq!(
@@ -1068,6 +1090,7 @@ fn selected_inference_survives_reopen_without_generation_guessing_or_resuming() 
     drop(store);
     // Upgrade an older catalog with multiple journals without guessing its preference.
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    restore_blob(&db, None)?;
     db.execute_batch("DROP TABLE inference_selection; PRAGMA user_version=2;")?;
     drop(db);
     let store = Store::open(root.path())?;
@@ -1393,13 +1416,14 @@ fn v3_migration_retains_identity_for_later_confirmed_revision_removal() -> Resul
     while store.step()? {}
     drop(store);
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    restore_blob(&db, Some(&serde_json::to_string(&library)?))?;
     db.execute_batch(
         "DROP TABLE analysis_asset_keys; DROP INDEX jobs_asset_revision; PRAGMA user_version=3;",
     )?;
     let mut store = Store::open(root.path())?;
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        5
+        6
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM analysis_asset_keys", [], |r| r
@@ -1466,10 +1490,8 @@ fn live_wire_library(
 }
 
 #[test]
-fn old_sqlite_row_versioned_read_cas_and_restart_preserve_raw_token() -> Result {
+fn old_sqlite_row_migrates_once_then_versioned_read_cas_and_restart_preserve_state() -> Result {
     let root = tempfile::tempdir()?;
-    let mut first = Store::open(root.path())?;
-    first.persist(&state(2))?;
     let mut legacy = serde_json::to_value(state(2))?;
     legacy["schemaVersion"] = serde_json::json!(8);
     for field in [
@@ -1482,8 +1504,7 @@ fn old_sqlite_row_versioned_read_cas_and_restart_preserve_raw_token() -> Result 
         legacy.as_object_mut().ok_or("object")?.remove(field);
     }
     let raw = serde_json::to_string(&legacy)?;
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute("UPDATE library_state SET json=?1 WHERE id=1", [&raw])?;
+    let db = v5::write_blob(root.path(), &raw)?;
     let mut second = Store::open(root.path())?;
     let versioned = second.read_versioned()?;
     let mut migrated = versioned.state.ok_or("state")?;
@@ -1491,11 +1512,11 @@ fn old_sqlite_row_versioned_read_cas_and_restart_preserve_raw_token() -> Result 
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
     );
-    let untouched: String =
-        db.query_row("SELECT json FROM library_state WHERE id=1", [], |row| {
-            row.get(0)
-        })?;
-    assert_eq!(untouched, raw);
+    assert_eq!(second.read_versioned()?.revision, versioned.revision);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
+        6
+    );
     migrated.snapshots[0].scanned_at = Some(123.0);
     assert!(second.persist_if_current(&versioned.revision, &migrated)?);
     assert!(!second.persist_if_current(&versioned.revision, &migrated)?);
@@ -1524,12 +1545,13 @@ fn v4_migration_requests_vectors_again_and_reclaims_lance_files() -> Result {
     drop(store);
     // Rebuild the v4 layout: published vectors existed only in former Lance files.
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    restore_blob(&db, Some(&serde_json::to_string(&state(3))?))?;
     db.execute_batch("DROP TABLE index_vectors; PRAGMA user_version=4;")?;
     std::fs::create_dir_all(root.path().join("analysis").join("g1_s1.lance"))?;
     let mut store = Store::open(root.path())?;
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        5
+        6
     );
     assert_eq!(std::fs::read_dir(root.path().join("analysis"))?.count(), 0);
     let status = &store.status()?[0];
@@ -1554,6 +1576,7 @@ fn sqlite_catalog_rolls_back_failed_v5_migration() -> Result {
     while store.step()? {}
     drop(store);
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    restore_blob(&db, Some(&serde_json::to_string(&state(1))?))?;
     db.execute_batch(
         "DROP TABLE index_vectors;
          DROP TABLE pending_cleanup;
@@ -1565,7 +1588,7 @@ fn sqlite_catalog_rolls_back_failed_v5_migration() -> Result {
 
     assert_eq!(
         Store::open(root.path()).err().as_deref(),
-        Some("injected v5 migration failure")
+        Some("Local catalog could not be accessed")
     );
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
@@ -1779,12 +1802,9 @@ fn with_amazon(mut library: SavedLibrary) -> std::result::Result<SavedLibrary, S
 #[test]
 fn amazon_schema_nine_row_reads_as_current_schema_and_cas_upgrades_it() -> Result {
     let root = tempfile::tempdir()?;
-    let mut first = Store::open(root.path())?;
-    first.persist(&state(2))?;
     let amazon = with_amazon(state(2))?;
     let raw = amazon_v9_row(&amazon)?;
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute("UPDATE library_state SET json=?1 WHERE id=1", [&raw])?;
+    let db = v5::write_blob(root.path(), &raw)?;
     let mut second = Store::open(root.path())?;
     let versioned = second.read_versioned()?;
     let mut migrated = versioned.state.ok_or("state")?;
@@ -1806,12 +1826,13 @@ fn amazon_schema_nine_row_reads_as_current_schema_and_cas_upgrades_it() -> Resul
         [] as [suwop_core::external_import::ImportJournal; 0]
     );
     let row = |db: &rusqlite::Connection| -> rusqlite::Result<String> {
-        db.query_row("SELECT json FROM library_state WHERE id=1", [], |r| {
+        db.query_row("SELECT journal FROM library_state WHERE id=1", [], |r| {
             r.get(0)
         })
     };
-    // Reading never rewrites the upstream row.
-    assert_eq!(row(&db)?, raw);
+    let before = row(&db)?;
+    assert_eq!(second.read_versioned()?.revision, versioned.revision);
+    assert_eq!(row(&db)?, before);
     migrated.immich_live_operations = live_wire_library(0)?.immich_live_operations;
     assert!(second.persist_if_current(&versioned.revision, &migrated)?);
     let stored: serde_json::Value = serde_json::from_str(&row(&db)?)?;
@@ -1835,18 +1856,22 @@ fn amazon_schema_nine_row_reads_as_current_schema_and_cas_upgrades_it() -> Resul
 #[test]
 fn schema_nine_row_with_live_fields_is_rejected_and_left_unchanged() -> Result {
     let root = tempfile::tempdir()?;
-    let mut first = Store::open(root.path())?;
-    first.persist(&state(2))?;
     let mut raw: serde_json::Value =
         serde_json::from_str(&amazon_v9_row(&with_amazon(state(2))?)?)?;
     raw["immichLiveOperations"] =
         serde_json::to_value(live_wire_library(0)?.immich_live_operations)?;
     let raw = serde_json::to_string(&raw)?;
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute("UPDATE library_state SET json=?1 WHERE id=1", [&raw])?;
-    let mut second = Store::open(root.path())?;
-    assert!(second.read_versioned().is_err());
-    assert!(second.persist(&state(3)).is_err());
+    let db = v5::write_blob(root.path(), &raw)?;
+    assert!(Store::open(root.path()).is_err());
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
+        5
+    );
+    assert!(!db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='catalog_rows')",
+        [],
+        |row| row.get::<_, bool>(0)
+    )?);
     let untouched: String = db.query_row("SELECT json FROM library_state WHERE id=1", [], |r| {
         r.get(0)
     })?;
@@ -1915,5 +1940,22 @@ fn persisting_a_connection_roster_violation_is_rejected_and_keeps_the_stored_row
             .read()?
             .is_some_and(|saved| saved.connection.is_none())
     );
+    Ok(())
+}
+
+fn restore_blob(db: &rusqlite::Connection, raw: Option<&str>) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "DROP TRIGGER retire_detached_analysis_key;
+         DROP TRIGGER retire_deleted_analysis_key;
+         DROP INDEX jobs_retained_obsolete;
+         DROP TABLE snapshot_assets;
+         DROP TABLE catalog_rows;
+         ALTER TABLE library_state DROP COLUMN revision;
+         ALTER TABLE library_state RENAME COLUMN journal TO json;
+         PRAGMA user_version=5;",
+    )?;
+    if let Some(raw) = raw {
+        db.execute("UPDATE library_state SET json=?1 WHERE id=1", [raw])?;
+    }
     Ok(())
 }

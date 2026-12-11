@@ -19,10 +19,11 @@ import XCTest
 }
 
 final class SharingVisibilityTests: XCTestCase {
-    @MainActor func testInvalidationClosesOnlyAppleOrLegacyPreselectionAndRetainsLeaseUntilDelegate() async throws {
+    @MainActor func testInvalidationClosesContentDependentPreselectionAndRetainsLeaseUntilDelegate() async throws {
         let apple = AssetKey(provider: .apple, scope: "generated", assetID: "apple")
         let immich = AssetKey(provider: .immich, scope: "generated", assetID: "immich")
-        let cases: [[AssetKey]?] = [[immich], [apple], [apple, immich], [], nil]
+        let amazon = AssetKey(provider: .amazon, scope: "generated", assetID: "amazon")
+        let cases: [[AssetKey]?] = [[immich], [apple], [amazon], [apple, immich], [immich, amazon], [], nil]
         for keys in cases {
             try await withPresentation(sourceKeys: keys) { service, probe, picker, _ in
                 service.invalidateForContentChange()
@@ -75,7 +76,7 @@ final class SharingVisibilityTests: XCTestCase {
             try? FileManager.default.removeItem(at: url)
         }
         let service = SystemSharing()
-        let context = ContentPresentationEpoch().beginWorkflow()
+        let context = ContentPresentationEpoch(independentProviders: [.immich]).beginWorkflow()
         let probe = PickerProbe()
         service.pickerTestHooks = probe.hooks
         let task = Task { @MainActor in

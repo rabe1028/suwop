@@ -1,5 +1,6 @@
 //! Native storage/CAS/PhotoKit/publication are labelled mocks; all provider HTTP is real.
 use super::*;
+use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 pub(super) struct Shell<'a> {
     pub agent: &'a ureq::Agent,
     pub fixture: &'a Fixture,
@@ -190,10 +191,15 @@ impl<'a> Shell<'a> {
             ShellOperation::Http(r) => self.http(r),
             ShellOperation::ReadState => Ok(self.journal.clone()),
             ShellOperation::ReadCredential { .. } => Err("unexpected pair credential read".into()),
-            ShellOperation::InspectImmichLockedLiveStorage {
-                pending,
-                quote_deadline_unix_milliseconds,
+            ShellOperation::InspectImmichLockedMediaStorage {
+                inspection:
+                    suwop_core::immich_locked::media::LockedMediaInspection::Live {
+                        pending,
+                        quote_deadline_unix_milliseconds,
+                        remaining_milliseconds,
+                    },
             } => {
+                assert!((1..=30_000).contains(remaining_milliseconds));
                 assert_eq!(pending.parent_key, self.fixture.key());
                 assert_eq!(pending.motion_key.asset_id, self.fixture.motion);
                 self.trace.push("synthetic native quote".into());
@@ -237,12 +243,23 @@ impl<'a> Shell<'a> {
                 }
                 Ok(json!({"pending":pending,"pairLeaseID":pair_lease_id}))
             }
-            ShellOperation::ReleaseImmichLockedLives { .. }
-            | ShellOperation::ScheduleImmichLockedLiveAcquisitionExpiry { .. }
+            ShellOperation::ReleaseImmichLockedMediaGeneration {
+                kind: suwop_core::immich_locked::media::LockedMediaKind::Live,
+                ..
+            }
+            | ShellOperation::ScheduleImmichLockedMediaAcquisitionExpiry {
+                pending: suwop_core::immich_locked::media::LockedMediaPending::Live(_),
+                ..
+            }
             | ShellOperation::ScheduleImmichLockedCheck { .. }
             | ShellOperation::ScheduleImmichLockedExpiry { .. }
-            | ShellOperation::ReleaseImmichLockedImage { .. }
-            | ShellOperation::ReleaseImmichLockedImages { .. } => Ok(Value::Null),
+            | ShellOperation::ReleaseStagedImage {
+                authority: StagedImageAuthorityKind::ImmichLocked,
+                ..
+            }
+            | ShellOperation::ReleaseAllStagedImages {
+                scope: StagedImageReleaseScope::ImmichLocked { .. },
+            } => Ok(Value::Null),
             _ => {
                 self.forbidden += 1;
                 Err("pair rejects persist/confirmation/export/other native authority".into())

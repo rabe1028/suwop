@@ -11,21 +11,175 @@ public enum AppleShellRoute: Hashable, Sendable {
     case inspectImageEncoding
     case renderCurrentImage
     case readCredential
-    case amazon
-    case livePair
-    case appleJournal
-    case state
-    case protectedPhotos
-    case immichLocked
-    case ordinarySelected
-    case credential
-    case externalImport
-    case file
-    case photo
-    case album
+    case amazon(Amazon)
+    case livePair(LivePair)
+    case appleJournal(AppleJournal)
+    case state(State)
+    case protectedPhotos(ProtectedPhotos)
+    case immichLocked(ImmichLocked)
+    case stagedImage(StagedImage)
+    case credential(Credential)
+    case externalImport(ExternalImport)
+    case file(File)
+    case photo(Photo)
+    case album(Album)
     case hashFile
     case http
-    case editing
+    case editing(Editing)
+
+    public enum Amazon: Hashable, Sendable {
+        case amazonHttp
+        case amazonHashFile
+        case removeAmazonCredential
+    }
+
+    public enum LivePair: Hashable, Sendable {
+        case image(LivePairImage)
+        case playback(LivePairPlayback)
+        case batch(PrivateMediaBatch)
+        case confirmImmichLiveKeep
+        case confirmImmichLivePlacement
+    }
+
+    public enum LivePairImage: Hashable, Sendable {
+        case readOrdinaryLivePairImage
+        case publishOrdinaryLivePairImage
+        case releaseOrdinaryLivePairImage
+    }
+
+    public enum LivePairPlayback: Hashable, Sendable {
+        case beginOrdinaryLivePairRead
+        case ordinaryLivePairReadHttp
+        case playOrdinaryLivePairRead
+        case endOrdinaryLivePairRead
+    }
+
+    public enum PrivateMediaBatch: Hashable, Sendable {
+        case capturePrivateMediaBatch
+        case drainCapturedPrivateMediaBatch
+    }
+
+    public enum AppleJournal: Hashable, Sendable {
+        case confirmImmichArchive
+        case confirmImmichVisibility
+        case confirmAppleVisibility
+        case appleVisibilityApply
+        case appleVisibilityInspect
+        case confirmAppleTrash
+        case appleTrashApply
+        case appleTrashInspect
+    }
+
+    public enum State: Hashable, Sendable {
+        case readState
+        case readStateVersioned
+        case persist
+        case persistIfCurrent
+    }
+
+    public enum ProtectedPhotos: Hashable, Sendable {
+        case authenticateProtected
+    }
+
+    public enum ImmichLocked: Hashable, Sendable {
+        case video(LockedVideo)
+        case live(LockedLive)
+        case media(LockedMedia)
+        case scheduleImmichLockedExpiry
+        case scheduleImmichLockedCheck
+        case capturePrivateMediaKey
+        case drainCapturedPrivateMedia
+    }
+
+    public enum LockedVideo: Hashable, Sendable {
+        case readImmichLockedVideo
+        case prepareImmichLockedVideo
+        case releaseImmichLockedVideo
+        case retireImmichLockedVideoPending
+    }
+
+    public enum LockedLive: Hashable, Sendable {
+        case readImmichLockedLiveMember
+        case prepareImmichLockedLive
+        case publishImmichLockedLive
+        case releaseImmichLockedLive
+    }
+
+    public enum LockedMedia: Hashable, Sendable {
+        case inspectStorage
+        case renewAcquisition
+        case scheduleAcquisitionExpiry
+        case quiesce
+        case releaseGeneration
+    }
+
+    public enum StagedImage: Hashable, Sendable {
+        case readStagedImage
+        case publishStagedImage
+        case releaseStagedImage
+        case releaseAllStagedImages
+    }
+
+    public enum Credential: Hashable, Sendable {
+        case saveCredential
+        case removeCredential
+    }
+
+    public enum ExternalImport: Hashable, Sendable {
+        case importHttp
+        case stageImportFiles
+        case resolveImportResource
+        case releaseImportStaging
+        case appleImportStaged
+        case appleImportReadback
+    }
+
+    public enum File: Hashable, Sendable {
+        case sharingWorkspace
+        case workspace
+        case cleanup
+        case copyFile
+        case shareFiles
+        case playMedia
+    }
+
+    public enum Photo: Hashable, Sendable {
+        case appleScan
+        case library(PhotoLibrary)
+        case appleCurrentImage
+        case appleCurrentMedia
+        case prepareCurrentLive
+        case prepareCurrentMovie
+        case inspectCurrentMediaFile
+        case appleMetadataObserve
+        case appleMetadataBatchVerified
+    }
+
+    public enum PhotoLibrary: Hashable, Sendable {
+        case appleExport
+        case appleImport
+        case appleTrash
+        case appleFavorite
+    }
+
+    public enum Album: Hashable, Sendable {
+        case appleAlbums
+        case appleAlbumCreate
+        case appleAlbumEdit
+        case appleCollectionEdit
+    }
+
+    public enum Editing: Hashable, Sendable {
+        case appleEditOpen
+        case appleEditSave
+        case appleEditClose
+        case editImage
+        case appleReversionInspect
+        case appleRevert
+        case confirmReversion
+        case confirmPasteEdits
+        case appleEditInspect
+    }
 }
 
 public extension ShellOperation.Kind {
@@ -43,46 +197,95 @@ public extension ShellOperation.Kind {
         case .inspectImageEncoding: .inspectImageEncoding
         case .renderCurrentImage: .renderCurrentImage
         case .readCredential: .readCredential
-        case .amazonHttp, .amazonHashFile, .removeAmazonCredential: .amazon
-        case .readOrdinaryLivePairImage, .publishOrdinaryLivePairImage, .releaseOrdinaryLivePairImage,
-             .beginOrdinaryLivePairRead, .ordinaryLivePairReadHttp, .playOrdinaryLivePairRead, .endOrdinaryLivePairRead,
-             .confirmImmichLiveKeep, .confirmImmichLivePlacement, .capturePrivateMediaBatch,
-             .drainCapturedPrivateMediaBatch:
-            .livePair
-        case .confirmImmichArchive, .confirmImmichVisibility, .confirmAppleVisibility, .appleVisibilityApply,
-             .appleVisibilityInspect, .confirmAppleTrash, .appleTrashApply, .appleTrashInspect:
-            .appleJournal
-        case .readState, .readStateVersioned, .persist, .persistIfCurrent: .state
-        case .authenticateProtected, .readProtectedImage, .publishProtectedImage, .releaseProtectedImages,
-             .releaseProtectedImage:
-            .protectedPhotos
-        case .readImmichLockedImage, .publishImmichLockedImage, .releaseImmichLockedImages, .releaseImmichLockedImage,
-             .scheduleImmichLockedExpiry, .scheduleImmichLockedCheck, .inspectImmichLockedVideoStorage,
-             .readImmichLockedVideo, .prepareImmichLockedVideo, .releaseImmichLockedVideo, .releaseImmichLockedVideos,
-             .retireImmichLockedVideoPending, .renewImmichLockedVideoAcquisition,
-             .scheduleImmichLockedVideoAcquisitionExpiry, .quiesceImmichLockedVideo, .inspectImmichLockedLiveStorage,
-             .readImmichLockedLiveMember, .prepareImmichLockedLive, .renewImmichLockedLiveAcquisition,
-             .scheduleImmichLockedLiveAcquisitionExpiry, .publishImmichLockedLive, .releaseImmichLockedLive,
-             .releaseImmichLockedLives, .quiesceImmichLockedLive, .capturePrivateMediaKey, .drainCapturedPrivateMedia:
-            .immichLocked
-        case .readOrdinarySelectedImage, .publishOrdinarySelectedImage, .releaseOrdinarySelectedImage,
-             .releaseOrdinarySelectedImages:
-            .ordinarySelected
-        case .saveCredential, .removeCredential: .credential
-        case .importHttp, .stageImportFiles, .resolveImportResource, .releaseImportStaging, .appleImportStaged,
-             .appleImportReadback:
-            .externalImport
-        case .sharingWorkspace, .workspace, .cleanup, .copyFile, .shareFiles, .playMedia: .file
-        case .appleScan, .appleExport, .appleImport, .appleTrash, .appleFavorite, .appleCurrentImage,
-             .appleCurrentMedia, .prepareCurrentLive, .prepareCurrentMovie, .inspectCurrentMediaFile,
-             .appleMetadataObserve, .appleMetadataBatchVerified:
-            .photo
-        case .appleAlbums, .appleAlbumCreate, .appleAlbumEdit, .appleCollectionEdit: .album
+        case .amazonHttp: .amazon(.amazonHttp)
+        case .amazonHashFile: .amazon(.amazonHashFile)
+        case .removeAmazonCredential: .amazon(.removeAmazonCredential)
+        case .readOrdinaryLivePairImage: .livePair(.image(.readOrdinaryLivePairImage))
+        case .publishOrdinaryLivePairImage: .livePair(.image(.publishOrdinaryLivePairImage))
+        case .releaseOrdinaryLivePairImage: .livePair(.image(.releaseOrdinaryLivePairImage))
+        case .beginOrdinaryLivePairRead: .livePair(.playback(.beginOrdinaryLivePairRead))
+        case .ordinaryLivePairReadHttp: .livePair(.playback(.ordinaryLivePairReadHttp))
+        case .playOrdinaryLivePairRead: .livePair(.playback(.playOrdinaryLivePairRead))
+        case .endOrdinaryLivePairRead: .livePair(.playback(.endOrdinaryLivePairRead))
+        case .confirmImmichLiveKeep: .livePair(.confirmImmichLiveKeep)
+        case .confirmImmichLivePlacement: .livePair(.confirmImmichLivePlacement)
+        case .capturePrivateMediaBatch: .livePair(.batch(.capturePrivateMediaBatch))
+        case .drainCapturedPrivateMediaBatch: .livePair(.batch(.drainCapturedPrivateMediaBatch))
+        case .confirmImmichArchive: .appleJournal(.confirmImmichArchive)
+        case .confirmImmichVisibility: .appleJournal(.confirmImmichVisibility)
+        case .confirmAppleVisibility: .appleJournal(.confirmAppleVisibility)
+        case .appleVisibilityApply: .appleJournal(.appleVisibilityApply)
+        case .appleVisibilityInspect: .appleJournal(.appleVisibilityInspect)
+        case .confirmAppleTrash: .appleJournal(.confirmAppleTrash)
+        case .appleTrashApply: .appleJournal(.appleTrashApply)
+        case .appleTrashInspect: .appleJournal(.appleTrashInspect)
+        case .readState: .state(.readState)
+        case .readStateVersioned: .state(.readStateVersioned)
+        case .persist: .state(.persist)
+        case .persistIfCurrent: .state(.persistIfCurrent)
+        case .readStagedImage: .stagedImage(.readStagedImage)
+        case .publishStagedImage: .stagedImage(.publishStagedImage)
+        case .releaseStagedImage: .stagedImage(.releaseStagedImage)
+        case .releaseAllStagedImages: .stagedImage(.releaseAllStagedImages)
+        case .authenticateProtected: .protectedPhotos(.authenticateProtected)
+        case .scheduleImmichLockedExpiry: .immichLocked(.scheduleImmichLockedExpiry)
+        case .scheduleImmichLockedCheck: .immichLocked(.scheduleImmichLockedCheck)
+        case .readImmichLockedVideo: .immichLocked(.video(.readImmichLockedVideo))
+        case .prepareImmichLockedVideo: .immichLocked(.video(.prepareImmichLockedVideo))
+        case .releaseImmichLockedVideo: .immichLocked(.video(.releaseImmichLockedVideo))
+        case .retireImmichLockedVideoPending: .immichLocked(.video(.retireImmichLockedVideoPending))
+        case .readImmichLockedLiveMember: .immichLocked(.live(.readImmichLockedLiveMember))
+        case .prepareImmichLockedLive: .immichLocked(.live(.prepareImmichLockedLive))
+        case .publishImmichLockedLive: .immichLocked(.live(.publishImmichLockedLive))
+        case .releaseImmichLockedLive: .immichLocked(.live(.releaseImmichLockedLive))
+        case .inspectImmichLockedMediaStorage: .immichLocked(.media(.inspectStorage))
+        case .renewImmichLockedMediaAcquisition: .immichLocked(.media(.renewAcquisition))
+        case .scheduleImmichLockedMediaAcquisitionExpiry: .immichLocked(.media(.scheduleAcquisitionExpiry))
+        case .quiesceImmichLockedMedia: .immichLocked(.media(.quiesce))
+        case .releaseImmichLockedMediaGeneration: .immichLocked(.media(.releaseGeneration))
+        case .capturePrivateMediaKey: .immichLocked(.capturePrivateMediaKey)
+        case .drainCapturedPrivateMedia: .immichLocked(.drainCapturedPrivateMedia)
+        case .saveCredential: .credential(.saveCredential)
+        case .removeCredential: .credential(.removeCredential)
+        case .importHttp: .externalImport(.importHttp)
+        case .stageImportFiles: .externalImport(.stageImportFiles)
+        case .resolveImportResource: .externalImport(.resolveImportResource)
+        case .releaseImportStaging: .externalImport(.releaseImportStaging)
+        case .appleImportStaged: .externalImport(.appleImportStaged)
+        case .appleImportReadback: .externalImport(.appleImportReadback)
+        case .sharingWorkspace: .file(.sharingWorkspace)
+        case .workspace: .file(.workspace)
+        case .cleanup: .file(.cleanup)
+        case .copyFile: .file(.copyFile)
+        case .shareFiles: .file(.shareFiles)
+        case .playMedia: .file(.playMedia)
+        case .appleScan: .photo(.appleScan)
+        case .appleExport: .photo(.library(.appleExport))
+        case .appleImport: .photo(.library(.appleImport))
+        case .appleTrash: .photo(.library(.appleTrash))
+        case .appleFavorite: .photo(.library(.appleFavorite))
+        case .appleCurrentImage: .photo(.appleCurrentImage)
+        case .appleCurrentMedia: .photo(.appleCurrentMedia)
+        case .prepareCurrentLive: .photo(.prepareCurrentLive)
+        case .prepareCurrentMovie: .photo(.prepareCurrentMovie)
+        case .inspectCurrentMediaFile: .photo(.inspectCurrentMediaFile)
+        case .appleMetadataObserve: .photo(.appleMetadataObserve)
+        case .appleMetadataBatchVerified: .photo(.appleMetadataBatchVerified)
+        case .appleAlbums: .album(.appleAlbums)
+        case .appleAlbumCreate: .album(.appleAlbumCreate)
+        case .appleAlbumEdit: .album(.appleAlbumEdit)
+        case .appleCollectionEdit: .album(.appleCollectionEdit)
         case .hashFile: .hashFile
         case .http: .http
-        case .appleEditOpen, .appleEditSave, .appleEditClose, .editImage, .appleReversionInspect, .appleRevert,
-             .confirmReversion, .confirmPasteEdits, .appleEditInspect:
-            .editing
+        case .appleEditOpen: .editing(.appleEditOpen)
+        case .appleEditSave: .editing(.appleEditSave)
+        case .appleEditClose: .editing(.appleEditClose)
+        case .editImage: .editing(.editImage)
+        case .appleReversionInspect: .editing(.appleReversionInspect)
+        case .appleRevert: .editing(.appleRevert)
+        case .confirmReversion: .editing(.confirmReversion)
+        case .confirmPasteEdits: .editing(.confirmPasteEdits)
+        case .appleEditInspect: .editing(.appleEditInspect)
         }
     }
 }

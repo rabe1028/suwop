@@ -45,10 +45,10 @@ import SwiftUI
                             .isEmpty == true
                     }
                     // Real core replay admission rejects this ID; the live proof remains valid.
-                    model.ordinarySelected.requestIDEffect = { used }
+                    model.ordinarySelected.makeRequestID = { used }
                 }
                 if CommandLine.arguments.contains("--reject-selected-raster") {
-                    created.visibility.shell.ordinarySelectedAccess.imageEffect = { _ in
+                    created.visibility.shell.ordinarySelectedAccess.fetchRaster = { _, _, _ in
                         throw SuwopError("Synthetic raster unavailable")
                     }
                 }

@@ -129,7 +129,8 @@ fn authenticate(host: &mut Shell<'_>, core: &Core<Suwop>, grant: &str) -> Result
     host.phase = Phase::Authenticate;
     host.run(
         core,
-        Event::ImmichLockedSceneChanged {
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
             scene_id: SCENE.into(),
             phase: ProtectionScenePhase::Active,
         },

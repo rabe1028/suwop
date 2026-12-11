@@ -1,4 +1,4 @@
-use super::Runtime;
+use super::{CatalogAccess, Runtime};
 use crate::{
     app::{ShellOperation, io},
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, normalize_sha1},
@@ -13,18 +13,19 @@ impl Runtime<'_> {
             snapshot.verified = false;
         }
         self.ensure_session().await?;
-        let session = self.session.as_ref().ok_or("Immich に接続してください。")?;
+        let session = self.session()?;
         let items = session.list_trash(self.ctx, now).await?;
+        let scope = session.scope.clone();
         let deleted: BTreeSet<_> = items.iter().map(|item| &item.identity.key).collect();
         for snapshot in &mut self.state.snapshots {
-            if snapshot.provider == Provider::Immich && snapshot.scope == session.scope {
+            if snapshot.provider == Provider::Immich && snapshot.scope == scope {
                 snapshot
                     .assets
                     .retain(|asset| !deleted.contains(&asset.key));
             }
         }
         self.state.trash = Some(TrashSnapshot {
-            scope: session.scope.clone(),
+            scope,
             items,
             verified: true,
         });
@@ -51,7 +52,7 @@ impl Runtime<'_> {
         if self.check_keys(keys)? != Provider::Immich {
             return Err("通常のゴミ箱操作は Immich を対象にしてください。".into());
         }
-        let session = self.session.clone().ok_or("Immich に接続してください。")?;
+        let session = self.session()?.clone();
         session.supports_trash()?;
         let days = if action == TrashAction::Trash {
             Some(session.trash_retention(self.ctx).await?)
@@ -142,18 +143,8 @@ impl Runtime<'_> {
             let identity = TrashIdentity::from_asset(&session.scope, &asset)?;
             match action {
                 TrashAction::Trash => {
-                    let expected = self
-                        .state
-                        .snapshots
-                        .iter()
-                        .filter(|snapshot| {
-                            snapshot.provider == Provider::Immich
-                                && snapshot.scope == session.scope
-                                && snapshot.access == ScanAccess::Full
-                        })
-                        .flat_map(|snapshot| &snapshot.assets)
-                        .find(|a| a.key == *key)
-                        .ok_or("選択した写真を一覧で確認できません。")?;
+                    let expected =
+                        self.current_assets(std::slice::from_ref(key), CatalogAccess::Full)?[0];
                     let original = expected
                         .resources
                         .iter()
@@ -204,7 +195,7 @@ impl Runtime<'_> {
             .cloned()
             .ok_or("確認する操作がありません。")?;
         self.ensure_session().await?;
-        let session = self.session.clone().ok_or("Immich に接続してください。")?;
+        let session = self.session()?.clone();
         self.validate_pending_trash(&session, &operation)?;
         let fresh = self.verify_trash_result(&session, &operation).await?;
         self.finish_trash(&session, &operation, &fresh, None)

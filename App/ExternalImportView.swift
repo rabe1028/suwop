@@ -97,13 +97,13 @@ struct ExternalImportView: View {
                 case let .success(urls):
                     staging = true
                     Task {
-                        do { items = try await stage(urls, operation) } catch { failure = error.localizedDescription }
+                        do { items = try await stage(urls, operation) } catch { failure = error.userFacingMessage }
                         staging = false
                         if closed, !submitted {
                             await discard(operation)
                         }
                     }
-                case let .failure(error): failure = error.localizedDescription
+                case let .failure(error): failure = error.userFacingMessage
                 }
             }
         }

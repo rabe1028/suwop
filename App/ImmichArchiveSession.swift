@@ -14,10 +14,8 @@ import SuwopShell
     private var revision: UInt64 = 0
     private var pendingCommands = 0
     private var coreBusy = false
-    #if SUWOP_VRT
-        var beforeCommand: (@MainActor () async -> Void)?
-        var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue)?
-    #endif
+    var beforeCommand: (@MainActor () async -> Void)?
+    var executeEffect: AppleShell.SessionExecutor = AppleShell.executeSessionEffect
 
     func configure(runtime: RustRuntime, shell: AppleShell, publish: @escaping @MainActor (RuntimeSnapshot) -> Void) {
         self.runtime = runtime
@@ -34,13 +32,13 @@ import SuwopShell
     func receive(_ snapshot: RuntimeSnapshot) {
         guard snapshot.revision >= revision else { return }
         revision = snapshot.revision
-        connected = snapshot.view.remoteVersion != nil
+        let fresh = snapshot.view.immichArchiveView
+        connected = fresh.connected
         coreBusy = snapshot.view.busy
         busy = coreBusy || pendingCommands > 0
-        if let generation = projection?.generation, generation != snapshot.view.immichArchiveView.generation {
+        if let generation = projection?.generation, generation != fresh.generation {
             shell?.archiveConfirmation.invalidate()
         }
-        let fresh = snapshot.view.immichArchiveView
         projection = fresh.sceneID.flatMap { shell?.archiveAccess.isClosed(sceneID: $0) } == true ? nil : fresh
         shell?.archiveAccess.receive(snapshot)
     }
@@ -52,9 +50,7 @@ import SuwopShell
             commands.invalidate(sceneID: sceneID)
             shell?.archiveConfirmation.invalidate(sceneID: sceneID)
         }
-        let event: [String: JSONValue] = [
-            "type": .string("immichArchiveSceneChanged"), "sceneID": .string(sceneID), "phase": .string(phase.rawValue),
-        ]
+        let event = SceneSubsystem.immichArchive.changeEvent(sceneID: sceneID, phase: phase)
         send(event, sceneID: sceneID, revocation: true)
     }
 
@@ -92,17 +88,9 @@ import SuwopShell
         commands.resume()
     }
 
-    func prepare(key: AssetKey, to: ImmichArchiveDestination, sceneID: String) {
-        prepareOperation(key: key, to: to, sceneID: sceneID, operationID: UUID().uuidString)
-    }
-
-    #if SUWOP_VRT
-        func prepare(key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String) {
-            prepareOperation(key: key, to: to, sceneID: sceneID, operationID: operationID)
-        }
-    #endif
-
-    private func prepareOperation(key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String) {
+    func prepare(
+        key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String = UUID().uuidString
+    ) {
         guard !busy else { return }
         command([
             "type": .string("prepareImmichArchive"), "key": (try? .from(key)) ?? .null,
@@ -133,10 +121,10 @@ import SuwopShell
                 busy = coreBusy || pendingCommands > 0
             }
             guard command.isCurrent(), phases[sceneID] == .active, context.permits() else { return }
-            #if SUWOP_VRT
-                await beforeCommand?()
+            if let beforeCommand {
+                await beforeCommand()
                 guard command.isCurrent(), phases[sceneID] == .active, context.permits() else { return }
-            #endif
+            }
             shell.archiveAccess.activate(sceneID: sceneID)
             let open: [String: JSONValue] = ["type": .string("openImmichArchive"), "sceneID": .string(sceneID)]
             await run(event ?? open, context: context, command: command)
@@ -158,31 +146,17 @@ import SuwopShell
     ) async {
         guard command.mayStart, let runtime, let shell else { return }
         do {
-            var requests = try await runtime.update(.object(event))
+            let requests = try await runtime.update(.object(event))
             await synchronize(command)
-            while !requests.isEmpty {
-                let request = requests.removeFirst()
-                requests += try await command.resolve(
-                    request,
-                    runtime: runtime,
-                    failureMessage: "archive operation unavailable"
-                ) { operation in
-                    #if SUWOP_VRT
-                        if let executeEffect {
-                            return try await executeEffect(operation, context)
-                        }
-                    #endif
-                    return try await shell.execute(operation, context: context)
-                }
-                await synchronize(command)
-            }
+            try await EffectBatch.drainSession(
+                requests, runtime: runtime, session: .init(command: command, failureLabel: .archive)
+            ) { operation in
+                try await self.executeEffect(shell, operation, context)
+            } synchronize: { await synchronize(command) }
         } catch { await synchronize(command) }
     }
 
     private func synchronize(_ command: SessionCommandLane.Command) async {
-        guard command.isCurrent(), let runtime, let snapshot = try? await runtime.snapshot(),
-              command.isCurrent() else { return }
-        publish?(snapshot)
-        receive(snapshot)
+        try? await command.publishSnapshot(from: runtime, publish: { publish?($0) }, receive: receive)
     }
 }

@@ -51,7 +51,8 @@ final class TransferSubmissionTests: XCTestCase {
     @MainActor func testDedicatedDeletionEffectUsesTheNativeSubmissionPath() async throws {
         let shell = try AppleShell()
         var transports = 0
-        shell.httpTransportEffect = { _ in
+        shell.httpTransport = { _, submission in
+            try XCTUnwrap(submission).submit {}
             transports += 1
             return HttpResponse(body: .null, status: 200)
         }
@@ -207,7 +208,7 @@ final class TransferSubmissionTests: XCTestCase {
     }
 
     @MainActor func testAllImmichPresentationBypassDoesNotApplyToDeletion() {
-        let epoch = ContentPresentationEpoch()
+        let epoch = ContentPresentationEpoch(independentProviders: [.immich])
         let gate = NativeSubmissionGate()
         let context = epoch.beginWorkflow()
         epoch.invalidate()
@@ -218,6 +219,27 @@ final class TransferSubmissionTests: XCTestCase {
             try TransferSubmission.permit(request: deletion(), context: context, owner: epoch, gate: gate),
             "Deletion must require the full presentation epoch"
         )
+    }
+
+    @MainActor func testOnlyKnownIndependentSourcesSurviveContentInvalidation() {
+        let epoch = ContentPresentationEpoch(independentProviders: [.immich])
+        let context = epoch.beginWorkflow()
+        let remote = immichKey()
+        let apple = AssetKey(provider: .apple, scope: "local", assetID: "one")
+        let amazon = AssetKey(provider: .amazon, scope: "remote", assetID: "two")
+        let dependent: [[AssetKey]?] = [nil, [], [apple], [amazon], [remote, apple], [remote, amazon]]
+        for keys in dependent {
+            XCTAssertTrue(context.permits(sourceKeys: keys))
+            XCTAssertTrue(context.affectedByContentChange(sourceKeys: keys))
+        }
+        epoch.invalidate()
+        for keys in dependent {
+            XCTAssertFalse(context.permits(sourceKeys: keys))
+        }
+        XCTAssertFalse(context.affectedByContentChange(sourceKeys: [remote]))
+        XCTAssertTrue(context.permits(sourceKeys: [remote]))
+        epoch.invalidateProtection()
+        XCTAssertFalse(context.permits(sourceKeys: [remote]))
     }
 
     @MainActor func testCancelledTaskIsRefusedBeforeAnyPermitEscapes() async {
@@ -235,28 +257,22 @@ final class TransferSubmissionTests: XCTestCase {
         }
     }
 
-    @MainActor func testPermitIgnoresWallClockJumpsAndExpiresAtMonotonicDeadline() throws {
+    @MainActor func testPermitExpiresAtMonotonicDeadline() throws {
         let epoch = ContentPresentationEpoch()
         let issuedAt = ContinuousClock.now - .seconds(300)
         let deadline = issuedAt + .seconds(30)
         let monotonicNow = OSAllocatedUnfairLock(initialState: issuedAt)
-        let wallClockNow = OSAllocatedUnfairLock(initialState: Int64(0))
-        let gate = NativeSubmissionGate(
-            monotonicNow: { monotonicNow.withLock { $0 } },
-            wallClockNow: { wallClockNow.withLock { $0 } }
-        )
+        let gate = NativeSubmissionGate(monotonicNow: { monotonicNow.withLock { $0 } })
         let permit = try TransferSubmission.permit(
             request: deletion(), context: epoch.beginWorkflow(), owner: epoch, gate: gate
         )
         let submissions = OSAllocatedUnfairLock(initialState: 0)
         let submit: @Sendable () -> Void = { submissions.withLock { $0 += 1 } }
 
-        wallClockNow.withLock { $0 = Int64.max }
         monotonicNow.withLock { $0 = deadline - .nanoseconds(1) }
         XCTAssertNoThrow(try permit.submit(submit))
         XCTAssertEqual(submissions.withLock { $0 }, 1)
 
-        wallClockNow.withLock { $0 = 0 }
         monotonicNow.withLock { $0 = deadline }
         XCTAssertThrowsError(try permit.submit(submit)) { error in
             XCTAssertTrue(error is CancellationError)
@@ -278,8 +294,10 @@ final class TransferSubmissionTests: XCTestCase {
             ("form fields", deletion(fields: ["deviceAssetId": "a"])),
             ("download", deletion(downloadPath: "/tmp/original")),
             ("archive authorization", deletion(archive: ImmichArchiveAuthorization(
+                body: .object(["visibility": .string("archive")]),
                 generation: 1,
                 key: key,
+                method: "PUT",
                 operationID: "op",
                 sceneID: "scene",
                 scope: key.scope,
@@ -287,10 +305,10 @@ final class TransferSubmissionTests: XCTestCase {
                 url: "\(Self.endpoint)/assets"
             ))),
             ("visibility authorization", deletion(visibility: ImmichVisibilityAuthorization(
-                deadlineUnixMilliseconds: Int64.max,
                 generation: 1,
                 grantID: "grant",
                 operationID: "op",
+                remainingMilliseconds: 30000,
                 sceneID: "scene"
             ))),
             ("ordinary read authorization", deletion(ordinary: OrdinaryContentAuthorization(

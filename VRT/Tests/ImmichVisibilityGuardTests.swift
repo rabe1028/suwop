@@ -139,7 +139,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         let secretB = "ORDINARY-ACCOUNT-B-SYNTHETIC-API-KEY"
         var credentials = [oldCredential: secretA]
         try routeAccountRequests(fixture, newOwner: newOwner, newSecret: secretB)
-        defer { fixture.shell.httpTransportEffect = nil }
+        defer { fixture.shell.httpTransport = fixture.shell.http.execute }
 
         let rasterA = ProtectedPhotoFixture.raster()
         let rasterB = renderAccountRaster()
@@ -229,7 +229,8 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         let serverA = fixture.server
         let serverB = try ImmichArchiveFixtureServer(owner: newOwner)
         let secretA = ImmichArchiveFixtureServer.apiKey
-        fixture.shell.httpTransportEffect = { request in
+        fixture.shell.httpTransport = { request, submission in
+            try submission?.submit {}
             let secret = request.headers["x-api-key"]
             if secret == secretA {
                 return try serverA.execute(request)

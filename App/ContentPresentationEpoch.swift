@@ -4,9 +4,14 @@ import SuwopShell
 /// Native presentation cancellation only. Rust observation generations remain
 /// independent; neither counter synchronizes domain state or authorizes a write.
 @MainActor final class ContentPresentationEpoch {
+    var independentProviders: Set<Provider>
     private var value: UInt64 = 0
     private var protectionValue: UInt64 = 0
     private var admissionBarriers: Set<UUID> = []
+
+    init(independentProviders: Set<Provider> = []) {
+        self.independentProviders = independentProviders
+    }
 
     func beginWorkflow() -> ContentPresentationContext {
         ContentPresentationContext(epoch: self, value: value, protectionValue: protectionValue)
@@ -61,10 +66,12 @@ import SuwopShell
 
     func permits(sourceKeys: [AssetKey]? = nil) -> Bool {
         guard epoch.matchesProtection(protectionValue) else { return false }
-        if let sourceKeys, !sourceKeys.isEmpty, sourceKeys.allSatisfy({ $0.provider == .immich }) {
-            return true
-        }
-        return epoch.matches(value)
+        return epoch.matches(value) || !affectedByContentChange(sourceKeys: sourceKeys)
+    }
+
+    func affectedByContentChange(sourceKeys: [AssetKey]?) -> Bool {
+        guard let sourceKeys, !sourceKeys.isEmpty else { return true }
+        return !sourceKeys.allSatisfy { epoch.independentProviders.contains($0.provider) }
     }
 
     /// Completion facts from an already submitted native transaction may outlive

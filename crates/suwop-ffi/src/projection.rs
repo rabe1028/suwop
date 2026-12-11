@@ -20,6 +20,7 @@ pub enum Selection {
     Progress,
     /// The full library view, re-encoded with a shared asset table.
     Compact,
+    CompactPresentation(u64),
 }
 pub type Query = Arc<Mutex<Option<Selection>>>;
 pub struct ProjectionApp {
@@ -92,7 +93,7 @@ impl App for ProjectionApp {
                     model.apple_generation.load(Ordering::SeqCst),
                     model.protection.generation.load(Ordering::SeqCst),
                     model.immich_locked.generation.load(Ordering::SeqCst),
-                    model.immich_archive.generation.load(Ordering::SeqCst)
+                    model.immich_durable.archive.generation()
                 ),
                 progress: model.fetch_status.clone(),
             },
@@ -135,6 +136,13 @@ impl App for ProjectionApp {
             Some(Selection::Compact) => Projection::Compact(Box::new(
                 crate::compact::CompactLibrary::new(Suwop.view(model)),
             )),
+            Some(Selection::CompactPresentation(id)) => {
+                let view = Suwop.view(model);
+                if crate::presentation::record(*id, &view).is_err() {
+                    return Projection::Unavailable;
+                }
+                Projection::Compact(Box::new(crate::compact::CompactLibrary::new(view)))
+            }
             None => Projection::Library(Box::new(Suwop.view(model))),
         }
     }

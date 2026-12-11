@@ -2,27 +2,19 @@ import Foundation
 import SuwopShell
 
 extension ImmichLockedLiveNativeAccess {
-    /// Synchronous exact pending seal/capture, including a worker with no quote yet.
-    /// The returned task observes only the captured registration; it never searches by key.
     func retireCapturedPending(
         _ pending: ImmichLockedLivePending,
         deadline: ContinuousClock.Instant,
         retryCleanup: Bool
     ) throws -> Task<Void, Error> {
         let binding = PrivateLiveBinding(pending)
-        if !capturedPendingRetirements.contains(binding) {
-            guard capturedPendingRetirements.count < 64
-            else { throw PrivateMediaConsumerRegistry.Failure.captureCapacity }
-            capturedPendingRetirements.append(binding)
+        return try consumers.retireCapturedPending(
+            binding, tombstones: &capturedPendingRetirements, deadline: deadline, retryCleanup: retryCleanup
+        ) {
+            guard let owner = matching(pending) else { return nil }
+            guard let handle = owner.registration else { throw PrivateMediaConsumerRegistry.Failure.unknownOwner }
+            return handle
         }
-        guard let owner = matching(pending) else {
-            // No worker can exist without registration. The synchronous seal rejects
-            // a queued Inspect before registration, even if Rust still exposes old state.
-            return Task {}
-        }
-        guard let handle = owner.registration else { throw PrivateMediaConsumerRegistry.Failure.unknownOwner }
-        let join = try consumers.captureOwnerForCleanup(owner: handle, retryCleanup: retryCleanup)
-        return Task { @MainActor in try await join(deadline) }
     }
 
     func cancellationHandle() -> Task<Void, Error> {

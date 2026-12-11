@@ -1,38 +1,20 @@
 use super::{
-    OrdinarySelectedImageAccess, OrdinarySelectedImageKind, OrdinarySelectedImageResult,
-    OrdinarySelectedImageTicket, VerifiedPresentation, proof_id,
+    OrdinarySelectedImageAccess, OrdinarySelectedImageKind, VerifiedPresentation, proof_id,
 };
 use crate::{
     app::{Context, Effect, Event, Model, ShellOperation, io},
     domain::AssetKey,
     immich::{OrdinaryContentAuthorization, OrdinaryContentPurpose, Session},
+    staged_image::{
+        self, OrdinarySelectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
+        StagedImageTicket, Store,
+    },
 };
 use crux_core::Command;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::atomic::{AtomicU64, Ordering};
 type Slot = (String, AssetKey, OrdinarySelectedImageKind);
-fn slot(t: &OrdinarySelectedImageTicket) -> Slot {
-    (t.scene_id.clone(), t.key.clone(), t.kind)
-}
-fn release(id: String) -> Command<Effect, Event> {
-    Command::new(move |ctx| async move {
-        let _: Result<serde_json::Value, _> = io(
-            &ctx,
-            ShellOperation::ReleaseOrdinarySelectedImage { staged_id: id },
-        )
-        .await;
-    })
-}
-fn current(model: &Model, t: &OrdinarySelectedImageTicket) -> bool {
-    model.ordinary_selected.proofs.get(&t.key).is_some_and(|p| {
-        p.current(model) && proof_id(p) == t.proof_id && p.asset.revision == t.expected_revision
-    }) && model
-        .ordinary_selected
-        .pending
-        .get(&slot(t))
-        .is_some_and(|p| p.request_id == t.request_id)
+fn slot(t: &StagedImageTicket, kind: OrdinarySelectedImageKind) -> Slot {
+    (t.scene_id.clone(), t.key.clone(), kind)
 }
 async fn fresh(
     ctx: &Context,
@@ -71,7 +53,10 @@ fn clear_key(model: &mut Model, key: &AssetKey) -> Command<Effect, Event> {
     let mut command = Command::done();
     for image in old {
         if image.key == *key {
-            command = command.and(release(image.staged_id));
+            command = command.and(staged_image::release(
+                StagedImageAuthorityKind::OrdinarySelected,
+                image.staged_id,
+            ));
         } else {
             model.ordinary_selected.images.push(image);
         }
@@ -87,7 +72,10 @@ fn cancel(model: &mut Model, scene: &str, request: Option<&str>) -> Command<Effe
     let mut command = Command::done();
     for image in old {
         if image.scene_id == scene && request.is_none_or(|r| image.request_id == r) {
-            command = command.and(release(image.staged_id));
+            command = command.and(staged_image::release(
+                StagedImageAuthorityKind::OrdinarySelected,
+                image.staged_id,
+            ));
         } else {
             model.ordinary_selected.images.push(image);
         }
@@ -100,7 +88,7 @@ fn admit(
     scene: &str,
     id: &str,
     kind: OrdinarySelectedImageKind,
-) -> Option<(VerifiedPresentation, Session, OrdinarySelectedImageTicket)> {
+) -> Option<(VerifiedPresentation, Session, StagedImageTicket)> {
     let key = key.clone();
     let scene = scene.to_owned();
     let id = id.to_owned();
@@ -143,15 +131,17 @@ fn admit(
         .preview_request(&key.asset_id, kind == OrdinarySelectedImageKind::Preview)
         .ok()?;
     remote.ordinary_content_authorization = None;
-    let ticket = OrdinarySelectedImageTicket {
+    let ticket = StagedImageTicket {
         request_id: id.clone(),
         scene_id: scene.clone(),
         key: key.clone(),
-        kind,
-        proof_id: proof_id(&proof),
         generation: proof.generation,
         expected_revision: proof.asset.revision.clone(),
-        request: remote,
+        authority: StagedImageAuthority::OrdinarySelected(OrdinarySelectedImageAuthority {
+            kind,
+            proof_id: proof_id(&proof),
+            request: remote,
+        }),
     };
     Some((proof, session, ticket))
 }
@@ -169,13 +159,11 @@ fn request(
     let old = model
         .ordinary_selected
         .pending
-        .values()
-        .filter(|t| {
-            t.scene_id == scene
-                && t.kind == kind
-                && (&t.key == key || kind == OrdinarySelectedImageKind::Preview)
+        .iter()
+        .filter(|((s, k, v), _)| {
+            s == scene && *v == kind && (k == key || kind == OrdinarySelectedImageKind::Preview)
         })
-        .map(|t| t.request_id.clone())
+        .map(|(_, t)| t.request_id.clone())
         .collect::<Vec<_>>();
     for old in old {
         cleanup = cleanup.and(cancel(model, scene, Some(&old)));
@@ -198,88 +186,95 @@ fn request(
     model
         .ordinary_selected
         .pending
-        .insert(slot(&ticket), ticket.clone());
+        .insert(slot(&ticket, kind), ticket.clone());
     let generation = model.ordinary_generation.clone();
-    cleanup.and(Command::new(move |ctx| async move {
-        let result = async {
-            fresh(&ctx, &session, &proof, &generation).await?;
-            let result: OrdinarySelectedImageResult = io(
-                &ctx,
-                ShellOperation::ReadOrdinarySelectedImage {
-                    ticket: ticket.clone(),
-                },
-            )
-            .await?;
-            if result.request_id != ticket.request_id || result.staged_id.is_empty() {
-                if !result.staged_id.is_empty() {
-                    let _: Result<serde_json::Value, _> = io(
-                        &ctx,
-                        ShellOperation::ReleaseOrdinarySelectedImage {
-                            staged_id: result.staged_id,
-                        },
-                    )
-                    .await;
-                }
-                return Err("画像を確認できません。".into());
-            }
-            if fresh(&ctx, &session, &proof, &generation).await.is_err() {
-                let _: Result<serde_json::Value, _> = io(
-                    &ctx,
-                    ShellOperation::ReleaseOrdinarySelectedImage {
-                        staged_id: result.staged_id,
-                    },
-                )
-                .await;
-                return Err("写真の状態が変わりました。".into());
-            }
-            Ok::<_, String>(result)
-        }
-        .await
-        .ok();
-        ctx.send_event(Event::OrdinarySelectedImageRead { ticket, result });
-    }))
-}
-fn read(
-    model: &mut Model,
-    ticket: OrdinarySelectedImageTicket,
-    result: Option<OrdinarySelectedImageResult>,
-) -> Command<Effect, Event> {
-    let Some(result) = result else {
-        return if current(model, &ticket) {
-            clear_key(model, &ticket.key)
-        } else {
-            Command::done()
-        };
-    };
-    if !current(model, &ticket) || result.request_id != ticket.request_id {
-        return release(result.staged_id);
-    }
-    let Some(session) = model.session.clone() else {
-        return release(result.staged_id);
-    };
-    let Some(proof) = model.ordinary_selected.proofs.get(&ticket.key).cloned() else {
-        return release(result.staged_id);
-    };
-    let generation: Arc<AtomicU64> = model.ordinary_generation.clone();
-    Command::new(move |ctx| async move {
-        let result_native: Result<OrdinarySelectedImageResult, _> = io(
+    cleanup.and(staged_image::request(ticket, |ctx, ticket| async move {
+        staged_image::read(
             &ctx,
-            ShellOperation::PublishOrdinarySelectedImage {
-                ticket: ticket.clone(),
-                staged_id: result.staged_id.clone(),
+            &ticket,
+            fresh(&ctx, &session, &proof, &generation),
+            async |(), result| {
+                if !result.matches_read(&ticket) {
+                    return Err("画像を確認できません。".into());
+                }
+                fresh(&ctx, &session, &proof, &generation)
+                    .await
+                    .map_err(|_| "写真の状態が変わりました。".into())
             },
         )
-        .await;
-        let approved = result_native
-            .is_ok_and(|r| r.request_id == ticket.request_id && r.staged_id == result.staged_id)
-            && fresh(&ctx, &session, &proof, &generation).await.is_ok();
-        ctx.send_event(Event::OrdinarySelectedImagePublished {
-            ticket,
-            staged_id: result.staged_id,
-            approved,
-        });
-    })
+        .await
+    }))
 }
+
+impl Store for OrdinarySelectedImageAuthority {
+    fn current(&self, model: &Model, ticket: &StagedImageTicket) -> bool {
+        model
+            .ordinary_selected
+            .proofs
+            .get(&ticket.key)
+            .is_some_and(|p| {
+                p.current(model)
+                    && proof_id(p) == self.proof_id
+                    && p.asset.revision == ticket.expected_revision
+            })
+            && model
+                .ordinary_selected
+                .pending
+                .get(&slot(ticket, self.kind))
+                .is_some_and(|p| p.request_id == ticket.request_id)
+    }
+
+    fn publish(
+        &self,
+        model: &Model,
+        ticket: StagedImageTicket,
+        staged_id: String,
+    ) -> Option<Command<Effect, Event>> {
+        let session = model.session.clone()?;
+        let proof = model.ordinary_selected.proofs.get(&ticket.key)?.clone();
+        let generation = model.ordinary_generation.clone();
+        Some(staged_image::publish(
+            ticket,
+            staged_id,
+            |ctx, _, matches| async move {
+                matches && fresh(&ctx, &session, &proof, &generation).await.is_ok()
+            },
+        ))
+    }
+
+    fn install(&self, model: &mut Model, ticket: StagedImageTicket, staged_id: String) {
+        model
+            .ordinary_selected
+            .pending
+            .remove(&slot(&ticket, self.kind));
+        model
+            .ordinary_selected
+            .images
+            .push(OrdinarySelectedImageAccess {
+                request_id: ticket.request_id,
+                scene_id: ticket.scene_id,
+                key: ticket.key,
+                kind: self.kind,
+                proof_id: self.proof_id.clone(),
+                generation: ticket.generation,
+                staged_id,
+            });
+    }
+
+    fn read_failed(&self, model: &mut Model, ticket: &StagedImageTicket) -> Command<Effect, Event> {
+        clear_key(model, &ticket.key)
+    }
+
+    fn publish_failed(
+        &self,
+        model: &mut Model,
+        ticket: &StagedImageTicket,
+        release: Command<Effect, Event>,
+    ) -> Command<Effect, Event> {
+        clear_key(model, &ticket.key).and(release)
+    }
+}
+
 pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect, Event>> {
     Some(match event.clone() {
         Event::RequestOrdinarySelectedImage {
@@ -293,52 +288,11 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
             request_id,
         } => cancel(model, &scene_id, Some(&request_id)),
         Event::CloseOrdinarySelectedScene { scene_id } => cancel(model, &scene_id, None),
-        Event::OrdinarySelectedImageRead { ticket, result } => read(model, ticket, result),
-        Event::OrdinarySelectedImagePublished {
-            ticket,
-            staged_id,
-            approved,
-        } => {
-            if approved && current(model, &ticket) {
-                model.ordinary_selected.pending.remove(&slot(&ticket));
-                model
-                    .ordinary_selected
-                    .images
-                    .push(OrdinarySelectedImageAccess {
-                        request_id: ticket.request_id,
-                        scene_id: ticket.scene_id,
-                        key: ticket.key,
-                        kind: ticket.kind,
-                        proof_id: ticket.proof_id,
-                        generation: ticket.generation,
-                        staged_id,
-                    });
-                Command::done()
-            } else {
-                let cleanup = if current(model, &ticket) {
-                    clear_key(model, &ticket.key)
-                } else {
-                    Command::done()
-                };
-                cleanup.and(release(staged_id))
-            }
-        }
         _ => return None,
     })
 }
 pub(crate) fn reconcile(event: &Event, model: &mut Model) -> Command<Effect, Event> {
-    let explicit = matches!(
-        event,
-        Event::Refresh { .. }
-            | Event::Initialize { .. }
-            | Event::RecoverImmichVisibilityState { .. }
-            | Event::RecoverImmichArchiveState { .. }
-            | Event::InspectImmichVisibility { .. }
-            | Event::PrepareImmichVisibility { .. }
-            | Event::ProtectPhotos { .. }
-            | Event::UnprotectPhotos { .. }
-    );
-    reconcile_with(model, explicit)
+    reconcile_with(model, event.policy().revokes_selected_proofs)
 }
 pub(crate) fn reconcile_current(model: &mut Model) -> Command<Effect, Event> {
     reconcile_with(model, false)

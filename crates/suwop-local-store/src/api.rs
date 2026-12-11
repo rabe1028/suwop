@@ -1,5 +1,5 @@
-use crate::{InferenceAdmission, Result, Store, error};
-use serde::{Deserialize, Serialize};
+use crate::{InferenceAdmission, Result, Store, catalog::UNSUPPORTED_CATALOG_VERSION, error};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 use std::path::Path;
 use suwop_core::{
@@ -12,13 +12,64 @@ pub struct Request {
     pub root: String,
     pub command: Command,
 }
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Command {
+
+#[derive(Deserialize)]
+struct WireRequest<R, C> {
+    root: R,
+    command: C,
+}
+
+#[derive(Deserialize)]
+struct CommandHeader {
+    r#type: CommandKind,
+}
+
+impl Request {
+    pub fn decode(input: &str) -> serde_json::Result<Self> {
+        let header: WireRequest<IgnoredAny, CommandHeader> = serde_json::from_str(input)?;
+        header.command.r#type.decode(input)
+    }
+}
+
+macro_rules! commands {
+    ($($name:ident $({$($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)?})?),* $(,)?) => {
+        #[derive(Debug, Serialize, Deserialize)]
+        #[serde(
+            tag = "type",
+            rename_all = "camelCase",
+            rename_all_fields = "camelCase"
+        )]
+        pub enum Command {
+            $($name $({$($(#[$attr])* $field: $ty),*})?),*
+        }
+
+        #[derive(Deserialize)]
+        #[serde(variant_identifier, rename_all = "camelCase")]
+        enum CommandKind {
+            $($name),*
+        }
+
+        impl CommandKind {
+            fn decode(self, input: &str) -> serde_json::Result<Request> {
+                match self {
+                    $(Self::$name => commands!(@decode input, $name $({$($(#[$attr])* $field: $ty),*})?)),*
+                }
+            }
+        }
+    };
+    (@decode $input:ident, $name:ident $({$($(#[$attr:meta])* $field:ident: $ty:ty),*})?) => {{
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Payload {
+            $($($(#[$attr])* $field: $ty),*)?
+        }
+        let WireRequest { root, command: Payload { $($($field),*)? } }: WireRequest<String, Payload> =
+            serde_json::from_str($input)?;
+        Ok(Request { root, command: Command::$name $({$($field),*})? })
+    }};
+}
+
+commands! {
     CompatibleInferenceStatuses,
     SelectedInference,
     SelectInference {
@@ -122,7 +173,13 @@ pub enum Command {
     },
 }
 pub fn dispatch(request: Request) -> Result<Value> {
-    let mut store = Store::open(Path::new(&request.root))?;
+    let mut store = Store::open(Path::new(&request.root)).map_err(|message| {
+        if message == UNSUPPORTED_CATALOG_VERSION {
+            message
+        } else {
+            "Local catalog could not be opened".into()
+        }
+    })?;
     let value = execute(&mut store, request.command)?;
     // A worker-start failure must not misreport a durable metadata commit as failed.
     // Subsequent calls/startup retry. Job state remains durable in SQLite.

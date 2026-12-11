@@ -46,7 +46,7 @@ extension ApplePhotosStore {
                 _ = try CoreBridge.utility(13, input: input)
                 PHAssetChangeRequest.deleteAssets(natives)
                 return nil
-            } catch { return error.localizedDescription }
+            } catch { return error.userFacingMessage }
         } submit: { changes, completion in
             PHPhotoLibrary.shared().performChanges(changes, completionHandler: completion)
         }

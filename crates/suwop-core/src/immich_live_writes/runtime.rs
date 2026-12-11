@@ -4,7 +4,10 @@ use super::{
     ResourceObservation, Role, validate_transition,
 };
 use crate::{
-    app::{Context, Effect, Event, Model, SavedLibrary, ShellOperation, io},
+    app::{
+        Context, Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation,
+        io,
+    },
     domain::{AssetKey, Provider},
     immich_locked::{VisibilitySession, live, video},
 };
@@ -54,7 +57,6 @@ pub struct State {
     recovery: Option<recovery::Work>,
     work: Option<Work>,
     pub(crate) held: BTreeSet<AssetKey>,
-    pub(crate) persistence_uncertain: bool,
     nonce: Option<String>,
     sequence: u32,
 }
@@ -239,6 +241,18 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
         _ => None,
     }
 }
+fn placement_idle(model: &Model) -> bool {
+    !model.busy && model.live_placement.work.is_none() && model.live_placement.recovery.is_none()
+}
+
+fn prepare_state_available(model: &Model) -> bool {
+    model.ready && !model.write_gate().blocks(Gate::LivePlacementPrepare)
+}
+
+fn prepare_available(model: &Model) -> bool {
+    placement_idle(model) && prepare_state_available(model)
+}
+
 fn begin(
     model: &mut Model,
     mut parents: Vec<AssetKey>,
@@ -249,15 +263,10 @@ fn begin(
     explicit: Option<Explicit>,
 ) -> Command<Effect, Event> {
     parents.sort();
-    if model.busy
-        || !model.ready
+    if !prepare_available(model)
         || parents.is_empty()
         || parents.len() > 16
         || parents.windows(2).any(|p| p[0] == p[1])
-        || model.live_placement.work.is_some()
-        || model.live_placement.recovery.is_some()
-        || model.live_placement.persistence_uncertain
-        || model.immich_visibility.persistence_uncertain
         || crate::immich::valid_id(&batch_id).is_err()
     {
         return Command::done();
@@ -661,7 +670,7 @@ fn drained_complete(
 
 fn durable_complete(model: &mut Model, state: Box<SavedLibrary>) -> Command<Effect, Event> {
     if validate_transition(&model.state, &state).is_err() {
-        model.live_placement.persistence_uncertain = true;
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
         model.live_placement.epoch.fetch_add(1, Ordering::SeqCst);
         model.error = Some("変更記録が新しい状態と競合しました。書込みを停止しています。".into());
     } else {
@@ -673,10 +682,12 @@ fn durable_complete(model: &mut Model, state: Box<SavedLibrary>) -> Command<Effe
 }
 
 fn finished_complete(model: &mut Model, result: executor::Finished) -> Command<Effect, Event> {
-    model.live_placement.persistence_uncertain |= result.uncertain;
+    if result.uncertain {
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
+    }
     if let Some(state) = result.state {
         if validate_transition(&model.state, &state).is_err() {
-            model.live_placement.persistence_uncertain = true;
+            model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
             model.busy = false;
             model.error = Some("新しい変更記録と競合しました。書込みは再送しません。".into());
             model.live_placement.work = None;
