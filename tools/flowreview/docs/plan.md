@@ -136,7 +136,7 @@ The verify and viewer tests use synthetic traces and are in `tests/flowreview/re
 
 ## PR 12. Forbidden elements at arrival
 
-A state can declare `forbid` beside `identify` and `expect`. Launches and steps check it the first time `identify` holds, on each settle tree, and on the snapshot tree. A match saves the first offending tree as `trees/<path>-<step>-forbidden.json`; the arrival names it in `forbidden_tree`. The runner still captures the snapshot and follows the path. Verify and review match both saved trees themselves and fail the arrival if either contains a forbidden element. A named evidence tree without a match is an error.
+A state can declare `forbid` beside `identify` and `expect`. Launches and steps check it the first time `identify` holds, on each settle tree, on the snapshot tree, and on any app snapshot a probe takes while the snapshot's probes are recorded. A match saves the first offending tree as `trees/<path>-<step>-forbidden.json`; the arrival names it in `forbidden_tree`. The runner still captures the snapshot and follows the path. Verify and review match both saved trees themselves and fail the arrival if either contains a forbidden element. A named evidence tree without a match is an error.
 
 Plan and trace stay at version 1. The plan omits empty `forbid` lists, and older traces without `forbidden_tree` still load. The existing Flow review cache key includes the runner and flows, so the rollout recaptures the base app with the new runner and head's plan when the previous key misses.
 
@@ -150,4 +150,9 @@ Plan and trace stay at version 1. The plan omits empty `forbid` lists, and older
 | Review reports the failed arrival, matcher and file even when the snapshots compare as the same. | `review_marks_an_arrival_with_a_forbidden_element_as_failing` | Ignore forbidden matches in the verdict |
 | The plan carries the launch and step target's forbidden matchers and omits empty lists. | `plan_carries_forbid_for_launch_and_step_targets` | Omit launch and step target matchers in separate runs |
 
-- [ ] Hosted verification: the Flow review artifact compares both sides after rollout, and verify fails a capture where Close relocks while the protected raster is still present.
+The Rust tests build their traces by hand, so the simulator proves the runner side. The proof uses `protected.yaml` from PR 13, which forbids the private filename and the raster on the locked screen, captured on `iphone-default-ja`:
+
+- [x] On the unchanged app, `verify --settled` passed 7 of 7 arrivals.
+- [x] The app was changed to keep a `protectedRaster` image on the relocked screen for 2 seconds. `verify` failed only the relock arrival, naming the raster in `trees/p01-3-forbidden.json` and in the snapshot tree. On the same build, the flow with those absences in `identify.none` instead of `forbid` passed 7 of 7, because the runner waited the 2 seconds out.
+- [x] With the probe trees also checked, the same change with a 1 second linger failed only the relock arrival the same way. The runner saved `trees/p01-3-forbidden.json`, which only its observer writes, and the other 6 arrivals passed. Settling and the screenshot pair finish within that second, so the snapshot tree still showed the raster too. A clean snapshot with a forbidden first tree is covered by `fails_when_only_the_saved_forbidden_tree_contains_a_match`.
+- [ ] Hosted: the Flow lanes pass with the new runner and stay under 15 minutes. This PR leaves the app unchanged, so CI uploads a head-only artifact and the two-sided comparison is first seen on the next app change.

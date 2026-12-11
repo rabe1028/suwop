@@ -80,7 +80,7 @@ Each context's launch set contains the ordered argument lists of its own `launch
 | `title` | String | Yes | Display name |
 | `identify` | Identify | Yes | Says that a screen is this state |
 | `expect` | List of matchers | No | Says what the screen must show |
-| `forbid` | List of matchers | No | Says what must be absent from the first tree that satisfies `identify`, every accessibility settle sample, and the snapshot tree |
+| `forbid` | List of matchers | No | Says what must be absent from the first tree that satisfies `identify`, every accessibility settle sample, the snapshot tree, and any tree the snapshot's probes read |
 | `only` | Condition | No | See [Conditions](#conditions) |
 | `except` | Condition | No | See [Conditions](#conditions) |
 
