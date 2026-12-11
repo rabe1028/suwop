@@ -53,20 +53,23 @@ final class FlowReviewRunner: XCTestCase {
         app.launchArguments = path.launch
         app.launch()
         let screen = Screen(app: app, probes: probes, mask: mask, output: output)
-        let launch = try screen.arrive(at: path.arrive, timeout: Timeout.launch, name: "\(path.id)-0")
+        let launch = try screen.arrive(
+            at: path.arrive, forbid: path.forbid, timeout: Timeout.launch, name: "\(path.id)-0"
+        )
         var stopped = launch.outcome != .arrived
         var steps: [StepTrace] = []
         for (index, step) in path.steps.enumerated() {
             guard !stopped else {
-                steps.append(StepTrace(edge: step.edge, reach: [], arrival: Arrival(outcome: .notRun, snapshot: nil)))
+                let arrival = Arrival(outcome: .notRun, snapshot: nil, forbiddenTree: nil)
+                steps.append(StepTrace(edge: step.edge, reach: [], arrival: arrival))
                 continue
             }
             let name = "\(path.id)-\(index + 1)"
             let (reach, failure) = perform(step.actions, in: app)
             let arrival = if let failure {
-                try Arrival(outcome: failure, snapshot: screen.capture(name))
+                try Arrival(outcome: failure, snapshot: screen.capture(name), forbiddenTree: nil)
             } else {
-                try screen.arrive(at: step.arrive, timeout: Timeout.step, name: name)
+                try screen.arrive(at: step.arrive, forbid: step.forbid, timeout: Timeout.step, name: name)
             }
             stopped = arrival.outcome != .arrived
             steps.append(StepTrace(edge: step.edge, reach: reach, arrival: arrival))
@@ -190,6 +193,7 @@ private struct PlannedPath: Decodable {
     let entry: String
     let launch: [String]
     let arrive: Identify
+    let forbid: [Matcher]?
     let steps: [PlannedStep]
 }
 
@@ -197,6 +201,7 @@ private struct PlannedStep: Decodable {
     let edge: Edge
     let actions: [Action]
     let arrive: Identify
+    let forbid: [Matcher]?
 }
 
 private struct Edge: Codable {
@@ -373,6 +378,7 @@ private enum Tactic: String, Encodable, CaseIterable {
 private struct Arrival: Encodable {
     let outcome: Outcome
     let snapshot: Snapshot?
+    let forbiddenTree: String?
 }
 
 private enum Outcome: Encodable, Equatable {
@@ -563,27 +569,47 @@ private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
     let mask: [PixelRect]
     let output: Output
 
-    func arrive(at identify: Identify, timeout: TimeInterval, name: String) throws -> Arrival {
-        let reached = poll(timeout) { tree().map { holds(identify, in: $0) } ?? false }
-        if reached {
-            settle()
+    func arrive(at identify: Identify, forbid: [Matcher]?, timeout: TimeInterval, name: String) throws -> Arrival {
+        var firstForbidden: Element?
+        func observe(_ root: Element) {
+            if firstForbidden == nil, forbid?.contains(where: root.contains) == true {
+                firstForbidden = root
+            }
         }
-        return try Arrival(outcome: reached ? .arrived : .timedOut, snapshot: capture(name))
+
+        let reached = poll(timeout) {
+            guard let root = tree(), holds(identify, in: root) else { return false }
+            observe(root)
+            return true
+        }
+        if reached {
+            settle(observe: observe)
+        }
+        let snapshot = try capture(name, observe: reached ? observe : { _ in })
+        var forbiddenTree: String?
+        if let firstForbidden {
+            let file = "trees/\(name)-forbidden.json"
+            try output.write(Tree(root: firstForbidden, probes: []), to: file)
+            forbiddenTree = file
+        }
+        return Arrival(outcome: reached ? .arrived : .timedOut, snapshot: snapshot, forbiddenTree: forbiddenTree)
     }
 
-    func capture(_ name: String) throws -> Snapshot? {
+    func capture(_ name: String, observe: (Element) -> Void = { _ in }) throws -> Snapshot? {
         guard app.state == .runningForeground else { return nil }
         let shot = try stillScreenshot { try masking(app.screenshot().pngRepresentation, with: mask) }
-        guard let root = tree() else { return nil }
+        guard let root = tree(observe: observe) else { return nil }
         let snapshot = Snapshot(shot: "shots/\(name).png", tree: "trees/\(name).json", settled: shot.settled)
         try output.write(Tree(root: root, probes: probes.map { $0.probe(in: app) }), to: snapshot.tree)
         try output.write(shot.data, to: snapshot.shot)
         return snapshot
     }
 
-    private func tree() -> Element? {
-        guard let root = try? app.snapshot() else { return nil }
-        return Element(root)
+    private func tree(observe: (Element) -> Void = { _ in }) -> Element? {
+        guard let snapshot = try? app.snapshot() else { return nil }
+        let root = Element(snapshot)
+        observe(root)
+        return root
     }
 
     private func holds(_ identify: Identify, in tree: Element) -> Bool {
@@ -596,10 +622,10 @@ private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
             && !identify.none.contains(where: present)
     }
 
-    private func settle() {
-        var previous = tree()
+    private func settle(observe: (Element) -> Void) {
+        var previous = tree(observe: observe)
         _ = poll(Timeout.settle) {
-            let next = tree()
+            let next = tree(observe: observe)
             defer { previous = next }
             return next != nil && next == previous
         }

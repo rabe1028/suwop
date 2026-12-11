@@ -26,6 +26,29 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn check_rejects_hittable_in_forbid_matchers() {
+    for flag in ["true", "false"] {
+        let matcher = format!("{{id: privateName, hittable: {flag}}}");
+        let home = HOME.replace(
+            "id: startScreen}]}",
+            &format!("id: startScreen}}]}}, forbid: [{matcher}]"),
+        );
+        let flows = Flows::with(&[("home.yaml", &home)]);
+        let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(1));
+        let position = locate(&home, &matcher);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "home.yaml:{}:{}: forbid matchers cannot use hittable",
+                position.line, position.column
+            )),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn check_uses_app_language_for_labels_and_launch_language_for_traits() {
     let home = HOME
         .replace("title: Home", "title: Home\nlanguage: ja")

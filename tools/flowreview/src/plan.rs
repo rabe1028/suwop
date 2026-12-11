@@ -24,6 +24,8 @@ pub struct PlannedPath {
     pub entry: StateRef,
     pub launch: Vec<String>,
     pub arrive: Identify,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub forbid: Vec<Matcher>,
     pub steps: Vec<PlannedStep>,
 }
 
@@ -32,6 +34,8 @@ pub struct PlannedStep {
     pub edge: EdgeKey,
     pub actions: Vec<Action>,
     pub arrive: Identify,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub forbid: Vec<Matcher>,
 }
 
 pub fn render(plan: &Plan) -> serde_json::Result<Vec<u8>> {
@@ -83,14 +87,14 @@ pub fn plan(
 #[derive(Clone, Debug)]
 struct Route<'a> {
     start: StateRef,
-    arrive: &'a Identify,
+    state: &'a State,
     launch: Vec<String>,
     steps: Vec<usize>,
 }
 
 struct Edge<'a> {
     transition: &'a Transition,
-    arrive: &'a Identify,
+    target: &'a State,
 }
 
 struct Graph<'a> {
@@ -132,7 +136,7 @@ impl<'a> Graph<'a> {
             .filter_map(|t| {
                 Some(Edge {
                     transition: t,
-                    arrive: &kept(spec, profile, &t.key.to)?.identify,
+                    target: kept(spec, profile, &t.key.to)?,
                 })
             })
             .collect();
@@ -208,7 +212,7 @@ impl<'a> Graph<'a> {
                     let launch = arguments.clone();
                     routes.push(Route {
                         start: at,
-                        arrive: &kept.identify,
+                        state: kept,
                         launch,
                         steps: Vec::new(),
                     });
@@ -377,7 +381,8 @@ impl<'a> Graph<'a> {
                 PlannedStep {
                     edge: edge.transition.key.clone(),
                     actions: edge.transition.actions.clone(),
-                    arrive: edge.arrive.clone(),
+                    arrive: edge.target.identify.clone(),
+                    forbid: edge.target.forbid.clone(),
                 }
             })
             .collect();
@@ -385,7 +390,8 @@ impl<'a> Graph<'a> {
             id: format!("p{:02}", index + 1),
             entry: route.start.clone(),
             launch,
-            arrive: route.arrive.clone(),
+            arrive: route.state.identify.clone(),
+            forbid: route.state.forbid.clone(),
             steps,
         }
     }

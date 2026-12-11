@@ -133,3 +133,21 @@ The first rule in `25f65e5` inferred scope from states reachable from the path's
 | A non-isolated source can enter an isolated target with a strictly larger launch set. | `check_accepts_a_non_isolated_source_with_a_subset_of_launches` | Require equal launch sets |
 
 The verify and viewer tests use synthetic traces and are in `tests/flowreview/review.rs`. The positioned validation tests are in `tests/flowreview/cli.rs`.
+
+## PR 12. Forbidden elements at arrival
+
+A state can declare `forbid` beside `identify` and `expect`. Launches and steps check it the first time `identify` holds, on each settle tree, and on the snapshot tree. A match saves the first offending tree as `trees/<path>-<step>-forbidden.json`; the arrival names it in `forbidden_tree`. The runner still captures the snapshot and follows the path. Verify and review match both saved trees themselves and fail the arrival if either contains a forbidden element. A named evidence tree without a match is an error.
+
+Plan and trace stay at version 1. The plan omits empty `forbid` lists, and older traces without `forbidden_tree` still load. The existing Flow review cache key includes the runner and flows, so the rollout recaptures the base app with the new runner and head's plan when the previous key misses.
+
+| Behavior | Test | Local change that made it fail |
+| --- | --- | --- |
+| A forbidden element in the launch evidence tree fails even with a clean snapshot. | `fails_when_only_the_saved_forbidden_tree_contains_a_match` | Skip the saved evidence tree |
+| A forbidden element in the step snapshot fails with no separate evidence file. | `fails_when_only_the_snapshot_tree_contains_a_forbidden_match` | Skip matching the snapshot |
+| A named evidence tree without a match is a trace error. | `rejects_a_saved_forbidden_tree_without_a_match` | Remove the empty evidence check |
+| Launch and step snapshots without forbidden elements pass. | `passes_when_forbidden_matchers_are_absent` | Invert the matcher predicate |
+| Check rejects both values of `hittable` in a forbidden matcher and names its position. | `check_rejects_hittable_in_forbid_matchers` | Remove the `hittable` check |
+| Review reports the failed arrival, matcher and file even when the snapshots compare as the same. | `review_marks_an_arrival_with_a_forbidden_element_as_failing` | Ignore forbidden matches in the verdict |
+| The plan carries the launch and step target's forbidden matchers and omits empty lists. | `plan_carries_forbid_for_launch_and_step_targets` | Omit launch and step target matchers in separate runs |
+
+- [ ] Hosted verification: the Flow review artifact compares both sides after rollout, and verify fails a capture where Close relocks while the protected raster is still present.

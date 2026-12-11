@@ -444,6 +444,7 @@ pub struct State {
     pub title: String,
     pub identify: Identify,
     pub expect: Vec<Matcher>,
+    pub forbid: Vec<Matcher>,
     pub condition: Condition,
 }
 
