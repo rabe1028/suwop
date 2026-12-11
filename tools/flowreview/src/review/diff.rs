@@ -54,8 +54,12 @@ fn ids_unique_in_both<'a>(base: &'a Tree, head: &'a Tree) -> BTreeSet<&'a str> {
         .collect()
 }
 
-fn unordered_shape(element: &Element) -> String {
-    let mut children: Vec<_> = element.children.iter().map(unordered_shape).collect();
+fn unordered_shape(element: &Element, ids: &BTreeSet<&str>) -> String {
+    let mut children: Vec<_> = element
+        .children
+        .iter()
+        .map(|child| unordered_shape(child, ids))
+        .collect();
     children.sort_unstable();
     let Rect {
         x,
@@ -65,7 +69,8 @@ fn unordered_shape(element: &Element) -> String {
     } = element.frame;
     // Not the bare coordinates: -0.0 and 0.0 are one frame to the field comparison below.
     let fields = format!(
-        "{}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{}\u{1f}{} {} {} {}\u{1f}{}",
+        "{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{}\u{1f}{} {} {} {}\u{1f}{}",
+        element.id.as_deref().filter(|id| ids.contains(id)),
         element.role,
         element.label,
         element.value,
@@ -117,10 +122,10 @@ fn describe(element: &Element) -> String {
 #[must_use]
 pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
     // Not a screen-order key for unnamed siblings: a resize that flips that order pairs the wrong elements.
-    if unordered_shape(&base.root) == unordered_shape(&head.root) {
+    let ids = ids_unique_in_both(base, head);
+    if unordered_shape(&base.root, &ids) == unordered_shape(&head.root, &ids) {
         return Vec::new();
     }
-    let ids = ids_unique_in_both(base, head);
     let (mut left, mut right) = (Elements::new(), Elements::new());
     index(std::slice::from_ref(&base.root), None, &ids, &mut left);
     index(std::slice::from_ref(&head.root), None, &ids, &mut right);

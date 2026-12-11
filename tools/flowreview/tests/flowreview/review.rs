@@ -138,6 +138,18 @@ fn tree_diff_ignores_sibling_order_only_when_nothing_else_differs() {
         )),
         [("gallery/other \"\" [1]".into(), "frame")]
     );
+    let button = |id, y: f64| {
+        let mut button = element(id, "Share");
+        button["frame"]["y"] = y.into();
+        button
+    };
+    assert_eq!(
+        fields(tree_diff(
+            &screen(json!([button("a", 0.0), button("b", 100.0)])),
+            &screen(json!([button("a", 100.0), button("b", 0.0)]))
+        )),
+        [("a".into(), "frame"), ("b".into(), "frame")]
+    );
 }
 
 #[test]
