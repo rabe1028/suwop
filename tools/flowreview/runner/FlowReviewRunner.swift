@@ -264,12 +264,8 @@ private enum StringMatcher: Codable, Equatable, CustomStringConvertible {
         }
     }
 
-    func predicate(for key: String) -> NSPredicate {
-        switch self {
-        case let .exact(text): NSPredicate(format: "%K == %@", key, text)
-        case let .contains(text): NSPredicate(format: "%K CONTAINS %@", key, text)
-        case let .prefix(text): NSPredicate(format: "%K BEGINSWITH %@", key, text)
-        }
+    var exactText: String? {
+        if case let .exact(text) = self { text } else { nil }
     }
 }
 
@@ -495,33 +491,70 @@ private extension Matcher {
             && (selected == nil || element.selected == selected)
     }
 
-    // Not the device predicate alone: CONTAINS and BEGINSWITH treat canonically equivalent text as equal,
-    // and they raise on a numeric value, so the tree's comparison decides.
-    @MainActor func elements(in app: XCUIApplication) -> [XCUIElement] {
-        let candidates = app.descendants(matching: role.flatMap(Roles.type(named:)) ?? .any)
-        let conditions = [
-            id?.predicate(for: "identifier"), label?.predicate(for: "label"),
-            enabled.map { NSPredicate(format: "enabled == %@", NSNumber(value: $0)) },
-            selected.map { NSPredicate(format: "isSelected == %@", NSNumber(value: $0)) },
-        ].compactMap(\.self)
-        let query = conditions.isEmpty
-            ? candidates : candidates.matching(NSCompoundPredicate(andPredicateWithSubpredicates: conditions))
-        return query.allElementsBoundByIndex.filter { element in
-            guard let snapshot = try? element.snapshot() else { return false }
-            return describes(Element(snapshot, withChildren: false))
+    var flagConditions: [NSPredicate] {
+        [enabled.map { flag("enabled", $0) }, selected.map { flag("isSelected", $0) }].compactMap(\.self)
+    }
+
+    var exactTextConditions: [NSPredicate]? {
+        guard value == nil else { return nil }
+        var conditions: [NSPredicate] = []
+        for (key, field) in [("identifier", id), ("label", label)] {
+            guard let field else { continue }
+            guard let text = field.exactText else { return nil }
+            conditions.append(NSPredicate(format: "%K == %@", key, text))
         }
+        return conditions
+    }
+
+    // Not CONTAINS or BEGINSWITH: they compare canonically equivalent text as equal, so they admit and drop
+    // elements that the tree's literal comparison decides the other way, and they raise on a numeric value.
+    @MainActor func query(in app: XCUIApplication) -> XCUIElementQuery? {
+        let elements = app.descendants(matching: role.flatMap(Roles.type(named:)) ?? .any)
+        var conditions = flagConditions
+        if let exact = exactTextConditions {
+            conditions += exact
+        } else {
+            let found = (try? app.snapshot()).map { $0.children.flatMap(preorder) } ?? []
+            let texts = found.filter { describes(Element($0, withChildren: false)) }.map(textIdentity(of:))
+            guard !texts.isEmpty else { return nil }
+            conditions.append(NSCompoundPredicate(orPredicateWithSubpredicates: texts))
+        }
+        guard !conditions.isEmpty else { return elements }
+        return elements.matching(NSCompoundPredicate(andPredicateWithSubpredicates: conditions))
+    }
+
+    @MainActor func textIdentity(of snapshot: any XCUIElementSnapshot) -> NSPredicate {
+        let fields: [(String, Any?, Bool)] = [
+            ("identifier", snapshot.identifier, id != nil), ("label", snapshot.label, label != nil),
+            ("value", snapshot.value, value != nil),
+        ]
+        return NSCompoundPredicate(andPredicateWithSubpredicates: fields.compactMap { key, actual, constrained in
+            guard constrained, let actual else { return nil }
+            return NSPredicate(format: "%K == %@", argumentArray: [key, actual])
+        })
     }
 
     @MainActor func first(in app: XCUIApplication, defaultHittable: Bool? = nil) -> XCUIElement? {
-        let matches = elements(in: app)
-        guard let wanted = hittable ?? defaultHittable else { return matches.first }
-        return matches.first { $0.isHittable == wanted }
+        guard let matches = query(in: app) else { return nil }
+        if let wanted = hittable ?? defaultHittable {
+            return matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable == wanted }
+        }
+        let element = matches.firstMatch
+        return element.exists ? element : nil
     }
 
     @MainActor func probe(in app: XCUIApplication) -> ProbeResult {
-        let matches = elements(in: app)
-        return ProbeResult(matcher: self, matched: matches.count, hittable: matches.count { $0.isHittable })
+        let elements = query(in: app)?.allElementsBoundByIndex.filter(\.exists) ?? []
+        return ProbeResult(matcher: self, matched: elements.count, hittable: elements.count { $0.isHittable })
     }
+}
+
+@MainActor private func preorder(_ snapshot: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+    [snapshot] + snapshot.children.flatMap(preorder)
+}
+
+private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
+    NSPredicate(format: wanted ? "%K == YES" : "%K == NO", key)
 }
 
 @MainActor private struct Screen {
@@ -647,7 +680,7 @@ private struct RunnerFailure: Error, CustomStringConvertible {
                     return (element, tactic)
                 }
             }
-            if !target.elements(in: app).isEmpty {
+            if target.query(in: app)?.firstMatch.exists == true {
                 throw RunnerFailure(description: "\(target) exists but no reach tactic made it hittable")
             }
         }
