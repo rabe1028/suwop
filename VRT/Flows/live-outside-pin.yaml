@@ -45,4 +45,12 @@ transitions:
   - from: discovered
     to: played
     name: Play the fresh proof
-    do: [{tap: {role: button, id: playOrdinaryLive-fresh-parent, enabled: true}}]
+    do:
+      - {tap: {role: button, id: playOrdinaryLive-fresh-parent, enabled: true}}
+      - wait: {role: staticText, id: liveHistorySyntheticAction, label: DISCOVERED CURRENT ACCOUNT}
+        present: false
+        expect: [{role: staticText, id: liveHistorySyntheticAction, label: PLAY fresh-parent}]
+        forbid:
+          - {role: staticText, id: liveHistoricalOutcome-synthetic-history-0}
+          - {role: button, id: playOrdinaryLive-locked-parent}
+          - {role: button, id: playOrdinaryLive-cross-account-parent}

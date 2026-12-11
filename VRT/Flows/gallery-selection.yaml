@@ -174,11 +174,11 @@ transitions:
       - {wait: {role: button, id: photo-b}}
       - {tap: {role: button, id: galleryOptions}}
       - {tap: {role: button, label: 名前順}}
-      - wait: {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
-        expect:
-          - {role: button, id: photo-a, selected: true}
-          - {role: button, id: photo-b, selected: false}
-          - {role: staticText, id: fixtureFavoriteWrites, label: "1"}
+      - {wait: {role: staticText, id: gallerySelectionCount, label: 1 件を選択}}
+      - {wait: {role: button, id: photo-a, selected: true}}
+      - {wait: {role: button, id: photo-b, selected: false}}
+      - wait: {role: staticText, id: fixtureFavoriteWrites}
+        expect: [{role: staticText, id: fixtureFavoriteWrites, label: "1"}]
       - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
       - {tap: {role: button, label: お気に入りに追加}}
   - from: name-sorted

@@ -40,4 +40,7 @@ transitions:
   - from: members
     to: revoked
     name: Open a member for review
-    do: [{tap: {role: button, id: organizationMember-a}}]
+    do:
+      - {tap: {role: button, id: organizationMember-a}}
+      - wait: {role: staticText, label: このコピーを表示できません}
+        forbid: [{role: image, id: photoPreview}]

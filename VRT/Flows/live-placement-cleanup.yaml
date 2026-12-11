@@ -30,7 +30,9 @@ transitions:
     name: Retry the cleanup
     do:
       - {tap: {role: button, id: retryLivePlacementCleanup, enabled: true, hittable: true}}
-      - wait: {role: staticText, id: livePlacementCleanupSyntheticCallback, label: synthetic-retained-capture}
+      - wait: {role: staticText, id: livePlacementCleanupSyntheticCallback, label: NONE}
+        present: false
         expect:
+          - {role: staticText, id: livePlacementCleanupSyntheticCallback, label: synthetic-retained-capture}
           - {role: button, id: retryLivePlacementCleanup, enabled: false}
           - {role: staticText, id: livePlacementCleanupStatus, label: {contains: 終了処理を行っています}}

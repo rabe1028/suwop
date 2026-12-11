@@ -24,7 +24,9 @@ states:
     only: {language: en, text_size: L}
     identify:
       all: [{role: button, label: Apple 側のすべての 2 件を削除, enabled: true}]
-    forbid: [{role: button, label: Immich のゴミ箱に移す}]
+    forbid:
+      - {role: button, label: Immich のゴミ箱に移す}
+      - {role: button, label: Apple Photos から削除}
 transitions:
   - from: single
     to: busy
