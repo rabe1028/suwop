@@ -61,6 +61,25 @@ code,
   color: #c4d8d4;
   text-align: right;
 }
+#profiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+#profiles button {
+  font-size: 13px;
+  white-space: nowrap;
+}
+#profiles button span {
+  display: block;
+  font-size: 11px;
+}
+#profiles button[aria-pressed="true"] {
+  background: var(--teal);
+  border-color: #82b7a9;
+  color: #fff;
+}
 main {
   margin: auto;
   max-width: 1800px;
@@ -455,6 +474,13 @@ summary {
 @media (max-width: 560px) {
   header {
     padding: 10px 14px;
+  }
+  header:has(#profiles:not([hidden])) {
+    flex-wrap: wrap;
+  }
+  #profiles {
+    order: 1;
+    flex-basis: 100%;
   }
   .brand {
     font-size: 18px;

@@ -74,6 +74,7 @@ final class PrivateLiveDisplayDeadlineTests: XCTestCase {
         ) async throws -> Void
     ) async throws {
         let fixture = try PrivateLiveManagerFixture()
+        fixture.server.elevatePinBriefly()
         let window = try PrivateLiveTestWindow(sceneID: ImmichLockedFixtureData.sceneID)
         let view = PrivateLiveNativeView(), state = ImmichLockedLivePlaybackState()
         defer { window.close() }

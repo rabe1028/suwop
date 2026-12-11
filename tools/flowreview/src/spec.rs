@@ -581,6 +581,7 @@ struct RawProfiles {
 struct RawProfile {
     platform: Platform,
     language: String,
+    app_language: Option<String>,
     region: String,
     text_size: TextSize,
     #[serde(default)]
@@ -609,6 +610,7 @@ impl RawProfile {
         Profile {
             id,
             platform: self.platform,
+            app_language: self.app_language.unwrap_or_else(|| self.language.clone()),
             language: self.language,
             region: self.region,
             text_size: self.text_size,

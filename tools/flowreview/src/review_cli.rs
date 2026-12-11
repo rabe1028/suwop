@@ -1,4 +1,6 @@
-use flowreview::review::{DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed, compare, write_page};
+use flowreview::review::{
+    DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed, compare_profiles, write_page,
+};
 use flowreview::{model::Spec, spec};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -22,15 +24,20 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
         &["--cache", "--agent", "--agent-meta"]
     };
     let mut options = BTreeMap::new();
+    let (mut base, mut head) = (Vec::new(), Vec::new());
     for pair in args.chunks(2) {
         let [key, value] = pair else {
             return Err(format!("missing value for {}", pair[0]).into());
         };
-        if !["--base", "--head"].contains(&key.as_str()) && !specific.contains(&key.as_str()) {
-            return Err(format!("unknown {command} option {key}").into());
-        }
-        if options.insert(key.as_str(), value.as_str()).is_some() {
-            return Err(format!("duplicate option {key}").into());
+        match key.as_str() {
+            "--base" => base.push(Path::new(value)),
+            "--head" => head.push(Path::new(value)),
+            key if specific.contains(&key) => {
+                if options.insert(key, value.as_str()).is_some() {
+                    return Err(format!("duplicate option {key}").into());
+                }
+            }
+            _ => return Err(format!("unknown {command} option {key}").into()),
         }
     }
     let required = |key| {
@@ -44,16 +51,17 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
     } else {
         "--cache"
     })?);
-    let base = Path::new(required("--base")?);
-    let head = Path::new(required("--head")?);
+    if base.is_empty() && head.is_empty() {
+        return Err("missing --base and --head".into());
+    }
     let spec = load(flows)?;
     let base_flows = options
         .get("--base-flows")
         .map(|dir| load(dir))
         .transpose()?;
-    let review = compare(&spec, base, head, base_flows.as_ref())?;
+    let reviews = compare_profiles(&spec, &base, &head, base_flows.as_ref())?;
     if command == "review" {
-        write_page(&review, target, options.get("--captions").map(Path::new))
+        write_page(&reviews, target, options.get("--captions").map(Path::new))
     } else {
         let (agent, default_meta) = match options.get("--agent") {
             Some(agent) => (*agent, None),
@@ -72,6 +80,9 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
             .or(default_meta)
             .map(serde_json::from_str)
             .transpose()?;
-        caption_changed(&review, target, &agent, meta.as_ref())
+        for review in &reviews {
+            caption_changed(review, target, &agent, meta.as_ref())?;
+        }
+        Ok(())
     }
 }

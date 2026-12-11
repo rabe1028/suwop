@@ -27,6 +27,7 @@ case "$tool" in
         case "$*" in
             *shutdown*) echo shutdown >> "$CALLS" ;;
             *'scripts.vrt.vrt device')
+                cat > /dev/null
                 if [[ "$SIMULATOR" == 1 ]]; then echo fixture-udid; else exit 99; fi ;;
             *) echo "${*: -1}" ;;
         esac ;;

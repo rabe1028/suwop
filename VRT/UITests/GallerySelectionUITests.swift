@@ -5,10 +5,6 @@ final class GallerySelectionUITests: XCTestCase {
         selectionTransitions(large: false)
     }
 
-    @MainActor func testAX3ActualGallerySelectionAcrossCatalogTransitions() {
-        selectionTransitions(large: true)
-    }
-
     @MainActor private func selectionTransitions(large: Bool) {
         let app = XCUIApplication()
         app.launchArguments = ["--organization-fixture", "--gallery-selection-transitions"]

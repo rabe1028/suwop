@@ -9,6 +9,7 @@ import XCTest
 final class PrivateVideoPublicationTests: XCTestCase {
     @MainActor func testNativeExpiryWinsBeforeLateRustPublicationAndCannotStopNewRequest() async throws {
         let fixture = try PrivateVideoFixture()
+        fixture.server.elevatePinBriefly()
         let host = try NativeVisibilityHost()
         let manager = fixture.shell.immichLockedVideoAccess
         let sceneID = ImmichLockedFixtureData.sceneID

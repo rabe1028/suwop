@@ -19,21 +19,38 @@ This directory is an independent Cargo workspace. It has its own `Cargo.lock`, a
 
 ## Review a change locally in suwop
 
-Run these commands from the suwop checkout that holds the change, with the Xcode of `VRT/environment.json` selected. Each capture builds one checkout and walks every context of `VRT/Flows` on the VRT simulator. The base capture runs head's flows and UI tests.
+Run these Bash commands from the suwop checkout that holds the change, with the Xcode of `VRT/environment.json` selected. For each profile, capture head and then base on the same VRT simulator. The base capture runs head's flows and UI tests.
 
-```sh
-git worktree add --detach ../suwop-base origin/main
-make flowreview-capture PROFILE=iphone-ax3-ja OUT=/tmp/flowreview/head
-make flowreview-capture CHECKOUT=../suwop-base PROFILE=iphone-ax3-ja OUT=/tmp/flowreview/base
-cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-  review VRT/Flows --base /tmp/flowreview/base --head /tmp/flowreview/head \
-  --base-flows ../suwop-base/VRT/Flows --out /tmp/flowreview/review
-open /tmp/flowreview/review/index.html
+```bash
+(
+  set -e
+  git worktree add --detach ../suwop-base origin/main
+  out=$(mktemp -d)
+  flowreview() { cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- "$@"; }
+  profiles=$(flowreview profiles VRT/Flows)
+  traces=()
+  while IFS= read -r profile; do
+    make flowreview-capture PROFILE="$profile" OUT="$out/head/$profile"
+    make flowreview-capture CHECKOUT=../suwop-base PROFILE="$profile" OUT="$out/base/$profile"
+    traces+=(--base "$out/base/$profile" --head "$out/head/$profile")
+  done <<< "$profiles"
+  base_flows=()
+  if [[ -d ../suwop-base/VRT/Flows ]] && flowreview check ../suwop-base/VRT/Flows; then
+    base_flows=(--base-flows ../suwop-base/VRT/Flows)
+  fi
+  flowreview review VRT/Flows "${traces[@]}" "${base_flows[@]}" --out "$out/review"
+  open "$out/review/index.html"
+  failed=0
+  while IFS= read -r profile; do
+    flowreview verify VRT/Flows --trace "$out/head/$profile" || failed=1
+  done <<< "$profiles"
+  exit "$failed"
+)
 ```
 
+- For one revision, `make flowreview-capture OUT=<dir>` captures all profiles into `<dir>/<profile>`. Set `PROFILE=<id>` to capture just one into `OUT`.
 - `CONTEXT=<id>` captures one context.
-- Omit `--base-flows` when the base has no `VRT/Flows`. Review then reports no removed states.
-- `flowreview verify VRT/Flows --trace /tmp/flowreview/head` checks that every arrival of one capture reached its state and met its expectations.
-- `flowreview caption VRT/Flows --base … --head … --cache <dir>` asks a local ACP agent to describe each screen whose pair of arrivals changed. Pass the same directory to `review` as `--captions <dir>`.
+- In the review page, choose a profile in the header to compare the same screen or transition at another text size, or with the app launched in another language and region.
+- `flowreview caption VRT/Flows --base … --head … --cache <dir>` accepts the same repeated trace arguments as review and asks a local ACP agent to describe screens whose pairs changed. Pass the cache directory to `review` as `--captions <dir>`.
 
-On a same-repository pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures, uploads the review and both traces as the `flow-review-<profile>` artifact, and fails when an arrival of head fails `flowreview verify`. A fork's pull request runs nothing.
+On a same-repository pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures in one job. It uploads the page and all traces as `flow-review`, then verifies every head trace and fails if any arrival fails. A fork's pull request runs nothing.

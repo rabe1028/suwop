@@ -113,21 +113,25 @@ fn shots(
 }
 
 fn run_data(run: &Run, shots: &BTreeMap<usize, String>) -> Value {
-    let tolerance_note = (run.tolerance != 0).then(|| {
+    let tolerance_note = (run.profile.tolerance != 0).then(|| {
         format!(
             "Screenshot comparison allows a difference of up to {} per pixel channel.",
-            run.tolerance
+            run.profile.tolerance
         )
     });
     json!({ "app": run.provenance.app_sha, "runner": run.provenance.runner_sha, "profile": run.provenance.profile,
-        "mask": run.mask, "tolerance_note": tolerance_note, "checks": run.checks, "shots": shots })
+        "mask": run.profile.mask, "tolerance_note": tolerance_note, "checks": run.checks, "shots": shots })
 }
 
-pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(), Box<dyn Error>> {
+fn profile_data(
+    review: &Review,
+    out: &Path,
+    cache: Option<&Path>,
+    copied: &mut BTreeSet<String>,
+) -> Result<Value, Box<dyn Error>> {
     let (map, contexts) = graphs(review);
-    let mut copied = BTreeSet::new();
-    let base = shots(review, &review.base, true, out, &mut copied)?;
-    let head = shots(review, &review.head, false, out, &mut copied)?;
+    let base = shots(review, &review.base, true, out, copied)?;
+    let head = shots(review, &review.head, false, out, copied)?;
     let mut captions = BTreeMap::<usize, CachedCaption>::new();
     if let Some(cache) = cache {
         for (i, state) in review
@@ -141,8 +145,26 @@ pub fn write_page(review: &Review, out: &Path, cache: Option<&Path>) -> Result<(
             }
         }
     }
-    let data = json!({ "map": map, "contexts": contexts, "states": review.states, "edges": review.transitions,
-        "base": run_data(&review.base, &base), "head": run_data(&review.head, &head), "captions": captions });
+    let profile = &review.head.profile;
+    Ok(json!({
+        "id": profile.id, "language": profile.language, "region": profile.region,
+        "text_size": profile.text_size, "appearance": profile.appearance,
+        "map": map, "contexts": contexts, "states": review.states, "edges": review.transitions,
+        "base": run_data(&review.base, &base), "head": run_data(&review.head, &head), "captions": captions
+    }))
+}
+
+pub fn write_page(
+    reviews: &[Review],
+    out: &Path,
+    cache: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
+    let mut copied = BTreeSet::new();
+    let profiles = reviews
+        .iter()
+        .map(|review| profile_data(review, out, cache, &mut copied))
+        .collect::<Result<Vec<_>, _>>()?;
+    let data = json!({ "profiles": profiles });
     let safe_json = serde_json::to_string(&data)?
         .replace('&', "\\u0026")
         .replace('<', "\\u003c")

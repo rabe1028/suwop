@@ -14,13 +14,13 @@ final class ImmichArchiveBusyUITests: XCTestCase {
         app.launchArguments = ["--archive-busy-fixture"]
         app.launch()
         let hold = app.buttons[pending ? "holdArchivePending" : "holdArchiveCore"]
-        XCTAssertTrue(hold.waitForExistence(timeout: 10))
+        XCTAssertTrue(hold.waitUntilPresent(timeout: 10))
         hold.tap()
         expect(pending ? "core=0,session=1" : "core=1,session=1", id: "archiveBusyState", in: app)
         expect(pending ? "held=1,commands=1" : "held=1,commands=0", id: "archiveBusyBarrier", in: app)
         app.buttons["archiveBusyMenu"].tap()
         let action = app.buttons["changeDisplayedImmichArchive"]
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         XCTAssertFalse(action.isEnabled)
         action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
@@ -29,16 +29,13 @@ final class ImmichArchiveBusyUITests: XCTestCase {
         app.buttons["releaseArchiveBusy"].tap()
         expect("core=0,session=0", id: "archiveBusyState", in: app)
         app.buttons["archiveBusyMenu"].tap()
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         XCTAssertTrue(action.isEnabled)
         XCTAssertFalse(app.buttons["confirmImmichArchive"].exists)
         app.terminate()
     }
 
     @MainActor private func expect(_ label: String, id: String, in app: XCUIApplication) {
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", label), object: app.staticTexts[id]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == %@", label), on: app.staticTexts[id], timeout: 10))
     }
 }

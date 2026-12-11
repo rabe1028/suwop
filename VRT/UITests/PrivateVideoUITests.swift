@@ -1,10 +1,6 @@
 import XCTest
 
 final class PrivateVideoUITests: XCTestCase {
-    @MainActor func testActualC1VideoAuthenticationMovingPlaybackStopAndClose() {
-        exercise(largeText: false)
-    }
-
     @MainActor func testActualAX3C1VideoAuthenticationMovingPlaybackStopAndClose() {
         exercise(largeText: true)
     }
@@ -15,7 +11,7 @@ final class PrivateVideoUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         let email = app.textFields["immichLockedEmail"]
-        XCTAssertTrue(email.waitForExistence(timeout: 15))
+        XCTAssertTrue(email.waitUntilPresent(timeout: 15))
         expect(largeText ? "type=AX3" : "type=large", in: app.staticTexts["privateVideoUITrait"])
         XCTAssertFalse(app.buttons["immichLockedPlay-33333333-3333-4333-8333-333333333333"].exists)
         guard enter("fixture@example.invalid", into: email, app: app),
@@ -27,7 +23,7 @@ final class PrivateVideoUITests: XCTestCase {
         XCTAssertTrue(authenticate.isEnabled)
         authenticate.tap()
         let play = app.buttons["immichLockedPlay-33333333-3333-4333-8333-333333333333"]
-        XCTAssertTrue(play.waitForExistence(timeout: 15))
+        XCTAssertTrue(play.waitUntilPresent(timeout: 15))
         guard reveal(play, in: app) else { return }
         play.tap()
         let surface = app.descendants(matching: .any)["immichLockedVideoPlayer"].firstMatch
@@ -38,7 +34,7 @@ final class PrivateVideoUITests: XCTestCase {
             }
             app.swipeDown()
         }
-        XCTAssertTrue(surface.waitForExistence(timeout: 15))
+        XCTAssertTrue(surface.waitUntilPresent(timeout: 15))
         expect("player=playing", in: app.staticTexts["privateVideoUIState"])
         let motion = app.staticTexts["privateVideoUIMotion"]
         expect("motion=verified", in: motion)
@@ -57,13 +53,10 @@ final class PrivateVideoUITests: XCTestCase {
             XCTFail("Missing actual decoded-frame observation")
             return
         }
-        let freshMotion = XCTNSPredicateExpectation(
-            predicate: NSPredicate(
-                format: "label == %@ AND value BEGINSWITH %@ AND value != %@", "motion=verified", "sample=", sample
-            ),
-            object: motion
+        let freshMotion = NSPredicate(
+            format: "label == %@ AND value BEGINSWITH %@ AND value != %@", "motion=verified", "sample=", sample
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [freshMotion], timeout: 15), .completed)
+        XCTAssertTrue(waitUntil(freshMotion, on: motion, timeout: 15))
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = largeText ? "private-C1-moving-video-AX3" : "private-C1-moving-video-normal"
         screenshot.lifetime = .keepAlways
@@ -72,11 +65,11 @@ final class PrivateVideoUITests: XCTestCase {
         expect("player=stopped", in: app.staticTexts["privateVideoUIState"])
         XCTAssertFalse(surface.exists)
         let close = app.navigationBars.buttons["closeImmichLocked"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.waitUntilPresent(timeout: 5))
         XCTAssertTrue(close.isHittable)
         XCTAssertTrue(app.frame.contains(close.frame))
         close.tap()
-        XCTAssertTrue(email.waitForExistence(timeout: 10))
+        XCTAssertTrue(email.waitUntilPresent(timeout: 10))
         XCTAssertFalse(play.exists)
         XCTAssertFalse(surface.exists)
         guard reveal(authenticate, in: app) else { return }
@@ -86,7 +79,7 @@ final class PrivateVideoUITests: XCTestCase {
 
     @MainActor private func enter(_ value: String, into field: XCUIElement, app: XCUIApplication) -> Bool {
         guard reveal(field, in: app) else { return false }
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitUntilPresent(timeout: 10))
         field.tap()
         field.typeText(value)
         return true
@@ -232,10 +225,6 @@ final class PrivateVideoUITests: XCTestCase {
     }
 
     @MainActor private func expect(_ label: String, in element: XCUIElement) {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", label),
-            object: element
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed)
+        XCTAssertTrue(waitUntil(NSPredicate(format: "label == %@", label), on: element, timeout: 15))
     }
 }

@@ -335,7 +335,7 @@ final class PrivateLiveManagerTests: XCTestCase {
 
 extension PrivateLiveManagerTests {
     @MainActor func testExpiryBeforeHiddenPublicationCannotReviveLateIssuedPublish() async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(briefLease: true) { fixture, model in
             var held: CheckedContinuation<Void, Never>?
             var ticket: ImmichLockedLiveTicket?
             var publication: ImmichLockedLivePublication?
@@ -353,7 +353,7 @@ extension PrivateLiveManagerTests {
             let issued = try XCTUnwrap(publication)
             let owner = try XCTUnwrap(manager.matching(issued.pending))
             let acquisition = try XCTUnwrap(owner.acquisition)
-            // Actual production monotonic deadline; no shortened lease or fabricated expiry ACK.
+            // Actual monotonic deadline that Rust derives from the server's PIN expiry; no fabricated expiry ACK.
             _ = try await acquisition.waitForExpiry(leaseID: issued.expectedAcquisitionLeaseID)
             try await fixture.settle(stage: "native-expiry-winner") { owner.retired }
             XCTAssertNil(manager.currentAccess)
@@ -498,9 +498,13 @@ extension PrivateLiveManagerTests {
     }
 
     @MainActor private func withFixture(
+        briefLease: Bool = false,
         _ body: @MainActor (PrivateLiveManagerFixture, LibraryModel) async throws -> Void
     ) async throws {
         let fixture = try PrivateLiveManagerFixture()
+        if briefLease {
+            fixture.server.elevatePinBriefly()
+        }
         do {
             let model = try await fixture.start()
             try await body(fixture, model)

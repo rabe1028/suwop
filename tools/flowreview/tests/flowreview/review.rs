@@ -65,6 +65,118 @@ fn tree_fields_and_anonymous_siblings() {
     assert!(diff[..3].iter().all(|c| c.element.ends_with("[2]")));
 }
 
+fn unnamed(mut element: Value) -> Value {
+    element["id"] = Value::Null;
+    element
+}
+
+fn container(x: f64, y: f64, height: u32, children: Value) -> Value {
+    let mut container = unnamed(element("", ""));
+    container["role"] = "other".into();
+    container["frame"]["x"] = x.into();
+    container["frame"]["y"] = y.into();
+    container["frame"]["height"] = height.into();
+    container["children"] = children;
+    container
+}
+
+fn gallery(children: Value) -> Tree {
+    let mut root = element("gallery", "Gallery");
+    root["children"] = children;
+    tree(&root)
+}
+
+fn changed_fields(base: Value, head: Value) -> Vec<(String, &'static str)> {
+    tree_diff(&gallery(base), &gallery(head))
+        .into_iter()
+        .map(|c| (c.element, c.field))
+        .collect()
+}
+
+#[test]
+fn tree_diff_reports_nothing_when_only_sibling_order_differs() {
+    let (left, right) = (
+        container(0.0, 0.0, 1, json!([])),
+        container(4.0, 0.0, 1, json!([])),
+    );
+    let grid = |children| container(0.0, 0.0, 654, children);
+    let counters = container(0.0, 62.0, 778, json!([unnamed(element("", "Counters"))]));
+    let base = json!([grid(json!([left, right])), counters]);
+    assert_eq!(
+        changed_fields(base.clone(), json!([counters, grid(json!([right, left]))])),
+        []
+    );
+    let negative_zero = container(0.0, -0.0, 654, json!([left, right]));
+    assert_eq!(changed_fields(base, json!([counters, negative_zero])), []);
+    let tab = element("photo.on.rectangle", "Library");
+    assert_eq!(
+        changed_fields(
+            json!([grid(json!([left, right])), counters, unnamed(tab.clone())]),
+            json!([counters, grid(json!([right, left])), tab])
+        ),
+        []
+    );
+}
+
+#[test]
+fn tree_diff_reports_moves_that_a_sibling_reorder_could_hide() {
+    let photos = element("photos", "Photos");
+    let totals = element("totals", "Totals");
+    assert_eq!(
+        changed_fields(
+            json!([
+                container(0.0, 0.0, 80, json!([photos])),
+                container(0.0, 0.0, 120, json!([totals]))
+            ]),
+            json!([
+                container(0.0, 0.0, 120, json!([photos])),
+                container(0.0, 0.0, 80, json!([totals]))
+            ])
+        ),
+        [
+            ("gallery/other \"\" [1]".into(), "frame"),
+            ("gallery/other \"\" [2]".into(), "frame")
+        ]
+    );
+    let labelled =
+        |height, label| container(0.0, 0.0, height, json!([unnamed(element("", label))]));
+    assert_eq!(
+        changed_fields(
+            json!([labelled(80, "Photos"), labelled(120, "Totals")]),
+            json!([labelled(130, "Photos"), labelled(120, "Totals")])
+        ),
+        [("gallery/other \"\" [1]".into(), "frame")]
+    );
+    let button = |id, y: f64| {
+        let mut button = element(id, "Share");
+        button["frame"]["y"] = y.into();
+        button
+    };
+    assert_eq!(
+        changed_fields(
+            json!([button("a", 0.0), button("b", 100.0)]),
+            json!([button("a", 100.0), button("b", 0.0)])
+        ),
+        [("a".into(), "frame"), ("b".into(), "frame")]
+    );
+    let elsewhere = container(
+        0.0,
+        500.0,
+        1,
+        json!([button("a", 500.0), button("b", 600.0)]),
+    );
+    assert_eq!(
+        changed_fields(
+            json!([button("a", 0.0), button("b", 100.0), elsewhere]),
+            json!([button("a", 100.0), button("b", 0.0), elsewhere])
+        ),
+        [
+            ("gallery/button \"Share\" [1]".into(), "frame"),
+            ("gallery/button \"Share\" [2]".into(), "frame")
+        ]
+    );
+}
+
 #[test]
 fn tree_diff_ignores_identifiers_that_come_and_go_and_reports_role_and_selection() {
     let tab = element("photo.on.rectangle", "Library");
@@ -155,12 +267,16 @@ fn artifact(dir: &Path, id: &str, label: &str, png: &[u8]) {
 }
 
 fn trace(f: &Flows, dir: &Path, label: &str, paths: &[Value]) {
-    let digest = f.plan_digest("phone", None);
+    profile_trace(f, dir, "phone", label, paths);
+}
+
+fn profile_trace(f: &Flows, dir: &Path, profile: &str, label: &str, paths: &[Value]) {
+    let digest = f.plan_digest(profile, None);
     fs::create_dir_all(dir).unwrap();
     artifact(dir, "home", "Home", b"home");
     artifact(dir, "photo", label, label.as_bytes());
     fs::write(dir.join("trace.json"),json!({"version":1,"plan_digest":digest,"paths":paths,
-        "provenance":{"app_sha":"sample","runner_sha":"runner","profile":"phone","toolchain":{"xcode":"27","runtime":"ios","device":"phone"}}}).to_string()).unwrap();
+        "provenance":{"app_sha":"sample","runner_sha":"runner","profile":profile,"toolchain":{"xcode":"27","runtime":"ios","device":"phone"}}}).to_string()).unwrap();
 }
 
 fn state(review: &Review, id: &str) -> Status {
@@ -300,7 +416,7 @@ fn cli(f: &Flows, args: &[&str]) {
     );
 }
 
-fn page_data(f: &Flows) -> Value {
+fn page_payload(f: &Flows) -> Value {
     let html = fs::read_to_string(f.file("out/index.html")).unwrap();
     let data = html
         .split_once("<script type=\"application/json\" id=\"data\">")
@@ -312,9 +428,213 @@ fn page_data(f: &Flows) -> Value {
     serde_json::from_str(data).unwrap()
 }
 
+fn page_data(f: &Flows) -> Value {
+    let mut data = page_payload(f);
+    assert_eq!(data["profiles"].as_array().unwrap().len(), 1);
+    data["profiles"][0].take()
+}
+
 const REVIEW_ARGS: &[&str] = &[
     "review", ".", "--base", "base", "--head", "head", "--out", "out",
 ];
+
+fn profile_traces() -> Flows {
+    let profiles = super::support::PROFILES.replace(
+        "language: ja, region: JP, text_size: L",
+        "language: en, region: US, text_size: L, appearance: dark, tolerance: 2",
+    );
+    let f = Flows::with(&[("library.yaml", FLOW), ("profiles.yaml", &profiles)]);
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    for (dir, profile, value) in [
+        ("base", "phone", 100),
+        ("head", "phone", 102),
+        ("old", "mac", 100),
+        ("new", "mac", 101),
+    ] {
+        let dir = f.file(dir);
+        profile_trace(&f, &dir, profile, "Photo", &paths);
+        fs::write(dir.join("photo.png"), rgb((1, 1), &[value, 0, 0])).unwrap();
+    }
+    f
+}
+
+#[test]
+fn review_pairs_by_profile_in_either_order_and_lists_all_profiles() {
+    let f = profile_traces();
+    for [base_first, base_second, head_first, head_second] in [
+        ["base", "old", "new", "head"],
+        ["old", "base", "head", "new"],
+    ] {
+        cli(
+            &f,
+            &[
+                "review",
+                ".",
+                "--base",
+                base_first,
+                "--base",
+                base_second,
+                "--head",
+                head_first,
+                "--head",
+                head_second,
+                "--out",
+                "out",
+            ],
+        );
+        let data = page_payload(&f);
+        let profiles = data["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 2);
+        for (profile, (id, language, region, size, appearance, status)) in profiles.iter().zip([
+            ("mac", "en", "US", "L", "dark", "same"),
+            ("phone", "ja", "JP", "AX3", "light", "changed"),
+        ]) {
+            assert_eq!(profile["id"], id);
+            assert_eq!(profile["language"], language);
+            assert_eq!(profile["region"], region);
+            assert_eq!(profile["text_size"], size);
+            assert_eq!(profile["appearance"], appearance);
+            assert_eq!(profile["base"]["profile"], id);
+            assert_eq!(profile["head"]["profile"], id);
+            assert_eq!(profile["map"]["nodes"]["0"]["id"], 0);
+            assert_eq!(profile["contexts"][0]["id"], "library");
+            assert_eq!(profile["states"][1]["difference"]["status"], status);
+            assert_eq!(profile["edges"][0]["difference"]["status"], status);
+            assert_eq!(profile["captions"], json!({}));
+        }
+        assert!(profiles[0]["head"]["tolerance_note"].is_string());
+        assert!(profiles[1]["head"]["tolerance_note"].is_null());
+        assert_eq!(profiles[0]["base"]["shots"], profiles[1]["base"]["shots"]);
+        assert_ne!(profiles[0]["head"]["shots"], profiles[1]["head"]["shots"]);
+        assert_eq!(fs::read_dir(f.file("out/shots")).unwrap().count(), 4);
+    }
+}
+
+#[test]
+fn review_refuses_an_unpaired_profile_on_either_side() {
+    let f = profile_traces();
+    for (extra, dir, missing) in [("--base", "old", "head"), ("--head", "new", "base")] {
+        let mut args = REVIEW_ARGS.to_vec();
+        args.extend([extra, dir]);
+        let run = cli_output(&f, &args);
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("profile mac has no {missing} trace")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
+#[test]
+fn review_refuses_a_duplicate_profile_on_either_side() {
+    let f = profile_traces();
+    for (side, original) in [("base", "base"), ("head", "head")] {
+        let duplicate = format!("{side}-copy");
+        fs::create_dir_all(f.file(&duplicate)).unwrap();
+        for artifact in fs::read_dir(f.file(original)).unwrap() {
+            let artifact = artifact.unwrap();
+            fs::copy(
+                artifact.path(),
+                f.file(&duplicate).join(artifact.file_name()),
+            )
+            .unwrap();
+        }
+        let flag = format!("--{side}");
+        let mut args = REVIEW_ARGS.to_vec();
+        args.extend([flag.as_str(), duplicate.as_str()]);
+        let run = cli_output(&f, &args);
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("duplicate {side} trace for profile phone")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
+#[test]
+fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
+    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false)] {
+        let f = profile_traces();
+        for dir in ["base", "old"] {
+            let path = f.file(dir).join("trace.json");
+            let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            trace["provenance"]["app_sha"] = app_sha.into();
+            fs::write(&path, trace.to_string()).unwrap();
+        }
+        let run = cli_output(
+            &f,
+            &[
+                "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head",
+                "new", "--out", "out",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), accepted, "{app_sha}: {stderr}");
+        if !accepted {
+            assert!(
+                stderr.contains("record the uncommitted build abc-dirty without its content"),
+                "{stderr}"
+            );
+            assert!(!f.file("out").exists());
+        }
+    }
+}
+
+#[test]
+fn review_refuses_one_side_from_two_app_revisions() {
+    for (side, dir) in [("base", "old"), ("head", "new")] {
+        let f = profile_traces();
+        let path = f.file(dir).join("trace.json");
+        let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        trace["provenance"]["app_sha"] = "other".into();
+        fs::write(&path, trace.to_string()).unwrap();
+        let run = cli_output(
+            &f,
+            &[
+                "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head",
+                "new", "--out", "out",
+            ],
+        );
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("{side} traces come from different app revisions")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn caption_includes_changes_in_the_second_profile_and_skips_an_unchanged_profile() {
+    let f = profile_traces();
+    fs::write(
+        f.file("agent.sh"),
+        include_str!("../fixtures/caption-agent.sh"),
+    )
+    .unwrap();
+    let traces = [
+        "--base", "old", "--head", "new", "--base", "base", "--head", "head",
+    ];
+    let mut caption = vec!["caption", ".", "--agent", "sh agent.sh", "--cache", "cache"];
+    caption.extend(traces);
+    cli(&f, &caption);
+    assert_eq!(fs::read_to_string(f.file("calls")).unwrap(), "called\n");
+    let mut review = vec!["review", ".", "--out", "out", "--captions", "cache"];
+    review.extend(traces);
+    cli(&f, &review);
+    let data = page_payload(&f);
+    assert_eq!(data["profiles"][0]["captions"], json!({}));
+    assert_eq!(
+        data["profiles"][1]["captions"]["1"]["caption"]["summary"],
+        "CLI result"
+    );
+}
 
 fn set_tolerance(f: &Flows, value: u8) {
     fs::write(
@@ -877,23 +1197,15 @@ fn default_caption_session_disables_tools_and_settings_sources() {
     );
 }
 
-#[test]
-fn context_map_counts_outgoing_edges_and_links_external_states() {
-    let library =
-        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
-    let f = Flows::with(&[
-        ("library.yaml", &library),
-        (
-            "settings.yaml",
-            "
+const SETTINGS: &str = "
 context: settings
 title: Settings
 entries: {options: {via: library/home}}
 states:
   options: {title: Options, identify: {all: [options]}}
-",
-        ),
-    ]);
+";
+
+fn paths_into_settings() -> [Value; 2] {
     let mut bridge = path(&[step(
         "Preferences",
         "options",
@@ -901,7 +1213,64 @@ states:
     )]);
     bridge["id"] = "p02".into();
     bridge["steps"][0]["edge"]["to"] = "settings/options".into();
-    let paths = [path(&[step("Open", "photo", &arrival("photo"))]), bridge];
+    [path(&[step("Open", "photo", &arrival("photo"))]), bridge]
+}
+
+#[test]
+fn review_refuses_profiles_captured_over_different_contexts() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[("library.yaml", &library), ("settings.yaml", SETTINGS)]);
+    let paths = paths_into_settings();
+    for (dir, profile) in [
+        ("base", "phone"),
+        ("head", "phone"),
+        ("old", "mac"),
+        ("new", "mac"),
+    ] {
+        profile_trace(&f, &f.file(dir), profile, "Photo", &paths);
+    }
+    for dir in ["old", "new"] {
+        let file = f.file(dir).join("trace.json");
+        let mut trace: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        trace["plan_digest"] = f.plan_digest("mac", Some("library")).into();
+        fs::write(&file, trace.to_string()).unwrap();
+    }
+    cli(
+        &f,
+        &[
+            "review",
+            ".",
+            "--base",
+            "old",
+            "--head",
+            "new",
+            "--out",
+            "library-only",
+        ],
+    );
+    let run = cli_output(
+        &f,
+        &[
+            "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head", "new",
+            "--out", "out",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("profiles mac and phone were captured over different contexts"),
+        "{stderr}"
+    );
+    assert!(!f.file("out").exists());
+}
+
+#[test]
+fn context_map_counts_outgoing_edges_and_links_external_states() {
+    let library =
+        format!("{FLOW}  - {{from: home, to: settings/options, name: Preferences, do: []}}\n");
+    let f = Flows::with(&[("library.yaml", &library), ("settings.yaml", SETTINGS)]);
+    let paths = paths_into_settings();
     trace(&f, &f.file("base"), "Old", &paths);
     trace(&f, &f.file("head"), "New", &paths);
     let old = Flows::with(&[("library.yaml", &FLOW.replace("photo", "archived"))]);

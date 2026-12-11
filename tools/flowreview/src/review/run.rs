@@ -1,5 +1,5 @@
 use crate::classify::{self, Classification, Fingerprint};
-use crate::model::{EdgeKey, Matcher, PixelRect, Profile, Spec, StateRef};
+use crate::model::{ContextId, EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
 use crate::plan::{self, Plan};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
@@ -225,8 +225,8 @@ pub struct Check {
 pub struct Run {
     pub plan_digest: String,
     pub provenance: Provenance,
-    pub mask: Vec<PixelRect>,
-    pub tolerance: u8,
+    pub profile: Profile,
+    pub contexts: Vec<ContextId>,
     pub checks: Vec<Check>,
     pub(super) states: BTreeMap<StateRef, Vec<usize>>,
     pub(super) edges: BTreeMap<EdgeKey, Vec<usize>>,
@@ -269,8 +269,13 @@ fn matching_plan(spec: &Spec, profile: &Profile, trace: &Trace, file: &Path) -> 
     ))
 }
 
-impl Run {
-    pub(crate) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
+pub(super) struct TraceInput {
+    root: PathBuf,
+    trace: Trace,
+}
+
+impl TraceInput {
+    pub(super) fn read(dir: &Path) -> io::Result<Self> {
         let root = dir
             .canonicalize()
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
@@ -286,6 +291,25 @@ impl Run {
                 ),
             ));
         }
+        Ok(Self { root, trace })
+    }
+
+    pub(super) fn profile(&self) -> &ProfileId {
+        &self.trace.provenance.profile
+    }
+
+    pub(super) fn app_sha(&self) -> &str {
+        &self.trace.provenance.app_sha
+    }
+}
+
+impl Run {
+    pub(crate) fn load(spec: &Spec, dir: &Path) -> io::Result<Self> {
+        Self::from_trace(spec, TraceInput::read(dir)?)
+    }
+
+    pub(super) fn from_trace(spec: &Spec, input: TraceInput) -> io::Result<Self> {
+        let TraceInput { root, trace } = input;
         let profile = spec
             .profiles
             .get(&trace.provenance.profile)
@@ -298,12 +322,12 @@ impl Run {
                     ),
                 )
             })?;
-        let plan = matching_plan(spec, profile, &trace, &file)?;
+        let plan = matching_plan(spec, profile, &trace, &root.join("trace.json"))?;
         let mut run = Self {
             plan_digest: trace.plan_digest,
             provenance: trace.provenance,
-            mask: profile.mask.clone(),
-            tolerance: profile.tolerance,
+            profile: profile.clone(),
+            contexts: plan.contexts,
             checks: Vec::new(),
             states: BTreeMap::new(),
             edges: BTreeMap::new(),

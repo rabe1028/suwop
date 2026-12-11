@@ -36,7 +36,8 @@ A profile has these keys:
 | Key | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `platform` | `ios` or `macos` | Yes | | Platform trait |
-| `language` | String | Yes | | Language trait, compared with a context's `language` |
+| `language` | String | Yes | | Preferred language the capture launches the app with, matched by `only` and `except`. The simulator's system UI keeps its own language. |
+| `app_language` | String | No | `language` | Language of the app's labels, compared with a context's `language`. Does not enter the plan JSON. |
 | `region` | String | Yes | | Region trait |
 | `text_size` | `XS`, `S`, `M`, `L`, `XL`, `XXL`, `XXXL`, `AX1`, `AX2`, `AX3`, `AX4`, or `AX5` | Yes | | Text size trait |
 | `appearance` | `light` or `dark` | No | `light` | Appearance trait |
@@ -172,9 +173,13 @@ Each error is one line on standard error: `<file>:<line>:<column>: <message>`, o
 On success, the command writes a summary line and one coverage line per context and profile to standard output:
 
 ```
-VRT/Flows: 2 contexts, 6 states, 8 transitions, 0 conditional parts, 1 profile
+VRT/Flows: 2 contexts, 6 states, 8 transitions, 0 conditional parts, 3 profiles
 immich-pin on iphone-ax3-ja: 2 paths cover 4 of 4 transitions
+immich-pin on iphone-default-en: 2 paths cover 4 of 4 transitions
+immich-pin on iphone-default-ja: 2 paths cover 4 of 4 transitions
 library on iphone-ax3-ja: 2 paths cover 4 of 4 transitions
+library on iphone-default-en: 2 paths cover 4 of 4 transitions
+library on iphone-default-ja: 2 paths cover 4 of 4 transitions
 ```
 
 A conditional part is a state or transition with `only` or `except`.
@@ -184,6 +189,10 @@ A conditional part is a state or transition with `only` or `except`.
 | 0 | No errors |
 | 1 | At least one error |
 | 2 | Wrong arguments |
+
+## `flowreview profiles`
+
+`flowreview profiles <flows>` loads and validates the flow files without planning any paths. It prints one profile id per line, in id order, and uses the exit codes of `flowreview check`.
 
 ## `flowreview plan`
 
@@ -205,7 +214,7 @@ The plan covers every transition that the profile keeps in every context, or in 
 - `via` entries form a cycle.
 - No entry reaches the state that a `via` entry names.
 - No transition leads from a `via` state to its entry's state.
-- A context on a path declares a `language` that differs from the profile's `language`.
+- A context on a path declares a `language` that differs from the profile's `app_language`.
 
 ### Plan JSON
 
@@ -236,7 +245,7 @@ The example shows one step of one path.
 | --- | --- | --- |
 | `version` | Number | Plan format version, `1` |
 | `contexts` | List of strings | Ids of the contexts whose transitions the plan covers, in id order. Without `--context`, every context. |
-| `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`, but without the review-only `tolerance`. `status_bar_time` is absent when the profile has none. |
+| `profile` | Object | The profile, with the keys of `profiles.yaml` and `id`, but without `app_language` and `tolerance`. `status_bar_time` is absent when the profile has none. |
 | `toolchain` | Object | `xcode`, `runtime`, and `device` from the toolchain file |
 | `probes` | List of matchers | Every distinct matcher that sets `hittable`, from the `identify` and `expect` of every state that the profile keeps, in every context |
 | `paths` | List of paths | |
@@ -302,3 +311,14 @@ When a snapshot has `"settled": false`, verify appends `, screenshot did not set
 | 0 | Every arrival passed |
 | 1 | An arrival failed, the flows or a named file could not be read, or the trace was unsupported, had no paths, or did not match the current flows |
 | 2 | Wrong arguments |
+
+## `flowreview review` and `flowreview caption`
+
+```text
+flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--base-flows <dir>] [--captions <dir>]
+flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]
+```
+
+Repeat `--base <trace>` and `--head <trace>` for multiple profiles. Both commands pair the traces by the profile id in their provenance, regardless of argument order. Every profile must have exactly one base and one head trace with the same plan digest. All base traces must have the same `app_sha`, and so must all head traces. suwop's capture records a checkout with uncommitted changes to tracked files as `<commit>-dirty-<tree>`, where the tree id covers those changes, so two such builds share an `app_sha` only when their tracked files match. Untracked files, such as a capture's own output inside the checkout, are not part of it. Two traces of one side may not share an `app_sha` that ends in `-dirty`, because it names no content. Every profile must also be captured over the same contexts, all of them or the same one. The other options are single-use.
+
+Review writes one page with the pairs in profile id order. Caption writes captions for changed screenshot pairs across all supplied profiles to one cache. Give that cache to review as `--captions` to display the captions.

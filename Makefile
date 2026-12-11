@@ -90,7 +90,15 @@ flowreview-test:
 CHECKOUT ?= $(CURDIR)
 FLOWS ?= VRT/Flows
 flowreview-capture:
+ifneq ($(strip $(PROFILE)),)
 	bash scripts/vrt/flowreview-capture.sh "$(CHECKOUT)" "$(FLOWS)" "$(CONTEXT)" "$(PROFILE)" "$(OUT)"
+else
+	@test -n "$(OUT)" || { echo 'flowreview-capture requires OUT' >&2; exit 2; }
+	@profiles="$$(cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- profiles "$(FLOWS)")" || exit $$?; \
+	for profile in $$profiles; do \
+		bash scripts/vrt/flowreview-capture.sh "$(CHECKOUT)" "$(FLOWS)" "$(CONTEXT)" "$$profile" "$(OUT)/$$profile" || exit $$?; \
+	done
+endif
 
 audit:
 	env cargo deny --locked --all-features check advisories
