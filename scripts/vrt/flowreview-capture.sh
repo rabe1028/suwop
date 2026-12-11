@@ -136,11 +136,11 @@ for key in xcode runtime device; do
     fi
 done
 revision() {
-    local described changes index tree
-    described="$(git -C "$1" describe --always --abbrev=40)" || return
+    local commit changes index tree
+    commit="$(git -C "$1" rev-parse HEAD)" || return
     changes="$(git -C "$1" status --porcelain --untracked-files=no)" || return
     if [[ -z "$changes" ]]; then
-        printf '%s\n' "$described"
+        printf '%s\n' "$commit"
         return
     fi
     # Not untracked files: a capture's own output inside the checkout would make the next profile another revision.
@@ -149,7 +149,7 @@ revision() {
     GIT_INDEX_FILE="$index" git -C "$1" add -u || return
     tree="$(GIT_INDEX_FILE="$index" git -C "$1" write-tree)" || return
     rm -f "$index"
-    printf '%s-dirty-%s\n' "$described" "$tree"
+    printf '%s-dirty-%s\n' "$commit" "$tree"
 }
 app_sha="$(revision "$checkout")"
 runner_sha="$(revision "$head")"
