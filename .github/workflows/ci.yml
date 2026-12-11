@@ -542,6 +542,8 @@ jobs:
     name: Flow base save
     needs: flow-head
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success'
+    # Not a failure of the run: a missing base set only makes pull requests capture base.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -653,6 +655,8 @@ jobs:
     name: Flow base ${{ matrix.profile }}
     needs: flow-base-plan
     if: needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
+    # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
+    continue-on-error: true
     runs-on: xcode-27
     timeout-minutes: 15
     strategy:
