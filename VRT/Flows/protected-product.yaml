@@ -9,54 +9,67 @@ states:
     title: Gallery with the original copy
     only: {language: ja, text_size: L}
     identify:
-      all: [photo-protected-original]
-      none: [{role: button, label: 写真を閉じる}]
+      all: [{role: button, id: photo-protected-original}]
+      none:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: closeProtectedPhotos}
   viewer:
     title: Viewer
     only: {language: ja, text_size: L}
     identify:
-      all: [{role: button, label: 写真を閉じる}, {role: button, label: 写真を編集}]
-      none: [authenticateProtectedPhotos]
+      all:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, label: 写真を編集}
+      none: [{role: button, id: closeProtectedPhotos}]
   authentication:
     title: Protection asks for authentication
     only: {language: ja, text_size: L}
     identify:
-      all: [authenticateProtectedPhotos]
-      none: [protectExactSource]
+      all:
+        - {role: button, id: closeProtectedPhotos}
+        - {role: button, id: authenticateProtectedPhotos}
+      none: [{role: button, id: protectExactSource}]
   exact-source:
     title: Protect the exact displayed copy
     only: {language: ja, text_size: L}
     identify:
-      all: [protectExactSource]
+      all:
+        - {role: button, id: closeProtectedPhotos}
+        - {role: button, id: protectExactSource}
   protected:
     title: Gallery after protecting only that copy
     only: {language: ja, text_size: L}
     identify:
-      all: [photo-protected-original-1]
-      none: [photo-protected-original, {role: button, label: 写真を閉じる}]
+      all:
+        - {role: staticText, id: protectionFixtureWrites, label: writes=1}
+        - {role: staticText, id: protectionFixtureReads, label: reads=0}
+        - {role: staticText, id: protectionFixtureExactSource, label: exactSource=true}
+      none:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: closeProtectedPhotos}
+    forbid:
+      - {role: button, id: photo-protected-original}
     expect:
-      - {id: protectionFixtureWrites, label: writes=1}
-      - {id: protectionFixtureReads, label: reads=0}
-      - {id: protectionFixtureExactSource, label: exactSource=true}
+      - {role: button, id: photo-protected-original-1}
 transitions:
   - from: gallery
     to: viewer
     name: Open the photo
-    do: [{tap: photo-protected-original}]
+    do: [{tap: {role: button, id: photo-protected-original}}]
   - from: viewer
     to: authentication
     name: Protect the displayed copy
     do:
       - {tap: {role: button, label: 写真を編集}}
-      - {tap: protectDisplayedSource}
+      - {tap: {role: button, id: protectDisplayedSource}}
   - from: authentication
     to: exact-source
     name: Authenticate
-    do: [{tap: authenticateProtectedPhotos}]
+    do: [{tap: {role: button, id: authenticateProtectedPhotos}}]
   - from: exact-source
     to: protected
     name: Protect and close the viewer
     do:
-      - {tap: protectExactSource}
-      - {wait: protectExactSource, present: false}
+      - {tap: {role: button, id: protectExactSource}}
+      - {wait: {role: button, id: protectExactSource}, present: false}
       - {tap: {role: button, label: 写真を閉じる}}

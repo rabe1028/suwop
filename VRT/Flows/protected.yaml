@@ -9,16 +9,16 @@ states:
     title: Locked, no names or raster
     only: {language: ja, text_size: L}
     identify:
-      all: [authenticateProtectedPhotos]
-      none:
-        - {role: staticText, label: PRIVATE-PROTECTED.JPG}
-        - {role: image, id: protectedRaster}
+      all: [{role: button, id: authenticateProtectedPhotos}]
+    forbid:
+      - {role: staticText, label: PRIVATE-PROTECTED.JPG}
+      - {role: image, id: protectedRaster}
   unlocked:
     title: Unlocked list
     only: {language: ja, text_size: L}
     identify:
       all:
-        - protectedPreview-44444444-4444-4444-8444-444444444444
+        - {role: button, id: protectedPreview-44444444-4444-4444-8444-444444444444}
         - {role: staticText, label: PRIVATE-PROTECTED.JPG}
       none: [{role: image, id: protectedRaster}]
   previewing:
@@ -27,33 +27,37 @@ states:
     identify:
       all:
         - {role: image, id: protectedRaster}
-        - {id: protectionFixtureReads, label: reads=1}
+        - {role: staticText, id: protectionFixtureReads, label: reads=1}
     expect:
-      - {id: protectionFixtureWrites, label: writes=0}
-      - unprotectPhoto-44444444-4444-4444-8444-444444444444
+      - {role: staticText, id: protectionFixtureWrites, label: writes=0}
+      - {role: button, id: unprotectPhoto-44444444-4444-4444-8444-444444444444}
       - {role: staticText, label: PRIVATE-PROTECTED.JPG}
   unprotected:
     title: Unprotected without reading the image
     only: {language: ja, text_size: L}
     identify:
-      all: [{id: protectionFixtureWrites, label: writes=1}]
+      all:
+        - {role: staticText, id: protectionFixtureWrites, label: writes=1}
+        - {role: staticText, label: 現在表示できる写真はありません。保存先のアクセス権限と一覧を確認してください。}
       none: [{role: staticText, label: PRIVATE-PROTECTED.JPG}]
+    forbid:
+      - {role: image, id: protectedRaster}
     expect:
-      - {id: protectionFixtureReads, label: reads=0}
+      - {role: staticText, id: protectionFixtureReads, label: reads=0}
 transitions:
   - from: locked
     to: unlocked
     name: Authenticate
-    do: [{tap: authenticateProtectedPhotos}]
+    do: [{tap: {role: button, id: authenticateProtectedPhotos}}]
   - from: unlocked
     to: previewing
     name: Show the photo
-    do: [{tap: protectedPreview-44444444-4444-4444-8444-444444444444}]
+    do: [{tap: {role: button, id: protectedPreview-44444444-4444-4444-8444-444444444444}}]
   - from: previewing
     to: locked
     name: Close and relock
-    do: [{tap: closeProtectedPhotos}]
+    do: [{tap: {role: button, id: closeProtectedPhotos}}]
   - from: unlocked
     to: unprotected
     name: Unprotect
-    do: [{tap: unprotectPhoto-44444444-4444-4444-8444-444444444444}]
+    do: [{tap: {role: button, id: unprotectPhoto-44444444-4444-4444-8444-444444444444}}]

@@ -9,34 +9,40 @@ states:
     title: Library tab
     only: {language: ja, text_size: L}
     identify:
-      all: [{role: button, label: ライブラリ, selected: true}]
+      all:
+        - {role: button, label: ライブラリ, selected: true}
+        - {role: button, label: 検索}
   name-search:
     title: Name and date search
     only: {language: ja, text_size: L}
     identify:
-      all: [{role: button, label: 名前・日付, selected: true}]
+      all:
+        - {role: button, label: 名前・日付, selected: true}
+        - {role: textField, id: photoSearch}
   content-256:
     title: Content search, 256 dimensions, analysis paused
     only: {language: ja, text_size: L}
     identify:
       all:
         - {role: button, label: 写真の内容, selected: true}
-        - {id: resumeInference, label: 解析を開始・再開}
-      none: [pauseInference]
+        - {role: textField, id: semanticQuery}
+        - {role: button, id: resumeInference, label: 解析を開始・再開}
+    forbid:
+      - {role: button, id: pauseInference}
     expect:
-      - semanticQuery
-      - {id: semanticDimensions, label: 精度と容量、256次元・容量を節約}
+      - {role: button, id: semanticDimensions, label: 精度と容量、256次元・容量を節約}
   content-512:
     title: Content search, 512 dimensions, no index yet
     only: {language: ja, text_size: L}
     identify:
       all:
         - {role: button, label: 写真の内容, selected: true}
-        - {id: resumeInference, label: 解析を開始}
-      none: [pauseInference]
+        - {role: button, id: resumeInference, label: 解析を開始}
+    forbid:
+      - {role: button, id: semanticSearch, enabled: true}
     expect:
-      - {id: semanticSearch, enabled: false}
-      - {id: semanticDimensions, label: 精度と容量、512次元・情報量を優先}
+      - {role: button, id: semanticSearch, enabled: false}
+      - {role: button, id: semanticDimensions, label: 精度と容量、512次元・情報量を優先}
 transitions:
   - from: library
     to: name-search
@@ -50,11 +56,11 @@ transitions:
     to: content-512
     name: Choose 512 dimensions
     do:
-      - {tap: semanticDimensions}
+      - {tap: {role: button, id: semanticDimensions}}
       - {tap: {role: button, label: 512次元・情報量を優先}}
   - from: content-512
     to: content-256
     name: Return to 256 dimensions
     do:
-      - {tap: semanticDimensions}
+      - {tap: {role: button, id: semanticDimensions}}
       - {tap: {role: button, label: 256次元・容量を節約}}
