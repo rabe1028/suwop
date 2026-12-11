@@ -1,5 +1,5 @@
 use crate::model::{Identify, Matcher, Role, Spec, StateRef};
-use crate::plan::ReachableStates;
+use crate::plan::ClassificationScope;
 use crate::trace::{Element, Tree};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -38,7 +38,7 @@ pub enum Classification {
 }
 
 #[must_use]
-pub fn classify(spec: &Spec, scope: &ReachableStates, tree: &Tree) -> Classification {
+pub fn classify(spec: &Spec, scope: &ClassificationScope, tree: &Tree) -> Classification {
     let mut states: Vec<StateRef> = scope
         .iter()
         .filter(|at| {

@@ -305,6 +305,33 @@ fn names_the_state_a_timed_out_step_reached_instead() {
 }
 
 #[test]
+fn names_an_unlinked_error_state_in_a_timed_out_snapshot() {
+    let home = HOME.replace(
+        "transitions:",
+        "  loadError: {title: Load error, identify: {all: [loadError]}}\ntransitions:",
+    );
+    let flows = Flows::with(&[("home.yaml", &home)]);
+    let capture = Capture::of(
+        &flows,
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (TIMED_OUT, Some(&["loadError"])),
+            (NOT_RUN, None),
+        ],
+    );
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stdout),
+        "ok p01 step 0: expected home/start, arrived, reached home/start\n\
+         FAIL p01 step 1: expected home/detail, timed_out, reached home/loadError\n\
+         FAIL p01 step 2: expected home/start, not_run, no snapshot\n\
+         2 of 3 arrivals failed\n"
+    );
+}
+
+#[test]
 fn fails_an_arrival_that_classifies_as_another_state() {
     let flows = Flows::with(&[("home.yaml", HOME)]);
     let capture = Capture::of(

@@ -1,7 +1,7 @@
-use crate::support::{Flows, profile};
+use crate::support::{Flows, context, profile};
 use flowreview::classify::{Classification, classify, matches};
 use flowreview::model::{Matcher, Role, Spec, StateRef};
-use flowreview::plan::ReachableStates;
+use flowreview::plan::{ClassificationScope, plan};
 use flowreview::trace::Tree;
 use serde_json::json;
 
@@ -68,8 +68,10 @@ fn state(text: &str) -> StateRef {
     StateRef::parse(text).unwrap()
 }
 
-fn scope(spec: &Spec, profile_id: &str) -> ReachableStates {
-    ReachableStates::from_entry(spec, profile(spec, profile_id), &state("shop/list"))
+fn scope(spec: &Spec, profile_id: &str) -> ClassificationScope {
+    let profile = profile(spec, profile_id);
+    let plan = plan(spec, &[context(spec, "shop")], profile).unwrap();
+    ClassificationScope::for_path(spec, profile, &plan.paths[0]).unwrap()
 }
 
 #[test]

@@ -205,11 +205,13 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 ## Classification and fingerprints
 
-`ReachableStates` is the set of state references reachable from a path's recorded launch entry in the spec on the trace's profile. It includes the entry and follows every transition the profile keeps, including transitions across contexts into `via` entries and branches beyond the path's recorded steps. flowreview computes the set once per trace path and classifies each arrival against the `identify` of those states. In review, both traces use head's spec and the same profile and entry for each paired path.
+`ClassificationScope` is the sorted set of state references eligible to identify an arrival. flowreview computes it once for each planned path using the spec and the trace's profile. The scope starts with all states the profile keeps. It excludes a state only when it is reachable from a launch entry with a different `launch` list and unreachable from every launch entry with the path's `launch` list. Equal entry lists share a scope across contexts. flowreview compares the lists on the entries before appending the common profile arguments.
 
-One matching state identifies the screen. Multiple matches within the set make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Different fixture launches can use identical `identify` matchers when their states are unreachable from each other's paths. A step passes only when the arrival classifies as its target state.
+Reachability starts at each launch entry the profile keeps and follows every transition the profile keeps, including branches beyond the path's recorded steps. A `via` entry is reached through a transition, so it and its successors inherit reachability from the launches that lead there. A state reached by no launch remains eligible on every path. In review, both traces use head's spec and the same profile and entry for each paired path. The viewer and caption selection use the resulting arrival checks.
 
-`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
+One matching state identifies the screen. Multiple matches within the scope make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Different fixtures can use identical `identify` matchers for states that each fixture alone can reach. A step passes only when the runner reports arrival, the snapshot classifies as its target state, and the expectations hold.
+
+`flowreview verify` checks one trace this way, without a base. It classifies a timed-out or failed snapshot in the same scope and names the state the app reached if exactly one state's `identify` matches, including an error state with no incoming transition. It reports the matching states for an ambiguous snapshot or the fingerprint for an unknown one. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
 
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
@@ -348,7 +350,7 @@ pub struct Diagnostic { pub file: PathBuf, pub position: Option<Position>, pub p
 pub struct Plan { pub version: u32, pub contexts: Vec<ContextId>, pub profile: Profile, pub toolchain: Toolchain, pub probes: Vec<Matcher>, pub paths: Vec<PlannedPath> }
 pub struct PlannedPath { pub id: String, pub entry: StateRef, pub launch: Vec<String>, pub arrive: Identify, pub steps: Vec<PlannedStep> }
 pub struct PlannedStep { pub edge: EdgeKey, pub actions: Vec<Action>, pub arrive: Identify }
-pub struct ReachableStates(BTreeSet<StateRef>);
+pub struct ClassificationScope(BTreeSet<StateRef>);
 
 pub struct Trace { pub version: u32, pub plan_digest: String, pub provenance: Provenance, pub paths: Vec<PathTrace> }
 pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolchain: Toolchain, pub profile: ProfileId }

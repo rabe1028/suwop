@@ -1,6 +1,6 @@
 use crate::classify::{self, Classification, Fingerprint};
 use crate::model::{ContextId, EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
-use crate::plan::{self, Plan, ReachableStates};
+use crate::plan::{self, ClassificationScope, Plan};
 use crate::sha256::hex_digest;
 use crate::trace::{Arrival, Provenance, StepOutcome, Trace, Tree};
 use serde::Serialize;
@@ -333,7 +333,16 @@ impl Run {
             edges: BTreeMap::new(),
         };
         for (planned, recorded) in plan.paths.into_iter().zip(trace.paths) {
-            let scope = ReachableStates::from_entry(spec, profile, &planned.entry);
+            let scope =
+                ClassificationScope::for_path(spec, profile, &planned).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "path {} has no launch entry at {}",
+                            planned.id, planned.entry
+                        ),
+                    )
+                })?;
             let arrivals = std::iter::once((None, recorded.launch)).chain(
                 planned
                     .steps
@@ -369,7 +378,7 @@ impl Run {
 fn inspect(
     root: &Path,
     spec: &Spec,
-    scope: &ReachableStates,
+    scope: &ClassificationScope,
     (path, step): (&str, usize),
     entry: &StateRef,
     edge: Option<EdgeKey>,

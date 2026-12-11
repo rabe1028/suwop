@@ -333,13 +333,79 @@ fn verify_fixture(f: &Flows, dir: &str, code: i32) -> String {
 
 #[test]
 fn verify_accepts_identical_entry_screens_for_distinct_fixtures() {
-    let f = Flows::with(&[("library.yaml", FLOW), ("warmup.yaml", WARMUP)]);
+    let library = FLOW.replace("launch: []", "launch: [--semantic-fixture]");
+    let failure = WARMUP.replace("--semantic-warmup", "--semantic-failure");
+    let f = Flows::with(&[("library.yaml", &library), ("warmup.yaml", &failure)]);
     fixture_trace(&f, "head", "phone", &fixture_paths("photo"));
 
     let output = verify_fixture(&f, "head", 0);
     assert!(output.contains("ok p01 step 0: expected library/home, arrived, reached library/home"));
     assert!(output.contains("ok p02 step 0: expected warmup/home, arrived, reached warmup/home"));
     assert!(output.ends_with("4 arrivals passed\n"));
+}
+
+#[test]
+fn verify_and_review_reject_an_arrival_matching_an_unlinked_error_state() {
+    let library = FLOW.replace(
+        "transitions:",
+        "  loadError: {title: Load error, identify: {all: [photo, loadError]}}\ntransitions:",
+    );
+    let f = Flows::with(&[("library.yaml", &library)]);
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    for side in ["base", "head"] {
+        trace(&f, &f.file(side), "Photo", &paths);
+    }
+    let mut root = element("photo", "Photo");
+    root["children"] = json!([element("loadError", "Load error")]);
+    fs::write(
+        f.file("head/photo.json"),
+        json!({"root": root, "probes": []}).to_string(),
+    )
+    .unwrap();
+
+    let output = verify_fixture(&f, "head", 1);
+    assert!(
+        output.contains(
+            "FAIL p01 step 1: expected library/photo, arrived, \
+             reached an ambiguous screen: library/loadError, library/photo\n"
+        ),
+        "{output}"
+    );
+    assert!(output.ends_with("1 of 2 arrivals failed\n"), "{output}");
+
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    assert_eq!(data["base"]["checks"][1]["passed"], true);
+    let check = &data["head"]["checks"][1];
+    assert_eq!(
+        check["classification"],
+        json!({"kind": "ambiguous", "states": ["library/loadError", "library/photo"]})
+    );
+    assert_eq!(check["passed"], false);
+    assert_eq!(
+        data["edges"][0]["difference"]["status"],
+        "unreached_in_head"
+    );
+}
+
+#[test]
+fn verify_includes_states_reached_by_another_context_with_the_same_launch() {
+    let library = FLOW.replace("launch: []", "launch: [--semantic-fixture]");
+    let warmup = WARMUP
+        .replace(", --semantic-warmup", "")
+        .replace("all: [home]", "all: [warmupHome]");
+    let f = Flows::with(&[("library.yaml", &library), ("warmup.yaml", &warmup)]);
+    let mut paths = fixture_paths("warmupPhoto");
+    paths[1]["launch"] = arrival("warmupHome");
+    fixture_trace(&f, "head", "phone", &paths);
+    artifact(&f.file("head"), "warmupHome", "Warmup home", b"warmup home");
+
+    let output = verify_fixture(&f, "head", 1);
+    assert!(
+        output.contains("FAIL p01 step 1: expected library/photo, arrived, reached warmup/photo\n"),
+        "{output}"
+    );
+    assert!(output.ends_with("1 of 4 arrivals failed\n"), "{output}");
 }
 
 #[test]
@@ -384,7 +450,7 @@ states:
 }
 
 #[test]
-fn verify_reports_an_unknown_screen_if_only_an_unreachable_state_matches() {
+fn verify_reports_an_unknown_screen_if_only_another_fixture_matches() {
     let f = Flows::with(&[("library.yaml", FLOW), ("warmup.yaml", WARMUP)]);
     fixture_trace(&f, "head", "phone", &fixture_paths("warmupPhoto"));
 
@@ -400,8 +466,9 @@ fn verify_reports_an_unknown_screen_if_only_an_unreachable_state_matches() {
 }
 
 #[test]
-fn verify_keeps_the_via_entry_and_its_successors_in_scope() {
-    let library = format!("{FLOW}  - {{from: photo, to: search/start, name: Search, do: []}}\n");
+fn verify_assigns_the_via_entry_and_its_successors_to_the_launching_fixture() {
+    let launch = FLOW.replace("launch: []", "launch: [--semantic-fixture]");
+    let library = format!("{launch}  - {{from: photo, to: search/start, name: Search, do: []}}\n");
     let search = "
 context: search
 title: Search
@@ -412,27 +479,53 @@ states:
 transitions:
   - {from: start, to: results, name: Submit, do: []}
 ";
+    let sibling = launch
+        .replace("context: library", "context: sibling")
+        .replace("all: [home]", "all: [siblingHome]")
+        .replace("all: [photo]", "all: [siblingPhoto]");
+    let warmup = WARMUP.replace(
+        "launch: [--semantic-fixture, --semantic-warmup]",
+        "launch: []",
+    );
     let f = Flows::with(&[
         ("library.yaml", &library),
         ("search.yaml", search),
-        ("warmup.yaml", WARMUP),
+        ("sibling.yaml", &sibling),
+        ("warmup.yaml", &warmup),
     ]);
-    let mut paths = fixture_paths("photo");
-    paths[0]["steps"].as_array_mut().unwrap().extend([
+    let [mut library, mut warmup] = fixture_paths("photo");
+    library["steps"].as_array_mut().unwrap().extend([
         json!({"edge": {"from": "library/photo", "name": "Search", "to": "search/start"},
             "arrival": arrival("warmupPhoto"), "reach": []}),
         json!({"edge": {"from": "search/start", "name": "Submit", "to": "search/results"},
             "arrival": arrival("results"), "reach": []}),
     ]);
-    fixture_trace(&f, "head", "phone", &paths);
+    let sibling = json!({"id": "p02", "entry": "sibling/home", "launch": arrival("siblingHome"), "steps": [{
+        "edge": {"from": "sibling/home", "name": "Open", "to": "sibling/photo"},
+        "arrival": arrival("results"), "reach": []
+    }]});
+    warmup["id"] = "p03".into();
+    fixture_trace(&f, "head", "phone", &[library, sibling, warmup]);
     artifact(&f.file("head"), "results", "Results", b"results");
+    artifact(
+        &f.file("head"),
+        "siblingHome",
+        "Sibling home",
+        b"sibling home",
+    );
 
-    let output = verify_fixture(&f, "head", 0);
+    let output = verify_fixture(&f, "head", 1);
     assert!(output.contains("ok p01 step 2: expected search/start, arrived, reached search/start"));
     assert!(
         output.contains("ok p01 step 3: expected search/results, arrived, reached search/results")
     );
-    assert!(output.ends_with("6 arrivals passed\n"));
+    assert!(
+        output
+            .contains("FAIL p02 step 1: expected sibling/photo, arrived, reached search/results\n"),
+        "{output}"
+    );
+    assert!(output.contains("ok p03 step 1: expected warmup/photo, arrived, reached warmup/photo"));
+    assert!(output.ends_with("1 of 8 arrivals failed\n"), "{output}");
 }
 
 #[test]
