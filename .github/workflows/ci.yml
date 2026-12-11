@@ -11,6 +11,7 @@ permissions:
 env:
   CARGO_BUILD_JOBS: '2'
   NEXTEST_PROFILE: ci
+  FLOW_TRACES: DerivedData/FlowTraces
 
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -471,10 +472,306 @@ jobs:
           mode: stop
           name: simulator-${{ matrix.suite }}
 
+  flow-head:
+    name: Flow ${{ matrix.profile }}
+    needs: ios-test-build
+    if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - iphone-ax3-ja
+          - iphone-default-en
+          - iphone-default-ja
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MISE_AUTO_INSTALL: 'false'
+      SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
+      SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv github:MobAI-App/simslim
+          save-cache: 'false'
+      - name: Require the producer's simulator artifact ID
+        run: |
+          if [[ ! "$SUWOP_SIMULATOR_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Missing simulator artifact ID. Re-run iOS test build and its dependents.'
+            exit 1
+          fi
+      - name: Download the producer's simulator test products
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ env.SUWOP_SIMULATOR_ARTIFACT_ID }}
+          path: ${{ runner.temp }}
+      - name: Unpack simulator test products
+        run: |
+          mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
+          tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
+      - name: Capture head from the test build
+        run: bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-head-${{ matrix.profile }}
+          path: ${{ env.FLOW_TRACES }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+      - name: Verify head's arrivals
+        run: |
+          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE"
+      # Not a failure: a frame that never settled only keeps the trace out of the base cache.
+      - name: Check whether the trace settled on main
+        id: settled
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE" --settled
+      - name: Name this commit's base trace
+        id: base
+        if: steps.settled.outcome == 'success'
+        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci key .
+      - name: Look for the saved base trace
+        id: saved
+        if: steps.settled.outcome == 'success'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}
+          key: ${{ steps.base.outputs.key }}-${{ matrix.profile }}
+          lookup-only: true
+      - name: Save the settled base trace
+        if: steps.settled.outcome == 'success' && steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}
+          key: ${{ steps.base.outputs.key }}-${{ matrix.profile }}
+      - name: Preserve capture logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-logs-head-${{ matrix.profile }}
+          path: DerivedData/FlowReviewArtifacts/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+
+  flow-base-plan:
+    name: Flow base plan
+    needs: changes
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MISE_AUTO_INSTALL: 'false'
+    outputs:
+      base-sha: ${{ steps.merge.outputs.base }}
+      key: ${{ steps.inputs.outputs.key }}
+      app-changed: ${{ steps.inputs.outputs.app-changed }}
+      missing: ${{ steps.plan.outputs.missing }}
+      restored-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # Not pull_request.base.sha: the first parent is the base this merge changes.
+      - name: Find the base side of the merge
+        id: merge
+        run: echo "base=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ steps.merge.outputs.base }}
+          path: base
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
+      - name: Name base traces using head's runner
+        id: inputs
+        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci key . base
+      - name: Restore iphone-ax3-ja
+        id: restore-iphone-ax3-ja
+        if: steps.inputs.outputs.app-changed == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FLOW_TRACES }}/iphone-ax3-ja
+          key: ${{ steps.inputs.outputs.key }}-iphone-ax3-ja
+      - name: Restore iphone-default-en
+        id: restore-iphone-default-en
+        if: steps.inputs.outputs.app-changed == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FLOW_TRACES }}/iphone-default-en
+          key: ${{ steps.inputs.outputs.key }}-iphone-default-en
+      - name: Restore iphone-default-ja
+        id: restore-iphone-default-ja
+        if: steps.inputs.outputs.app-changed == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FLOW_TRACES }}/iphone-default-ja
+          key: ${{ steps.inputs.outputs.key }}-iphone-default-ja
+      - name: Plan missing base captures
+        id: plan
+        env:
+          APP_CHANGED: ${{ steps.inputs.outputs.app-changed }}
+          RESTORE_STEPS: ${{ toJSON(steps) }}
+        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci plan "$FLOW_TRACES" "$RUNNER_TEMP/flow-base-restored"
+      - name: Note an unchanged app
+        if: steps.inputs.outputs.app-changed == 'false'
+        run: echo 'The app inputs are unchanged. No base trace is needed.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload
+        if: steps.inputs.outputs.app-changed == 'true'
+        with:
+          name: flow-base-restored
+          path: ${{ runner.temp }}/flow-base-restored
+          if-no-files-found: ignore
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
+  flow-base:
+    name: Flow base ${{ matrix.profile }}
+    needs: flow-base-plan
+    if: needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MISE_AUTO_INSTALL: 'false'
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.flow-base-plan.outputs.base-sha }}
+          path: base
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+          apple-compiler-cache: 'true'
+          mise-tools: uv github:MobAI-App/simslim xcodegen
+      - name: Capture the base from source
+        run: bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-base-capture-${{ matrix.profile }}
+          path: ${{ env.FLOW_TRACES }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+      - name: Check whether the trace settled
+        id: settled
+        continue-on-error: true
+        run: |
+          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE" --settled
+      - name: Save the settled base trace for this pull request
+        if: steps.settled.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}
+          key: ${{ needs.flow-base-plan.outputs.key }}-${{ matrix.profile }}
+      - name: Preserve capture logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-logs-base-${{ matrix.profile }}
+          path: |
+            DerivedData/FlowReviewArtifacts/
+            base/DerivedData/FlowReviewArtifacts/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+
+  flow-review:
+    name: Flow review
+    needs: [flow-head, flow-base-plan, flow-base]
+    if: ${{ !cancelled() && needs.flow-base-plan.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISE_AUTO_INSTALL: 'false'
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: flow-head-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/flowreview/head
+      - name: Note an unchanged app
+        if: needs.flow-base-plan.outputs.app-changed == 'false'
+        run: echo 'The app inputs are unchanged. The flow-review artifact contains head traces only.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: needs.flow-base-plan.outputs.app-changed == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: needs.flow-base-plan.outputs.app-changed == 'true'
+        with:
+          ref: ${{ needs.flow-base-plan.outputs.base-sha }}
+          path: base
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        if: needs.flow-base-plan.outputs.app-changed == 'true'
+        with:
+          mise-tools: uv
+      - name: Download restored base traces
+        if: needs.flow-base-plan.outputs.restored-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.flow-base-plan.outputs.restored-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/flowreview/base
+      - name: Download newly captured base traces
+        if: needs.flow-base-plan.outputs.missing != '[]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: flow-base-capture-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/flow-base-captured
+      - name: Review base against head
+        if: needs.flow-base-plan.outputs.app-changed == 'true'
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci review \
+            "$RUNNER_TEMP/flowreview" "$RUNNER_TEMP/flow-base-captured"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: flow-review
+          path: ${{ runner.temp }}/flowreview
+          if-no-files-found: warn
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
   # Report a final result even when an upstream suite skips, cancels or fails.
   ios-vrt-gate:
     name: VRT gate
-    needs: [changes, ios-test-build, ios-test-lanes]
+    needs: [changes, ios-test-build, ios-test-lanes, flow-head]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -485,6 +782,7 @@ jobs:
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       SIMULATOR_RESULT: ${{ needs.ios-test-lanes.result }}
+      FLOW_HEAD_RESULT: ${{ needs.flow-head.result }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-ci
@@ -492,6 +790,8 @@ jobs:
           mise-tools: uv
       - name: Require passing Simulator lanes
         run: test "$SIMULATOR_RESULT" = success
+      - name: Require passing Flow head lanes
+        run: test "$FLOW_HEAD_RESULT" = success
       - name: Resolve VRT artifacts
         id: lane-evidence
         env:
