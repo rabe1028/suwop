@@ -12,6 +12,10 @@ from unittest.mock import patch
 from scripts.apple import simulator_products as products
 
 IDENTITY = {"schema_version": 2, "head": "a" * 40, "source": "b" * 64, "environment": {}}
+LOCALE_ARGUMENTS = {
+    "Tests": ("CommandLineArguments",),
+    "UITests": ("CommandLineArguments", "UITargetAppCommandLineArguments"),
+}
 
 
 def built(root, scheme, environment):
@@ -60,7 +64,7 @@ class ProductTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_stage_keeps_runtime_bundles_and_drops_build_only_outputs(self):
-        products.stage(self.output)
+        products.stage(self.output, IDENTITY)
         staged = {p.relative_to(self.output).as_posix() for p in self.output.rglob("*")}
         self.assertIn("Debug-iphonesimulator/Host.app/Host", staged)
         self.assertIn("Debug-iphonesimulator/PackageFrameworks/P.framework/P", staged)
@@ -71,10 +75,10 @@ class ProductTests(unittest.TestCase):
         host = self.output / "Debug-iphonesimulator/Host.app/Host"
         self.assertTrue(host.stat().st_mode & 0o100)
         with self.assertRaisesRegex(ValueError, "empty"):
-            products.stage(self.output)
+            products.stage(self.output, IDENTITY)
 
     def test_vrt_lane_environment_replaces_build_values_and_never_records(self):
-        products.stage(self.output)
+        products.stage(self.output, IDENTITY)
         artifacts = self.root / "artifacts"
         run = plistlib.loads(products.prepare_vrt(self.output, artifacts).read_bytes())
         for target in ("Tests", "UITests"):
@@ -86,7 +90,7 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(run["Tests"]["TestHostPath"], "__TESTROOT__/x")
 
     def test_secondary_test_run_retains_product_root_and_has_separate_capture_path(self):
-        products.stage(self.output)
+        products.stage(self.output, IDENTITY)
         artifacts = self.root / "artifacts"
         primary = products.prepare_vrt(self.output, artifacts)
         worker_artifacts = artifacts / "host-worker-2"
@@ -102,11 +106,20 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(secondary_run, primary_run)
 
     def test_prepared_flow_profiles_override_producer_locale_without_mutating_the_products(self):
-        products.stage(self.output)
+        products.stage(self.output, IDENTITY)
         staged = products.xctestrun(self.output, "SuwopVRT")
         run = plistlib.loads(staged.read_bytes())
-        for target in ("Tests", "UITests"):
+        for target, keys in LOCALE_ARGUMENTS.items():
             run[target].update(TestLanguage="ja", TestRegion="JP")
+            for key in keys:
+                run[target][key] = [
+                    "-AppleLanguages",
+                    "(ja)",
+                    "-AppleTextDirection",
+                    "NO",
+                    "-AppleLocale",
+                    "ja_JP",
+                ]
         original = plistlib.dumps(run)
         staged.write_bytes(original)
         for language, region in (("en", "US"), ("ja", "JP")):
@@ -132,9 +145,22 @@ class ProductTests(unittest.TestCase):
                 self.assertEqual(prepared.parent, staged.parent)
                 self.assertNotEqual(prepared, staged)
                 profile_run = plistlib.loads(prepared.read_bytes())
-                for target in ("Tests", "UITests"):
+                for target, keys in LOCALE_ARGUMENTS.items():
                     self.assertEqual(profile_run[target]["TestLanguage"], language)
                     self.assertEqual(profile_run[target]["TestRegion"], region)
+                    for key in keys:
+                        with self.subTest(target=target, key=key):
+                            self.assertEqual(
+                                profile_run[target][key],
+                                [
+                                    "-AppleLanguages",
+                                    f"({language})",
+                                    "-AppleTextDirection",
+                                    "NO",
+                                    "-AppleLocale",
+                                    f"{language}_{region}",
+                                ],
+                            )
                     env = profile_run[target]["EnvironmentVariables"]
                     self.assertEqual(env["SUWOP_VRT_ARTIFACTS"], str(artifacts))
                     self.assertEqual(env["SUWOP_VRT_RECORD"], "0")
@@ -143,7 +169,7 @@ class ProductTests(unittest.TestCase):
                 self.assertEqual(products.xctestrun(self.output, "SuwopVRT"), staged)
 
     def test_products_from_another_source_or_without_vrt_environment_are_rejected(self):
-        products.stage(self.output)
+        products.stage(self.output, IDENTITY)
         with patch.object(products, "identity", lambda: {**IDENTITY, "head": "c" * 40}):
             with self.assertRaisesRegex(ValueError, "another source"):
                 products.prepare_vrt(self.output, self.root / "artifacts")
@@ -158,8 +184,40 @@ class ProductTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lacks the VRT environment"):
             products.prepare_vrt(self.output, self.root / "artifacts")
 
+    def test_products_reject_a_source_edit_between_recording_and_staging(self):
+        products.verify.capture(["git", "init", "-q"], self.root)
+        (self.root / ".gitignore").write_text(
+            f"/{self.output.name}/\n/{products.BUILD_PRODUCTS}/\n"
+        )
+        source = self.root / "source.swift"
+        source.write_text("original")
+        products.verify.capture(["git", "add", "--", source.name], self.root)
+
+        def current_identity():
+            return {**IDENTITY, "source": products.verify.fingerprint(self.root)}
+
+        with patch.object(products, "identity", current_identity):
+            recorded = io.StringIO()
+            with (
+                patch("sys.argv", ["simulator_products", "identity"]),
+                contextlib.redirect_stdout(recorded),
+            ):
+                self.assertEqual(products.main(), 0)
+            source.write_text("changed during build")
+            with patch(
+                "sys.argv", ["simulator_products", "stage", str(self.output), recorded.getvalue()]
+            ):
+                self.assertEqual(products.main(), 0)
+            consumers = ((products.prepare_flow, ("en", "US")), (products.prepare_vrt, ()))
+            for prepare, locale in consumers:
+                with (
+                    self.subTest(prepare=prepare.__name__),
+                    self.assertRaisesRegex(ValueError, "another source"),
+                ):
+                    prepare(self.output, self.root / "artifacts", *locale)
+
     def test_photokit_products_name_the_installed_host_app(self):
-        products.stage(self.output)
+        products.stage(self.output, IDENTITY)
         run, app = products.prepare_photokit(self.output)
         self.assertEqual(run.name, "SuwopPhotoKit_iphonesimulator26.4-arm64.xctestrun")
         self.assertEqual(app.name, "SuwopPhotoKitHost.app")
@@ -170,7 +228,7 @@ class ProductTests(unittest.TestCase):
         library.parent.mkdir(parents=True)
         library.write_bytes(b"archive")
         (framework / "Info.plist").write_bytes(plistlib.dumps({"CFBundlePackageType": "XFWK"}))
-        products.stage(self.output, defer_photokit=True)
+        products.stage(self.output, IDENTITY, defer_photokit=True)
         shutil.rmtree(framework)
         return framework
 
@@ -209,7 +267,7 @@ class ProductTests(unittest.TestCase):
         folder = self.root / products.BUILD_PRODUCTS
         (folder / "SuwopVRT_iphonesimulator27.2-arm64.xctestrun").touch()
         with self.assertRaisesRegex(ValueError, "Expected one SuwopVRT"):
-            products.stage(self.output)
+            products.stage(self.output, IDENTITY)
         self.assertFalse(self.output.exists())
 
 

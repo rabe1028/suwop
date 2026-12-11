@@ -7,6 +7,7 @@ from pathlib import Path
 CAPTURE = Path(__file__).resolve().parents[1] / "flowreview-capture.sh"
 RUNNER = Path("tools/flowreview/runner/FlowReviewRunner.swift")
 INSTALLED = Path("VRT/UITests/FlowReviewRunner.swift")
+SIGNALS = (("INT", 130), ("TERM", 143), ("HUP", 129))
 STUB = """#!/bin/bash
 tool=${0##*/}
 case "$tool" in
@@ -25,7 +26,7 @@ case "$tool" in
         esac
         if [[ "$point" == "$INTERRUPT_AT" ]]; then
             printf '%s\\n' "$point" > "$FIRED"
-            kill "-$CAPTURE_SIGNAL" "$PPID"
+            kill "-$CAPTURE_SIGNAL" "$PPID" "$$"
         fi ;;
     uv)
         case "$*" in
@@ -114,9 +115,12 @@ class FlowReviewCaptureTest(unittest.TestCase):
                 )
                 sources = f"    sources:\n      - path: VRT/UITests\n      - path: {RUNNER}\n"
             (checkout / "project.yml").write_text(f"targets:\n  SuwopVRTUI:\n{sources}")
-            (checkout / ".gitignore").write_text(
-                "/DerivedData/\n/VRT/UITests/FlowReviewRunner.swift\n/VRT/UITests/*.local\n"
+            ignore = (
+                (CAPTURE.parents[2] / ".gitignore").read_text()
+                if checkout == self.head
+                else "/DerivedData/\n/VRT/UITests/FlowReviewRunner.swift\n/VRT/UITests/*.local\n"
             )
+            (checkout / ".gitignore").write_text(ignore)
             self.git(checkout, "init", "-q")
             self.git(checkout, "add", ".")
             self.git(checkout, "commit", "-qm", "fixture")
@@ -203,7 +207,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
             ("runner", "base"),
         ]
         for point, side in points:
-            for signal, status in (("INT", 130), ("TERM", 143)):
+            for signal, status in SIGNALS:
                 with self.subTest(point=point, checkout=side, signal=signal):
                     self.prepare()
                     checkout = self.root / side
@@ -288,7 +292,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
 
     def test_interrupt_restores_modern_base_runner(self):
         for point in ("runner-backup", "runner-modern"):
-            for signal, status in (("INT", 130), ("TERM", 143)):
+            for signal, status in SIGNALS:
                 with self.subTest(point=point, signal=signal):
                     self.prepare(modern_base=True)
                     result = self.capture(self.base, "out", point, signal)
@@ -296,6 +300,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
                     self.assertEqual((self.root / "fired").read_text().strip(), point)
                     self.assertEqual((self.base / RUNNER).read_text(), "original")
                     self.assertTrue((self.base / "VRT/UITests/base").is_file())
+                    self.assertEqual(self.git(self.base, "status", "--porcelain").stdout, b"")
 
     def test_legacy_base_copies_runner_into_the_staged_ui_tests(self):
         self.prepare()
@@ -334,6 +339,25 @@ class FlowReviewCaptureTest(unittest.TestCase):
         self.assertEqual(runner.read_text(), "previous install")
         self.assertFalse((self.root / "fired").exists())
         self.assert_no_staging()
+
+    def test_leftover_head_runner_is_visible_in_git_status(self):
+        self.prepare()
+        (self.head / INSTALLED).touch()
+        status = self.git(self.head, "status", "--porcelain").stdout.decode()
+        self.assertEqual(status, f"?? {INSTALLED}\n")
+
+    def test_refuses_a_leftover_head_runner_before_source_or_prebuilt_capture(self):
+        for shared in (False, True):
+            with self.subTest(shared=shared):
+                self.prepare()
+                runner = self.head / INSTALLED
+                runner.write_text("previous install")
+                result = self.capture(self.head, "out", simulator=True, shared=shared)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(str(runner), result.stderr)
+                self.assertEqual(runner.read_text(), "previous install")
+                self.assertFalse((self.root / "out").exists())
+                self.assert_no_staging()
 
     def test_refuses_ignored_runner_in_the_modern_base_source_path(self):
         self.prepare(modern_base=True)

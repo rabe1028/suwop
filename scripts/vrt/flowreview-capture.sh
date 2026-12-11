@@ -28,6 +28,10 @@ if [[ "$checkout" != "$head" ]]; then
         exit 1
     fi
 else
+    if [[ -e "$head/$runner_install" || -L "$head/$runner_install" ]]; then
+        echo "flowreview capture: $head/$runner_install already exists; an interrupted capture may have left it." >&2
+        exit 1
+    fi
     products="${SUWOP_SIMULATOR_PRODUCTS:-}"
 fi
 context=$3
@@ -66,7 +70,7 @@ changing=0
 deferred_status=0
 cleanup() {
     local status=$?
-    trap '' INT TERM
+    trap '' HUP INT TERM
     if [[ -n "$prepared" ]]; then rm -f "$prepared" || status=1; fi
     if [[ -n "$base_runner" ]]; then
         mutate mv -f "$base_runner" "$checkout/$runner_install" || status=1
@@ -92,7 +96,7 @@ interrupted() {
     if [[ "$changing" == 0 ]]; then exit "$deferred_status"; fi
 }
 mutate() (
-    trap '' INT TERM
+    trap '' HUP INT TERM
     exec "$@"
 )
 finish_change() {
@@ -112,6 +116,7 @@ take_lock() {
     finish_change "$status"
 }
 trap cleanup EXIT
+trap 'interrupted 129' HUP
 trap 'interrupted 130' INT
 trap 'interrupted 143' TERM
 # Not a lock of its own: make vrt drives the same simulator.

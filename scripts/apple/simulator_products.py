@@ -59,7 +59,7 @@ def rust_digests(root):
     return files
 
 
-def stage(output, *, defer_photokit=False):
+def stage(output, source_identity, *, defer_photokit=False):
     """Copy only what test-without-building needs and bind it to this checkout."""
     require(not output.exists() or not any(output.iterdir()), "Product output must be empty")
     products = vrt.ROOT / BUILD_PRODUCTS
@@ -84,12 +84,22 @@ def stage(output, *, defer_photokit=False):
             "Simulator Rust framework changed while staging",
         )
         (output / PHOTOKIT_INPUTS).write_text(json.dumps(expected, indent=2) + "\n")
-    (output / "manifest.json").write_text(json.dumps(identity(), indent=2) + "\n")
+    (output / "manifest.json").write_text(json.dumps(source_identity, indent=2) + "\n")
 
 
 def require_identity(products):
     manifest = json.loads((products / "manifest.json").read_text())
     require(manifest == identity(), "Products were built from another source or environment")
+
+
+def override_locale(target, language, region):
+    target.update(TestLanguage=language, TestRegion=region)
+    overrides = {"-AppleLanguages": f"({language})", "-AppleLocale": f"{language}_{region}"}
+    for key in ("CommandLineArguments", "UITargetAppCommandLineArguments"):
+        arguments = target.get(key, [])
+        for index, flag in enumerate(arguments[:-1], start=1):
+            if flag in overrides:
+                arguments[index] = overrides[flag]
 
 
 def vrt_run(products, artifacts, *, locale=None):
@@ -108,7 +118,7 @@ def vrt_run(products, artifacts, *, locale=None):
         require(set(VRT_ENVIRONMENT) <= set(environment), "xctestrun lacks the VRT environment")
         environment.update(values)
         if locale is not None:
-            target["TestLanguage"], target["TestRegion"] = locale
+            override_locale(target, *locale)
     return path, plistlib.dumps(run)
 
 
@@ -164,8 +174,10 @@ def prepare_photokit_rust(products):
 
 def main():
     operation, *args = sys.argv[1:]
-    if operation in ("stage", "stage-vrt"):
-        stage(Path(args[0]), defer_photokit=operation == "stage-vrt")
+    if operation == "identity":
+        print(json.dumps(identity()))
+    elif operation in ("stage", "stage-vrt"):
+        stage(Path(args[0]), json.loads(args[1]), defer_photokit=operation == "stage-vrt")
     elif operation == "prepare-vrt":
         print(prepare_vrt(Path(args[0]), Path(args[1]), *args[2:]))
     elif operation == "prepare-flow":
@@ -176,7 +188,7 @@ def main():
         prepare_photokit_rust(Path(args[0]))
     else:
         raise ValueError(
-            "Usage: simulator_products.py stage|stage-vrt|prepare-vrt|prepare-flow|"
+            "Usage: simulator_products.py identity|stage|stage-vrt|prepare-vrt|prepare-flow|"
             "prepare-photokit|prepare-photokit-rust"
         )
     return 0
