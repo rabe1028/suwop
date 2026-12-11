@@ -669,16 +669,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.flow-base-plan.outputs.base-sha }}
-          path: base
-          persist-credentials: false
+      # Not after the base checkout: rust-cache would hash base's toolchain file into its key.
       - uses: ./.github/actions/setup-ci
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
           apple-compiler-cache: 'true'
           mise-tools: uv github:MobAI-App/simslim xcodegen
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.flow-base-plan.outputs.base-sha }}
+          path: base
+          persist-credentials: false
       # Not rust-cache's workspaces: another target path never matches the entries main saved.
       - name: Give base the restored Rust target
         run: if [[ -d target ]]; then mv target base/target; fi
@@ -810,9 +811,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/flow-jobs.json"
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-head \
-            .github/workflows/ci.yml "$RUNNER_TEMP/flow-jobs.json"
+          verify_flow_jobs() {
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/flow-jobs.json" &&
+              uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-head \
+                .github/workflows/ci.yml "$RUNNER_TEMP/flow-jobs.json"
+          }
+          # Not a single read: a finished job can take a moment to show its conclusion in the API.
+          verify_flow_jobs || { sleep 20; verify_flow_jobs; }
       - name: Resolve VRT artifacts
         id: lane-evidence
         env:
