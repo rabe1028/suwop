@@ -8,9 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 use suwop_core::analysis::AnalysisBudget;
+use suwop_core::domain::{PhotoResource, ResourceRole};
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
-const GROUPS: [&str; 8] = [
+const GROUPS: [&str; 9] = [
     "library_read",
     "library_write",
     "asset_diff",
@@ -19,7 +20,9 @@ const GROUPS: [&str; 8] = [
     "mark_obsolete",
     "other_cleanup",
     "transaction",
+    "catalog_rows",
 ];
+const SCENARIOS: &[&str] = &["unchanged", "one-change", "one-growth", "fingerprint-batch"];
 
 thread_local! {
     static PROFILE: RefCell<[Duration; GROUPS.len()]> =
@@ -29,7 +32,9 @@ thread_local! {
 fn profile(event: TraceEvent<'_>) {
     if let TraceEvent::Profile(statement, elapsed) = event {
         let sql = statement.sql();
-        let group = if sql.starts_with("SELECT json FROM library_state") {
+        let group = if sql.starts_with("SELECT json FROM library_state")
+            || sql.starts_with("SELECT journal,revision FROM library_state")
+        {
             0
         } else if sql.starts_with("INSERT INTO library_state") {
             1
@@ -49,10 +54,37 @@ fn profile(event: TraceEvent<'_>) {
             5
         } else if sql.starts_with("BEGIN") || sql == "COMMIT" {
             7
+        } else if sql.contains("catalog_rows") || sql.contains("snapshot_assets") {
+            8
         } else {
             6
         };
         PROFILE.with_borrow_mut(|times| times[group] += elapsed);
+    }
+}
+
+#[allow(clippy::print_stdout)]
+fn measure_fields(state: &suwop_core::app::SavedLibrary) -> Result {
+    let fields = serde_json::to_value(state)?;
+    let fields = fields.as_object().ok_or("Expected library fields")?;
+    for (name, value) in fields {
+        println!("field,{name},{}", serde_json::to_vec(value)?.len());
+    }
+    Ok(())
+}
+
+fn change_fixture(state: &mut suwop_core::app::SavedLibrary, scenario: &str) {
+    match scenario {
+        "one-change" => state.snapshots[0].assets[0].revision = "2".into(),
+        "one-growth" => state.snapshots[0].assets[0].revision = "2-longer-revision".into(),
+        "fingerprint-batch" => {
+            for asset in state.snapshots[0].assets.iter_mut().take(20) {
+                asset.resources[0].sha1 = Some("a".repeat(40));
+                asset.resources[0].bytes = Some(123_456);
+                asset.inventory_complete = true;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -70,12 +102,14 @@ fn measure_resave() -> Result {
     let scenario = std::env::var("SUWOP_MEASURE_SCENARIO").ok();
     let scenarios: &[&str] = match scenario.as_deref() {
         Some("seed") => &["seed"],
-        Some("unchanged") => &["unchanged"],
-        Some("one-change") => &["one-change"],
-        None => &["unchanged", "one-change"],
-        _ => return Err("Expected seed, unchanged, or one-change".into()),
+        Some(scenario) => SCENARIOS
+            .iter()
+            .position(|name| *name == scenario)
+            .map(|index| &SCENARIOS[index..=index])
+            .ok_or("Unknown measurement scenario")?,
+        None => SCENARIOS,
     };
-    print!("assets,scenario,json_bytes,wal_bytes,rows_changed,save_ms");
+    print!("assets,scenario,journal_bytes,wal_bytes,rows_changed,save_ms");
     for name in GROUPS {
         print!(",{name}_sql_ms");
     }
@@ -85,14 +119,27 @@ fn measure_resave() -> Result {
             let root = tempfile::tempdir()?;
             let mut store = Store::open(root.path())?;
             let mut state = fixture::state(*count);
+            if *scenario == "fingerprint-batch" {
+                assert!(*count >= 20);
+                for asset in state.snapshots[0].assets.iter_mut().take(20) {
+                    asset.resources.push(PhotoResource {
+                        id: asset.key.asset_id.clone(),
+                        name: asset.name.clone(),
+                        role: ResourceRole::Image,
+                        sha1: None,
+                        bytes: None,
+                    });
+                }
+            }
             store.register(&fixture::model(), &AnalysisBudget::default())?;
             store.persist(&state)?;
+            if *count == 100_000 && matches!(*scenario, "unchanged" | "seed") {
+                measure_fields(&state)?;
+            }
             if *scenario == "seed" {
                 continue;
             }
-            if *scenario == "one-change" {
-                state.snapshots[0].assets[0].revision = "2".into();
-            }
+            change_fixture(&mut state, scenario);
             store.db.execute_batch("PRAGMA wal_autocheckpoint=0;")?;
             let (busy, frames, _): (i64, i64, i64) =
                 store
@@ -116,13 +163,21 @@ fn measure_resave() -> Result {
             result?;
             let rows = store.db.total_changes() - before;
             let wal_bytes = wal.metadata()?.len();
-            let json_bytes: i64 = store.db.query_row(
-                "SELECT length(CAST(json AS BLOB)) FROM library_state",
+            let journal_bytes: i64 = store.db.query_row(
+                if store
+                    .db
+                    .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?
+                    < 6
+                {
+                    "SELECT length(CAST(json AS BLOB)) FROM library_state"
+                } else {
+                    "SELECT length(CAST(journal AS BLOB)) FROM library_state"
+                },
                 [],
                 |row| row.get(0),
             )?;
             print!(
-                "{count},{scenario},{json_bytes},{wal_bytes},{rows},{:.3}",
+                "{count},{scenario},{journal_bytes},{wal_bytes},{rows},{:.3}",
                 elapsed.as_secs_f64() * 1000.0
             );
             PROFILE.with_borrow(|times| {

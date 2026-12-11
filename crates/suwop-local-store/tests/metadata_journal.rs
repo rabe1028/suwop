@@ -1,3 +1,6 @@
+#[path = "fixtures/v5.rs"]
+mod v5;
+
 use suwop_core::{
     app::SavedLibrary,
     domain::{AppleVisibility, AssetKey, Provider, StoredAsset},
@@ -103,7 +106,6 @@ fn independent_writers_preserve_unknown_and_applied_metadata_journal() -> Result
 #[test]
 fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_twelve() -> Result {
     let directory = tempfile::tempdir()?;
-    let mut store = Store::open(directory.path())?;
     let mut raw = serde_json::to_value(empty())?;
     raw["schemaVersion"] = 10.into();
     raw.as_object_mut()
@@ -112,8 +114,8 @@ fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_twelve() -> R
     raw.as_object_mut()
         .ok_or("library")?
         .remove("externalImports");
-    let db = rusqlite::Connection::open(directory.path().join("catalog.sqlite3"))?;
-    db.execute("INSERT INTO library_state VALUES(1,?1)", [raw.to_string()])?;
+    let db = v5::write_blob(directory.path(), &raw.to_string())?;
+    let mut store = Store::open(directory.path())?;
     let read = store.read_versioned()?;
     let mut state = read.state.ok_or("missing migrated state")?;
     assert_eq!(state.schema_version, 12);
@@ -129,7 +131,7 @@ fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_twelve() -> R
             .len(),
         1
     );
-    let raw: String = db.query_row("SELECT json FROM library_state WHERE id=1", [], |row| {
+    let raw: String = db.query_row("SELECT journal FROM library_state WHERE id=1", [], |row| {
         row.get(0)
     })?;
     let mut disguised: serde_json::Value = serde_json::from_str(&raw)?;
