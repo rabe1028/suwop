@@ -228,7 +228,9 @@ targets:
     platform: iOS
     deploymentTarget: '26.4'
     sources:
+      # Not the copy older captures installed here: the runner compiles from tools/flowreview.
       - path: VRT/UITests
+        excludes: [FlowReviewRunner.swift]
       - path: tools/flowreview/runner/FlowReviewRunner.swift
     dependencies:
       - target: SuwopVRTHost

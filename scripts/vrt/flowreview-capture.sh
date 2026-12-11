@@ -28,10 +28,6 @@ if [[ "$checkout" != "$head" ]]; then
         exit 1
     fi
 else
-    if [[ -e "$head/$runner_install" || -L "$head/$runner_install" ]]; then
-        echo "flowreview capture: $head/$runner_install already exists; an interrupted capture may have left it." >&2
-        exit 1
-    fi
     products="${SUWOP_SIMULATOR_PRODUCTS:-}"
 fi
 context=$3

@@ -346,19 +346,6 @@ class FlowReviewCaptureTest(unittest.TestCase):
         status = self.git(self.head, "status", "--porcelain").stdout.decode()
         self.assertEqual(status, f"?? {INSTALLED}\n")
 
-    def test_refuses_a_leftover_head_runner_before_source_or_prebuilt_capture(self):
-        for shared in (False, True):
-            with self.subTest(shared=shared):
-                self.prepare()
-                runner = self.head / INSTALLED
-                runner.write_text("previous install")
-                result = self.capture(self.head, "out", simulator=True, shared=shared)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(str(runner), result.stderr)
-                self.assertEqual(runner.read_text(), "previous install")
-                self.assertFalse((self.root / "out").exists())
-                self.assert_no_staging()
-
     def test_refuses_ignored_runner_in_the_modern_base_source_path(self):
         self.prepare(modern_base=True)
         self.git(self.base, "rm", "--cached", str(RUNNER))
