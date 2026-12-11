@@ -317,3 +317,27 @@ first test's arguments, and hiding every non-fixture window on a switch also hid
 the keyboard's system windows. Both failed tests until fixed. Fixtures read
 `VRTLaunch.arguments` when they start, and the first query after a switch has to
 wait, because the switch does not wait for a fixture's asynchronous start.
+
+## Simulator boot (2026-12)
+
+In run [48725688165](https://github.com/rabe1028/suwop/actions/runs/48725688165)
+iOS UI 2 spent about 256s outside its tests: 17s of GitHub steps, 21s before the
+first stage, a 101s slim boot, 65s from xcodebuild's start to the first test and
+24s after the last one. The runner's three CPUs were 95% busy during the boot
+and 99.9% busy before the first test; nothing swapped. Locally the same
+xcodebuild spends about 8s before the first test and 0.3s after the last.
+
+| Finding | Evidence | Change |
+| --- | --- | --- |
+| On CI the boot is bound by disk reads, not by the device's first-boot setup | Locally a first slim boot took 41–42s, the same device again 4s, and a new device given that device's data 6s. On CI, [#249](https://github.com/rabe1028/suwop/pull/249) gave new devices such a seed: slim took 49–87s against 70–115s without it. The four boots measured read 12.6–14.8GB each, with `kernel_task` the busiest process, and its time followed the runner's read rate: 115s at 129MB/s, 49s at 257MB/s | None. The seed removed only the first-boot migration, about 23s per lane, and #249 was closed |
+| The image has no ready device of our type | The `xcode-27` image lists iPhone 17 and iPhone 18 Pro for iOS 27.2, not iPhone 17 Pro | None; another type would need new baselines |
+| UI tests record the screen and delete it on success | `keepNever` with screenshots ran 10 sampled tests in 257.9 and 269.4s against 264.7s | None |
+| Jobs wait for a macOS runner | From 06:00 to 07:10 all five macOS slots were busy for 46 minutes: main pushes used 192 runner-minutes, pull requests 170 and Flow review 91. UI 3 of run 48725688165 waited 38 minutes | Not changed here |
+
+A local boot reuses a simulator runtime that is already in memory, so its time
+does not predict CI, where every job starts on a new VM. The disk reads come
+from the `ci-metrics` top samples (`Disks: … read` across the `slim` stage).
+Measure a boot change there before building it. One runner was already busy
+at job start (load average 137, 118MB of free memory, with Siri, Spotlight and
+media analysis running); whether that memory pressure makes the boot re-read
+pages was not measured.
