@@ -8,8 +8,7 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
 
     @MainActor private func exercise(largeText: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--immich-live-keep-confirmation-fixture"] + (largeText ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--immich-live-keep-confirmation-fixture"] + (largeText ? ["--large-text"] : []))
         let confirm = app.buttons["confirmImmichLiveKeep"]
         let cancel = app.buttons["cancelImmichLiveKeep"]
         XCTAssertTrue(confirm.waitUntilPresent(timeout: 10))

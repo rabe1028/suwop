@@ -60,9 +60,13 @@ fn tree_fields_and_anonymous_siblings() {
     let diff = tree_diff(&tree(&root), &tree(&next));
     assert_eq!(
         diff.iter().map(|c| c.field).collect::<Vec<_>>(),
-        ["value", "enabled", "frame", "added", "removed"]
+        ["value", "enabled", "added", "removed", "frame"]
     );
-    assert!(diff[..3].iter().all(|c| c.element.ends_with("[2]")));
+    assert!(
+        [&diff[0], &diff[1], &diff[4]]
+            .iter()
+            .all(|c| c.element.ends_with("[2]"))
+    );
 }
 
 fn unnamed(mut element: Value) -> Value {
@@ -555,15 +559,19 @@ fn review_refuses_a_duplicate_profile_on_either_side() {
     }
 }
 
+fn set_provenance(f: &Flows, dir: &str, field: &str, value: &str) {
+    let path = f.file(dir).join("trace.json");
+    let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    trace["provenance"][field] = value.into();
+    fs::write(&path, trace.to_string()).unwrap();
+}
+
 #[test]
 fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
-    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false)] {
+    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false), ("", false)] {
         let f = profile_traces();
         for dir in ["base", "old"] {
-            let path = f.file(dir).join("trace.json");
-            let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            trace["provenance"]["app_sha"] = app_sha.into();
-            fs::write(&path, trace.to_string()).unwrap();
+            set_provenance(&f, dir, "app_sha", app_sha);
         }
         let run = cli_output(
             &f,
@@ -576,7 +584,9 @@ fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
         assert_eq!(run.status.success(), accepted, "{app_sha}: {stderr}");
         if !accepted {
             assert!(
-                stderr.contains("record the uncommitted build abc-dirty without its content"),
+                stderr.contains(&format!(
+                    "record the app revision {app_sha:?}, which names no content"
+                )),
                 "{stderr}"
             );
             assert!(!f.file("out").exists());
@@ -588,10 +598,7 @@ fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
 fn review_refuses_one_side_from_two_app_revisions() {
     for (side, dir) in [("base", "old"), ("head", "new")] {
         let f = profile_traces();
-        let path = f.file(dir).join("trace.json");
-        let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        trace["provenance"]["app_sha"] = "other".into();
-        fs::write(&path, trace.to_string()).unwrap();
+        set_provenance(&f, dir, "app_sha", "other");
         let run = cli_output(
             &f,
             &[
@@ -606,6 +613,39 @@ fn review_refuses_one_side_from_two_app_revisions() {
             "{stderr}"
         );
         assert!(!f.file("out").exists());
+    }
+}
+
+#[test]
+fn review_compares_a_pair_only_from_one_runner_build_with_its_content() {
+    for (base, head, refusal) in [
+        (
+            "runner",
+            "other",
+            Some("traces of profile phone come from different runner builds: runner and other"),
+        ),
+        (
+            "runner-dirty",
+            "runner-dirty",
+            Some("record the runner revision \"runner-dirty\", which names no content"),
+        ),
+        (
+            "",
+            "",
+            Some("record the runner revision \"\", which names no content"),
+        ),
+        ("runner-dirty-0123", "runner-dirty-0123", None),
+    ] {
+        let f = profile_traces();
+        set_provenance(&f, "base", "runner_sha", base);
+        set_provenance(&f, "head", "runner_sha", head);
+        let run = cli_output(&f, REVIEW_ARGS);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), refusal.is_none(), "{head}: {stderr}");
+        if let Some(refusal) = refusal {
+            assert!(stderr.contains(refusal), "{stderr}");
+            assert!(!f.file("out").exists());
+        }
     }
 }
 

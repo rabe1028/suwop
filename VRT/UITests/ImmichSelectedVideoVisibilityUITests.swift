@@ -18,7 +18,6 @@ extension ImmichVisibilityUITests {
         expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
         expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
         expect("kind=VIDEO", element: app.staticTexts["visibilityFixtureKind"])
-        app.terminate()
     }
 
     @MainActor private func exerciseSelectedVideoLock(largeText: Bool) {
@@ -62,7 +61,6 @@ extension ImmichVisibilityUITests {
         app.buttons["closeImmichLocked"].tap()
         expect("source=archive", element: app.staticTexts["visibilityFixtureSource"])
         expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
-        app.terminate()
     }
 
     @MainActor private func revealSelectedVideoGuidance(_ app: XCUIApplication, action: XCUIElement) {

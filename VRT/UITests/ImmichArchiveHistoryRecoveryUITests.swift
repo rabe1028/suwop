@@ -11,8 +11,7 @@ final class ImmichArchiveHistoryRecoveryUITests: XCTestCase {
 
     @MainActor private func exerciseHistoryRecovery(largeText: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--archive-history-windows"] + (largeText ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--archive-history-windows"] + (largeText ? ["--large-text"] : []))
         let open = app.buttons["openImmichArchiveHere"]
         revealOpen(in: app)
         XCTAssertFalse(open.isEnabled)
@@ -45,7 +44,6 @@ final class ImmichArchiveHistoryRecoveryUITests: XCTestCase {
         revealOpen(in: app)
         XCTAssertFalse(open.isEnabled)
         XCTAssertTrue(app.staticTexts["Immich に接続すると変更記録を表示できます。"].exists)
-        app.terminate()
     }
 
     @MainActor private func revealOpen(in app: XCUIApplication) {

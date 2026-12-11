@@ -46,7 +46,7 @@ then runs `make apple-native-test` with the same products. PhotoKit service
 changes therefore always follow that runner's screenshot comparisons. When tests are added
 or change cost, refresh the durations from every UI shard's `compare.log`:
 `uv run --no-project python -m scripts.vrt.vrt_lanes durations ui-*/compare.log`.
-The committed values come from the three UI shards of run 48548553597.
+The committed values come from the three UI shards of run 48725688165.
 Stale durations only affect balance, never coverage.
 
 Each simulator job downloads the artifact ID published by its build

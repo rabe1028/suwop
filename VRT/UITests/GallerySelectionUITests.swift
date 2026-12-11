@@ -7,10 +7,8 @@ final class GallerySelectionUITests: XCTestCase {
 
     @MainActor private func selectionTransitions(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-fixture", "--gallery-selection-transitions"]
-            + (large ? ["--large-text"] : [])
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--organization-fixture", "--gallery-selection-transitions"]
+            + (large ? ["--large-text"] : []))
         let first = app.buttons["photo-a"]
         let second = app.buttons["photo-b"]
         assertPresence(first, timeout: 30)

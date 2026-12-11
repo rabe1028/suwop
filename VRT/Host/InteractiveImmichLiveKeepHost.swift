@@ -24,7 +24,7 @@ struct InteractiveImmichLiveKeepHost: View {
                 )
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .task {
             do { prompt = try Self.fixture()
             } catch { failure = "Synthetic fixture failed: \(error)" }

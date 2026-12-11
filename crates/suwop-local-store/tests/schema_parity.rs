@@ -121,6 +121,7 @@ fn migrated_catalogs_match_fresh_schema() -> Result<(), Box<dyn std::error::Erro
         include_str!("../src/migration-v2.sql"),
         include_str!("../src/migration-v3.sql"),
         include_str!("../src/migration-v4.sql"),
+        include_str!("../src/migration-v5.sql"),
     ];
     let fresh_root = tempfile::tempdir()?;
     drop(Store::open(fresh_root.path())?);

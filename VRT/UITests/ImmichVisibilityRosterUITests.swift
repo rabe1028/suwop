@@ -32,7 +32,6 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
         expect("logins=1", id: "visibilityFixtureLogins", in: app)
         expect("pins=1", id: "visibilityFixturePINs", in: app)
         expect("attempts=2", id: "visibilityFixtureAttempts", in: app)
-        app.terminate()
     }
 
     @MainActor func testFailedUnwrittenIntentCanRestoreItsRowWithExplicitRefreshAndNoNewPIN() {
@@ -63,7 +62,6 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
         expect("pins=1", id: "visibilityFixturePINs", in: app)
         expect("attempts=1", id: "visibilityFixtureAttempts", in: app)
         expect("writes=2", id: "visibilityFixtureWrites", in: app)
-        app.terminate()
     }
 
     @MainActor private func launch(
@@ -71,9 +69,8 @@ final class ImmichVisibilityRosterUITests: XCTestCase {
         rejectNextIntent: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--immich-visibility-fixture"] + (locked ? ["--initially-locked"] : [])
-            + (rejectNextIntent ? ["--reject-next-intent"] : [])
-        app.launch()
+        app.launch(fixture: ["--immich-visibility-fixture"] + (locked ? ["--initially-locked"] : [])
+            + (rejectNextIntent ? ["--reject-next-intent"] : []))
         return app
     }
 

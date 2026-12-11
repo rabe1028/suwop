@@ -75,13 +75,26 @@ impl Capture {
     }
 
     fn verify(&self, flows: &Flows) -> Output {
+        self.verify_with(flows, &[])
+    }
+
+    fn verify_with(&self, flows: &Flows, options: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_flowreview"))
             .arg("verify")
             .arg(flows.dir())
             .arg("--trace")
             .arg(&self.dir)
+            .args(options)
             .output()
             .unwrap()
+    }
+
+    fn unsettle_first_step(&self) {
+        let file = self.dir.join("trace.json");
+        let mut trace: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        trace["paths"][0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
+        fs::write(file, trace.to_string()).unwrap();
     }
 }
 
@@ -225,10 +238,7 @@ fn reports_an_unsettled_screenshot_without_failing_the_arrival() {
             (ARRIVED, Some(&["startScreen"])),
         ],
     );
-    let file = capture.dir.join("trace.json");
-    let mut trace: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    trace["paths"][0]["steps"][0]["arrival"]["snapshot"]["settled"] = false.into();
-    fs::write(file, trace.to_string()).unwrap();
+    capture.unsettle_first_step();
 
     let output = capture.verify(&flows);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
@@ -238,6 +248,35 @@ fn reports_an_unsettled_screenshot_without_failing_the_arrival() {
          ok p01 step 1: expected home/detail, arrived, reached home/detail, screenshot did not settle\n\
          ok p01 step 2: expected home/start, arrived, reached home/start\n\
          3 arrivals passed\n"
+    );
+}
+
+#[test]
+fn fails_an_unsettled_screenshot_when_settled_is_required() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let capture = Capture::of(
+        &flows,
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(&["detailScreen"])),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    assert_eq!(
+        capture.verify_with(&flows, &["--settled"]).status.code(),
+        Some(0)
+    );
+    capture.unsettle_first_step();
+
+    let output = capture.verify_with(&flows, &["--settled"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "ok p01 step 0: expected home/start, arrived, reached home/start\n\
+         FAIL p01 step 1: expected home/detail, arrived, reached home/detail, screenshot did not settle\n\
+         ok p01 step 2: expected home/start, arrived, reached home/start\n\
+         1 of 3 arrivals failed\n"
     );
 }
 
@@ -471,6 +510,14 @@ fn usage_errors_exit_with_2() {
         &["verify"][..],
         &["verify", "flows"],
         &["verify", "--trace"],
+        &[
+            "verify",
+            "flows",
+            "--trace",
+            "dir",
+            "--settled",
+            "--settled",
+        ],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_flowreview"))
             .args(args)

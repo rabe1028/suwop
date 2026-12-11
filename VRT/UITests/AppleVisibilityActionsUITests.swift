@@ -9,12 +9,10 @@ final class AppleVisibilityActionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-private-physical-id"].waitUntilPresent(timeout: 10))
         app.openRecord("appleVisibilityHistory")
         XCTAssertTrue(app.staticTexts["このアプリからの操作記録はありません。"].waitUntilPresent(timeout: 10))
-        app.terminate()
     }
 
     @MainActor func testUnknownHistoryAllowsExplicitInspectionAndNewUnhideOperation() {
         let app = launch()
-        defer { app.terminate() }
         startHide(app)
         guard confirmHideAndReachHistory(in: app) else { return }
         let unknown = app.staticTexts.matching(NSPredicate(
@@ -50,7 +48,6 @@ final class AppleVisibilityActionsUITests: XCTestCase {
 
     @MainActor func testUnavailableHiddenTargetOffersPhotosGuidanceAndDisablesUnhide() {
         let app = launch(unavailable: true)
-        defer { app.terminate() }
         startHide(app)
         guard confirmHideAndReachHistory(in: app) else { return }
         let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "appleVisibilityInspect-"))
@@ -72,8 +69,7 @@ final class AppleVisibilityActionsUITests: XCTestCase {
 
     @MainActor private func launch(unavailable: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--visibility-actions-fixture"] + (unavailable ? ["--hidden-unavailable"] : [])
-        app.launch()
+        app.launch(fixture: ["--visibility-actions-fixture"] + (unavailable ? ["--hidden-unavailable"] : []))
         return app
     }
 
