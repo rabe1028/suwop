@@ -191,7 +191,7 @@ Five flow files replace seven XCUITests. Each context is `isolated: true`, so fi
   - The tests found the Search tab inside the tab bar. Matchers have no container, so a same-labelled toolbar button would also satisfy `library`. The next state's name search field proves that the tab opened.
   - The test waited for the viewer's Close button after protecting. The flow's tap waits for that button.
   - The test's wait for `protectExactSource` to disappear is a `wait` action inside the transition.
-- [x] On the simulator, on `iphone-default-ja`, every repository flow passed `verify --settled`, 41 of 41 arrivals in 146 s of capture while another capture ran.
+- [x] On the simulator, on `iphone-default-ja`, every repository flow passed `verify --settled`, 41 of 41 arrivals in 134 s of capture.
 - [x] The flows catch the behavior the tests guarded. One build combined four app changes:
   - `excludeFailed()` does nothing
   - `semanticSearch` loses its `disabled` modifier
