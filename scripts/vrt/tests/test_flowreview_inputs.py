@@ -60,10 +60,16 @@ class FlowReviewInputsTest(unittest.TestCase):
             "deleted file": lambda root: (root / "VRT/Host/Host.swift").unlink(),
             "input that did not exist": lambda root: (root / "Package.swift").write_text("package"),
             "moved file": lambda root: (root / "App/View.swift").rename(root / "App/Renamed.swift"),
+            "nested edit": lambda root: (root / "App/Deep/Nested.swift").write_text("edited"),
+        }
+        inputs = {
+            "App/View.swift": "view",
+            "App/Deep/Nested.swift": "nested",
+            "VRT/Host/Host.swift": "host",
         }
         for label, change in changes.items():
             with self.subTest(change=label):
-                root = self.checkout({"App/View.swift": "view", "VRT/Host/Host.swift": "host"})
+                root = self.checkout(inputs)
                 clean = content_id(root, APP)
                 change(root)
                 self.assertNotEqual(content_id(root, APP), clean)
@@ -86,8 +92,16 @@ class FlowReviewInputsTest(unittest.TestCase):
         self.assertEqual(git(root, "status", "--porcelain"), before)
         self.assertEqual(before, " M App/View.swift\n?? App/New.swift\n")
 
+    def test_marks_directories_with_a_slash(self):
+        for path in APP + RUNNER:
+            with self.subTest(path=path):
+                if path.endswith("/"):
+                    self.assertFalse((ROOT / path.rstrip("/")).is_file())
+                else:
+                    self.assertFalse((ROOT / path).is_dir())
+
     def test_the_workflow_runs_on_exactly_the_inputs(self):
-        expected = {f"{path}/**" if (ROOT / path).is_dir() else path for path in APP + RUNNER}
+        expected = {path + "**" if path.endswith("/") else path for path in APP + RUNNER}
         lists = re.findall(r"^    paths:\n((?:      - .+\n)+)", WORKFLOW.read_text(), re.M)
         self.assertEqual(len(lists), 2)
         for paths in lists:

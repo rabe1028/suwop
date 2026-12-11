@@ -14,9 +14,8 @@ on:
       - project.yml
       - VRT/Host/**
       - VRT/Tests/**
-      - NativeAcceptance/PrivateLiveTests/**
-      - Tests/fixtures/private_video/**
-      - Tests/fixtures/native_live_motion/**
+      - NativeAcceptance/**
+      - Tests/fixtures/**
       - VRT/UITests/**
       - VRT/Flows/**
       - VRT/environment.json
@@ -28,6 +27,7 @@ on:
       - scripts/apple/**
       - mise.toml
       - mise.lock
+      - .cargo/**
       - .python-version
       - .github/actions/setup-ci/**
       - .github/workflows/flow-review.yml
@@ -47,9 +47,8 @@ on:
       - project.yml
       - VRT/Host/**
       - VRT/Tests/**
-      - NativeAcceptance/PrivateLiveTests/**
-      - Tests/fixtures/private_video/**
-      - Tests/fixtures/native_live_motion/**
+      - NativeAcceptance/**
+      - Tests/fixtures/**
       - VRT/UITests/**
       - VRT/Flows/**
       - VRT/environment.json
@@ -61,6 +60,7 @@ on:
       - scripts/apple/**
       - mise.toml
       - mise.lock
+      - .cargo/**
       - .python-version
       - .github/actions/setup-ci/**
       - .github/workflows/flow-review.yml
@@ -115,6 +115,7 @@ jobs:
           path: ${{ runner.temp }}/flowreview/base
           key: ${{ steps.base.outputs.key }}
       - name: Capture head, and base when no capture of its inputs was saved
+        id: capture
         env:
           BASE_RESTORED: ${{ steps.restore-base.outputs.cache-hit }}
         run: |
@@ -128,8 +129,18 @@ jobs:
             capture . "$profile" head
             if [[ "$BASE_RESTORED" != true ]]; then capture base "$profile" base; fi
           done < "$RUNNER_TEMP/flowreview-profiles.txt"
+          if [[ "$BASE_RESTORED" != true ]]; then
+            verified=true
+            while IFS= read -r profile; do
+              echo "Checking base $profile before saving it"
+              cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+                verify VRT/Flows --trace "$RUNNER_TEMP/flowreview/base/$profile" || verified=false
+            done < "$RUNNER_TEMP/flowreview-profiles.txt"
+            echo "base-verified=$verified" >> "$GITHUB_OUTPUT"
+          fi
+      # Not a base that missed an arrival: later runs would keep reviewing against it.
       - name: Save the base captures for this pull request's later runs
-        if: steps.restore-base.outputs.cache-hit != 'true'
+        if: steps.capture.outputs.base-verified == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/flowreview/base
@@ -214,6 +225,16 @@ jobs:
           while IFS= read -r profile; do
             bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$profile" "$RUNNER_TEMP/flowreview/base/$profile"
           done < "$RUNNER_TEMP/flowreview-profiles.txt"
+      - name: Verify every capture before pull requests reuse it
+        if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          failed=0
+          while IFS= read -r profile; do
+            echo "Verifying $profile"
+            cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+              verify VRT/Flows --trace "$RUNNER_TEMP/flowreview/base/$profile" || failed=1
+          done < "$RUNNER_TEMP/flowreview-profiles.txt"
+          exit "$failed"
       - name: Save the captures
         if: steps.saved.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
