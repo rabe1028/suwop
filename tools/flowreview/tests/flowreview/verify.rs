@@ -1,4 +1,5 @@
 use crate::support::Flows;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -439,6 +440,73 @@ fn fails_an_arrival_that_misses_an_expectation_of_its_state() {
         "{}",
         text(&output.stdout)
     );
+}
+
+#[test]
+fn verifies_each_new_expectation_against_the_arrived_tree() {
+    let home = HOME
+        .replace("title: Home\n", "title: Home\nlanguage: ja\n")
+        .replace(
+            "identify: {all: [{id: detailScreen}]}}",
+            "identify: {all: [detailScreen]}, expect: [{label: {contains: 保存}}, \
+             {id: {prefix: appleVisibilityInspect-}}, {id: detailScreen, selected: true}]}",
+        );
+    let flows = Flows::with(&[("home.yaml", &home)]);
+    let capture = Capture::of(
+        &flows,
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (
+                ARRIVED,
+                Some(&["detailScreen", "appleVisibilityInspect-1234"]),
+            ),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    let file = capture.dir.join("trees/p01-1.json");
+    let mut tree: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    tree["root"]["children"][0]["label"] = json!("変更を保存しました");
+    tree["root"]["children"][0]["selected"] = json!(true);
+    fs::write(&file, tree.to_string()).unwrap();
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    assert!(text(&output.stdout).ends_with("3 arrivals passed\n"));
+
+    for (child, field, wrong, expectation) in [
+        (
+            0,
+            "label",
+            json!("変更しました"),
+            r#"{"label":{"contains":"保存"}}"#,
+        ),
+        (
+            1,
+            "id",
+            json!("other-appleVisibilityInspect-1234"),
+            r#"{"id":{"prefix":"appleVisibilityInspect-"}}"#,
+        ),
+        (
+            0,
+            "selected",
+            json!(false),
+            r#"{"id":"detailScreen","selected":true}"#,
+        ),
+    ] {
+        let mut wrong_tree = tree.clone();
+        wrong_tree["root"]["children"][child][field] = wrong;
+        fs::write(&file, wrong_tree.to_string()).unwrap();
+        let output = capture.verify(&flows);
+        let stdout = text(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{field}: {stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "FAIL p01 step 1: expected home/detail, arrived, reached home/detail, unmet expectation {expectation}\n"
+            )),
+            "{field}: {stdout}"
+        );
+        assert!(stdout.ends_with("1 of 3 arrivals failed\n"), "{stdout}");
+    }
 }
 
 #[test]

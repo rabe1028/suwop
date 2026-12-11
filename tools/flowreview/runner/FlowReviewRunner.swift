@@ -211,18 +211,82 @@ private struct Identify: Decodable {
     let none: [Matcher]
 }
 
+private enum StringMatcher: Codable, Equatable, CustomStringConvertible {
+    case exact(String)
+    case contains(String)
+    case prefix(String)
+
+    init(from decoder: any Decoder) throws {
+        let field = try decoder.singleValueContainer()
+        if let text = try? field.decode(String.self), !text.isEmpty {
+            self = .exact(text)
+            return
+        }
+        if let pattern = try? field.decode([String: String].self),
+           pattern.count == 1, let (key, text) = pattern.first, !text.isEmpty {
+            switch key {
+            case "contains":
+                self = .contains(text)
+                return
+            case "prefix":
+                self = .prefix(text)
+                return
+            default: break
+            }
+        }
+        throw DecodingError.dataCorruptedError(
+            in: field, debugDescription: "expected nonempty text or a map with one of contains and prefix"
+        )
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+        case let .exact(text): try text.encode(to: encoder)
+        case let .contains(text): try ["contains": text].encode(to: encoder)
+        case let .prefix(text): try ["prefix": text].encode(to: encoder)
+        }
+    }
+
+    var description: String {
+        switch self {
+        case let .exact(text): text
+        case let .contains(text): "{contains: \(text)}"
+        case let .prefix(text): "{prefix: \(text)}"
+        }
+    }
+
+    func matches(_ candidate: String?) -> Bool {
+        guard let candidate else { return false }
+        switch self {
+        case let .exact(text): return candidate.utf8.elementsEqual(text.utf8)
+        case let .contains(text): return candidate.range(of: text, options: .literal) != nil
+        case let .prefix(text): return candidate.range(of: text, options: [.literal, .anchored]) != nil
+        }
+    }
+
+    func predicate(for key: String) -> NSPredicate {
+        switch self {
+        case let .exact(text): NSPredicate(format: "%K == %@", key, text)
+        case let .contains(text): NSPredicate(format: "%K CONTAINS %@", key, text)
+        case let .prefix(text): NSPredicate(format: "%K BEGINSWITH %@", key, text)
+        }
+    }
+}
+
 private struct Matcher: Codable, Equatable, CustomStringConvertible {
-    let id: String?
+    let id: StringMatcher?
     let role: String?
-    let label: String?
-    let value: String?
+    let label: StringMatcher?
+    let value: StringMatcher?
     let enabled: Bool?
     let hittable: Bool?
+    let selected: Bool?
 
     var description: String {
         let fields: [(String, String?)] = [
-            ("id", id), ("role", role), ("label", label), ("value", value),
+            ("id", id?.description), ("role", role), ("label", label?.description), ("value", value?.description),
             ("enabled", enabled.map(String.init)), ("hittable", hittable.map(String.init)),
+            ("selected", selected.map(String.init)),
         ]
         return "{" + fields.compactMap { key, value in value.map { "\(key): \($0)" } }.joined(separator: ", ") + "}"
     }
@@ -425,20 +489,21 @@ private struct Element: Encodable, Equatable {
 
 private extension Matcher {
     func describes(_ element: Element) -> Bool {
-        (id == nil || element.id == id) && (role == nil || element.role == role)
-            && (label == nil || element.label == label) && (value == nil || element.value == value)
+        (id?.matches(element.id) ?? true) && (role == nil || element.role == role)
+            && (label?.matches(element.label) ?? true) && (value?.matches(element.value) ?? true)
             && (enabled == nil || element.enabled == enabled)
+            && (selected == nil || element.selected == selected)
     }
 
     @MainActor func query(in app: XCUIApplication) -> XCUIElementQuery {
         let elements = app.descendants(matching: role.flatMap(Roles.type(named:)) ?? .any)
-        let conditions: [(String, Any)] = [
-            id.map { ("identifier == %@", $0) }, label.map { ("label == %@", $0) },
-            value.map { ("value == %@", $0) }, enabled.map { ("enabled == %@", NSNumber(value: $0)) },
+        let conditions = [
+            id?.predicate(for: "identifier"), label?.predicate(for: "label"), value?.predicate(for: "value"),
+            enabled.map { NSPredicate(format: "enabled == %@", NSNumber(value: $0)) },
+            selected.map { NSPredicate(format: "isSelected == %@", NSNumber(value: $0)) },
         ].compactMap(\.self)
         guard !conditions.isEmpty else { return elements }
-        let format = conditions.map(\.0).joined(separator: " AND ")
-        return elements.matching(NSPredicate(format: format, argumentArray: conditions.map(\.1)))
+        return elements.matching(NSCompoundPredicate(andPredicateWithSubpredicates: conditions))
     }
 
     @MainActor func first(in app: XCUIApplication, defaultHittable: Bool? = nil) -> XCUIElement? {

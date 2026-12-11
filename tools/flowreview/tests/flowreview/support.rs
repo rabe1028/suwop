@@ -1,6 +1,6 @@
 use flowreview::diagnostic::{Diagnostic, Problem};
 use flowreview::model::{
-    ContextId, Matcher, MatcherFields, Position, Profile, ProfileId, Role, Spec,
+    ContextId, Matcher, MatcherFields, Position, Profile, ProfileId, Role, Spec, StringMatcher,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ pub fn locate(text: &str, token: &str) -> Position {
 
 pub fn id(id: &str) -> Matcher {
     Matcher::try_from(MatcherFields {
-        id: Some(id.to_owned()),
+        id: Some(StringMatcher::Exact(id.to_owned())),
         ..MatcherFields::default()
     })
     .unwrap()
@@ -123,7 +123,7 @@ pub fn id(id: &str) -> Matcher {
 pub fn labelled(role: Role, label: &str) -> Matcher {
     Matcher::try_from(MatcherFields {
         role: Some(role),
-        label: Some(label.to_owned()),
+        label: Some(StringMatcher::Exact(label.to_owned())),
         ..MatcherFields::default()
     })
     .unwrap()

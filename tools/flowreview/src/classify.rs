@@ -103,13 +103,21 @@ fn contains(element: &Element, matcher: &Matcher) -> bool {
 fn describes(matcher: &Matcher, element: &Element) -> bool {
     matcher
         .id()
-        .is_none_or(|id| element.id.as_deref() == Some(id))
+        .is_none_or(|id| element.id.as_deref().is_some_and(|text| id.matches(text)))
         && matcher.role().is_none_or(|role| element.role == role)
-        && matcher.label().is_none_or(|label| element.label == label)
         && matcher
-            .value()
-            .is_none_or(|value| element.value.as_deref() == Some(value))
+            .label()
+            .is_none_or(|label| label.matches(&element.label))
+        && matcher.value().is_none_or(|value| {
+            element
+                .value
+                .as_deref()
+                .is_some_and(|text| value.matches(text))
+        })
         && matcher
             .enabled()
             .is_none_or(|enabled| element.enabled == enabled)
+        && matcher
+            .selected()
+            .is_none_or(|selected| element.selected == selected)
 }
