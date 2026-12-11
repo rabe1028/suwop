@@ -12,6 +12,7 @@ This plan builds flowreview as described in [design.md](design.md). Each pull re
 | 4. Review page | `claude/flowreview-review` | PR 1, and PR 2 for captions | `tools/flowreview/src/{graph,diff,layout,render}.rs`, `tools/flowreview/viewer/**` |
 | 5. CI and pilot removal | `claude/flowreview-ci` | PR 3, PR 4 | `.github/workflows/**`, `experiments/video-flow/**`, `tools/flowreview/{src,tests,docs}/**`, `scripts/vrt/**`, `scripts/README.md`, `Makefile` |
 | 6. Profiles side by side | `claude/flowreview-profiles` | PR 5 | `tools/flowreview/**`, `VRT/Flows/profiles.yaml`, `Makefile`, `.github/workflows/flow-review.yml` |
+| 7. Saved base captures | `claude/flowreview-base-cache` | PR 6 | `tools/flowreview/docs/**`, `scripts/vrt/**`, `.github/workflows/flow-review.yml` |
 
 PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because PR 1 defines the trace types.
 
@@ -76,3 +77,11 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 - [x] Verification, live: one hosted workflow run produces the `flow-review` artifact. Evidence: the Flow review run of #245 at ee3b58f captured base and head with all three profiles in one job and uploaded one `flow-review` artifact. Its page holds all three profiles, each comparing main at 8c8f1f3 with the pull request's merge at 0d33ca7, and each reviewed all 6 states and 8 transitions as same, as expected for a change that leaves the app alone.
 - [x] Builds, after the profile review: review compares a profile's base and head only when both record one `runner_sha`, and refuses a shared `runner_sha` that ends in `-dirty`. Evidence: `review_compares_a_pair_only_from_one_runner_build_with_its_content` in `tests/flowreview/review.rs` fails with either check removed. The three-profile traces of the PIN header rename, all captured with one runner at 982ae8d, still review.
 - [x] Builds, after the profile review: tree changes list every change other than a frame first and frame changes last. Evidence: on the AX3 PIN screen of that review, the header's removed and added text came 37th and 38th, after 36 of the 37 frame changes, and now come first. `tree_fields_and_anonymous_siblings` fails without the order.
+
+## PR 7. Saved base captures
+
+- [x] Builds: a pull request reviews against base traces that main saved for the same app and runner inputs, and captures base only when none are saved. The capture stamps `runner_sha` with the runner inputs' digest, so such a pair passes review's runner check. Evidence: `scripts/vrt/tests/test_flowreview_inputs.py` shows that equal inputs get one name in any commit, that edited, new, deleted, moved, and newly present inputs change it, that other files and ignored files do not, that the checkout's index is left alone, and that the workflow's two path filters equal the inputs.
+- [x] Verification, before the change: a base from another hosted job reviews like a base from the same job. Evidence: the Flow review runs of #252 at f0e70d8 and #253 at 68fe80e captured one app, since nothing under the app or runner inputs changed from e6bbd24 to 961d53c. Reviewing each job's base against its own head and against the other job's base and head, with `runner_sha` set equal in copies, gave the same result: 14 of 14 items same in every profile, except `library/menu` and the transition into it in `iphone-ax3-ja` and `iphone-default-ja`. There, one capture in each profile, both from #253's job, caught the menu after its scroll indicator had faded, 9,936 and 11,228 pixels with a channel difference of up to 128. That screen also changed within #253's own review.
+- [ ] Verification, live: a later run of one pull request restores the base its first run saved and skips the base capture.
+- [ ] Verification, live: a push to main saves its captures, and the next pull request restores them.
+- [ ] Builds: `library/menu` captures the same pixels every time, by waiting out the scroll indicator or masking it.
