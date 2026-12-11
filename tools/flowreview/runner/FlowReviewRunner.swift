@@ -61,29 +61,35 @@ final class FlowReviewRunner: XCTestCase {
         for (index, step) in path.steps.enumerated() {
             guard !stopped else {
                 let arrival = Arrival(outcome: .notRun, snapshot: nil, forbiddenTree: nil)
-                steps.append(StepTrace(edge: step.edge, reach: [], arrival: arrival))
+                steps.append(StepTrace(edge: step.edge, reach: [], waitTrees: nil, arrival: arrival))
                 continue
             }
             let name = "\(path.id)-\(index + 1)"
-            let (reach, failure) = perform(step.actions, in: app)
+            let (reach, waitTrees, failure) = try perform(step.actions, screen: screen, name: name)
             let arrival = if let failure {
                 try Arrival(outcome: failure, snapshot: screen.capture(name), forbiddenTree: nil)
             } else {
                 try screen.arrive(at: step.arrive, forbid: step.forbid, timeout: Timeout.step, name: name)
             }
             stopped = arrival.outcome != .arrived
-            steps.append(StepTrace(edge: step.edge, reach: reach, arrival: arrival))
+            steps.append(StepTrace(
+                edge: step.edge, reach: reach, waitTrees: waitTrees.isEmpty ? nil : waitTrees, arrival: arrival
+            ))
         }
         app.terminate()
         return PathTrace(id: path.id, entry: path.entry, launch: launch, steps: steps)
     }
 
-    @MainActor private func perform(_ actions: [Action], in app: XCUIApplication) -> ([Reach], Outcome?) {
+    @MainActor private func perform(
+        _ actions: [Action], screen: Screen, name: String
+    ) throws -> ([Reach], [Int: String], Outcome?) {
         var reach: [Reach] = []
-        let driver = Driver(app: app)
+        var waitTrees: [Int: String] = [:]
+        let driver = Driver(screen: screen)
         for (index, action) in actions.enumerated() {
+            var waitTree: Tree?
             actionIssues = []
-            let result = Result { try driver.run(action) }
+            let result = Result { try driver.run(action) { waitTree = $0 } }
             let issues = actionIssues ?? []
             actionIssues = nil
             switch result {
@@ -91,13 +97,18 @@ final class FlowReviewRunner: XCTestCase {
                 if let tactic {
                     reach.append(Reach(action: index, tactic: tactic))
                 }
+                if let waitTree {
+                    let file = "trees/\(name)-wait\(index).json"
+                    try screen.output.write(waitTree, to: file)
+                    waitTrees[index] = file
+                }
             case .success:
-                return (reach, .actionFailed(action: index, message: issues.joined(separator: "; ")))
+                return (reach, waitTrees, .actionFailed(action: index, message: issues.joined(separator: "; ")))
             case let .failure(error):
-                return (reach, .actionFailed(action: index, message: "\(error)"))
+                return (reach, waitTrees, .actionFailed(action: index, message: "\(error)"))
             }
         }
-        return (reach, nil)
+        return (reach, waitTrees, nil)
     }
 }
 
@@ -302,10 +313,10 @@ private enum Action: Decodable {
     case type(Matcher, text: String)
     case swipe(Direction, on: Matcher?)
     case back
-    case wait(Matcher, present: Bool)
+    case wait(Matcher, present: Bool, hasChecks: Bool)
 
     private enum Key: String, CodingKey {
-        case kind, target, text, direction, on, present
+        case kind, target, text, direction, on, present, forbid, expect
     }
 
     init(from decoder: any Decoder) throws {
@@ -323,9 +334,12 @@ private enum Action: Decodable {
             )
         case "back": self = .back
         case "wait":
+            let forbid = try fields.decodeIfPresent([Matcher].self, forKey: .forbid) ?? []
+            let expect = try fields.decodeIfPresent([Matcher].self, forKey: .expect) ?? []
             self = try .wait(
                 fields.decode(Matcher.self, forKey: .target),
-                present: fields.decode(Bool.self, forKey: .present)
+                present: fields.decode(Bool.self, forKey: .present),
+                hasChecks: !forbid.isEmpty || !expect.isEmpty
             )
         case let kind:
             throw DecodingError.dataCorruptedError(
@@ -361,6 +375,7 @@ private struct PathTrace: Encodable {
 private struct StepTrace: Encodable {
     let edge: Edge
     let reach: [Reach]
+    let waitTrees: [Int: String]?
     let arrival: Arrival
 }
 
@@ -426,6 +441,10 @@ private struct ProbeResult: Encodable {
     let matcher: Matcher
     let matched: Int
     let hittable: Int
+
+    func matches(_ wanted: Bool) -> Bool {
+        wanted ? hittable > 0 : matched > hittable
+    }
 }
 
 private struct Frame: Encodable, Equatable {
@@ -610,6 +629,19 @@ private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
         return snapshot
     }
 
+    func wait(for target: Matcher, present: Bool) -> Tree? {
+        var evidence: Tree?
+        _ = poll(Timeout.step) {
+            guard let root = tree() else { return false }
+            let probe = target.hittable.map { _ in target.probe(in: app) }
+            let matched = target.hittable.flatMap { probe?.matches($0) } ?? root.contains(target)
+            guard matched == present else { return false }
+            evidence = Tree(root: root, probes: probe.map { [$0] } ?? [])
+            return true
+        }
+        return evidence
+    }
+
     private func tree(observe: (Element) -> Void = { _ in }) -> Element? {
         guard let snapshot = try? app.snapshot() else { return nil }
         let root = Element(snapshot)
@@ -620,8 +652,7 @@ private func flag(_ key: String, _ wanted: Bool) -> NSPredicate {
     private func holds(_ identify: Identify, in tree: Element) -> Bool {
         let present = { (matcher: Matcher) in
             guard let wanted = matcher.hittable else { return tree.contains(matcher) }
-            let probe = matcher.probe(in: app)
-            return wanted ? probe.hittable > 0 : probe.matched > probe.hittable
+            return matcher.probe(in: app).matches(wanted)
         }
         return identify.all.allSatisfy(present) && (identify.any.isEmpty || identify.any.contains(where: present))
             && !identify.none.contains(where: present)
@@ -666,9 +697,13 @@ private struct RunnerFailure: Error, CustomStringConvertible {
 }
 
 @MainActor private struct Driver {
-    let app: XCUIApplication
+    let screen: Screen
 
-    func run(_ action: Action) throws -> Tactic? {
+    private var app: XCUIApplication {
+        screen.app
+    }
+
+    func run(_ action: Action, recordWait: (Tree) -> Void) throws -> Tactic? {
         switch action {
         case let .tap(target):
             let (element, tactic) = try reachable(target)
@@ -685,11 +720,16 @@ private struct RunnerFailure: Error, CustomStringConvertible {
         case .back:
             back()
             return nil
-        case let .wait(target, present):
-            guard poll(Timeout.step, until: { (target.first(in: app) != nil) == present }) else {
-                throw RunnerFailure(description: "\(target) is still \(present ? "absent" : "present")")
+        case let .wait(target, present, hasChecks):
+            if hasChecks {
+                if let evidence = screen.wait(for: target, present: present) {
+                    recordWait(evidence)
+                    return nil
+                }
+            } else if poll(Timeout.step, until: { (target.first(in: app) != nil) == present }) {
+                return nil
             }
-            return nil
+            throw RunnerFailure(description: "\(target) is still \(present ? "absent" : "present")")
         }
     }
 

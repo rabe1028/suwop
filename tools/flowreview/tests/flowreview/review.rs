@@ -855,6 +855,41 @@ const REVIEW_ARGS: &[&str] = &[
 ];
 
 #[test]
+fn review_marks_a_wait_check_failure_as_a_failing_arrival() {
+    let flow = FLOW.replace("do: []", "do: [{wait: preview, forbid: [staleRaster]}]");
+    let f = Flows::with(&[("library.yaml", &flow)]);
+    let mut open = step("Open", "photo", &arrival("photo"));
+    open["wait_trees"] = json!({"0": "trees/p01-1-wait0.json"});
+    let paths = [path(&[open])];
+    for (side, children) in [
+        ("base", json!([])),
+        ("head", json!([element("staleRaster", "Stale")])),
+    ] {
+        trace(&f, &f.file(side), "Same", &paths);
+        let mut preview = element("preview", "Preview");
+        preview["children"] = children;
+        fs::create_dir_all(f.file(&format!("{side}/trees"))).unwrap();
+        fs::write(
+            f.file(&format!("{side}/trees/p01-1-wait0.json")),
+            json!({"root": preview, "probes": []}).to_string(),
+        )
+        .unwrap();
+    }
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    assert_eq!(data["base"]["checks"][1]["passed"], true);
+    assert_eq!(data["head"]["checks"][1]["passed"], false);
+    assert_eq!(data["states"][1]["difference"]["status"], "same");
+    assert_eq!(
+        data["head"]["checks"][1]["wait_failures"],
+        json!([{
+            "action": 0, "problem": "forbidden element", "matcher": {"id": "staleRaster"},
+            "tree": "trees/p01-1-wait0.json"
+        }])
+    );
+}
+
+#[test]
 fn review_marks_an_arrival_with_a_forbidden_element_as_failing() {
     let flow = FLOW.replace(
         "identify: {all: [photo]}",

@@ -743,5 +743,9 @@ pub enum Action {
     Wait {
         target: Matcher,
         present: bool,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        forbid: Vec<Matcher>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        expect: Vec<Matcher>,
     },
 }

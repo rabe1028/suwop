@@ -218,6 +218,8 @@ function checkRow(c) {
     row.append(el("p", "Unmet expectation · " + JSON.stringify(m), "fail"));
   for (const { matcher, tree } of c.forbidden_elements)
     row.append(el("p", "Forbidden element · " + JSON.stringify(matcher) + " in " + tree, "fail"));
+  for (const { action, matcher, tree, problem } of c.wait_failures)
+    row.append(el("p", "Wait action " + action + " · " + problem + " " + JSON.stringify(matcher) + " in " + tree, "fail"));
   if (c.screenshot_settled === false)
     row.append(el("p", "screenshot did not settle", "secondary"));
   return row;
