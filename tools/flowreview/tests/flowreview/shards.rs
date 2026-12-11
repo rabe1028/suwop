@@ -75,7 +75,7 @@ struct Capture {
 
 impl Capture {
     fn new() -> Self {
-        let flows = Flows::with(&[("branch.yaml", &branches(2))]);
+        let flows = Flows::with(&[("branch.yaml", &branches(4))]);
         let output = flowreview("plan")
             .arg(flows.dir())
             .args(["--profile", "phone"])
@@ -99,25 +99,34 @@ impl Capture {
                 }],
             })
         }).collect();
-        assert_eq!(paths.len(), 2);
-        let traces = paths
-            .iter()
-            .map(|path| {
+        assert_eq!(paths.len(), 4);
+        let traces = (0..2)
+            .map(|index| {
                 json!({
                     "version": 1, "plan_digest": hex_digest(&output.stdout),
                     "provenance": {
                         "app_sha": "app", "runner_sha": "runner",
                         "toolchain": plan["toolchain"], "profile": "phone",
                     },
-                    "paths": [path],
+                    "paths": paths.iter().skip(index).step_by(2).collect::<Vec<_>>(),
                 })
             })
             .collect();
-        Self {
+        let capture = Self {
             flows,
             traces,
             paths,
+        };
+        for (index, path) in capture.paths.iter().enumerate() {
+            for file in evidence_files(path) {
+                let from = capture
+                    .flows
+                    .file(&format!("shard{}/{file}", index % 2 + 1));
+                fs::create_dir_all(from.parent().unwrap()).unwrap();
+                fs::write(from, file).unwrap();
+            }
         }
+        capture
     }
 
     fn run(&self) -> Output {
@@ -126,8 +135,8 @@ impl Capture {
             .arg(self.flows.dir())
             .arg("phone")
             .arg(self.flows.file("whole"));
-        for (index, trace) in self.traces.iter().enumerate().rev() {
-            let shard = self.flows.file(&format!("shard{index}"));
+        for (index, trace) in self.traces.iter().enumerate() {
+            let shard = self.flows.file(&format!("shard{}", index + 1));
             fs::create_dir_all(&shard).unwrap();
             fs::write(shard.join("trace.json"), serde_json::to_vec(trace).unwrap()).unwrap();
             command.arg(shard);
@@ -135,51 +144,51 @@ impl Capture {
         command.output().unwrap()
     }
 
-    fn rejects(&self, message: &str) {
+    fn rejects(&self, messages: &[&str]) {
         let output = self.run();
-        assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(message), "{stderr}");
+        assert!(!output.status.success(), "merge unexpectedly succeeded");
+        for message in messages {
+            assert!(stderr.contains(message), "{stderr}");
+        }
         assert!(!self.flows.file("whole/trace.json").exists());
     }
+}
+
+fn evidence_files(path: &Value) -> [&str; 4] {
+    [
+        &path["launch"]["snapshot"]["shot"],
+        &path["launch"]["snapshot"]["tree"],
+        &path["launch"]["forbidden_tree"],
+        &path["steps"][0]["wait_trees"]["0"],
+    ]
+    .map(|file| file.as_str().unwrap())
 }
 
 #[test]
 fn merges_version_one_traces_and_evidence_in_plan_order() {
     let capture = Capture::new();
-    let mut evidence = Vec::new();
-    for (index, path) in capture.paths.iter().enumerate() {
-        for file in [
-            &path["launch"]["snapshot"]["shot"],
-            &path["launch"]["snapshot"]["tree"],
-            &path["launch"]["forbidden_tree"],
-            &path["steps"][0]["wait_trees"]["0"],
-        ] {
-            let file = file.as_str().unwrap();
-            let from = capture.flows.file(&format!("shard{index}/{file}"));
-            fs::create_dir_all(from.parent().unwrap()).unwrap();
-            fs::write(from, file).unwrap();
-            evidence.push(file);
-        }
-    }
+    fs::write(capture.flows.file("shard1/trees/unused.json"), "unused").unwrap();
+    fs::write(capture.flows.file("shard2/shots/p01-0.png"), "wrong shard").unwrap();
     success(&capture.run());
     let mut expected = capture.traces[0].clone();
     expected["paths"] = json!(capture.paths);
     let merged = fs::read(capture.flows.file("whole/trace.json")).unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&merged).unwrap(), expected);
-    for file in evidence {
+    for file in capture.paths.iter().flat_map(evidence_files) {
         assert_eq!(
             fs::read_to_string(capture.flows.file("whole").join(file)).unwrap(),
             file
         );
     }
+    assert!(!capture.flows.file("whole/trees/unused.json").exists());
 }
 
 #[test]
 fn rejects_a_shard_with_another_plan_digest() {
     let mut capture = Capture::new();
     capture.traces[1]["plan_digest"] = json!("another-plan");
-    capture.rejects("plan digest");
+    capture.rejects(&["plan digest"]);
 }
 
 #[test]
@@ -189,21 +198,72 @@ fn rejects_a_path_in_two_shards() {
         .as_array_mut()
         .unwrap()
         .push(capture.paths[0].clone());
-    capture.rejects("duplicate path");
+    capture.rejects(&["Flow phone shard 2/2", r#"unexpected paths ["p01"]"#]);
 }
 
 #[test]
 fn rejects_a_missing_path() {
     let mut capture = Capture::new();
     capture.traces[0]["paths"] = json!([]);
-    capture.rejects("missing path");
+    capture.rejects(&["Flow phone shard 1/2", r#"Missing paths ["p01", "p03"]"#]);
+}
+
+#[test]
+fn rejects_a_full_trace_followed_by_an_empty_shard() {
+    let mut capture = Capture::new();
+    capture.traces[0]["paths"] = json!(capture.paths);
+    capture.traces[1]["paths"] = json!([]);
+    for file in capture
+        .paths
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .flat_map(evidence_files)
+    {
+        fs::rename(
+            capture.flows.file(&format!("shard2/{file}")),
+            capture.flows.file(&format!("shard1/{file}")),
+        )
+        .unwrap();
+    }
+    capture.rejects(&["Flow phone shard 1/2", r#"unexpected paths ["p02", "p04"]"#]);
+}
+
+#[test]
+fn rejects_shard_paths_out_of_plan_order() {
+    let mut capture = Capture::new();
+    capture.traces[0]["paths"].as_array_mut().unwrap().reverse();
+    capture.rejects(&["Flow phone shard 1/2", r#"recorded ["p03", "p01"]"#]);
+}
+
+#[test]
+fn rejects_a_wait_tree_present_only_in_another_shard() {
+    let capture = Capture::new();
+    let file = "trees/p01-1-wait0.json";
+    fs::rename(
+        capture.flows.file(&format!("shard1/{file}")),
+        capture.flows.file(&format!("shard2/{file}")),
+    )
+    .unwrap();
+    capture.rejects(&["shard1/trees/p01-1-wait0.json"]);
+}
+
+#[test]
+fn rejects_a_screenshot_present_only_in_another_shard() {
+    let capture = Capture::new();
+    fs::rename(
+        capture.flows.file("shard1/shots/p01-0.png"),
+        capture.flows.file("shard2/shots/p01-0.png"),
+    )
+    .unwrap();
+    capture.rejects(&["shard1/shots/p01-0.png"]);
 }
 
 #[test]
 fn rejects_shards_from_different_app_revisions() {
     let mut capture = Capture::new();
     capture.traces[1]["provenance"]["app_sha"] = json!("other-app");
-    capture.rejects("inconsistent shard provenance");
+    capture.rejects(&["inconsistent shard provenance"]);
 }
 
 #[test]

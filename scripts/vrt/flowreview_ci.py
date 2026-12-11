@@ -100,13 +100,29 @@ def report_head(counts, traces):
         add_summary(f"Missing head traces: {', '.join(missing)}.")
 
 
-def merge_traces(counts, shards, traces, verify):
+def merge_traces(counts, shards, traces, artifact_prefix, verify):
+    sources = {
+        profile: [shards / f"{artifact_prefix}-{profile}-{shard}" for shard in range(1, count + 1)]
+        for profile, count in counts.items()
+    }
+    expected = {source for profile_sources in sources.values() for source in profile_sources}
+    try:
+        downloaded = set(shards.iterdir())
+    except FileNotFoundError:
+        downloaded = set()
+    missing = sorted(
+        source.name for source in expected if not source.is_dir() or source.is_symlink()
+    )
+    extra = sorted(source.name for source in downloaded - expected)
+    if missing or extra:
+        raise SystemExit(f"Flow shard artifacts: missing {missing}, unexpected {extra}")
+
     failures = []
-    for profile, count in counts.items():
+    for profile, profile_sources in sources.items():
         destination = str(traces / profile)
-        sources = [str(shards / profile / str(shard)) for shard in range(1, count + 1)]
         merged = subprocess.run(  # noqa: S603
-            [*FLOWREVIEW, "merge", FLOWS, profile, destination, *sources], check=False
+            [*FLOWREVIEW, "merge", FLOWS, profile, destination, *map(str, profile_sources)],
+            check=False,
         )
         if merged.returncode != 0:
             failures.append(f"{profile} (merge)")
@@ -192,6 +208,7 @@ def main():
     merge = subparsers.add_parser("merge")
     merge.add_argument("shards", type=Path)
     merge.add_argument("traces", type=Path)
+    merge.add_argument("--artifact-prefix", required=True)
     merge.add_argument("--verify", action="store_true")
     review = subparsers.add_parser("review")
     review.add_argument("artifact", type=Path)
@@ -222,7 +239,7 @@ def main():
         return
 
     if args.command == "merge":
-        merge_traces(counts, args.shards, args.traces, args.verify)
+        merge_traces(counts, args.shards, args.traces, args.artifact_prefix, args.verify)
         return
 
     if args.command == "key":

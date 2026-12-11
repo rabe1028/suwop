@@ -2,7 +2,7 @@ use flowreview::model::{ProfileId, Spec};
 use flowreview::plan::{self, Plan};
 use flowreview::sha256::hex_digest;
 use flowreview::spec;
-use flowreview::trace::Trace;
+use flowreview::trace::{PathTrace, Trace};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::cmp::Reverse;
@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::Write;
+use std::iter;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ARRIVAL_CAP: usize = 30;
 
@@ -115,17 +116,21 @@ pub fn check(args: &[String], out: &mut dyn Write) -> Result<(), Box<dyn Error>>
 }
 
 pub fn merge(args: &[String]) -> Result<(), Box<dyn Error>> {
-    let [flows, profile, out, _, ..] = args else {
-        return Err("usage: flowreview merge <flows> <profile> <out> <shard-dir>...".into());
+    let usage = "usage: flowreview merge <flows> <profile> <out> <shard-dir>... (in shard order)";
+    let [flows, profile, out, shards @ ..] = args else {
+        return Err(usage.into());
     };
-    let shards = &args[3..];
+    let count = NonZeroUsize::new(shards.len()).ok_or(usage)?;
     let spec = spec::load(Path::new(flows)).map_err(diagnostics)?;
     let plan = full_plan(&spec, profile)?;
+    let assignments = split(plan.paths.iter().map(|path| path.steps.len()), count);
     let digest = hex_digest(&plan::render(&plan)?);
     let mut provenance = None;
     let mut paths = BTreeMap::new();
-    for shard in shards {
-        let file = Path::new(shard).join("trace.json");
+    let mut evidence = BTreeMap::new();
+    for (index, (shard, (_, indices))) in shards.iter().zip(assignments).enumerate() {
+        let shard = Path::new(shard);
+        let file = shard.join("trace.json");
         let bytes = fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
         let trace: Trace = serde_json::from_slice(&bytes)
             .map_err(|error| format!("{}: {error}", file.display()))?;
@@ -145,60 +150,95 @@ pub fn merge(args: &[String]) -> Result<(), Box<dyn Error>> {
             return Err(format!("{}: inconsistent shard provenance", file.display()).into());
         }
         provenance = Some(trace.provenance);
-        for path in trace.paths {
-            let id = path.id.clone();
-            if paths.insert(id.clone(), path).is_some() {
-                return Err(format!("duplicate path {id} in {shard}").into());
-            }
+        let expected: Vec<_> = indices.iter().map(|&i| &plan.paths[i].id).collect();
+        let recorded: Vec<_> = trace.paths.iter().map(|path| &path.id).collect();
+        if expected != recorded {
+            let missing: Vec<_> = expected
+                .iter()
+                .filter(|id| !recorded.contains(id))
+                .collect();
+            let unexpected: Vec<_> = recorded
+                .iter()
+                .filter(|id| !expected.contains(id))
+                .collect();
+            return Err(format!(
+                "Flow {profile} shard {}/{count}: expected paths {expected:?}, recorded {recorded:?}. Missing paths {missing:?}, unexpected paths {unexpected:?}",
+                index + 1,
+            )
+            .into());
         }
-    }
-    let ordered = plan
-        .paths
-        .iter()
-        .map(|path| {
-            paths
-                .remove(&path.id)
-                .ok_or_else(|| format!("missing path {}", path.id))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some((id, _)) = paths.first_key_value() {
-        return Err(format!("unexpected path {id}").into());
+        collect_evidence(shard, &trace.paths, &mut evidence)?;
+        paths.extend(indices.into_iter().zip(trace.paths));
     }
     let trace = Trace {
         version: 1,
         plan_digest: digest,
         provenance: provenance.ok_or("missing shard provenance")?,
-        paths: ordered,
+        paths: paths.into_values().collect(),
     };
-    write_trace(Path::new(out), shards, &trace)
+    write_trace(Path::new(out), evidence, &trace)
 }
 
-fn write_trace(out: &Path, shards: &[String], trace: &Trace) -> Result<(), Box<dyn Error>> {
+fn collect_evidence(
+    shard: &Path,
+    paths: &[PathTrace],
+    evidence: &mut BTreeMap<PathBuf, PathBuf>,
+) -> Result<(), Box<dyn Error>> {
+    let root = shard.canonicalize()?;
+    let mut record = |file: &str| -> Result<(), Box<dyn Error>> {
+        let relative = Path::new(file);
+        let source = root.join(relative);
+        if relative.file_name().is_none()
+            || ![Path::new("shots"), Path::new("trees")]
+                .iter()
+                .any(|folder| relative.parent() == Some(*folder))
+        {
+            return Err(format!("invalid evidence path {}", source.display()).into());
+        }
+        let resolved = source
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", shard.join(relative).display()))?;
+        if resolved != source || !resolved.is_file() {
+            return Err(format!("invalid evidence {}", source.display()).into());
+        }
+        if let Some(previous) = evidence.insert(relative.to_owned(), resolved)
+            && previous != source
+        {
+            return Err(format!("duplicate evidence {}", source.display()).into());
+        }
+        Ok(())
+    };
+    for path in paths {
+        for arrival in iter::once(&path.launch).chain(path.steps.iter().map(|step| &step.arrival)) {
+            if let Some(snapshot) = &arrival.snapshot {
+                record(&snapshot.shot)?;
+                record(&snapshot.tree)?;
+            }
+            if let Some(tree) = &arrival.forbidden_tree {
+                record(tree)?;
+            }
+        }
+        for tree in path.steps.iter().flat_map(|step| step.wait_trees.values()) {
+            record(tree)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_trace(
+    out: &Path,
+    evidence: BTreeMap<PathBuf, PathBuf>,
+    trace: &Trace,
+) -> Result<(), Box<dyn Error>> {
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
     fs::create_dir(out)?;
     for folder in ["shots", "trees"] {
-        let destination = out.join(folder);
-        fs::create_dir(&destination)?;
-        for shard in shards {
-            let source = Path::new(shard).join(folder);
-            if !source.try_exists()? {
-                continue;
-            }
-            for entry in fs::read_dir(source)? {
-                let entry = entry?;
-                let target = destination.join(entry.file_name());
-                if !entry.file_type()?.is_file() || target.try_exists()? {
-                    return Err(format!(
-                        "invalid or duplicate evidence {}",
-                        entry.path().display()
-                    )
-                    .into());
-                }
-                fs::copy(entry.path(), target)?;
-            }
-        }
+        fs::create_dir(out.join(folder))?;
+    }
+    for (relative, source) in evidence {
+        fs::copy(source, out.join(relative))?;
     }
     let pending = out.join("trace.tmp");
     fs::write(&pending, serde_json::to_vec_pretty(trace)?)?;
