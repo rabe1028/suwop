@@ -92,8 +92,7 @@ def require_identity(products):
     require(manifest == identity(), "Products were built from another source or environment")
 
 
-def prepare_vrt(products, artifacts, output_name=None):
-    """Point the prebuilt VRT run at this lane's baselines and artifacts; never record."""
+def vrt_run(products, artifacts, *, locale=None):
     require_identity(products)
     path = xctestrun(products, "SuwopVRT")
     run = plistlib.loads(path.read_bytes())
@@ -108,10 +107,28 @@ def prepare_vrt(products, artifacts, output_name=None):
         environment = target.get("EnvironmentVariables", {})
         require(set(VRT_ENVIRONMENT) <= set(environment), "xctestrun lacks the VRT environment")
         environment.update(values)
+        if locale is not None:
+            target["TestLanguage"], target["TestRegion"] = locale
+    return path, plistlib.dumps(run)
+
+
+def prepare_vrt(products, artifacts, output_name=None):
+    """Point the prebuilt VRT run at this lane's baselines and artifacts; never record."""
+    path, data = vrt_run(products, artifacts)
     if output_name:
         path = path.with_name(output_name)
-    path.write_bytes(plistlib.dumps(run))
+    path.write_bytes(data)
     return path
+
+
+def prepare_flow(products, artifacts, language, region):
+    path, data = vrt_run(products, artifacts, locale=(language, region))
+    # Not in the capture artifacts directory: __TESTROOT__ is relative to the xctestrun file.
+    with tempfile.NamedTemporaryFile(
+        prefix="flow-review-", suffix=".xctestrun", dir=path.parent, delete=False
+    ) as run:
+        run.write(data)
+        return Path(run.name)
 
 
 def prepare_photokit(products):
@@ -151,13 +168,15 @@ def main():
         stage(Path(args[0]), defer_photokit=operation == "stage-vrt")
     elif operation == "prepare-vrt":
         print(prepare_vrt(Path(args[0]), Path(args[1]), *args[2:]))
+    elif operation == "prepare-flow":
+        print(prepare_flow(Path(args[0]), Path(args[1]), *args[2:]))
     elif operation == "prepare-photokit":
         print("\n".join(str(path) for path in prepare_photokit(Path(args[0]))))
     elif operation == "prepare-photokit-rust":
         prepare_photokit_rust(Path(args[0]))
     else:
         raise ValueError(
-            "Usage: simulator_products.py stage|stage-vrt|prepare-vrt|"
+            "Usage: simulator_products.py stage|stage-vrt|prepare-vrt|prepare-flow|"
             "prepare-photokit|prepare-photokit-rust"
         )
     return 0

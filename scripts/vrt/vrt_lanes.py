@@ -24,6 +24,7 @@ UI_SHARDS = 3
 # Keep each organization/selection acceptance class together in one owned lane.
 # Other tests continue to balance against their estimated load; no runner changes.
 PINNED_UI_CLASSES = {"OrganizationUITests": 0, "GallerySelectionUITests": 1}
+FLOW_REVIEW_UI_CLASS = "SuwopVRTUI/FlowReviewRunner"
 SCOPES = {
     "host-snapshots": "SuwopVRT",
     **{f"ui-{index}": "SuwopVRTUI" for index in range(1, UI_SHARDS + 1)},
@@ -107,7 +108,9 @@ def ui_class(test):
 
 def ui_plans():
     """Longest-first UI shards from committed durations alone; the last shard owns the rest."""
-    seconds = durations()
+    seconds = {
+        test: time for test, time in durations().items() if ui_class(test) != FLOW_REVIEW_UI_CLASS
+    }
     last = UI_SHARDS - 1
     require(
         all(index < last for index in PINNED_UI_CLASSES.values()),
@@ -130,11 +133,13 @@ def ui_plans():
     earlier = sorted(set().union(*only[:last]))
     return [
         *({"only": sorted(group), "skip": []} for group in only[:last]),
-        {"only": [SCOPES["ui-1"]], "skip": earlier},
+        {"only": [SCOPES["ui-1"]], "skip": sorted([*earlier, FLOW_REVIEW_UI_CLASS])},
     ]
 
 
 def ui_owner(test, plans):
+    if ui_class(test) == FLOW_REVIEW_UI_CLASS:
+        return None
     for index, plan in enumerate(plans[:-1]):
         if test in plan["only"] or ui_class(test) in plan["only"]:
             return index
@@ -492,8 +497,11 @@ def aggregate(reports, head, run_id, attempt, matrix_result, lane_attempts):
             )
             executed_ui += report["evidence"]["executed"]["SuwopVRTUI"]
     require(
-        sorted(executed_ui) == host_registered["SuwopVRTUI"],
-        "UI shards are not an exact partition of the registered UI bundle",
+        sorted(executed_ui)
+        == [
+            test for test in host_registered["SuwopVRTUI"] if ui_class(test) != FLOW_REVIEW_UI_CLASS
+        ],
+        "UI shards are not an exact partition of the sharded UI tests",
     )
     return {
         "schema_version": 1,

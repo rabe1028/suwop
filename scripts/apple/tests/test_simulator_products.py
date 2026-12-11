@@ -1,5 +1,7 @@
 """Prebuilt simulator products: runtime-only staging, source binding and lane environment."""
 
+import contextlib
+import io
 import plistlib
 import shutil
 import tempfile
@@ -99,11 +101,54 @@ class ProductTests(unittest.TestCase):
             env["SUWOP_VRT_ARTIFACTS"] = str(artifacts)
         self.assertEqual(secondary_run, primary_run)
 
+    def test_prepared_flow_profiles_override_producer_locale_without_mutating_the_products(self):
+        products.stage(self.output)
+        staged = products.xctestrun(self.output, "SuwopVRT")
+        run = plistlib.loads(staged.read_bytes())
+        for target in ("Tests", "UITests"):
+            run[target].update(TestLanguage="ja", TestRegion="JP")
+        original = plistlib.dumps(run)
+        staged.write_bytes(original)
+        for language, region in (("en", "US"), ("ja", "JP")):
+            with self.subTest(language=language, region=region):
+                artifacts = self.root / f"capture-{language}"
+                output = io.StringIO()
+                with (
+                    patch(
+                        "sys.argv",
+                        [
+                            "simulator_products",
+                            "prepare-flow",
+                            str(self.output),
+                            str(artifacts),
+                            language,
+                            region,
+                        ],
+                    ),
+                    contextlib.redirect_stdout(output),
+                ):
+                    self.assertEqual(products.main(), 0)
+                prepared = Path(output.getvalue().strip())
+                self.assertEqual(prepared.parent, staged.parent)
+                self.assertNotEqual(prepared, staged)
+                profile_run = plistlib.loads(prepared.read_bytes())
+                for target in ("Tests", "UITests"):
+                    self.assertEqual(profile_run[target]["TestLanguage"], language)
+                    self.assertEqual(profile_run[target]["TestRegion"], region)
+                    env = profile_run[target]["EnvironmentVariables"]
+                    self.assertEqual(env["SUWOP_VRT_ARTIFACTS"], str(artifacts))
+                    self.assertEqual(env["SUWOP_VRT_RECORD"], "0")
+                self.assertEqual(profile_run["Tests"]["TestHostPath"], "__TESTROOT__/x")
+                self.assertEqual(staged.read_bytes(), original)
+                self.assertEqual(products.xctestrun(self.output, "SuwopVRT"), staged)
+
     def test_products_from_another_source_or_without_vrt_environment_are_rejected(self):
         products.stage(self.output)
         with patch.object(products, "identity", lambda: {**IDENTITY, "head": "c" * 40}):
             with self.assertRaisesRegex(ValueError, "another source"):
                 products.prepare_vrt(self.output, self.root / "artifacts")
+            with self.assertRaisesRegex(ValueError, "another source"):
+                products.prepare_flow(self.output, self.root / "artifacts", "en", "US")
             with self.assertRaisesRegex(ValueError, "another source"):
                 products.prepare_photokit(self.output)
         path = products.xctestrun(self.output, "SuwopVRT")

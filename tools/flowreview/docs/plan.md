@@ -13,6 +13,7 @@ This plan builds flowreview as described in [design.md](design.md). Each pull re
 | 5. CI and pilot removal | `claude/flowreview-ci` | PR 3, PR 4 | `.github/workflows/**`, `experiments/video-flow/**`, `tools/flowreview/{src,tests,docs}/**`, `scripts/vrt/**`, `scripts/README.md`, `Makefile` |
 | 6. Profiles side by side | `claude/flowreview-profiles` | PR 5 | `tools/flowreview/**`, `VRT/Flows/profiles.yaml`, `Makefile`, `.github/workflows/flow-review.yml` |
 | 7. Saved base captures | `claude/flowreview-base-cache` | PR 6 | `tools/flowreview/docs/**`, `scripts/vrt/**`, `.github/workflows/flow-review.yml` |
+| 8. Capture from shared simulator products | `claude/flowreview-prebuilt` | PR 7 | `project.yml`, `scripts/vrt/**`, `scripts/apple/simulator_products.py`, `scripts/apple/tests/**`, `tools/flowreview/docs/**`, `tools/flowreview/README.md` |
 
 PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because PR 1 defines the trace types.
 
@@ -85,3 +86,11 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 - [ ] Verification, live: a later run of one pull request restores the base its first run saved and skips the base capture.
 - [ ] Verification, live: a push to main saves its captures, and the next pull request restores them.
 - [ ] Builds: `library/menu` captures the same pixels every time, by waiting out the scroll indicator or masking it.
+
+## PR 8. Capture from shared simulator products
+
+- [x] Builds: the UI shards exclude the flow runner without removing it from the registered inventory. Evidence: `test_vrt_lanes.py` covers shard selection, lane validation, and aggregate coverage with the runner registered.
+- [x] Builds: head runs the flow test from staged products without building, and a head source build doesn't copy the runner. Evidence: `test_flowreview_capture.py` checks the invocations and installed files, and `test_simulator_products.py` checks the prepared xctestrun's profile language and region and that the original xctestrun stays unchanged.
+- [x] Builds: base gets head's runner and UI tests, then gets its files back after capture. Evidence: `test_flowreview_capture.py` covers both project layouts and verifies restoration after success, failure, and interruption.
+- [ ] Verification, live: a head capture from `make simulator-products` output passes `flowreview verify` for every profile, with the profile's language and region applied on the simulator.
+- [ ] Verification, live: a source capture passes `flowreview verify` on a base without the runner in `project.yml` and on a base with it.
