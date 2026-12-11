@@ -524,7 +524,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flow-shard-head-${{ matrix.profile }}-${{ matrix.shard }}
-          path: ${{ env.FLOW_TRACES }}
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}/${{ matrix.shard }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -545,6 +545,9 @@ jobs:
     if: ${{ !cancelled() && needs.flow-head.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     env:
       MISE_AUTO_INSTALL: 'false'
     steps:
@@ -554,15 +557,17 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           mise-tools: uv
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: flow-shard-head-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/flow-head-shards
+      # Not download-artifact: it drops the artifact directory when only one shard matches.
+      - name: Download head shards by artifact name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'flow-shard-head-*' \
+            --dir "$RUNNER_TEMP/flow-head-shards"
       - name: Merge shards and verify head's arrivals
         run: |
           uv run --no-project python -B -m scripts.vrt.flowreview_ci merge \
-            "$RUNNER_TEMP/flow-head-shards" "$FLOW_TRACES" --verify
+            "$RUNNER_TEMP/flow-head-shards" "$FLOW_TRACES" --artifact-prefix flow-shard-head --verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
@@ -728,7 +733,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flow-base-capture-${{ matrix.profile }}-${{ matrix.shard }}
-          path: ${{ env.FLOW_TRACES }}
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}/${{ matrix.shard }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -752,6 +757,9 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     env:
       MISE_AUTO_INSTALL: 'false'
     steps:
@@ -787,17 +795,17 @@ jobs:
           path: ${{ runner.temp }}/flowreview/base
       - name: Download newly captured base traces
         if: needs.flow-base-plan.outputs.missing != '[]'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: flow-base-capture-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/flow-base-shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'flow-base-capture-*' \
+            --dir "$RUNNER_TEMP/flow-base-shards"
       - name: Merge captured base shards
         if: needs.flow-base-plan.outputs.missing != '[]'
         continue-on-error: true
         run: |
           uv run --no-project python -B -m scripts.vrt.flowreview_ci merge \
-            "$RUNNER_TEMP/flow-base-shards" "$FLOW_TRACES"
+            "$RUNNER_TEMP/flow-base-shards" "$FLOW_TRACES" --artifact-prefix flow-base-capture
       - name: Verify the captured base trace set settled
         id: settled
         if: needs.flow-base-plan.outputs.missing != '[]'

@@ -177,13 +177,21 @@ class FlowReviewBaseTest(TestCase):
 
     def test_head_verification_uses_only_successfully_merged_traces(self):
         shards = self.root / "shards"
+        for name in (
+            "flow-shard-head-second-2",
+            "flow-shard-head-first-1",
+            "flow-shard-head-second-1",
+        ):
+            (shards / name).mkdir(parents=True)
         with (
             patch("scripts.vrt.flowreview_ci.shard_counts", return_value={"first": 1, "second": 2}),
             patch("scripts.vrt.flowreview_ci.subprocess.run") as run,
         ):
             run.side_effect = [SimpleNamespace(returncode=code) for code in (1, 0, 0, 0)]
             with self.assertRaisesRegex(SystemExit, r"first \(merge\)"):
-                run_ci("merge", shards, self.traces, "--verify")
+                run_ci(
+                    "merge", shards, self.traces, "--artifact-prefix", "flow-shard-head", "--verify"
+                )
         self.assertEqual(
             run.call_args_list,
             [
@@ -194,7 +202,7 @@ class FlowReviewBaseTest(TestCase):
                         FLOWS,
                         "first",
                         str(self.traces / "first"),
-                        str(shards / "first/1"),
+                        str(shards / "flow-shard-head-first-1"),
                     ],
                     check=False,
                 ),
@@ -205,8 +213,8 @@ class FlowReviewBaseTest(TestCase):
                         FLOWS,
                         "second",
                         str(self.traces / "second"),
-                        str(shards / "second/1"),
-                        str(shards / "second/2"),
+                        str(shards / "flow-shard-head-second-1"),
+                        str(shards / "flow-shard-head-second-2"),
                     ],
                     check=False,
                 ),
@@ -218,15 +226,19 @@ class FlowReviewBaseTest(TestCase):
         )
 
     def test_head_merge_fails_if_whole_profile_verification_fails(self):
+        shards = self.root / "shards"
+        (shards / "flow-shard-head-first-1").mkdir(parents=True)
         with patch("scripts.vrt.flowreview_ci.subprocess.run") as run:
             run.side_effect = [SimpleNamespace(returncode=code) for code in (0, 1)]
             with self.assertRaisesRegex(SystemExit, r"first \(verify\)"):
-                merge_traces({"first": 1}, self.root / "shards", self.traces, verify=True)
+                merge_traces({"first": 1}, shards, self.traces, "flow-shard-head", verify=True)
 
     def test_base_merge_leaves_settled_verification_to_the_cache_step(self):
+        shards = self.root / "shards"
+        (shards / "flow-base-capture-base-1").mkdir(parents=True)
         with patch("scripts.vrt.flowreview_ci.subprocess.run") as run:
             run.return_value.returncode = 0
-            merge_traces({"base": 1}, self.root / "shards", self.traces, verify=False)
+            merge_traces({"base": 1}, shards, self.traces, "flow-base-capture", verify=False)
         run.assert_called_once_with(
             [
                 *FLOWREVIEW,
@@ -234,10 +246,37 @@ class FlowReviewBaseTest(TestCase):
                 FLOWS,
                 "base",
                 str(self.traces / "base"),
-                str(self.root / "shards/base/1"),
+                str(shards / "flow-base-capture-base-1"),
             ],
             check=False,
         )
+
+    def test_merge_rejects_a_missing_shard_artifact(self):
+        shards = self.root / "shards"
+        (shards / "flow-shard-head-phone-1").mkdir(parents=True)
+        with (
+            patch(
+                "scripts.vrt.flowreview_ci.subprocess.run",
+                return_value=SimpleNamespace(returncode=0),
+            ) as run,
+            self.assertRaisesRegex(SystemExit, r"missing \['flow-shard-head-phone-2'\]"),
+        ):
+            merge_traces({"phone": 2}, shards, self.traces, "flow-shard-head", verify=True)
+        run.assert_not_called()
+
+    def test_merge_rejects_an_extra_shard_artifact(self):
+        shards = self.root / "shards"
+        for name in ("flow-base-capture-phone-1", "flow-base-capture-other-1"):
+            (shards / name).mkdir(parents=True)
+        with (
+            patch(
+                "scripts.vrt.flowreview_ci.subprocess.run",
+                return_value=SimpleNamespace(returncode=0),
+            ) as run,
+            self.assertRaisesRegex(SystemExit, r"unexpected \['flow-base-capture-other-1'\]"),
+        ):
+            merge_traces({"phone": 1}, shards, self.traces, "flow-base-capture", verify=False)
+        run.assert_not_called()
 
     def test_complete_set_verifies_every_trace_before_allowing_cache_save(self):
         self.write_full_set()
