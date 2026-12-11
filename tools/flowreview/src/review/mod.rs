@@ -10,7 +10,8 @@ pub use page::write_page;
 pub use run::{Check, Run};
 
 use crate::classify::Classification;
-use crate::model::{ContextId, EdgeKey, EntryRoute, Spec, StateRef};
+use crate::model::{ContextId, EdgeKey, EntryRoute, ProfileId, Spec, StateRef};
+use run::TraceInput;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io;
@@ -181,17 +182,124 @@ pub fn compare(
             "base and head traces use different profiles",
         ));
     }
+    compare_runs(spec, base, head, base_flows)
+}
+
+fn names_content(revision: &str) -> bool {
+    !revision.trim().is_empty() && !revision.ends_with("-dirty")
+}
+
+fn traces(dirs: &[&Path], side: &str) -> io::Result<BTreeMap<ProfileId, TraceInput>> {
+    let mut traces: BTreeMap<ProfileId, TraceInput> = BTreeMap::new();
+    for dir in dirs {
+        let trace = TraceInput::read(dir)?;
+        let id = trace.profile().clone();
+        if let Some((other, first)) = traces.iter().next()
+            && first.app_sha() != trace.app_sha()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{side} traces come from different app revisions: {} for profile {other}, {} for profile {id}",
+                    first.app_sha(),
+                    trace.app_sha()
+                ),
+            ));
+        }
+        if let Some((other, _)) = traces.iter().next()
+            && !names_content(trace.app_sha())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{side} traces for profiles {other} and {id} record the app revision {:?}, which names no content, so they may come from different builds; capture them again",
+                    trace.app_sha()
+                ),
+            ));
+        }
+        if traces.insert(id.clone(), trace).is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("duplicate {side} trace for profile {id}"),
+            ));
+        }
+    }
+    Ok(traces)
+}
+
+pub fn compare_profiles(
+    spec: &Spec,
+    base_dirs: &[&Path],
+    head_dirs: &[&Path],
+    base_flows: Option<&Spec>,
+) -> io::Result<Vec<Review>> {
+    let base = traces(base_dirs, "base")?;
+    let head = traces(head_dirs, "head")?;
+    for (given, other, missing) in [(&base, &head, "head"), (&head, &base, "base")] {
+        if let Some(id) = given.keys().find(|id| !other.contains_key(*id)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("profile {id} has no {missing} trace"),
+            ));
+        }
+    }
+    let pairs = base
+        .into_values()
+        .zip(head.into_values())
+        .map(|(base, head)| Ok((Run::from_trace(spec, base)?, Run::from_trace(spec, head)?)))
+        .collect::<io::Result<Vec<_>>>()?;
+    if let Some((first, _)) = pairs.first()
+        && let Some((other, _)) = pairs.iter().find(|(run, _)| run.contexts != first.contexts)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "profiles {} and {} were captured over different contexts; capture every profile with the same CONTEXT",
+                first.provenance.profile, other.provenance.profile
+            ),
+        ));
+    }
+    pairs
+        .into_iter()
+        .map(|(base, head)| compare_runs(spec, base, head, base_flows))
+        .collect()
+}
+
+fn compare_runs(
+    spec: &Spec,
+    base: Run,
+    head: Run,
+    base_flows: Option<&Spec>,
+) -> io::Result<Review> {
     if base.plan_digest != head.plan_digest {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "base and head traces come from different plans; capture both with head's flows",
         ));
     }
+    let (profile, runner) = (&head.provenance.profile, &head.provenance.runner_sha);
+    if base.provenance.runner_sha != *runner {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "base and head traces of profile {profile} come from different runner builds: {} and {runner}; capture both with head's runner",
+                base.provenance.runner_sha
+            ),
+        ));
+    }
+    if !names_content(runner) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "base and head traces of profile {profile} record the runner revision {runner:?}, which names no content, so they may come from different builds; capture them again"
+            ),
+        ));
+    }
     let comparisons: Vec<_> = base
         .checks
         .iter()
         .zip(&head.checks)
-        .map(|(left, right)| compare_position(left, right, head.tolerance))
+        .map(|(left, right)| compare_position(left, right, head.profile.tolerance))
         .collect::<io::Result<_>>()?;
     let mut contexts = BTreeMap::new();
     let mut states = BTreeMap::new();

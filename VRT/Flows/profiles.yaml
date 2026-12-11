@@ -3,3 +3,9 @@ profiles:
   iphone-ax3-ja:
     {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41,
      mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}
+  iphone-default-ja:
+    {platform: ios, language: ja, region: JP, text_size: L, status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}
+  iphone-default-en:
+    {platform: ios, language: en, region: US, app_language: ja, text_size: L, status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}

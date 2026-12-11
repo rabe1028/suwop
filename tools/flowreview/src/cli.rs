@@ -8,12 +8,21 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const CHECK_USAGE: &str = "usage: flowreview check <flows>";
+const PROFILES_USAGE: &str = "usage: flowreview profiles <flows>";
 const PLAN_USAGE: &str = "usage: flowreview plan <flows> [--context <id>] --profile <id>";
 
 pub fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
     let result = match args {
         [dir] => run_check(Path::new(dir), out),
         _ => Err(Failure::Usage(CHECK_USAGE)),
+    };
+    finish(err, result)
+}
+
+pub fn profiles(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let result = match args {
+        [dir] => run_profiles(Path::new(dir), out),
+        _ => Err(Failure::Usage(PROFILES_USAGE)),
     };
     finish(err, result)
 }
@@ -83,6 +92,13 @@ fn run_check(dir: &Path, out: &mut dyn Write) -> Result<(), Failure> {
     writeln!(out, "{}: {}", dir.display(), summary(&spec))?;
     for line in coverage {
         writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+fn run_profiles(dir: &Path, out: &mut dyn Write) -> Result<(), Failure> {
+    for id in spec::load(dir)?.profiles.keys() {
+        writeln!(out, "{id}")?;
     }
     Ok(())
 }

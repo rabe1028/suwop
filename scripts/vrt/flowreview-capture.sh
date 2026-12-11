@@ -40,6 +40,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 vrt() { uv run --no-project python -m scripts.vrt.vrt "$@"; }
+inputs() { uv run --no-project python -m scripts.vrt.flowreview_inputs "$@"; }
 EXPECTED_XCODE="$(printf 'Xcode %s\nBuild version %s' "$(vrt config xcode)" "$(vrt config xcode_build)")"
 if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
     printf 'Select Xcode %s (%s) with DEVELOPER_DIR.\n' "$(vrt config xcode)" "$(vrt config xcode_build)" >&2
@@ -135,8 +136,24 @@ for key in xcode runtime device; do
         exit 1
     fi
 done
-app_sha="$(git -C "$checkout" describe --always --dirty --abbrev=40)"
-runner_sha="$(git -C "$head" describe --always --dirty --abbrev=40)"
+revision() {
+    local commit changes index tree
+    commit="$(git -C "$1" rev-parse HEAD)" || return
+    changes="$(git -C "$1" status --porcelain --untracked-files=no)" || return
+    if [[ -z "$changes" ]]; then
+        printf '%s\n' "$commit"
+        return
+    fi
+    # Not untracked files: a capture's own output inside the checkout would make the next profile another revision.
+    index="$(mktemp)" || return
+    cp "$(git -C "$1" rev-parse --path-format=absolute --git-path index)" "$index" || return
+    GIT_INDEX_FILE="$index" git -C "$1" add -u || return
+    tree="$(GIT_INDEX_FILE="$index" git -C "$1" write-tree)" || return
+    rm -f "$index"
+    printf '%s-dirty-%s\n' "$commit" "$tree"
+}
+app_sha="$(revision "$checkout")"
+runner_sha="$(inputs runner "$head")"
 copy_ui_tests() {
     shopt -s dotglob nullglob
     local file

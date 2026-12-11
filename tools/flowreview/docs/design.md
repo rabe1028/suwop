@@ -1,6 +1,6 @@
 # flowreview design
 
-flowreview reviews how an app's screens connect. You declare the screen-transition graph in YAML files. A generic XCUITest runner walks every declared transition on two app revisions. flowreview compares the two runs and writes one HTML review with the graph, the screenshots, the accessibility-tree differences, and optional captions that a local agent writes.
+flowreview reviews how an app's screens connect. You declare the screen-transition graph in YAML files. A generic XCUITest runner walks every declared transition on two app revisions for each profile. flowreview compares the runs by profile and writes one HTML review with the graphs, the screenshots, the accessibility-tree differences, and optional captions that a local agent writes.
 
 flowreview replaced the `experiments/video-flow` pilot, which measured one hard-coded scenario, drew a straight line of screens, and could say that a screenshot changed but not what changed on the screen.
 
@@ -17,17 +17,18 @@ flowreview replaced the `experiments/video-flow` pilot, which measured one hard-
 flows/*.yaml ──check──▶ Spec
 Spec + profile (+ context) ──plan──▶ plan.json
 plan.json ──FlowReviewRunner (XCUITest, once per revision)──▶ trace directory
-Spec + base trace + head trace ──review──▶ index.html + shots/
-Spec + base trace + head trace ──caption (ACP agent)──▶ caption cache ──review──▶ index.html + shots/
+Spec + base/head trace pairs ──review──▶ index.html + shots/
+Spec + base/head trace pairs ──caption (ACP agent)──▶ caption cache ──review──▶ index.html + shots/
 ```
 
 | Command | Input | Output |
 | --- | --- | --- |
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
+| `flowreview profiles <flows>` | Flow directory | One profile id per line, in id order |
 | `flowreview plan <flows> [--context <id>] --profile <id>` | Flow directory | `plan.json` on standard output |
-| `flowreview verify <flows> --trace <dir>` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state or missed an `expect` matcher. |
-| `flowreview review <flows> --base <trace> --head <trace> --out <dir> [--base-flows <dir>] [--captions <dir>]` | Two trace directories | Offline review directory with index.html and its screenshots |
-| `flowreview caption <flows> --base <trace> --head <trace> --cache <dir> [--agent <command>] [--agent-meta <json>]` | Two trace directories | One cached caption per state with a changed pair |
+| `flowreview verify <flows> --trace <dir> [--settled]` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state or missed an `expect` matcher, or, with `--settled`, when its screenshot did not settle. |
+| `flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--base-flows <dir>] [--captions <dir>]` | One base and head trace directory per profile | Offline review directory with index.html and its screenshots |
+| `flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]` | One base and head trace directory per profile | One cache for captions across all supplied profiles |
 
 The app owns the build and the `xcodebuild` call, because both depend on the app's project. flowreview owns the plan, the runner source, and everything after the trace.
 
@@ -115,7 +116,7 @@ An entry says how a run reaches a state from outside the context. `launch` start
 | Layer | Holds | Depends on the device | Place |
 | --- | --- | --- | --- |
 | Graph | Contexts, states, transitions, `identify`, `expect` | No. A `label` depends on the language. | Context files |
-| Profile | Platform, language, region, text size, appearance, status-bar time, launch arguments, screenshot mask and review tolerance | Yes | `profiles.yaml` |
+| Profile | Platform, launch language and region, app label language, text size, appearance, status-bar time, launch arguments, screenshot mask and review tolerance | Yes | `profiles.yaml` |
 | Reach | Scrolling, native-menu paging, keyboard avoidance | Yes | The runner |
 
 ```yaml
@@ -124,7 +125,15 @@ profiles:
   iphone-ax3-ja:
     {platform: ios, language: ja, region: JP, text_size: AX3, launch: [--large-text], status_bar_time: 9:41,
      mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}
+  iphone-default-ja:
+    {platform: ios, language: ja, region: JP, text_size: L, status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}
+  iphone-default-en:
+    {platform: ios, language: en, region: US, app_language: ja, text_size: L, status_bar_time: 9:41,
+     mask: [{x: 380, y: 2576, width: 446, height: 30}], tolerance: 2}
 ```
+
+The capture launches the app with the profile's `language` and `region` as its preferred language and region, through Xcode's test language and region, and `only` and `except` match that `language`. The simulator's own system UI keeps the simulator's language. The optional `app_language` defaults to `language` and tells the planner which language the app's labels use. Suwop declares only Japanese in `CFBundleLocalizations`, so on `iphone-default-en` its labels remain Japanese, and the US region shows the viewer's time as 午前9:00 where Japan shows 9:00.
 
 The toolchain file is JSON with `xcode`, `runtime`, and `device`. flowreview ignores its other keys, so suwop points at `VRT/environment.json`. A run is one profile, on every context or on one. flowreview compares base and head only on the same profile. A profile's `launch` arguments follow the entry's arguments, because the text-size switch is app-specific. A profile's `mask` lists screenshot rectangles, in pixels, that the runner paints gray before it compares or saves a screenshot. The simulator shows the home indicator after a launch and hides it a moment later, so one of six captures of the same app saved it on three screens that the other five saved without it. The status bar has `simctl status_bar`; the home indicator has no such switch, so suwop masks its strip.
 
@@ -138,9 +147,9 @@ When `X` exists but is not hittable, the runner tries each reach tactic in order
 
 The plan carries the `identify` of each path's entry state, and for each step, the actions and the `identify` of the state the step must reach. It also carries `probes`: every distinct matcher that sets `hittable` in the `identify` or `expect` of a state that the profile keeps, because a tree snapshot has no hit-test result. The scope is every context, so the classifier can name a state of any context. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
-The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The review-only `tolerance` is not in the plan, so changing it keeps existing traces valid and leaves the runner's exact settle check unchanged.
+The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The plan omits `app_language` and the review-only `tolerance`, so neither changes the plan bytes or digest. The runner's exact settle check is unchanged.
 
-`flowreview check` plans every context on every profile. An unreachable transition, a `via` entry without its transition, a `via` cycle, and a context whose `language` differs from a profile's `language` are errors before any simulator runs.
+`flowreview check` plans every context on every profile. An unreachable transition, a `via` entry without its transition, a `via` cycle, and a context on a path whose `language` differs from the profile's `app_language` are errors before any simulator runs.
 
 ## Runner and trace
 
@@ -155,11 +164,13 @@ For each path, the runner launches the app, records the arrival at the entry sta
 
 To compare two revisions, run head's runner on both revisions. In suwop, the UI-test target imports only XCTest, Foundation, and notify, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
 
-In suwop, `make flowreview-capture PROFILE=<id> OUT=<empty dir>` captures every context of head, and `CONTEXT=<id>` captures one. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and `DerivedData/VRT.lock` of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, and runs only `FlowReviewRunner/testPlan`. Cleanup restores the checkout and appearance, clears any status-bar override it set, and shuts down the simulator.
+In suwop, `make flowreview-capture PROFILE=<id> OUT=<empty dir>` captures every context of head, and `CONTEXT=<id>` captures one. With no `PROFILE`, it captures each id from `flowreview profiles` in its own `OUT/<profile>` directory. `CHECKOUT=<dir>` captures another checkout with head's flows, UI tests, and runner, and `FLOWS=<dir>` reads another flow directory. The script plans the run, refuses a toolchain that differs from `VRT/environment.json`, and uses the simulator, Xcode check, and `DerivedData/VRT.lock` of `make vrt`. It applies the profile's language, region, appearance, and status-bar time, builds the checkout, and runs only `FlowReviewRunner/testPlan`. Cleanup restores the checkout and appearance, clears any status-bar override it set, and shuts down the simulator.
 
 Capture refuses an existing `VRT/UITests/FlowReviewRunner.swift`, even though Git ignores the installed runner. Before taking either lock, a base capture also refuses a checkout with uncommitted changes. Ignored files such as `DerivedData` don't count. If `SIGKILL` skips cleanup, it can leave a stale `VRT.lock` and a displaced base `VRT/UITests`. The displaced tracked files are all committed, so Git can restore them. The original UI-test directory, including any ignored files in it, is saved as `base-UITests` in the base checkout's capture logs under `DerivedData/FlowReviewArtifacts`.
 
-In CI, `.github/workflows/flow-review.yml` runs on a same-repository pull request that changes the app, the UI tests, the flows, or the tool. For each profile, one job on the `xcode-27` runner captures every context of the merge commit and of its first parent on the same simulator, runs `flowreview review`, and uploads the review with both traces as the `flow-review-<profile>` artifact, so a reviewer can caption it locally without capturing again. The review reads base's flows when they pass `flowreview check`, so a state or transition that the pull request deletes shows as removed. The job then fails when an arrival of head fails `flowreview verify`, because the context map counts only screenshot and tree differences. A fork's pull request runs nothing.
+In CI, `.github/workflows/flow-review.yml` runs on a same-repository pull request that changes the app, the UI tests, the flows, or the tool, and on a push to main that changes them. Its path filters list the files of `scripts/vrt/flowreview_inputs.py`, and a test keeps the two equal. That script names two sets of a checkout's files by the SHA-256 of their Git tree entries, uncommitted and untracked files included. The app's inputs are what a capture builds from the captured checkout. The runner's inputs are what drives it from head: the UI tests, flows, runner, tool, capture scripts, and pinned tool versions. The lists name the files the capture reads today, not every kind of file that could become an input: a new kind, such as a version-specific `Package@swift-6.swift` or a `.gitattributes` below the root, must join the lists in the change that adds it, or a saved base can outlive it.
+
+A push to main captures every profile of the pushed commit on the `xcode-27` runner and saves the traces in the GitHub Actions cache under the commit's app and runner digests, unless traces of those digests are already saved. It saves them only after `flowreview verify --settled` accepts every profile, so a capture that missed an arrival or caught a moving frame never becomes a base, and the job fails instead. A pull request's job lists profiles from head's flows and, for each profile, captures every context of the merge commit. For base, the merge commit's first parent, it restores the traces saved under base's app digest and head's runner digest, which main saved when it last captured that app with the same runner and flows. A restored base records the revision that main captured, which can be an earlier commit with the same app inputs. When nothing is saved, the job captures base after head on the same simulator and, if `flowreview verify --settled` accepts every base trace, saves them, which only that pull request's later runs can restore. A restored base comes from another job, host, and simulator. Four captures of one app, two in each of two hosted jobs, reviewed alike across jobs and within a job: every screen was identical except `library/menu`, where one capture in each of two profiles caught the menu after its scroll indicator had faded, once within a single job. It runs `flowreview review` once and uploads the page and all traces as the `flow-review` artifact, so a reviewer can caption it locally without capturing again. The review reads base's flows when they pass `flowreview check`, so a state or transition that the pull request deletes shows as removed. After upload, the job runs `flowreview verify` on every head trace and fails if any verification fails. On failure it preserves capture logs as `flow-review-logs`. A fork's pull request runs nothing.
 
 ```
 trace/
@@ -196,7 +207,7 @@ A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`
 
 flowreview classifies every arrival against the `identify` of every state in scope. The result is one known state, an unknown screen, or an ambiguous match. A step passes only when the arrival classifies as its target state. The other results are findings: the wrong state, an unknown screen, or an ambiguous declaration.
 
-`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict.
+`flowreview verify` checks one trace this way, without a base. It classifies the snapshot of a timed-out or failed step too, so its line names the state that the app reached instead. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
 
 A fingerprint is the sorted set of `(role, id)` pairs of the elements that have an `id`. It leaves out labels, values, and counts. flowreview stores it for each arrival, and exploration groups unknown screens by it.
 
@@ -210,9 +221,9 @@ flowreview groups states by `context/state` and transitions by `(from, name, to)
 | Pixels | Both PNGs and settled flags, and the profile's tolerance | A definitive pixel verdict requires both snapshots to be settled | Yes |
 | Caption | Two representative screenshots, the tree changes, the transition | A summary, a list of changes, and an impact | No |
 
-A tree element's key is its `id` when that `id` appears exactly once in each tree. Any other element, including one whose `id` is missing on one side or repeated, uses its role, its label, and its position among siblings with the same role and label, scoped to their parent. A paired element compares role, label, value, enabled, selected, and frame. XCUITest sometimes reports a tab bar button with an `id` and sometimes without one on identical pixels, so an `id` that comes and goes is not a change.
+A tree element's key is its `id` when that `id` appears exactly once in each tree. Any other element, including one whose `id` is missing on one side or repeated, uses its role, its label, and its position among siblings with the same role and label, scoped to their parent. A paired element compares role, label, value, enabled, selected, and frame. XCUITest sometimes reports a tab bar button with an `id` and sometimes without one on identical pixels, so an `id` that comes and goes is not a change. It also lists the two unnamed containers of the library screen in either order on two launches of one build, so two trees that are equal once every element's children are taken as an unordered set have no changes. That comparison includes every `id` present in both trees, so two buttons that differ only by `id` and trade places do not compare equal there and go on to the field comparison, and it leaves out an `id` present on one side only. Siblings with the same role, label, shared `id`, and frame are told apart only by tree order, so two of them trading their value, enabled, or selected state is not a tree change; the screenshot comparison still reports it when the settled screenshots differ by more than the profile's `tolerance`. Keying siblings by screen position instead would pair the wrong elements whenever a resize reorders them, so a tree that has a real change still pairs siblings in tree order. The changes list role, label, value, enabled, and selected changes and added and removed elements first and frame changes last, each group in key order, because one wrapped header moves every element below it and its text change would otherwise sit among the moves.
 
-Head's flow files drive classification on both traces. Verify and review require the trace digest and its ordered paths, entries, and transition keys to match the current plan for its profile, either for every context or for one context. Review requires the same profile and plan digest on both sides because both captures run head's plan.
+Head's flow files drive classification on both traces of each pair. Verify and review require the trace digest and its ordered paths, entries, and transition keys to match the current plan for its profile, either for every context or for one context. Review and caption pair the repeated `--base` and `--head` directories by profile id in trace provenance. A profile must have one trace on each side, with the same plan digest because both captures run head's plan. All base traces must record one app revision and all head traces another, and every pair must cover the same contexts, so every profile on the page compares the same change over the same screens. Caption writes all profiles' changed pairs to one cache. Its key already covers the images.
 
 Arrivals pair by plan path and step, including step 0 for a launch. A state includes all launches at that entry and all steps that target it. A transition includes all steps with its key. A position counts as reached on a side only when its snapshot classifies as the expected state, so a capture of the wrong screen stays a failed check and never enters the comparison. Every launch and step retains its own check result independently of comparison status.
 
@@ -221,6 +232,8 @@ For a position reached on both sides, a tree difference means changed. If the tr
 A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first changed pair, otherwise the first one-sided position, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles and any nonzero screenshot tolerance.
 
 With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same, including inconclusive items. The context map also shows how many of those differences are inconclusive.
+
+When the page has multiple profiles, its header shows a switcher with the launch language, text size, and total differences for each profile. The revision line shows the current profile. The switcher keeps the current context and selection by context id, state id, or transition key. If the selected item is absent, it shows the context without the detail panel. If the context is absent, it shows the context map. A single-profile page has no switcher.
 
 ## Captions over ACP
 
@@ -285,6 +298,7 @@ pub struct Profile {
 	pub id: ProfileId,
 	pub platform: Platform,            // ios, macos
 	pub language: String,
+	pub app_language: String,
 	pub region: String,
 	pub text_size: TextSize,           // XS … XXXL, AX1 … AX5
 	pub appearance: Appearance,        // light, dark
@@ -345,4 +359,19 @@ pub struct Element { pub role: Role, pub id: Option<String>, pub label: String, 
 pub struct ProbeResult { pub matcher: Matcher, pub matched: u32, pub hittable: u32 }
 
 pub enum Classification { Known(StateRef), Unknown(Fingerprint), Ambiguous(Vec<StateRef>) }   // PR 3
+```
+
+The page embeds one entry per `Review`, ordered by profile id. Each entry carries its own graph, base and head run data, and cached captions. Screenshot URLs point into one shared `shots/` directory keyed by PNG digest.
+
+```json
+{
+  "profiles": [
+    {
+      "id": "iphone-ax3-ja", "language": "ja", "region": "JP",
+      "text_size": "AX3", "appearance": "light",
+      "map": {}, "contexts": [], "states": [], "edges": [],
+      "base": {}, "head": {}, "captions": {}
+    }
+  ]
+}
 ```

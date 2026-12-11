@@ -7,14 +7,19 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: flowreview verify <flows> --trace <dir>";
+const USAGE: &str = "usage: flowreview verify <flows> --trace <dir> [--settled]";
 
 pub fn verify(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let Some((flows, trace)) = arguments(args) else {
+    let Some(Arguments {
+        flows,
+        trace,
+        settled,
+    }) = arguments(args)
+    else {
         let _ = writeln!(err, "{USAGE}");
         return ExitCode::from(2);
     };
-    let written = match run(Path::new(flows), Path::new(trace), out) {
+    let written = match run(Path::new(flows), Path::new(trace), settled, out) {
         Ok(true) => return ExitCode::SUCCESS,
         Ok(false) => Ok(()),
         Err(Failure::Diagnostics(diagnostics)) => diagnostics
@@ -44,22 +49,33 @@ impl From<io::Error> for Failure {
     }
 }
 
-fn arguments(args: &[String]) -> Option<(&str, &str)> {
-    let (mut flows, mut trace) = (None, None);
+struct Arguments<'a> {
+    flows: &'a str,
+    trace: &'a str,
+    settled: bool,
+}
+
+fn arguments(args: &[String]) -> Option<Arguments<'_>> {
+    let (mut flows, mut trace, mut settled) = (None, None, false);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--trace" if trace.is_none() => trace = Some(args.next()?.as_str()),
+            "--settled" if !settled => settled = true,
             positional if flows.is_none() && !positional.starts_with('-') => {
                 flows = Some(positional);
             }
             _ => return None,
         }
     }
-    Some((flows?, trace?))
+    Some(Arguments {
+        flows: flows?,
+        trace: trace?,
+        settled,
+    })
 }
 
-fn run(flows: &Path, dir: &Path, out: &mut dyn Write) -> Result<bool, Failure> {
+fn run(flows: &Path, dir: &Path, settled: bool, out: &mut dyn Write) -> Result<bool, Failure> {
     let spec = spec::load(flows)?;
     let run = Run::load(&spec, dir).map_err(|error| Failure::Message(error.to_string()))?;
     if run.checks.is_empty() {
@@ -68,10 +84,12 @@ fn run(flows: &Path, dir: &Path, out: &mut dyn Write) -> Result<bool, Failure> {
             dir.join("trace.json").display()
         )));
     }
+    let mut failed = 0;
     for check in &run.checks {
-        writeln!(out, "{}", Verdict(check))?;
+        let passed = check.passed && (check.screenshot_settled || !settled);
+        failed += usize::from(!passed);
+        writeln!(out, "{}", Verdict { check, passed })?;
     }
-    let failed = run.checks.iter().filter(|check| !check.passed).count();
     if failed == 0 {
         writeln!(out, "{} arrivals passed", run.checks.len())?;
     } else {
@@ -80,12 +98,15 @@ fn run(flows: &Path, dir: &Path, out: &mut dyn Write) -> Result<bool, Failure> {
     Ok(failed == 0)
 }
 
-struct Verdict<'a>(&'a Check);
+struct Verdict<'a> {
+    check: &'a Check,
+    passed: bool,
+}
 
 impl fmt::Display for Verdict<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let check = self.0;
-        let verdict = if check.passed { "ok" } else { "FAIL" };
+        let check = self.check;
+        let verdict = if self.passed { "ok" } else { "FAIL" };
         write!(
             f,
             "{verdict} {} step {}: expected {}, {}",

@@ -128,7 +128,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         XCTAssertFalse(app.switches["selectLiveKeep-synthetic-history-unknown-step"].exists)
         let selected = app.switches["selectLiveKeep-synthetic-history-selected-motion"]
         reveal(selected, app: app)
-        turnOn(selected)
+        turnOn(selected, app: app)
         let keep = app.buttons["keepLivePlacement-synthetic-history"]
         reveal(keep, app: app)
         XCTAssertTrue(keep.isEnabled)
@@ -200,7 +200,14 @@ final class LivePlacementHistoryUITests: XCTestCase {
     }
 
     /// Same as EditCopyUITests: the switch is the trailing control; the row's center is its label.
-    @MainActor private func turnOn(_ element: XCUIElement) {
+    @MainActor private func turnOn(_ element: XCUIElement, app: XCUIApplication) {
+        let inset = app.staticTexts["liveHistorySyntheticAction"]
+        // Not isHittable alone: it holds while the row's top shows, and the tap below lands on the row's
+        // middle, where the fixture's bottom inset takes it.
+        if element.frame.maxY > inset.frame.minY - 24 {
+            scroll(app, by: inset.frame.minY - 24 - element.frame.maxY)
+        }
+        XCTAssertLessThan(element.frame.maxY, inset.frame.minY)
         for _ in 0 ..< 2 {
             if String(describing: element.value ?? "") == "1" {
                 return
@@ -211,6 +218,16 @@ final class LivePlacementHistoryUITests: XCTestCase {
             }
         }
         XCTAssertEqual(String(describing: element.value ?? ""), "1")
+    }
+
+    @MainActor private func scroll(_ app: XCUIApplication, by distance: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        start.press(
+            forDuration: 0.1,
+            thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.5
+        )
     }
 
     @MainActor private func reveal(_ element: XCUIElement, app: XCUIApplication, upward: Bool = true) {

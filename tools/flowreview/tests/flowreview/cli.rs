@@ -1,4 +1,4 @@
-use crate::support::{Flows, locate};
+use crate::support::{Flows, PROFILES, locate};
 use std::process::{Command, Output};
 
 const HOME: &str = "\
@@ -23,6 +23,76 @@ fn flowreview(args: &[&str]) -> Output {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[test]
+fn check_uses_app_language_for_labels_and_launch_language_for_traits() {
+    let home = HOME
+        .replace("title: Home", "title: Home\nlanguage: ja")
+        .replace("{id: startScreen}", "{role: button, label: 写真}")
+        .replace("name: Close, do:", "name: Close, only: {language: en}, do:");
+    let profiles = PROFILES.replace(
+        "language: ja, region: JP, text_size: L",
+        "language: en, app_language: ja, region: US, text_size: L",
+    );
+    let flows = Flows::with(&[("home.yaml", &home), ("profiles.yaml", &profiles)]);
+    let dir = flows.dir().to_str().unwrap();
+    let output = flowreview(&["check", dir]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("home on mac: 1 path covers 2 of 2 transitions"));
+    assert!(stdout.contains("home on phone: 1 path covers 1 of 1 transition"));
+}
+
+#[test]
+fn check_and_plan_reject_a_mismatched_app_language() {
+    let home = HOME
+        .replace("title: Home", "title: Home\nlanguage: ja")
+        .replace("{id: startScreen}", "{role: button, label: 写真}");
+    let profiles = PROFILES.replace("text_size: L", "text_size: L, app_language: en");
+    let flows = Flows::with(&[("home.yaml", &home), ("profiles.yaml", &profiles)]);
+    let dir = flows.dir().to_str().unwrap();
+    for args in [&["check", dir][..], &["plan", dir, "--profile", "mac"][..]] {
+        let output = flowreview(args);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stdout, b"");
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("labels are in ja"), "{stderr}");
+        assert!(stderr.contains("profile mac"), "{stderr}");
+        assert!(stderr.contains("en"), "{stderr}");
+    }
+}
+
+#[test]
+fn app_language_does_not_change_plan_bytes() {
+    let original = Flows::with(&[("home.yaml", HOME)]);
+    let profiles = PROFILES.replace("text_size: L", "text_size: L, app_language: en");
+    let explicit = Flows::with(&[("home.yaml", HOME), ("profiles.yaml", &profiles)]);
+    let plan = |flows: &Flows| {
+        let output = flowreview(&["plan", flows.dir().to_str().unwrap(), "--profile", "mac"]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        output.stdout
+    };
+    assert_eq!(plan(&original), plan(&explicit));
+}
+
+#[test]
+fn profiles_prints_ids_in_id_order() {
+    let flows = Flows::with(&[("home.yaml", HOME)]);
+    let output = flowreview(&["profiles", flows.dir().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(output.stdout, b"mac\nphone\n");
+    assert_eq!(output.stderr, b"");
+}
+
+#[test]
+fn profiles_reports_load_errors_like_check() {
+    let flows = Flows::with(&[("home.yaml", &HOME.replace("do:", "doo:"))]);
+    let dir = flows.dir().to_str().unwrap();
+    let output = flowreview(&["profiles", dir]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    assert_eq!(output.stderr, flowreview(&["check", dir]).stderr);
 }
 
 #[test]
@@ -171,6 +241,7 @@ fn usage_errors_exit_with_2() {
     for args in [
         &[][..],
         &["check"],
+        &["profiles"],
         &["plan", "flows", "--context"],
         &["lint", "flows"],
     ] {
