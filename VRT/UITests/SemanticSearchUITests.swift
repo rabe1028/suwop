@@ -10,7 +10,7 @@ final class SemanticSearchUITests: XCTestCase {
         app.tabBars.buttons["検索"].tap()
         app.segmentedControls.buttons["写真の内容"].tap()
         XCTAssertTrue(app.textFields["semanticQuery"].waitUntilPresent(timeout: 10))
-        XCTAssertTrue(app.buttons["解析を開始・再開"].exists)
+        XCTAssertTrue(app.buttons["解析を開始・再開"].waitUntilPresent(timeout: 5))
         XCTAssertFalse(app.buttons["pauseInference"].exists)
         app.buttons["semanticDimensions"].tap()
         app.buttons["512次元・情報量を優先"].tap()
