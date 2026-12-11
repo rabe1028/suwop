@@ -556,6 +556,35 @@ fn review_refuses_a_duplicate_profile_on_either_side() {
 }
 
 #[test]
+fn review_accepts_a_shared_dirty_revision_only_with_its_content() {
+    for (app_sha, accepted) in [("abc-dirty-0123", true), ("abc-dirty", false)] {
+        let f = profile_traces();
+        for dir in ["base", "old"] {
+            let path = f.file(dir).join("trace.json");
+            let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            trace["provenance"]["app_sha"] = app_sha.into();
+            fs::write(&path, trace.to_string()).unwrap();
+        }
+        let run = cli_output(
+            &f,
+            &[
+                "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head",
+                "new", "--out", "out",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.success(), accepted, "{app_sha}: {stderr}");
+        if !accepted {
+            assert!(
+                stderr.contains("record the uncommitted build abc-dirty without its content"),
+                "{stderr}"
+            );
+            assert!(!f.file("out").exists());
+        }
+    }
+}
+
+#[test]
 fn review_refuses_one_side_from_two_app_revisions() {
     for (side, dir) in [("base", "old"), ("head", "new")] {
         let f = profile_traces();

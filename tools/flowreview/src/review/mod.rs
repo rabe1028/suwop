@@ -202,6 +202,17 @@ fn traces(dirs: &[&Path], side: &str) -> io::Result<BTreeMap<ProfileId, TraceInp
                 ),
             ));
         }
+        if let Some((other, _)) = traces.iter().next()
+            && trace.app_sha().ends_with("-dirty")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{side} traces for profiles {other} and {id} record the uncommitted build {} without its content, so they may come from different builds; capture them again",
+                    trace.app_sha()
+                ),
+            ));
+        }
         if traces.insert(id.clone(), trace).is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

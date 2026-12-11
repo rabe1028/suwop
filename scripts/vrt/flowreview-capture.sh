@@ -136,17 +136,18 @@ for key in xcode runtime device; do
     fi
 done
 revision() {
-    local described index tree
-    described="$(git -C "$1" describe --always --abbrev=40)"
-    if [[ -z "$(git -C "$1" status --porcelain --untracked-files=all)" ]]; then
+    local described changes index tree
+    described="$(git -C "$1" describe --always --abbrev=40)" || return
+    changes="$(git -C "$1" status --porcelain --untracked-files=no)" || return
+    if [[ -z "$changes" ]]; then
         printf '%s\n' "$described"
         return
     fi
-    # Not `describe --dirty`: two captures of different uncommitted edits would claim one revision.
-    index="$(mktemp)"
-    cp "$(git -C "$1" rev-parse --path-format=absolute --git-path index)" "$index"
-    GIT_INDEX_FILE="$index" git -C "$1" add -A
-    tree="$(GIT_INDEX_FILE="$index" git -C "$1" write-tree)"
+    # Not untracked files: a capture's own output inside the checkout would make the next profile another revision.
+    index="$(mktemp)" || return
+    cp "$(git -C "$1" rev-parse --path-format=absolute --git-path index)" "$index" || return
+    GIT_INDEX_FILE="$index" git -C "$1" add -u || return
+    tree="$(GIT_INDEX_FILE="$index" git -C "$1" write-tree)" || return
     rm -f "$index"
     printf '%s-dirty-%s\n' "$described" "$tree"
 }
