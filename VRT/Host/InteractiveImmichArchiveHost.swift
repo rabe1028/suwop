@@ -3,9 +3,9 @@ import SwiftUI
 
 /// Actual ordinary Gallery/viewer/session UI; no journal is seeded for a workflow.
 @MainActor struct InteractiveImmichArchiveHost: View {
-    private static let startsAtLiveParentCancellation = CommandLine.arguments.contains(
-        "--start-at-live-parent-cancellation"
-    )
+    private static var startsAtLiveParentCancellation: Bool {
+        VRTLaunch.arguments.contains("--start-at-live-parent-cancellation")
+    }
 
     @State private var fixture: ImmichArchivePhotoFixture?
     @State private var preparedInitialCancellation = false
@@ -47,10 +47,10 @@ import SwiftUI
             .task {
                 do {
                     let created = try ImmichArchivePhotoFixture(
-                        video: CommandLine.arguments.contains("--archive-video"),
-                        liveParent: CommandLine.arguments.contains("--archive-live-parent")
+                        video: VRTLaunch.arguments.contains("--archive-video"),
+                        liveParent: VRTLaunch.arguments.contains("--archive-live-parent")
                     )
-                    let lostReply = CommandLine.arguments.contains("--lost-archive-response")
+                    let lostReply = VRTLaunch.arguments.contains("--lost-archive-response")
                     if lostReply {
                         created.server.fault = .lostResponse
                     }
@@ -85,7 +85,7 @@ import SwiftUI
     }
 
     private var largeText: Bool {
-        CommandLine.arguments.contains("--large-text")
+        VRTLaunch.arguments.contains("--large-text")
     }
 }
 

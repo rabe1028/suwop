@@ -15,8 +15,7 @@ final class ReturnedLivePairUITests: XCTestCase {
 
     @MainActor private func launch(large: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--returned-live-pair-fixture"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--returned-live-pair-fixture"] + (large ? ["--large-text"] : []))
         return app
     }
 
@@ -57,7 +56,6 @@ final class ReturnedLivePairUITests: XCTestCase {
         capture(app, name: "returned-pair-apple-source", large: large)
         app.buttons["写真を閉じる"].tap()
         XCTAssertTrue(app.staticTexts["returnedPairNativeEvidence"].label.contains("appleDecoded=true"))
-        app.terminate()
     }
 
     @MainActor private func revokeDraft(large: Bool) {
@@ -93,7 +91,6 @@ final class ReturnedLivePairUITests: XCTestCase {
         let evidence = app.staticTexts["returnedPairRevokedEvidence"]
         XCTAssertEqual(evidence.label, "journal=2;pending=false;confirmations=2")
         capture(app, name: "returned-pair-draft-revoked", large: large)
-        app.terminate()
     }
 
     @MainActor private func stopAndCapture(large: Bool) {
@@ -138,7 +135,6 @@ final class ReturnedLivePairUITests: XCTestCase {
             "The lock lifecycle must retire the actual rendered raster; capture timing is retained separately"
         )
         capture(app, name: "returned-pair-capture-invalidated", large: large)
-        app.terminate()
     }
 
     @MainActor private func expectPixels(_ kind: String, in app: XCUIApplication) {

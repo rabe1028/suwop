@@ -14,7 +14,7 @@ import UIKit
     @Environment(\.scenePhase) private var phase
     private let sceneID = ImmichLockedFixtureData.sceneID
     private var largeText: Bool {
-        CommandLine.arguments.contains("--large-text")
+        VRTLaunch.arguments.contains("--large-text")
     }
 
     var body: some View {

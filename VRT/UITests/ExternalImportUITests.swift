@@ -7,8 +7,7 @@ final class ExternalImportUITests: XCTestCase {
 
     @MainActor func testDismissBeforeSubmissionDiscardsOnlyUnsubmittedStaging() {
         let app = XCUIApplication()
-        app.launchArguments = ["--external-import-fixture"]
-        app.launch()
+        app.launch(fixture: ["--external-import-fixture"])
         let close = app.buttons["閉じる"]
         XCTAssertTrue(close.waitUntilPresent(timeout: 10))
         close.tap()
@@ -21,8 +20,7 @@ final class ExternalImportUITests: XCTestCase {
 
     @MainActor private func grouping(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--external-import-fixture"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--external-import-fixture"] + (large ? ["--large-text"] : []))
         let destination = app.buttons["externalImportDestination"]
         XCTAssertTrue(destination.waitUntilPresent(timeout: 10))
         destination.tap()

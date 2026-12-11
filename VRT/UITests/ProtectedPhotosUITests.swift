@@ -17,7 +17,6 @@ final class ProtectedPhotosUITests: XCTestCase {
         expectLabel("exactSource=true", element: app.staticTexts["protectionFixtureExactSource"])
         XCTAssertFalse(app.buttons["photo-protected-original"].exists)
         XCTAssertTrue(app.buttons["photo-protected-original-1"].waitUntilPresent(timeout: 10))
-        app.terminate()
     }
 
     @MainActor func testGalleryViewerFailedAuthenticationDoesNotPersistProtection() {
@@ -33,7 +32,6 @@ final class ProtectedPhotosUITests: XCTestCase {
         expectLabel("writes=0", element: app.staticTexts["protectionFixtureWrites"])
         expectLabel("exactSource=false", element: app.staticTexts["protectionFixtureExactSource"])
         XCTAssertTrue(app.buttons["photo-protected-original"].waitUntilPresent(timeout: 10))
-        app.terminate()
     }
 
     @MainActor private func startProductProtection(_ app: XCUIApplication) {
@@ -60,7 +58,6 @@ final class ProtectedPhotosUITests: XCTestCase {
         XCTAssertTrue(app.buttons["authenticateProtectedPhotos"].waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.staticTexts["PRIVATE-PROTECTED.JPG"].exists)
         XCTAssertFalse(app.images["protectedRaster"].exists)
-        app.terminate()
     }
 
     @MainActor func testBackgroundRelocksAnActuallyVisibleProtectedRaster() {
@@ -73,7 +70,6 @@ final class ProtectedPhotosUITests: XCTestCase {
         XCTAssertTrue(app.buttons["authenticateProtectedPhotos"].waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.staticTexts["PRIVATE-PROTECTED.JPG"].exists)
         XCTAssertFalse(app.images["protectedRaster"].exists)
-        app.terminate()
     }
 
     @MainActor func testDisplayButtonDoesNotUnprotectOrWriteMembership() {
@@ -85,7 +81,6 @@ final class ProtectedPhotosUITests: XCTestCase {
         expectLabel("writes=0", element: app.staticTexts["protectionFixtureWrites"])
         XCTAssertTrue(app.buttons["unprotectPhoto-44444444-4444-4444-8444-444444444444"].exists)
         XCTAssertTrue(app.staticTexts["PRIVATE-PROTECTED.JPG"].exists)
-        app.terminate()
     }
 
     @MainActor func testUnprotectButtonDoesNotReadOrDisplayImage() {
@@ -95,14 +90,12 @@ final class ProtectedPhotosUITests: XCTestCase {
         expectLabel("writes=1", element: app.staticTexts["protectionFixtureWrites"])
         expectLabel("reads=0", element: app.staticTexts["protectionFixtureReads"])
         XCTAssertTrue(app.staticTexts["PRIVATE-PROTECTED.JPG"].waitUntilAbsent(timeout: 10))
-        app.terminate()
     }
 
     @MainActor private func launch(productEntry: Bool = false, cancelAuthentication: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--protected-fixture"]
-            + (productEntry ? ["--product-entry"] : []) + (cancelAuthentication ? ["--cancel-auth"] : [])
-        app.launch()
+        app.launch(fixture: ["--protected-fixture"]
+            + (productEntry ? ["--product-entry"] : []) + (cancelAuthentication ? ["--cancel-auth"] : []))
         return app
     }
 

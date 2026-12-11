@@ -12,7 +12,6 @@ final class AppleVisibilityUITests: XCTestCase {
         XCTAssertEqual(privateNames.count, 0)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "37.12345")).count, 0)
         XCTAssertFalse(app.buttons["Apple Photos から削除"].exists)
-        app.terminate()
     }
 
     @MainActor func testOpenMetadataSheetClosesAfterItsAppleSourceIsExcluded() {
@@ -36,14 +35,11 @@ final class AppleVisibilityUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["メタデータ"].waitUntilAbsent(timeout: 3))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-")).count, 0)
         XCTAssertFalse(app.textFields["metadataDate"].exists)
-        app.terminate()
     }
 
     @MainActor private func launch(hideNotification: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment["SUWOP_TEST_HIDE_NOTIFICATION"] = hideNotification
-        app.launchArguments = ["--visibility-fixture"]
-        app.launch()
+        app.launch(fixture: ["--visibility-fixture"] + (hideNotification.map { ["--hide-notification", $0] } ?? []))
         return app
     }
 }

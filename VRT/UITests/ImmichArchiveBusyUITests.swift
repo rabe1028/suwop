@@ -11,8 +11,7 @@ final class ImmichArchiveBusyUITests: XCTestCase {
 
     @MainActor private func exerciseBusy(pending: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--archive-busy-fixture"]
-        app.launch()
+        app.launch(fixture: ["--archive-busy-fixture"])
         let hold = app.buttons[pending ? "holdArchivePending" : "holdArchiveCore"]
         XCTAssertTrue(hold.waitUntilPresent(timeout: 10))
         hold.tap()
@@ -32,7 +31,6 @@ final class ImmichArchiveBusyUITests: XCTestCase {
         XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         XCTAssertTrue(action.isEnabled)
         XCTAssertFalse(app.buttons["confirmImmichArchive"].exists)
-        app.terminate()
     }
 
     @MainActor private func expect(_ label: String, id: String, in app: XCUIApplication) {

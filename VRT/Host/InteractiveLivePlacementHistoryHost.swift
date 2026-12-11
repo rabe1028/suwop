@@ -7,9 +7,9 @@ struct InteractiveLivePlacementHistoryHost: View {
     @State private var inspected = false
     @State private var refreshed = false
     @State private var discovered = false
-    @State private var pinOpen = !CommandLine.arguments.contains("--outside-pin")
+    @State private var pinOpen = !VRTLaunch.arguments.contains("--outside-pin")
     @State private var action = "READY"
-    private let draftMode = CommandLine.arguments.contains("--new-intent")
+    private let draftMode = VRTLaunch.arguments.contains("--new-intent")
     private let batchID = "synthetic-history"
 
     var body: some View {
@@ -55,7 +55,7 @@ struct InteractiveLivePlacementHistoryHost: View {
                 }.accessibilityIdentifier("toggleSyntheticHistoryPIN")
             }.padding(12)
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
     }
 
     private var progress: OrdinaryLiveReadProgress? {
@@ -81,7 +81,7 @@ struct InteractiveLivePlacementHistoryHost: View {
     }
 
     private func discover() {
-        if CommandLine.arguments.contains("--hold-read") {
+        if VRTLaunch.arguments.contains("--hold-read") {
             readPending = true
             action = "READ PENDING"
         } else {

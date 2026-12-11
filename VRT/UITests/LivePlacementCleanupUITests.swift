@@ -8,8 +8,7 @@ final class LivePlacementCleanupUITests: XCTestCase {
 
     @MainActor private func exercise(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--live-placement-cleanup-fixture"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--live-placement-cleanup-fixture"] + (large ? ["--large-text"] : []))
         let retry = app.buttons["retryLivePlacementCleanup"]
         XCTAssertTrue(retry.waitUntilPresent(timeout: 10))
         XCTAssertTrue(retry.isHittable)

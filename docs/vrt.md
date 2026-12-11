@@ -31,6 +31,10 @@ Rust は arm64 Simulator 一種類だけをビルドする。Cargo と Xcode の
 
 同じ Simulator で XCUITest も実行し、合成画像のスライダー・取り消し・やり直し・フィルター・確認された編集内容とキャンセルを検証する。コピー項目の除外・全項目なしの無効化・選んだ項目の確定も操作する。PhotoKitの保存・VoiceOverの読み上げは別途確認する。
 
+UI テストは `app.launch(fixture:)` で fixture を始める。前のテストのホストが前面に残っていれば起動し直さず、`suwop-vrt://launch` を開く。ホストは新しい引数で画面全体を作り直す。起動に約 6 秒かかるのに対し、切り替えは 0.2 秒ほどで済む。
+そのため、テストの最後に `terminate()` しない。fixture の状態は開始時に `VRTLaunch.arguments` から読み、`static let` に固定しない。
+切り替えは fixture の非同期の準備を待たない。最初の検査は `waitUntilPresent` などで待つ。
+
 結果は `DerivedData/VRTArtifacts/<日時>-<実行ID>/` に保存される。
 `*-actual.png`、不一致時の `*-expected.png` / `*-diff.png`、XCTest の xcresult、
 simslim の状態・メモリ計測、各工程の時間を含む `report.json` を確認する。

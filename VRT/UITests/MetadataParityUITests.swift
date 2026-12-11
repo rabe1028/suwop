@@ -3,8 +3,7 @@ import XCTest
 final class MetadataParityUITests: XCTestCase {
     @MainActor func testDescriptionLocalUndoAndRestart() {
         let app = XCUIApplication()
-        app.launchArguments = ["--metadata-parity-fixture"]
-        app.launch()
+        app.launch(fixture: ["--metadata-parity-fixture"])
         guard ready(app) else { return }
         let save = app.buttons["saveMetadata"]
         XCTAssertTrue(waitForElement(save, timeout: 5))
@@ -39,8 +38,7 @@ final class MetadataParityUITests: XCTestCase {
 
     @MainActor func testDSTGapIsRefusedAndGeneratedPlaceCanBeSaved() {
         let app = XCUIApplication()
-        app.launchArguments = ["--metadata-parity-fixture", "--large-text"]
-        app.launch()
+        app.launch(fixture: ["--metadata-parity-fixture", "--large-text"])
         guard ready(app) else { return }
         let save = app.buttons["saveMetadata"]
         XCTAssertTrue(waitForElement(save, timeout: 5))

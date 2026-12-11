@@ -3,9 +3,7 @@ import XCTest
 final class PrivateLiveUITests: XCTestCase {
     @MainActor func testCancelledActualInspectionCannotResumeFromLateReply() {
         let app = XCUIApplication()
-        app.launchArguments = ["--private-live-fixture", "--hold-live-inspect"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--private-live-fixture", "--hold-live-inspect"])
         guard authenticate(app) else { return }
         let check = app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"]
         guard reveal(check, in: app) else { return }
@@ -38,9 +36,7 @@ final class PrivateLiveUITests: XCTestCase {
 
     @MainActor func testRealRustRejectsForeignMotionOwnerWithReadableFailureAndNoOriginals() {
         let app = XCUIApplication()
-        app.launchArguments = ["--private-live-fixture", "--invalid-live-pair"]
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--private-live-fixture", "--invalid-live-pair"])
         guard authenticate(app) else { return }
         let check = app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"]
         guard reveal(check, in: app) else { return }
@@ -61,10 +57,8 @@ final class PrivateLiveUITests: XCTestCase {
     /// frame change, and the VRT gate accepts no skipped tests. Not retried: a second replay could pass by chance.
     @MainActor private func exercise(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--private-live-fixture"] + (large ? ["--large-text"] : [])
-            + (large ? [PrivateMediaInitialAuth.launchArgument] : [])
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--private-live-fixture"] + (large ? ["--large-text"] : [])
+            + (large ? [PrivateMediaInitialAuth.launchArgument] : []))
         guard authenticate(app, prefilled: large, verifyRequests: large) else { return }
         expect(large ? "type=AX3" : "type=large", in: app.staticTexts["privateLiveUITrait"])
         let check = app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"]
@@ -206,6 +200,14 @@ final class PrivateLiveUITests: XCTestCase {
         _ element: XCUIElement, in app: XCUIApplication, scrollDownFirst: Bool = true
     ) -> Bool {
         var attempts: [String] = []
+        let viewports = [
+            app.collectionViews["immichLockedAuthenticationForm"],
+            app.collectionViews["immichLockedContentList"],
+        ]
+        guard waitUntilUI(timeout: 10, condition: { viewports.contains(where: \.exists) }) else {
+            XCTFail("Missing exact C1 Form or content List viewport")
+            return false
+        }
         for direction in [scrollDownFirst, !scrollDownFirst] {
             for _ in 0 ..< 12 {
                 let authentication = app.collectionViews["immichLockedAuthenticationForm"]

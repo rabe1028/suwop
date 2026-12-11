@@ -51,7 +51,7 @@ import SwiftUI
         }
         .onAppear {
             guard hideNotificationToken == nil,
-                  let name = ProcessInfo.processInfo.environment["SUWOP_TEST_HIDE_NOTIFICATION"] else { return }
+                  let name = VRTLaunch.value(after: "--hide-notification") else { return }
             var token: Int32 = 0
             if notify_register_dispatch(name, &token, .main, { _ in hide() }) == 0 {
                 hideNotificationToken = token
