@@ -18,7 +18,11 @@ APP = (
     "Package.swift",
     "project.yml",
     "VRT/Host",
-    "scripts/apple/build-rust-apple.sh",
+    "VRT/Tests",
+    "NativeAcceptance/PrivateLiveTests",
+    "Tests/fixtures/private_video",
+    "Tests/fixtures/native_live_motion",
+    "scripts/apple",
     "mise.toml",
     "mise.lock",
 )
@@ -33,6 +37,9 @@ RUNNER = (
     "scripts/vrt/vrt.py",
     "mise.toml",
     "mise.lock",
+    "rust-toolchain.toml",
+    ".python-version",
+    ".github/actions/setup-ci",
     ".github/workflows/flow-review.yml",
 )
 SIDES = {"app": APP, "runner": RUNNER}

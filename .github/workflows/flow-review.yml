@@ -13,6 +13,10 @@ on:
       - Package.swift
       - project.yml
       - VRT/Host/**
+      - VRT/Tests/**
+      - NativeAcceptance/PrivateLiveTests/**
+      - Tests/fixtures/private_video/**
+      - Tests/fixtures/native_live_motion/**
       - VRT/UITests/**
       - VRT/Flows/**
       - VRT/environment.json
@@ -21,9 +25,11 @@ on:
       - scripts/vrt/flowreview-capture.sh
       - scripts/vrt/flowreview_inputs.py
       - scripts/vrt/vrt.py
-      - scripts/apple/build-rust-apple.sh
+      - scripts/apple/**
       - mise.toml
       - mise.lock
+      - .python-version
+      - .github/actions/setup-ci/**
       - .github/workflows/flow-review.yml
 
   push:
@@ -40,6 +46,10 @@ on:
       - Package.swift
       - project.yml
       - VRT/Host/**
+      - VRT/Tests/**
+      - NativeAcceptance/PrivateLiveTests/**
+      - Tests/fixtures/private_video/**
+      - Tests/fixtures/native_live_motion/**
       - VRT/UITests/**
       - VRT/Flows/**
       - VRT/environment.json
@@ -48,9 +58,11 @@ on:
       - scripts/vrt/flowreview-capture.sh
       - scripts/vrt/flowreview_inputs.py
       - scripts/vrt/vrt.py
-      - scripts/apple/build-rust-apple.sh
+      - scripts/apple/**
       - mise.toml
       - mise.lock
+      - .python-version
+      - .github/actions/setup-ci/**
       - .github/workflows/flow-review.yml
 
 permissions:
@@ -108,11 +120,13 @@ jobs:
         run: |
           cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
             profiles VRT/Flows > "$RUNNER_TEMP/flowreview-profiles.txt"
+          # Not make: the cache key covers this script, not the Makefile's defaults, which choose the plan.
+          capture() { bash scripts/vrt/flowreview-capture.sh "$1" VRT/Flows '' "$2" "$RUNNER_TEMP/flowreview/$3/$2"; }
+          # Not reusing a failed restore's files: the capture refuses a nonempty output.
+          if [[ "$BASE_RESTORED" != true ]]; then rm -rf "$RUNNER_TEMP/flowreview/base"; fi
           while IFS= read -r profile; do
-            make flowreview-capture PROFILE="$profile" OUT="$RUNNER_TEMP/flowreview/head/$profile"
-            if [[ "$BASE_RESTORED" != true ]]; then
-              make flowreview-capture CHECKOUT=base PROFILE="$profile" OUT="$RUNNER_TEMP/flowreview/base/$profile"
-            fi
+            capture . "$profile" head
+            if [[ "$BASE_RESTORED" != true ]]; then capture base "$profile" base; fi
           done < "$RUNNER_TEMP/flowreview-profiles.txt"
       - name: Save the base captures for this pull request's later runs
         if: steps.restore-base.outputs.cache-hit != 'true'
@@ -194,7 +208,12 @@ jobs:
           lookup-only: true
       - name: Capture every profile as the base of later pull requests
         if: steps.saved.outputs.cache-hit != 'true'
-        run: make flowreview-capture OUT="$RUNNER_TEMP/flowreview/base"
+        run: |
+          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+            profiles VRT/Flows > "$RUNNER_TEMP/flowreview-profiles.txt"
+          while IFS= read -r profile; do
+            bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$profile" "$RUNNER_TEMP/flowreview/base/$profile"
+          done < "$RUNNER_TEMP/flowreview-profiles.txt"
       - name: Save the captures
         if: steps.saved.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
