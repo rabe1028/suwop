@@ -4,7 +4,6 @@ import SuwopShell
 /// Only the Settings scenario shares one application-support store across launches.
 struct PhotoAuthorizationSettingsRun {
     static let environmentKey = "SUWOP_PHOTO_AUTHORIZATION_SETTINGS_RUN_ID"
-    static let limitedReadbackEnvironmentKey = "SUWOP_PHOTO_AUTHORIZATION_LIMITED_READBACK"
 
     struct Checkpoint: Codable {
         let runID: UUID
@@ -12,7 +11,6 @@ struct PhotoAuthorizationSettingsRun {
         let publishedKeys: Set<AssetKey>
         let previewKey: AssetKey
         let priorFixtureID: UUID
-        let expectedReadbackID: String?
 
         func isValid(for id: UUID) -> Bool {
             runID == id && knownKeys.contains(previewKey) && publishedKeys.isSubset(of: knownKeys) &&
@@ -22,7 +20,6 @@ struct PhotoAuthorizationSettingsRun {
 
     let id: UUID
     let returningCheckpoint: Checkpoint?
-    let readsSettingsSelection: Bool
     private let directory: URL
     private let witness: URL
     private let returnReference: URL
@@ -47,7 +44,6 @@ struct PhotoAuthorizationSettingsRun {
         let directory = root.appendingPathComponent(id.uuidString, isDirectory: true)
         let witness = directory.appendingPathComponent("settings-witness.json")
         self.id = id
-        readsSettingsSelection = ProcessInfo.processInfo.environment[Self.limitedReadbackEnvironmentKey] == "1"
         self.directory = directory
         self.witness = witness
         returnReference = reference

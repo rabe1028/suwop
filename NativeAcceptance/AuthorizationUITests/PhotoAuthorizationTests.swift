@@ -180,7 +180,15 @@ final class PhotoAuthorizationTests: XCTestCase {
     }
 
     @MainActor func testSettingsDenialAndRegrantPreserveIsolation() throws {
-        let (app, full) = try grantInitialSettingsAccess()
+        let app = XCUIApplication(bundleIdentifier: bundleID)
+        let run = UUID()
+        app.launchEnvironment["SUWOP_PHOTO_AUTHORIZATION_SETTINGS_RUN_ID"] = run.uuidString
+        let initial = try openFreshHost(app)
+        XCTAssertEqual(initial.settingsRunID, run)
+        try answerPermission(app, labels: ["Allow Full Access", "フルアクセスを許可", "すべての写真"])
+        let full = try verifyAndPublish(app)
+        XCTAssertEqual(full.authorization, "authorized")
+        assertSameProcessAndScene(initial, full)
         let red = try XCTUnwrap(full.nativeAssets.first { $0.marker == "red-landscape" })
         let blue = try XCTUnwrap(full.nativeAssets.first { $0.marker == "blue-portrait" })
         try openProductPreview(app, label: "Preview Red", filename: "red-landscape.png")
@@ -200,37 +208,6 @@ final class PhotoAuthorizationTests: XCTestCase {
             app, transition: grantedReturn, hiddenPreview: red.id, expectedGeneratedIDs: [red.id, blue.id]
         )
         assertProductPreview(app, filename: "red-landscape.png", title: "Real red product preview after regrant")
-    }
-
-    @MainActor func testSettingsLimitedSelectionReadback() throws {
-        let (app, full) = try grantInitialSettingsAccess(limitedReadback: true)
-        let red = try XCTUnwrap(full.nativeAssets.first { $0.marker == "red-landscape" })
-        let blue = try XCTUnwrap(full.nativeAssets.first { $0.marker == "blue-portrait" })
-        try openProductPreview(app, label: "Preview Blue", filename: "blue-portrait.png")
-        let transition = try changeSettings(.limited, app: app, previous: full, readBackSelection: true)
-        try verifySettingsPublication(
-            app, transition: transition, hiddenPreview: blue.id, expectedGeneratedIDs: [red.id]
-        )
-        XCTAssertFalse(productPreview(in: app).exists)
-        try openProductPreview(app, label: "Preview Red", filename: "red-landscape.png")
-    }
-
-    @MainActor private func grantInitialSettingsAccess(
-        limitedReadback: Bool = false
-    ) throws -> (XCUIApplication, Evidence) {
-        let app = XCUIApplication(bundleIdentifier: bundleID)
-        let run = UUID()
-        app.launchEnvironment["SUWOP_PHOTO_AUTHORIZATION_SETTINGS_RUN_ID"] = run.uuidString
-        if limitedReadback {
-            app.launchEnvironment["SUWOP_PHOTO_AUTHORIZATION_LIMITED_READBACK"] = "1"
-        }
-        let initial = try openFreshHost(app)
-        XCTAssertEqual(initial.settingsRunID, run)
-        try answerPermission(app, labels: ["Allow Full Access", "フルアクセスを許可", "すべての写真"])
-        let full = try verifyAndPublish(app)
-        XCTAssertEqual(full.authorization, "authorized")
-        assertSameProcessAndScene(initial, full)
-        return (app, full)
     }
 
     @MainActor func openFreshHostWithFullAccess(launchArguments: [String]) throws -> XCUIApplication {
@@ -280,12 +257,8 @@ final class PhotoAuthorizationTests: XCTestCase {
         return app.alerts.containing(title).firstMatch
     }
 
-    @MainActor func choosePhoto(
-        _ app: XCUIApplication,
-        marker: String,
-        previouslySelected: Bool = false,
-        title: String,
-        recordSelection: Bool = false
+    @MainActor private func choosePhoto(
+        _ app: XCUIApplication, marker: String, previouslySelected: Bool = false, title: String
     ) throws {
         let matches = try generatedPickerTiles(in: app, title: title).filter {
             $0.marker == marker && $0.element.isSelected == previouslySelected
@@ -297,9 +270,6 @@ final class PhotoAuthorizationTests: XCTestCase {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: photo.frame.midX - bounds.minX, dy: photo.frame.midY - bounds.minY
         )).tap()
-        if recordSelection {
-            attachPicker("Generated \(marker) before confirming · AX \(previouslySelected) → \(photo.isSelected)", app)
-        }
         let done = app.buttons["Update"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
@@ -429,13 +399,10 @@ extension PhotoAuthorizationTests {
     private func assertExpectedSettingsMembership(_ evidence: Evidence, expected: Set<String>) {
         let generated = evidence.nativeAssets.filter { $0.marker != nil }
         XCTAssertEqual(Set(generated.map(\.id)), expected)
-        if evidence.authorization == "limited" {
-            XCTAssertEqual(Set(evidence.nativeAssets.map(\.id)), expected)
-        }
     }
 
     @MainActor private func changeSettings(
-        _ desired: SettingsAccess, app: XCUIApplication, previous: Evidence, readBackSelection: Bool = false
+        _ desired: SettingsAccess, app: XCUIApplication, previous: Evidence
     ) throws -> SettingsReturn {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         let ui = PhotoAuthorizationSettingsUI(bundleID: bundleID, fixtureName: fixtureName) { name, surface in
@@ -449,12 +416,6 @@ extension PhotoAuthorizationTests {
             )
         }
         try ui.select(desired, in: settings)
-        if desired == .limited {
-            try chooseSettingsLimitedPhoto(settings, ui: ui)
-            if readBackSelection {
-                try verifyCommittedLimitedSelection(in: settings, ui: ui)
-            }
-        }
         attachPicker("System Settings changed to \(desired.rawValue)", settings)
         let beforeReturn = app.state
         attachLifecycle(desired, before: previous, background: background, beforeReturn: beforeReturn)

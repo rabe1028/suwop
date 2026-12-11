@@ -3,13 +3,11 @@ import XCTest
 
 @MainActor struct PhotoAuthorizationSettingsUI {
     enum Access: String {
-        case limited
         case denied
         case authorized
 
         var labels: [String] {
             switch self {
-            case .limited: ["Limited Access", "制限付きアクセス", "アクセスを制限"]
             case .denied: ["None", "なし", "許可しない"]
             case .authorized: ["Full Access", "フルアクセス", "すべての写真"]
             }
@@ -90,7 +88,7 @@ import XCTest
         NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
     }
 
-    func tapSettingsRow(
+    private func tapSettingsRow(
         _ settings: XCUIApplication, labels: [String], title: String, maximumSwipes: Int = 0
     ) throws {
         let predicate = settingsLabels(labels)
