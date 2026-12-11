@@ -15,9 +15,8 @@ final class OrganizationUITests: XCTestCase {
 
     @MainActor private func openReviewRevocation(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-fixture", "--revoke-on-preview", "--start-at-organization-browser"]
-            + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--organization-fixture", "--revoke-on-preview", "--start-at-organization-browser"]
+            + (large ? ["--large-text"] : []))
         XCTAssertTrue(app.navigationBars["見つける"].waitUntilPresent(timeout: 30))
         XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
         let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "organizationPlace-"))
@@ -28,7 +27,6 @@ final class OrganizationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["このコピーを表示できません"].waitUntilPresent(timeout: 15))
         XCTAssertFalse(app.images["photoPreview"].exists, "A revoked raster cannot fall back to another physical copy")
         attach(app, name: "organization-open-review-revoked-\(large ? "AX3" : "normal")")
-        app.terminate()
     }
 
     @MainActor func testActualPeopleReadFailureHiddenExclusionAndPendingLeave() {
@@ -41,9 +39,8 @@ final class OrganizationUITests: XCTestCase {
 
     @MainActor private func peopleFlow(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-people-fixture"]
-            + (large ? ["--large-text", "--start-at-organization-browser"] : [])
-        app.launch()
+        app.launch(fixture: ["--organization-people-fixture"]
+            + (large ? ["--large-text", "--start-at-organization-browser"] : []))
         // The AX3 navigation case and the reopen below both exercise the real entry.
         if large {
             XCTAssertTrue(app.navigationBars["見つける"].waitUntilPresent(timeout: 30))
@@ -92,7 +89,6 @@ final class OrganizationUITests: XCTestCase {
         revealForCapture(app.staticTexts["organizationPeopleError"], in: app)
         attach(app, name: "organization-people-error-\(large ? "AX3" : "normal")")
         guard !large else {
-            app.terminate()
             return
         }
         guard rejectHeldPeopleReply(load: load, person: person, in: app) else { return }
@@ -111,7 +107,6 @@ final class OrganizationUITests: XCTestCase {
         XCTAssertFalse(member.exists)
         attach(app, name: "organization-people-revoked-\(large ? "AX3" : "normal")")
         XCTAssertEqual(reads.label, "4", "Reopening requires exactly one new People read")
-        app.terminate()
     }
 
     @MainActor private func rejectHeldPeopleReply(
@@ -191,9 +186,7 @@ final class OrganizationUITests: XCTestCase {
 
     @MainActor private func navigationAndRevocation(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--organization-fixture", "--organization-merged"] + (large ? ["--large-text"] : [])
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--organization-fixture", "--organization-merged"] + (large ? ["--large-text"] : []))
         XCTAssertTrue(app.buttons["photo-a"].waitUntilPresent(timeout: 30))
         XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
         app.tabBars.buttons["コレクション"].tap()

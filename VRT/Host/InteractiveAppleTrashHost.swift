@@ -6,14 +6,14 @@ import SwiftUI
 
     init() {
         _model = State(initialValue: try? Self.fixture(
-            busy: CommandLine.arguments.contains("--busy"),
-            multiple: CommandLine.arguments.contains("--multiple")
+            busy: VRTLaunch.arguments.contains("--busy"),
+            multiple: VRTLaunch.arguments.contains("--multiple")
         ))
     }
 
     var body: some View {
         Group {
-            if CommandLine.arguments.contains("--cycle-trash-states") {
+            if VRTLaunch.arguments.contains("--cycle-trash-states") {
                 content.safeAreaInset(edge: .top) {
                     HStack {
                         Button("Busy fixture") {
@@ -28,11 +28,11 @@ import SwiftUI
                 content
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
     }
 
     @ViewBuilder private var content: some View {
-        if let model, CommandLine.arguments.contains("--pending") {
+        if let model, VRTLaunch.arguments.contains("--pending") {
             AppleTrashView(model: model)
         } else if let model, let photo = model.photos.first {
             PhotoInfo(photo: photo, model: model)
@@ -74,7 +74,7 @@ import SwiftUI
             "type": .string("initialize"), "scope": .string("fixture"),
         ])).decode([EffectRequest].self)
         while let effect = effects.first {
-            let pendingRead = effect.effect["Io"]?.type == "readState" && CommandLine.arguments.contains("--pending")
+            let pendingRead = effect.effect["Io"]?.type == "readState" && VRTLaunch.arguments.contains("--pending")
             let value: JSONValue = pendingRead ? try .from(pendingState(asset)) : .null
             effects = try resolve(bridge, effect, value: value)
         }

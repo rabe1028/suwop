@@ -16,10 +16,9 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
             && ProcessInfo.processInfo.environment["SUWOP_TEST_LIVE_PARENT_CANCEL"] != "0"
         // Closing the viewer and reopening a gallery photo needs UIKit's animated
         // dismissal; without animations the gallery once stayed unhittable.
-        app.launchArguments = ["--immich-archive-fixture", "--archive-live-parent", "--ui-test-animations"]
+        app.launch(fixture: ["--immich-archive-fixture", "--archive-live-parent", "--ui-test-animations"]
             + (largeText ? ["--large-text"] : [])
-            + (opensCancellation ? ["--start-at-live-parent-cancellation"] : [])
-        app.launch()
+            + (opensCancellation ? ["--start-at-live-parent-cancellation"] : []))
         if !opensCancellation {
             openChange(in: app, destination: "アーカイブ")
         }
@@ -42,7 +41,6 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         expect("writes=0", id: "archiveFixtureWrites", in: app)
         expect("source=timeline", id: "archiveFixtureSource", in: app)
         guard !largeText else {
-            app.terminate()
             return
         }
         for (destination, count) in [("アーカイブ", 1), ("タイムライン", 2)] {
@@ -67,7 +65,6 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
             refresh.tap()
             expect("scans=\(count + 1)", id: "archiveFixtureScans", in: app)
         }
-        app.terminate()
     }
 
     @MainActor private func openChange(in app: XCUIApplication, destination: String) {

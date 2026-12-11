@@ -25,15 +25,19 @@ is balanced after the next durations refresh. Each lane must execute
 exactly its selected IDs once, pass with zero skips, and retain the pinned
 device/configuration. A lane report always says `full_suite_passed: false`.
 
-The host job uses two simulators on the same runner. Whole test classes stay on
-one simulator, with the screenshot classes on the first device. Each worker's
-XCResult must match the simulator that passed its profile verification.
-The two inventories must cover the full host bundle exactly once, and a
-capture from the secondary simulator fails validation. PhotoKit
+The host job uses one simulator. With two simulators on the 3-CPU runner,
+`PrivateVideoPlaybackTests` failed intermittently in four runs and the job took
+no less time ([#208](https://github.com/rabe1028/suwop/pull/208)). PhotoKit
 acceptance starts after confirmed simulator teardown, even if a comparison
-failed. To run the same host partition locally, set `SUWOP_VRT_HOST_WORKERS=2`
-for `make vrt-ci-host`. The next two-worker run reclaims a remaining worker
-from the same checkout before creating a fresh one.
+failed.
+
+`SUWOP_VRT_HOST_WORKERS=2` for `make vrt-ci-host` still splits the host lane
+over two simulators. Whole test classes stay on one simulator, with the
+screenshot classes on the first device. Each worker's XCResult must match the
+simulator that passed its profile verification. The two inventories must
+cover the full host bundle exactly once, and a capture from the secondary
+simulator fails validation. The next two-worker run reclaims a remaining
+worker from the same checkout before creating a fresh one.
 
 UI tests dominate VRT time (102 tests took 3,765s in run 48508518520, 76
 after the review in [CI efficiency](ci-efficiency.md#ui-test-time-2026-12)),
@@ -42,7 +46,7 @@ then runs `make apple-native-test` with the same products. PhotoKit service
 changes therefore always follow that runner's screenshot comparisons. When tests are added
 or change cost, refresh the durations from every UI shard's `compare.log`:
 `uv run --no-project python -m scripts.vrt.vrt_lanes durations ui-*/compare.log`.
-The committed values come from the three UI shards of run 48548553597.
+The committed values come from the three UI shards of run 48725688165.
 Stale durations only affect balance, never coverage.
 
 Each simulator job downloads the artifact ID published by its build

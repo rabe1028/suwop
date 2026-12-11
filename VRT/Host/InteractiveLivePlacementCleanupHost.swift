@@ -19,6 +19,6 @@ struct InteractiveLivePlacementCleanupHost: View {
                 }
             )
             Text(lastCapture).accessibilityIdentifier("livePlacementCleanupSyntheticCallback")
-        }.environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        }.environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
     }
 }

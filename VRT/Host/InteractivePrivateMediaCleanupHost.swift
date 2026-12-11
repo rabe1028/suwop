@@ -17,7 +17,7 @@ import SwiftUI
     }
 
     private var fixtureTypeSize: DynamicTypeSize {
-        CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large
+        VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large
     }
 
     @ViewBuilder
@@ -73,8 +73,8 @@ import SwiftUI
     @Published private(set) var failed = false
     func start() async {
         guard fixture == nil, !failed else { return }
-        let kind: PrivateMediaCleanupFixture.Kind = CommandLine.arguments.contains("--cleanup-video") ? .video
-            : CommandLine.arguments.contains("--cleanup-capture") ? .capture : .live
+        let kind: PrivateMediaCleanupFixture.Kind = VRTLaunch.arguments.contains("--cleanup-video") ? .video
+            : VRTLaunch.arguments.contains("--cleanup-capture") ? .capture : .live
         do {
             let created = try PrivateMediaCleanupFixture(kind: kind)
             try await created.start()

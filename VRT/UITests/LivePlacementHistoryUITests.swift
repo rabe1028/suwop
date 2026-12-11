@@ -21,9 +21,8 @@ final class LivePlacementHistoryUITests: XCTestCase {
 
     @MainActor private func stopRead(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--live-placement-history-fixture", "--outside-pin", "--hold-read"]
-            + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--live-placement-history-fixture", "--outside-pin", "--hold-read"]
+            + (large ? ["--large-text"] : []))
         let discover = app.buttons["discoverOrdinaryLive"]
         XCTAssertTrue(discover.waitUntilPresent(timeout: 10))
         guard discoverCurrentAccount(app, expected: "READ PENDING") else { return }
@@ -41,8 +40,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
 
     @MainActor private func newIntent(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--live-placement-history-fixture", "--new-intent"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--live-placement-history-fixture", "--new-intent"] + (large ? ["--large-text"] : []))
         let action = app.staticTexts["liveHistorySyntheticAction"]
         XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         let prepare = app.buttons["newLivePlacementIntent-synthetic-history"]
@@ -70,8 +68,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
 
     @MainActor private func outsidePIN(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--live-placement-history-fixture", "--outside-pin"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--live-placement-history-fixture", "--outside-pin"] + (large ? ["--large-text"] : []))
         let discover = app.buttons["discoverOrdinaryLive"]
         XCTAssertTrue(discover.waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.staticTexts["liveHistoricalOutcome-synthetic-history-0"].exists)
@@ -103,8 +100,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
 
     @MainActor private func exercise(large: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--live-placement-history-fixture"] + (large ? ["--large-text"] : [])
-        app.launch()
+        app.launch(fixture: ["--live-placement-history-fixture"] + (large ? ["--large-text"] : []))
         let action = app.staticTexts["liveHistorySyntheticAction"]
         XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         let discover = app.buttons["discoverOrdinaryLive"]

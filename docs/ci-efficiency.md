@@ -285,7 +285,7 @@ I/O-bound slim simulator boot (about 113s) and xcodebuild start-up. On a
 | Many standard and AX3 variants ran the same flow | 26 of 102 tests repeated a flow at the other text size or were covered by another test, about 1,030s of CI time | Removed. AX3 stays where its layout differs |
 | A held drag still flings | `press(…thenHoldForDuration:)` still left about 1.8s of idle wait per drag and moved less, so the AX3 placement confirmation took 131s instead of 95s | Reverted |
 | Long AX3 confirmation lists needed about 25 swipes of 3s each | 135s of idle waits in the placement and keep confirmations | `flingToward` drags at 10,000 px/s while the target is more than one fling away: 95 → 64s and 74 → 58s |
-| Each test launch costs about 5.6s | Launch 0.75s, automation session 2.9s (it loads the accessibility bundles of the linked frameworks, including WebKit and MapKit), first idle 2s | None |
+| Each test launch costs about 5.6s | Launch 0.75s, automation session 2.9s (it loads the accessibility bundles of the linked frameworks, including WebKit and MapKit), first idle 2s | Tests switch the running host's fixture (below) |
 | Every UI lane enumerated the built bundle (about 68s) | Lane `enumerate` and `inventory` stages | UI lanes select from the committed durations alone ([VRT CI lanes](vrt-ci-lanes.md)) |
 
 In run [48548553597](https://github.com/rabe1028/suwop/actions/runs/48548553597)
@@ -298,3 +298,46 @@ most five macOS jobs, and Apple verify runs beside the lanes, so extra shards
 would queue rather than finish sooner. The lanes stay at three, balanced with
 that run's durations at about 744s each. VRT + PhotoKit (26 minutes in the same
 run) is now the longest simulator job.
+
+UI tests now start with `launch(fixture:)`. When the previous test left the host
+in the foreground, the helper opens `suwop-vrt://launch` with
+`XCUIDevice.shared.system.open` and the host rebuilds its whole view tree for the
+new arguments. The switch takes 0.1–0.2s instead of about 6s, so only the first
+test of a lane pays for a launch. `XCUIApplication.open(_:)` was measured too: it
+sets up a new automation session for every URL and saved only about 1s. In run
+[48725688165](https://github.com/rabe1028/suwop/actions/runs/48725688165)
+each lane set up one automation session, the 76 UI tests took 1,479s instead
+of 2,230s, and the three UI jobs took 10.2, 13.5 and 12.6 minutes. The lanes
+were still balanced for launches (412, 548 and 519s of tests); the durations
+from that run balance them at about 493s each. Each job still spends
+3.3–4.3 minutes outside its tests, including a slim boot of 85–106s.
+
+A reused process keeps what a relaunch cleared. Two `static let` flags kept the
+first test's arguments, and hiding every non-fixture window on a switch also hid
+the keyboard's system windows. Both failed tests until fixed. Fixtures read
+`VRTLaunch.arguments` when they start, and the first query after a switch has to
+wait, because the switch does not wait for a fixture's asynchronous start.
+
+## Simulator boot (2026-12)
+
+In run [48725688165](https://github.com/rabe1028/suwop/actions/runs/48725688165)
+iOS UI 2 spent about 256s outside its tests: 17s of GitHub steps, 21s before the
+first stage, a 101s slim boot, 65s from xcodebuild's start to the first test and
+24s after the last one. The runner's three CPUs were 95% busy during the boot
+and 99.9% busy before the first test; nothing swapped. Locally the same
+xcodebuild spends about 8s before the first test and 0.3s after the last.
+
+| Finding | Evidence | Change |
+| --- | --- | --- |
+| On CI the boot is bound by disk reads, not by the device's first-boot setup | Locally a first slim boot took 41–42s, the same device again 4s, and a new device given that device's data 6s. On CI, [#249](https://github.com/rabe1028/suwop/pull/249) gave new devices such a seed: slim took 49–87s against 70–115s without it. The four boots measured read 12.6–14.8GB each, with `kernel_task` the busiest process, and its time followed the runner's read rate: 115s at 129MB/s, 49s at 257MB/s | None. The seed removed only the first-boot migration, about 23s per lane, and #249 was closed |
+| The image has no ready device of our type | The `xcode-27` image lists iPhone 17 and iPhone 18 Pro for iOS 27.2, not iPhone 17 Pro | None; another type would need new baselines |
+| UI tests record the screen and delete it on success | `keepNever` with screenshots ran 10 sampled tests in 257.9 and 269.4s against 264.7s | None |
+| Jobs wait for a macOS runner | From 06:00 to 07:10 all five macOS slots were busy for 46 minutes: main pushes used 192 runner-minutes, pull requests 170 and Flow review 91. UI 3 of run 48725688165 waited 38 minutes | Not changed here |
+
+A local boot reuses a simulator runtime that is already in memory, so its time
+does not predict CI, where every job starts on a new VM. The disk reads come
+from the `ci-metrics` top samples (`Disks: … read` across the `slim` stage).
+Measure a boot change there before building it. One runner was already busy
+at job start (load average 137, 118MB of free memory, with Siri, Spotlight and
+media analysis running); whether that memory pressure makes the boot re-read
+pages was not measured.

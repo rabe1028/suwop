@@ -14,9 +14,9 @@ import SwiftUI
                 ProgressView("Fixture loading")
             }
         }
-        .environment(\.dynamicTypeSize, CommandLine.arguments.contains("--large-text") ? .accessibility3 : .large)
+        .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
         .onAppear {
-            let category: UIContentSizeCategory = CommandLine.arguments.contains("--large-text")
+            let category: UIContentSizeCategory = VRTLaunch.arguments.contains("--large-text")
                 ? .accessibilityExtraLarge : .large
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
                 for window in scene.windows {
@@ -34,7 +34,7 @@ import SwiftUI
             do {
                 let created = try OrdinarySelectedPhotoFixture()
                 let model = try await created.start()
-                if CommandLine.arguments.contains("--reject-selected-admission") {
+                if VRTLaunch.arguments.contains("--reject-selected-admission") {
                     let used = UUID().uuidString
                     _ = try await model.ordinarySelected.load(
                         key: created.key, sceneID: created.sceneID, requestID: used, kind: .thumbnail
@@ -47,7 +47,7 @@ import SwiftUI
                     // Real core replay admission rejects this ID; the live proof remains valid.
                     model.ordinarySelected.makeRequestID = { used }
                 }
-                if CommandLine.arguments.contains("--reject-selected-raster") {
+                if VRTLaunch.arguments.contains("--reject-selected-raster") {
                     created.visibility.shell.ordinarySelectedAccess.fetchRaster = { _, _, _ in
                         throw SuwopError("Synthetic raster unavailable")
                     }

@@ -7,9 +7,7 @@ final class PrivateVideoUITests: XCTestCase {
 
     @MainActor private func exercise(largeText: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["--private-video-fixture"] + (largeText ? ["--large-text"] : [])
-        app.launch()
-        defer { app.terminate() }
+        app.launch(fixture: ["--private-video-fixture"] + (largeText ? ["--large-text"] : []))
         let email = app.textFields["immichLockedEmail"]
         XCTAssertTrue(email.waitUntilPresent(timeout: 15))
         expect(largeText ? "type=AX3" : "type=large", in: app.staticTexts["privateVideoUITrait"])

@@ -15,9 +15,9 @@ import SwiftUI
             updatePhase(value)
         }.task {
             do {
-                let productEntry = CommandLine.arguments.contains("--product-entry")
+                let productEntry = VRTLaunch.arguments.contains("--product-entry")
                 let created = try ProtectedPhotoFixture(multiple: productEntry, initiallyProtected: !productEntry)
-                created.authSucceeds = !CommandLine.arguments.contains("--cancel-auth")
+                created.authSucceeds = !VRTLaunch.arguments.contains("--cancel-auth")
                 _ = try await created.start()
                 fixture = created
             } catch { print("PROTECTION_FIXTURE_FAILED \(error)") }
@@ -39,7 +39,7 @@ import SwiftUI
 
     var body: some View {
         VStack {
-            if CommandLine.arguments.contains("--product-entry") {
+            if VRTLaunch.arguments.contains("--product-entry") {
                 GalleryView(model: model, sceneID: ProtectedPhotoFixture.sceneID)
                     .environment(\.protectionSceneID, ProtectedPhotoFixture.sceneID)
             } else {
@@ -49,7 +49,7 @@ import SwiftUI
             HStack {
                 Text("writes=\(fixture.writes)").accessibilityIdentifier("protectionFixtureWrites")
                 Text("reads=\(fixture.reads)").accessibilityIdentifier("protectionFixtureReads")
-                if CommandLine.arguments.contains("--product-entry") {
+                if VRTLaunch.arguments.contains("--product-entry") {
                     Text(verbatim: "exactSource=\(onlyDisplayedSourceProtected)")
                         .accessibilityIdentifier("protectionFixtureExactSource")
                 }

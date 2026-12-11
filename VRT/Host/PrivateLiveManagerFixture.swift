@@ -22,7 +22,7 @@ import SuwopShell
     private var presentedInitialAuthenticationForm = false
 
     var initialAuthenticationFields: ImmichLockedPhotosView.FixtureAuthenticationFields? {
-        guard CommandLine.arguments.contains("--prefill-private-media-auth-fixture"),
+        guard VRTLaunch.arguments.contains("--prefill-private-media-auth-fixture"),
               !presentedInitialAuthenticationForm, server.logins == 0, server.pinSubmissions == 0
         else { return nil }
         return .init(

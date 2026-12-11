@@ -25,7 +25,6 @@ final class ImmichVisibilityStackUITests: XCTestCase {
         expect("logins=0", id: "visibilityFixtureLogins", in: app)
         expect("pins=0", id: "visibilityFixturePINs", in: app)
         assertNoMutation(in: app)
-        app.terminate()
     }
 
     @MainActor func testLockedStackedPhotoDisablesBothDestinationsWithoutFurtherPINOrConfirmation() async throws {
@@ -45,14 +44,12 @@ final class ImmichVisibilityStackUITests: XCTestCase {
         expect("logins=1", id: "visibilityFixtureLogins", in: app)
         expect("pins=1", id: "visibilityFixturePINs", in: app)
         assertNoMutation(in: app)
-        app.terminate()
     }
 
     @MainActor private func launch(locked: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--immich-visibility-fixture", "--stacked-source"]
-            + (locked ? ["--initially-locked"] : [])
-        app.launch()
+        app.launch(fixture: ["--immich-visibility-fixture", "--stacked-source"]
+            + (locked ? ["--initially-locked"] : []))
         return app
     }
 

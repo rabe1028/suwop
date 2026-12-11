@@ -26,7 +26,6 @@ final class ImmichArchiveUITests: XCTestCase {
             assertPreserved(in: app)
         }
         expect("source=timeline", id: "archiveFixtureSource", in: app)
-        app.terminate()
     }
 
     @MainActor func testLostReplyIsInspectOnlyAndNeverReplaysTheMutation() {
@@ -52,7 +51,6 @@ final class ImmichArchiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["photo-\(sourceID)"].existsOrWait(timeout: 10))
         assertPreserved(in: app)
         expect("attempts=1", id: "archiveFixtureAttempts", in: app)
-        app.terminate()
     }
 
     @MainActor func testVideoAX3ConfirmationScrollCancelThenConfirmKeepsButtonsAndDisclosureReadable() {
@@ -85,7 +83,6 @@ final class ImmichArchiveUITests: XCTestCase {
         expect("attempts=2", id: "archiveFixtureAttempts", in: app)
         expect("source=timeline", id: "archiveFixtureSource", in: app)
         assertPreserved(in: app)
-        app.terminate()
     }
 
     @MainActor private func assertLargeTextDisclosure(in app: XCUIApplication, name: String) {
@@ -124,9 +121,8 @@ final class ImmichArchiveUITests: XCTestCase {
         video: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--immich-archive-fixture"] + (lost ? ["--lost-archive-response"] : [])
-            + (largeText ? ["--large-text"] : []) + (video ? ["--archive-video"] : [])
-        app.launch()
+        app.launch(fixture: ["--immich-archive-fixture"] + (lost ? ["--lost-archive-response"] : [])
+            + (largeText ? ["--large-text"] : []) + (video ? ["--archive-video"] : []))
         return app
     }
 
