@@ -319,6 +319,6 @@ flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--bas
 flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]
 ```
 
-Repeat `--base <trace>` and `--head <trace>` for multiple profiles. Both commands pair the traces by the profile id in their provenance, regardless of argument order. Every profile must have exactly one base and one head trace with the same plan digest. The other options are single-use.
+Repeat `--base <trace>` and `--head <trace>` for multiple profiles. Both commands pair the traces by the profile id in their provenance, regardless of argument order. Every profile must have exactly one base and one head trace with the same plan digest. All base traces must have the same `app_sha`, and so must all head traces. The other options are single-use.
 
 Review writes one page with the pairs in profile id order. Caption writes captions for changed screenshot pairs across all supplied profiles to one cache. Give that cache to review as `--captions` to display the captions.

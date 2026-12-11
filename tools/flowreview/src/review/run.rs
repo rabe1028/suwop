@@ -296,6 +296,10 @@ impl TraceInput {
     pub(super) fn profile(&self) -> &ProfileId {
         &self.trace.provenance.profile
     }
+
+    pub(super) fn app_sha(&self) -> &str {
+        &self.trace.provenance.app_sha
+    }
 }
 
 impl Run {

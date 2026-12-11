@@ -555,6 +555,31 @@ fn review_refuses_a_duplicate_profile_on_either_side() {
     }
 }
 
+#[test]
+fn review_refuses_one_side_from_two_app_revisions() {
+    for (side, dir) in [("base", "old"), ("head", "new")] {
+        let f = profile_traces();
+        let path = f.file(dir).join("trace.json");
+        let mut trace: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        trace["provenance"]["app_sha"] = "other".into();
+        fs::write(&path, trace.to_string()).unwrap();
+        let run = cli_output(
+            &f,
+            &[
+                "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head",
+                "new", "--out", "out",
+            ],
+        );
+        assert_eq!(run.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains(&format!("{side} traces come from different app revisions")),
+            "{stderr}"
+        );
+        assert!(!f.file("out").exists());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn caption_includes_changes_in_the_second_profile_and_skips_an_unchanged_profile() {

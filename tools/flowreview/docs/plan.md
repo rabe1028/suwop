@@ -70,7 +70,7 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 
 - [x] Verification, CLI: a profile can use Japanese app labels with an English launch language, a mismatched label language fails check and plan, and `app_language` does not change the plan bytes. Evidence: `check_uses_app_language_for_labels_and_launch_language_for_traits`, `check_and_plan_reject_a_mismatched_app_language`, and `app_language_does_not_change_plan_bytes` in `tests/flowreview/cli.rs`.
 - [x] Verification, CLI: `profiles` prints only ids in id order and reports invalid flow files like check. Evidence: `profiles_prints_ids_in_id_order` and `profiles_reports_load_errors_like_check` in `tests/flowreview/cli.rs`.
-- [x] Verification, CLI: review pairs traces by profile regardless of argument order, rejects missing or duplicate profiles on either side, and includes both profiles in the page with shared screenshots. Caption covers the changed second profile and skips the unchanged first profile. Evidence: the multi-profile tests in `tests/flowreview/review.rs`.
+- [x] Verification, CLI: review pairs traces by profile regardless of argument order, rejects missing or duplicate profiles on either side and a side whose traces record two app revisions, and includes both profiles in the page with shared screenshots. Caption covers the changed second profile and skips the unchanged first profile. Evidence: the multi-profile tests in `tests/flowreview/review.rs`.
 - [ ] Verification, live: every profile captures and passes `flowreview verify`.
 - [ ] Verification, live: the page switches profiles while keeping the selected context, state, or transition when available.
 - [ ] Verification, live: one hosted workflow run produces the `flow-review` artifact.

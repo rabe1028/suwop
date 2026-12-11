@@ -186,10 +186,22 @@ pub fn compare(
 }
 
 fn traces(dirs: &[&Path], side: &str) -> io::Result<BTreeMap<ProfileId, TraceInput>> {
-    let mut traces = BTreeMap::new();
+    let mut traces: BTreeMap<ProfileId, TraceInput> = BTreeMap::new();
     for dir in dirs {
         let trace = TraceInput::read(dir)?;
         let id = trace.profile().clone();
+        if let Some((other, first)) = traces.iter().next()
+            && first.app_sha() != trace.app_sha()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{side} traces come from different app revisions: {} for profile {other}, {} for profile {id}",
+                    first.app_sha(),
+                    trace.app_sha()
+                ),
+            ));
+        }
         if traces.insert(id.clone(), trace).is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
