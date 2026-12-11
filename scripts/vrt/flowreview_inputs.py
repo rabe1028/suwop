@@ -16,6 +16,7 @@ APP = (
     "Cargo.lock",
     "rust-toolchain.toml",
     "Package.swift",
+    "Makefile",
     "project.yml",
     "VRT/Host/",
     "VRT/Tests/",

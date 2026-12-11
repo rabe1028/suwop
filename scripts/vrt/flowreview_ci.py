@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +18,7 @@ FLOWREVIEW = (
     "--",
 )
 FLOWS = "VRT/Flows"
+VERIFIED_PREFIX = "flow-verified-"
 
 
 def key_outputs(head, base):
@@ -30,18 +32,59 @@ def plan_base(app_changed, steps, traces, artifact):
     if not app_changed:
         return []
 
-    missing = []
-    for step_id, step in sorted(steps.items()):
-        if not step_id.startswith("restore-"):
-            continue
-        profile = step_id.removeprefix("restore-")
-        trace = traces / profile
-        if step.get("outputs", {}).get("cache-hit") == "true" and (trace / "trace.json").is_file():
-            artifact.mkdir(exist_ok=True, parents=True)
-            shutil.move(trace, artifact / profile)
-        else:
-            missing.append(profile)
-    return missing
+    profiles = [
+        step.removeprefix("restore-") for step in sorted(steps) if step.startswith("restore-")
+    ]
+    revision = None
+    for profile in profiles:
+        if steps[f"restore-{profile}"].get("outputs", {}).get("cache-hit") != "true":
+            return profiles
+        try:
+            trace = json.loads((traces / profile / "trace.json").read_text())
+            app_sha = trace["provenance"]["app_sha"]
+        except (OSError, ValueError, TypeError, KeyError):
+            return profiles
+        if not isinstance(app_sha, str) or not app_sha.strip():
+            return profiles
+        if revision is not None and app_sha != revision:
+            return profiles
+        revision = app_sha
+
+    for profile in profiles:
+        artifact.mkdir(exist_ok=True, parents=True)
+        shutil.move(traces / profile, artifact / profile)
+    return []
+
+
+def head_matrix_profiles(workflow):
+    _, _, rest = workflow.read_text().partition("\n  flow-head:\n")
+    job = re.split(r"(?m)^  \S", rest, maxsplit=1)[0]
+    job = re.sub(r"(?m)^[ \t]*(?:#[^\n]*)?\n|[ \t]*#[^\n]*$", "", job)
+    matrix = re.search(r"(?m)^      matrix:\n        profile:\n((?: {10}[^\n]*\n)+)", job)
+    if matrix is None:
+        raise ValueError("flow-head must declare a profile matrix")
+    profiles = re.findall(r"(?m)^          - ([a-z0-9-]+)$", matrix[1])
+    if len(profiles) != len(matrix[1].splitlines()) or len(profiles) != len(set(profiles)):
+        raise ValueError("flow-head must declare a list of distinct profile IDs")
+    return profiles
+
+
+def verify_head(workflow, markers, sha):
+    expected = set(head_matrix_profiles(workflow))
+    found = {
+        path.name.removeprefix(VERIFIED_PREFIX) for path in markers.glob(f"{VERIFIED_PREFIX}*")
+    }
+    if found != expected:
+        problems = []
+        if missing := expected - found:
+            problems.append(f"missing profiles: {', '.join(sorted(missing))}")
+        if extra := found - expected:
+            problems.append(f"unexpected profiles: {', '.join(sorted(extra))}")
+        raise ValueError("; ".join(problems))
+    for profile in sorted(expected):
+        path = markers / f"{VERIFIED_PREFIX}{profile}"
+        if path.read_text().splitlines() != [profile, sha]:
+            raise ValueError(f"Marker for {profile} does not name profile {profile} and SHA {sha}")
 
 
 def review_pairs(profiles, artifact, captured):
@@ -98,7 +141,18 @@ def main():
     review = subparsers.add_parser("review")
     review.add_argument("artifact", type=Path)
     review.add_argument("captured", type=Path)
+    verified = subparsers.add_parser("verify-head")
+    verified.add_argument("workflow", type=Path)
+    verified.add_argument("markers", type=Path)
+    verified.add_argument("sha")
     args = parser.parse_args()
+
+    if args.command == "verify-head":
+        try:
+            verify_head(args.workflow, args.markers, args.sha)
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"Flow head verification markers: {error}") from error
+        return
 
     if args.command == "review":
         review_traces(args.artifact, args.captured)

@@ -60,11 +60,15 @@ class FlowReviewInputsTest(unittest.TestCase):
             "input that did not exist": lambda root: (root / "Package.swift").write_text("package"),
             "moved file": lambda root: (root / "App/View.swift").rename(root / "App/Renamed.swift"),
             "nested edit": lambda root: (root / "App/Deep/Nested.swift").write_text("edited"),
+            "Makefile edit": lambda root: (root / "Makefile").write_text(
+                "simulator-products: edited\n"
+            ),
         }
         inputs = {
             "App/View.swift": "view",
             "App/Deep/Nested.swift": "nested",
             "VRT/Host/Host.swift": "host",
+            "Makefile": "simulator-products:\n",
         }
         for label, change in changes.items():
             with self.subTest(change=label):

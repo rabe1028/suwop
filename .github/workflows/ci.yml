@@ -528,6 +528,15 @@ jobs:
         run: |
           cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
             verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE"
+      - name: Record head verification
+        run: printf '%s\n%s\n' "$PROFILE" "$GITHUB_SHA" > "$RUNNER_TEMP/flow-verified-$PROFILE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-verified-${{ matrix.profile }}
+          path: ${{ runner.temp }}/flow-verified-${{ matrix.profile }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       # Not a failure: a frame that never settled only keeps the trace out of the base cache.
       - name: Check whether the trace settled on main
         id: settled
@@ -625,7 +634,7 @@ jobs:
         with:
           path: ${{ env.FLOW_TRACES }}/iphone-default-ja
           key: ${{ steps.inputs.outputs.key }}-iphone-default-ja
-      - name: Plan missing base captures
+      - name: Plan base captures
         id: plan
         env:
           APP_CHANGED: ${{ steps.inputs.outputs.app-changed }}
@@ -636,11 +645,11 @@ jobs:
         run: echo 'The app inputs are unchanged. No base trace is needed.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: upload
-        if: steps.inputs.outputs.app-changed == 'true'
+        if: steps.inputs.outputs.app-changed == 'true' && steps.plan.outputs.missing == '[]'
         with:
           name: flow-base-restored
           path: ${{ runner.temp }}/flow-base-restored
-          if-no-files-found: ignore
+          if-no-files-found: error
           compression-level: 0
           overwrite: true
           retention-days: 14
@@ -673,6 +682,9 @@ jobs:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
           apple-compiler-cache: 'true'
           mise-tools: uv github:MobAI-App/simslim xcodegen
+      # Not rust-cache's workspaces: another target path never matches the entries main saved.
+      - name: Give base the restored Rust target
+        run: if [[ -d target ]]; then mv target base/target; fi
       - name: Capture the base from source
         run: bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -792,6 +804,16 @@ jobs:
         run: test "$SIMULATOR_RESULT" = success
       - name: Require passing Flow head lanes
         run: test "$FLOW_HEAD_RESULT" = success
+      - name: Download Flow head verification markers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: flow-verified-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/flow-verified
+      - name: Verify Flow head evidence
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-head \
+            .github/workflows/ci.yml "$RUNNER_TEMP/flow-verified" "$GITHUB_SHA"
       - name: Resolve VRT artifacts
         id: lane-evidence
         env:
