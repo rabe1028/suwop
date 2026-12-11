@@ -338,7 +338,8 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
         15 => {
             input_limits::admit_catalog_input(input)?;
             return suwop_local_store::dispatch(
-                serde_json::from_str(input).map_err(|e| e.to_string())?,
+                suwop_local_store::Request::decode(input)
+                    .map_err(|_| "カタログへの要求が不正です。")?,
             );
         }
         26 => return presentation::compare_input(input),
