@@ -16,6 +16,7 @@ APP = (
     "Cargo.lock",
     "rust-toolchain.toml",
     "Package.swift",
+    "Makefile",
     "project.yml",
     "VRT/Host/",
     "VRT/Tests/",
@@ -32,8 +33,15 @@ RUNNER = (
     "VRT/Flows/",
     "VRT/environment.json",
     "VRT/simslim.json",
-    "tools/flowreview/",
+    "tools/flowreview/.gitignore",
+    "tools/flowreview/Cargo.lock",
+    "tools/flowreview/Cargo.toml",
+    "tools/flowreview/runner/",
+    "tools/flowreview/src/",
+    "tools/flowreview/tests/",
+    "tools/flowreview/viewer/",
     "scripts/vrt/flowreview-capture.sh",
+    "scripts/vrt/flowreview_ci.py",
     "scripts/vrt/flowreview_inputs.py",
     "scripts/vrt/vrt.py",
     "mise.toml",
@@ -45,7 +53,7 @@ RUNNER = (
     "scripts/__init__.py",
     "scripts/vrt/__init__.py",
     ".github/actions/setup-ci/",
-    ".github/workflows/flow-review.yml",
+    ".github/workflows/ci.yml",
 )
 SIDES = {"app": APP, "runner": RUNNER}
 

@@ -6,22 +6,17 @@ prints `app=true` or `app=false` for `$GITHUB_OUTPUT`.
 
 import sys
 
-APP_INDEPENDENT_TREES = ("tools/flowreview/", "VRT/Flows/", "experiments/video-flow/")
-# Not independent: SuwopVRTUI compiles the flow runner.
-APP_TREES = ("tools/flowreview/runner/",)
+APP_INDEPENDENT_TREES = ("tools/flowreview/docs/", "experiments/video-flow/")
 APP_INDEPENDENT_FILES = {
-    ".github/workflows/flow-review.yml",
     ".github/workflows/video-flow-review.yml",
-    "scripts/vrt/flowreview-capture.sh",
     "scripts/vrt/tests/test_flowreview_capture.py",
+    "tools/flowreview/README.md",
 }
 # Not every Markdown file: app targets bundle Markdown under App/, and fixtures cite their README.
 DOCUMENTATION_TREE = "docs/"
 
 
 def app_independent(path: str) -> bool:
-    if path.startswith(APP_TREES):
-        return False
     if path in APP_INDEPENDENT_FILES or path.startswith(APP_INDEPENDENT_TREES):
         return True
     return path.endswith(".md") and ("/" not in path or path.startswith(DOCUMENTATION_TREE))

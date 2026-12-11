@@ -6,15 +6,13 @@ from scripts.repo.ci_scope import affects_app
 
 
 class CiScopeTest(TestCase):
-    def test_tool_flow_pilot_and_doc_changes_skip_the_app_jobs(self):
+    def test_pilot_and_doc_changes_skip_the_app_jobs(self):
         self.assertFalse(
             affects_app(
                 [
-                    "tools/flowreview/src/review/mod.rs",
-                    "VRT/Flows/library.yaml",
+                    "tools/flowreview/README.md",
+                    "tools/flowreview/docs/design.md",
                     "experiments/video-flow/features/video.feature",
-                    ".github/workflows/flow-review.yml",
-                    "scripts/vrt/flowreview-capture.sh",
                     "docs/ci-efficiency.md",
                     "docs/flowreview/design.md",
                     "README.md",
@@ -49,8 +47,8 @@ class CiScopeTest(TestCase):
 
     def test_prints_the_step_output_for_nul_separated_git_diff_names(self):
         for names, expected in (
-            ("tools/flowreview/Cargo.toml\0docs/caf\u00e9 notes.md\0", "app=false\n"),
-            ("tools/flowreview/Cargo.toml\0App/caf\u00e9.swift\0", "app=true\n"),
+            ("tools/flowreview/docs/plan.md\0docs/caf\u00e9 notes.md\0", "app=false\n"),
+            ("VRT/Flows/profiles.yaml\0docs/caf\u00e9 notes.md\0", "app=true\n"),
             ("", "app=true\n"),
         ):
             with self.subTest(names=names):
