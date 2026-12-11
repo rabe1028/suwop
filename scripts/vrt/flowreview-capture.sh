@@ -40,6 +40,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
 vrt() { uv run --no-project python -m scripts.vrt.vrt "$@"; }
+inputs() { uv run --no-project python -m scripts.vrt.flowreview_inputs "$@"; }
 EXPECTED_XCODE="$(printf 'Xcode %s\nBuild version %s' "$(vrt config xcode)" "$(vrt config xcode_build)")"
 if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
     printf 'Select Xcode %s (%s) with DEVELOPER_DIR.\n' "$(vrt config xcode)" "$(vrt config xcode_build)" >&2
@@ -152,7 +153,7 @@ revision() {
     printf '%s-dirty-%s\n' "$commit" "$tree"
 }
 app_sha="$(revision "$checkout")"
-runner_sha="$(revision "$head")"
+runner_sha="$(inputs runner "$head")"
 copy_ui_tests() {
     shopt -s dotglob nullglob
     local file

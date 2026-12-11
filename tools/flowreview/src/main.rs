@@ -11,7 +11,7 @@ const USAGE: &str = "usage:
   flowreview check <flows>
   flowreview profiles <flows>
   flowreview plan <flows> [--context <id>] --profile <id>
-  flowreview verify <flows> --trace <dir>
+  flowreview verify <flows> --trace <dir> [--settled]
   flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--base-flows <dir>] [--captions <dir>]
   flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]
   flowreview caption-pair --base <png> --head <png> --context <text> --agent <command> [--agent-meta <json>] [--cache <dir>] [--timeout-secs <n>]";
