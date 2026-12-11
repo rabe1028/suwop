@@ -57,6 +57,7 @@ The toolchain file is JSON. It has the string keys `xcode`, `runtime`, and `devi
 | `context` | Context id | Yes | Unique across the flow directory |
 | `title` | String | Yes | Display name |
 | `language` | String | When a matcher in the file has `label` | Language of the labels in this file |
+| `isolated` | Boolean | No | Defaults to `false`. With `true`, states can identify screens only on paths whose entry arguments belong to the context's launch set. |
 | `entries` | Map of state id to entry | Yes | At least one entry |
 | `states` | Map of state id to state | Yes | |
 | `transitions` | List of transitions | No | |
@@ -69,6 +70,8 @@ The key of an entry is a state of the same context. An entry has exactly one of 
 | --- | --- | --- |
 | `launch` | List of strings | Launch the app with these arguments. The state is the first screen. |
 | `via` | State reference | Reach that state of another context, then take a transition from it to this entry's state. |
+
+Each context's launch set contains the ordered argument lists of its own `launch` entries. For each `via` entry it also includes every list in the referenced state's context, including lists inherited through further `via` entries. The union is computed to a fixed point across all entries, before applying profile conditions or appending profile launch arguments.
 
 ### State
 
@@ -165,6 +168,7 @@ It reports these errors:
 - A `from` that names a state of another context
 - Two transitions with the same key
 - A context without entries, or an entry without exactly one of `launch` and `via`
+- A transition from another context into an isolated context when the source's launch set contains a list absent from the target's launch set. This includes conditional transitions and sources without isolation. The error gives a missing launch list at the transition's position.
 - An `identify` without matchers, or a matcher without `id`, `role`, and `label`
 - A `label` in a file without `language`
 - An `only` or `except` value that no profile has
@@ -291,7 +295,7 @@ A version 1 trace records the launch arrival and each step's arrival. When an ar
 
 Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
 
-Verify and review classify each arrival against the states in its path's launch fixture scope. The scope starts with every state the profile keeps. It excludes a state only if a launch entry with a different `launch` list can reach it and no launch entry with the path's `launch` list can reach it. Reachability includes the entry itself and follows transitions the profile keeps across all contexts, including transitions into `via` entries. A `via` entry inherits reachability from the launches that reach it through a transition. States that no launch entry reaches stay in every scope. Entries with equal `launch` lists share a scope across contexts. The comparison uses the lists declared on the entries before the common profile arguments are appended.
+Verify and review classify each arrival against the states the profile keeps in its path's scope. Every non-isolated context contributes its states to every path. An isolated context contributes its states when the path's original entry argument list is in its launch set. All arrivals along a path keep that scope, including across context boundaries.
 
 If zero states in the scope match, the result is an unknown screen with its fingerprint. If several states in the scope match, the result is ambiguous. Review applies the same scope to both traces of a pair, and the viewer data and caption selection use those classifications.
 

@@ -1,5 +1,6 @@
 context: immich-pin
 title: Immich PIN verification and lock change
+isolated: true
 language: ja
 entries:
   credentials: {via: library/menu}

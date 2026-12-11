@@ -1,5 +1,4 @@
-use crate::model::{Identify, Matcher, Role, Spec, StateRef};
-use crate::plan::ClassificationScope;
+use crate::model::{Identify, Matcher, Profile, Role, Spec, StateRef};
 use crate::trace::{Element, Tree};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -37,9 +36,38 @@ pub enum Classification {
     Ambiguous { states: Vec<StateRef> },
 }
 
+#[derive(Debug)]
+pub struct ClassificationScope(BTreeSet<StateRef>);
+
+impl ClassificationScope {
+    #[must_use]
+    pub fn for_launch(spec: &Spec, profile: &Profile, launch: &[String]) -> Self {
+        let entry_launch = launch.strip_suffix(profile.launch.as_slice());
+        let mut states = BTreeSet::new();
+        for context in spec.contexts.values() {
+            if context.isolated
+                && !entry_launch
+                    .is_some_and(|arguments| spec.launch_sets[&context.id].contains(arguments))
+            {
+                continue;
+            }
+            for (id, state) in &context.states {
+                if state.condition.admits(profile) {
+                    states.insert(StateRef {
+                        context: context.id.clone(),
+                        state: id.clone(),
+                    });
+                }
+            }
+        }
+        Self(states)
+    }
+}
+
 #[must_use]
 pub fn classify(spec: &Spec, scope: &ClassificationScope, tree: &Tree) -> Classification {
     let mut states: Vec<StateRef> = scope
+        .0
         .iter()
         .filter(|at| {
             spec.state(at)

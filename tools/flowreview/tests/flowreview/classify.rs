@@ -1,7 +1,7 @@
 use crate::support::{Flows, context, profile};
-use flowreview::classify::{Classification, classify, matches};
+use flowreview::classify::{Classification, ClassificationScope, classify, matches};
 use flowreview::model::{Matcher, Role, Spec, StateRef};
-use flowreview::plan::{ClassificationScope, plan};
+use flowreview::plan::plan;
 use flowreview::trace::Tree;
 use serde_json::json;
 
@@ -71,7 +71,7 @@ fn state(text: &str) -> StateRef {
 fn scope(spec: &Spec, profile_id: &str) -> ClassificationScope {
     let profile = profile(spec, profile_id);
     let plan = plan(spec, &[context(spec, "shop")], profile).unwrap();
-    ClassificationScope::for_path(spec, profile, &plan.paths[0]).unwrap()
+    ClassificationScope::for_launch(spec, profile, &plan.paths[0].launch)
 }
 
 #[test]

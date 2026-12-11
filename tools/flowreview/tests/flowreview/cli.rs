@@ -112,6 +112,80 @@ fn check_prints_counts_and_coverage_for_valid_flows() {
 }
 
 #[test]
+fn check_accepts_a_return_from_an_isolated_via_context() {
+    let home = HOME.replace("title: Home", "title: Home\nisolated: true")
+        + "  - {from: detail, to: other/start, name: Enter, do: []}\n";
+    let other = HOME
+        .replace("context: home", "context: other")
+        .replace("title: Home", "title: Other\nisolated: true")
+        .replace("launch: [--fixture]", "via: home/detail")
+        + "  - {from: start, to: home/detail, name: Return, do: []}\n";
+    let flows = Flows::with(&[("home.yaml", &home), ("other.yaml", &other)]);
+
+    let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("other on phone: 2 paths cover 3 of 3 transitions"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn check_reports_a_cross_context_transition_into_isolation_with_position() {
+    let home = HOME.replace("title: Home", "title: Home\nisolated: true");
+    let other = HOME
+        .replace("context: home", "context: other")
+        .replace("states:", "  external: {via: extra/detail}\nstates:")
+        .replace(
+            "transitions:",
+            "  external: {title: External, identify: {all: [external]}}\ntransitions:",
+        )
+        + "  - {from: external, to: start, name: Continue, do: []}\n"
+        + "  - {from: start, to: home/detail, name: Enter, do: [], only: {platform: macos}}\n";
+    let extra = HOME
+        .replace("context: home", "context: extra")
+        .replace("--fixture", "--extra-fixture")
+        + "  - {from: detail, to: other/external, name: Enter, do: []}\n";
+    let flows = Flows::with(&[
+        ("home.yaml", &home),
+        ("other.yaml", &other),
+        ("extra.yaml", &extra),
+    ]);
+
+    let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let at = locate(&other, "{from: start, to: home/detail");
+    assert_eq!(
+        text(&output.stderr),
+        format!(
+            "{}:{}:{}: transition \"Enter\" from other/start to home/detail enters an isolated context whose launch set lacks [\"--extra-fixture\"]\n1 error found\n",
+            flows.file("other.yaml").display(),
+            at.line,
+            at.column
+        )
+    );
+}
+
+#[test]
+fn check_accepts_a_non_isolated_source_with_a_subset_of_launches() {
+    let home = HOME
+        .replace("title: Home", "title: Home\nisolated: true")
+        .replace("states:", "  detail: {launch: [--extra-fixture]}\nstates:");
+    let other = HOME.replace("context: home", "context: other")
+        + "  - {from: start, to: home/detail, name: Enter, do: []}\n";
+    let flows = Flows::with(&[("home.yaml", &home), ("other.yaml", &other)]);
+
+    let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("other on phone: 2 paths cover 3 of 3 transitions"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn check_reports_a_misspelled_key_with_file_line_and_column() {
     let home = HOME.replace("name: Open, do:", "name: Open, doo:");
     let flows = Flows::with(&[("home.yaml", &home)]);
