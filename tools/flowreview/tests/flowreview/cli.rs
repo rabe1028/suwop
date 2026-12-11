@@ -131,14 +131,16 @@ fn check_accepts_a_return_from_an_isolated_via_context() {
     );
 }
 
-fn assert_transition_into_isolation_diagnostic(condition: &str) {
+fn assert_transition_into_isolation_diagnostic(condition: &str, external_condition: &str) {
     let home = HOME.replace("title: Home", "title: Home\nisolated: true");
     let other = HOME
         .replace("context: home", "context: other")
         .replace("states:", "  external: {via: extra/detail}\nstates:")
         .replace(
             "transitions:",
-            "  external: {title: External, identify: {all: [external]}}\ntransitions:",
+            &format!(
+                "  external: {{title: External, identify: {{all: [external]}}{external_condition}}}\ntransitions:"
+            ),
         )
         + "  - {from: external, to: start, name: Continue, do: []}\n"
         + &format!("  - {{from: start, to: home/detail, name: Enter, do: [], {condition}}}\n");
@@ -168,13 +170,22 @@ fn assert_transition_into_isolation_diagnostic(condition: &str) {
 
 #[test]
 fn check_reports_a_cross_context_transition_into_isolation_with_position() {
-    assert_transition_into_isolation_diagnostic("only: {platform: macos}");
+    assert_transition_into_isolation_diagnostic("only: {platform: macos}", "");
 }
 
 #[test]
 fn check_reports_a_transition_into_isolation_dropped_by_all_profiles() {
     assert_transition_into_isolation_diagnostic(
         "only: {platform: macos}, except: {platform: macos}",
+        "",
+    );
+}
+
+#[test]
+fn check_reports_a_transition_into_isolation_whose_inherited_entry_every_profile_drops() {
+    assert_transition_into_isolation_diagnostic(
+        "only: {platform: macos}, except: {platform: macos}",
+        ", only: {platform: macos}, except: {platform: macos}",
     );
 }
 

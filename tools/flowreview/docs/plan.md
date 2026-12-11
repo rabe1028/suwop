@@ -129,6 +129,7 @@ The first rule in `25f65e5` inferred scope from states reachable from the path's
 | An isolated `via` context can return to the isolated context that launched the path. | `check_accepts_a_return_from_an_isolated_via_context` | Restore the blanket rejection of incoming transitions |
 | Check reports the position of a conditional transition and the inherited launch list that the isolated target lacks. | `check_reports_a_cross_context_transition_into_isolation_with_position` | Remove the incoming transition validation |
 | Check reports the same positioned diagnostic when every profile drops the transition. | `check_reports_a_transition_into_isolation_dropped_by_all_profiles` | Run the isolation check only on transitions admitted by at least one profile |
+| Check still reports it when every profile also drops the `via` entry that contributes the missing launch list. | `check_reports_a_transition_into_isolation_whose_inherited_entry_every_profile_drops` | Build launch sets only from unconditional entries |
 | A non-isolated source can enter an isolated target with a strictly larger launch set. | `check_accepts_a_non_isolated_source_with_a_subset_of_launches` | Require equal launch sets |
 
 The verify and viewer tests use synthetic traces and are in `tests/flowreview/review.rs`. The positioned validation tests are in `tests/flowreview/cli.rs`.
