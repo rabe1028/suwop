@@ -206,7 +206,7 @@ final class PrivateLiveSurfaceTests: XCTestCase {
     }
 
     @MainActor func testPublishedSurfaceSurvivesOldAcquisitionDeadlineWithRealSessionCheck() async throws {
-        try await withSurface { fixture, _, view, _, access in
+        try await withSurface(briefLease: true) { fixture, _, view, _, access in
             let owner = try XCTUnwrap(fixture.manager.matching(access.pending))
             let quote = try XCTUnwrap(owner.quote), initial = try XCTUnwrap(owner.initialLease)
             let old = quote.anchor.advanced(by: .milliseconds(initial.remainingMilliseconds))
@@ -287,6 +287,7 @@ final class PrivateLiveSurfaceTests: XCTestCase {
     }
 
     @MainActor private func withSurface(
+        briefLease: Bool = false,
         _ body: @MainActor (
             PrivateLiveNativeFixture, PrivateLiveTestWindow, PrivateLiveNativeView,
             ImmichLockedLivePlaybackState, ImmichLockedLivePublication
@@ -298,6 +299,9 @@ final class PrivateLiveSurfaceTests: XCTestCase {
             let bundle = Bundle(for: PrivateLiveSurfaceTests.self)
         #endif
         let fixture = try PrivateLiveNativeFixture(bundle: bundle)
+        if briefLease {
+            fixture.server.elevatePinBriefly()
+        }
         let window = try PrivateLiveTestWindow(sceneID: fixture.sceneID)
         defer { window.close() }
         let view = PrivateLiveNativeView(), state = ImmichLockedLivePlaybackState()

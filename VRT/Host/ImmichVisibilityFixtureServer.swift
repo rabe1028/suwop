@@ -7,7 +7,10 @@ import SuwopShell
 @MainActor final class ImmichVisibilityFixtureServer: ObservableObject {
     enum Fault: Equatable { case none, rejectedMutation, lostMutationReply, unavailableInspection }
     enum SourceKind { case image, live, video, stacked, unknownStack }
+    static let briefLease: TimeInterval = 12
+    private static let leaseMarginBeforePinExpiry: TimeInterval = 5
     private var sessions: [String: Bool] = [:]
+    private var pinElevation: TimeInterval?
     private(set) var record: JSONValue
     var allowLiveDiscovery = false
     var additionalRecords: [String: JSONValue] = [:]
@@ -84,9 +87,7 @@ import SuwopShell
 
     private func dedicated(_ request: HttpRequest, path: String, token: String, elevated: Bool) throws -> HttpResponse {
         switch path {
-        case "auth/status": return response(.object([
-                "password": .bool(true), "pinCode": .bool(true), "isElevated": .bool(elevated),
-            ]))
+        case "auth/status": return response(status(elevated: elevated))
         case "auth/session/unlock":
             pinSubmissions += 1
             guard request.method == "POST", request.body["pinCode"].string == ImmichLockedFixtureData.pin else {
@@ -102,6 +103,22 @@ import SuwopShell
             return response(.object(["successful": .bool(true)]))
         default: return try content(request, path: path, elevated: elevated)
         }
+    }
+
+    func elevatePinBriefly() {
+        pinElevation = Self.briefLease + Self.leaseMarginBeforePinExpiry
+    }
+
+    private func status(elevated: Bool) -> JSONValue {
+        var fields: [String: JSONValue] = [
+            "password": .bool(true), "pinCode": .bool(true), "isElevated": .bool(elevated),
+        ]
+        if elevated, let pinElevation {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            fields["pinExpiresAt"] = .string(formatter.string(from: Date().addingTimeInterval(pinElevation)))
+        }
+        return .object(fields)
     }
 
     private func content(_ request: HttpRequest, path: String, elevated: Bool) throws -> HttpResponse {

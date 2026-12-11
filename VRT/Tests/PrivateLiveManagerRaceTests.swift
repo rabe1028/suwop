@@ -6,7 +6,7 @@ import XCTest
 /// Delivery faults preserve genuine Rust-issued work and native results; none returns a synthetic ACK.
 final class PrivateLiveManagerRaceTests: XCTestCase {
     @MainActor func testMissingScheduleStillArmsNativeExpiryForRealPreparedOwner() async throws {
-        try await withFixture { fixture, model in
+        try await withFixture(briefLease: true) { fixture, model in
             let publish = PrivateLiveManagerHold()
             defer { publish.release() }
             var schedules = 0
@@ -161,9 +161,13 @@ final class PrivateLiveManagerRaceTests: XCTestCase {
     }
 
     @MainActor private func withFixture(
+        briefLease: Bool = false,
         _ body: @MainActor (PrivateLiveManagerFixture, LibraryModel) async throws -> Void
     ) async throws {
         let fixture = try PrivateLiveManagerFixture()
+        if briefLease {
+            fixture.server.elevatePinBriefly()
+        }
         do {
             let model = try await fixture.start()
             try await body(fixture, model)

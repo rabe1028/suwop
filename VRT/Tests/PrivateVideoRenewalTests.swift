@@ -12,9 +12,9 @@ import XCTest
 final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
     #if os(iOS)
         @MainActor func testRealStreamCrossesProductionDeadlineAndTwoRenewalsWithoutBudgetReset() async throws {
-            try await withNativeFixture { fixture, model, host in
+            try await withNativeFixture(briefLease: true) { fixture, model, host in
                 model.immichLocked.waitForTimer = ImmichLockedLibrarySession.sleepUntilDeadline
-                fixture.transport.pacedChunkMilliseconds = 1200
+                fixture.transport.pacedChunkMilliseconds = 500
                 let started = ContinuousClock.now
                 try fixture.play()
                 var maximumLeaseID: Int64 = 0
@@ -40,7 +40,10 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
                     3,
                     "Both production heartbeats must renew the same acquisition"
                 )
-                XCTAssertGreaterThan(started.duration(to: ContinuousClock.now), .seconds(30))
+                XCTAssertGreaterThan(
+                    started.duration(to: ContinuousClock.now),
+                    .seconds(ImmichVisibilityFixtureServer.briefLease)
+                )
                 XCTAssertEqual(fixture.transport.requests, 1, "Renewal cannot restart or replace the original stream")
                 let media = try Data(contentsOf: PrivateVideoFixture.mediaURL())
                 XCTAssertEqual(fixture.transport.sentBytes, media.count)
@@ -205,9 +208,13 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
 
     #if os(iOS)
         @MainActor private func withNativeFixture(
+            briefLease: Bool = false,
             _ body: @MainActor (PrivateVideoFixture, LibraryModel, NativeVisibilityHost) async throws -> Void
         ) async throws {
             let fixture = try PrivateVideoFixture()
+            if briefLease {
+                fixture.server.elevatePinBriefly()
+            }
             let host = try NativeVisibilityHost()
             let sceneID = ImmichLockedFixtureData.sceneID
             NativeScenePresentationAnchors.shared.register(sceneID: sceneID, window: host.window)
