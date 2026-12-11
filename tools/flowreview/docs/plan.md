@@ -98,11 +98,12 @@ PR 2 and PR 1 run in parallel. PR 3 and PR 4 run in parallel after PR 1, because
 
 ## PR 9. Flow lanes in CI
 
-- [x] Tests: `test_flowreview_ci.py` compares the head matrix and base restore steps with `flowreview profiles VRT/Flows`.
+- [x] Tests: `test_flowreview_ci.py` compares the head matrix with `flowreview profiles VRT/Flows` and checks that base captures use the iOS test build's Rust cache key and Cargo settings.
 - [x] Tests: every flowreview input runs the app jobs, and changes just to documentation still skip them. Evidence: `test_flowreview_inputs.py` and `test_ci_scope.py`.
-- [x] Tests: an unchanged app and a full restore from one app revision need no macOS base captures. A partial or mixed-revision restore requires every profile to capture base from source. Evidence: `test_flowreview_ci.py`.
-- [x] Tests: the VRT gate's marker check rejects missing or extra profiles and markers for a different SHA. Evidence: `test_flowreview_ci.py`.
+- [x] Tests: an unchanged app and a complete cache hit from one app revision need no macOS base captures. A missing profile or mismatched revision requires every profile to capture base from source. Only a complete set that passes settled verification is eligible for saving. Evidence: `test_flowreview_ci.py`.
+- [x] Tests: the VRT gate requires a successful latest job for every exact head-lane name across paginated results. Missing, cancelled, failed, or skipped lanes fail the check. The review summary reports missing head profiles in both review modes. Evidence: `test_flowreview_ci.py`.
 - [ ] Hosted: every `Flow <profile>` job finishes in under 15 minutes using the shared test build.
 - [ ] Hosted: a `Flow base <profile>` job finishes in under 15 minutes when capturing from source.
-- [ ] Hosted: a pull request with an unchanged app runs no `Flow base <profile>` job and uploads a head-only review artifact.
-- [ ] Hosted: a main push saves every profile, and the next pull request that changes the app with the same runner inputs restores them on Linux.
+- [ ] Hosted: a pull request with an unchanged app runs no `Flow base <profile>` job and uploads a head-only review artifact. Both review modes name any missing head traces in their summaries.
+- [ ] Hosted: `Flow base save` saves one settled set on a main push, and a pull request that changes the app with the same runner inputs restores that set on Linux.
+- [ ] Hosted: after a cache miss, `Flow review` saves one settled set for a pull request. An unsettled set is reviewed without saving a cache entry.

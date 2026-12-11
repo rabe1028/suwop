@@ -2,10 +2,13 @@ import json
 import re
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from scripts.vrt.flowreview_ci import (
+    FLOWREVIEW,
+    FLOWS,
     flow_profiles,
     head_matrix_profiles,
     key_outputs,
@@ -25,57 +28,67 @@ def job(name):
 
 
 class FlowReviewWorkflowTest(TestCase):
-    def test_head_matrix_and_base_restores_cover_the_flowreview_profiles(self):
-        profiles = flow_profiles(ROOT)
-        self.assertCountEqual(head_matrix_profiles(WORKFLOW), profiles)
-        restores = re.findall(r"(?m)^        id: restore-(.+)$", job("flow-base-plan"))
-        self.assertCountEqual(restores, profiles)
+    def test_head_matrix_covers_the_flowreview_profiles(self):
+        self.assertCountEqual(head_matrix_profiles(WORKFLOW), flow_profiles(ROOT))
+
+    def test_base_rust_cache_matches_ios_test_build(self):
+        build, base = job("ios-test-build"), job("flow-base")
+        for setting, pattern in (
+            ("CARGO_INCREMENTAL", r"(?m)^      CARGO_INCREMENTAL: (.+)$"),
+            ("CARGO_PROFILE_DEV_DEBUG", r"(?m)^      CARGO_PROFILE_DEV_DEBUG: (.+)$"),
+            ("rust-cache-key", r"(?m)^          rust-cache-key: (.+)$"),
+        ):
+            with self.subTest(setting=setting):
+                build_value = re.search(pattern, build)
+                base_value = re.search(pattern, base)
+                self.assertIsNotNone(build_value)
+                self.assertIsNotNone(base_value)
+                self.assertEqual(build_value[1], base_value[1])
 
 
 class FlowReviewVerifiedTest(TestCase):
-    sha = "a" * 40
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.markers = Path(directory.name)
-        self.profiles = head_matrix_profiles(WORKFLOW)
-        for profile in self.profiles:
-            self.marker(profile).write_text(f"{profile}\n{self.sha}\n")
+        self.jobs = Path(directory.name) / "jobs.json"
+        self.head = [
+            {"name": f"Flow {profile}", "conclusion": "success"}
+            for profile in head_matrix_profiles(WORKFLOW)
+        ]
+        self.other = [
+            {"name": "Flow base plan", "conclusion": "success"},
+            {"name": self.head[0]["name"].replace("Flow ", "Flow base "), "conclusion": "success"},
+            {"name": "Flow review", "conclusion": "success"},
+        ]
 
-    def marker(self, profile):
-        return self.markers / f"flow-verified-{profile}"
+    def verify(self, *pages):
+        self.jobs.write_text(json.dumps([{"jobs": jobs} for jobs in pages]))
+        run_ci("verify-head", self.jobs)
 
-    def verify(self):
-        argv = ["flowreview_ci", "verify-head", str(WORKFLOW), str(self.markers), self.sha]
-        with patch("sys.argv", argv):
-            main()
+    def test_all_head_jobs_succeeded(self):
+        self.verify(self.head)
 
-    def test_full_set_of_current_sha_markers_passes(self):
-        self.verify()
+    def test_slurped_pages_include_head_jobs_and_ignore_other_jobs(self):
+        self.verify([self.head[0], *self.other], self.head[1:])
 
     def test_missing_profile_fails(self):
-        profile = self.profiles[0]
-        self.marker(profile).unlink()
-        with self.assertRaisesRegex(SystemExit, f"missing profiles: {profile}"):
-            self.verify()
+        profile = self.head[0]["name"].removeprefix("Flow ")
+        with self.assertRaisesRegex(SystemExit, f"{profile}: missing"):
+            self.verify([*self.head[1:], *self.other])
 
-    def test_extra_profile_fails(self):
-        self.marker("unexpected").write_text(f"unexpected\n{self.sha}\n")
-        with self.assertRaisesRegex(SystemExit, "unexpected profiles: unexpected"):
-            self.verify()
+    def test_non_successful_profile_fails(self):
+        profile = self.head[0]["name"].removeprefix("Flow ")
+        for conclusion in ("cancelled", "failure", "skipped"):
+            with (
+                self.subTest(conclusion=conclusion),
+                self.assertRaisesRegex(SystemExit, f"{profile}: {conclusion}"),
+            ):
+                self.verify([{**self.head[0], "conclusion": conclusion}, *self.head[1:]])
 
-    def test_marker_from_another_sha_fails(self):
-        profile = self.profiles[0]
-        self.marker(profile).write_text(f"{profile}\n{'b' * 40}\n")
-        with self.assertRaisesRegex(SystemExit, f"{profile} does not name"):
-            self.verify()
 
-    def test_marker_naming_another_profile_fails(self):
-        profile = self.profiles[0]
-        self.marker(profile).write_text(f"unexpected\n{self.sha}\n")
-        with self.assertRaisesRegex(SystemExit, f"{profile} does not name"):
-            self.verify()
+def run_ci(command, path):
+    with patch("sys.argv", ["flowreview_ci", command, str(WORKFLOW), str(path)]):
+        main()
 
 
 class FlowReviewBaseTest(TestCase):
@@ -83,48 +96,111 @@ class FlowReviewBaseTest(TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self.traces = self.root / "traces"
+        self.summary = self.root / "summary"
+        self.output = self.root / "output"
+        self.profiles = head_matrix_profiles(WORKFLOW)
 
     def trace(self, *parts, app_sha="a" * 40):
         trace = self.root.joinpath(*parts, "trace.json")
         trace.parent.mkdir(parents=True, exist_ok=True)
         trace.write_text(json.dumps({"provenance": {"app_sha": app_sha}}))
 
-    def plan(self, app_changed, *restores):
-        steps = {f"restore-{profile}": {"outputs": {"cache-hit": hit}} for profile, hit in restores}
-        return plan_base(app_changed, steps, self.root / "traces", self.root / "restored")
+    def write_full_set(self):
+        for profile in self.profiles:
+            self.trace("traces", profile)
+
+    def plan(self, app_changed=True, cache_hit=True):
+        return plan_base(app_changed, cache_hit, WORKFLOW, self.traces)
 
     def test_unchanged_app_needs_no_base_even_on_cache_misses(self):
-        self.assertEqual(self.plan(False, ("alpha", ""), ("beta", "")), [])
-        self.assertFalse((self.root / "restored").exists())
+        self.assertEqual(self.plan(app_changed=False, cache_hit=False), [])
 
     def test_all_restored_from_one_revision_needs_no_base_capture(self):
-        self.trace("traces", "alpha")
-        self.trace("traces", "beta")
-        self.assertEqual(self.plan(True, ("alpha", "true"), ("beta", "true")), [])
-        self.assertTrue((self.root / "restored/alpha/trace.json").is_file())
-        self.assertTrue((self.root / "restored/beta/trace.json").is_file())
+        self.write_full_set()
+        self.assertEqual(self.plan(), [])
 
     def test_mixed_restored_revisions_need_every_base_capture(self):
-        self.trace("traces", "alpha")
-        self.trace("traces", "beta", app_sha="b" * 40)
-        self.assertEqual(self.plan(True, ("alpha", "true"), ("beta", "true")), ["alpha", "beta"])
-        self.assertFalse((self.root / "restored").exists())
+        self.write_full_set()
+        self.trace("traces", self.profiles[-1], app_sha="b" * 40)
+        self.assertEqual(self.plan(), self.profiles)
 
-    def test_one_cache_miss_needs_every_base_capture(self):
-        self.trace("traces", "alpha")
-        self.assertEqual(self.plan(True, ("alpha", "true"), ("beta", "")), ["alpha", "beta"])
-        self.assertFalse((self.root / "restored").exists())
+    def test_incomplete_restore_needs_every_base_capture(self):
+        self.write_full_set()
+        (self.traces / self.profiles[-1] / "trace.json").unlink()
+        self.assertEqual(self.plan(), self.profiles)
 
-    def test_unusable_cache_hit_needs_every_base_capture(self):
-        self.trace("traces", "alpha")
-        self.trace("traces", "nonexact")
-        self.trace("traces", "invalid", app_sha=None)
-        for profile, hit in (("nonexact", "false"), ("incomplete", "true"), ("invalid", "true")):
-            with self.subTest(profile=profile):
-                self.assertCountEqual(
-                    self.plan(True, ("alpha", "true"), (profile, hit)), ["alpha", profile]
+    def test_restore_without_an_exact_hit_needs_every_base_capture(self):
+        self.write_full_set()
+        self.assertEqual(self.plan(cache_hit=False), self.profiles)
+
+    def test_invalid_revision_needs_every_base_capture(self):
+        self.write_full_set()
+        self.trace("traces", self.profiles[-1], app_sha=None)
+        self.assertEqual(self.plan(), self.profiles)
+
+    def test_complete_set_verifies_every_trace_before_allowing_cache_save(self):
+        self.write_full_set()
+        with patch("scripts.vrt.flowreview_ci.subprocess.run") as verify:
+            verify.return_value.returncode = 0
+            self.verify_settled()
+        self.assertEqual(self.output.read_text(), "settled=true\n")
+        self.assertEqual(
+            verify.call_args_list,
+            [
+                call(
+                    [
+                        *FLOWREVIEW,
+                        "verify",
+                        FLOWS,
+                        "--trace",
+                        str(self.traces / profile),
+                        "--settled",
+                    ],
+                    check=False,
                 )
-                self.assertFalse((self.root / "restored").exists())
+                for profile in self.profiles
+            ],
+        )
+
+    def test_missing_base_trace_fails_without_allowing_cache_save(self):
+        self.write_full_set()
+        profile = self.profiles[-1]
+        (self.traces / profile / "trace.json").unlink()
+        with (
+            patch("scripts.vrt.flowreview_ci.subprocess.run"),
+            self.assertRaisesRegex(SystemExit, f"Missing base traces: {profile}"),
+        ):
+            self.verify_settled()
+        self.assertFalse(self.output.exists())
+
+    def test_unsettled_base_is_not_an_error_but_prevents_cache_save(self):
+        self.write_full_set()
+        with patch("scripts.vrt.flowreview_ci.subprocess.run") as verify:
+            verify.side_effect = [
+                SimpleNamespace(returncode=int(index == 0)) for index in range(len(self.profiles))
+            ]
+            self.verify_settled()
+        self.assertEqual(verify.call_count, len(self.profiles))
+        self.assertEqual(self.output.read_text(), "settled=false\n")
+        self.assertIn(self.profiles[0], self.summary.read_text())
+
+    def verify_settled(self):
+        env = {"GITHUB_STEP_SUMMARY": str(self.summary), "GITHUB_OUTPUT": str(self.output)}
+        with patch.dict("os.environ", env):
+            run_ci("verify-settled", self.traces)
+
+    def test_summary_lists_every_profile_without_a_head_trace(self):
+        present = self.profiles[0]
+        missing = self.profiles[1:]
+        self.trace("traces", present)
+        (self.traces / missing[0]).mkdir()
+        self.summary.write_text("Review status\n")
+        with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(self.summary)}):
+            run_ci("report-head", self.traces)
+        self.assertEqual(
+            self.summary.read_text(), f"Review status\nMissing head traces: {', '.join(missing)}.\n"
+        )
 
     def test_cache_keys_use_base_app_and_head_runner(self):
         head, base = self.root / "head", self.root / "base"

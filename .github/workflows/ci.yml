@@ -528,41 +528,6 @@ jobs:
         run: |
           cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
             verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE"
-      - name: Record head verification
-        run: printf '%s\n%s\n' "$PROFILE" "$GITHUB_SHA" > "$RUNNER_TEMP/flow-verified-$PROFILE"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: flow-verified-${{ matrix.profile }}
-          path: ${{ runner.temp }}/flow-verified-${{ matrix.profile }}
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 14
-      # Not a failure: a frame that never settled only keeps the trace out of the base cache.
-      - name: Check whether the trace settled on main
-        id: settled
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        run: |
-          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE" --settled
-      - name: Name this commit's base trace
-        id: base
-        if: steps.settled.outcome == 'success'
-        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci key .
-      - name: Look for the saved base trace
-        id: saved
-        if: steps.settled.outcome == 'success'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}
-          key: ${{ steps.base.outputs.key }}-${{ matrix.profile }}
-          lookup-only: true
-      - name: Save the settled base trace
-        if: steps.settled.outcome == 'success' && steps.saved.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}
-          key: ${{ steps.base.outputs.key }}-${{ matrix.profile }}
       - name: Preserve capture logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -572,6 +537,50 @@ jobs:
           if-no-files-found: warn
           overwrite: true
           retention-days: 7
+
+  flow-base-save:
+    name: Flow base save
+    needs: flow-head
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MISE_AUTO_INSTALL: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: flow-head-*
+          merge-multiple: true
+          path: ${{ env.FLOW_TRACES }}
+      - name: Verify the complete trace set settled
+        id: settled
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled \
+            .github/workflows/ci.yml "$FLOW_TRACES"
+      - name: Name the base trace set
+        id: base
+        if: steps.settled.outputs.settled == 'true'
+        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci key .
+      - name: Look for the saved base trace set
+        id: saved
+        if: steps.settled.outputs.settled == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/FlowTraces
+          key: ${{ steps.base.outputs.key }}
+          lookup-only: true
+      - name: Save the settled base trace set
+        if: steps.settled.outputs.settled == 'true' && steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/FlowTraces
+          key: ${{ steps.base.outputs.key }}
 
   flow-base-plan:
     name: Flow base plan
@@ -610,36 +619,22 @@ jobs:
       - name: Name base traces using head's runner
         id: inputs
         run: uv run --no-project python -B -m scripts.vrt.flowreview_ci key . base
-      - name: Restore iphone-ax3-ja
-        id: restore-iphone-ax3-ja
+      - name: Restore the base trace set
+        id: restore
         if: steps.inputs.outputs.app-changed == 'true'
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.FLOW_TRACES }}/iphone-ax3-ja
-          key: ${{ steps.inputs.outputs.key }}-iphone-ax3-ja
-      - name: Restore iphone-default-en
-        id: restore-iphone-default-en
-        if: steps.inputs.outputs.app-changed == 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.FLOW_TRACES }}/iphone-default-en
-          key: ${{ steps.inputs.outputs.key }}-iphone-default-en
-      - name: Restore iphone-default-ja
-        id: restore-iphone-default-ja
-        if: steps.inputs.outputs.app-changed == 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.FLOW_TRACES }}/iphone-default-ja
-          key: ${{ steps.inputs.outputs.key }}-iphone-default-ja
+          path: DerivedData/FlowTraces
+          key: ${{ steps.inputs.outputs.key }}
       - name: Plan base captures
         id: plan
         env:
           APP_CHANGED: ${{ steps.inputs.outputs.app-changed }}
-          RESTORE_STEPS: ${{ toJSON(steps) }}
-        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci plan "$FLOW_TRACES" "$RUNNER_TEMP/flow-base-restored"
+          CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci plan \
+            .github/workflows/ci.yml "$FLOW_TRACES"
       - name: Note an unchanged app
         if: steps.inputs.outputs.app-changed == 'false'
         run: echo 'The app inputs are unchanged. No base trace is needed.' >> "$GITHUB_STEP_SUMMARY"
@@ -648,7 +643,7 @@ jobs:
         if: steps.inputs.outputs.app-changed == 'true' && steps.plan.outputs.missing == '[]'
         with:
           name: flow-base-restored
-          path: ${{ runner.temp }}/flow-base-restored
+          path: ${{ env.FLOW_TRACES }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -666,6 +661,8 @@ jobs:
         profile: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
       MISE_AUTO_INSTALL: 'false'
       PROFILE: ${{ matrix.profile }}
     steps:
@@ -695,18 +692,6 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 14
-      - name: Check whether the trace settled
-        id: settled
-        continue-on-error: true
-        run: |
-          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE" --settled
-      - name: Save the settled base trace for this pull request
-        if: steps.settled.outcome == 'success'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}
-          key: ${{ needs.flow-base-plan.outputs.key }}-${{ matrix.profile }}
       - name: Preserve capture logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -729,28 +714,31 @@ jobs:
     env:
       MISE_AUTO_INSTALL: 'false'
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
         with:
           pattern: flow-head-*
           merge-multiple: true
           path: ${{ runner.temp }}/flowreview/head
+      - name: Report missing head traces
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci report-head \
+            .github/workflows/ci.yml "$RUNNER_TEMP/flowreview/head"
       - name: Note an unchanged app
         if: needs.flow-base-plan.outputs.app-changed == 'false'
         run: echo 'The app inputs are unchanged. The flow-review artifact contains head traces only.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: needs.flow-base-plan.outputs.app-changed == 'true'
         with:
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: needs.flow-base-plan.outputs.app-changed == 'true'
-        with:
           ref: ${{ needs.flow-base-plan.outputs.base-sha }}
           path: base
           persist-credentials: false
-      - uses: ./.github/actions/setup-ci
-        if: needs.flow-base-plan.outputs.app-changed == 'true'
-        with:
-          mise-tools: uv
       - name: Download restored base traces
         if: needs.flow-base-plan.outputs.restored-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -764,12 +752,26 @@ jobs:
         with:
           pattern: flow-base-capture-*
           merge-multiple: true
-          path: ${{ runner.temp }}/flow-base-captured
+          path: ${{ env.FLOW_TRACES }}
+      - name: Verify the captured base trace set settled
+        id: settled
+        if: needs.flow-base-plan.outputs.missing != '[]'
+        continue-on-error: true
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled \
+            .github/workflows/ci.yml "$FLOW_TRACES"
+      - name: Save the settled base trace set for this pull request
+        if: steps.settled.outputs.settled == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/FlowTraces
+          key: ${{ needs.flow-base-plan.outputs.key }}
       - name: Review base against head
         if: needs.flow-base-plan.outputs.app-changed == 'true'
         run: |
           uv run --no-project python -B -m scripts.vrt.flowreview_ci review \
-            "$RUNNER_TEMP/flowreview" "$RUNNER_TEMP/flow-base-captured"
+            "$RUNNER_TEMP/flowreview" "$FLOW_TRACES"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
@@ -804,16 +806,13 @@ jobs:
         run: test "$SIMULATOR_RESULT" = success
       - name: Require passing Flow head lanes
         run: test "$FLOW_HEAD_RESULT" = success
-      - name: Download Flow head verification markers
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: flow-verified-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/flow-verified
-      - name: Verify Flow head evidence
+      - name: Verify every Flow head job succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/flow-jobs.json"
           uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-head \
-            .github/workflows/ci.yml "$RUNNER_TEMP/flow-verified" "$GITHUB_SHA"
+            .github/workflows/ci.yml "$RUNNER_TEMP/flow-jobs.json"
       - name: Resolve VRT artifacts
         id: lane-evidence
         env:

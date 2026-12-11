@@ -18,7 +18,6 @@ FLOWREVIEW = (
     "--",
 )
 FLOWS = "VRT/Flows"
-VERIFIED_PREFIX = "flow-verified-"
 
 
 def key_outputs(head, base):
@@ -28,17 +27,16 @@ def key_outputs(head, base):
     return {"key": f"flowreview-base-v2-{app}-{runner}", "app-changed": json.dumps(app != head_app)}
 
 
-def plan_base(app_changed, steps, traces, artifact):
+def plan_base(app_changed, cache_hit, workflow, traces):
     if not app_changed:
         return []
 
-    profiles = [
-        step.removeprefix("restore-") for step in sorted(steps) if step.startswith("restore-")
-    ]
+    profiles = head_matrix_profiles(workflow)
+    if not cache_hit:
+        return profiles
+
     revision = None
     for profile in profiles:
-        if steps[f"restore-{profile}"].get("outputs", {}).get("cache-hit") != "true":
-            return profiles
         try:
             trace = json.loads((traces / profile / "trace.json").read_text())
             app_sha = trace["provenance"]["app_sha"]
@@ -50,9 +48,6 @@ def plan_base(app_changed, steps, traces, artifact):
             return profiles
         revision = app_sha
 
-    for profile in profiles:
-        artifact.mkdir(exist_ok=True, parents=True)
-        shutil.move(traces / profile, artifact / profile)
     return []
 
 
@@ -69,22 +64,52 @@ def head_matrix_profiles(workflow):
     return profiles
 
 
-def verify_head(workflow, markers, sha):
-    expected = set(head_matrix_profiles(workflow))
-    found = {
-        path.name.removeprefix(VERIFIED_PREFIX) for path in markers.glob(f"{VERIFIED_PREFIX}*")
+def verify_head(workflow, jobs):
+    conclusions = {
+        job["name"]: job["conclusion"]
+        for page in json.loads(jobs.read_text())
+        for job in page["jobs"]
     }
-    if found != expected:
-        problems = []
-        if missing := expected - found:
-            problems.append(f"missing profiles: {', '.join(sorted(missing))}")
-        if extra := found - expected:
-            problems.append(f"unexpected profiles: {', '.join(sorted(extra))}")
-        raise ValueError("; ".join(problems))
-    for profile in sorted(expected):
-        path = markers / f"{VERIFIED_PREFIX}{profile}"
-        if path.read_text().splitlines() != [profile, sha]:
-            raise ValueError(f"Marker for {profile} does not name profile {profile} and SHA {sha}")
+    problems = []
+    for profile in head_matrix_profiles(workflow):
+        conclusion = conclusions.get(f"Flow {profile}", "missing")
+        if conclusion != "success":
+            problems.append(f"{profile}: {conclusion or 'incomplete'}")
+    if problems:
+        raise ValueError(", ".join(problems))
+
+
+def missing_traces(profiles, traces):
+    return [profile for profile in profiles if not (traces / profile / "trace.json").is_file()]
+
+
+def add_summary(message):
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        print(message, file=summary)
+
+
+def report_head(workflow, traces):
+    if missing := missing_traces(head_matrix_profiles(workflow), traces):
+        add_summary(f"Missing head traces: {', '.join(missing)}.")
+
+
+def verify_settled(workflow, traces):
+    profiles = head_matrix_profiles(workflow)
+    if missing := missing_traces(profiles, traces):
+        raise SystemExit(f"Missing base traces: {', '.join(missing)}")
+    unsettled = []
+    for profile in profiles:
+        result = subprocess.run(  # noqa: S603
+            [*FLOWREVIEW, "verify", FLOWS, "--trace", str(traces / profile), "--settled"],
+            check=False,
+        )
+        if result.returncode != 0:
+            unsettled.append(profile)
+    if unsettled:
+        add_summary(
+            f"Base cache not saved. Settled verification did not pass for {', '.join(unsettled)}."
+        )
+    return not unsettled
 
 
 def review_pairs(profiles, artifact, captured):
@@ -136,22 +161,29 @@ def main():
     key.add_argument("head", type=Path)
     key.add_argument("base", type=Path, nargs="?")
     plan = subparsers.add_parser("plan")
+    plan.add_argument("workflow", type=Path)
     plan.add_argument("traces", type=Path)
-    plan.add_argument("artifact", type=Path)
     review = subparsers.add_parser("review")
     review.add_argument("artifact", type=Path)
     review.add_argument("captured", type=Path)
     verified = subparsers.add_parser("verify-head")
     verified.add_argument("workflow", type=Path)
-    verified.add_argument("markers", type=Path)
-    verified.add_argument("sha")
+    verified.add_argument("jobs", type=Path)
+    for command in ("report-head", "verify-settled"):
+        traces = subparsers.add_parser(command)
+        traces.add_argument("workflow", type=Path)
+        traces.add_argument("traces", type=Path)
     args = parser.parse_args()
 
     if args.command == "verify-head":
         try:
-            verify_head(args.workflow, args.markers, args.sha)
-        except (OSError, ValueError) as error:
-            raise SystemExit(f"Flow head verification markers: {error}") from error
+            verify_head(args.workflow, args.jobs)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise SystemExit(f"Flow head jobs: {error}") from error
+        return
+
+    if args.command == "report-head":
+        report_head(args.workflow, args.traces)
         return
 
     if args.command == "review":
@@ -160,10 +192,12 @@ def main():
 
     if args.command == "key":
         outputs = key_outputs(args.head, args.base)
+    elif args.command == "verify-settled":
+        outputs = {"settled": json.dumps(verify_settled(args.workflow, args.traces))}
     else:
         app_changed = os.environ["APP_CHANGED"] == "true"
-        restore_steps = json.loads(os.environ["RESTORE_STEPS"])
-        missing = plan_base(app_changed, restore_steps, args.traces, args.artifact)
+        cache_hit = os.environ["CACHE_HIT"] == "true"
+        missing = plan_base(app_changed, cache_hit, args.workflow, args.traces)
         outputs = {"missing": json.dumps(missing)}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         for key, value in outputs.items():
