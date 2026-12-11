@@ -1,13 +1,12 @@
-import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.repo.ci_scope import affects_app
 from scripts.vrt.flowreview_inputs import APP, RUNNER, content_id
 
 ROOT = Path(__file__).resolve().parents[3]
-WORKFLOW = ROOT / ".github/workflows/flow-review.yml"
 
 
 def git(checkout, *args):
@@ -61,11 +60,15 @@ class FlowReviewInputsTest(unittest.TestCase):
             "input that did not exist": lambda root: (root / "Package.swift").write_text("package"),
             "moved file": lambda root: (root / "App/View.swift").rename(root / "App/Renamed.swift"),
             "nested edit": lambda root: (root / "App/Deep/Nested.swift").write_text("edited"),
+            "Makefile edit": lambda root: (root / "Makefile").write_text(
+                "simulator-products: edited\n"
+            ),
         }
         inputs = {
             "App/View.swift": "view",
             "App/Deep/Nested.swift": "nested",
             "VRT/Host/Host.swift": "host",
+            "Makefile": "simulator-products:\n",
         }
         for label, change in changes.items():
             with self.subTest(change=label):
@@ -100,9 +103,8 @@ class FlowReviewInputsTest(unittest.TestCase):
                 else:
                     self.assertFalse((ROOT / path).is_dir())
 
-    def test_the_workflow_runs_on_exactly_the_inputs(self):
-        expected = {path + "**" if path.endswith("/") else path for path in APP + RUNNER}
-        lists = re.findall(r"^    paths:\n((?:      - .+\n)+)", WORKFLOW.read_text(), re.M)
-        self.assertEqual(len(lists), 2)
-        for paths in lists:
-            self.assertEqual(set(re.findall(r"^      - (.+)$", paths, re.M)), expected)
+    def test_every_flowreview_input_runs_the_app_jobs(self):
+        for entry in sorted(set(APP + RUNNER)):
+            path = f"{entry}nested/input" if entry.endswith("/") else entry
+            with self.subTest(path=path):
+                self.assertTrue(affects_app([path]))
