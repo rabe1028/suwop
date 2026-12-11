@@ -66,15 +66,18 @@ fn tree_fields_and_anonymous_siblings() {
 }
 
 #[test]
-fn tree_diff_pairs_unnamed_siblings_by_screen_position_not_tree_order() {
-    let container = |y: u32, label: &str| {
-        let mut container = element("", "");
-        container["id"] = Value::Null;
+fn tree_diff_ignores_sibling_order_only_when_nothing_else_differs() {
+    let unnamed = |mut element: Value| {
+        element["id"] = Value::Null;
+        element
+    };
+    let container = |x: f64, y: f64, height: u32, children: Value| {
+        let mut container = unnamed(element("", ""));
         container["role"] = "other".into();
+        container["frame"]["x"] = x.into();
         container["frame"]["y"] = y.into();
-        let mut text = element("", label);
-        text["id"] = Value::Null;
-        container["children"] = json!([text]);
+        container["frame"]["height"] = height.into();
+        container["children"] = children;
         container
     };
     let screen = |children: Value| {
@@ -82,26 +85,58 @@ fn tree_diff_pairs_unnamed_siblings_by_screen_position_not_tree_order() {
         root["children"] = children;
         tree(&root)
     };
-    let (top, bottom) = (container(0, "Photos"), container(62, "Counters"));
+    let fields = |diff: Vec<Change>| {
+        diff.into_iter()
+            .map(|c| (c.element, c.field))
+            .collect::<Vec<_>>()
+    };
+    let (left, right) = (
+        container(0.0, 0.0, 1, json!([])),
+        container(4.0, 0.0, 1, json!([])),
+    );
+    let grid = |children| container(0.0, 0.0, 654, children);
+    let counters = container(0.0, 62.0, 778, json!([unnamed(element("", "Counters"))]));
     assert_eq!(
         tree_diff(
-            &screen(json!([top.clone(), bottom.clone()])),
-            &screen(json!([bottom.clone(), top.clone()]))
+            &screen(json!([grid(json!([left, right])), counters])),
+            &screen(json!([counters, grid(json!([right, left]))]))
         ),
         []
     );
-    let diff = tree_diff(
-        &screen(json!([top.clone(), bottom])),
-        &screen(json!([container(62, "Totals"), top])),
-    );
+    let negative_zero = container(0.0, -0.0, 654, json!([left, right]));
     assert_eq!(
-        diff.iter()
-            .map(|c| (c.element.as_str(), c.field))
-            .collect::<Vec<_>>(),
+        tree_diff(
+            &screen(json!([grid(json!([left, right])), counters])),
+            &screen(json!([counters, negative_zero]))
+        ),
+        []
+    );
+    let photos = element("photos", "Photos");
+    let totals = element("totals", "Totals");
+    assert_eq!(
+        fields(tree_diff(
+            &screen(json!([
+                container(0.0, 0.0, 80, json!([photos])),
+                container(0.0, 0.0, 120, json!([totals]))
+            ])),
+            &screen(json!([
+                container(0.0, 0.0, 120, json!([photos])),
+                container(0.0, 0.0, 80, json!([totals]))
+            ]))
+        )),
         [
-            ("gallery/other \"\" [2]/button \"Counters\" [1]", "removed"),
-            ("gallery/other \"\" [2]/button \"Totals\" [1]", "added")
+            ("gallery/other \"\" [1]".into(), "frame"),
+            ("gallery/other \"\" [2]".into(), "frame")
         ]
+    );
+    let labelled =
+        |height, label| container(0.0, 0.0, height, json!([unnamed(element("", label))]));
+    assert_eq!(
+        fields(tree_diff(
+            &screen(json!([labelled(80, "Photos"), labelled(120, "Totals")])),
+            &screen(json!([labelled(130, "Photos"), labelled(120, "Totals")]))
+        )),
+        [("gallery/other \"\" [1]".into(), "frame")]
     );
 }
 

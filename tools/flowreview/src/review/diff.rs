@@ -1,4 +1,5 @@
 use crate::model::Role;
+use crate::sha256::hex_digest;
 use crate::trace::{Element, Rect, Tree};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,12 +54,30 @@ fn ids_unique_in_both<'a>(base: &'a Tree, head: &'a Tree) -> BTreeSet<&'a str> {
         .collect()
 }
 
-fn on_screen_order(a: &Element, b: &Element) -> std::cmp::Ordering {
-    let (a, b) = (a.frame, b.frame);
-    a.y.total_cmp(&b.y)
-        .then(a.x.total_cmp(&b.x))
-        .then(a.height.total_cmp(&b.height))
-        .then(a.width.total_cmp(&b.width))
+fn unordered_shape(element: &Element) -> String {
+    let mut children: Vec<_> = element.children.iter().map(unordered_shape).collect();
+    children.sort_unstable();
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = element.frame;
+    // Not the bare coordinates: -0.0 and 0.0 are one frame to the field comparison below.
+    let fields = format!(
+        "{}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{}\u{1f}{} {} {} {}\u{1f}{}",
+        element.role,
+        element.label,
+        element.value,
+        element.enabled,
+        element.selected,
+        x + 0.0,
+        y + 0.0,
+        width + 0.0,
+        height + 0.0,
+        children.join(",")
+    );
+    hex_digest(fields.as_bytes())
 }
 
 fn index<'a>(
@@ -68,10 +87,7 @@ fn index<'a>(
     result: &mut Elements<'a>,
 ) {
     let mut positions = BTreeMap::new();
-    let mut ordered: Vec<_> = siblings.iter().collect();
-    // Not tree order: XCUITest lists overlapping siblings in either order on two launches of one build.
-    ordered.sort_by(|a, b| on_screen_order(a, b));
-    for element in ordered {
+    for element in siblings {
         let key = if let Some(id) = element.id.as_deref().filter(|id| ids.contains(id)) {
             Key::Id(id)
         } else {
@@ -100,6 +116,10 @@ fn describe(element: &Element) -> String {
 
 #[must_use]
 pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
+    // Not a screen-order key for unnamed siblings: a resize that flips that order pairs the wrong elements.
+    if unordered_shape(&base.root) == unordered_shape(&head.root) {
+        return Vec::new();
+    }
     let ids = ids_unique_in_both(base, head);
     let (mut left, mut right) = (Elements::new(), Elements::new());
     index(std::slice::from_ref(&base.root), None, &ids, &mut left);
