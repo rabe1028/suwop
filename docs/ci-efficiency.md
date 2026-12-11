@@ -304,8 +304,13 @@ in the foreground, the helper opens `suwop-vrt://launch` with
 `XCUIDevice.shared.system.open` and the host rebuilds its whole view tree for the
 new arguments. The switch takes 0.1–0.2s instead of about 6s, so only the first
 test of a lane pays for a launch. `XCUIApplication.open(_:)` was measured too: it
-sets up a new automation session for every URL and saved only about 1s. Locally
-the 70 tests that passed before and after took 1,174s and 867s.
+sets up a new automation session for every URL and saved only about 1s. In run
+[48725688165](https://github.com/rabe1028/suwop/actions/runs/48725688165)
+each lane set up one automation session, the 76 UI tests took 1,479s instead
+of 2,230s, and the three UI jobs took 10.2, 13.5 and 12.6 minutes. The lanes
+were still balanced for launches (412, 548 and 519s of tests); the durations
+from that run balance them at about 493s each. Each job still spends
+3.3–4.3 minutes outside its tests, including a slim boot of 85–106s.
 
 A reused process keeps what a relaunch cleared. Two `static let` flags kept the
 first test's arguments, and hiding every non-fixture window on a switch also hid
