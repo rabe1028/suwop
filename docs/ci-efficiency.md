@@ -269,3 +269,32 @@ restored about 2.8 GB of SwiftPM downloads in `apple` and `apple-products`
 (about a minute each). Its main and PR copies took 5.7 GB of the 10 GB
 repository cache limit. The step and its action are removed. Add a cache
 again only if external packages return.
+
+## UI test time (2026-12)
+
+In run [48508518520](https://github.com/rabe1028/suwop/actions/runs/48508518520)
+the 102 UI tests took 3,765s, and each iOS UI job took 25–28 minutes. About 3.6
+minutes of every job is fixed: job setup and teardown (about a minute), the
+I/O-bound slim simulator boot (about 113s) and xcodebuild start-up. On a
+12-test sample, CI took 1.48 times as long as a local debug run.
+
+| Finding | Evidence | Change |
+| --- | --- | --- |
+| XCTest's own waits re-check about 1s after they start | 12 sampled tests took 449.8s locally | `waitForExistence`, `waitForNonExistence` and predicate expectations use the polling helpers (`waitUntilPresent`, `waitUntilAbsent`, `waitUntil`): 401.7s (−10.7%) |
+| An optimized build barely changes UI time | Release Rust and `-O` Swift: 394.3s (−1.8%) | None; lanes keep the debug build and its Rust assertions |
+| Many standard and AX3 variants ran the same flow | 26 of 102 tests repeated a flow at the other text size or were covered by another test, about 1,030s of CI time | Removed. AX3 stays where its layout differs |
+| A held drag still flings | `press(…thenHoldForDuration:)` still left about 1.8s of idle wait per drag and moved less, so the AX3 placement confirmation took 131s instead of 95s | Reverted |
+| Long AX3 confirmation lists needed about 25 swipes of 3s each | 135s of idle waits in the placement and keep confirmations | `flingToward` drags at 10,000 px/s while the target is more than one fling away: 95 → 64s and 74 → 58s |
+| Each test launch costs about 5.6s | Launch 0.75s, automation session 2.9s (it loads the accessibility bundles of the linked frameworks, including WebKit and MapKit), first idle 2s | None |
+| Every UI lane enumerated the built bundle (about 68s) | Lane `enumerate` and `inventory` stages | UI lanes select from the committed durations alone ([VRT CI lanes](vrt-ci-lanes.md)) |
+
+In run [48548553597](https://github.com/rabe1028/suwop/actions/runs/48548553597)
+the remaining 76 UI tests took 2,230s, and the three UI jobs took 16.0, 15.4
+and 17.4 minutes. Each job still spent 3.6–4.4 minutes outside the tests, which
+leaves about 87s of tests in a five-minute job. Even if all 76 tests were as
+short as the shortest on CI (8.0s, mostly the app launch), a job would take 6.9
+minutes with three shards, 6.1 with four and 5.6 with five. The account runs at
+most five macOS jobs, and Apple verify runs beside the lanes, so extra shards
+would queue rather than finish sooner. The lanes stay at three, balanced with
+that run's durations at about 744s each. VRT + PhotoKit (26 minutes in the same
+run) is now the longest simulator job.

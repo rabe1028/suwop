@@ -2,10 +2,6 @@ import XCTest
 
 /// Dedicated placement-capture retry rendering, separate from ordinary playback cleanup.
 final class LivePlacementCleanupUITests: XCTestCase {
-    @MainActor func testRetryForwardsOnlyRetainedCaptureAndNeverPromisesWriteResume() {
-        exercise(large: false)
-    }
-
     @MainActor func testAX3RetryForwardsOnlyRetainedCaptureAndNeverPromisesWriteResume() {
         exercise(large: true)
     }
@@ -15,7 +11,7 @@ final class LivePlacementCleanupUITests: XCTestCase {
         app.launchArguments = ["--live-placement-cleanup-fixture"] + (large ? ["--large-text"] : [])
         app.launch()
         let retry = app.buttons["retryLivePlacementCleanup"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(retry.waitUntilPresent(timeout: 10))
         XCTAssertTrue(retry.isHittable)
         XCTAssertTrue(retry.isEnabled)
         XCTAssertTrue(app.staticTexts["livePlacementCleanupNoResume"].label.contains("写真の変更操作は再開しません"))

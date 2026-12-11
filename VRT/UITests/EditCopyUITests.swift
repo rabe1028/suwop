@@ -6,7 +6,7 @@ final class EditCopyUITests: XCTestCase {
         app.launchArguments = ["--copy-fixture"]
         app.launch()
         let copy = app.buttons["copyPhotoEdits"]
-        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        XCTAssertTrue(copy.waitUntilPresent(timeout: 10))
         XCTAssertTrue(copy.isEnabled)
         toggle(app.switches["copyEditAdjustments"], expected: "0")
         toggle(app.switches["copyEditFilter"], expected: "0")
@@ -15,7 +15,7 @@ final class EditCopyUITests: XCTestCase {
         XCTAssertTrue(copy.isEnabled)
         copy.tap()
         let result = app.staticTexts["copyTestResult"]
-        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        XCTAssertTrue(result.waitUntilPresent(timeout: 10))
         XCTAssertEqual(result.label, "source;adjustments=false;filter=false;geometry=true")
         app.terminate()
     }
@@ -31,11 +31,7 @@ final class EditCopyUITests: XCTestCase {
                 return
             }
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
-            let changed = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "value == %@", expected),
-                object: element
-            )
-            if XCTWaiter.wait(for: [changed], timeout: 5) == .completed {
+            if waitUntil(NSPredicate(format: "value == %@", expected), on: element, timeout: 5) {
                 return
             }
         }

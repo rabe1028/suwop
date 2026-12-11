@@ -552,7 +552,7 @@ class CompareFailureTests(unittest.TestCase):
 
     def test_compare_failure_prints_only_bounded_case_identifiers_and_keeps_raw_result(self):
         registered = enumerate_inventory(lanes.read(ENUMERATION))
-        identifiers = lanes.selection(registered, SCOPE)[:10]
+        identifiers = lanes.ui_selection(registered["SuwopVRTUI"], SCOPE)[:10]
         self.assertEqual(len(identifiers), 10)
         payload = json.dumps(failure_tree(identifiers))
         with tempfile.TemporaryDirectory() as temp:
@@ -566,7 +566,7 @@ class CompareFailureTests(unittest.TestCase):
             self.assertEqual((artifacts / "test-inventory.log").read_text(), payload)
 
     def test_missing_malformed_unregistered_or_unreadable_result_keeps_compare_failure(self):
-        unregistered = json.dumps(failure_tree(["SuwopVRTUI/UnknownTests/testSynthetic"]))
+        unregistered = json.dumps(failure_tree(["SuwopVRTUI/OrganizationUITests/testSynthetic"]))
         for scenario, payload in (
             ("missing", CORRUPT),
             ("malformed", CORRUPT),

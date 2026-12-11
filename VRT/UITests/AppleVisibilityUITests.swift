@@ -33,11 +33,7 @@ final class AppleVisibilityUITests: XCTestCase {
         }
         XCTAssertEqual(notify_post(notification), 0)
         XCTAssertTrue(app.staticTexts["写真を表示できません"].waitUntilPresent(timeout: 10))
-        let dismissed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == false"),
-            object: app.navigationBars["メタデータ"]
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 3), .completed)
+        XCTAssertTrue(app.navigationBars["メタデータ"].waitUntilAbsent(timeout: 3))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-")).count, 0)
         XCTAssertFalse(app.textFields["metadataDate"].exists)
         app.terminate()

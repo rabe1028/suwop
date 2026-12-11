@@ -193,8 +193,18 @@ class LaneTests(unittest.TestCase):
             "baselines": dict.fromkeys((n + ".png" for n in vrt.SCREENS), "e" * 64),
         }
 
+    def selected(self, scope):
+        if scope == "host-snapshots":
+            return self.registered["SuwopVRT"]
+        return lanes.ui_selection(self.registered["SuwopVRTUI"], scope)
+
     def report(self, scope):
-        bundle = lanes.SCOPES[scope]
+        host = scope == "host-snapshots"
+        evidence = (
+            {"registered": copy.deepcopy(self.registered)}
+            if host
+            else {"plan": lanes.lane_plan(scope)}
+        )
         return {
             "schema_version": 1,
             "scope": scope,
@@ -202,13 +212,26 @@ class LaneTests(unittest.TestCase):
             "record": False,
             "lane_passed": True,
             "identity": copy.deepcopy(self.bound),
-            "stages": [[name, "1", "0"] for name in sorted(lanes.STAGES)],
+            "stages": [
+                [name, "1", "0"] for name in sorted(lanes.STAGES if host else lanes.UI_STAGES)
+            ],
             "evidence": {
-                "registered": copy.deepcopy(self.registered),
-                "executed": {bundle: lanes.selection(self.registered, scope)},
-                "screens": sorted(vrt.SCREENS if scope == "host-snapshots" else []),
+                **evidence,
+                "executed": {lanes.SCOPES[scope]: self.selected(scope)},
+                "screens": sorted(vrt.SCREENS if host else []),
             },
         }
+
+    def write_ui_lane(self, artifacts, scope, executed_scope=None):
+        plan = lanes.lane_plan(scope)
+        for name, key in (("only-testing.txt", "only"), ("skip-testing.txt", "skip")):
+            (artifacts / name).write_text("".join(f"{item}\n" for item in plan[key]))
+        selected = self.selected(executed_scope or scope)
+        tests, summary = self.restricted("SuwopVRTUI", selected)
+        summary.update(passedTests=len(selected), totalTestCount=len(selected))
+        summary["devicesAndConfigurations"][0]["passedTests"] = len(selected)
+        lanes.write(artifacts / "test-inventory.log", tests)
+        lanes.write(artifacts / "test-summary.log", summary)
 
     def restricted(self, bundle, selected):
         """Raw results containing exactly the selected cases of one bundle."""
@@ -303,68 +326,83 @@ class LaneTests(unittest.TestCase):
         self.assertIn("SuwopVRT/VisualRegressionTests/testFailed", output.getvalue())
         self.assertIn("host-worker-1", diagnostics.getvalue())
 
-    def test_ui_shards_are_a_deterministic_balanced_exact_partition(self):
-        registered = self.registered
-        shards = [lanes.selection(registered, s) for s in lanes.SCOPES if s != "host-snapshots"]
-        self.assertEqual(len(shards), lanes.UI_SHARDS)
-        self.assertEqual(sorted(t for shard in shards for t in shard), registered["SuwopVRTUI"])
-        self.assertTrue(all(shards))
+    def ui_scopes(self):
+        return [scope for scope in lanes.SCOPES if scope != "host-snapshots"]
+
+    def test_ui_selection_is_an_exact_disjoint_cover_with_new_and_deleted_tests(self):
+        measured = sorted(lanes.durations())
+        pinned_new = [f"SuwopVRTUI/{name}/testNewlyAdded" for name in lanes.PINNED_UI_CLASSES]
+        unmeasured = "SuwopVRTUI/BrandNewUITests/testNew"
+        deleted = measured.pop(0)
+        registered = sorted([*measured, unmeasured, *pinned_new])
+        shards = {scope: lanes.ui_selection(registered, scope) for scope in self.ui_scopes()}
+        self.assertEqual(sorted(t for shard in shards.values() for t in shard), registered)
         self.assertEqual(
-            shards, [lanes.selection(registered, f"ui-{i + 1}") for i in range(lanes.UI_SHARDS)]
+            sum(len(shard) for shard in shards.values()),
+            len({t for s in shards.values() for t in s}),
         )
-        seconds = lanes.durations()
-        loads = [sum(seconds[test] for test in shard) for shard in shards]
-        self.assertLessEqual(max(loads) - min(loads), max(seconds.values()))
-        host = lanes.selection(registered, "host-snapshots")
-        self.assertEqual(host, registered["SuwopVRT"])
+        for test, scope in zip(pinned_new, ("ui-1", "ui-2"), strict=False):
+            self.assertIn(test, shards[scope])
+        for name, index in lanes.PINNED_UI_CLASSES.items():
+            owned = shards[f"ui-{index + 1}"]
+            others = [t for scope, shard in shards.items() for t in shard if shard is not owned]
+            self.assertFalse(any(t.split("/")[1] == name for t in others))
+        self.assertIn(unmeasured, shards[f"ui-{lanes.UI_SHARDS}"])
+        self.assertNotIn(deleted, registered)
         with self.assertRaises(ValueError):
-            lanes.selection(registered, "ui")
+            lanes.ui_selection(registered, "host-snapshots")
 
-    def test_unmeasured_new_ui_test_is_still_selected_exactly_once(self):
-        registered = copy.deepcopy(self.registered)
-        registered["SuwopVRTUI"] = sorted([*registered["SuwopVRTUI"], "SuwopVRTUI/New/testNew"])
-        shards = [lanes.selection(registered, s) for s in lanes.SCOPES if s != "host-snapshots"]
-        self.assertEqual(sorted(t for shard in shards for t in shard), registered["SuwopVRTUI"])
-
-    def test_organization_and_selection_ui_classes_have_exact_single_lane_ownership(self):
-        registered = copy.deepcopy(self.registered)
-        organization = [
-            "SuwopVRTUI/OrganizationUITests/" + name
-            for name in (
-                "testActualOrganizationNavigationAndRevocation",
-                "testAX3ActualOrganizationNavigationAndRevocation",
-                "testActualOpenReviewRevocationRejectsOldRaster",
-                "testAX3ActualOpenReviewRevocationRejectsOldRaster",
-                "testActualPeopleReadFailureHiddenExclusionAndPendingLeave",
-                "testAX3ActualPeopleReadFailureHiddenExclusionAndPendingLeave",
-            )
-        ]
-        selection = [
-            "SuwopVRTUI/GallerySelectionUITests/" + name
-            for name in (
-                "testActualGallerySelectionAcrossCatalogTransitions",
-                "testAX3ActualGallerySelectionAcrossCatalogTransitions",
-            )
-        ]
-        registered["SuwopVRTUI"] = sorted([*registered["SuwopVRTUI"], *organization, *selection])
-        shards = [
-            lanes.selection(registered, f"ui-{index + 1}") for index in range(lanes.UI_SHARDS)
-        ]
-        self.assertEqual(set(organization).intersection(shards[0]), set(organization))
-        self.assertEqual(set(selection).intersection(shards[1]), set(selection))
+    def test_last_ui_plan_owns_the_remainder_and_skips_every_earlier_selection(self):
+        plans = lanes.ui_plans()
+        self.assertEqual(len(plans), lanes.UI_SHARDS)
+        self.assertTrue(all(plan["only"] and plan["skip"] == [] for plan in plans[:-1]))
         self.assertEqual(
-            sorted(test for shard in shards for test in shard), registered["SuwopVRTUI"]
+            plans[-1],
+            {
+                "only": ["SuwopVRTUI"],
+                "skip": sorted({item for plan in plans[:-1] for item in plan["only"]}),
+            },
         )
-        self.assertEqual(len(organization), 6)
-        self.assertEqual(len(selection), 2)
 
-    def test_ui_test_moved_between_shards_breaks_the_union(self):
-        reports = self.reports()
-        moved = reports["ui-1"]["evidence"]["executed"]["SuwopVRTUI"].pop()
-        reports["ui-2"]["evidence"]["executed"]["SuwopVRTUI"].append(moved)
-        reports["ui-2"]["evidence"]["executed"]["SuwopVRTUI"].sort()
-        with self.assertRaisesRegex(ValueError, "Wrong lane IDs"):
-            self.aggregate(list(reports.values()))
+    def test_pinned_ui_class_on_the_remainder_shard_is_rejected(self):
+        with (
+            patch.object(lanes, "PINNED_UI_CLASSES", {"OrganizationUITests": lanes.UI_SHARDS - 1}),
+            self.assertRaisesRegex(ValueError, "remainder shard"),
+        ):
+            lanes.ui_plans()
+
+    def test_ui_lane_executing_another_shards_test_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            artifacts = Path(temp)
+            self.write_ui_lane(artifacts, "ui-1", executed_scope="ui-2")
+            with self.assertRaisesRegex(ValueError, "complete lane selection"):
+                lanes.validate_lane(artifacts, "ui-1", self.bound, self.bound)
+
+    def test_ui_lane_with_plan_files_differing_from_the_plan_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            artifacts = Path(temp)
+            self.write_ui_lane(artifacts, "ui-1")
+            self.assertEqual(
+                lanes.validate_lane(artifacts, "ui-1", self.bound, self.bound)["plan"],
+                lanes.lane_plan("ui-1"),
+            )
+            for name in ("only-testing.txt", "skip-testing.txt"):
+                original = (artifacts / name).read_text()
+                (artifacts / name).write_text(original + "SuwopVRTUI/Extra\n")
+                with self.assertRaisesRegex(ValueError, "UI plan"):
+                    lanes.validate_lane(artifacts, "ui-1", self.bound, self.bound)
+                (artifacts / name).write_text(original)
+
+    def test_ui_lane_executing_nothing_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            artifacts = Path(temp)
+            self.write_ui_lane(artifacts, "ui-1")
+            tests, summary = self.restricted("SuwopVRTUI", [])
+            summary.update(passedTests=0, totalTestCount=0)
+            lanes.write(artifacts / "test-inventory.log", tests)
+            lanes.write(artifacts / "test-summary.log", summary)
+            with self.assertRaises(ValueError):
+                lanes.validate_lane(artifacts, "ui-1", self.bound, self.bound)
 
     def aggregate(self, reports, matrix="success"):
         return lanes.aggregate(
@@ -382,19 +420,36 @@ class LaneTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.aggregate(reports, status)
 
-    def test_ui_target_reports_must_match_the_independent_full_host_inventory(self):
+    def test_ui_lane_must_execute_exactly_its_share_of_the_host_enumeration(self):
         reports = self.reports()
-        ui_reports = [row for scope, row in reports.items() if scope != "host-snapshots"]
-        for report in ui_reports:
-            del report["evidence"]["registered"]["SuwopVRT"]
-        self.assertEqual(self.aggregate(list(reports.values()))["registered"], self.registered)
-        for report in ui_reports:
-            evidence = report["evidence"]
-            del evidence["registered"]["SuwopVRTUI"][0]
-            evidence["executed"]["SuwopVRTUI"] = lanes.selection(
-                evidence["registered"], report["scope"]
-            )
-        with self.assertRaisesRegex(ValueError, "inventories differ"):
+        reports["host-snapshots"]["evidence"]["registered"]["SuwopVRTUI"].append(
+            "SuwopVRTUI/BrandNewUITests/testNew"
+        )
+        with self.assertRaisesRegex(ValueError, "Wrong lane IDs"):
+            self.aggregate(list(reports.values()))
+        reports = self.reports()
+        reports["ui-1"]["evidence"]["executed"]["SuwopVRTUI"] = reports["ui-2"]["evidence"][
+            "executed"
+        ]["SuwopVRTUI"]
+        with self.assertRaisesRegex(ValueError, "Wrong lane IDs"):
+            self.aggregate(list(reports.values()))
+
+    def test_ui_evidence_plan_must_match_the_committed_plan(self):
+        reports = self.reports()
+        reports["ui-1"]["evidence"]["plan"]["only"] = ["SuwopVRTUI/Other"]
+        with self.assertRaisesRegex(ValueError, "UI plan differs"):
+            self.aggregate(list(reports.values()))
+
+    def test_stage_sets_are_per_scope(self):
+        reports = self.reports()
+        reports["ui-1"]["stages"].append(["enumerate", "1", "0"])
+        with self.assertRaisesRegex(ValueError, "Missing/duplicate stages"):
+            self.aggregate(list(reports.values()))
+        reports = self.reports()
+        reports["host-snapshots"]["stages"] = [
+            row for row in reports["host-snapshots"]["stages"] if row[0] != "enumerate"
+        ]
+        with self.assertRaisesRegex(ValueError, "Missing/duplicate stages"):
             self.aggregate(list(reports.values()))
 
     def test_missing_duplicate_unknown_and_legacy_full_pass_are_rejected(self):
@@ -531,7 +586,7 @@ class LaneTests(unittest.TestCase):
             if mutation == "id":
                 ui["evidence"]["executed"]["SuwopVRTUI"][0] += "wrong"
             elif mutation == "registered":
-                ui["evidence"]["registered"]["SuwopVRT"].append("SuwopVRT/New/test")
+                host["evidence"]["registered"]["SuwopVRT"].append("SuwopVRT/New/test")
             elif mutation == "screens":
                 ui["evidence"]["screens"] = host["evidence"]["screens"]
             elif mutation == "stage":
@@ -549,7 +604,7 @@ class LaneTests(unittest.TestCase):
         stages = self.report("ui-1")["stages"]
         for values in (stages[:-1], stages + stages[:1], [["compare", "1", "65"]]):
             with self.assertRaises(ValueError):
-                lanes.validate_stages(values, final=True)
+                lanes.validate_stages(values, "ui-1", final=True)
 
     def test_actual_cli_revalidates_raw_artifact_layout_and_current_checkout(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -568,8 +623,8 @@ class LaneTests(unittest.TestCase):
             for scope, bundle in lanes.SCOPES.items():
                 artifacts = folder / scope / "DerivedData/VRTArtifacts/completed"
                 artifacts.mkdir(parents=True)
-                tests, summary = self.restricted(bundle, lanes.selection(self.registered, scope))
-                count = len(lanes.selection(self.registered, scope))
+                tests, summary = self.restricted(bundle, self.selected(scope))
+                count = len(self.selected(scope))
                 summary.update(passedTests=count, totalTestCount=count)
                 summary["devicesAndConfigurations"][0]["passedTests"] = count
                 report = self.report(scope)
@@ -584,6 +639,10 @@ class LaneTests(unittest.TestCase):
                     "test-summary.log": summary,
                 }.items():
                     lanes.write(artifacts / name, value)
+                if scope != "host-snapshots":
+                    plan = lanes.lane_plan(scope)
+                    for name, key in (("only-testing.txt", "only"), ("skip-testing.txt", "skip")):
+                        (artifacts / name).write_text("".join(f"{item}\n" for item in plan[key]))
                 (artifacts / "shutdown.log").write_text("owned shutdown completed\n")
                 (artifacts / "stages.tsv").write_text(
                     "".join("\t".join(row) + "\n" for row in report["stages"])

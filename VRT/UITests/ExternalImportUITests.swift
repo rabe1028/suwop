@@ -5,19 +5,15 @@ final class ExternalImportUITests: XCTestCase {
         grouping(large: false)
     }
 
-    @MainActor func testAX3ExplicitRawPairGroupingAndDestination() {
-        grouping(large: true)
-    }
-
     @MainActor func testDismissBeforeSubmissionDiscardsOnlyUnsubmittedStaging() {
         let app = XCUIApplication()
         app.launchArguments = ["--external-import-fixture"]
         app.launch()
         let close = app.buttons["閉じる"]
-        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertTrue(close.waitUntilPresent(timeout: 10))
         close.tap()
         let outcome = app.staticTexts["importFixtureOutcome"]
-        XCTAssertTrue(outcome.waitForExistence(timeout: 10))
+        XCTAssertTrue(outcome.waitUntilPresent(timeout: 10))
         XCTAssertEqual(outcome.label, "not-submitted")
         let discarded = app.staticTexts["importFixtureStaging"]
         XCTAssertTrue(waitUntilUI(timeout: 10) { discarded.exists && discarded.label == "discarded" })
@@ -28,11 +24,11 @@ final class ExternalImportUITests: XCTestCase {
         app.launchArguments = ["--external-import-fixture"] + (large ? ["--large-text"] : [])
         app.launch()
         let destination = app.buttons["externalImportDestination"]
-        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        XCTAssertTrue(destination.waitUntilPresent(timeout: 10))
         destination.tap()
         app.buttons["Immich"].tap()
         let jpeg = app.switches["importSelection-fixture-jpeg"].firstMatch
-        XCTAssertTrue(jpeg.waitForExistence(timeout: 10))
+        XCTAssertTrue(jpeg.waitUntilPresent(timeout: 10))
         select(jpeg)
         let raw = app.switches["importSelection-fixture-raw"].firstMatch
         reveal(raw, app)
