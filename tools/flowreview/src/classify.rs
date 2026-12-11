@@ -1,4 +1,4 @@
-use crate::model::{Identify, Matcher, Profile, Role, Spec, StateRef};
+use crate::model::{Context, Identify, Matcher, Profile, Role, Spec, StateRef};
 use crate::trace::{Element, Tree};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -43,14 +43,17 @@ impl ClassificationScope {
     #[must_use]
     pub fn for_launch(spec: &Spec, profile: &Profile, launch: &[String]) -> Self {
         let entry_launch = launch.strip_suffix(profile.launch.as_slice());
-        let mut states = BTreeSet::new();
-        for context in spec.contexts.values() {
-            if context.isolated
-                && !entry_launch
+        let contexts = spec.contexts.values().filter(|context| {
+            !context.isolated
+                || entry_launch
                     .is_some_and(|arguments| spec.launch_sets[&context.id].contains(arguments))
-            {
-                continue;
-            }
+        });
+        Self::from_contexts(contexts, profile)
+    }
+
+    fn from_contexts<'a>(contexts: impl Iterator<Item = &'a Context>, profile: &Profile) -> Self {
+        let mut states = BTreeSet::new();
+        for context in contexts {
             for (id, state) in &context.states {
                 if state.condition.admits(profile) {
                     states.insert(StateRef {
@@ -61,6 +64,29 @@ impl ClassificationScope {
             }
         }
         Self(states)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PathClassificationScopes {
+    profile_wide: ClassificationScope,
+    launch_matched: ClassificationScope,
+}
+
+impl PathClassificationScopes {
+    pub(crate) fn new(spec: &Spec, profile: &Profile, launch: &[String]) -> Self {
+        Self {
+            profile_wide: ClassificationScope::from_contexts(spec.contexts.values(), profile),
+            launch_matched: ClassificationScope::for_launch(spec, profile, launch),
+        }
+    }
+
+    pub(crate) fn for_arrival(&self, spec: &Spec, expected: &StateRef) -> &ClassificationScope {
+        if spec.contexts[&expected.context].isolated {
+            &self.launch_matched
+        } else {
+            &self.profile_wide
+        }
     }
 }
 

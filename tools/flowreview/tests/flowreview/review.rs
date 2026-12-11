@@ -540,6 +540,126 @@ fn verify_names_a_shared_error_in_a_timed_out_snapshot() {
     assert!(output.ends_with("1 of 5 arrivals failed\n"), "{output}");
 }
 
+fn lock_overlay_fixture() -> (Flows, Value) {
+    let shared = "
+context: shared
+title: Shared
+entries: {home: {launch: []}}
+states:
+  home: {title: Home, identify: {all: [home]}}
+  viewer: {title: Viewer, identify: {all: [viewer]}}
+transitions:
+  - {from: home, to: fixture/photo, name: Open, do: []}
+";
+    let fixture = "
+context: fixture
+title: Fixture
+isolated: true
+entries: {photo: {via: shared/home}}
+states:
+  photo: {title: Photo, identify: {all: [photo]}}
+transitions:
+  - {from: photo, to: shared/viewer, name: View, do: [{tap: openViewer}]}
+";
+    let pin = "
+context: pin
+title: PIN
+isolated: true
+entries: {lock: {launch: [--pin]}}
+states:
+  lock: {title: Lock, identify: {all: [lock]}}
+  error: {title: Lock error, identify: {all: [lockError]}}
+  macError: {title: Mac lock error, only: {platform: macos}, identify: {all: [lockError]}}
+";
+    let f = Flows::with(&[
+        ("shared.yaml", shared),
+        ("fixture.yaml", fixture),
+        ("pin.yaml", pin),
+    ]);
+    let path = json!({"id": "p01", "entry": "shared/home", "launch": arrival("home"), "steps": [
+        {"edge": {"from": "shared/home", "name": "Open", "to": "fixture/photo"},
+         "arrival": arrival("photo"), "reach": []},
+        {"edge": {"from": "fixture/photo", "name": "View", "to": "shared/viewer"},
+         "arrival": arrival("viewer"), "reach": []}
+    ]});
+    (f, path)
+}
+
+fn lock_overlay_trace(f: &Flows, side: &str, path: &Value, overlays: &[&str]) {
+    let dir = f.file(side);
+    trace(f, &dir, "Photo", std::slice::from_ref(path));
+    artifact(&dir, "viewer", "Viewer", b"viewer");
+    for id in overlays {
+        let file = dir.join(format!("{id}.json"));
+        let mut snapshot: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        snapshot["root"]["children"] = json!([element("lockError", "Lock error")]);
+        fs::write(file, snapshot.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn verify_and_review_choose_scope_for_each_expected_state() {
+    let (f, path) = lock_overlay_fixture();
+    lock_overlay_trace(&f, "base", &path, &[]);
+    lock_overlay_trace(&f, "head", &path, &["home", "photo", "viewer"]);
+
+    assert_eq!(
+        verify_fixture(&f, "head", 1),
+        "FAIL p01 step 0: expected shared/home, arrived, reached an ambiguous screen: pin/error, shared/home\n\
+         ok p01 step 1: expected fixture/photo, arrived, reached fixture/photo\n\
+         FAIL p01 step 2: expected shared/viewer, arrived, reached an ambiguous screen: pin/error, shared/viewer\n\
+         2 of 3 arrivals failed\n"
+    );
+
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    let checks = data["head"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 3);
+    for ((check, classification), passed) in checks
+        .iter()
+        .zip([
+            json!({"kind": "ambiguous", "states": ["pin/error", "shared/home"]}),
+            json!({"kind": "known", "state": "fixture/photo"}),
+            json!({"kind": "ambiguous", "states": ["pin/error", "shared/viewer"]}),
+        ])
+        .zip([false, true, false])
+    {
+        assert_eq!(check["classification"], classification);
+        assert_eq!(check["passed"], passed);
+    }
+    let view = data["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| edge["key"]["to"] == "shared/viewer")
+        .unwrap();
+    assert_eq!(view["difference"]["status"], "unreached_in_head");
+}
+
+#[test]
+fn verify_uses_the_expected_scope_for_timed_out_and_failed_snapshots() {
+    let (f, mut path) = lock_overlay_fixture();
+    let [timeout, failed] = [
+        json!({"kind": "timed_out"}),
+        json!({"kind": "action_failed", "action": 0, "message": "missing control"}),
+    ]
+    .map(|outcome| {
+        path["steps"][1]["arrival"]["outcome"] = outcome;
+        lock_overlay_trace(&f, "head", &path, &["viewer"]);
+        verify_fixture(&f, "head", 1)
+    });
+    assert_eq!(
+        [
+            timeout.lines().nth(2).unwrap(),
+            failed.lines().nth(2).unwrap()
+        ],
+        [
+            "FAIL p01 step 2: expected shared/viewer, timed_out, reached an ambiguous screen: pin/error, shared/viewer",
+            "FAIL p01 step 2: expected shared/viewer, action_failed [0]: missing control, reached an ambiguous screen: pin/error, shared/viewer",
+        ]
+    );
+}
+
 #[test]
 fn review_shows_isolated_fixture_classifications_on_both_sides() {
     let f = fixture_flows(true, FAILURE_LAUNCH);

@@ -131,8 +131,7 @@ fn check_accepts_a_return_from_an_isolated_via_context() {
     );
 }
 
-#[test]
-fn check_reports_a_cross_context_transition_into_isolation_with_position() {
+fn assert_transition_into_isolation_diagnostic(condition: &str) {
     let home = HOME.replace("title: Home", "title: Home\nisolated: true");
     let other = HOME
         .replace("context: home", "context: other")
@@ -142,7 +141,7 @@ fn check_reports_a_cross_context_transition_into_isolation_with_position() {
             "  external: {title: External, identify: {all: [external]}}\ntransitions:",
         )
         + "  - {from: external, to: start, name: Continue, do: []}\n"
-        + "  - {from: start, to: home/detail, name: Enter, do: [], only: {platform: macos}}\n";
+        + &format!("  - {{from: start, to: home/detail, name: Enter, do: [], {condition}}}\n");
     let extra = HOME
         .replace("context: home", "context: extra")
         .replace("--fixture", "--extra-fixture")
@@ -164,6 +163,18 @@ fn check_reports_a_cross_context_transition_into_isolation_with_position() {
             at.line,
             at.column
         )
+    );
+}
+
+#[test]
+fn check_reports_a_cross_context_transition_into_isolation_with_position() {
+    assert_transition_into_isolation_diagnostic("only: {platform: macos}");
+}
+
+#[test]
+fn check_reports_a_transition_into_isolation_dropped_by_all_profiles() {
+    assert_transition_into_isolation_diagnostic(
+        "only: {platform: macos}, except: {platform: macos}",
     );
 }
 

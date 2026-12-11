@@ -1,4 +1,4 @@
-use crate::classify::{self, Classification, ClassificationScope, Fingerprint};
+use crate::classify::{self, Classification, Fingerprint, PathClassificationScopes};
 use crate::model::{ContextId, EdgeKey, Matcher, Profile, ProfileId, Spec, StateRef};
 use crate::plan::{self, Plan};
 use crate::sha256::hex_digest;
@@ -333,7 +333,7 @@ impl Run {
             edges: BTreeMap::new(),
         };
         for (planned, recorded) in plan.paths.into_iter().zip(trace.paths) {
-            let scope = ClassificationScope::for_launch(spec, profile, &planned.launch);
+            let scopes = PathClassificationScopes::new(spec, profile, &planned.launch);
             let arrivals = std::iter::once((None, recorded.launch)).chain(
                 planned
                     .steps
@@ -345,7 +345,7 @@ impl Run {
                 let check = inspect(
                     &root,
                     spec,
-                    &scope,
+                    &scopes,
                     (&planned.id, step),
                     &planned.entry,
                     edge,
@@ -369,7 +369,7 @@ impl Run {
 fn inspect(
     root: &Path,
     spec: &Spec,
-    scope: &ClassificationScope,
+    scopes: &PathClassificationScopes,
     (path, step): (&str, usize),
     entry: &StateRef,
     edge: Option<EdgeKey>,
@@ -389,7 +389,8 @@ fn inspect(
         })
         .transpose()?;
     let tree = capture.as_ref().map(|c| &c.tree);
-    let classification = tree.map(|tree| classify::classify(spec, scope, tree));
+    let classification =
+        tree.map(|tree| classify::classify(spec, scopes.for_arrival(spec, expected), tree));
     let failed_expectations = spec
         .state(expected)
         .into_iter()
