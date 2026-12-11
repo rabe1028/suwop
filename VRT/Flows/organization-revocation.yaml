@@ -1,0 +1,43 @@
+context: organization-revocation
+title: Open review rejects a revoked raster
+language: ja
+isolated: true
+entries:
+  browser: {launch: [--organization-fixture, --revoke-on-preview, --start-at-organization-browser]}
+states:
+  browser:
+    title: Organization browser
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: navigationBar, id: 見つける}]
+    forbid:
+      - {role: staticText, id: fixtureNativeContentSize, label: pending}
+      - {role: staticText, id: fixtureNativeContentSize, label: AX3}
+    expect:
+      - {role: staticText, id: fixtureNativeContentSize, label: large}
+      - {role: button, id: {prefix: organizationPlace-}}
+  members:
+    title: Members of one place
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: collectionView, id: organizationMembers}
+        - {role: button, id: organizationMember-a}
+      none: [{role: button, label: 閉じる}]
+  revoked:
+    title: The old raster is refused
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, label: このコピーを表示できません}
+        - {role: button, label: 閉じる}
+    forbid: [{role: image, id: photoPreview}]
+transitions:
+  - from: browser
+    to: members
+    name: Open a place
+    do: [{tap: {role: button, id: {prefix: organizationPlace-}}}]
+  - from: members
+    to: revoked
+    name: Open a member for review
+    do: [{tap: {role: button, id: organizationMember-a}}]

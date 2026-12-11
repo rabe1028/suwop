@@ -9,26 +9,6 @@ final class OrganizationUITests: XCTestCase {
         navigationAndRevocation(large: true)
     }
 
-    @MainActor func testActualOpenReviewRevocationRejectsOldRaster() {
-        openReviewRevocation(large: false)
-    }
-
-    @MainActor private func openReviewRevocation(large: Bool) {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--organization-fixture", "--revoke-on-preview", "--start-at-organization-browser"]
-            + (large ? ["--large-text"] : []))
-        XCTAssertTrue(app.navigationBars["見つける"].waitUntilPresent(timeout: 30))
-        XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
-        let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "organizationPlace-"))
-            .firstMatch
-        tapVisible(group, in: app)
-        XCTAssertTrue(app.collectionViews["organizationMembers"].waitUntilPresent(timeout: 10))
-        tapVisible(app.buttons["organizationMember-a"], in: app)
-        XCTAssertTrue(app.staticTexts["このコピーを表示できません"].waitUntilPresent(timeout: 15))
-        XCTAssertFalse(app.images["photoPreview"].exists, "A revoked raster cannot fall back to another physical copy")
-        attach(app, name: "organization-open-review-revoked-\(large ? "AX3" : "normal")")
-    }
-
     @MainActor func testActualPeopleReadFailureHiddenExclusionAndPendingLeave() {
         peopleFlow(large: false)
     }

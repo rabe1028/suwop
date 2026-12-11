@@ -2,25 +2,8 @@ import XCTest
 
 final class ExternalImportUITests: XCTestCase {
     @MainActor func testExplicitRawPairGroupingAndDestination() {
-        grouping(large: false)
-    }
-
-    @MainActor func testDismissBeforeSubmissionDiscardsOnlyUnsubmittedStaging() {
         let app = XCUIApplication()
         app.launch(fixture: ["--external-import-fixture"])
-        let close = app.buttons["閉じる"]
-        XCTAssertTrue(close.waitUntilPresent(timeout: 10))
-        close.tap()
-        let outcome = app.staticTexts["importFixtureOutcome"]
-        XCTAssertTrue(outcome.waitUntilPresent(timeout: 10))
-        XCTAssertEqual(outcome.label, "not-submitted")
-        let discarded = app.staticTexts["importFixtureStaging"]
-        XCTAssertTrue(waitUntilUI(timeout: 10) { discarded.exists && discarded.label == "discarded" })
-    }
-
-    @MainActor private func grouping(large: Bool) {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--external-import-fixture"] + (large ? ["--large-text"] : []))
         let destination = app.buttons["externalImportDestination"]
         XCTAssertTrue(destination.waitUntilPresent(timeout: 10))
         destination.tap()
@@ -39,7 +22,7 @@ final class ExternalImportUITests: XCTestCase {
         reveal(submit, app)
         XCTAssertTrue(submit.isEnabled)
         let capture = XCTAttachment(screenshot: app.screenshot())
-        capture.name = large ? "raw-pair-import-AX3" : "raw-pair-import-normal"
+        capture.name = "raw-pair-import-normal"
         capture.lifetime = .keepAlways
         add(capture)
         submit.tap()

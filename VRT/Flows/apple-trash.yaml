@@ -1,0 +1,36 @@
+context: apple-trash
+title: Destination-specific deletion for an Apple-only photo
+language: ja
+isolated: true
+entries:
+  single: {launch: [--trash-fixture, --cycle-trash-states]}
+states:
+  single:
+    title: One Apple copy, idle
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: button, label: Apple Photos から削除, enabled: true}]
+      none: [{role: button, label: Apple 側のすべての 2 件を削除}]
+    forbid: [{role: button, label: Immich のゴミ箱に移す}]
+  busy:
+    title: One Apple copy while the library is busy
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: button, label: Apple Photos から削除, enabled: false}]
+      none: [{role: button, label: Apple 側のすべての 2 件を削除}]
+    forbid: [{role: button, label: Immich のゴミ箱に移す}]
+  multiple:
+    title: Two Apple copies, idle
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: button, label: Apple 側のすべての 2 件を削除, enabled: true}]
+    forbid: [{role: button, label: Immich のゴミ箱に移す}]
+transitions:
+  - from: single
+    to: busy
+    name: Make the library busy
+    do: [{tap: {role: button, id: trashFixtureBusy}}]
+  - from: busy
+    to: multiple
+    name: Add a second Apple copy
+    do: [{tap: {role: button, id: trashFixtureMultiple}}]

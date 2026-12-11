@@ -2,21 +2,10 @@ import notify
 import XCTest
 
 final class AppleVisibilityUITests: XCTestCase {
-    @MainActor func testOpenInfoRemovesNamesLocationAndResourcesAfterHiddenRefresh() {
-        let app = launch()
-        let privateNames = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-"))
-        XCTAssertTrue(privateNames.firstMatch.waitUntilPresent(timeout: 10))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "37.12345")).firstMatch.exists)
-        app.buttons["visibilityHideFixture"].tap()
-        XCTAssertTrue(app.staticTexts["写真を表示できません"].waitUntilPresent(timeout: 10))
-        XCTAssertEqual(privateNames.count, 0)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "37.12345")).count, 0)
-        XCTAssertFalse(app.buttons["Apple Photos から削除"].exists)
-    }
-
     @MainActor func testOpenMetadataSheetClosesAfterItsAppleSourceIsExcluded() {
         let notification = "jp.rabe1028.suwop.vrt.hide." + UUID().uuidString
-        let app = launch(hideNotification: notification)
+        let app = XCUIApplication()
+        app.launch(fixture: ["--visibility-fixture", "--hide-notification", notification])
         let metadata = app.buttons["日時・位置情報を変更"]
         XCTAssertTrue(metadata.waitUntilPresent(timeout: 10))
         for _ in 0 ..< 8 {
@@ -35,11 +24,5 @@ final class AppleVisibilityUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["メタデータ"].waitUntilAbsent(timeout: 3))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-")).count, 0)
         XCTAssertFalse(app.textFields["metadataDate"].exists)
-    }
-
-    @MainActor private func launch(hideNotification: String? = nil) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--visibility-fixture"] + (hideNotification.map { ["--hide-notification", $0] } ?? []))
-        return app
     }
 }

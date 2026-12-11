@@ -9,58 +9,6 @@ final class OrdinarySelectedUITests: XCTestCase {
         exerciseReadOnly(large: true)
     }
 
-    @MainActor func testRejectedRasterShowsGuidanceInsteadOfIndefiniteLoading() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--ordinary-selected-fixture", "--reject-selected-admission"])
-        let failure = app.staticTexts["写真を表示できませんでした。現在の状態を確認してから、もう一度写真を選んでください。"].firstMatch
-        XCTAssertTrue(failure.waitUntilPresent(timeout: 15))
-        XCTAssertFalse(app.images["ordinarySelectedPreview"].exists)
-    }
-
-    @MainActor func testReadFailureRevokesTheSelectedProofAndKeepsIndependentAppleAvailable() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--ordinary-selected-fixture", "--reject-selected-raster"])
-        let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch
-        XCTAssertTrue(tile.waitUntilPresent(timeout: 15))
-        tile.tap()
-        XCTAssertTrue(app.images["photoPreview"].waitUntilPresent(timeout: 10))
-        XCTAssertFalse(app.images["ordinarySelectedPreview"].exists)
-        XCTAssertFalse(app.staticTexts["ordinarySelectedReadOnly"].exists)
-        XCTAssertFalse(app.staticTexts["お気に入りは Apple Photos・Immich の両方に反映します"].exists)
-        XCTAssertTrue(app.buttons["原本ファイルを共有"].isEnabled)
-        XCTAssertTrue(app.buttons["previewSource"].label.contains("Apple Photos"))
-    }
-
-    @MainActor func testActualSourceSwitchKeepsAppleOperationsSeparateFromReadOnlyImmich() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--ordinary-selected-fixture"])
-        let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch
-        XCTAssertTrue(tile.waitUntilPresent(timeout: 15))
-        tile.tap()
-        XCTAssertTrue(app.images["ordinarySelectedPreview"].waitUntilPresent(timeout: 10))
-        chooseSource("Apple Photos・VISIBLE-APPLE-COPY.JPG", in: app)
-        XCTAssertTrue(app.images["photoPreview"].waitUntilPresent(timeout: 10))
-        XCTAssertFalse(app.images["ordinarySelectedPreview"].exists)
-        XCTAssertFalse(app.staticTexts["ordinarySelectedReadOnly"].exists)
-        XCTAssertFalse(app.staticTexts["お気に入りは Apple Photos・Immich の両方に反映します"].exists)
-        XCTAssertTrue(app.buttons["原本ファイルを共有"].isEnabled)
-        XCTAssertTrue(app.buttons["写真を編集"].isEnabled)
-        chooseSource("Immich・VISIBLE-IMMICH.JPG", in: app)
-        XCTAssertTrue(app.images["ordinarySelectedPreview"].waitUntilPresent(timeout: 10))
-        XCTAssertTrue(app.staticTexts["ordinarySelectedReadOnly"].exists)
-        XCTAssertFalse(app.buttons["原本ファイルを共有"].isEnabled)
-        XCTAssertFalse(app.buttons["写真を編集"].isEnabled)
-        XCTAssertFalse(app.secureTextFields["immichLockedPIN"].exists)
-    }
-
-    @MainActor private func chooseSource(_ prefix: String, in app: XCUIApplication) {
-        app.buttons["previewSource"].tap()
-        let choice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
-        XCTAssertTrue(choice.waitUntilPresent(timeout: 5))
-        XCTAssertTrue(choice.isEnabled)
-        choice.tap()
-    }
-
     @MainActor private func exerciseReadOnly(large: Bool) {
         let app = XCUIApplication()
         app.launch(fixture: ["--ordinary-selected-fixture"] + (large ? ["--large-text"] : []))

@@ -59,7 +59,11 @@ transitions:
   - from: authentication
     to: failed
     name: Authentication is cancelled
-    do: [{tap: {role: button, id: authenticateProtectedPhotos}}]
+    do:
+      - {tap: {role: button, id: authenticateProtectedPhotos}}
+      - wait: {role: staticText, label: 認証を完了できませんでした。}
+        forbid: [{role: button, id: protectExactSource}]
+        expect: [{role: button, id: authenticateProtectedPhotos}]
   - from: failed
     to: gallery
     name: Close the sheet and the viewer

@@ -1,0 +1,43 @@
+context: live-stop-read
+title: Stopping a pending Live Photo read
+language: ja
+isolated: true
+entries:
+  idle: {launch: [--live-placement-history-fixture, --outside-pin, --hold-read]}
+states:
+  idle:
+    title: Nothing read yet
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: discoverOrdinaryLive, label: 読み取れる Live Photo を確認}
+        - {role: staticText, id: liveHistorySyntheticAction, label: READY}
+      none: [{role: button, id: cancelOrdinaryLiveRead}]
+  pending:
+    title: A read that can be stopped
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: liveHistorySyntheticAction, label: READ PENDING}
+        - {role: button, id: cancelOrdinaryLiveRead}
+    expect:
+      - {role: button, id: cancelOrdinaryLiveRead, enabled: true}
+      - {role: staticText, id: ordinaryLiveReadPhase}
+  stopped:
+    title: The read stopped without a proof
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: staticText, id: liveHistorySyntheticAction, label: STOP synthetic-discovery}]
+    forbid:
+      - {role: button, id: playOrdinaryLive-fresh-parent}
+      - {role: button, id: cancelOrdinaryLiveRead}
+      - {role: staticText, id: liveHistoricalOutcome-synthetic-history-0}
+transitions:
+  - from: idle
+    to: pending
+    name: Start the read
+    do: [{tap: {role: button, id: discoverOrdinaryLive, label: 読み取れる Live Photo を確認, hittable: true}}]
+  - from: pending
+    to: stopped
+    name: Stop the read
+    do: [{tap: {role: button, id: cancelOrdinaryLiveRead, enabled: true}}]
