@@ -182,5 +182,6 @@ pub fn tree_diff(base: &Tree, head: &Tree) -> Vec<Change> {
             }
         }
     }
+    changes.sort_by_key(|change| change.field == "frame");
     changes
 }

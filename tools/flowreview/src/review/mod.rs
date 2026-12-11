@@ -273,6 +273,24 @@ fn compare_runs(
             "base and head traces come from different plans; capture both with head's flows",
         ));
     }
+    let (profile, runner) = (&head.provenance.profile, &head.provenance.runner_sha);
+    if base.provenance.runner_sha != *runner {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "base and head traces of profile {profile} come from different runner builds: {} and {runner}; capture both with head's runner",
+                base.provenance.runner_sha
+            ),
+        ));
+    }
+    if runner.ends_with("-dirty") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "base and head traces of profile {profile} record the uncommitted runner build {runner} without its content, so they may come from different builds; capture them again"
+            ),
+        ));
+    }
     let comparisons: Vec<_> = base
         .checks
         .iter()
