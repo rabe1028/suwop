@@ -5,6 +5,9 @@ import unittest
 from pathlib import Path
 
 CAPTURE = Path(__file__).resolve().parents[1] / "flowreview-capture.sh"
+RUNNER = Path("tools/flowreview/runner/FlowReviewRunner.swift")
+INSTALLED = Path("VRT/UITests/FlowReviewRunner.swift")
+SIGNALS = (("INT", 130), ("TERM", 143), ("HUP", 129))
 STUB = """#!/bin/bash
 tool=${0##*/}
 case "$tool" in
@@ -15,16 +18,23 @@ case "$tool" in
             mkdir:DerivedData/VRT.lock) point=head-lock ;;
             mkdir:*/base/DerivedData/VRT.lock) point=base-lock ;;
             mv:*/base-UITests) point=backup ;;
+            mv:*/base-FlowReviewRunner.swift) point=runner-backup ;;
             cp:*/base/VRT/UITests|cp:*/base/VRT/UITests/) point=base-install ;;
+            cp:*/base/tools/flowreview/runner/FlowReviewRunner.swift) point=runner-modern ;;
             cp:*/FlowReviewRunner.swift) point=runner ;;
             *) exit 0 ;;
         esac
         if [[ "$point" == "$INTERRUPT_AT" ]]; then
             printf '%s\\n' "$point" > "$FIRED"
-            kill "-$CAPTURE_SIGNAL" "$PPID"
+            kill "-$CAPTURE_SIGNAL" "$PPID" "$$"
         fi ;;
     uv)
         case "$*" in
+            *'scripts.apple.simulator_products prepare-flow '*)
+                printf 'prepare-flow %s|%s|%s|%s\\n' "${@:7}" >> "$CALLS"
+                touch "$7/flow-review-fixture.xctestrun" || exit
+                echo "$PWD/$7/flow-review-fixture.xctestrun" ;;
+            *'scripts.vrt.flowreview_inputs runner '*) echo fixture-runner-sha ;;
             *shutdown*) echo shutdown >> "$CALLS" ;;
             *'scripts.vrt.vrt device')
                 cat > /dev/null
@@ -35,12 +45,30 @@ case "$tool" in
         if [[ "$1" == -version ]]; then
             printf 'Xcode xcode\\nBuild version xcode_build\\n'
         else
+            printf 'xcodebuild %s\\n' "$*" >> "$CALLS"
+            if [[ "$1" == -xctestrun && ! -f "$2" ]]; then exit 98; fi
+            printf 'runner-env %s %s %s %s\\n' "$TEST_RUNNER_FLOWREVIEW_PLAN" \\
+                "$TEST_RUNNER_FLOWREVIEW_OUT" "$TEST_RUNNER_FLOWREVIEW_APP_SHA" \\
+                "$TEST_RUNNER_FLOWREVIEW_RUNNER_SHA" >> "$CALLS"
+            for path in tools/flowreview/runner/FlowReviewRunner.swift \\
+                VRT/UITests/FlowReviewRunner.swift; do
+                if [[ -f "$CAPTURE_CHECKOUT/$path" ]]; then
+                    printf 'runner %s %s\\n' "$path" "$(cat "$CAPTURE_CHECKOUT/$path")" >> "$CALLS"
+                fi
+            done
+            if [[ -f "$CAPTURE_CHECKOUT/VRT/UITests/head" &&
+                ! -e "$CAPTURE_CHECKOUT/VRT/UITests/base" ]]; then
+                echo 'head UI tests' >> "$CALLS"
+            fi
+            if [[ "$FAIL_CAPTURE" == 1 ]]; then exit 73; fi
             echo '{}' > "$TEST_RUNNER_FLOWREVIEW_OUT/trace.json"
         fi ;;
     cargo) echo '{}' ;;
     plutil)
         case "$2" in
             profile.platform) echo ios ;;
+            profile.language) echo en ;;
+            profile.region) echo US ;;
             profile.status_bar_time) if [[ "$STATUS_BAR" == 1 ]]; then echo 9:41; else exit 1; fi ;;
             *) echo "${2#toolchain.}" ;;
         esac ;;
@@ -56,13 +84,14 @@ case "$tool" in
                     kill "-$CAPTURE_SIGNAL" "$PPID"
                 fi ;;
         esac ;;
-    mise|simslim|xcodegen) exit 0 ;;
+    xcodegen) echo xcodegen >> "$CALLS" ;;
+    mise|simslim) exit 0 ;;
 esac
 """
 
 
 class FlowReviewCaptureTest(unittest.TestCase):
-    def prepare(self):
+    def prepare(self, *, modern_base=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
@@ -72,18 +101,26 @@ class FlowReviewCaptureTest(unittest.TestCase):
         self.script = self.head / "scripts" / "vrt" / CAPTURE.name
         self.script.parent.mkdir(parents=True)
         self.script.write_bytes(CAPTURE.read_bytes())
-        runner_source = self.head / "tools" / "flowreview" / "runner"
-        runner_source.mkdir(parents=True)
-        (runner_source / "FlowReviewRunner.swift").write_text("replacement")
         for checkout in (self.head, self.base):
             build = checkout / "scripts/apple/build-rust-apple.sh"
             build.parent.mkdir(parents=True)
-            build.write_text("exit 0\n")
+            build.write_text('echo rust-simulator >> "$CALLS"\n')
             (checkout / "VRT" / "UITests").mkdir(parents=True)
             (checkout / "VRT" / "UITests" / checkout.name).touch()
-            (checkout / ".gitignore").write_text(
-                "/DerivedData/\n/VRT/UITests/FlowReviewRunner.swift\n/VRT/UITests/*.local\n"
+            sources = "    sources: [VRT/UITests]\n"
+            if checkout == self.head or modern_base:
+                (checkout / RUNNER).parent.mkdir(parents=True)
+                (checkout / RUNNER).write_text(
+                    "replacement" if checkout == self.head else "original"
+                )
+                sources = f"    sources:\n      - path: VRT/UITests\n      - path: {RUNNER}\n"
+            (checkout / "project.yml").write_text(f"targets:\n  SuwopVRTUI:\n{sources}")
+            ignore = (
+                (CAPTURE.parents[2] / ".gitignore").read_text()
+                if checkout == self.head
+                else "/DerivedData/\n/VRT/UITests/FlowReviewRunner.swift\n/VRT/UITests/*.local\n"
             )
+            (checkout / ".gitignore").write_text(ignore)
             self.git(checkout, "init", "-q")
             self.git(checkout, "add", ".")
             self.git(checkout, "commit", "-qm", "fixture")
@@ -108,7 +145,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
             (self.bin / tool).symlink_to(stub)
 
     def git(self, checkout, *args):
-        subprocess.run(  # noqa: S603
+        return subprocess.run(  # noqa: S603
             [
                 "/usr/bin/git",
                 "-C",
@@ -127,7 +164,20 @@ class FlowReviewCaptureTest(unittest.TestCase):
             capture_output=True,
         )
 
-    def capture(self, checkout, out, point="", signal="TERM", simulator=False, status_bar=False):
+    def capture(
+        self,
+        checkout,
+        out,
+        point="",
+        signal="TERM",
+        simulator=False,
+        status_bar=False,
+        *,
+        shared=False,
+        fail_capture=False,
+    ):
+        if shared:
+            (self.head / "DerivedData" / "staged products").mkdir(parents=True, exist_ok=True)
         return subprocess.run(  # noqa: S603
             ["/bin/bash", self.script, checkout, self.head, "", "fixture", self.root / out],
             env={
@@ -139,6 +189,9 @@ class FlowReviewCaptureTest(unittest.TestCase):
                 "CALLS": str(self.root / "calls"),
                 "SIMULATOR": str(int(simulator)),
                 "STATUS_BAR": str(int(status_bar)),
+                "SUWOP_SIMULATOR_PRODUCTS": "DerivedData/staged products" if shared else "",
+                "CAPTURE_CHECKOUT": str(checkout),
+                "FAIL_CAPTURE": str(int(fail_capture)),
             },
             capture_output=True,
             text=True,
@@ -152,10 +205,9 @@ class FlowReviewCaptureTest(unittest.TestCase):
             ("backup", "base"),
             ("base-install", "base"),
             ("runner", "base"),
-            ("runner", "head"),
         ]
         for point, side in points:
-            for signal, status in (("INT", 130), ("TERM", 143)):
+            for signal, status in SIGNALS:
                 with self.subTest(point=point, checkout=side, signal=signal):
                     self.prepare()
                     checkout = self.root / side
@@ -172,6 +224,101 @@ class FlowReviewCaptureTest(unittest.TestCase):
                     )
                     self.assertFalse(runner.exists())
 
+    def test_prebuilt_head_captures_without_building(self):
+        self.prepare()
+        result = self.capture(self.head, "out", simulator=True, shared=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "out/trace.json").is_file())
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertNotIn("rust-simulator", calls)
+        self.assertNotIn("xcodegen", calls)
+        products = self.head / "DerivedData/staged products"
+        prepared = products / "flow-review-fixture.xctestrun"
+        (artifacts,) = (self.head / "DerivedData/FlowReviewArtifacts").iterdir()
+        (build,) = [line for line in calls if line.startswith("xcodebuild ")]
+        self.assertIn(f"-xctestrun {prepared} -destination ", build)
+        self.assertIn("-only-testing:SuwopVRTUI/FlowReviewRunner/testPlan", build)
+        self.assertTrue(build.endswith(" test-without-building"), build)
+        self.assertNotIn("-project ", build)
+        self.assertNotIn("-testLanguage ", build)
+        self.assertNotIn("-testRegion ", build)
+        self.assertIn(f"prepare-flow DerivedData/staged products|{artifacts}|en|US", calls)
+        sha = self.git(self.head, "rev-parse", "HEAD").stdout.decode().strip()
+        self.assertIn(
+            f"runner-env {artifacts}/plan.json {self.root}/out {sha} fixture-runner-sha", calls
+        )
+        self.assertFalse(prepared.exists())
+
+    def test_source_head_builds_without_installing_a_runner(self):
+        self.prepare()
+        result = self.capture(self.head, "out", simulator=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertIn("rust-simulator", calls)
+        self.assertIn("xcodegen", calls)
+        (build,) = [line for line in calls if line.startswith("xcodebuild ")]
+        self.assertTrue(build.endswith(" test"), build)
+        self.assertIn("-testLanguage en -testRegion US", build)
+        self.assertEqual(
+            [line for line in calls if line.startswith("runner ")],
+            [
+                f"runner {RUNNER} replacement",
+            ],
+        )
+        self.assertFalse((self.head / INSTALLED).exists())
+
+    def test_modern_base_uses_head_runner_and_restores_its_own_on_success_and_failure(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure):
+                self.prepare(modern_base=True)
+                result = self.capture(
+                    self.base, "out", simulator=True, shared=True, fail_capture=failure
+                )
+                self.assertEqual(result.returncode, 73 if failure else 0, result.stderr)
+                calls = (self.root / "calls").read_text().splitlines()
+                self.assertIn("rust-simulator", calls)
+                self.assertIn("xcodegen", calls)
+                self.assertIn("head UI tests", calls)
+                self.assertEqual(
+                    [line for line in calls if line.startswith("runner ")],
+                    [
+                        f"runner {RUNNER} replacement",
+                    ],
+                )
+                self.assertEqual((self.base / RUNNER).read_text(), "original")
+                self.assertTrue((self.base / "VRT/UITests/base").is_file())
+                self.assertFalse((self.base / "VRT/UITests/head").exists())
+                self.assertEqual(self.git(self.base, "status", "--porcelain").stdout, b"")
+
+    def test_interrupt_restores_modern_base_runner(self):
+        for point in ("runner-backup", "runner-modern"):
+            for signal, status in SIGNALS:
+                with self.subTest(point=point, signal=signal):
+                    self.prepare(modern_base=True)
+                    result = self.capture(self.base, "out", point, signal)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual((self.root / "fired").read_text().strip(), point)
+                    self.assertEqual((self.base / RUNNER).read_text(), "original")
+                    self.assertTrue((self.base / "VRT/UITests/base").is_file())
+                    self.assertEqual(self.git(self.base, "status", "--porcelain").stdout, b"")
+
+    def test_legacy_base_copies_runner_into_the_staged_ui_tests(self):
+        self.prepare()
+        result = self.capture(self.base, "out", simulator=True, shared=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertIn("rust-simulator", calls)
+        self.assertIn("xcodegen", calls)
+        self.assertIn("head UI tests", calls)
+        self.assertEqual(
+            [line for line in calls if line.startswith("runner ")],
+            [
+                f"runner {INSTALLED} replacement",
+            ],
+        )
+        self.assertFalse((self.base / INSTALLED).exists())
+        self.assertTrue((self.base / "VRT/UITests/base").is_file())
+
     def assert_no_staging(self):
         calls = (self.root / "calls").read_text()
         self.assertNotIn("VRT.lock", calls)
@@ -182,19 +329,35 @@ class FlowReviewCaptureTest(unittest.TestCase):
             self.assertTrue((checkout / "VRT/UITests" / checkout.name).is_file())
 
     def test_refuses_an_existing_runner_without_touching_it(self):
-        for side in ("head", "base"):
-            with self.subTest(checkout=side):
-                self.prepare()
-                checkout = self.root / side
-                runner = checkout / "VRT/UITests/FlowReviewRunner.swift"
-                runner.write_text("previous install")
-                result = self.capture(checkout, "out", "runner")
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(str(runner), result.stderr)
-                self.assertIn("interrupted capture", result.stderr)
-                self.assertEqual(runner.read_text(), "previous install")
-                self.assertFalse((self.root / "fired").exists())
-                self.assert_no_staging()
+        self.prepare()
+        runner = self.base / INSTALLED
+        runner.write_text("previous install")
+        result = self.capture(self.base, "out", "runner")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(str(runner), result.stderr)
+        self.assertIn("interrupted capture", result.stderr)
+        self.assertEqual(runner.read_text(), "previous install")
+        self.assertFalse((self.root / "fired").exists())
+        self.assert_no_staging()
+
+    def test_leftover_head_runner_is_visible_in_git_status(self):
+        self.prepare()
+        (self.head / INSTALLED).touch()
+        status = self.git(self.head, "status", "--porcelain").stdout.decode()
+        self.assertEqual(status, f"?? {INSTALLED}\n")
+
+    def test_refuses_ignored_runner_in_the_modern_base_source_path(self):
+        self.prepare(modern_base=True)
+        self.git(self.base, "rm", "--cached", str(RUNNER))
+        with (self.base / ".gitignore").open("a") as ignore:
+            ignore.write(f"/{RUNNER}\n")
+        self.git(self.base, "add", ".gitignore")
+        self.git(self.base, "commit", "-qm", "ignore original runner")
+        result = self.capture(self.base, "out", simulator=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ignored files", result.stderr)
+        self.assertEqual((self.base / RUNNER).read_text(), "original")
+        self.assert_no_staging()
 
     def test_refuses_a_dirty_base_without_staging(self):
         for file in ("base", "untracked", "ignored.local"):

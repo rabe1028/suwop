@@ -7,21 +7,28 @@ fi
 head="$(cd "$(dirname "$0")/../.." && pwd)"
 checkout="$(cd "$1" && pwd)"
 flows="$(cd "$2" && pwd)"
-runner_path="$checkout/VRT/UITests/FlowReviewRunner.swift"
-require_runner_absent() {
-    if [[ -e "$runner_path" || -L "$runner_path" ]]; then
-        echo "flowreview capture: $runner_path already exists; an interrupted capture may have left it." >&2
-        exit 1
-    fi
-}
-require_runner_absent
+runner_source=tools/flowreview/runner/FlowReviewRunner.swift
+runner_install=VRT/UITests/FlowReviewRunner.swift
+products=""
 if [[ "$checkout" != "$head" ]]; then
-    base_status="$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=all)"
-    base_status+="$(git --no-optional-locks -C "$checkout" status --porcelain --ignored --untracked-files=all -- VRT/UITests)"
-    if [[ -n "$base_status" ]]; then
-        echo "flowreview capture: base checkout $checkout has uncommitted changes or ignored files in VRT/UITests." >&2
+    if awk -v runner="$runner_source" '
+        { sub(/#.*/, ""); count = split($0, words, /[^[:alnum:]_.\/-]+/)
+          for (i = 1; i <= count; i++) if (words[i] == runner) found = 1 }
+        END { exit !found }
+    ' "$checkout/project.yml"; then
+        runner_install="$runner_source"
+    elif [[ -e "$checkout/$runner_install" || -L "$checkout/$runner_install" ]]; then
+        echo "flowreview capture: $checkout/$runner_install already exists; an interrupted capture may have left it." >&2
         exit 1
     fi
+    base_status="$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=all)"
+    base_status+="$(git --no-optional-locks -C "$checkout" status --porcelain --ignored --untracked-files=all -- VRT/UITests "$runner_install")"
+    if [[ -n "$base_status" ]]; then
+        echo "flowreview capture: base checkout $checkout has uncommitted changes or ignored files in its UI test or runner paths." >&2
+        exit 1
+    fi
+else
+    products="${SUWOP_SIMULATOR_PRODUCTS:-}"
 fi
 context=$3
 profile=$4
@@ -47,7 +54,8 @@ if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
     exit 1
 fi
 artifacts="$checkout/DerivedData/FlowReviewArtifacts/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-runner=""
+base_runner=""
+prepared=""
 head_lock=""
 checkout_lock=""
 base_tests=""
@@ -58,11 +66,16 @@ changing=0
 deferred_status=0
 cleanup() {
     local status=$?
-    trap '' INT TERM
-    if [[ -n "$runner" ]]; then rm -f "$runner"; fi
+    trap '' HUP INT TERM
+    if [[ -n "$prepared" ]]; then rm -f "$prepared" || status=1; fi
+    if [[ -n "$base_runner" ]]; then
+        mutate mv -f "$base_runner" "$checkout/$runner_install" || status=1
+    fi
     if [[ -n "$base_tests" ]]; then
-        rm -rf "$checkout/VRT/UITests"
-        mv "$base_tests" "$checkout/VRT/UITests" || status=1
+        if ! mutate rm -rf "$checkout/VRT/UITests" ||
+            ! mutate mv "$base_tests" "$checkout/VRT/UITests"; then
+            status=1
+        fi
     fi
     if [[ -n "$appearance" ]]; then xcrun simctl ui "$udid" appearance "$appearance" || status=1; fi
     if [[ "$status_bar_set" == 1 ]]; then xcrun simctl status_bar "$udid" clear || status=1; fi
@@ -79,7 +92,7 @@ interrupted() {
     if [[ "$changing" == 0 ]]; then exit "$deferred_status"; fi
 }
 mutate() (
-    trap '' INT TERM
+    trap '' HUP INT TERM
     exec "$@"
 )
 finish_change() {
@@ -99,6 +112,7 @@ take_lock() {
     finish_change "$status"
 }
 trap cleanup EXIT
+trap 'interrupted 129' HUP
 trap 'interrupted 130' INT
 trap 'interrupted 143' TERM
 # Not a lock of its own: make vrt drives the same simulator.
@@ -168,7 +182,6 @@ copy_ui_tests() {
     fi
 }
 if [[ "$checkout" != "$head" ]]; then
-    require_runner_absent
     status=0
     changing=1
     if mutate mv "$checkout/VRT/UITests" "$artifacts/base-UITests"; then
@@ -180,22 +193,19 @@ if [[ "$checkout" != "$head" ]]; then
     changing=1
     copy_ui_tests || status=$?
     finish_change "$status"
+    if [[ "$runner_install" == "$runner_source" ]]; then
+        changing=1
+        if mutate mv "$checkout/$runner_install" "$artifacts/base-FlowReviewRunner.swift"; then
+            base_runner="$artifacts/base-FlowReviewRunner.swift"
+        else
+            status=$?
+        fi
+        finish_change "$status"
+    fi
+    changing=1
+    mutate cp "$runner_source" "$checkout/$runner_install" || status=$?
+    finish_change "$status"
 fi
-reserve_runner() (
-    trap '' INT TERM
-    set -o noclobber
-    require_runner_absent
-    : > "$runner_path"
-)
-status=0
-changing=1
-if reserve_runner; then
-    runner="$runner_path"
-    mutate cp tools/flowreview/runner/FlowReviewRunner.swift "$runner" || status=$?
-else
-    status=$?
-fi
-finish_change "$status"
 udid="$(xcrun simctl list --json | vrt device)"
 if [[ -z "$udid" ]]; then
     udid="$(xcrun simctl create "$(vrt name)" "$(vrt config device)" "$(vrt config runtime)")"
@@ -215,18 +225,37 @@ if clock="$(planned profile.status_bar_time 2> /dev/null)"; then
     finish_change "$status"
 fi
 in_checkout() { (cd "$checkout" && "$@"); }
-stage rust-simulator in_checkout bash scripts/apple/build-rust-apple.sh --simulator
-stage project in_checkout xcodegen generate
+prepare_products() {
+    local status=0
+    changing=1
+    prepared="$(mutate uv run --no-project python -m scripts.apple.simulator_products prepare-flow \
+        "$products" "$artifacts" "$language" "$region")" || status=$?
+    finish_change "$status"
+}
+language="$(planned profile.language)"
+region="$(planned profile.region)"
+if [[ -n "$products" ]]; then
+    stage products prepare_products
+    args=(-xctestrun "$prepared")
+    action=test-without-building
+else
+    stage rust-simulator in_checkout bash scripts/apple/build-rust-apple.sh --simulator
+    stage project in_checkout xcodegen generate
+    args=(
+        -clonedSourcePackagesDirPath "$checkout/DerivedData/SourcePackages"
+        -project "$checkout/Suwop.xcodeproj" -scheme SuwopVRT
+        -derivedDataPath "$checkout/DerivedData/FlowReview"
+        -testLanguage "$language" -testRegion "$region" CODE_SIGNING_ALLOWED=NO
+    )
+    action="test"
+fi
 run_plan() {
     TEST_RUNNER_FLOWREVIEW_PLAN="$plan" TEST_RUNNER_FLOWREVIEW_OUT="$out" \
         TEST_RUNNER_FLOWREVIEW_APP_SHA="$app_sha" TEST_RUNNER_FLOWREVIEW_RUNNER_SHA="$runner_sha" \
-        xcodebuild -clonedSourcePackagesDirPath "$checkout/DerivedData/SourcePackages" \
-        -project "$checkout/Suwop.xcodeproj" -scheme SuwopVRT \
-        -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$checkout/DerivedData/FlowReview" \
+        xcodebuild "${args[@]}" -destination "platform=iOS Simulator,id=$udid" \
         -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-        -testLanguage "$(planned profile.language)" -testRegion "$(planned profile.region)" \
-        CODE_SIGNING_ALLOWED=NO -only-testing:SuwopVRTUI/FlowReviewRunner/testPlan \
-        -resultBundlePath "$artifacts/Tests.xcresult" test
+        -only-testing:SuwopVRTUI/FlowReviewRunner/testPlan \
+        -resultBundlePath "$artifacts/Tests.xcresult" "$action"
 }
 stage capture run_plan
 if [[ ! -f "$out/trace.json" ]]; then

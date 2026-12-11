@@ -39,6 +39,7 @@ class CiScopeTest(TestCase):
             "App/Import/README.md",
             "VRT/Host/NOTES.md",
             "tools/other/run.sh",
+            "tools/flowreview/runner/FlowReviewRunner.swift",
         ):
             with self.subTest(path=path):
                 self.assertTrue(affects_app(["tools/flowreview/README.md", path]))

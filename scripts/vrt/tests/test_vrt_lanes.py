@@ -17,6 +17,7 @@ from scripts.vrt import vrt_lanes as lanes
 from scripts.vrt import vrt_test_inventory as inventory
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/vrt26"
+FLOW_TEST = "SuwopVRTUI/FlowReviewRunner/testPlan"
 FIXTURE_ENVIRONMENT = vrt.CONFIG | {
     "xcode": "26.4.1",
     "xcode_build": "17E202",
@@ -360,9 +361,64 @@ class LaneTests(unittest.TestCase):
             plans[-1],
             {
                 "only": ["SuwopVRTUI"],
-                "skip": sorted({item for plan in plans[:-1] for item in plan["only"]}),
+                "skip": sorted(
+                    {
+                        "SuwopVRTUI/FlowReviewRunner",
+                        *(item for plan in plans[:-1] for item in plan["only"]),
+                    }
+                ),
             },
         )
+
+    def test_registered_flow_runner_is_excluded_from_ui_shard_selection(self):
+        raw = json.loads((FIXTURES / "enumeration.json").read_text())
+        raw["values"][0]["enabledTests"].append({"identifier": FLOW_TEST + "()"})
+        registered = inventory.enumerate_inventory(raw)["SuwopVRTUI"]
+        self.assertIn(FLOW_TEST, registered)
+        with patch.object(lanes, "durations", return_value={**lanes.durations(), FLOW_TEST: 500}):
+            for scope in self.ui_scopes():
+                with self.subTest(scope=scope):
+                    self.assertNotIn(FLOW_TEST, lanes.ui_selection(registered, scope))
+                    self.assertNotIn(FLOW_TEST, lanes.lane_plan(scope)["only"])
+
+    def test_aggregate_keeps_registered_runner_but_requires_only_ordinary_ui_tests(self):
+        reports = self.reports()
+        reports["host-snapshots"]["evidence"]["registered"]["SuwopVRTUI"].append(FLOW_TEST)
+        combined = self.aggregate(list(reports.values()))
+        self.assertTrue(combined["passed"])
+        self.assertIn(FLOW_TEST, combined["registered"]["SuwopVRTUI"])
+        reports["ui-3"]["evidence"]["executed"]["SuwopVRTUI"].append(FLOW_TEST)
+        with self.assertRaisesRegex(ValueError, "Wrong lane IDs"):
+            self.aggregate(list(reports.values()))
+
+    def test_ui_validation_does_not_accept_execution_of_the_flow_runner(self):
+        with tempfile.TemporaryDirectory() as temp:
+            artifacts = Path(temp)
+            self.write_ui_lane(artifacts, "ui-3")
+            lanes.validate_lane(artifacts, "ui-3", self.bound, self.bound)
+            tests = lanes.read(artifacts / "test-inventory.log")
+            summary = lanes.read(artifacts / "test-summary.log")
+            tests["testNodes"][0]["children"][0]["children"].append(
+                {
+                    "nodeType": "Test Suite",
+                    "result": "Passed",
+                    "children": [
+                        {
+                            "nodeType": "Test Case",
+                            "nodeIdentifier": "FlowReviewRunner/testPlan()",
+                            "nodeIdentifierURL": f"test://com.apple.xcode/Suwop/{FLOW_TEST}",
+                            "result": "Passed",
+                        }
+                    ],
+                }
+            )
+            summary["passedTests"] += 1
+            summary["totalTestCount"] += 1
+            summary["devicesAndConfigurations"][0]["passedTests"] += 1
+            lanes.write(artifacts / "test-inventory.log", tests)
+            lanes.write(artifacts / "test-summary.log", summary)
+            with self.assertRaisesRegex(ValueError, "complete lane selection"):
+                lanes.validate_lane(artifacts, "ui-3", self.bound, self.bound)
 
     def test_pinned_ui_class_on_the_remainder_shard_is_rejected(self):
         with (

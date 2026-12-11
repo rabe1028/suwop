@@ -50,6 +50,7 @@ Run these Bash commands from the suwop checkout that holds the change, with the 
 
 - For one revision, `make flowreview-capture OUT=<dir>` captures all profiles into `<dir>/<profile>`. Set `PROFILE=<id>` to capture just one into `OUT`.
 - `CONTEXT=<id>` captures one context.
+- Set `SUWOP_SIMULATOR_PRODUCTS=DerivedData/SimulatorProducts/current` after `make simulator-products` to capture head without rebuilding. Keep trace output outside the checkout or under an ignored directory so it doesn't change the product identity between profiles. Base captures still build from source with head's UI tests and runner.
 - In the review page, choose a profile in the header to compare the same screen or transition at another text size, or with the app launched in another language and region.
 - `flowreview caption VRT/Flows --base … --head … --cache <dir>` accepts the same repeated trace arguments as review and asks a local ACP agent to describe screens whose pairs changed. Pass the cache directory to `review` as `--captions <dir>`.
 

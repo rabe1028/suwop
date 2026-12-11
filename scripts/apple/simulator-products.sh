@@ -18,6 +18,7 @@ if [[ "$(xcodebuild -version)" != "$(printf 'Xcode %s\nBuild version %s' "$(conf
     echo 'Select the Xcode pinned in VRT/environment.json with DEVELOPER_DIR.' >&2
     exit 1
 fi
+SOURCE_IDENTITY="$(uv run --no-project python -m scripts.apple.simulator_products identity)"
 # The pinned device is only a build destination here; it is never booted.
 UDID="$(xcrun simctl list --json | uv run --no-project python -m scripts.vrt.vrt device)"
 if [[ -z "$UDID" ]]; then
@@ -48,8 +49,8 @@ xcodebuild "${COMMON[@]}" -scheme SuwopVRT \
     -testLanguage ja -testRegion JP \
     SUWOP_VRT_RECORD=0 SUWOP_VRT_BASELINES=unbound SUWOP_VRT_ARTIFACTS=unbound build-for-testing
 if [[ "${SUWOP_DEFER_PHOTOKIT:-0}" == 1 ]]; then
-    uv run --no-project python -m scripts.apple.simulator_products stage-vrt "$OUTPUT"
+    uv run --no-project python -m scripts.apple.simulator_products stage-vrt "$OUTPUT" "$SOURCE_IDENTITY"
 else
     xcodebuild "${COMMON[@]}" -scheme SuwopPhotoKit build-for-testing
-    uv run --no-project python -m scripts.apple.simulator_products stage "$OUTPUT"
+    uv run --no-project python -m scripts.apple.simulator_products stage "$OUTPUT" "$SOURCE_IDENTITY"
 fi

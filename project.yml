@@ -231,7 +231,11 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     deploymentTarget: '26.4'
-    sources: [VRT/UITests]
+    sources:
+      # Not the copy older captures installed here: the runner compiles from tools/flowreview.
+      - path: VRT/UITests
+        excludes: [FlowReviewRunner.swift]
+      - path: tools/flowreview/runner/FlowReviewRunner.swift
     dependencies:
       - target: SuwopVRTHost
     settings:
