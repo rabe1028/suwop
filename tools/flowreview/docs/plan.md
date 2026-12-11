@@ -224,15 +224,16 @@ Plan and trace stay at version 1. Empty wait check lists are omitted from the pl
 | A checked wait accepts evidence with only the tree root. | `checked_wait_evidence_needs_only_the_tree_root` | Read it as an arrival snapshot tree with probes |
 | Each completed checked wait names its own evidence file. | `wait_tree_filename_must_match_its_path_step_and_action` | Skip the filename check |
 | Extra keys invalidate the trace. | `wait_tree_keys_must_be_completed_checked_actions` | Ignore the remaining keys |
+| A wait tree reached through a link, to another wait's tree or outside the trace, invalidates the trace. | `wait_tree_must_not_resolve_through_a_link` | Skip the resolved path check |
 | An action timeout retains evidence from completed waits. | `wait_timeout_keeps_checks_for_completed_actions` | Require evidence from the timed-out action |
-| An arrival timeout still reports failed checks from completed waits. | `arrival_timeout_reports_failed_checks_from_earlier_waits` | Skip completed waits for a timed-out arrival |
+| An arrival timeout still reports failed checks from completed waits, including the step's last action. | `arrival_timeout_reports_failed_checks_from_earlier_waits` | Treat the last action as incomplete when the arrival times out |
 | Other actions reject either key, including empty lists. | `check_rejects_wait_checks_on_other_actions` | Remove each key's ownership check |
 | Both check lists reject `hittable`. | `check_rejects_hittable_in_wait_checks` | Disable each list's diagnostic |
 | Wait targets can use `hittable` when both check lists are empty. | `check_rejects_hittable_only_on_checked_wait_targets` | Remove the checked target diagnostic |
 | Review fails the arrival even when the snapshots compare as the same. | `review_marks_a_wait_check_failure_as_a_failing_arrival` | Ignore the wait failures in the verdict |
 | The plan carries the checks and preserves bytes for an unchecked wait. | `plan_carries_wait_checks_and_omits_empty_lists` | Drop a populated list or serialize an empty one |
 
-The Rust tests use hand-built traces. The simulator results below were recorded on `iphone-default-ja` at `07c2664`, before the review fixes.
+The Rust tests use hand-built traces. The simulator results below were recorded on `iphone-default-ja` with the runner at `60ff22f`, which decides a checked wait from one snapshot. The runner at `07c2664` gave the same verdicts.
 
 - [x] With the new runner, every repository flow passed `verify --settled`, 41 of 41 arrivals. None of them uses a wait check yet.
 - [x] A copy of `protected.yaml` makes the locked state wait out the private filename and the raster with `identify.none`. The Close transition then waits for the unlock button, with the raster in the wait's `forbid`. On the unchanged app it passed 7 of 7 arrivals.
