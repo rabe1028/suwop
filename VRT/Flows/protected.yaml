@@ -1,0 +1,59 @@
+context: protected
+title: Protected photos surface
+language: ja
+isolated: true
+entries:
+  locked: {launch: [--protected-fixture]}
+states:
+  locked:
+    title: Locked, no names or raster
+    only: {language: ja, text_size: L}
+    identify:
+      all: [authenticateProtectedPhotos]
+      none:
+        - {role: staticText, label: PRIVATE-PROTECTED.JPG}
+        - {role: image, id: protectedRaster}
+  unlocked:
+    title: Unlocked list
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - protectedPreview-44444444-4444-4444-8444-444444444444
+        - {role: staticText, label: PRIVATE-PROTECTED.JPG}
+      none: [{role: image, id: protectedRaster}]
+  previewing:
+    title: Preview shown without unprotecting
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: image, id: protectedRaster}
+        - {id: protectionFixtureReads, label: reads=1}
+    expect:
+      - {id: protectionFixtureWrites, label: writes=0}
+      - unprotectPhoto-44444444-4444-4444-8444-444444444444
+      - {role: staticText, label: PRIVATE-PROTECTED.JPG}
+  unprotected:
+    title: Unprotected without reading the image
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{id: protectionFixtureWrites, label: writes=1}]
+      none: [{role: staticText, label: PRIVATE-PROTECTED.JPG}]
+    expect:
+      - {id: protectionFixtureReads, label: reads=0}
+transitions:
+  - from: locked
+    to: unlocked
+    name: Authenticate
+    do: [{tap: authenticateProtectedPhotos}]
+  - from: unlocked
+    to: previewing
+    name: Show the photo
+    do: [{tap: protectedPreview-44444444-4444-4444-8444-444444444444}]
+  - from: previewing
+    to: locked
+    name: Close and relock
+    do: [{tap: closeProtectedPhotos}]
+  - from: unlocked
+    to: unprotected
+    name: Unprotect
+    do: [{tap: unprotectPhoto-44444444-4444-4444-8444-444444444444}]

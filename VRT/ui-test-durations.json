@@ -66,16 +66,9 @@
     "SuwopVRTUI/PrivateVideoUITests/testActualAX3C1VideoAuthenticationMovingPlaybackStopAndClose": 26,
     "SuwopVRTUI/ProcessingUITests/testLongProgressRemainsReadableAtAX3": 1,
     "SuwopVRTUI/ProtectedPhotosUITests/testBackgroundRelocksAnActuallyVisibleProtectedRaster": 4,
-    "SuwopVRTUI/ProtectedPhotosUITests/testDisplayButtonDoesNotUnprotectOrWriteMembership": 2,
-    "SuwopVRTUI/ProtectedPhotosUITests/testGalleryViewerFailedAuthenticationDoesNotPersistProtection": 4,
-    "SuwopVRTUI/ProtectedPhotosUITests/testGalleryViewerProtectionPersistsOnlyTheDisplayedPhysicalCopy": 4,
-    "SuwopVRTUI/ProtectedPhotosUITests/testLockedSurfaceDisclosesNoNamesOrRasterAndCloseRelocks": 2,
-    "SuwopVRTUI/ProtectedPhotosUITests/testUnprotectButtonDoesNotReadOrDisplayImage": 1,
     "SuwopVRTUI/ReturnedLivePairUITests/testAX3ActualGalleryPreviewPlaybackAndSourcePrecedence": 8,
     "SuwopVRTUI/ReturnedLivePairUITests/testActualAcquisitionStopAndCaptureRevokesRaster": 14,
     "SuwopVRTUI/ReturnedLivePairUITests/testActualPINRevocationRemovesOpenDraft": 16,
-    "SuwopVRTUI/SemanticSearchUITests/testSearchTabSwitchesDimensionWithoutResumingPausedAnalysis": 4,
-    "SuwopVRTUI/SemanticSearchUITests/testSlowModelPreparationDoesNotBlockNameSearchOrGallery": 5,
-    "SuwopVRTUI/SemanticSearchUITests/testUnreadablePhotoCanBeExcludedAndAnalysisContinues": 3
+    "SuwopVRTUI/SemanticSearchUITests/testSlowModelPreparationDoesNotBlockNameSearchOrGallery": 5
   }
 }

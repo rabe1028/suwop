@@ -151,3 +151,17 @@ Plan and trace stay at version 1. The plan omits empty `forbid` lists, and older
 | The plan carries the launch and step target's forbidden matchers and omits empty lists. | `plan_carries_forbid_for_launch_and_step_targets` | Omit launch and step target matchers in separate runs |
 
 - [ ] Hosted verification: the Flow review artifact compares both sides after rollout, and verify fails a capture where Close relocks while the protected raster is still present.
+
+## PR 13. Semantic search and protected photo tests as flows
+
+Five flow files replace seven XCUITests. Each context is `isolated: true`, so fixtures that show the same screens do not compete, and each state has `only: {language: ja, text_size: L}`, the size the tests ran at, so only `iphone-default-ja` captures them.
+
+- `semantic.yaml` and `semantic-failure.yaml` replace `testSearchTabSwitchesDimensionWithoutResumingPausedAnalysis` and `testUnreadablePhotoCanBeExcludedAndAnalysisContinues`.
+- `protected.yaml` replaces `testLockedSurfaceDisclosesNoNamesOrRasterAndCloseRelocks`, `testDisplayButtonDoesNotUnprotectOrWriteMembership` and `testUnprotectButtonDoesNotReadOrDisplayImage`.
+- `protected-product.yaml` replaces `testGalleryViewerProtectionPersistsOnlyTheDisplayedPhysicalCopy`, and `protected-product-cancel.yaml` replaces `testGalleryViewerFailedAuthenticationDoesNotPersistProtection`.
+
+- [x] Each assertion of those tests is an `identify` or `expect` of a state. Absences are `identify.none`. A label that a test waited for after an action, such as `writes=1`, is in the target state's `identify` or `expect`.
+- [x] On the simulator, on `iphone-default-ja`, the semantic capture passed `verify --settled` with 9 of 9 arrivals in 46 s of capture, and the protected capture with 17 of 17 in 69 s.
+- [x] The flows catch the behavior the tests guarded. With `excludeFailed()` doing nothing and the `disabled` modifier removed from `semanticSearch`, `verify` failed exactly the exclusion step, which timed out at `semantic-failure/failed`, and `semantic/content-512` on `{id: semanticSearch, enabled: false}`. With the protected sheet's Close no longer closing the session and Unprotect also requesting the image, `verify` failed exactly the close step, which timed out at `protected/previewing`, and `protected/unprotected` on `{id: protectionFixtureReads, label: reads=0}`. The other arrivals passed.
+- [x] `testSlowModelPreparationDoesNotBlockNameSearchOrGallery` stays an XCUITest. Its preparing state shows an indeterminate `ProgressView`, so the screenshot never settles and no base could be saved. `testBackgroundRelocksAnActuallyVisibleProtectedRaster` stays too, because flows cannot send the app to the background.
+- [ ] Hosted: `Flow iphone-default-ja` stays under 15 minutes with the new paths, and the UI lanes no longer run the seven tests.
