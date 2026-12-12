@@ -130,11 +130,11 @@ source `55167a91673bf912fe85e23f41a907502a218c8ab9952bb96214f435438c5914`
 baselineは自動更新しない。
 実機、物理スピーカー、iCloud、署名・配布は別の受入れである。
 
-## PR #35の旧SDK互換性修正
+## PR #35のAVAssetTrackの分離境界の修正
 
 初回HEAD `b506a13`のCI 38833182213ではApple job 116756309368が失敗した。
-Xcode 16.4のSDKで、MainActorの準備処理が非SendableのAVAssetTrack配列を
-非isolatedなasync APIから受け取っていた。新しいローカルSDKでの成功とは区別する。
+MainActorの準備処理が非SendableのAVAssetTrack配列を
+非isolatedなasync APIから受け取っていた。
 同じ保護対象assetのcompletion-handler API内で配列を検査し、Boolだけを返す方式へ変更した。
 外部参照禁止、実フレームdecode、終了待ちを維持し、decode直前にも取消を確認する。
 
@@ -146,11 +146,11 @@ iOS focused 30件（host 28／UI 2）が成功した。各実行の前後source�
 `pr35-sendable-apple-20261016-1-_lz_zjqq/result.json`、
 `pr35-sendable-mac-20261016-1-43fvpua9/result.json`、
 `pr35-sendable-ios-20261016-1-xy287o58/result.json`。
-この追記は検証後の文書変更である。Xcode 16.4での互換性は最終HEADのhosted CIで確認する。
+この追記は検証後の文書変更である。
 
 ## PR #35のAX3操作テスト
 
-HEAD `4653774`のCI 38835197338ではcore、Apple（旧SDKを含む）、PhotoKit、実Immichが成功した。
+HEAD `4653774`のCI 38835197338ではcore、Apple、PhotoKit、実Immichが成功した。
 strict VRTはhost 117件成功、UI 55件中1件失敗で、全体は未通過である。
 失敗したAX3動画ケースは最初の再生・実画素の動きを確認した後、停止ボタンを探すために
 逆方向へ8回ドラッグし、正しい方向へ戻ってから再び再生中を検査していた。

@@ -134,8 +134,8 @@ import UniformTypeIdentifiers
     }
 }
 
-// PhotoKit's older SDK has no Sendable output. Construction, rendering and
-// adjustment assignment finish before this capsule is created. The output is
+// Construction, rendering and adjustment assignment finish before this
+// capsule is created. The output is
 // never mutated again; one PhotoKit change callback only reads it, and the
 // capsule stays alive until that transaction's completion. No native object
 // escapes through another adapter or arbitrary task.

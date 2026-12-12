@@ -101,9 +101,9 @@ import UIKit
         }
         if item !== current {
             detach()
-            let added = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            ])
+            let added = AVPlayerItemVideoOutput(pixelBufferAttributes: CVPixelBufferAttributes(
+                pixelFormatTypes: [.init(rawValue: kCVPixelFormatType_32BGRA)]
+            ))
             current.add(added)
             item = current
             output = added
@@ -142,18 +142,20 @@ import UIKit
     }
 
     private func fingerprint(_ output: AVPlayerItemVideoOutput, time: CMTime) -> Data? {
-        guard let pixel = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
-              CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
-        defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
-        guard CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA,
-              let base = CVPixelBufferGetBaseAddress(pixel) else { return nil }
-        let rowBytes = CVPixelBufferGetWidth(pixel) * 4
-        let stride = CVPixelBufferGetBytesPerRow(pixel)
-        guard rowBytes > 0, rowBytes <= stride else { return nil }
-        var digest = SHA256()
-        for row in 0 ..< CVPixelBufferGetHeight(pixel) {
-            digest.update(data: Data(bytes: base.advanced(by: row * stride), count: rowBytes))
+        guard let frame = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer else { return nil }
+        return frame.withUnsafeBuffer { pixel in
+            guard CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
+            defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+            guard CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA,
+                  let base = CVPixelBufferGetBaseAddress(pixel) else { return nil }
+            let rowBytes = CVPixelBufferGetWidth(pixel) * 4
+            let stride = CVPixelBufferGetBytesPerRow(pixel)
+            guard rowBytes > 0, rowBytes <= stride else { return nil }
+            var digest = SHA256()
+            for row in 0 ..< CVPixelBufferGetHeight(pixel) {
+                digest.update(data: Data(bytes: base.advanced(by: row * stride), count: rowBytes))
+            }
+            return Data(digest.finalize())
         }
-        return Data(digest.finalize())
     }
 }

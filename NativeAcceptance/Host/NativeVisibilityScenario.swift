@@ -138,7 +138,7 @@ import SuwopShell
                 try requireAccess()
                 guard let asset = try inspect(fixture, scope: scope), asset.localIdentifier == fixture.key.assetID,
                       asset.isHidden != hidden, asset.canPerform(.properties),
-                      PHAssetResource.assetResources(for: asset).map(\.originalFilename) ==
+                      PHAssetResource.assetResources(for: asset).map(\.filename) ==
                       fixture.original.assets[0].resources.map(\.name)
                 else { return "Fixture identity, visibility or edit capability changed." }
                 let request = PHAssetChangeRequest(for: asset)

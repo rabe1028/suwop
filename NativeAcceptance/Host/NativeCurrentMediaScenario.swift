@@ -67,8 +67,6 @@ import SuwopShell
         // Keep the real passthrough busy assembling samples without first encoding
         // a large temporary movie. The original fixture stays byte-for-byte intact.
         try await NativeCurrentMediaWorkflow.cancelExport(movie, root: root)
-        stage = "legacy SDK export success and cancellation join"
-        try await NativeCurrentMediaWorkflow.verifyLegacyExporter(movie, root: root)
         stage = "final original retention"
         try await verifyOriginals(originals, store: store, root: root)
     }
@@ -290,38 +288,25 @@ import SuwopShell
             mediaType: .video,
             outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: side, AVVideoHeightKey: side]
         )
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-            kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side,
-        ])
         guard writer.canAdd(input) else { throw SuwopError("Generated movie writer unsupported.") }
-        writer.add(input)
-        guard writer.startWriting() else { throw SuwopError("Generated movie could not start.") }
+        let attributes = CVPixelBufferCreationAttributes(
+            pixelFormatType: .init(rawValue: kCVPixelFormatType_32ARGB),
+            size: .init(width: side, height: side)
+        )
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
+        try writer.start()
         writer.startSession(atSourceTime: .zero)
-        var buffer: CVPixelBuffer?
-        guard CVPixelBufferCreate(kCFAllocatorDefault, side, side, kCVPixelFormatType_32ARGB, nil, &buffer) ==
-            kCVReturnSuccess,
-            let pixels = buffer else { throw SuwopError("Generated movie pixels unavailable.") }
-        CVPixelBufferLockBaseAddress(pixels, [])
-        if let address = CVPixelBufferGetBaseAddress(pixels) {
-            memset(address, 120, CVPixelBufferGetDataSize(pixels))
+        var buffer = try CVMutablePixelBuffer(attributes)
+        buffer.accessUnsafeMutableRawPlaneBytes { planes in
+            for plane in planes {
+                plane.bytes.initializeMemory(as: UInt8.self, repeating: 120)
+            }
         }
-        CVPixelBufferUnlockBaseAddress(pixels, [])
+        let pixels = CVReadOnlyPixelBuffer(buffer)
         for index in 0 ..< frameCount {
-            var waits = 0
-            while !input.isReadyForMoreMediaData {
-                waits += 1
-                guard waits < 500 else { writer.cancelWriting()
-                    throw SuwopError("Generated movie writer stalled.")
-                }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            guard adaptor.append(pixels, withPresentationTime: CMTime(value: Int64(index), timescale: 30)) else {
-                writer.cancelWriting()
-                throw SuwopError("Generated movie frame failed.")
-            }
+            try await receiver.append(pixels, with: CMTime(value: Int64(index), timescale: 30))
         }
-        input.markAsFinished()
+        receiver.finish()
         await writer.finishWriting()
         guard writer.status == .completed else { throw SuwopError("Generated movie did not finish.") }
         return url

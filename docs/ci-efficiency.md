@@ -136,13 +136,14 @@ The workflow now has these macOS jobs:
 
 | Job | Runner | Work |
 | --- | --- | --- |
-| **Apple verify** | macos-15 | Three ARM64 release slices, Rust-to-Swift bridge tests, iOS/macOS app builds, and macOS sharing/private media tests |
+| **Apple verify** | xcode-27 | Three ARM64 release slices, Rust-to-Swift bridge tests, iOS/macOS app builds, and macOS sharing/private media tests |
 | **iOS test build** | xcode-27 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
 | **iOS UI 1–3**, **VRT + PhotoKit** | xcode-27 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
 
 The local `setup-ci` action owns tool setup and the main-only cache save policy.
-Apple verify uses a cache key that includes the Xcode build and all three SDK
-builds. It compiles the release slices with one Cargo invocation and retains
+Apple verify logs the macOS version and pinned Xcode 27.2 version. Its Rust
+cache and separate weekly Swift compilation cache use the Xcode build and
+all three SDK builds. It compiles the release slices with one Cargo invocation and retains
 them before running the separately timed native checks. Main can save the
 dependency cache after both the release build and the bridge tests succeed,
 even if a later app build or native test fails. PRs restore existing caches.

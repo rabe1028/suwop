@@ -59,7 +59,7 @@
                 XCTFail("Actual iPad activity popover must exist before choosing its local Files service.")
                 return false
             }
-            // iOS 26.4 exposes the observed Japanese action as a Cell, not a Button.
+            // The Japanese action appears as a Cell, not a Button.
             for label in ["“ファイル”に保存", "ファイルに保存", "Save to Files"] {
                 let candidates = [
                     app.cells[label].firstMatch,

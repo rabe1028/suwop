@@ -147,15 +147,7 @@ extension AppleShell {
                 options.originalFilename = entry.name
                 // SDK: originalFilename does not provide contentType. Without
                 // this, a bare staging token cannot describe JPEG/HEIC/RAW/etc.
-                #if compiler(>=6.2)
-                    if #available(iOS 26, macOS 26, *) {
-                        options.contentType = UTType(entry.identifier)
-                    } else {
-                        options.uniformTypeIdentifier = entry.identifier
-                    }
-                #else
-                    options.uniformTypeIdentifier = entry.identifier
-                #endif
+                options.contentType = UTType(entry.identifier)
                 request.addResource(with: entry.type, fileURL: entry.url, options: options)
             }
             return request.placeholderForCreatedAsset?.localIdentifier

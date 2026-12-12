@@ -30,12 +30,11 @@ import SuwopShell
         for track in tracks {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            let adaptor = AVAssetReaderOutputMetadataAdaptor(assetReaderTrackOutput: output)
             guard reader.canAdd(output) else { throw SuwopError("Cannot inspect receiver marker track.") }
-            reader.add(output)
-            guard reader.startReading() else { throw SuwopError("Receiver marker read failed to start.") }
+            let provider = reader.outputMetadataProvider(for: output)
+            try reader.start()
             defer { reader.cancelReading() }
-            while let group = adaptor.nextTimedMetadataGroup() {
+            while let group = try await provider.next() {
                 for item in group.items where item.identifier?.rawValue == "mdta/com.apple.quicktime.still-image-time" {
                     guard item.dataType == "com.apple.metadata.datatype.int8",
                           try await item.load(.numberValue)?.intValue == 0,
@@ -79,13 +78,13 @@ import SuwopShell
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         ])
         guard reader.canAdd(output) else { throw SuwopError("Receiver cannot decode video track.") }
-        reader.add(output)
-        guard reader.startReading() else { throw SuwopError("Receiver decoder did not start.") }
+        let provider = reader.outputProvider(for: output)
+        try reader.start()
         defer { reader.cancelReading() }
         var frames = 0
-        while let sample = output.copyNextSampleBuffer() {
+        while let sample = try await provider.next() {
             try Task.checkCancellation()
-            guard CMSampleBufferGetImageBuffer(sample) != nil else { throw SuwopError("Receiver decoded no image.") }
+            guard case .pixelBuffer = sample.content else { throw SuwopError("Receiver decoded no image.") }
             frames += 1
         }
         guard reader.status == .completed, frames > 0 else { throw SuwopError("Receiver movie decode failed.") }
