@@ -23,7 +23,7 @@ impl Runtime<'_> {
                 Box::pin(async move { self.add_amazon_connection(&credential_id, now).await })
             }
             Event::ActivateAmazonConnection { scope } => {
-                Box::pin(async move { self.activate_amazon_connection(&scope).await })
+                Box::pin(async move { self.activate_amazon_connection(&scope) })
             }
             Event::DisconnectAmazonConnection { scope } => {
                 Box::pin(async move { self.disconnect_amazon_connection(&scope).await })
@@ -58,7 +58,7 @@ impl Runtime<'_> {
     /// never uses it as authority for a different account.
     pub(super) fn amazon_connection_for_scope(&self, scope: &str) -> Result<&Connection, String> {
         let mut matching = self
-            .state
+            .roster
             .amazon_connections
             .iter()
             .filter(|c| c.scope == scope);
@@ -72,7 +72,7 @@ impl Runtime<'_> {
     }
 
     fn amazon_scopes(&self) -> BTreeSet<String> {
-        self.state
+        self.roster
             .amazon_connections
             .iter()
             .map(|c| c.scope.clone())
@@ -154,7 +154,7 @@ impl Runtime<'_> {
             return Err(error);
         }
         if self
-            .state
+            .roster
             .amazon_connections
             .iter()
             .any(|saved| saved.credential_id == credential_id && saved.scope != connection.scope)
@@ -168,28 +168,29 @@ impl Runtime<'_> {
         }
         let old = self.state.clone();
         let scope = connection.scope.clone();
-        if replace_active && let Some(active) = &old.amazon_connection {
-            self.forget_amazon_connection(&active.scope);
+        let active = self
+            .roster
+            .amazon_connection
+            .as_ref()
+            .map(|c| c.scope.clone());
+        let previous_accounts = self.roster.amazon_connections.clone();
+        if replace_active && let Some(previous) = &active {
+            self.forget_amazon_connection(previous);
         }
-        self.state.amazon_connections.retain(|c| c.scope != scope);
-        self.state.amazon_connections.push(connection.clone());
-        if replace_active
-            || old
-                .amazon_connection
-                .as_ref()
-                .is_none_or(|active| active.scope == scope)
-        {
-            self.state.amazon_connection = Some(connection);
+        self.roster.amazon_connections.retain(|c| c.scope != scope);
+        self.roster.amazon_connections.push(connection.clone());
+        if replace_active || active.as_ref().is_none_or(|previous| previous == &scope) {
+            self.roster.amazon_connection = Some(connection);
         }
         self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
         self.invalidate_amazon_scope(&scope);
-        if let Err(error) = self.persist().await {
+        if let Err(error) = self.save_roster() {
             self.state = old;
             // A failed response can follow a committed save. Preserve both
             // credentials so a restart can use whichever settings are durable.
             return Err(error);
         }
-        for previous in old.amazon_connections {
+        for previous in previous_accounts {
             self.discard_provisional_amazon_credential(&previous.credential_id)
                 .await;
         }
@@ -204,23 +205,16 @@ impl Runtime<'_> {
         Ok("Amazon Photosに接続しました。".into())
     }
 
-    pub(super) async fn activate_amazon_connection(
-        &mut self,
-        scope: &str,
-    ) -> Result<String, String> {
+    pub(super) fn activate_amazon_connection(&mut self, scope: &str) -> Result<String, String> {
         let connection = self.amazon_connection_for_scope(scope)?.clone();
-        let old = self.state.clone();
-        self.state.amazon_connection = Some(connection);
-        if let Err(error) = self.persist().await {
-            self.state = old;
-            return Err(error);
-        }
+        self.roster.amazon_connection = Some(connection);
+        self.save_roster()?;
         Ok("Amazon Photosの操作先を切り替えました。".into())
     }
 
     fn forget_amazon_connection(&mut self, scope: &str) {
-        self.state.amazon_connections.retain(|c| c.scope != scope);
-        self.state
+        self.roster.amazon_connections.retain(|c| c.scope != scope);
+        self.roster
             .connection_names
             .retain(|entry| entry.key.provider != Provider::Amazon || entry.key.scope != scope);
         self.state
@@ -265,10 +259,10 @@ impl Runtime<'_> {
     /// still referenced by any account is never removed.
     async fn discard_provisional_amazon_credential(&self, credential_id: &str) {
         if self
-            .state
+            .roster
             .amazon_connections
             .iter()
-            .chain(self.state.amazon_connection.iter())
+            .chain(self.roster.amazon_connection.iter())
             .any(|c| c.credential_id == credential_id)
         {
             return;
@@ -284,7 +278,7 @@ impl Runtime<'_> {
 
     pub(super) async fn disconnect_amazon(&mut self) -> Result<String, String> {
         let scope = self
-            .state
+            .roster
             .amazon_connection
             .as_ref()
             .ok_or("Amazon Photosに接続してください。")?
@@ -301,14 +295,14 @@ impl Runtime<'_> {
         let old = self.state.clone();
         self.forget_amazon_connection(scope);
         if self
-            .state
+            .roster
             .amazon_connection
             .as_ref()
             .is_some_and(|c| c.scope == scope)
         {
-            self.state.amazon_connection = None;
+            self.roster.amazon_connection = None;
         }
-        if let Err(error) = self.persist().await {
+        if let Err(error) = self.save_roster() {
             self.state = old;
             return Err(error);
         }
@@ -408,7 +402,7 @@ impl Runtime<'_> {
     /// changes a receipt phase or grants Move/deletion authority.
     pub(super) async fn resolve_amazon_uploads(&mut self, id: &str) -> Result<String, String> {
         let scope = self
-            .state
+            .roster
             .amazon_connection
             .as_ref()
             .ok_or("Amazon Photosに接続してください。")?

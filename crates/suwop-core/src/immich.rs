@@ -19,7 +19,7 @@ mod trash;
 mod upload_intents;
 pub use upload_intents::{UploadIntent, UploadIntentForgetPrompt};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct Version {
     pub major: u32,

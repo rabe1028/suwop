@@ -60,7 +60,7 @@ impl Runtime<'_> {
         let target = targets(
             photo,
             &self.state.presentation_snapshots(),
-            &self.state.apple_scope,
+            &self.roster.apple_scope,
         )
         .into_iter()
         .find(|t| t.key == *key)
@@ -120,11 +120,13 @@ impl Runtime<'_> {
         let mut clipboard = EditClipboard::capture(&presentation, options)?;
         self.paste_close().await?;
         clipboard.source_key = Some(key.clone());
-        let old = self.state.edit_clipboard.replace(clipboard);
-        if let Err(error) = self.persist().await {
-            self.state.edit_clipboard = old;
-            return Err(error);
-        }
+        let rev = self
+            .catalog
+            .write(|tx| tx.put_kv("edit.clipboard", &clipboard, self.roster.clipboard_rev))
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        self.roster.clipboard_rev = Some(rev.value);
+        self.roster.edit_clipboard = Some(clipboard.clone());
+        self.state.edit_clipboard = Some(clipboard);
         Ok("選択した編集をコピーしました。写真は変更していません。".into())
     }
 
@@ -176,7 +178,7 @@ impl Runtime<'_> {
             return Err("Apple Photosの写真を選んでください。".into());
         }
         let clipboard = self
-            .state
+            .roster
             .edit_clipboard
             .clone()
             .ok_or("先に写真の編集をコピーしてください。")?;

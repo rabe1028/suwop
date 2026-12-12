@@ -135,7 +135,7 @@ impl Runtime<'_> {
         }
         self.ensure_connections([destination]).await?;
         let scope = match destination {
-            Provider::Apple => self.state.apple_scope.clone(),
+            Provider::Apple => self.roster.apple_scope.clone(),
             Provider::Immich => self.session()?.scope.clone(),
             Provider::Amazon => unreachable!(),
         };
@@ -377,7 +377,7 @@ fn verify_import_metadata(
 impl Runtime<'_> {
     fn check_import_inspection_access(&self, record: &ImportJournal) -> Result<(), String> {
         let current_scope = match record.destination {
-            Provider::Apple => Some(self.state.apple_scope.as_str()),
+            Provider::Apple => Some(self.roster.apple_scope.as_str()),
             Provider::Immich => self.session.as_ref().map(|s| s.scope.as_str()),
             Provider::Amazon => None,
         };

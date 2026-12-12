@@ -18,7 +18,7 @@ impl Runtime<'_> {
         self.check_keys(std::slice::from_ref(key))?;
         let expected = current_media_source(
             &self.state.snapshots,
-            &self.state.apple_scope,
+            &self.roster.apple_scope,
             self.session.as_ref(),
             key,
         )?;

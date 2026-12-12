@@ -369,6 +369,25 @@ impl Shell {
             Fault::ReleaseJournal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 2),
             _ => {}
         }
+        let revision = || {
+            core.catalog
+                .read(|tx| Ok(tx.kv::<()>("connection.revision")?.map(|r| r.rev)))
+                .map_err(|e| e.to_string())
+        };
+        let previous = revision()?;
+        if matches!(self.fault, Fault::Persist | Fault::PersistReplyLost) {
+            use suwop_catalog::{CommitError, StoreError};
+            core.catalog
+                .fail_commit(
+                    1,
+                    if self.fault == Fault::Persist {
+                        CommitError::Rejected(StoreError::Storage)
+                    } else {
+                        CommitError::Unknown(StoreError::Storage)
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
         let mut effects = core.process_event(event);
         let mut count = 0;
         loop {
@@ -376,6 +395,22 @@ impl Shell {
                 self.saved = Some(snapshot);
             }
             if effects.is_empty() {
+                if previous != revision()? || self.saved.is_some() {
+                    let mut saved = self.saved.take().unwrap_or_else(|| SavedLibrary {
+                        snapshots: core.view().state.snapshots,
+                        ..Default::default()
+                    });
+                    let roster = core
+                        .catalog
+                        .read(|tx| {
+                            let rows = tx.connections::<SavedLibrary>()?;
+                            Ok((rows.amazon_connection, rows.amazon_connections))
+                        })
+                        .map_err(|e| e.to_string())?;
+                    saved.amazon_connection = roster.0;
+                    saved.amazon_connections = roster.1;
+                    self.saved = Some(saved);
+                }
                 break;
             }
             count += 1;
@@ -1955,25 +1990,17 @@ fn reused_amazon_credential_cannot_change_its_authenticated_owner() -> Result<()
 fn duplicate_amazon_scope_is_rejected_before_activation_or_network() -> Result<(), String> {
     let mut state = roster_state()?;
     state.amazon_connections.push(second_connection()?);
-    let core = core_from(state);
-    let mut shell = roster_shell();
-    shell.run(
-        &core,
-        Event::ActivateAmazonConnection {
-            scope: second_connection()?.scope,
-        },
-    )?;
-    assert!(core.view().error.is_some_and(|e| e.contains("重複")));
-    assert_eq!(shell.requested_accounts, [] as [String; 0]);
-    assert!(shell.saved.is_none());
-    assert_eq!(
-        core.view()
-            .state
-            .amazon_connection
-            .ok_or("missing active")?
-            .scope,
-        connection()?.scope
-    );
+    let core = core_from(roster_state()?);
+    assert!(core.catalog.write(|tx| tx.put_connections(&state)).is_err());
+    let saved = core
+        .catalog
+        .read(|tx| {
+            let rows = tx.connections::<SavedLibrary>()?;
+            Ok((rows.amazon_connection, rows.amazon_connections))
+        })
+        .map_err(|e| e.to_string())?;
+    assert_eq!(saved.1.len(), 2);
+    assert_eq!(saved.0.ok_or("active")?.scope, connection()?.scope);
     Ok(())
 }
 
@@ -2229,6 +2256,9 @@ fn amazon_favorites_route_to_the_keys_account_and_reject_another_scope() -> Resu
 fn catalog_refresh_includes_amazon_photos() -> Result<(), Box<dyn std::error::Error>> {
     let mut library = crate::library::TestLibrary::new()?;
     library.model.state = state("photo.jpg")?;
+    library
+        .catalog
+        .write(|tx| tx.put_connections(&library.model.state))?;
     let mut shell = Shell::default();
     library.refresh(|op| shell.handle(op))?;
     let page = library.gallery()?;

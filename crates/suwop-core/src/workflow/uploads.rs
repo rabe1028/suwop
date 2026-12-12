@@ -72,6 +72,13 @@ mod selected_read_resume_tests {
             deletion_blockers: vec![],
         }
     }
+    fn transfer_file(pending: &PendingUpload) -> TransferFile {
+        TransferFile {
+            resource: pending.resource.clone(),
+            path: "/fixture/source.jpg".into(),
+            signature: pending.signature.clone(),
+        }
+    }
     #[test]
     fn fenced_resume_destination_is_rejected_before_any_io_while_apple_source_remains_operable() {
         let source = apple_source();
@@ -131,15 +138,12 @@ mod selected_read_resume_tests {
             live_id: None,
             phase: UploadPhase::MetadataPending,
         };
-        let file = TransferFile {
-            resource: pending.resource.clone(),
-            path: "/fixture/source.jpg".into(),
-            signature: pending.signature.clone(),
-        };
+        let file = transfer_file(&pending);
         let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed = completed.clone();
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
             let mut runtime = Runtime {
+                roster: crate::workflow::roster::Roster::fixture(),
                 revisions: crate::journal_store::Revisions::default(),
                 catalog: crate::session::temporary_catalog(),
                 access: crate::session::SessionAccess::default(),

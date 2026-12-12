@@ -150,6 +150,7 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         scanned_at: Some(1.0),
     });
     Runtime {
+        roster: crate::workflow::roster::Roster::fixture(),
         revisions: crate::journal_store::Revisions::default(),
         catalog: crate::session::temporary_catalog(),
         access: crate::session::SessionAccess::default(),

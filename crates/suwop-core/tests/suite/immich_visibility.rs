@@ -933,6 +933,35 @@ fn ambiguous_initial_persist_fences_every_ordinary_mutation_until_recovery() -> 
     Ok(())
 }
 #[test]
+fn visibility_history_ends_entirely_before_or_after_the_verified_unlock()
+-> Result<(), Box<dyn std::error::Error>> {
+    use suwop_core::immich_visibility::{ImmichVisibility, ImmichVisibilityOperation};
+    for landed in [false, true] {
+        let (c, mut shell) = opened(false)?;
+        shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
+        shell.fail_persist = Some(shell.persist_calls + 3);
+        shell.read_fail = landed;
+        shell.persist_after_failure = landed;
+        shell.run(&c, prepare(NEXT, ImmichVisibility::Archive))?;
+        assert_eq!(shell.writes, 2);
+        let rows = c
+            .catalog
+            .read(|tx| tx.journal_page::<ImmichVisibilityOperation>(None, 10))?;
+        assert_eq!(rows.len(), 2);
+        let observations = rows
+            .iter()
+            .map(|(_, r)| r.value.observation)
+            .collect::<Vec<_>>();
+        if landed {
+            assert_eq!(observations, [Some(ImmichVisibility::Archive); 2]);
+        } else {
+            assert_eq!(observations, [Some(ImmichVisibility::Locked), None]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn lock_unlock_cycle_updates_all_history_without_releasing_stale_scan() -> Result<(), String> {
     use suwop_core::immich_visibility::ImmichVisibility;
     let (c, mut shell) = opened(false)?;

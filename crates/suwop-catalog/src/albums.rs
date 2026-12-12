@@ -57,6 +57,14 @@ impl ReadTx<'_> {
             |r| r.get::<_, String>(0),
         )?)?)
     }
+    pub fn album_contains(&self, album: i64, asset: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM album_member WHERE album_id=? AND native_id=?)",
+            )?
+            .query_row(params![album, asset], |row| row.get(0))?)
+    }
     pub fn members(&self, album: i64, offset: i64) -> Result<Vec<String>> {
         Ok(self
             .db
@@ -135,5 +143,27 @@ impl ReadTx<'_> {
                 Ok((row.get(0)?, row.get(1)?))
             })?
             .collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+impl WriteTx<'_> {
+    pub fn invalidate_albums(
+        &mut self,
+        provider: crate::model::Provider,
+        name: Option<&str>,
+    ) -> Result<()> {
+        self.changes.album_writes += 1;
+        self.db.execute("UPDATE album_scope SET access=? WHERE scope_id IN (SELECT id FROM scope WHERE provider=? AND (?3 IS NULL OR name=?3))",params![ScanAccess::Unavailable as u8,provider as u8,name])?;
+        Ok(())
+    }
+}
+
+impl ReadTx<'_> {
+    pub fn album_scope_id(&self, provider: crate::model::Provider, name: &str) -> Result<ScopeId> {
+        Ok(ScopeId(self.db.query_row(
+            "SELECT id FROM scope WHERE provider=? AND name=?",
+            params![provider as u8, name],
+            |r| r.get(0),
+        )?))
     }
 }

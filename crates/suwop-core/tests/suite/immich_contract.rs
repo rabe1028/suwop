@@ -1,4 +1,3 @@
-use crux_core::Core;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use suwop_core::{
@@ -109,7 +108,7 @@ fn scan_with_peak(
         scope: "test".into(),
         version,
     };
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             state: SavedLibrary {

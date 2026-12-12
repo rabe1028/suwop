@@ -100,7 +100,7 @@ fn fixture_state(access: ScanAccess, scope: &str) -> SavedLibrary {
     }
 }
 fn core(access: ScanAccess, scope: &str) -> Core<Suwop> {
-    Core::new_with(
+    super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -327,7 +327,7 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
     let mut other = asset();
     other.key.asset_id = "other-copy".into();
     state.snapshots[0].assets.push(other.clone());
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             ready: true,

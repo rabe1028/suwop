@@ -49,19 +49,92 @@ pub struct DurableStage {
     key: StageKey,
     body: String,
 }
+#[derive(Debug)]
+pub enum JournalChange<'a, R> {
+    Stage(&'a R, Option<RowRev>),
+    Result(&'a R, Option<RowRev>),
+    Remove(&'a R, RowRev),
+}
 impl Catalog {
+    pub fn persist_batch<R: JournalRecord>(
+        &self,
+        changes: &[JournalChange<'_, R>],
+    ) -> std::result::Result<Vec<DurableStage>, CommitError> {
+        let family = R::FAMILY as i64;
+        #[cfg(any(test, feature = "test-support"))]
+        for change in changes {
+            let phase = match *change {
+                JournalChange::Stage(r, _) | JournalChange::Result(r, _) => r.phase(),
+                JournalChange::Remove(..) => crate::journal::REMOVED,
+            };
+            crate::fixture::journal_attempt(self, family, phase)?;
+        }
+        let mut pending = Vec::with_capacity(changes.len());
+        let mut ids = std::collections::BTreeSet::new();
+        let result = self
+            .write(|tx| {
+                for change in changes {
+                    let row = match *change {
+                        JournalChange::Stage(r, _)
+                        | JournalChange::Result(r, _)
+                        | JournalChange::Remove(r, _) => r,
+                    };
+                    let id = row.id().into_owned();
+                    if !ids.insert(id.clone()) {
+                        return Err(StoreError::Invalid);
+                    }
+                    let attempt = tx.attempt()?;
+                    let (rev, phase, body) = match *change {
+                        JournalChange::Stage(r, e) => (
+                            tx.save_journal(r, e, attempt, true)?,
+                            r.phase(),
+                            serde_json::to_string(r)?,
+                        ),
+                        JournalChange::Result(r, e) => (
+                            tx.save_journal(r, e, attempt, false)?,
+                            r.phase(),
+                            String::new(),
+                        ),
+                        JournalChange::Remove(_, e) => (
+                            tx.remove_journal::<R>(&id, e, attempt)?,
+                            crate::journal::REMOVED,
+                            String::new(),
+                        ),
+                    };
+                    pending.push((
+                        StageKey {
+                            table: Table::Journal(family),
+                            id,
+                            phase,
+                            rev,
+                            attempt,
+                        },
+                        body,
+                    ));
+                }
+                Ok(())
+            })
+            .map(|_| ());
+        self.settle(pending, result)
+    }
     fn settle(
         &self,
-        key: StageKey,
-        body: String,
+        pending: Vec<(StageKey, String)>,
         result: std::result::Result<(), CommitError>,
-    ) -> std::result::Result<DurableStage, CommitError> {
+    ) -> std::result::Result<Vec<DurableStage>, CommitError> {
         match result {
             Ok(()) => {}
             Err(e @ CommitError::Rejected(_)) => return Err(e),
             Err(CommitError::Unknown(_)) => {
                 if !self
-                    .read(|tx| tx.stage_landed(&key))
+                    .read(|tx| {
+                        for (key, _) in &pending {
+                            if !tx.stage_landed(key)? {
+                                return Ok(false);
+                            }
+                        }
+                        Ok(!pending.is_empty())
+                    })
                     .map_err(CommitError::Unknown)?
                 {
                     return Err(CommitError::Rejected(StoreError::Stale));
@@ -69,17 +142,21 @@ impl Catalog {
             }
         }
         #[cfg(any(test, feature = "test-support"))]
-        if key.table == Table::Receipt {
-            crate::fixture::receipt_committed(key.phase);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Table::Journal(f) = key.table {
-            crate::fixture::journal_committed(self, f, key.phase);
-            if crate::fixture::unsettled(self, f) {
-                return Err(CommitError::Unknown(StoreError::Storage));
+        for (key, _) in &pending {
+            if key.table == Table::Receipt {
+                crate::fixture::receipt_committed(key.phase);
+            }
+            if let Table::Journal(f) = key.table {
+                crate::fixture::journal_committed(self, f, key.phase);
+                if crate::fixture::unsettled(self, f) {
+                    return Err(CommitError::Unknown(StoreError::Storage));
+                }
             }
         }
-        Ok(DurableStage { key, body })
+        Ok(pending
+            .into_iter()
+            .map(|(key, body)| DurableStage { key, body })
+            .collect())
     }
 }
 use crate::{WriteTx, journal::JournalRecord, model::TransferReceipt};
@@ -182,7 +259,9 @@ impl Catalog {
                 .err()
                 .unwrap_or(CommitError::Rejected(StoreError::Invalid)));
         };
-        self.settle(key, body, result)
+        self.settle(vec![(key, body)], result)?
+            .pop()
+            .ok_or(CommitError::Rejected(StoreError::Invalid))
     }
     pub fn persist_stage<R: JournalRecord>(
         &self,
@@ -239,6 +318,20 @@ impl Catalog {
         expected: RowRev,
         assets: &[crate::model::StoredAsset],
     ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_removal_with::<R>(id, expected, |tx| {
+            if let Some(first) = assets.first() {
+                let scope = tx.scope(first.key.provider, &first.key.scope)?;
+                tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
+            }
+            Ok(())
+        })
+    }
+    pub fn persist_removal_with<R: JournalRecord>(
+        &self,
+        id: &str,
+        expected: RowRev,
+        apply: impl FnOnce(&mut WriteTx<'_>) -> Result<()>,
+    ) -> std::result::Result<RowRev, CommitError> {
         self.persist(
             Table::Journal(R::FAMILY as i64),
             id.into(),
@@ -246,10 +339,7 @@ impl Catalog {
             String::new(),
             |tx, attempt| {
                 let rev = tx.remove_journal::<R>(id, expected, attempt)?;
-                if let Some(first) = assets.first() {
-                    let scope = tx.scope(first.key.provider, &first.key.scope)?;
-                    tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
-                }
+                apply(tx)?;
                 Ok(rev)
             },
         )
@@ -384,8 +474,7 @@ mod tests {
         };
         assert!(
             c.settle(
-                key,
-                "{}".into(),
+                vec![(key, "{}".into())],
                 Err(CommitError::Unknown(StoreError::Storage))
             )
             .is_err()

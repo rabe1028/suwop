@@ -45,7 +45,7 @@ fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapshot {
     }
 }
 fn core() -> Core<Suwop> {
-    Core::new_with(
+    super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -267,7 +267,7 @@ fn sharing_presentation_records_chosen_source_instead_of_equivalent_requested_ke
         scope: "remote".into(),
         asset_id: "equivalent".into(),
     };
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -478,7 +478,7 @@ fn remote_only_sharing_downloads_the_original_without_any_remote_mutation() -> R
         asset_id: "11111111-1111-4111-8111-111111111111".into(),
     };
     let keys = vec![remote.key.clone()];
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             ready: true,

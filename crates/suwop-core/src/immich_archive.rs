@@ -751,22 +751,31 @@ pub(crate) fn recovery_readback(model: &mut Model, scene: &str) -> Option<Recove
 #[derive(Debug, Clone)]
 pub(crate) struct RecoveryProof {
     pub scope: String,
-    pub id: String,
-    pub revision: Option<i64>,
-    pub desired: crate::immich_visibility::ImmichVisibilityOperation,
+    pub rows: Vec<(
+        Option<i64>,
+        crate::immich_visibility::ImmichVisibilityOperation,
+    )>,
 }
 impl RecoveryProof {
     pub(crate) fn matches(&self, c: &suwop_catalog::Catalog) -> bool {
-        c.read(|tx| tx.journal::<crate::immich_visibility::ImmichVisibilityOperation>(&self.id))
-            .is_ok_and(|row| match row {
-                None => self.revision.is_none(),
-                Some(row) => {
-                    Some(row.rev) == self.revision
-                        || (Some(row.rev) == self.revision.unwrap_or_default().checked_add(1)
-                            && serde_json::to_value(row.value).ok()
-                                == serde_json::to_value(&self.desired).ok())
-                }
-            })
+        c.read(|tx| {
+            let mut before = true;
+            let mut after = true;
+            for (revision, desired) in &self.rows {
+                let row =
+                    tx.journal::<crate::immich_visibility::ImmichVisibilityOperation>(&desired.id)?;
+                before &= row.as_ref().map(|r| r.rev) == *revision;
+                after &= match row {
+                    Some(r) => {
+                        Some(r.rev) == revision.unwrap_or_default().checked_add(1)
+                            && serde_json::to_value(r.value)? == serde_json::to_value(desired)?
+                    }
+                    None => false,
+                };
+            }
+            Ok(!self.rows.is_empty() && (before || after))
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -784,16 +793,14 @@ mod recovery_tests {
             .remove(0);
         let mut proof = RecoveryProof {
             scope: row.scope.clone(),
-            id: row.id.clone(),
-            revision: None,
-            desired: row.clone(),
+            rows: vec![(None, row.clone())],
         };
         assert!(proof.matches(&catalog));
         let rev = catalog.persist_result(&row, None)?;
         assert!(proof.matches(&catalog));
-        proof.desired.witness_digest.clear();
+        proof.rows[0].1.witness_digest.clear();
         assert!(!proof.matches(&catalog));
-        proof.revision = Some(rev);
+        proof.rows[0].0 = Some(rev);
         assert!(proof.matches(&catalog));
         catalog.persist_result(&row, Some(rev))?;
         assert!(!proof.matches(&catalog));

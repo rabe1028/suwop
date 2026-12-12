@@ -24,7 +24,7 @@ impl Runtime<'_> {
             .iter()
             .find(|p| p.assets.iter().any(|a| a.key == *key))
             .ok_or("原本へ戻す写真を確認できません。一覧を更新してください。")?;
-        let target = targets(photo, &self.state.snapshots, &self.state.apple_scope)
+        let target = targets(photo, &self.state.snapshots, &self.roster.apple_scope)
             .into_iter()
             .find(|t| t.key == *key)
             .ok_or("原本へ戻す保存先を確認できません。")?;

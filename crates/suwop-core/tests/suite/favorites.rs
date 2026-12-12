@@ -28,7 +28,7 @@ fn state() -> SavedLibrary {
     }
 }
 fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+    super::common::seeded_core(
         Suwop,
         Model {
             state,

@@ -1413,13 +1413,14 @@ fn initialized_saved_connection_bootstraps_ordinary_refresh_without_pin() -> Res
     model
         .catalog
         .write(|tx| {
+            tx.put_connections(&state)?;
             for row in &state.immich_visibility_operations {
                 tx.fixture_journal(row)?;
             }
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    let c = TestCore::new_with(Suwop, model);
+    let c = TestCore::resume(Suwop, model);
     let mut shell = ReadShell {
         disk: Some(serde_json::to_value(state).map_err(|_| "encode")?),
         ..ReadShell::default()

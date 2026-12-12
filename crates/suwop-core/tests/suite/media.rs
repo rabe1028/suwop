@@ -90,7 +90,7 @@ fn bundle(kind: PlaybackKind, directory: &str) -> TransferBundle {
     }
 }
 fn core(kind: PlaybackKind) -> Core<Suwop> {
-    Core::new_with(
+    super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -220,7 +220,7 @@ fn live_parent_is_selected_before_its_standalone_companion_regardless_of_ids() -
         source(&snapshots, &[], &[companion.key.clone()])?,
         (parent.key.clone(), PlaybackKind::Live)
     );
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -413,7 +413,7 @@ fn remote_playback_reads_the_authenticated_original_and_never_mutates_the_server
         asset_id: "11111111-1111-4111-8111-111111111111".into(),
     };
     let keys = vec![video.key.clone()];
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             ready: true,

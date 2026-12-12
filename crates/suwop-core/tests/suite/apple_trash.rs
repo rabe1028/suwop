@@ -1,6 +1,7 @@
 use super::common;
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
+use suwop_catalog::journal::JournalFamily;
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
     domain::{
@@ -71,8 +72,8 @@ fn state() -> SavedLibrary {
         ..SavedLibrary::default()
     }
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+fn core(state: SavedLibrary) -> TestCore {
+    TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -138,19 +139,25 @@ impl Native {
             .map_err(|e| e.to_string())
         }
     }
-    fn persist(&mut self, s: &SavedLibrary) -> Result<Value, String> {
-        self.persists += 1;
-        if (matches!(self.fault, Fault::StartSave) && self.persists == 1)
-            || (matches!(self.fault, Fault::OutcomeSave) && self.persists == 2)
-            || (matches!(self.fault, Fault::FinishSave) && self.persists == 3)
-        {
-            Err("save failure".into())
-        } else {
-            self.saved = Some(s.clone());
-            Ok(Value::Null)
+    fn observe(&mut self, core: &TestCore) {
+        for s in core.commits() {
+            self.persists += 1;
+            self.saved = Some(s);
         }
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        match self.fault {
+            Fault::StartSave => core.reject(JournalFamily::AppleTrash, 1),
+            Fault::OutcomeSave => core.reject(JournalFamily::AppleTrash, 2),
+            Fault::FinishSave => core.reject(JournalFamily::AppleTrash, 3),
+            Fault::GenerationAfterJournal => {
+                let generation = core.apple_generation.clone();
+                suwop_catalog::fixture::on_journal_commit(move |_, _, _| {
+                    generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+            _ => {}
+        }
         let mut requests = core.process_event(event);
         while !requests.is_empty() {
             let Effect::Io(mut r) = requests.remove(0);
@@ -210,14 +217,11 @@ impl Native {
                     }
                 }
                 ShellOperation::Cleanup { .. } => Ok(Value::Null),
-                ShellOperation::Persist(s) => {
-                    let result = self.persist(s).map_err(Into::into);
-                    if matches!(self.fault, Fault::GenerationAfterJournal) && self.persists == 1 {
-                        assert!(core.process_event(Event::AppleChanged).is_empty());
-                    }
-                    result
-                }
                 ShellOperation::AppleTrashApply { assets } => {
+                    core.require_stage::<suwop_core::trash::AppleTrashOperation>(|r| {
+                        r.id == OP && r.outcome == AppleTrashOutcome::Unknown
+                    });
+                    self.observe(core);
                     self.apply(assets).map_err(Into::into)
                 }
                 unexpected => return Err(format!("unexpected {unexpected:?}")),
@@ -230,6 +234,12 @@ impl Native {
                 core.resolve(&mut r, ShellResponse { value, error })
                     .map_err(|e| e.to_string())?,
             );
+        }
+        self.observe(core);
+        if matches!(self.fault, Fault::GenerationAfterJournal) {
+            let mut s = state();
+            super::common::read_journals(&core.catalog, &mut s).map_err(|e| e.to_string())?;
+            self.saved = Some(s);
         }
         Ok(())
     }
@@ -531,7 +541,13 @@ fn pending_journal_fences_counterparts_but_allows_unrelated_keys_and_rejects_cor
             0 => corrupt.pending_apple_trash[0].assets.clear(),
             1 => {
                 let duplicate = corrupt.pending_apple_trash[0].clone();
-                corrupt.pending_apple_trash.push(duplicate);
+                assert!(
+                    first
+                        .catalog
+                        .write(|tx| tx.fixture_journal(&duplicate))
+                        .is_err()
+                );
+                continue;
             }
             2 => corrupt.pending_apple_trash[0].assets[0].key.scope = "other".into(),
             _ => corrupt.pending_apple_trash[0].assets[0].resources[0].sha1 = None,

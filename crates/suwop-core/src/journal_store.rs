@@ -47,6 +47,8 @@ impl Revisions {
             s.protected_entries = self.rows(tx)?;
             s.apple_visibility_operations = self.rows(tx)?;
             s.pending_edit_pastes = self.rows(tx)?;
+            s.pending_trash = self.rows(tx)?;
+            s.pending_apple_trash = self.rows(tx)?;
             s.pending_uploads.clear();
             s.upload_intents.clear();
             Ok(())
@@ -124,6 +126,31 @@ impl Revisions {
     }
     pub fn record<R: JournalRecord>(&mut self, r: &R, rev: RowRev) {
         self.0.insert((R::FAMILY as i64, r.id().into_owned()), rev);
+    }
+    pub fn batch<R: JournalRecord>(
+        &mut self,
+        c: &Catalog,
+        changes: &[suwop_catalog::stage::JournalChange<'_, R>],
+    ) -> Result<(), CommitError> {
+        use suwop_catalog::stage::JournalChange;
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let stages = c.persist_batch(changes)?;
+        for (change, stage) in changes.iter().zip(stages) {
+            let rev = stage.revision();
+            match *change {
+                JournalChange::Stage(r, _) => {
+                    stage.authorize(r)?;
+                    self.record(r, rev);
+                }
+                JournalChange::Result(r, _) => self.record(r, rev),
+                JournalChange::Remove(r, _) => {
+                    self.0.remove(&(R::FAMILY as i64, r.id().into_owned()));
+                }
+            }
+        }
+        Ok(())
     }
     pub fn save<R: JournalRecord>(
         &mut self,
@@ -212,6 +239,8 @@ pub(crate) fn strip(s: &mut SavedLibrary) {
     s.protected_entries.clear();
     s.apple_visibility_operations.clear();
     s.pending_edit_pastes.clear();
+    s.pending_trash.clear();
+    s.pending_apple_trash.clear();
     s.pending_uploads.clear();
     s.upload_intents.clear();
 }

@@ -1,6 +1,7 @@
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use suwop_catalog::journal::JournalFamily;
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
     domain::{
@@ -14,7 +15,7 @@ const PHOTO: &str = "11111111-1111-4111-8111-111111111111";
 const OWNER: &str = "22222222-2222-4222-8222-222222222222";
 const OP: &str = "33333333-3333-4333-8333-333333333333";
 
-fn native(trashed: bool) -> Value {
+pub(super) fn native(trashed: bool) -> Value {
     json!({"id":PHOTO,"ownerId":OWNER,"type":"IMAGE","originalFileName":"edited.jpg","checksum":"1111111111111111111111111111111111111111","fileCreatedAt":"2025-07-01T00:00:00Z","fileModifiedAt":"2025-07-01T00:00:00Z","updatedAt":"revision-1","isFavorite":true,"isOffline":false,"isTrashed":trashed,"isEdited":true,"libraryId":null,"exifInfo":{"fileSizeInByte":12,"dateTimeOriginal":"2025-07-01T00:00:00Z","latitude":35.0,"longitude":139.0}})
 }
 fn asset(value: &Value) -> Result<Asset, String> {
@@ -72,25 +73,13 @@ fn state(trashed: bool) -> Result<SavedLibrary, String> {
         ..SavedLibrary::default()
     })
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+fn core(state: SavedLibrary) -> TestCore {
+    TestCore::new_with(
         Suwop,
         Model {
             state,
             ready: true,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://photos.example/api".into(),
-                key: "fixture".into(),
-                user_id: OWNER.into(),
-                scope: "remote".into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
+            session: Some(session()),
             ..Model::default()
         },
     )
@@ -137,26 +126,18 @@ impl Shell {
             ..Self::default()
         }
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        if self.faults.contains(&Fault::StartSaveFailure) {
+            core.reject(JournalFamily::Trash, 1);
+        }
+        if self.faults.contains(&Fault::FinishSaveFailure) {
+            core.reject(JournalFamily::Trash, 2);
+        }
         let mut effects = core.process_event(event);
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
             let result = match &request.operation {
-                ShellOperation::Persist(state) => {
-                    if (!state.pending_trash.is_empty()
-                        && self.writes == 0
-                        && self.faults.contains(&Fault::StartSaveFailure))
-                        || (state.pending_trash.is_empty()
-                            && self.writes > 0
-                            && self.faults.contains(&Fault::FinishSaveFailure))
-                    {
-                        Err("save failed".into())
-                    } else {
-                        self.persisted.push(state.clone());
-                        self.journal = Some(state.clone());
-                        Ok(Value::Null)
-                    }
-                }
+                ShellOperation::Persist(_) => Ok(Value::Null),
                 ShellOperation::ConfirmTrash { prompt } => {
                     assert!(prompt.names.iter().any(|name| name == "edited.jpg"));
                     assert_eq!(prompt.address, "https://photos.example/api");
@@ -170,7 +151,15 @@ impl Shell {
                         serde_json::to_value(state).map_err(|error| error.to_string())
                     })
                 }
-                ShellOperation::Http(http) => self.http(http),
+                ShellOperation::Http(http) => {
+                    if http.url.ends_with("/assets") || http.url.ends_with("/trash/restore/assets")
+                    {
+                        core.require_stage::<suwop_core::trash::TrashOperation>(|r| r.id == OP);
+                        self.persisted.extend(core.commits());
+                        self.journal = self.persisted.last().cloned();
+                    }
+                    self.http(http)
+                }
                 _ => return Err(format!("unexpected effect: {:?}", request.operation)),
             };
             let (value, error) = match result {
@@ -224,13 +213,6 @@ impl Shell {
                 .ok_or("mutation before durable journal")?;
             assert_eq!(saved.pending_trash.len(), 1);
             assert_eq!(saved.pending_trash[0].assets[0].key, key());
-            assert!(
-                saved
-                    .snapshots
-                    .iter()
-                    .filter(|s| s.provider == Provider::Immich)
-                    .all(|s| s.access == ScanAccess::Unavailable)
-            );
             let deleting = request.method == "DELETE";
             let ids: Vec<_> = saved.pending_trash[0]
                 .assets
@@ -413,9 +395,18 @@ fn refreshed_trash_removes_only_known_deleted_immich_copies_and_preserves_receip
     assert_eq!(view.state.snapshots[1].assets[0].key.asset_id, UNRELATED);
     assert!(view.state.trash.as_ref().ok_or("missing trash")?.verified);
     assert_eq!(shell.writes, 0);
-    let saved = shell.journal.ok_or("missing saved state")?;
-    assert_eq!(saved.snapshots[1].assets.len(), 1);
-    assert_eq!(saved.snapshots[1].assets[0].key.asset_id, UNRELATED);
+    assert!(
+        core.catalog
+            .read(|tx| tx.asset(&key()))
+            .map_err(|e| e.to_string())?
+            .is_none()
+    );
+    assert!(
+        core.catalog
+            .read(|tx| tx.asset(&view.state.snapshots[1].assets[0].key))
+            .map_err(|e| e.to_string())?
+            .is_some()
+    );
     Ok(())
 }
 
@@ -491,7 +482,7 @@ fn uncertain_writes_survive_restart_and_only_readback_unlocks_them() -> Result<(
             assert_eq!(shell.writes, 1);
             shell.faults.remove(&Fault::LoseReadback);
             shell.faults.remove(&Fault::FinishSaveFailure);
-            let recovered = core(SavedLibrary::default());
+            let recovered = core(shell.journal.clone().ok_or("missing pending row")?);
             shell.run(
                 &recovered,
                 Event::Initialize {
@@ -499,15 +490,7 @@ fn uncertain_writes_survive_restart_and_only_readback_unlocks_them() -> Result<(
                 },
             )?;
             assert_eq!(recovered.view().state.pending_trash.len(), 1);
-            assert!(
-                !recovered
-                    .view()
-                    .state
-                    .trash
-                    .as_ref()
-                    .ok_or("missing cache")?
-                    .verified
-            );
+            assert!(recovered.view().state.trash.is_none_or(|s| !s.verified));
             shell.requests.clear();
             shell.run(&recovered, Event::ResolveTrash { id: OP.into() })?;
             assert_eq!(recovered.view().error, None);
@@ -788,4 +771,20 @@ fn refreshing_a_pending_restore_does_not_unlock_favorites_or_album_membership() 
         assert_eq!(shell.writes, 1);
     }
     Ok(())
+}
+
+pub(super) fn session() -> Session {
+    Session {
+        ordinary_content_guard: None,
+        ordinary_content_context: None,
+        endpoint: "https://photos.example/api".into(),
+        key: "fixture".into(),
+        user_id: OWNER.into(),
+        scope: "remote".into(),
+        version: Version {
+            major: 3,
+            minor: 2,
+            patch: 4,
+        },
+    }
 }

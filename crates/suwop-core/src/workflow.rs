@@ -41,6 +41,7 @@ mod metadata_extended;
 #[cfg(test)]
 mod registry_tests;
 mod reversion;
+mod roster;
 mod scans;
 mod sharing;
 mod status;
@@ -80,6 +81,7 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 struct Runtime<'a> {
+    roster: roster::Roster,
     revisions: crate::journal_store::Revisions,
     catalog: std::sync::Arc<suwop_catalog::Catalog>,
     access: crate::session::SessionAccess,
@@ -196,6 +198,7 @@ pub(crate) async fn run_in_library(
         );
     }
     let mut runtime = Runtime {
+        roster: roster::Roster::default(),
         revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
@@ -299,7 +302,7 @@ impl<'a> Runtime<'a> {
             return registry.clone();
         }
         Registry::services(
-            AppleBackend::new(self.state.apple_scope.clone()),
+            AppleBackend::new(self.roster.apple_scope.clone()),
             self.session.clone().map(ImmichBackend::new),
             self.amazon_backend().ok(),
         )
@@ -307,7 +310,7 @@ impl<'a> Runtime<'a> {
 
     fn amazon_backend(&self) -> Result<AmazonBackend, String> {
         let connection = self
-            .state
+            .roster
             .amazon_connection
             .clone()
             .ok_or("Amazon Photosに接続してください。")?;
@@ -324,6 +327,9 @@ impl<'a> Runtime<'a> {
 
 impl Runtime<'_> {
     async fn execute_loaded(&mut self, event: Event) -> Result<String, String> {
+        if !matches!(event, Event::Initialize { .. }) {
+            self.load_roster()?;
+        }
         self.revisions
             .load_event(&self.catalog, &mut self.state, &event)
             .map_err(|_| crate::journal_store::ERROR)?;
@@ -339,25 +345,30 @@ impl Runtime<'_> {
         self.state = if raw.is_null() {
             SavedLibrary {
                 schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
-                apple_scope: scope,
+                apple_scope: scope.clone(),
                 ..SavedLibrary::default()
             }
         } else {
             migrate(raw)?
         };
+        self.catalog
+            .write(|tx| {
+                if tx.read().kv::<String>("apple.scope")?.is_none() {
+                    tx.put_kv("apple.scope", &scope, None)?;
+                }
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        self.load_roster()?;
+        self.state.albums.clear();
+        self.state.trash = None;
         self.revisions
             .load(&self.catalog, &mut self.state)
             .map_err(|_| crate::journal_store::ERROR)?;
         for s in &mut self.state.snapshots {
             s.access = ScanAccess::Unavailable;
         }
-        for s in &mut self.state.albums {
-            s.access = ScanAccess::Unavailable;
-        }
         self.invalidate_amazon();
-        if let Some(trash) = &mut self.state.trash {
-            trash.verified = false;
-        }
         self.state.external_imports = self
             .catalog
             .read(|tx| self.revisions.rows(tx))
@@ -508,7 +519,7 @@ impl Runtime<'_> {
                 Box::pin(async move { self.disconnect_immich_connection(&scope).await })
             }
             Event::SetConnectionName { destination, name } => {
-                Box::pin(async move { self.set_connection_name(destination, &name).await })
+                Box::pin(async move { self.set_connection_name(destination, &name) })
             }
             Event::CopyToConnection {
                 keys,
@@ -760,6 +771,15 @@ impl Runtime<'_> {
     fn shell_state(&self) -> SavedLibrary {
         let mut s = self.state.clone();
         crate::journal_store::strip(&mut s);
+        s.apple_scope.clear();
+        s.edit_clipboard = None;
+        s.albums.clear();
+        s.trash = None;
+        s.connection = None;
+        s.immich_connections.clear();
+        s.amazon_connection = None;
+        s.amazon_connections.clear();
+        s.connection_names.clear();
         s
     }
     fn save_row<R: suwop_catalog::journal::JournalRecord>(
@@ -839,7 +859,7 @@ impl Runtime<'_> {
                 self.check_content_generation(&[])?;
                 if preview_limit.is_some_and(|limit| snapshot.assets.len() <= limit as usize)
                     && snapshot.provider == Provider::Apple
-                    && snapshot.scope == self.state.apple_scope
+                    && snapshot.scope == self.roster.apple_scope
                     && snapshot.assets.iter().all(|asset| {
                         asset.key.provider == Provider::Apple && asset.key.scope == snapshot.scope
                     })
@@ -926,7 +946,7 @@ impl Runtime<'_> {
                         }
                     }
                 }
-                if snapshot.provider != Provider::Apple || snapshot.scope != self.state.apple_scope
+                if snapshot.provider != Provider::Apple || snapshot.scope != self.roster.apple_scope
                 {
                     return Err(crate::session::STORAGE_ERROR.into());
                 }
@@ -942,9 +962,9 @@ impl Runtime<'_> {
                 errors.push(e);
             }
         }
-        if self.state.connection.is_some()
+        if self.roster.connection.is_some()
             || self.session.is_some()
-            || self.state.amazon_connection.is_some()
+            || self.roster.amazon_connection.is_some()
         {
             self.ctx.send_event(Event::FetchProgress {
                 status: "接続先の一覧を確認中…".into(),
@@ -991,7 +1011,7 @@ impl Runtime<'_> {
         errors: &mut Vec<String>,
     ) -> Result<(), String> {
         let mut scopes: BTreeSet<String> = self
-            .state
+            .roster
             .immich_connections
             .iter()
             .map(|c| c.scope.clone())
@@ -1016,12 +1036,14 @@ impl Runtime<'_> {
                 }
             };
             if let Some(connection) = self
-                .state
+                .roster
                 .immich_connections
                 .iter_mut()
                 .find(|c| c.scope == *scope)
+                && connection.version != session.version
             {
-                connection.version = session.version.clone();
+                connection.version.clone_from(&session.version);
+                self.save_roster()?;
             }
             if let Err(error) = self.refresh_immich_scope(&session, now, errors).await {
                 for unfinished in &scopes[index..] {
@@ -1333,13 +1355,13 @@ impl Runtime<'_> {
         let refresh = "選択した写真を確認できません。一覧を更新してください。";
         let first = keys.first().ok_or(refresh)?;
         let current = match first.provider {
-            Provider::Apple => first.scope == self.state.apple_scope,
+            Provider::Apple => first.scope == self.roster.apple_scope,
             Provider::Immich => {
                 self.session
                     .as_ref()
                     .is_some_and(|s| s.scope == first.scope)
                     || self
-                        .state
+                        .roster
                         .immich_connections
                         .iter()
                         .any(|c| c.scope == first.scope)
@@ -1442,10 +1464,10 @@ impl Runtime<'_> {
     fn check_identity_keys(&self, keys: &[AssetKey]) -> Result<Provider, String> {
         let first = self.check_key_fences(keys)?;
         let scope = match first.provider {
-            Provider::Apple => self.state.apple_scope.as_str(),
+            Provider::Apple => self.roster.apple_scope.as_str(),
             Provider::Immich => self.session()?.scope.as_str(),
             Provider::Amazon => self
-                .state
+                .roster
                 .amazon_connection
                 .as_ref()
                 .ok_or("Amazon Photosに接続してください。")?
@@ -1457,7 +1479,7 @@ impl Runtime<'_> {
         }
         Ok(first.provider)
     }
-    async fn set_connection_name(
+    fn set_connection_name(
         &mut self,
         destination: crate::browser::GalleryDestinationKey,
         name: &str,
@@ -1465,7 +1487,7 @@ impl Runtime<'_> {
         let connected = match destination.provider {
             Provider::Apple => false,
             Provider::Immich => self
-                .state
+                .roster
                 .immich_connections
                 .iter()
                 .any(|c| c.scope == destination.scope),
@@ -1475,20 +1497,20 @@ impl Runtime<'_> {
         if !connected || name.chars().count() > 60 || name.chars().any(char::is_control) {
             return Err("接続先と表示名（60文字以内）を確認してください。".into());
         }
-        let previous = self.state.connection_names.clone();
-        self.state
+        let previous = self.roster.connection_names.clone();
+        self.roster
             .connection_names
             .retain(|entry| entry.key != destination);
         if !name.is_empty() {
-            self.state
+            self.roster
                 .connection_names
                 .push(crate::connections::ConnectionName {
                     key: destination,
                     name: name.into(),
                 });
         }
-        if let Err(error) = self.persist().await {
-            self.state.connection_names = previous;
+        if let Err(error) = self.save_roster() {
+            self.roster.connection_names = previous;
             return Err(error);
         }
         Ok("保存先の表示名を更新しました。".into())
@@ -1501,7 +1523,7 @@ impl Runtime<'_> {
     ) -> Result<Registry, String> {
         let registry = self.registry();
         match provider {
-            Provider::Apple if scope == self.state.apple_scope => Ok(registry),
+            Provider::Apple if scope == self.roster.apple_scope => Ok(registry),
             Provider::Apple => Err("Apple Photos のライブラリが一致しません。".into()),
             Provider::Immich => {
                 let session = self.immich_session_for_scope(scope).await?;

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 impl Runtime<'_> {
     pub(super) async fn refresh_trash(&mut self, now: f64) -> Result<String, String> {
+        self.access.set_verified_trash(None);
         if let Some(snapshot) = &mut self.state.trash {
             snapshot.verified = false;
         }
@@ -17,6 +18,23 @@ impl Runtime<'_> {
         let items = session.list_trash(self.ctx, now).await?;
         let scope = session.scope.clone();
         let deleted: BTreeSet<_> = items.iter().map(|item| &item.identity.key).collect();
+        self.catalog
+            .write(|tx| {
+                let id = tx.scope(Provider::Immich, &scope)?;
+                tx.clear_trash(id)?;
+                for (i, item) in items.iter().enumerate() {
+                    tx.put_trash(
+                        id,
+                        &item.identity.key.asset_id,
+                        i64::try_from(i).map_err(|_| suwop_catalog::StoreError::Invalid)?,
+                        item,
+                    )?;
+                    tx.remove_assets(std::slice::from_ref(&item.identity.key))?;
+                }
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        self.access.set_verified_trash(Some(scope.clone()));
         for snapshot in &mut self.state.snapshots {
             if snapshot.provider == Provider::Immich && snapshot.scope == scope {
                 snapshot
@@ -29,7 +47,7 @@ impl Runtime<'_> {
             items,
             verified: true,
         });
-        self.persist().await?;
+
         Ok("Immich の最近削除した項目を更新しました。".into())
     }
 
@@ -103,15 +121,12 @@ impl Runtime<'_> {
         // The durable pending record is a write fence. A timeout, cancellation, crash,
         // or failed readback leaves it in place and never schedules another mutation.
         let before = self.state.clone();
+        self.save_row(&operation, true, &[])?;
         self.invalidate(Provider::Immich);
         if let Some(trash) = &mut self.state.trash {
             trash.verified = false;
         }
         self.state.pending_trash.push(operation.clone());
-        if let Err(error) = self.persist().await {
-            self.state = before;
-            return Err(error);
-        }
         let ids: Vec<_> = assets.iter().map(|asset| asset.id.clone()).collect();
         match action {
             TrashAction::Trash => session.trash(self.ctx, &ids).await?,
@@ -160,17 +175,13 @@ impl Runtime<'_> {
                     }
                 }
                 TrashAction::Restore => {
-                    let snapshot = self
-                        .state
-                        .trash
-                        .as_ref()
-                        .filter(|snapshot| snapshot.scope == session.scope && snapshot.verified)
-                        .ok_or("Immich のゴミ箱を更新してください。")?;
-                    let expected = snapshot
-                        .items
-                        .iter()
-                        .find(|item| item.identity.key == *key)
-                        .ok_or("選択した写真がゴミ箱一覧にありません。")?;
+                    if self.access.verified_trash().as_ref() != Some(&session.scope) {
+                        return Err("Immich のゴミ箱を更新してください。".into());
+                    }
+                    let expected: TrashItem = self
+                        .catalog
+                        .read(|tx| tx.trash_item(key))
+                        .map_err(|_| "選択した写真がゴミ箱一覧にありません。")?;
                     if expected.identity != identity
                         || expected.asset.revision
                             != asset.record(&session.scope, None, None).revision
@@ -270,13 +281,45 @@ impl Runtime<'_> {
         fresh: &[Asset],
         before: Option<&crate::app::SavedLibrary>,
     ) -> Result<(), String> {
-        let pending = self.state.clone();
         let mut records = Vec::new();
         if operation.action == TrashAction::Restore {
             for asset in fresh {
                 records.push(self.immich_record(asset).await?);
             }
         }
+        let items: Vec<_> = fresh
+            .iter()
+            .filter(|_| operation.action == TrashAction::Trash)
+            .map(|asset| {
+                Ok(TrashItem {
+                    identity: TrashIdentity::from_asset(&session.scope, asset)?,
+                    asset: asset.record(&session.scope, None, None),
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        let rev = self
+            .revisions
+            .get(operation)
+            .ok_or(crate::journal_store::ERROR)?;
+        self.catalog
+            .persist_removal_with::<TrashOperation>(&operation.id, rev, |tx| {
+                let scope = tx.scope(Provider::Immich, &session.scope)?;
+                for asset in &operation.assets {
+                    tx.remove_trash(scope, &asset.key.asset_id)?;
+                    if operation.action == TrashAction::Trash {
+                        tx.remove_assets(std::slice::from_ref(&asset.key))?;
+                    }
+                }
+                for item in &items {
+                    tx.append_trash(scope, &item.identity.key.asset_id, item)?;
+                }
+                if !records.is_empty() {
+                    tx.upsert_assets(scope, &records, suwop_catalog::Upsert::Verified)?;
+                }
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        self.access.set_verified_trash(None);
         let changed: BTreeSet<_> = operation.assets.iter().map(|asset| &asset.key).collect();
         if let Some(before) = before {
             self.state.snapshots.clone_from(&before.snapshots);
@@ -313,15 +356,6 @@ impl Runtime<'_> {
             snapshot.verified = false;
         }
         if operation.action == TrashAction::Trash {
-            let items: Vec<_> = fresh
-                .iter()
-                .map(|asset| {
-                    Ok(TrashItem {
-                        identity: TrashIdentity::from_asset(&session.scope, asset)?,
-                        asset: asset.record(&session.scope, None, None),
-                    })
-                })
-                .collect::<Result<_, String>>()?;
             if let Some(snapshot) = self
                 .state
                 .trash
@@ -340,10 +374,6 @@ impl Runtime<'_> {
         self.state
             .pending_trash
             .retain(|pending| pending.id != operation.id);
-        if let Err(error) = self.persist().await {
-            self.state = pending;
-            return Err(error);
-        }
         Ok(())
     }
 }

@@ -1066,33 +1066,24 @@ fn commit_membership(
     before: &crate::app::SavedLibrary,
     changed: &crate::app::SavedLibrary,
 ) -> ProtectedPersistOutcome {
-    let mut outcome = ProtectedPersistOutcome::Applied;
-    let mut committed = false;
-    for row in before
-        .protected_entries
-        .iter()
-        .filter(|r| !changed.protected_entries.iter().any(|x| x.id == r.id))
-        .chain(
-            changed
-                .protected_entries
-                .iter()
-                .filter(|r| !before.protected_entries.iter().any(|x| x.id == r.id)),
-        )
-    {
-        let result = if changed.protected_entries.iter().any(|r| r.id == row.id) {
-            revisions.save(catalog, row, true, &[])
-        } else {
-            revisions.remove(catalog, row, &[])
-        };
-        if let Err(e) = result {
-            outcome = if committed || matches!(e, suwop_catalog::CommitError::Unknown(_)) {
-                ProtectedPersistOutcome::Unknown
-            } else {
-                ProtectedPersistOutcome::NotApplied
+    use suwop_catalog::stage::JournalChange;
+    let mut batch = Vec::new();
+    for row in &before.protected_entries {
+        if !changed.protected_entries.iter().any(|x| x.id == row.id) {
+            let Some(rev) = revisions.get(row) else {
+                return ProtectedPersistOutcome::NotApplied;
             };
-            break;
+            batch.push(JournalChange::Remove(row, rev));
         }
-        committed = true;
     }
-    outcome
+    for row in &changed.protected_entries {
+        if !before.protected_entries.iter().any(|x| x.id == row.id) {
+            batch.push(JournalChange::Stage(row, None));
+        }
+    }
+    match revisions.batch(catalog, &batch) {
+        Ok(()) => ProtectedPersistOutcome::Applied,
+        Err(suwop_catalog::CommitError::Unknown(_)) => ProtectedPersistOutcome::Unknown,
+        Err(_) => ProtectedPersistOutcome::NotApplied,
+    }
 }

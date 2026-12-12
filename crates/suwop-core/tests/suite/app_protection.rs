@@ -348,6 +348,42 @@ fn authentication_is_required_before_either_provider_membership_can_be_persisted
 }
 
 #[test]
+fn protection_never_commits_only_one_selected_copy() -> Result<(), Box<dyn std::error::Error>> {
+    use suwop_catalog::journal::JournalFamily;
+    for landed in [false, true] {
+        let initial = saved();
+        let keys = initial
+            .snapshots
+            .iter()
+            .flat_map(|s| &s.assets)
+            .map(|a| a.key.clone())
+            .collect::<Vec<_>>();
+        let c = core(initial);
+        let mut shell = Shell::default();
+        shell.activate(&c)?;
+        shell.authenticate(&c, ProtectedPurpose::Protect)?;
+        if landed {
+            suwop_catalog::fixture::lose_settlement(&c.catalog, JournalFamily::Protection, 1);
+        } else {
+            c.reject(JournalFamily::Protection, 2);
+        }
+        shell.run(
+            &c,
+            Event::ProtectPhotos {
+                keys,
+                operation_id: OPERATION.into(),
+                grant_id: CHALLENGE.into(),
+            },
+        )?;
+        let count = c
+            .catalog
+            .read(|tx| tx.history_count(JournalFamily::Protection))?;
+        assert_eq!(count, if landed { 2 } else { 0 });
+    }
+    Ok(())
+}
+
+#[test]
 fn successful_protection_preserves_canonical_sources_but_ordinary_operations_stay_blocked()
 -> Result<(), String> {
     let initial = saved();

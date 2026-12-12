@@ -31,12 +31,7 @@ impl SessionSnapshot {
             });
         Self {
             apple_ok,
-            verified_trash: model
-                .state
-                .trash
-                .as_ref()
-                .filter(|t| t.verified)
-                .map(|t| t.scope.clone()),
+            verified_trash: model.access.verified_trash(),
             roster,
             immich: model
                 .session
@@ -73,9 +68,18 @@ type Roster = Vec<(Provider, String, ScanAccess)>;
 pub struct SessionAccess(
     Arc<std::sync::Mutex<Arc<Roster>>>,
     Arc<std::sync::atomic::AtomicBool>,
+    Arc<std::sync::Mutex<Option<String>>>,
 );
 
 impl SessionAccess {
+    pub(crate) fn verified_trash(&self) -> Option<String> {
+        self.2.lock().ok()?.clone()
+    }
+    pub fn set_verified_trash(&self, scope: Option<String>) {
+        if let Ok(mut current) = self.2.lock() {
+            *current = scope;
+        }
+    }
     pub(crate) fn mark_uncertain(&self) {
         self.1.store(true, std::sync::atomic::Ordering::Release);
     }
@@ -99,6 +103,9 @@ impl SessionAccess {
         catalog: &suwop_catalog::Catalog,
         provider: Option<Provider>,
     ) -> Result<(), String> {
+        if provider.is_none_or(|p| p == Provider::Immich) {
+            self.set_verified_trash(None);
+        }
         let mut roster = self.0.lock().map_err(|_| STORAGE_ERROR)?;
         let old = roster.clone();
         Arc::make_mut(&mut roster).retain(|(p, _, _)| provider.is_some_and(|v| v != *p));

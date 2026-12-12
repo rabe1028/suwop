@@ -5,14 +5,14 @@ impl Runtime<'_> {
     pub(super) fn begin_refresh(&self) -> Result<(), String> {
         self.catalog
             .write(|tx| {
-                tx.scope(Provider::Apple, &self.state.apple_scope)?;
-                for account in &self.state.immich_connections {
+                tx.scope(Provider::Apple, &self.roster.apple_scope)?;
+                for account in &self.roster.immich_connections {
                     tx.scope(Provider::Immich, &account.scope)?;
                 }
                 if let Some(session) = &self.session {
                     tx.scope(Provider::Immich, &session.scope)?;
                 }
-                for account in &self.state.amazon_connections {
+                for account in &self.roster.amazon_connections {
                     tx.scope(Provider::Amazon, &account.scope)?;
                 }
                 Ok(())

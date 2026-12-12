@@ -69,6 +69,13 @@ impl TestCore {
         model
             .catalog
             .write(|tx| {
+                tx.put_connections(&model.state)?;
+                if let Some(clipboard)=&model.state.edit_clipboard {tx.put_kv("edit.clipboard",clipboard,None)?;}
+                if let Some(trash)=&model.state.trash {
+                    let scope=tx.scope(Provider::Immich,&trash.scope)?;
+                    for item in &trash.items {tx.append_trash(scope,&item.identity.key.asset_id,item)?;}
+                    if trash.verified{model.access.set_verified_trash(Some(trash.scope.clone()));}
+                }
                 for snapshot in &model.state.snapshots {
                     let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
                     tx.upsert_assets(scope, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
@@ -78,7 +85,7 @@ impl TestCore {
                 }
                 if !model.state.apple_scope.is_empty() && tx.read().kv::<String>("apple.scope")?.is_none(){tx.put_kv("apple.scope",&model.state.apple_scope,None)?;}
                 macro_rules! seed {($($field:ident),*)=>{$(for row in &model.state.$field{tx.fixture_journal(row)?;})*}}
-                seed!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports);
+                seed!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports,pending_trash,pending_apple_trash);
                 for receipt in &model.state.receipts {
                     tx.fixture_receipt(receipt)?;
                 }
@@ -93,10 +100,19 @@ impl TestCore {
         let commits = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = commits.clone();
         let weak = Arc::downgrade(&model.catalog);
-        suwop_catalog::fixture::on_journal_commit(move |c, _, _| {
+        suwop_catalog::fixture::on_journal_commit(move |c, family, phase| {
             if std::ptr::eq(c, weak.as_ptr()) {
                 let mut snapshot = state.clone();
                 read_journals(c, &mut snapshot).expect("read committed journals");
+                if family == suwop_catalog::journal::JournalFamily::AppleTrash as i64 && phase < 0 {
+                    for scope in &mut snapshot.snapshots {
+                        scope.assets.retain(|a| {
+                            c.read(|tx| tx.asset(&a.key))
+                                .expect("read assets")
+                                .is_some()
+                        });
+                    }
+                }
                 sink.lock().expect("journal snapshots").push(snapshot);
             }
         });
@@ -155,7 +171,29 @@ pub(super) fn read_journals(
             }
         }
         macro_rules! read{($($field:ident),*)=>{$(s.$field=tx.journal_page(None,512)?.into_iter().map(|(_,row)|row.value).collect();)*}}
-        read!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports);
+        read!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports,pending_trash,pending_apple_trash);
         Ok(())
     })
+}
+
+#[expect(clippy::expect_used, reason = "fixture setup")]
+pub(super) fn seeded_core(app: Suwop, model: Model) -> crux_core::Core<Suwop> {
+    let s = &model.state;
+    model
+        .catalog
+        .write(|tx| {
+            if !s.apple_scope.is_empty() {
+                tx.put_kv("apple.scope", &s.apple_scope, None)?;
+            }
+            tx.put_connections(s)?;
+            for row in &s.pending_apple_trash {
+                tx.fixture_journal(row)?;
+            }
+            for row in &s.pending_trash {
+                tx.fixture_journal(row)?;
+            }
+            Ok(())
+        })
+        .expect("seed workflow records");
+    crux_core::Core::new_with(app, model)
 }

@@ -40,7 +40,7 @@ fn model() -> Result<Model, String> {
         },
     };
     let a: Asset = serde_json::from_value(asset()).map_err(|e| e.to_string())?;
-    Ok(Model {
+    let mut model = Model {
         session: Some(session),
         ready: true,
         state: SavedLibrary {
@@ -60,7 +60,16 @@ fn model() -> Result<Model, String> {
             ..SavedLibrary::default()
         },
         ..Model::default()
-    })
+    };
+    model
+        .state
+        .immich_connections
+        .push(suwop_core::connections::ImmichConnection {
+            scope: "scope".into(),
+            settings: model.state.connection.clone().ok_or("settings")?,
+            version: model.session.as_ref().ok_or("session")?.version.clone(),
+        });
+    Ok(model)
 }
 fn prepare(id: &str, to: ImmichArchiveDestination) -> Event {
     Event::PrepareImmichArchive {

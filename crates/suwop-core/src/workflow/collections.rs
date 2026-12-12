@@ -6,6 +6,33 @@ use crate::{
 };
 
 impl Runtime<'_> {
+    fn collection_snapshot(
+        &self,
+        provider: Provider,
+        scope: &str,
+        edit: &CollectionEdit,
+    ) -> Result<AlbumSnapshot, String> {
+        let (access, collections) = self
+            .catalog
+            .read(|tx| tx.album_scope(tx.album_scope_id(provider, scope)?))
+            .map_err(|_| crate::session::STORAGE_ERROR)?;
+        let mut albums = Vec::new();
+        if edit.action == CollectionAction::ReorderPhotos
+            && let Some(key) = &edit.key
+            && key.provider == provider
+            && key.scope == scope
+            && let Some(album) = self.stored_album(key, false, None)?
+        {
+            albums.push(album);
+        }
+        Ok(AlbumSnapshot {
+            provider,
+            scope: scope.into(),
+            access,
+            collections,
+            albums,
+        })
+    }
     pub(super) async fn edit_collection(
         &mut self,
         provider: Provider,
@@ -16,13 +43,10 @@ impl Runtime<'_> {
         let scope = self
             .current_album_scope(provider)
             .ok_or("保存先のアカウントを確認できません。")?;
-        let before = self
-            .state
-            .albums
-            .iter()
-            .find(|s| s.provider == provider && s.scope == scope && s.access == ScanAccess::Full)
-            .cloned()
-            .ok_or("保存先のコレクションを確認できません。")?;
+        let before = self.collection_snapshot(provider, &scope, edit)?;
+        if before.access != ScanAccess::Full {
+            return Err("保存先のコレクションを確認できません。".into());
+        }
         validate_collection_edit(&before, edit)?;
         if !edit.photos.is_empty() {
             self.check_keys(&edit.photos)?;
@@ -36,19 +60,13 @@ impl Runtime<'_> {
         self.invalidate_albums(provider);
         result?;
         self.reload_albums(provider).await?;
-        let after = self
-            .state
-            .albums
-            .iter()
-            .find(|s| s.provider == provider && s.scope == scope)
-            .ok_or("再取得できません。")?;
-        if !verify_collection_change(&before, after, edit) {
+        let after = self.collection_snapshot(provider, &scope, edit)?;
+        if !verify_collection_change(&before, &after, edit) {
             self.invalidate_albums(provider);
             return Err(
                 "コレクションの変更結果を確認できません。再送せず一覧を更新してください。".into(),
             );
         }
-        self.persist().await?;
         Ok("コレクションを変更しました。写真の原本は保持しています。".into())
     }
 }

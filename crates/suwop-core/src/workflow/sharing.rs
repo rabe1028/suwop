@@ -25,7 +25,7 @@ impl Runtime<'_> {
             &self.receipts_touching(keys)?,
             keys,
         )?;
-        if self.state.immich_connections.is_empty()
+        if self.roster.immich_connections.is_empty()
             && keys.iter().any(|k| k.provider == Provider::Immich)
         {
             self.ensure_session().await?;

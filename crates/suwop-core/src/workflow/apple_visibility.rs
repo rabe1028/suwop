@@ -14,7 +14,7 @@ impl Runtime<'_> {
     pub(super) fn check_visibility_keys(&self, keys: &[AssetKey]) -> Result<(), String> {
         let mut ids = BTreeSet::new();
         for op in &self.state.apple_visibility_operations {
-            validate_operation(op, &self.state.apple_scope)?;
+            validate_operation(op, &self.roster.apple_scope)?;
             if !ids.insert(&op.id) {
                 return Err("非表示の操作 UUID が重複しています。".into());
             }
@@ -31,7 +31,7 @@ impl Runtime<'_> {
         let facts: AppleVisibilityInspection = io(
             self.ctx,
             ShellOperation::AppleVisibilityInspect {
-                scope: self.state.apple_scope.clone(),
+                scope: self.roster.apple_scope.clone(),
                 keys: keys.to_vec(),
             },
         )
@@ -39,7 +39,7 @@ impl Runtime<'_> {
         .map_err(|_| {
             "写真を検査できません。記録を保持し Apple Photos で確認してください。".to_owned()
         })?;
-        if facts.scope != self.state.apple_scope
+        if facts.scope != self.roster.apple_scope
             || facts.assets.iter().any(|f| !keys.contains(&f.key))
             || facts
                 .assets
@@ -156,7 +156,7 @@ impl Runtime<'_> {
         let request = self.visibility_request(&targets, id, action, &fresh)?;
         validate_apply(&request, &fresh)?;
         self.check_identity_keys(&keys)?;
-        let scope = &self.state.apple_scope;
+        let scope = &self.roster.apple_scope;
         self.catalog
             .write(|tx| {
                 match tx.read().kv::<String>("apple.scope")? {
@@ -171,7 +171,7 @@ impl Runtime<'_> {
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         let row = AppleVisibilityOperation {
             id: id.into(),
-            scope: self.state.apple_scope.clone(),
+            scope: self.roster.apple_scope.clone(),
             action,
             outcome: VisibilityOutcome::Unknown,
             targets,
@@ -215,7 +215,7 @@ impl Runtime<'_> {
     ) -> Result<AppleVisibilityApply, String> {
         Ok(AppleVisibilityApply {
             id: id.into(),
-            scope: self.state.apple_scope.clone(),
+            scope: self.roster.apple_scope.clone(),
             action,
             targets: targets
                 .iter()

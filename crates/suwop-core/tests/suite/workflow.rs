@@ -622,7 +622,10 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
     };
     model
         .catalog
-        .write(|tx| tx.fixture_journal(&model.state.protected_entries[0]))
+        .write(|tx| {
+            tx.put_kv("apple.scope", &"apple", None)?;
+            tx.fixture_journal(&model.state.protected_entries[0])
+        })
         .map_err(|e| e.to_string())?;
     let indexed = |state: &SavedLibrary| {
         state.snapshots[0]
@@ -1812,6 +1815,10 @@ fn pending_same_original_fences_completion_of_an_existing_move() -> Result<(), S
     state
         .pending_trash
         .push(pending_same_original("immich", SHA1));
+    first
+        .catalog
+        .write(|tx| tx.fixture_journal(&state.pending_trash[0]))
+        .map_err(|e| e.to_string())?;
     let restored = TestCore::resume(
         Suwop,
         Model {

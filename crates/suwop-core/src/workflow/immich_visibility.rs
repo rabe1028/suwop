@@ -114,7 +114,8 @@ fn persist(
     bool,
     Option<Box<crate::immich_archive::RecoveryProof>>,
 ) {
-    let mut committed = false;
+    use suwop_catalog::stage::JournalChange;
+    let mut changes = Vec::new();
     for row in &desired.immich_visibility_operations {
         let prior = before
             .immich_visibility_operations
@@ -127,24 +128,30 @@ fn persist(
         if prior.is_some() != revision.is_some() {
             return (before.clone(), true, false, None);
         }
-        if let Err(e) = journal
-            .revisions
-            .save(&journal.catalog, row, prior.is_none(), &[])
-        {
-            let uncertain = committed || matches!(e, suwop_catalog::CommitError::Unknown(_));
-            let proof = (uncertain
-                && capability.kind() == super::ImmichVisibilityOperationKind::OrdinaryArchive)
-                .then(|| {
-                    Box::new(crate::immich_archive::RecoveryProof {
-                        scope: capability.scope().into(),
-                        id: row.id.clone(),
-                        revision,
-                        desired: row.clone(),
-                    })
-                });
-            return (before.clone(), uncertain, false, proof);
-        }
-        committed = true;
+        changes.push(if prior.is_none() {
+            JournalChange::Stage(row, None)
+        } else {
+            JournalChange::Result(row, revision)
+        });
+    }
+    if let Err(e) = journal.revisions.batch(&journal.catalog, &changes) {
+        let uncertain = matches!(e, suwop_catalog::CommitError::Unknown(_));
+        let proof = (uncertain
+            && capability.kind() == super::ImmichVisibilityOperationKind::OrdinaryArchive)
+            .then(|| {
+                Box::new(crate::immich_archive::RecoveryProof {
+                    scope: capability.scope().into(),
+                    rows: changes
+                        .iter()
+                        .filter_map(|change| match *change {
+                            JournalChange::Stage(row, revision)
+                            | JournalChange::Result(row, revision) => Some((revision, row.clone())),
+                            JournalChange::Remove(..) => None,
+                        })
+                        .collect(),
+                })
+            });
+        return (before.clone(), uncertain, false, proof);
     }
     (desired.clone(), false, true, None)
 }

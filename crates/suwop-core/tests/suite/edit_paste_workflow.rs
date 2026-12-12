@@ -45,7 +45,7 @@ fn dimensions() -> PixelSize {
         height: 40,
     }
 }
-fn clipboard() -> Result<EditClipboard, String> {
+pub(super) fn clipboard() -> Result<EditClipboard, String> {
     let mut transform = ImageTransform::original(dimensions())?;
     transform.color = ColorAdjustments {
         exposure: 120,
@@ -539,13 +539,13 @@ fn copy_saved_edit_is_read_only_and_persisted_across_restart() -> Result<(), Str
     );
     assert_eq!(core.view().state.snapshots[0].assets[0].revision, "before");
     assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
-    let reloaded: SavedLibrary =
-        serde_json::from_value(serde_json::to_value(core.view().state).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    assert_eq!(
-        reloaded.edit_clipboard.ok_or("clipboard lost")?.source_name,
-        "photo-0.jpg"
-    );
+    let reloaded = core
+        .catalog
+        .read(|tx| tx.kv::<EditClipboard>("edit.clipboard"))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing clipboard")?;
+    assert_eq!(reloaded.value.source_name, "photo-0.jpg");
+    assert_eq!(reloaded.value.source_key, Some(key(0)));
     Ok(())
 }
 

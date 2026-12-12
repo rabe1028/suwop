@@ -5,8 +5,9 @@ from pathlib import Path
 
 source = Path("crates/suwop-core/src/journal_store.rs")
 original = source.read_bytes()
-boundary = b"        let expected = self.get(r);"
 cases = {
+    "Trash": "trash::explicit_trash_keeps_apple_copy_and_does_not_use_move_receipts",
+    "AppleTrash": "apple_trash::normal_delete_is_independent_of_move_preserves_counterpart_and_other_records",
     "Import": "workflow::external_import::tests::lost_native_response_leaves_durable_uncertainty_without_a_second_creation",
     "Metadata": "metadata::native_metadata_changes_only_the_selected_field_and_preserves_transfer_history",
     "Live": "immich_visibility::live_placement::product_pair_lock_restore_has_durable_order_and_successful_model_adoption",
@@ -57,6 +58,11 @@ run(False)
 mutant = original
 for family, name in cases.items():
     condition = "!native" if family == "Closure" else "native"
+    if family in ("Protection", "ImmichVisibility"):
+        boundary = b"        let stages = c.persist_batch(changes)?;"
+        condition = "changes.iter().any(|item|matches!(item,JournalChange::Stage(..)))"
+    else:
+        boundary = b"        let expected = self.get(r);"
     early = (
         f"        if {condition} && R::FAMILY == suwop_catalog::journal::JournalFamily::{family}"
         f' && std::thread::current().name() == Some("{name}") {{ return Ok(()); }}\n'

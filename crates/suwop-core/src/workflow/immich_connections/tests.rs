@@ -239,11 +239,17 @@ fn run(
     let output = Arc::new(Mutex::new(None));
     let sink = output.clone();
     let generation = fake.generation.clone().unwrap_or_default();
+    let fail_save = fake.faults.contains(&Fault::Save);
+    let store = crate::session::temporary_catalog();
+    let catalog = store.clone();
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
-        let catalog = crate::session::temporary_catalog();
         assert!(
             catalog
                 .write(|tx| {
+                    tx.put_connections(&state)?;
+                    if !state.apple_scope.is_empty() {
+                        tx.put_kv("apple.scope", &state.apple_scope, None)?;
+                    }
                     for r in &state.protected_entries {
                         tx.put_journal(r, None)?;
                     }
@@ -251,6 +257,16 @@ fn run(
                 })
                 .is_ok()
         );
+        if fail_save {
+            assert!(
+                catalog
+                    .fail_commit(
+                        1,
+                        suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage)
+                    )
+                    .is_ok()
+            );
+        }
         let outcome = super::super::run_in_library(
             &ctx,
             event,
@@ -275,6 +291,17 @@ fn run(
             break;
         }
         for Effect::Io(mut effect) in effects {
+            if let ShellOperation::RemoveCredential { account } = &effect.operation {
+                assert!(
+                    store
+                        .read(|tx| Ok(!tx
+                            .connections::<SavedLibrary>()?
+                            .immich_connections
+                            .iter()
+                            .any(|c| &c.settings.credential_id == account)))
+                        .map_err(|e| e.to_string())?
+                );
+            }
             let result = fake.answer(&effect.operation);
             let response = match result {
                 Ok(value) => ShellResponse {
@@ -518,7 +545,7 @@ fn disconnecting_a_secondary_account_keeps_the_active_one_and_removes_only_its_c
     assert_eq!(output.state.immich_connections.len(), 1);
     assert!(output.state.snapshots.iter().all(|s| s.scope != b.scope));
     assert!(output.state.connection_names.is_empty());
-    assert_eq!(fake.effects, ["persist", "remove:key-b"]);
+    assert_eq!(fake.effects, ["remove:key-b"]);
     Ok(())
 }
 
@@ -581,17 +608,7 @@ fn explicit_replacement_keeps_other_accounts_and_removes_old_key_only_after_save
             .any(|c| c.scope == b.scope && c.settings.credential_id == "key-b")
     );
     assert_eq!(active_credential(&output), Some("key-c"));
-    let persisted = fake
-        .effects
-        .iter()
-        .position(|e| e == "persist")
-        .ok_or("save missing")?;
-    let removed = fake
-        .effects
-        .iter()
-        .position(|e| e == "remove:key-a")
-        .ok_or("old credential removal missing")?;
-    assert!(persisted < removed);
+    assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
     assert!(!fake.effects.iter().any(|e| e == "remove:key-b"));
     crate::connections::validate(&output.state)?;
     Ok(())
@@ -1227,7 +1244,7 @@ fn a_retired_credential_that_is_registered_again_is_kept() -> Result<(), String>
         ..Fake::default()
     };
     run(
-        SavedLibrary::default(),
+        state(),
         Event::Initialize {
             scope: "apple".into(),
         },

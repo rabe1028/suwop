@@ -808,3 +808,54 @@ fn every_journal_stage_is_recovered_after_reopen() -> Test {
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn batch_stages_and_removals_settle_every_attempt_or_none() -> Test {
+    use suwop_catalog::{
+        journal::JournalFamily,
+        stage::JournalChange::{Remove, Stage},
+    };
+    let s = synthetic::generate(246, 20);
+    let first = &s.protected_entries[0];
+    let mut second = first.clone();
+    second.id.push_str("-second");
+    second.key.asset_id.push_str("-second");
+    for fault in [
+        UnknownCommit::Missing,
+        UnknownCommit::OtherAttempt,
+        UnknownCommit::Landed,
+    ] {
+        let c = Catalog::open_temp()?;
+        let expected = match fault {
+            UnknownCommit::Missing => 0,
+            _ => 2,
+        };
+        let landed = matches!(fault, UnknownCommit::Landed);
+        c.unknown_commit(fault)?;
+        let result = c.persist_batch(&[Stage(first, None), Stage(&second, None)]);
+        assert_eq!(
+            c.read(|tx| tx.history_count(JournalFamily::Protection))?,
+            expected
+        );
+        if !landed {
+            rejected(result);
+            continue;
+        }
+        let stages = result?;
+        assert_eq!(stages.len(), 2);
+        let rev = stages[0].revision();
+        let other = stages[1].revision();
+        for (stage, row) in stages.into_iter().zip([first, &second]) {
+            stage.authorize(row)?;
+        }
+        rejected(c.persist_batch(&[Remove(first, rev), Remove(&second, other + 1)]));
+        assert_eq!(c.read(|tx| tx.history_count(JournalFamily::Protection))?, 2);
+        c.unknown_commit(UnknownCommit::Missing)?;
+        rejected(c.persist_batch(&[Remove(first, rev), Remove(&second, other)]));
+        assert_eq!(c.read(|tx| tx.history_count(JournalFamily::Protection))?, 2);
+        c.unknown_commit(UnknownCommit::Landed)?;
+        c.persist_batch(&[Remove(first, rev), Remove(&second, other)])?;
+        assert_eq!(c.read(|tx| tx.history_count(JournalFamily::Protection))?, 0);
+    }
+    Ok(())
+}

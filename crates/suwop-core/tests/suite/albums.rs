@@ -26,7 +26,7 @@ pub(super) fn views(
     suwop_core::albums::views_for_picker(snapshots, photos, libraries, None)
 }
 
-fn photo_key() -> AssetKey {
+pub(super) fn photo_key() -> AssetKey {
     AssetKey {
         provider: Provider::Apple,
         scope: "apple".into(),
@@ -50,7 +50,7 @@ fn album() -> StoredAlbum {
         },
     }
 }
-fn snapshot() -> AlbumSnapshot {
+pub(super) fn snapshot() -> AlbumSnapshot {
     AlbumSnapshot {
         collections: Vec::new(),
         provider: Provider::Apple,
@@ -79,7 +79,7 @@ fn fixture_state() -> SavedLibrary {
     }
 }
 fn core() -> Core<Suwop> {
-    Core::new_with(
+    super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -91,7 +91,6 @@ fn core() -> Core<Suwop> {
 struct Native {
     snapshot: AlbumSnapshot,
     writes: usize,
-    persists: usize,
     ignore_write: bool,
     remote: Option<RemoteAlbum>,
 }
@@ -100,7 +99,6 @@ impl Native {
         Self {
             snapshot: snapshot(),
             writes: 0,
-            persists: 0,
             ignore_write: false,
             remote: None,
         }
@@ -170,10 +168,6 @@ impl Native {
                                 }
                             }
                         }
-                        Ok(Value::Null)
-                    }
-                    ShellOperation::Persist(_) => {
-                        self.persists += 1;
                         Ok(Value::Null)
                     }
                     ShellOperation::Http(http) => {
@@ -251,7 +245,6 @@ fn create_rename_add_remove_and_delete_only_change_the_collection() -> Result<()
         [] as [suwop_core::domain::TransferReceipt; 0]
     );
     assert_eq!(native.writes, 5);
-    assert_eq!(native.persists, 5);
     Ok(())
 }
 
@@ -284,7 +277,6 @@ fn successful_native_callback_without_saved_membership_invalidates_album_state()
     assert!(core.view().error.is_some());
     assert_eq!(core.view().albums[0].access, ScanAccess::Unavailable);
     assert!(!core.view().albums[0].album.permissions.add);
-    assert_eq!(native.persists, 0);
     assert_eq!(core.view().photos.len(), 1);
     Ok(())
 }
@@ -325,7 +317,18 @@ fn apple_albums_remain_available_when_immich_reconnect_fails() -> Result<(), Str
             allow_http: false,
             credential_id: "missing".into(),
         });
-        let core = Core::new_with(
+        state
+            .immich_connections
+            .push(suwop_core::connections::ImmichConnection {
+                scope: "offline".into(),
+                settings: state.connection.clone().ok_or("missing settings")?,
+                version: suwop_core::immich::Version {
+                    major: 3,
+                    minor: 2,
+                    patch: 4,
+                },
+            });
+        let core = super::common::seeded_core(
             Suwop,
             Model {
                 state,
@@ -343,7 +346,6 @@ fn apple_albums_remain_available_when_immich_reconnect_fails() -> Result<(), Str
                 .all(|a| a.access == ScanAccess::Full)
         );
         assert_eq!(native.writes, usize::from(!refreshing));
-        assert_eq!(native.persists, 1);
     }
     Ok(())
 }
@@ -506,7 +508,7 @@ fn fenced_remote_album(
             patch: 4,
         },
     };
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             state,
@@ -552,7 +554,6 @@ fn adding_to_an_album_admits_a_limited_catalog() -> Result<(), String> {
     let view = core.view();
     assert_eq!(view.error, None);
     assert_eq!(native.writes, 1);
-    assert_eq!(native.persists, 1);
     assert!(
         view.state.albums.iter().flat_map(|s| &s.albums).any(|a| {
             a.key.album_id == REMOTE_ALBUM && a.members.contains(&remote_key(UNRELATED))
@@ -584,7 +585,6 @@ fn adding_to_an_album_rejects_ambiguous_catalogs_and_duplicate_records() -> Resu
             Some("選択した写真を確認できません。一覧を更新してください。")
         );
         assert_eq!(native.writes, 0);
-        assert_eq!(native.persists, 0);
     }
     Ok(())
 }
@@ -615,7 +615,6 @@ fn pending_apple_delete_allows_album_only_edits_and_unrelated_members() -> Resul
         let view = core.view();
         assert!(view.error.is_none(), "{:?}", view.error);
         assert_eq!(native.writes, 1);
-        assert_eq!(native.persists, 1);
         let after = serde_json::to_value(&view.state).map_err(|e| e.to_string())?;
         for field in ["pendingAppleTrash", "snapshots", "receipts"] {
             assert_eq!(after[field], before[field], "{field}");
@@ -660,7 +659,6 @@ fn pending_apple_delete_still_fences_target_album_members_and_owner_changes() ->
                 .is_some_and(|e| e.contains("削除結果が不明"))
         );
         assert_eq!(native.writes, 0);
-        assert_eq!(native.persists, 0);
         assert_eq!(
             serde_json::to_value(core.view().state).map_err(|e| e.to_string())?,
             before
@@ -674,7 +672,6 @@ fn pending_apple_delete_still_fences_target_album_members_and_owner_changes() ->
     )?;
     assert!(core.view().error.is_some());
     assert_eq!(native.writes, 0);
-    assert_eq!(native.persists, 0);
     assert_eq!(core.view().state.pending_apple_trash.len(), 1);
     Ok(())
 }

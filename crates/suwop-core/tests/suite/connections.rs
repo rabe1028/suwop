@@ -49,7 +49,7 @@ fn amazon(owner: &str, credential: &str) -> AmazonConnection {
     connection
 }
 
-fn library() -> SavedLibrary {
+pub(super) fn library() -> SavedLibrary {
     let a = immich('a', "key-a");
     SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,

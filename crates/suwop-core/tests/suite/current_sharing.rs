@@ -85,7 +85,7 @@ fn state(asset: StoredAsset) -> SavedLibrary {
 // Compare the public projection with the same projection before sharing. The
 // canonical schema also stores private membership, which is never published.
 fn published_state(asset: StoredAsset) -> Result<Value, String> {
-    let core = Core::new_with(
+    let core = super::common::seeded_core(
         Suwop,
         Model {
             ready: true,
@@ -314,7 +314,7 @@ impl Shell {
         .map_err(|e| e.to_string())
     }
     fn run(&mut self, remote: bool) -> Result<Core<Suwop>, String> {
-        let core = Core::new_with(
+        let core = super::common::seeded_core(
             Suwop,
             Model {
                 ready: true,
@@ -529,7 +529,7 @@ fn batch_current_share_is_atomic_and_separates_equal_filenames() -> Result<(), S
         let keys = vec![first.key.clone(), second.key.clone()];
         let mut saved = state(first.clone());
         saved.snapshots[0].assets.push(second);
-        let core = Core::new_with(
+        let core = super::common::seeded_core(
             Suwop,
             Model {
                 ready: true,

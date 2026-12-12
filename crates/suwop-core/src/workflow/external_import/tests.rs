@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 fn runtime(ctx: &Context) -> Runtime<'_> {
     Runtime {
+        roster: crate::workflow::roster::Roster::fixture(),
         revisions: crate::journal_store::Revisions::default(),
         catalog: crate::session::temporary_catalog(),
         access: crate::session::SessionAccess::default(),
