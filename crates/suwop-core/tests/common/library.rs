@@ -13,12 +13,17 @@ pub(super) struct TestLibrary {
 }
 impl TestLibrary {
     pub fn new() -> Result<Self, StoreError> {
-        let catalog = Catalog::open_temp()?;
+        Catalog::open_temp().map(Self::with_catalog)
+    }
+    pub fn open(root: &std::path::Path) -> Result<Self, StoreError> {
+        Catalog::open(root).map(Self::with_catalog)
+    }
+    fn with_catalog(catalog: Arc<Catalog>) -> Self {
         let mut model = Model::with_catalog(catalog.clone());
         model.ready = true;
         model.state.schema_version = suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION;
         model.state.apple_scope = "apple".into();
-        Ok(Self { catalog, model })
+        Self { catalog, model }
     }
     pub fn gallery(&self) -> Result<TilePage, StoreError> {
         super::queries::page(
@@ -30,6 +35,12 @@ impl TestLibrary {
     pub fn refresh(
         &mut self,
         mut shell: impl FnMut(ShellOperation) -> Result<Value, String>,
+    ) -> Result<(), String> {
+        self.refresh_observed(|op, _| shell(op))
+    }
+    pub fn refresh_observed(
+        &mut self,
+        mut shell: impl FnMut(ShellOperation, &Model) -> Result<Value, String>,
     ) -> Result<(), String> {
         let mut command = Suwop.update(
             Event::Refresh {
@@ -47,7 +58,7 @@ impl TestLibrary {
                 return self.model.error.clone().map_or(Ok(()), Err);
             }
             for Effect::Io(mut request) in command.effects().collect::<Vec<_>>() {
-                let value = shell(request.operation.clone())?;
+                let value = shell(request.operation.clone(), &self.model)?;
                 request
                     .resolve(ShellResponse {
                         value: Some(value),

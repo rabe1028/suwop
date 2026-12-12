@@ -197,7 +197,14 @@ fn copy(registry: Registry, intent: TransferIntent) -> Result<(Observed, usize),
         let result = runtime
             .copy_to(&[source], Provider::Immich, intent, "receipt", 1.0)
             .await;
-        let phases = runtime.state.receipts.iter().map(|r| r.phase).collect();
+        let phases = runtime
+            .catalog
+            .read(|tx| tx.receipt("receipt"))
+            .ok()
+            .flatten()
+            .into_iter()
+            .map(|r| r.value.phase)
+            .collect();
         if let Ok(mut slot) = sink.lock() {
             *slot = Some((result, phases));
         }
@@ -256,8 +263,7 @@ fn a_copy_only_fake_service_runs_the_common_copy_and_cannot_be_moved() -> Result
         .ok_or("copy did not finish")?;
     assert_eq!(result, Ok(()));
     assert_eq!(phases, [TransferPhase::Copied]);
-    // Workspace, the Copying save before import, and the Copied save.
-    assert_eq!(effects, 3);
+    assert_eq!(effects, 1);
     assert_eq!(source.exports.load(Ordering::SeqCst), 1);
     assert_eq!(destination.imports.load(Ordering::SeqCst), 1);
     assert_eq!(destination.readbacks.load(Ordering::SeqCst), 1);

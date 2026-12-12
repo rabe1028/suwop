@@ -1,3 +1,4 @@
+use crate::session::STORAGE_ERROR;
 use crate::{
     app::{
         AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, WorkflowKind,
@@ -44,8 +45,12 @@ mod scans;
 mod sharing;
 mod status;
 pub(crate) use status::initial_status;
-pub(crate) fn metadata_event_blocked(event: &Event, state: &SavedLibrary) -> bool {
-    metadata_admission::blocked(event, state)
+pub(crate) fn metadata_event_blocked(
+    event: &Event,
+    state: &SavedLibrary,
+    catalog: &suwop_catalog::Catalog,
+) -> bool {
+    metadata_admission::blocked(event, state, catalog)
 }
 mod trash;
 mod trash_fence;
@@ -278,6 +283,7 @@ impl<'a> Runtime<'a> {
     fn read_io(&self) -> ReadIo<'a> {
         ReadIo::new(
             self.ctx,
+            self.catalog.clone(),
             (
                 self.ordinary_generation.clone(),
                 self.started_ordinary_generation,
@@ -331,13 +337,6 @@ impl Runtime<'_> {
         for s in &mut self.state.snapshots {
             s.access = ScanAccess::Unavailable;
         }
-        // No deletion attempt survives a restart: a saved DeletingSource may
-        // already have deleted and is never issued again.
-        for receipt in &mut self.state.receipts {
-            if let Some(step) = crate::transfer_lifecycle::recover(receipt) {
-                *receipt = step.receipt;
-            }
-        }
         for s in &mut self.state.albums {
             s.access = ScanAccess::Unavailable;
         }
@@ -360,7 +359,7 @@ impl Runtime<'_> {
         event: Event,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + '_>>
     {
-        if metadata_admission::blocked(&event, &self.state) {
+        if metadata_event_blocked(&event, &self.state, &self.catalog) {
             return Box::pin(async {
                 Err("この写真には結果不明の情報変更があります。変更履歴で保存先の状態を確認してください。自動再送は行いません。".into())
             });
@@ -611,18 +610,13 @@ impl Runtime<'_> {
     }
     fn preserve_original_fingerprints(&self, fresh: &mut [StoredAsset]) {
         for record in fresh {
+            let cached = self.catalog.read(|tx| tx.asset(&record.key)).ok().flatten();
             if let Some(old) = self
                 .state
                 .snapshots
                 .iter()
                 .flat_map(|s| &s.assets)
-                .chain(
-                    self.state
-                        .receipts
-                        .iter()
-                        .filter(|r| r.phase != TransferPhase::Copying)
-                        .flat_map(|r| r.source.iter().chain(&r.destination)),
-                )
+                .chain(cached.iter())
                 .find(|old| {
                     old.key == record.key
                         && (record.key.provider != Provider::Amazon
@@ -1717,6 +1711,21 @@ impl Runtime<'_> {
         result
     }
 
+    fn receipts_touching(&self, keys: &[AssetKey]) -> Result<Vec<TransferReceipt>, String> {
+        self.catalog
+            .read(|tx| tx.receipts_touching(keys))
+            .map_err(|_| STORAGE_ERROR.into())
+    }
+    fn check_sources(&self, keys: &[AssetKey]) -> Result<(), String> {
+        let receipts = self.receipts_touching(keys)?;
+        trash_fence::uncertain_source_fence(&receipts, keys)
+    }
+    fn receipt_error(&self, error: suwop_catalog::CommitError) -> String {
+        if matches!(error, suwop_catalog::CommitError::Unknown(_)) {
+            self.access.mark_uncertain();
+        }
+        STORAGE_ERROR.into()
+    }
     async fn copy_with_importer(
         &mut self,
         keys: &[AssetKey],
@@ -1728,14 +1737,19 @@ impl Runtime<'_> {
     ) -> Result<(), String> {
         importer.admit(&*self, keys)?;
         // A saved receipt is never overwritten: its deletion safety is per ID.
-        if self.state.receipts.iter().any(|r| r.id == id) {
+        if self
+            .catalog
+            .read(|tx| tx.receipt(id))
+            .map_err(|_| STORAGE_ERROR)?
+            .is_some()
+        {
             return Err(
                 "同じ転送IDの記録が既にあります。新しい操作として開始してください。".into(),
             );
         }
         // A Move would later delete a source another receipt may have deleted.
         if intent == TransferIntent::Move {
-            trash_fence::uncertain_source_fence(&self.state.receipts, keys)?;
+            self.check_sources(keys)?;
         }
         self.workspace(id).await?;
         let mut bundle = self.export(keys, "source").await?;
@@ -1754,8 +1768,10 @@ impl Runtime<'_> {
             signatures: bundle.signatures(),
         })?;
         let stage = self
-            .persist_stage(JournalChange::Receipt(step.receipt.clone()))
-            .await?;
+            .catalog
+            .persist_receipt(&step.receipt, None)
+            .map_err(|e| self.receipt_error(e))?;
+        let rev = stage.revision();
         let created = self
             .import(
                 importer,
@@ -1774,27 +1790,30 @@ impl Runtime<'_> {
             &step.receipt,
             LifecycleEvent::CopyVerified(verified),
         )?;
+        self.catalog
+            .persist_receipt_result(&step.receipt, rev)
+            .map_err(|e| self.receipt_error(e))?;
         self.replace_records(bundle.assets);
         if importer.publishes_copies() {
             self.publish_copies(destination, importer.scope(), &verification.assets, now);
         }
-        self.persist_stage(JournalChange::Receipt(step.receipt))
-            .await
-            .map(|_| ())
+        Ok(())
     }
     async fn complete_move(&mut self, id: &str, workspace: &str) -> Result<(), String> {
-        let receipt = self
-            .state
-            .receipts
-            .iter()
-            .find(|r| r.id == id)
-            .cloned()
+        let suwop_catalog::journal::Versioned {
+            value: receipt,
+            rev,
+        } = self
+            .catalog
+            .read(|tx| tx.receipt(id))
+            .map_err(|_| STORAGE_ERROR)?
             .ok_or("移動記録がありません。")?;
         // No live attempt can exist at the start of an operation: a saved
         // DeletingSource may already have deleted and is never issued again.
         if let Some(step) = crate::transfer_lifecycle::recover(&receipt) {
-            self.persist_stage(JournalChange::Receipt(step.receipt))
-                .await?;
+            self.catalog
+                .persist_receipt_result(&step.receipt, rev)
+                .map_err(|e| self.receipt_error(e))?;
             return Err(
                 "前回の削除結果を確認できません。自動再試行はしません。転送元を確認してください。"
                     .into(),
@@ -1807,7 +1826,7 @@ impl Runtime<'_> {
         // Another receipt's possibly issued deletion of the same source is
         // never retried through this one. This receipt is Copied here.
         let source_keys: Vec<_> = receipt.source.iter().map(|a| a.key.clone()).collect();
-        trash_fence::uncertain_source_fence(&self.state.receipts, &source_keys)?;
+        self.check_sources(&source_keys)?;
         self.ensure_connections(
             receipt
                 .source
@@ -1822,6 +1841,16 @@ impl Runtime<'_> {
         )?;
         self.check_transfer_trash(&receipt.destination, None)?;
         let destination_keys: Vec<_> = receipt.destination.iter().map(|a| a.key.clone()).collect();
+        self.catalog
+            .read(|tx| {
+                for key in source_keys.iter().chain(&destination_keys) {
+                    if !tx.can_operate(key, true)? {
+                        return Err(suwop_catalog::StoreError::Invalid);
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|_| "写真の可視性を確認して一覧を更新してください。")?;
         let provider = self.check_keys(&source_keys)?;
         self.check_keys(&destination_keys)?;
         let registry = self.registry();
@@ -1845,34 +1874,35 @@ impl Runtime<'_> {
         // Persist first: a failed save must never be followed by deletion.
         // An unacknowledged save stops here; the attempt is dropped unsent.
         let stage = self
-            .persist_stage(JournalChange::Receipt(step.receipt.clone()))
-            .await?;
-        let (event, error) = deletion_event(deleter.delete(self.read_io(), stage, attempt).await);
+            .catalog
+            .persist_receipt(&step.receipt, Some(rev))
+            .map_err(|e| self.receipt_error(e))?;
+        let rev = stage.revision();
+        let (event, error) = match deleter.delete(self.read_io(), stage, attempt).await {
+            DeletionOutcome::InvalidStage => return Err(STORAGE_ERROR.into()),
+            DeletionOutcome::NotSubmitted(attempt, stage, error) => {
+                let next = crate::transfer_lifecycle::reduce(
+                    &step.receipt,
+                    LifecycleEvent::DeletionNotSubmitted(attempt),
+                )?;
+                self.catalog
+                    .cancel_deletion(*stage, &next.receipt)
+                    .map_err(|e| self.receipt_error(e))?;
+                return Err(error);
+            }
+            DeletionOutcome::Submitted(submitted, Ok(())) => {
+                (LifecycleEvent::DeletionSucceeded(submitted), None)
+            }
+            DeletionOutcome::Submitted(submitted, Err(_)) => (
+                LifecycleEvent::DeletionUnknown(submitted),
+                Some("削除結果を確認してください。自動再試行はしません。".into()),
+            ),
+        };
         let next = crate::transfer_lifecycle::reduce(&step.receipt, event)?;
-        // A failed save keeps the durable DeletingSource, which is never retried.
-        self.persist_stage(JournalChange::Receipt(next.receipt))
-            .await?;
-        if let Some(error) = error {
-            return Err(error);
-        }
-        Ok(())
-    }
-}
-/// The reducer event of one native deletion outcome, bound to its attempt.
-fn deletion_event(outcome: DeletionOutcome) -> (LifecycleEvent, Option<String>) {
-    match outcome {
-        DeletionOutcome::NotSubmitted(attempt, error) => {
-            (LifecycleEvent::DeletionNotSubmitted(attempt), Some(error))
-        }
-        DeletionOutcome::Submitted(submitted, Ok(())) => {
-            (LifecycleEvent::DeletionSucceeded(submitted), None)
-        }
-        DeletionOutcome::Submitted(submitted, Err(error)) => (
-            LifecycleEvent::DeletionUnknown(submitted),
-            Some(format!(
-                "削除結果を確認してください。自動再試行はしません。{error}"
-            )),
-        ),
+        self.catalog
+            .persist_receipt_result(&next.receipt, rev)
+            .map_err(|e| self.receipt_error(e))?;
+        error.map_or(Ok(()), Err)
     }
 }
 

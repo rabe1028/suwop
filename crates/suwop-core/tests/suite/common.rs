@@ -43,3 +43,55 @@ pub(super) fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapsho
         ..base
     }
 }
+
+use std::sync::Arc;
+use suwop_catalog::Catalog;
+use suwop_core::app::{Model, Suwop};
+
+pub(super) struct TestCore {
+    core: crux_core::Core<Suwop>,
+    pub catalog: Arc<Catalog>,
+    pub apple_generation: Arc<std::sync::atomic::AtomicU64>,
+}
+impl std::ops::Deref for TestCore {
+    type Target = crux_core::Core<Suwop>;
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+impl TestCore {
+    #[expect(clippy::expect_used, reason = "fixture setup")]
+    pub fn new_with(app: Suwop, mut model: Model) -> Self {
+        model
+            .catalog
+            .write(|tx| {
+                for snapshot in &model.state.snapshots {
+                    let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
+                    tx.upsert_assets(scope, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
+                    if snapshot.provider == Provider::Apple {
+                        tx.set_apple_gate(snapshot.access != ScanAccess::Unavailable)?;
+                    }
+                }
+                for receipt in std::mem::take(&mut model.state.receipts) {
+                    tx.fixture_receipt(&receipt)?;
+                }
+                Ok(())
+            })
+            .expect("seed catalog");
+        Self::resume(app, model)
+    }
+    pub fn resume(app: Suwop, model: Model) -> Self {
+        Self {
+            catalog: model.catalog.clone(),
+            apple_generation: model.apple_generation.clone(),
+            core: crux_core::Core::new_with(app, model),
+        }
+    }
+    pub fn receipt(&self, id: &str) -> Result<suwop_core::domain::TransferReceipt, String> {
+        self.catalog
+            .read(|tx| tx.receipt(id))
+            .map_err(|e| e.to_string())?
+            .map(|r| r.value)
+            .ok_or_else(|| format!("missing receipt {id}"))
+    }
+}

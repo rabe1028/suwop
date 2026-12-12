@@ -8,7 +8,7 @@ use super::{
     AlbumCreator, AlbumEditor, AlbumReader, CatalogListing, CreatedCopies, DeletionOutcome,
     ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io, ListRequest, Listing,
     ListingRange, MetadataWrite, OriginalExport, OriginalImport, ReadIo, SourceDeletion,
-    authorize_deletion, submit_deletion,
+    submit_deletion,
 };
 use crate::{
     albums::{AlbumAction, AlbumEdit, AlbumKey, AlbumPermissions, AlbumSnapshot, StoredAlbum},
@@ -21,7 +21,7 @@ use crate::{
     metadata::MetadataChange,
     transfer_lifecycle::DeletionAttempt,
     transport::OrdinaryContentPurpose,
-    workflow::{HashResult, journal::DurableStage},
+    workflow::HashResult,
 };
 
 /// Hydrate one freshly enumerated owned asset: its sidecar inventory and
@@ -157,14 +157,11 @@ impl ImmichBackend {
     async fn delete_sources(
         &self,
         io: &ReadIo<'_>,
-        stage: DurableStage,
+        stage: suwop_catalog::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> DeletionOutcome {
-        if let Err(error) = authorize_deletion(stage, &attempt) {
-            return DeletionOutcome::NotSubmitted(attempt, error);
-        }
         if let Err(error) = self.recheck_sources(io, attempt.sources()).await {
-            return DeletionOutcome::NotSubmitted(attempt, error);
+            return DeletionOutcome::NotSubmitted(attempt, Box::new(stage), error);
         }
         let ids: Vec<_> = attempt
             .sources()
@@ -173,9 +170,9 @@ impl ImmichBackend {
             .collect();
         // Every source and destination epoch, including an Apple destination
         // that changed while the re-reads above were awaiting.
-        let submitted = match submit_deletion(io, attempt) {
+        let submitted = match submit_deletion(io, stage, attempt) {
             Ok(submitted) => submitted,
-            Err((attempt, error)) => return DeletionOutcome::NotSubmitted(attempt, error),
+            Err(outcome) => return outcome,
         };
         // No await between the epoch check and the DELETE request.
         let result = self.session.trash_move(io.ctx(), &ids).await;
@@ -280,7 +277,7 @@ impl SourceDeletion for ImmichBackend {
     fn delete<'a>(
         &'a self,
         io: ReadIo<'a>,
-        stage: DurableStage,
+        stage: suwop_catalog::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> BoxFuture<'a, DeletionOutcome> {
         Box::pin(async move { self.delete_sources(&io, stage, attempt).await })

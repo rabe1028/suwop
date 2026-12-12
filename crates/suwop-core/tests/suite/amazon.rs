@@ -1,4 +1,4 @@
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
     amazon::{Connection, Node, UploadRecord, UploadRecordPhase, admit_url, formats},
@@ -65,8 +65,8 @@ fn state(name: &str) -> Result<SavedLibrary, String> {
         ..SavedLibrary::default()
     })
 }
-fn core_from(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+fn core_from(state: SavedLibrary) -> TestCore {
+    TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -75,7 +75,7 @@ fn core_from(state: SavedLibrary) -> Core<Suwop> {
         },
     )
 }
-fn core(name: &str) -> Result<Core<Suwop>, String> {
+fn core(name: &str) -> Result<TestCore, String> {
     Ok(core_from(state(name)?))
 }
 /// A fully indexed (empty) Immich library, so only Amazon can prevent an
@@ -97,7 +97,7 @@ fn amazon_key() -> Result<AssetKey, String> {
         asset_id: "photo".into(),
     })
 }
-fn amazon_snapshot(core: &Core<Suwop>) -> Option<LibrarySnapshot> {
+fn amazon_snapshot(core: &TestCore) -> Option<LibrarySnapshot> {
     core.view()
         .state
         .snapshots
@@ -116,10 +116,7 @@ fn resolve_event() -> Event {
     }
 }
 /// A durable fence from an upload whose response was lost before this run.
-fn fenced_core(
-    apple: Option<StoredAsset>,
-    protect_destination: bool,
-) -> Result<Core<Suwop>, String> {
+fn fenced_core(apple: Option<StoredAsset>, protect_destination: bool) -> Result<TestCore, String> {
     let mut state = state("photo.jpg")?;
     state.snapshots[0].assets = apple.into_iter().collect();
     let signature = FileSignature {
@@ -222,12 +219,6 @@ impl Shell {
         self.uploaded_accounts.push(request.credential_id.clone());
         let saved = self.saved.as_ref().ok_or("missing saved journal")?;
         assert!(saved.amazon_uploads.iter().any(|r| !r.verified));
-        assert!(
-            saved
-                .receipts
-                .iter()
-                .any(|r| r.phase == TransferPhase::Copying)
-        );
         let url = url::Url::parse(&request.http.url).map_err(|e| e.to_string())?;
         assert_eq!(request.http.method, "POST");
         assert_eq!(url.host_str(), Some("upload-photos.amazon.co.jp"));
@@ -372,7 +363,7 @@ impl Shell {
         };
         Ok(json!({"status":200,"body":body,"path":request.http.download_path}))
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         let mut effects = core.process_event(event);
         let mut count = 0;
         while !effects.is_empty() {
@@ -382,6 +373,17 @@ impl Shell {
             }
             let Effect::Io(mut request) = effects.remove(0);
             match &request.operation {
+                ShellOperation::AmazonUpload { .. } => {
+                    let record = self
+                        .saved
+                        .as_ref()
+                        .and_then(|s| s.amazon_uploads.iter().find(|r| !r.verified))
+                        .ok_or("upload")?;
+                    assert_eq!(
+                        core.receipt(&record.receipt_id)?.phase,
+                        TransferPhase::Copying
+                    );
+                }
                 ShellOperation::Persist(_) => self
                     .amazon_visible_at_persist
                     .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty())),
@@ -627,8 +629,8 @@ fn uploaded_original_requires_saved_journal_and_round_trip_sha256() -> Result<()
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     let state = shell.saved.ok_or("missing saved state")?;
     assert!(state.amazon_uploads[0].verified);
-    assert_eq!(state.receipts[0].phase, TransferPhase::Copied);
-    assert_eq!(state.receipts[0].destination_provider, Provider::Amazon);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("copy")?.destination_provider, Provider::Amazon);
     Ok(())
 }
 
@@ -674,12 +676,7 @@ fn explicit_rejection_releases_only_its_fence_and_the_next_copy_can_upload() -> 
             saved.amazon_uploads,
             [] as [suwop_core::amazon::UploadRecord; 0]
         );
-        assert!(
-            saved
-                .receipts
-                .iter()
-                .all(|r| r.phase != TransferPhase::Copied)
-        );
+        assert_ne!(core.receipt("copy")?.phase, TransferPhase::Copied);
         shell.fault = Fault::None;
         shell.run(&core, copy_event_id("next")?)?;
         assert_eq!(shell.posts, 2);
@@ -871,9 +868,12 @@ fn lost_response_is_reconciled_by_reading_original_without_resending() -> Result
     assert_eq!(shell.posts, 1);
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     // Reconciliation proves byte availability only; it never completes the copy.
-    assert!(shell.saved.as_ref().is_some_and(
-        |s| s.amazon_uploads[0].verified && s.receipts[0].phase == TransferPhase::Copying
-    ));
+    assert!(shell.saved.as_ref().is_some_and(|s| {
+        s.amazon_uploads[0].verified
+            && core
+                .receipt("copy")
+                .is_ok_and(|r| r.phase == TransferPhase::Copying)
+    }));
     Ok(())
 }
 
@@ -909,12 +909,10 @@ fn corrupt_remote_original_never_completes_copy() -> Result<(), String> {
     };
     shell.run(&core, copy_event()?)?;
     assert!(core.view().error.is_some());
-    assert!(
-        shell
-            .saved
-            .as_ref()
-            .is_some_and(|s| s.receipts.iter().all(|r| r.phase != TransferPhase::Copied))
-    );
+    assert!(shell.saved.as_ref().is_some_and(|_| {
+        core.receipt("copy")
+            .is_ok_and(|r| r.phase != TransferPhase::Copied)
+    }));
     Ok(())
 }
 
@@ -932,13 +930,12 @@ fn mismatched_readback_sha256_never_completes_an_amazon_copy() -> Result<(), Str
             .error
             .is_some_and(|error| error.contains("SHA-256"))
     );
-    assert!(
-        shell
-            .saved
-            .as_ref()
-            .is_some_and(|state| !state.amazon_uploads[0].verified
-                && state.receipts[0].phase == TransferPhase::Copying)
-    );
+    assert!(shell.saved.as_ref().is_some_and(|state| {
+        !state.amazon_uploads[0].verified
+            && core
+                .receipt("copy")
+                .is_ok_and(|r| r.phase == TransferPhase::Copying)
+    }));
     Ok(())
 }
 
@@ -1091,7 +1088,7 @@ fn returned_upload_id_is_journaled_before_a_failed_readback() -> Result<(), Stri
     assert_eq!((shell.posts, shell.searches, shell.downloads), (1, 0, 1));
     let saved = shell.saved.as_ref().ok_or("missing saved state")?;
     assert!(saved.amazon_uploads[0].verified);
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
     Ok(())
 }
 
@@ -1134,9 +1131,9 @@ fn reconciliation_reads_only_the_destination_when_the_source_is_gone() -> Result
         assert_eq!(saved.amazon_uploads[0].node_id.as_deref(), Some("photo"));
         assert!(saved.amazon_uploads[0].verified);
         // Never completes the copy or creates Move/deletion authority.
-        assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+        assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
         assert_eq!(
-            saved.receipts[0].destination,
+            core.receipt("copy")?.destination,
             [] as [suwop_core::domain::StoredAsset; 0]
         );
     }
@@ -1242,7 +1239,7 @@ fn a_saved_receipt_id_is_never_reused_and_uploads_name_their_own_receipt() -> Re
     let saved = shell.saved.as_ref().ok_or("missing saved state")?;
     assert_eq!(saved.amazon_uploads.len(), 1);
     assert_eq!(saved.amazon_uploads[0].receipt_id, "next");
-    let phase = |id: &str| saved.receipts.iter().find(|r| r.id == id).map(|r| r.phase);
+    let phase = |id: &str| core.receipt(id).ok().map(|r| r.phase);
     assert_eq!(phase("copy"), Some(TransferPhase::Copying));
     assert_eq!(phase("next"), Some(TransferPhase::Copied));
     Ok(())
@@ -1269,17 +1266,11 @@ fn identical_originals_in_one_amazon_copy_stop_before_any_post() -> Result<(), S
     )?;
     assert_eq!((shell.attempts, shell.posts), (0, 0));
     assert!(core.view().error.is_some());
-    let saved = shell.saved.as_ref().ok_or("missing saved state")?;
     assert_eq!(
-        saved.amazon_uploads,
+        core.view().state.amazon_uploads,
         [] as [suwop_core::amazon::UploadRecord; 0]
     );
-    assert!(
-        saved
-            .receipts
-            .iter()
-            .all(|r| r.phase == TransferPhase::Copying)
-    );
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
     Ok(())
 }
 
@@ -1458,7 +1449,7 @@ fn configuring_amazon_persists_schema_ten_and_keeps_the_live_journal() -> Result
 #[test]
 fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> {
     let held = live_held_key()?;
-    let held_core = |journal: bool| -> Result<Core<Suwop>, String> {
+    let held_core = |journal: bool| -> Result<TestCore, String> {
         let mut library = state("photo.jpg")?;
         let mut asset = source("held.jpg")?;
         asset.key = held.clone();
@@ -1472,7 +1463,7 @@ fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> 
         if journal {
             library.immich_live_operations = live_library()?.immich_live_operations;
         }
-        Ok(Core::new_with(
+        Ok(TestCore::new_with(
             Suwop,
             Model {
                 state: library,
@@ -1976,7 +1967,7 @@ fn amazon_created_destination_is_privacy_checked_before_any_readback() -> Result
     let saved = shell.saved.ok_or("missing saved upload journal")?;
     assert_eq!(saved.amazon_uploads[0].node_id.as_deref(), Some("photo"));
     assert!(!saved.amazon_uploads[0].verified);
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
     Ok(())
 }
 
@@ -2010,10 +2001,10 @@ fn scoped_copy_to_secondary_amazon_keeps_primary_and_binds_receipt_and_readback(
         connection()?.scope
     );
     assert_eq!(
-        saved.receipts[0].destination_scope,
+        core.receipt("secondary-copy")?.destination_scope,
         second_connection()?.scope
     );
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("secondary-copy")?.phase, TransferPhase::Copied);
     assert!(saved.amazon_uploads[0].verified);
     assert_eq!(saved.amazon_uploads[0].scope, second_connection()?.scope);
     assert!(
@@ -2061,13 +2052,19 @@ fn scoped_amazon_to_amazon_copy_routes_distinct_source_and_destination_accounts(
             .iter()
             .any(|id| id == "second-credential")
     );
-    let saved = shell.saved.ok_or("missing saved copy")?;
-    assert_eq!(saved.receipts[0].source[0].key.scope, connection()?.scope);
+    assert!(shell.saved.is_some());
     assert_eq!(
-        saved.receipts[0].destination[0].key.scope,
+        core.receipt("same-provider-copy")?.source[0].key.scope,
+        connection()?.scope
+    );
+    assert_eq!(
+        core.receipt("same-provider-copy")?.destination[0].key.scope,
         second_connection()?.scope
     );
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(
+        core.receipt("same-provider-copy")?.phase,
+        TransferPhase::Copied
+    );
     Ok(())
 }
 

@@ -302,14 +302,14 @@ impl Runtime<'_> {
             };
             crate::metadata::prepare(
                 &self.state.presentation_snapshots(),
-                &self.state.receipts,
+                &self.receipts_touching(keys)?,
                 keys,
                 &input,
             )?;
         } else {
             let grouped = crate::display_catalog::photos(
                 &self.state.presentation_snapshots(),
-                &self.state.receipts,
+                &self.receipts_touching(keys)?,
             );
             let target = grouped
                 .iter()

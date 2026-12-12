@@ -267,6 +267,7 @@ fn private_upload_and_receipt_fingerprints_and_move_facts_do_not_escape_the_whol
         let canonical = fingerprint_state(visibility, unavailable);
         let saved = serde_json::to_value(&canonical)?;
         let model = model(canonical.clone());
+        seed_receipts(&model, &canonical)?;
         let view = Suwop.view(&model);
         let published = serde_json::to_string(&view)?;
         for secret in [
@@ -287,9 +288,21 @@ fn private_upload_and_receipt_fingerprints_and_move_facts_do_not_escape_the_whol
         for receipt in &view.state.receipts[..2] {
             assert!(receipt.signatures.is_empty());
             assert_eq!(receipt.phase, TransferPhase::Copied);
-            assert_eq!(
-                view.move_blockers[&receipt.id],
-                vec!["写真の可視性を確認して一覧を更新してください。"]
+            let info = model.catalog.read(|tx| {
+                suwop_core::query::ReceiptDetail {
+                    id: receipt.id.clone(),
+                }
+                .read(
+                    tx,
+                    &suwop_core::session::SessionSnapshot::from_model(&model),
+                    0,
+                )
+            })?;
+            assert_eq!(view.move_blockers[&receipt.id], info.move_blockers);
+            assert!(
+                info.move_blockers
+                    .iter()
+                    .any(|v| v == "写真の可視性を確認して一覧を更新してください。")
             );
         }
         assert!(view.state.pending_uploads[0].resource.sha1.is_none());
@@ -713,5 +726,22 @@ fn protected_parent_lookup_token_is_redacted_from_nested_records()
             .as_deref(),
         Some(token)
     );
+    Ok(())
+}
+
+fn seed_receipts(
+    model: &Model,
+    canonical: &SavedLibrary,
+) -> Result<(), suwop_catalog::CommitError> {
+    model.catalog.write(|tx| {
+        for snapshot in &canonical.snapshots {
+            let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
+            tx.upsert_assets(scope, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
+        }
+        for r in &canonical.receipts {
+            tx.fixture_receipt(r)?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }

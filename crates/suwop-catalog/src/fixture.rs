@@ -183,3 +183,18 @@ impl ReadTx<'_> {
         )?)
     }
 }
+
+type ReceiptHook = Box<dyn Fn(i64)>;
+thread_local! {
+    static RECEIPT_HOOK: std::cell::RefCell<Option<ReceiptHook>>=const {std::cell::RefCell::new(None)};
+}
+pub fn on_receipt_commit(hook: impl Fn(i64) + 'static) {
+    RECEIPT_HOOK.set(Some(Box::new(hook)));
+}
+pub(crate) fn receipt_committed(phase: i64) {
+    RECEIPT_HOOK.with_borrow(|hook| {
+        if let Some(f) = hook {
+            f(phase);
+        }
+    });
+}

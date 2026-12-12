@@ -8,7 +8,7 @@
 use super::Runtime;
 use crate::{
     amazon::{UploadRecord, UploadRecordPhase},
-    domain::{AssetKey, FileSignature, StoredAsset, TransferPhase, TransferReceipt},
+    domain::{AssetKey, FileSignature, StoredAsset},
     immich::{PendingUpload, UploadIntent, UploadPhase},
     provider::{ImportWindow, Io},
 };
@@ -16,15 +16,6 @@ use crate::{
 /// The exact saved data one stage authorizes, compared structurally.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StageBinding {
-    /// The complete saved `Copying` receipt, before any destination write.
-    Copying(TransferReceipt),
-    /// The complete saved `DeletingSource` receipt, before native deletion.
-    DeletingSource(TransferReceipt),
-    /// Any later receipt phase; it authorizes no write.
-    Receipt {
-        id: String,
-        phase: TransferPhase,
-    },
     /// The Amazon record saved before its single POST.
     AmazonUpload(UploadRecord),
     AmazonResult {
@@ -77,8 +68,6 @@ impl DurableStage {
 
 #[derive(Debug)]
 pub(crate) enum JournalChange {
-    /// A receipt produced by the lifecycle reducer, inserted or replaced by ID.
-    Receipt(TransferReceipt),
     AmazonUpload(UploadRecord),
     /// Definite non-storage: remove exactly this unsent-or-refused record.
     AmazonRelease(UploadRecord),
@@ -103,14 +92,6 @@ pub(crate) enum JournalChange {
 impl JournalChange {
     fn binding(&self) -> StageBinding {
         match self {
-            Self::Receipt(receipt) => match receipt.phase {
-                TransferPhase::Copying => StageBinding::Copying(receipt.clone()),
-                TransferPhase::DeletingSource => StageBinding::DeletingSource(receipt.clone()),
-                phase => StageBinding::Receipt {
-                    id: receipt.id.clone(),
-                    phase,
-                },
-            },
             Self::AmazonUpload(record) => StageBinding::AmazonUpload(record.clone()),
             Self::AmazonRelease(record) | Self::AmazonVerified(record) => {
                 StageBinding::AmazonResult {
@@ -139,7 +120,6 @@ impl JournalChange {
 
 /// The touched journal before a change, restored if the save fails.
 enum Undo {
-    Receipts(Vec<TransferReceipt>),
     Amazon(Vec<UploadRecord>),
     Immich {
         intents: Vec<UploadIntent>,
@@ -169,15 +149,6 @@ impl Runtime<'_> {
     fn apply_journal(&mut self, change: JournalChange) -> Result<Undo, String> {
         let state = &mut self.state;
         match change {
-            JournalChange::Receipt(receipt) => {
-                let undo = Undo::Receipts(state.receipts.clone());
-                if let Some(saved) = state.receipts.iter_mut().find(|r| r.id == receipt.id) {
-                    *saved = receipt;
-                } else {
-                    state.receipts.push(receipt);
-                }
-                Ok(undo)
-            }
             JournalChange::AmazonUpload(record) => {
                 if record.phase() != UploadRecordPhase::Submitting
                     || state.amazon_uploads.contains(&record)
@@ -261,7 +232,6 @@ impl Runtime<'_> {
 
     fn undo_journal(&mut self, undo: Undo) {
         match undo {
-            Undo::Receipts(receipts) => self.state.receipts = receipts,
             Undo::Amazon(records) => self.state.amazon_uploads = records,
             Undo::Immich { intents, pending } => {
                 self.state.upload_intents = intents;
@@ -338,7 +308,7 @@ impl ImportWindow for Runtime<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Provider, TransferIntent};
+    use crate::domain::{Provider, TransferIntent, TransferPhase, TransferReceipt};
 
     fn receipt(id: &str, phase: TransferPhase) -> TransferReceipt {
         TransferReceipt {
@@ -355,22 +325,20 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_stage_authorizes_only_its_own_complete_plan() {
-        let saved = receipt("receipt", TransferPhase::DeletingSource);
-        let expected = StageBinding::DeletingSource(saved.clone());
-        let mut changed = saved.clone();
-        changed.destination_scope = "another".into();
-        for other in [
-            StageBinding::DeletingSource(receipt("another", TransferPhase::DeletingSource)),
-            StageBinding::DeletingSource(changed),
-            StageBinding::Copying(receipt("receipt", TransferPhase::Copying)),
-        ] {
-            let stage = DurableStage { binding: other };
-            assert!(stage.authorize(&expected).is_err());
-        }
-        let stage = DurableStage {
-            binding: JournalChange::Receipt(saved).binding(),
-        };
-        assert!(stage.authorize(&expected).is_ok());
+    fn a_saved_stage_authorizes_only_its_own_complete_plan()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let c = suwop_catalog::Catalog::open_temp()?;
+        let mut saved = receipt("receipt", TransferPhase::Copying);
+        saved.source.push(serde_json::from_value(serde_json::json!({
+            "key":{"provider":"apple","scope":"apple","assetID":"a"},"name":"a","revision":"1","resources":[],"isFavorite":false,"inventoryComplete":true,"isOffline":false,"deletionBlockers":[]
+        }))?);
+        saved.signatures.insert(FileSignature {
+            sha256: "a".repeat(64),
+            bytes: 1,
+        });
+        let stage = c.persist_receipt(&saved, None)?;
+        saved.destination_scope = "another".into();
+        assert!(stage.authorize_receipt(&saved).is_err());
+        Ok(())
     }
 }

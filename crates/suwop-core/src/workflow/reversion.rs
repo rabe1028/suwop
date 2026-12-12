@@ -16,7 +16,10 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         self.check_keys(std::slice::from_ref(key))?;
-        let photos = catalog(&self.state.snapshots, &self.state.receipts);
+        let photos = catalog(
+            &self.state.snapshots,
+            &self.receipts_touching(std::slice::from_ref(key))?,
+        );
         let photo = photos
             .iter()
             .find(|p| p.assets.iter().any(|a| a.key == *key))

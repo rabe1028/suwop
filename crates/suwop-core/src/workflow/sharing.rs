@@ -22,7 +22,7 @@ impl Runtime<'_> {
         self.check_content_keys(keys)?;
         let keys = sources(
             &self.state.presentation_snapshots(),
-            &self.state.receipts,
+            &self.receipts_touching(keys)?,
             keys,
         )?;
         if self.state.immich_connections.is_empty()

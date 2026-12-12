@@ -1536,6 +1536,9 @@ impl crux_core::App for Suwop {
     type ViewModel = ViewModel;
     type Effect = Effect;
     fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
+        if model.access.uncertain() {
+            model.set_persistence_uncertain(PersistenceUncertainty::Receipt, true);
+        }
         let count_only = matches!(event, Event::FetchProgress { .. });
         let command = Self::reduce(event, model)
             .and(crate::immich_live_writes::ordinary_images::reconcile(model));
@@ -1557,7 +1560,7 @@ impl Suwop {
         if let Some(command) = crate::organization_people::update(&event, model) {
             return command;
         }
-        if crate::workflow::metadata_event_blocked(&event, &model.state) {
+        if crate::workflow::metadata_event_blocked(&event, &model.state, &model.catalog) {
             model.error = Some("この写真には結果不明の情報変更があります。変更履歴で保存先の状態を確認してください。".into());
             return Command::done();
         }
@@ -1775,6 +1778,7 @@ impl Suwop {
                 if model.changed_during_work {
                     invalidate_apple(&mut state);
                 }
+
                 model.state = state;
                 model.session = session;
                 model.status = status;
@@ -1865,10 +1869,36 @@ impl Suwop {
             });
         })
     }
+    fn transfer_queries(
+        model: &Model,
+    ) -> (
+        std::collections::BTreeMap<String, Vec<String>>,
+        Vec<crate::transfer_presentation::TransferTarget>,
+    ) {
+        let session = crate::session::SessionSnapshot::from_model(model);
+        model
+            .catalog
+            .read(|tx| {
+                let receipts = crate::query::Receipts {
+                    after: None,
+                    limit: 100,
+                }
+                .read(tx, &session, 0)?;
+                let targets = crate::query::TransferTargets {}.read(tx, &session, 0)?;
+                Ok((
+                    receipts
+                        .into_iter()
+                        .map(|r| (r.id, r.move_blockers))
+                        .collect(),
+                    targets,
+                ))
+            })
+            .unwrap_or_default()
+    }
     fn library_view(model: &Model) -> ViewModel {
         let can_transfer = can_transfer(model);
         let ordinary = crate::protection::ordinary_state_view(model);
-        let move_blockers = public_move_blockers(model, can_transfer, &ordinary);
+        let (move_blockers, transfer_targets) = Self::transfer_queries(model);
         let operation_public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
         let public = paired_public_library(model, &ordinary, &operation_public);
         let photos = crate::display_catalog::photos(&public.snapshots, &public.receipts);
@@ -1880,8 +1910,7 @@ impl Suwop {
         let (status, error) = public_messages(model);
         let metadata_operations = public_metadata(model, &ordinary_content_keys);
         let gallery_destinations = crate::browser::gallery_destinations(&public);
-        let (transfer_targets, move_sources) =
-            crate::transfer_presentation::project(&public, &photos, &gallery_destinations);
+        let move_sources = crate::transfer_presentation::move_sources(&public, &photos);
         ViewModel {
             library_readiness: library_readiness(model),
             content_change_independent_providers: vec![crate::domain::Provider::Immich],
@@ -2105,52 +2134,6 @@ fn apple_visibility_hide_keys(
         vec![]
     }
 }
-fn public_move_blockers(
-    model: &Model,
-    can_transfer: bool,
-    ordinary: &SavedLibrary,
-) -> std::collections::BTreeMap<String, Vec<String>> {
-    let mut move_blockers = std::collections::BTreeMap::new();
-    let content_access = crate::privacy::ContentAccess::new(ordinary);
-    for receipt in &model.state.receipts {
-        if receipt
-            .source
-            .iter()
-            .chain(&receipt.destination)
-            .any(|asset| content_access.protected(&asset.key))
-        {
-            continue;
-        }
-        if !content_access.receipt_visible(receipt) {
-            move_blockers.insert(
-                receipt.id.clone(),
-                vec!["写真の可視性を確認して一覧を更新してください。".into()],
-            );
-            continue;
-        }
-        let mut blockers = receipt.move_blockers();
-        if !can_transfer {
-            blockers.push("接続または処理状態を確認してください".into());
-        }
-        if let Some(session) = &model.session {
-            let immich_scope = if receipt.destination_provider == Provider::Immich {
-                Some(receipt.destination_scope.as_str())
-            } else {
-                receipt
-                    .source
-                    .first()
-                    .filter(|a| a.key.provider == Provider::Immich)
-                    .map(|a| a.key.scope.as_str())
-            };
-            if immich_scope.is_some_and(|scope| scope != session.scope) {
-                blockers.push("転送時と Immich の接続先が異なります".into());
-            }
-        }
-        move_blockers.insert(receipt.id.clone(), blockers);
-    }
-    move_blockers
-}
-
 fn displayed_dates(
     previews: &std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>>,
 ) -> std::collections::BTreeMap<String, Option<f64>> {
@@ -2212,7 +2195,7 @@ fn choose_preview(
     Ok(())
 }
 fn update_preview_preferences(model: &mut Model, selected: Option<crate::domain::AssetKey>) {
-    let photos = crate::display_catalog::photos(&model.state.snapshots, &model.state.receipts);
+    let photos = crate::display_catalog::photos(&model.state.snapshots, &[]);
     model.preview_preferences.retain(|key| {
         photos
             .iter()

@@ -27,7 +27,7 @@ use crate::{
     metadata::MetadataChange,
     transfer_lifecycle::{DeletionAttempt, SubmittedDeletion},
     transport::OrdinaryContentPurpose,
-    workflow::journal::{DurableStage, JournalChange, StageBinding},
+    workflow::journal::{DurableStage, JournalChange},
 };
 
 mod amazon;
@@ -100,6 +100,7 @@ pub(crate) fn unsupported(provider: Provider, ability: Ability) -> String {
 /// generations captured when the operation started.
 #[derive(Clone)]
 pub(crate) struct ReadIo<'a> {
+    catalog: Arc<suwop_catalog::Catalog>,
     ctx: &'a Context,
     ordinary: Arc<AtomicU64>,
     ordinary_expected: u64,
@@ -110,11 +111,13 @@ pub(crate) struct ReadIo<'a> {
 impl<'a> ReadIo<'a> {
     pub(crate) fn new(
         ctx: &'a Context,
+        catalog: Arc<suwop_catalog::Catalog>,
         ordinary: (Arc<AtomicU64>, u64),
         apple: (Arc<AtomicU64>, u64),
     ) -> Self {
         Self {
             ctx,
+            catalog,
             ordinary: ordinary.0,
             ordinary_expected: ordinary.1,
             apple: apple.0,
@@ -242,7 +245,7 @@ pub(crate) trait ImportWindow: Send {
 pub(crate) struct ImportRequest<'a> {
     /// The complete receipt whose `Copying` stage was saved; never inferred.
     pub receipt: &'a TransferReceipt,
-    pub stage: DurableStage,
+    pub stage: suwop_catalog::stage::DurableStage,
     pub bundle: &'a TransferBundle,
     pub now: f64,
 }
@@ -271,11 +274,16 @@ pub(crate) trait OriginalImport: Send + Sync {
 /// The saved `Copying` stage must be this exact receipt, and the bundle must
 /// be exactly its sources.
 pub(crate) fn authorize_import(
-    stage: DurableStage,
+    stage: suwop_catalog::stage::DurableStage,
     receipt: &TransferReceipt,
     bundle: &TransferBundle,
 ) -> Result<(), String> {
-    stage.authorize(&StageBinding::Copying(receipt.clone()))?;
+    if receipt.phase != crate::domain::TransferPhase::Copying {
+        return Err(crate::session::STORAGE_ERROR.into());
+    }
+    stage
+        .authorize_receipt(receipt)
+        .map_err(|_| crate::session::STORAGE_ERROR)?;
     if receipt.source != bundle.assets {
         return Err("転送記録と転送元が一致しません。書込みは開始しません。".into());
     }
@@ -284,8 +292,13 @@ pub(crate) fn authorize_import(
 
 #[derive(Debug)]
 pub(crate) enum DeletionOutcome {
+    InvalidStage,
     /// Stopped before the native deletion; the unconsumed attempt is the proof.
-    NotSubmitted(DeletionAttempt, String),
+    NotSubmitted(
+        DeletionAttempt,
+        Box<suwop_catalog::stage::DurableStage>,
+        String,
+    ),
     /// Issued, or possibly issued, with the native result.
     Submitted(SubmittedDeletion, Result<(), String>),
 }
@@ -294,18 +307,9 @@ pub(crate) trait SourceDeletion: Send + Sync {
     fn delete<'a>(
         &'a self,
         io: ReadIo<'a>,
-        stage: DurableStage,
+        stage: suwop_catalog::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> BoxFuture<'a, DeletionOutcome>;
-}
-
-/// The saved `DeletingSource` stage must be this attempt's exact receipt.
-pub(crate) fn authorize_deletion(
-    stage: DurableStage,
-    attempt: &DeletionAttempt,
-) -> Result<(), String> {
-    stage.authorize(&StageBinding::DeletingSource(attempt.receipt().clone()))?;
-    allow_deletion(attempt.sources())
 }
 
 /// The final deletion boundary. Every source and verified destination epoch
@@ -313,12 +317,27 @@ pub(crate) fn authorize_deletion(
 /// between; once submitted, non-submission can no longer be claimed.
 pub(crate) fn submit_deletion(
     io: &ReadIo<'_>,
+    stage: suwop_catalog::stage::DurableStage,
     attempt: DeletionAttempt,
-) -> Result<SubmittedDeletion, (DeletionAttempt, String)> {
-    match io.check(&attempt.dependencies()) {
-        Ok(()) => Ok(attempt.submit()),
-        Err(error) => Err((attempt, error)),
+) -> Result<SubmittedDeletion, DeletionOutcome> {
+    if let Err(error) = allow_deletion(attempt.sources())
+        .and_then(|()| {
+            io.catalog
+                .read(|tx| stage.check_deletion(tx, attempt.receipt()))
+                .map_err(|_| crate::session::STORAGE_ERROR.to_owned())
+        })
+        .and_then(|()| io.check(&attempt.dependencies()))
+    {
+        return Err(DeletionOutcome::NotSubmitted(
+            attempt,
+            Box::new(stage),
+            error,
+        ));
     }
+    if stage.authorize_receipt(attempt.receipt()).is_err() {
+        return Err(DeletionOutcome::InvalidStage);
+    }
+    Ok(attempt.submit())
 }
 
 pub(crate) trait FavoriteWrite: Send + Sync {

@@ -68,6 +68,10 @@ impl Catalog {
                 }
             }
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if key.table == Table::Receipt {
+            crate::fixture::receipt_committed(key.phase);
+        }
         Ok(DurableStage { key, body })
     }
 }
@@ -92,6 +96,31 @@ impl DurableStage {
             expected.phase(),
             &serde_json::to_string(expected)?,
         )
+    }
+    pub fn check_deletion(&self, tx: &ReadTx<'_>, r: &TransferReceipt) -> Result<()> {
+        use crate::{fences::FenceKind, model::TransferPhase};
+        if r.phase != TransferPhase::DeletingSource || !tx.stage_landed(&self.key)? {
+            return Err(StoreError::Stale);
+        }
+        tx.check_receipt_trash(r)?;
+        for a in &r.source {
+            if !tx.can_present(&a.key, true)?
+                || !matches!(
+                    tx.fences(std::slice::from_ref(&a.key))?.as_slice(),
+                    [(_, FenceKind::DeletingSource)]
+                )
+            {
+                return Err(StoreError::Invalid);
+            }
+        }
+        for a in &r.destination {
+            if !tx.can_operate(&a.key, true)?
+                || !tx.fences(std::slice::from_ref(&a.key))?.is_empty()
+            {
+                return Err(StoreError::Invalid);
+            }
+        }
+        Ok(())
     }
     pub fn authorize_receipt(self, expected: &TransferReceipt) -> Result<()> {
         self.check(
@@ -217,11 +246,71 @@ impl Catalog {
         )
         .map(|stage| stage.revision())
     }
+    pub fn persist_receipt_result(
+        &self,
+        r: &TransferReceipt,
+        expected: RowRev,
+    ) -> std::result::Result<RowRev, CommitError> {
+        use crate::model::TransferPhase::{Copied, DeletionUncertain, Moved};
+        if !matches!(r.phase, Copied | Moved | DeletionUncertain) {
+            return Err(StoreError::Invalid.into());
+        }
+        self.persist(
+            Table::Receipt,
+            r.id.clone(),
+            r.phase as i64,
+            String::new(),
+            |tx, a| {
+                let rev = tx.save_receipt(r, Some(expected), Some(a))?;
+                if r.phase == Copied {
+                    for group in [&r.source, &r.destination] {
+                        let key = &group.first().ok_or(StoreError::Invalid)?.key;
+                        let scope = tx.scope(key.provider, &key.scope)?;
+                        tx.upsert_assets(scope, group, crate::Upsert::Verified)?;
+                    }
+                }
+                Ok(rev)
+            },
+        )
+        .map(|s| s.revision())
+    }
+    pub fn cancel_deletion(
+        &self,
+        stage: DurableStage,
+        r: &TransferReceipt,
+    ) -> std::result::Result<RowRev, CommitError> {
+        use crate::model::TransferPhase::{Copied, DeletingSource};
+        if r.phase != Copied {
+            return Err(StoreError::Invalid.into());
+        }
+        let mut deleting = r.clone();
+        deleting.phase = DeletingSource;
+        self.persist(
+            Table::Receipt,
+            r.id.clone(),
+            r.phase as i64,
+            String::new(),
+            |tx, a| {
+                if !tx.read().stage_landed(&stage.key)? {
+                    return Err(StoreError::Stale);
+                }
+                let rev = stage.revision().checked_add(1).ok_or(StoreError::Invalid)?;
+                stage.authorize_receipt(&deleting)?;
+                tx.store_receipt(r, rev, a)?;
+                Ok(rev)
+            },
+        )
+        .map(|s| s.revision())
+    }
     pub fn persist_receipt(
         &self,
         r: &TransferReceipt,
         expected: Option<RowRev>,
     ) -> std::result::Result<DurableStage, CommitError> {
+        use crate::model::TransferPhase::{Copying, DeletingSource};
+        if !matches!(r.phase, Copying | DeletingSource) {
+            return Err(StoreError::Invalid.into());
+        }
         self.persist(
             Table::Receipt,
             r.id.clone(),

@@ -23,7 +23,10 @@ impl Runtime<'_> {
         &self,
         anchors: &[AssetKey],
     ) -> Result<Vec<AssetKey>, String> {
-        let photos = catalog(&self.state.presentation_snapshots(), &self.state.receipts);
+        let photos = catalog(
+            &self.state.presentation_snapshots(),
+            &self.receipts_touching(anchors)?,
+        );
         let mut keys = std::collections::BTreeSet::new();
         for anchor in anchors {
             let photo = photos
@@ -46,7 +49,10 @@ impl Runtime<'_> {
     }
 
     fn paste_asset(&self, key: &AssetKey) -> Result<StoredAsset, String> {
-        let photos = catalog(&self.state.presentation_snapshots(), &self.state.receipts);
+        let photos = catalog(
+            &self.state.presentation_snapshots(),
+            &self.receipts_touching(std::slice::from_ref(key))?,
+        );
         let photo = photos
             .iter()
             .find(|p| p.assets.iter().any(|a| a.key == *key))

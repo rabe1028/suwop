@@ -12,7 +12,10 @@ use super::{Runtime, VerifiedWrite};
 impl Runtime<'_> {
     pub(super) async fn edit_image(&mut self, key: &AssetKey, id: &str) -> Result<String, String> {
         self.check_keys(std::slice::from_ref(key))?;
-        let photos = catalog(&self.state.snapshots, &self.state.receipts);
+        let photos = catalog(
+            &self.state.snapshots,
+            &self.receipts_touching(std::slice::from_ref(key))?,
+        );
         let photo = photos
             .iter()
             .find(|p| p.assets.iter().any(|a| a.key == *key))

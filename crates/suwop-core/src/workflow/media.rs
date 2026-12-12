@@ -10,7 +10,7 @@ impl Runtime<'_> {
         self.check_content_keys(keys)?;
         let (key, kind) = source(
             &self.state.presentation_snapshots(),
-            &self.state.receipts,
+            &self.receipts_touching(keys)?,
             keys,
         )?;
         if key.provider == Provider::Immich && self.state.immich_connections.is_empty() {

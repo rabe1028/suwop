@@ -33,9 +33,20 @@ impl ReadTx<'_> {
         }
         Ok(rows.into_values().collect())
     }
-}
-impl WriteTx<'_> {
-    fn recheck_trash(&self, receipt: &TransferReceipt) -> Result<()> {
+    pub fn check_transfer_trash(
+        &self,
+        group: &[crate::model::StoredAsset],
+        target: Option<(crate::model::Provider, &str)>,
+    ) -> Result<()> {
+        for asset in group {
+            if self
+                .fences(std::slice::from_ref(&asset.key))?
+                .iter()
+                .any(|(_, k)| *k == FenceKind::TrashPending)
+            {
+                return Err(StoreError::Invalid);
+            }
+        }
         let mut stmt = self.db.prepare_cached(
             "SELECT provider, scope, CAST(witness AS TEXT)
              FROM fence INDEXED BY fence_owner
@@ -50,9 +61,8 @@ impl WriteTx<'_> {
         })?;
         for row in rows {
             let (provider, scope, witness) = row?;
-            let destination =
-                receipt.destination_provider == provider && receipt.destination_scope == scope;
-            for asset in receipt.source.iter().chain(&receipt.destination) {
+            let destination = target == Some((provider, scope.as_str()));
+            for asset in group {
                 if provider == crate::model::Provider::Apple
                     || destination
                     || (asset.key.provider == provider && asset.key.scope == scope)
@@ -66,6 +76,15 @@ impl WriteTx<'_> {
         }
         Ok(())
     }
+    pub(crate) fn check_receipt_trash(&self, r: &TransferReceipt) -> Result<()> {
+        self.check_transfer_trash(
+            &r.source,
+            Some((r.destination_provider, &r.destination_scope)),
+        )?;
+        self.check_transfer_trash(&r.destination, None)
+    }
+}
+impl WriteTx<'_> {
     pub fn put_receipt(&mut self, r: &TransferReceipt, expected: Option<RowRev>) -> Result<RowRev> {
         self.save_receipt(r, expected, None)
     }
@@ -82,12 +101,27 @@ impl WriteTx<'_> {
             || r.source.is_empty()
             || r.signatures.is_empty()
             || r.signatures.iter().any(|s| !s.valid())
-            || permit.is_some() && !matches!(r.phase, Copying | DeletingSource)
         {
             return Err(StoreError::Invalid);
         }
         match (old.map(|v| v.value), r.phase) {
-            (None, Copying) if r.destination.is_empty() => {}
+            (None, Copying) if r.destination.is_empty() => {
+                if permit.is_some() {
+                    self.read().check_receipt_trash(r)?;
+                    for asset in &r.source {
+                        for (_, kind) in self.read().fences(std::slice::from_ref(&asset.key))? {
+                            if r.intent != crate::model::TransferIntent::Copy
+                                || !matches!(
+                                    kind,
+                                    FenceKind::UncertainSource | FenceKind::DeletingSource
+                                )
+                            {
+                                return Err(StoreError::Invalid);
+                            }
+                        }
+                    }
+                }
+            }
             (Some(mut prior), phase) => {
                 match (prior.phase, phase) {
                     (Copying, Copied)
@@ -102,7 +136,7 @@ impl WriteTx<'_> {
                     (Copied, DeletingSource)
                         if prior.move_blockers().is_empty() && !prior.destination.is_empty() =>
                     {
-                        self.recheck_trash(r)?;
+                        self.read().check_receipt_trash(r)?;
                         for asset in r.source.iter().chain(&r.destination) {
                             let key = &asset.key;
                             if !self.read().can_operate(key, self.apple_ok)?

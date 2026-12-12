@@ -16,6 +16,7 @@ macro_rules! choices {
 choices! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub enum PersistenceUncertainty {
+        Receipt,
         ProtectionMembership,
         ImmichVisibility,
         ImmichArchive,

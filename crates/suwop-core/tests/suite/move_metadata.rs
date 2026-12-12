@@ -1,5 +1,5 @@
 //! Replay the Z3 witness against the shared verifier and the real Crux workflow.
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
@@ -126,7 +126,7 @@ fn replay_core(
     source: &TransferBundle,
     destination: &TransferBundle,
     receipt: TransferReceipt,
-) -> Core<Suwop> {
+) -> TestCore {
     let snapshot = |provider, assets| LibrarySnapshot {
         provider,
         scope: if provider == Provider::Apple {
@@ -151,7 +151,7 @@ fn replay_core(
     };
     let photos = suwop_core::domain::catalog(&state.snapshots, &state.receipts);
     assert_eq!(photos.len(), 1, "normal UI can select this complete group");
-    Core::new_with(
+    TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -183,7 +183,7 @@ fn z3_witness_should_not_reach_delete_in_the_real_crux_workflow() -> Result<(), 
         workspace: "audit".into(),
     });
     let mut deleted = 0;
-    let mut durable = TransferPhase::Copied;
+
     let mut steps = 0;
     while !effects.is_empty() {
         steps += 1;
@@ -192,10 +192,6 @@ fn z3_witness_should_not_reach_delete_in_the_real_crux_workflow() -> Result<(), 
         let value = match &request.operation {
             ShellOperation::Workspace { .. } => json!("/tmp/formal-audit"),
             ShellOperation::Cleanup { .. } => Value::Null,
-            ShellOperation::Persist(state) => {
-                durable = state.receipts[0].phase;
-                Value::Null
-            }
             ShellOperation::AppleExport { .. } => {
                 serde_json::to_value(&destination).map_err(|e| e.to_string())?
             }
@@ -213,7 +209,7 @@ fn z3_witness_should_not_reach_delete_in_the_real_crux_workflow() -> Result<(), 
             }
             ShellOperation::Http(http) | ShellOperation::HttpDeletion(http) => {
                 let body = if http.method == "DELETE" {
-                    assert_eq!(durable, TransferPhase::DeletingSource);
+                    assert_eq!(core.receipt("audit")?.phase, TransferPhase::DeletingSource);
                     deleted += http
                         .body
                         .as_ref()
@@ -267,8 +263,8 @@ fn z3_witness_should_not_reach_delete_in_the_real_crux_workflow() -> Result<(), 
         core.view().error
     );
     assert!(!core.view().busy);
-    assert_eq!(durable, TransferPhase::Copied);
-    assert_eq!(core.view().state.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("audit")?.phase, TransferPhase::Copied);
+
     assert_eq!(
         deleted, 0,
         "Move deleted originals even though the second capture date was lost"

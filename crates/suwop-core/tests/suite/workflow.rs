@@ -1,5 +1,6 @@
 use super::common;
-use crux_core::{App, Core};
+use super::common::TestCore;
+use crux_core::App;
 use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
@@ -46,7 +47,7 @@ struct Shell {
     apple_scan: Option<Result<Value, ShellFailure>>,
     source: TransferBundle,
     deleted: usize,
-    fail_phase: Option<TransferPhase>,
+    catalog: Option<std::sync::Arc<suwop_catalog::Catalog>>,
     uncertain_delete: bool,
     target_changed: bool,
     sidecar: bool,
@@ -99,7 +100,7 @@ impl Shell {
                 }],
             },
             deleted: 0,
-            fail_phase: None,
+            catalog: None,
             uncertain_delete: false,
             target_changed: false,
             sidecar: false,
@@ -203,13 +204,6 @@ impl Shell {
             ShellOperation::Http(request) => self.http(request).map_err(Into::into),
             ShellOperation::HttpDeletion(request) => {
                 assert_eq!(request.method, "DELETE");
-                let saved = self.journal.as_ref().ok_or("no deletion journal")?;
-                assert!(
-                    saved
-                        .receipts
-                        .iter()
-                        .any(|r| r.phase == TransferPhase::DeletingSource)
-                );
                 self.http(request).map_err(Into::into)
             }
             _ => Err("unexpected effect".into()),
@@ -239,13 +233,6 @@ impl Shell {
                 .is_some_and(|s| !s.pending_uploads.is_empty())
         {
             return Err("forget journal failed".into());
-        }
-        if state
-            .receipts
-            .last()
-            .is_some_and(|r| Some(r.phase) == self.fail_phase)
-        {
-            return Err("journal failed".into());
         }
         if state
             .pending_uploads
@@ -370,10 +357,20 @@ impl Shell {
         };
         json!({"id":ID,"ownerId":OWNER,"type":"IMAGE","originalFileName":self.uploaded_name,"checksum":checksum,"fileCreatedAt":"1970-01-01T00:00:10Z","fileModifiedAt":"1970-01-01T00:00:10Z","updatedAt":"1970-01-01T00:00:10Z","isFavorite":false,"isOffline":false,"isTrashed":false,"isEdited":false,"isExternal":false,"exifInfo":{"dateTimeOriginal":date,"fileSizeInByte":12,"latitude":self.location.map(|p| p.0),"longitude":self.location.map(|p| p.1)}})
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        self.catalog = Some(core.catalog.clone());
+        if matches!(self.observe_write, Some(ObserveWrite::Deletion)) {
+            self.observe_write = None;
+            let generation = core.apple_generation.clone();
+            suwop_catalog::fixture::on_receipt_commit(move |phase| {
+                if phase == TransferPhase::DeletingSource as i64 {
+                    generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        }
         self.drain(core, core.process_event(event))
     }
-    fn drain(&mut self, core: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, core: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
         let mut n = 0;
         while !effects.is_empty() {
             n += 1;
@@ -381,6 +378,16 @@ impl Shell {
                 return Err("effect loop did not terminate".into());
             }
             let Effect::Io(mut request) = effects.remove(0);
+            if matches!(
+                &request.operation,
+                ShellOperation::AppleTrash { .. } | ShellOperation::HttpDeletion(_)
+            ) {
+                assert_eq!(
+                    core.receipt("receipt")?.phase,
+                    TransferPhase::DeletingSource,
+                    "native deletion requires a committed stage"
+                );
+            }
             let response = match self.handle(request.operation.clone()) {
                 Ok(value) => ShellResponse {
                     value: Some(value),
@@ -399,10 +406,6 @@ impl Shell {
                     .pending_uploads
                     .iter()
                     .any(|p| p.phase == suwop_core::immich::UploadPhase::MetadataStarted),
-                (ShellOperation::Persist(saved), Some(ObserveWrite::Deletion)) => saved
-                    .receipts
-                    .iter()
-                    .any(|r| r.phase == TransferPhase::DeletingSource),
                 _ => false,
             };
             if observed {
@@ -418,7 +421,7 @@ impl Shell {
         Ok(())
     }
 }
-fn core() -> Core<Suwop> {
+fn core() -> TestCore {
     let state = SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
@@ -433,12 +436,12 @@ fn core() -> Core<Suwop> {
     };
     core_from_state(state)
 }
-fn core_from_state(state: SavedLibrary) -> Core<Suwop> {
+fn core_from_state(state: SavedLibrary) -> TestCore {
     core_connected_to(state, "immich")
 }
-fn core_connected_to(state: SavedLibrary, scope: &str) -> Core<Suwop> {
+fn core_connected_to(state: SavedLibrary, scope: &str) -> TestCore {
     let session = test_session(scope);
-    Core::new_with(
+    TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -702,11 +705,21 @@ fn move_event() -> Event {
     }
 }
 
-fn restored_upload(shell: &Shell) -> Result<Core<Suwop>, String> {
+fn restored_upload(shell: &Shell) -> Result<TestCore, String> {
     let state = shell.journal.as_ref().ok_or("no saved upload journal")?;
     let raw = serde_json::to_value(state).map_err(|e| e.to_string())?;
     let restored = suwop_core::workflow::migrate(raw)?;
-    Ok(core_from_state(restored))
+    let catalog = shell.catalog.clone().ok_or("catalog")?;
+    catalog.recover_open().map_err(|e| e.to_string())?;
+    Ok(TestCore::resume(
+        Suwop,
+        Model {
+            state: restored,
+            session: Some(test_session("immich")),
+            ready: true,
+            ..Model::with_catalog(catalog)
+        },
+    ))
 }
 
 fn retry_copy_event(shell: &Shell) -> Event {
@@ -739,10 +752,7 @@ fn created_ids_survive_failed_cancelled_and_expired_reads_and_resume_after_resta
             pending[0].phase,
             suwop_core::immich::UploadPhase::MetadataPending
         );
-        assert_ne!(
-            first.view().state.receipts[0].move_blockers(),
-            [] as [String; 0]
-        );
+        assert_ne!(first.receipt("receipt")?.move_blockers(), [] as [String; 0]);
         let restored = restored_upload(&shell)?;
         shell.upload_fault = UploadFault::None;
         shell.run(&restored, retry_copy_event(&shell))?;
@@ -758,13 +768,7 @@ fn created_ids_survive_failed_cancelled_and_expired_reads_and_resume_after_resta
         assert!(shell.order.contains(&"confirm-upload"));
         assert!(restored.view().state.pending_uploads.is_empty());
         assert_eq!(
-            restored
-                .view()
-                .state
-                .receipts
-                .last()
-                .ok_or("no receipt")?
-                .phase,
+            restored.receipt("retry-receipt")?.phase,
             TransferPhase::Copied
         );
     }
@@ -912,13 +916,7 @@ fn upload_intent_is_durable_before_post_and_can_reconcile_a_lost_created_id() ->
         assert!(restored.view().state.upload_intents.is_empty());
         assert!(restored.view().state.pending_uploads.is_empty());
         assert_eq!(
-            restored
-                .view()
-                .state
-                .receipts
-                .last()
-                .ok_or("no receipt")?
-                .phase,
+            restored.receipt("retry-receipt")?.phase,
             TransferPhase::Copied
         );
     }
@@ -998,6 +996,7 @@ fn forgetting_unknown_upload_is_local_only_and_cancel_or_save_failure_retains_it
         let first = core();
         shell.run(&first, copy_event(&shell, TransferIntent::Move))?;
         let before = serde_json::to_value(first.view().state).map_err(|e| e.to_string())?;
+        let receipt = first.receipt("receipt")?;
         let intent = first.view().state.upload_intents[0].clone();
         shell.confirm = confirmation;
         let http = shell.http_requests;
@@ -1015,7 +1014,7 @@ fn forgetting_unknown_upload_is_local_only_and_cancel_or_save_failure_retains_it
             (1, 0, 0)
         );
         let after = serde_json::to_value(first.view().state).map_err(|e| e.to_string())?;
-        assert_eq!(before["receipts"], after["receipts"]);
+        assert_eq!(receipt, first.receipt("receipt")?);
         assert_eq!(before["snapshots"], after["snapshots"]);
         assert_eq!(
             after["uploadIntents"]
@@ -1435,13 +1434,7 @@ fn move_reverifies_and_persists_before_deleting() -> Result<(), String> {
     shell.run(&core, move_event())?;
     assert!(core.view().error.is_none());
     assert_eq!(shell.deleted, 1);
-    assert_eq!(core.view().state.receipts[0].phase, TransferPhase::Moved);
-    let index = shell
-        .order
-        .iter()
-        .position(|op| *op == "trash")
-        .ok_or("trash missing")?;
-    assert_eq!(shell.order[index - 1], "persist");
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Moved);
     Ok(())
 }
 #[test]
@@ -1462,13 +1455,17 @@ fn journal_failure_before_import_or_trash_stops_remote_mutation() -> Result<(), 
         let core = core();
         let mut shell = Shell::new();
         if phase == TransferPhase::Copying {
-            shell.fail_phase = Some(phase);
+            core.catalog
+                .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+                .map_err(|e| e.to_string())?;
         }
         shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
         if phase == TransferPhase::Copying {
             assert_eq!(shell.writes, 0);
         } else {
-            shell.fail_phase = Some(phase);
+            core.catalog
+                .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+                .map_err(|e| e.to_string())?;
             shell.run(&core, move_event())?;
         }
         assert_eq!(shell.deleted, 0);
@@ -1487,14 +1484,17 @@ fn copy_with_id(shell: &Shell, intent: TransferIntent, id: &str) -> Event {
 
 /// Two distinct Copied Move receipts of one source; the first deletion's
 /// outcome is lost.
-fn second_move_after_unknown_deletion(shell: &mut Shell) -> Result<Core<Suwop>, String> {
+fn second_move_after_unknown_deletion(shell: &mut Shell) -> Result<TestCore, String> {
     let core = core();
     for id in ["receipt", "receipt-2"] {
         let event = copy_with_id(shell, TransferIntent::Move, id);
         shell.run(&core, event)?;
     }
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
-    let phases: Vec<_> = core.view().state.receipts.iter().map(|r| r.phase).collect();
+    let phases: Vec<_> = vec![
+        core.receipt("receipt")?.phase,
+        core.receipt("receipt-2")?.phase,
+    ];
     assert_eq!(phases, [TransferPhase::Copied, TransferPhase::Copied]);
     shell.uncertain_delete = true;
     shell.run(&core, move_event())?;
@@ -1526,7 +1526,10 @@ fn another_receipt_never_retries_an_unknown_deletion_of_the_same_source() -> Res
         // Rejected before any export, save or deletion.
         assert_eq!((shell.order.len(), shell.http_requests), (order, requests));
         assert_eq!(shell.deleted, 1);
-        let phases: Vec<_> = core.view().state.receipts.iter().map(|r| r.phase).collect();
+        let phases: Vec<_> = vec![
+            core.receipt("receipt")?.phase,
+            core.receipt("receipt-2")?.phase,
+        ];
         assert_eq!(
             phases,
             [TransferPhase::DeletionUncertain, TransferPhase::Copied]
@@ -1547,11 +1550,10 @@ fn a_source_with_an_unknown_deletion_can_be_copied_but_not_moved_again() -> Resu
     assert!(core.view().error.is_some());
     assert_eq!((shell.order.len(), shell.writes), (order, writes));
     assert!(
-        core.view()
-            .state
-            .receipts
-            .iter()
-            .all(|r| r.id != "receipt-3")
+        core.catalog
+            .read(|tx| tx.receipt("receipt-3"))
+            .map_err(|e| e.to_string())?
+            .is_none()
     );
     shell.run(
         &core,
@@ -1571,7 +1573,7 @@ fn uncertain_delete_can_never_be_retried() -> Result<(), String> {
     shell.uncertain_delete = true;
     shell.run(&core, move_event())?;
     assert_eq!(
-        core.view().state.receipts[0].phase,
+        core.receipt("receipt")?.phase,
         TransferPhase::DeletionUncertain
     );
     shell.run(&core, move_event())?;
@@ -1747,7 +1749,10 @@ fn pending_same_original_fences_new_apple_copy_and_move_before_any_journal_or_up
             );
             assert!(shell.journal.is_none());
             assert_eq!(
-                view.state.receipts,
+                restored
+                    .catalog
+                    .read(|tx| tx.recent_receipts(None, 1))
+                    .map_err(|e| e.to_string())?,
                 [] as [suwop_core::domain::TransferReceipt; 0]
             );
             assert!(view.state.upload_intents.is_empty());
@@ -1793,7 +1798,15 @@ fn pending_same_original_fences_completion_of_an_existing_move() -> Result<(), S
     state
         .pending_trash
         .push(pending_same_original("immich", SHA1));
-    let restored = core_from_state(state);
+    let restored = TestCore::resume(
+        Suwop,
+        Model {
+            state,
+            ready: true,
+            session: Some(test_session("immich")),
+            ..Model::with_catalog(first.catalog.clone())
+        },
+    );
     let original_writes = (shell.writes, shell.metadata_writes, shell.http_requests);
     shell.run(&restored, move_event())?;
     assert!(restored.view().error.is_some());
@@ -1802,10 +1815,7 @@ fn pending_same_original_fences_completion_of_an_existing_move() -> Result<(), S
         original_writes
     );
     assert_eq!(shell.deleted, 0);
-    assert_eq!(
-        restored.view().state.receipts[0].phase,
-        TransferPhase::Copied
-    );
+    assert_eq!(restored.receipt("receipt")?.phase, TransferPhase::Copied);
     assert_eq!(restored.view().state.pending_trash.len(), 1);
     Ok(())
 }
@@ -1834,7 +1844,7 @@ fn a_different_destination_scope_cannot_resume_another_accounts_pending_copy() -
     Ok(())
 }
 
-fn forget_event(core: &Core<Suwop>) -> Result<Event, String> {
+fn forget_event(core: &TestCore) -> Result<Event, String> {
     let key = core
         .view()
         .state
@@ -1855,16 +1865,14 @@ fn explicit_forget_retains_photos_receipts_and_never_sends_http() -> Result<(), 
         let first = core();
         shell.run(&first, copy_event(&shell, TransferIntent::Move))?;
         let before = first.view().state;
+        let receipt = first.receipt("receipt")?;
         let requests = shell.http_requests;
         shell.run(&first, forget_event(&first)?)?;
         let after = first.view().state;
         assert!(first.view().error.is_none());
         assert!(after.pending_uploads.is_empty());
         assert_eq!(shell.http_requests, requests);
-        assert_eq!(
-            serde_json::to_value(before.receipts).map_err(|e| e.to_string())?,
-            serde_json::to_value(after.receipts).map_err(|e| e.to_string())?
-        );
+        assert_eq!(receipt, first.receipt("receipt")?);
         assert_eq!(
             serde_json::to_value(before.snapshots).map_err(|e| e.to_string())?,
             serde_json::to_value(after.snapshots).map_err(|e| e.to_string())?
@@ -2157,7 +2165,7 @@ fn apple_change_after_upload_intent_persist_prevents_the_post() -> Result<(), St
 
 /// Answer effects until native deletion is requested, then stop as a crash or
 /// cancellation would: the deletion request is never answered.
-fn run_until_trash(shell: &mut Shell, core: &Core<Suwop>, event: Event) -> Result<bool, String> {
+fn run_until_trash(shell: &mut Shell, core: &TestCore, event: Event) -> Result<bool, String> {
     let mut effects = core.process_event(event);
     let mut n = 0;
     while !effects.is_empty() {
@@ -2197,8 +2205,18 @@ fn a_deletion_stage_saved_before_a_crash_is_never_deleted_again_after_restart() 
         assert!(run_until_trash(&mut shell, &first, move_event())?);
     }
     assert_eq!(shell.deleted, 0);
-    let saved = shell.journal.as_ref().ok_or("no journal")?;
-    assert_eq!(saved.receipts[0].phase, TransferPhase::DeletingSource);
+    assert_eq!(
+        shell
+            .catalog
+            .as_ref()
+            .ok_or("catalog")?
+            .read(|tx| tx.receipt("receipt"))
+            .map_err(|e| e.to_string())?
+            .ok_or("receipt")?
+            .value
+            .phase,
+        TransferPhase::DeletingSource
+    );
     let restarted = restored_upload(&shell)?;
     // Without a live attempt the saved phase is only recovered to uncertainty.
     for _ in 0..2 {
@@ -2207,18 +2225,20 @@ fn a_deletion_stage_saved_before_a_crash_is_never_deleted_again_after_restart() 
         assert_eq!(shell.deleted, 0);
         assert!(!shell.order.contains(&"trash"));
         assert_eq!(
-            restarted.view().state.receipts[0].phase,
+            restarted.receipt("receipt")?.phase,
             TransferPhase::DeletionUncertain
         );
     }
-    let saved = shell.journal.as_ref().ok_or("no journal")?;
-    assert_eq!(saved.receipts[0].phase, TransferPhase::DeletionUncertain);
+    assert_eq!(
+        restarted.receipt("receipt")?.phase,
+        TransferPhase::DeletionUncertain
+    );
     Ok(())
 }
 
 /// An Immich original listed by a refresh and copied into Apple Photos with
 /// an explicit Move.
-fn immich_to_apple_copied(shell: &mut Shell) -> Result<Core<Suwop>, String> {
+fn immich_to_apple_copied(shell: &mut Shell) -> Result<TestCore, String> {
     shell.remote_listing = vec![shell.remote_asset()];
     let core = core();
     shell.run(
@@ -2249,7 +2269,7 @@ fn immich_to_apple_copied(shell: &mut Shell) -> Result<Core<Suwop>, String> {
         },
     )?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
-    assert_eq!(core.view().state.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Copied);
     Ok(core)
 }
 
@@ -2261,13 +2281,7 @@ fn an_immich_to_apple_move_deletes_the_immich_source_after_its_saved_stage() -> 
     shell.run(&core, move_event())?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert_eq!(shell.deleted, 1);
-    let index = shell
-        .order
-        .iter()
-        .position(|op| *op == "trash")
-        .ok_or("trash missing")?;
-    assert_eq!(shell.order[index - 1], "persist");
-    assert_eq!(core.view().state.receipts[0].phase, TransferPhase::Moved);
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Moved);
     Ok(())
 }
 
@@ -2282,8 +2296,7 @@ fn an_apple_destination_change_revokes_an_immich_source_deletion() -> Result<(),
     assert!(core.view().error.is_some());
     assert_eq!(shell.deleted, 0);
     assert!(!shell.order.contains(&"trash"));
-    let saved = shell.journal.as_ref().ok_or("no journal")?;
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Copied);
     Ok(())
 }
 
@@ -2295,7 +2308,7 @@ fn a_lost_immich_delete_response_is_never_retried_after_reload() -> Result<(), S
     shell.run(&core, move_event())?;
     assert_eq!(shell.deleted, 1);
     assert_eq!(
-        core.view().state.receipts[0].phase,
+        core.receipt("receipt")?.phase,
         TransferPhase::DeletionUncertain
     );
     shell.uncertain_delete = false;
@@ -2312,17 +2325,19 @@ fn an_unsaved_deletion_stage_issues_no_delete_and_leaves_the_move_retryable() ->
     let core = core();
     let mut shell = Shell::new();
     shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
-    shell.fail_phase = Some(TransferPhase::DeletingSource);
+    core.catalog
+        .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+        .map_err(|e| e.to_string())?;
     shell.run(&core, move_event())?;
     assert!(core.view().error.is_some());
     assert_eq!(shell.deleted, 0);
     // Memory matches the durable journal: the unsaved phase is not kept.
-    assert_eq!(core.view().state.receipts[0].phase, TransferPhase::Copied);
-    shell.fail_phase = None;
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Copied);
+
     shell.run(&core, move_event())?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert_eq!(shell.deleted, 1);
-    assert_eq!(core.view().state.receipts[0].phase, TransferPhase::Moved);
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Moved);
     Ok(())
 }
 
@@ -2338,8 +2353,51 @@ fn an_access_change_after_the_deletion_stage_stops_before_native_deletion() -> R
     assert!(!shell.order.contains(&"trash"));
     // Provably never submitted: the durable receipt returns to Copied rather
     // than becoming DeletionUncertain.
-    let saved = shell.journal.as_ref().ok_or("no journal")?;
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Copied);
+    Ok(())
+}
+
+#[test]
+fn recovery_revokes_the_live_deletion_attempt() -> Result<(), String> {
+    let mut shell = Shell::new();
+    let core = core();
+    shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
+    let catalog = core.catalog.clone();
+    suwop_catalog::fixture::on_receipt_commit(move |phase| {
+        if phase == TransferPhase::DeletingSource as i64 {
+            assert!(catalog.recover_open().is_ok());
+        }
+    });
+    shell.run(&core, move_event())?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.deleted, 0);
+    assert_eq!(
+        core.receipt("receipt")?.phase,
+        TransferPhase::DeletionUncertain
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_move_result_commit_never_reissues_deletion() -> Result<(), String> {
+    let mut shell = Shell::new();
+    let core = core();
+    shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
+    core.catalog
+        .fail_commit(2, suwop_catalog::StoreError::Storage.into())
+        .map_err(|e| e.to_string())?;
+    shell.run(&core, move_event())?;
+    assert_eq!(
+        core.receipt("receipt")?.phase,
+        TransferPhase::DeletingSource
+    );
+    assert_eq!(shell.deleted, 1);
+    shell.run(&core, move_event())?;
+    assert_eq!(
+        core.receipt("receipt")?.phase,
+        TransferPhase::DeletionUncertain
+    );
+    assert_eq!(shell.deleted, 1);
     Ok(())
 }
 
@@ -2348,13 +2406,21 @@ fn a_move_cannot_complete_against_another_immich_account() -> Result<(), String>
     let mut shell = Shell::new();
     shell.run(&core(), copy_event(&shell, TransferIntent::Move))?;
     let state = shell.journal.clone().ok_or("no journal")?;
-    let other = core_connected_to(state, "another-server#another-owner");
+    let other = TestCore::resume(
+        Suwop,
+        Model {
+            state,
+            ready: true,
+            session: Some(test_session("another-server#another-owner")),
+            ..Model::with_catalog(shell.catalog.clone().ok_or("catalog")?)
+        },
+    );
     let requests = shell.http_requests;
     shell.run(&other, move_event())?;
     assert!(other.view().error.is_some());
     assert_eq!(shell.deleted, 0);
     assert_eq!(shell.http_requests, requests);
-    assert_eq!(other.view().state.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(other.receipt("receipt")?.phase, TransferPhase::Copied);
     Ok(())
 }
 
@@ -2382,7 +2448,7 @@ fn identical_independent_originals_copy_but_never_authorize_a_move() -> Result<(
     });
     shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
-    let receipt = core.view().state.receipts[0].clone();
+    let receipt = core.receipt("receipt")?.clone();
     assert_eq!(receipt.phase, TransferPhase::Copied);
     assert_ne!(receipt.move_blockers(), [] as [String; 0]);
     shell.run(&core, move_event())?;
@@ -2398,6 +2464,14 @@ fn migrated_legacy_receipts_never_authorize_deletion() -> Result<(), String> {
         shell.run(&core(), copy_event(&shell, TransferIntent::Move))?;
         let mut raw = serde_json::to_value(shell.journal.as_ref().ok_or("no journal")?)
             .map_err(|e| e.to_string())?;
+        raw["receipts"] = json!(
+            shell
+                .catalog
+                .as_ref()
+                .ok_or("catalog")?
+                .read(|tx| tx.recent_receipts(None, 1))
+                .map_err(|e| e.to_string())?
+        );
         raw["schemaVersion"] = json!(version);
         for field in [
             "metadataOperations",
@@ -2412,10 +2486,7 @@ fn migrated_legacy_receipts_never_authorize_deletion() -> Result<(), String> {
             receipt.as_object_mut().ok_or("receipt")?.remove("intent");
         }
         let restored = core_from_state(suwop_core::workflow::migrate(raw)?);
-        assert_eq!(
-            restored.view().state.receipts[0].intent,
-            TransferIntent::Copy
-        );
+        assert_eq!(restored.receipt("receipt")?.intent, TransferIntent::Copy);
         shell.run(&restored, move_event())?;
         assert!(restored.view().error.is_some());
         assert_eq!(shell.deleted, 0);
@@ -2456,6 +2527,114 @@ mod catalog_refresh {
 
     fn refresh(library: &mut TestLibrary, shell: &mut Shell) -> Result<(), String> {
         library.refresh(|op| shell.handle(op).map_err(Into::into))
+    }
+
+    #[test]
+    fn verified_apple_photo_remains_visible_during_immich_listing() -> Test {
+        let mut library = TestLibrary::new()?;
+        let mut shell = Shell::new();
+        refresh(&mut library, &mut shell)?;
+        let previous = library.gallery()?.tiles[0].preview.key.clone();
+        library.model.session = Some(test_session("immich"));
+        let mut observed = false;
+        library.refresh_observed(|op, model| {
+            if matches!(&op,ShellOperation::Http(req) if req.url.ends_with("/search/metadata")) {
+                assert!(model.busy);
+                let page = crate::queries::page(
+                    &model.catalog,
+                    &SessionSnapshot::from_model(model),
+                    suwop_core::browser::BrowserOptions::default(),
+                )
+                .map_err(|e| e.to_string())?;
+                assert_eq!(page.tiles[0].preview.key, previous);
+                observed = true;
+            }
+            shell.handle(op).map_err(Into::into)
+        })?;
+        assert!(observed);
+        Ok(())
+    }
+
+    #[test]
+    fn workflow_crash_at_each_receipt_commit() -> Test {
+        use TransferPhase::{Copied, Copying, DeletingSource, DeletionUncertain, Moved};
+        const CHILD: &str = "SUWOP_WORKFLOW_CRASH";
+        const ROOT: &str = "SUWOP_WORKFLOW_ROOT";
+        for (intent, phases) in [
+            (TransferIntent::Copy, &[Copying, Copied][..]),
+            (
+                TransferIntent::Move,
+                &[Copying, Copied, DeletingSource, Moved][..],
+            ),
+        ] {
+            for (i, &phase) in phases.iter().enumerate() {
+                let point = format!("{intent:?}-{phase:?}");
+                if let Ok(child) = std::env::var(CHILD) {
+                    if child != point {
+                        continue;
+                    }
+                    let root =
+                        std::path::PathBuf::from(std::env::var_os(ROOT).ok_or("missing root")?);
+                    let mut library = TestLibrary::open(&root)?;
+                    let mut shell = Shell::new();
+                    refresh(&mut library, &mut shell)?;
+                    library.model.session = Some(test_session("immich"));
+                    let core = TestCore::resume(Suwop, library.model);
+                    suwop_catalog::fixture::on_receipt_commit(move |p| {
+                        if p == phase as i64 {
+                            std::process::exit(86);
+                        }
+                    });
+                    shell.run(&core, copy_event(&shell, intent))?;
+                    if intent == TransferIntent::Move {
+                        shell.run(&core, move_event())?;
+                    }
+                    return Err("receipt commit missing".into());
+                }
+                let root = std::env::temp_dir()
+                    .join(format!("suwop-workflow-{}-{point}", std::process::id()));
+                std::fs::create_dir(&root)?;
+                let status = std::process::Command::new(std::env::current_exe()?)
+                    .args([
+                        "--exact",
+                        "workflow::catalog_refresh::workflow_crash_at_each_receipt_commit",
+                    ])
+                    .env(CHILD, &point)
+                    .env(ROOT, &root)
+                    .status()?;
+                assert_eq!(status.code(), Some(86), "{point}");
+                {
+                    let mut library = TestLibrary::open(&root)?;
+                    library.catalog.recover_open()?;
+                    let row = library
+                        .catalog
+                        .read(|tx| tx.receipt("receipt"))?
+                        .ok_or("missing receipt")?;
+                    assert_eq!(
+                        row.rev,
+                        i64::try_from(i + 1)? + i64::from(phase == DeletingSource)
+                    );
+                    let expected = if phase == DeletingSource {
+                        DeletionUncertain
+                    } else {
+                        phase
+                    };
+                    assert_eq!(row.value.phase, expected);
+                    let mut shell = Shell::new();
+                    refresh(&mut library, &mut shell)?;
+                    library.model.session = Some(test_session("immich"));
+                    let core = TestCore::resume(Suwop, library.model);
+                    if intent == TransferIntent::Copy || expected != Copied {
+                        shell.run(&core, move_event())?;
+                        assert!(core.view().error.is_some());
+                    }
+                    assert_eq!(shell.deleted, 0);
+                    assert_eq!(core.receipt("receipt")?.phase, expected);
+                }
+                std::fs::remove_dir_all(root)?;
+            }
+        }
+        Ok(())
     }
 
     #[test]

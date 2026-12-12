@@ -35,6 +35,11 @@ impl Runtime<'_> {
         assets: &[StoredAsset],
         destination: Option<(Provider, &str)>,
     ) -> Result<(), String> {
+        self.catalog
+            .read(|tx| tx.check_transfer_trash(assets, destination))
+            .map_err(
+                |_| "同じ原本のゴミ箱操作の結果を先に確認してください。転送は開始しません。",
+            )?;
         self.check_transfer_apple_trash(assets)?;
         self.check_visibility_keys(&assets.iter().map(|a| a.key.clone()).collect::<Vec<_>>())?;
         for asset in assets {

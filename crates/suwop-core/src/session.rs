@@ -70,9 +70,18 @@ pub(crate) fn temporary_catalog() -> Arc<suwop_catalog::Catalog> {
 type Roster = Vec<(Provider, String, ScanAccess)>;
 
 #[derive(Debug, Clone, Default)]
-pub struct SessionAccess(Arc<std::sync::Mutex<Arc<Roster>>>);
+pub struct SessionAccess(
+    Arc<std::sync::Mutex<Arc<Roster>>>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl SessionAccess {
+    pub(crate) fn mark_uncertain(&self) {
+        self.1.store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub(crate) fn uncertain(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::Acquire)
+    }
     fn roster(&self) -> Arc<Roster> {
         self.0.lock().map_or_default(|v| v.clone())
     }
