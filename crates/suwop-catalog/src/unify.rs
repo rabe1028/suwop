@@ -16,7 +16,7 @@ fn join(parent: &mut [usize], a: usize, b: usize) {
     let y = root(parent, b);
     parent[x.max(y)] = x.min(y);
 }
-fn group_presence(group: &[StoredAsset], snapshots: &[LibrarySnapshot]) -> Presence {
+pub(crate) fn group_presence(group: &[StoredAsset], snapshots: &[LibrarySnapshot]) -> Presence {
     let current = |p| snapshot_current(snapshots, p);
     let indexed = |p| snapshot_indexed(snapshots, p);
     let apple = group.iter().any(|a| a.key.provider == Provider::Apple);
@@ -239,6 +239,16 @@ fn snapshot_indexed(snapshots: &[LibrarySnapshot], provider: Provider) -> bool {
 /// instant. Never match just a basename, day, or nearby timestamp (bursts/reused names).
 #[must_use]
 pub fn photos(snapshots: &[LibrarySnapshot], receipts: &[TransferReceipt]) -> Vec<UnifiedPhoto> {
+    grouped(snapshots, receipts)
+        .into_iter()
+        .map(|(photo, _)| photo)
+        .collect()
+}
+
+pub(crate) fn grouped(
+    snapshots: &[LibrarySnapshot],
+    receipts: &[TransferReceipt],
+) -> Vec<(UnifiedPhoto, bool)> {
     let photos = catalog(snapshots, receipts);
     let mut parent: Vec<_> = (0..photos.len()).collect();
     let current: BTreeSet<_> = snapshots
@@ -326,14 +336,15 @@ pub fn photos(snapshots: &[LibrarySnapshot], receipts: &[TransferReceipt]) -> Ve
             }
         }
     }
-    let mut groups: BTreeMap<usize, UnifiedPhoto> = BTreeMap::new();
+    let mut groups: BTreeMap<usize, (UnifiedPhoto, bool)> = BTreeMap::new();
     for (i, photo) in photos.into_iter().enumerate() {
         let key = root(&parent, i);
-        if let Some(group) = groups.get_mut(&key) {
+        if let Some((group, merged)) = groups.get_mut(&key) {
+            *merged = true;
             group.assets.extend(photo.assets);
             group.presence = Presence::Unverified;
         } else {
-            groups.insert(key, photo);
+            groups.insert(key, (photo, false));
         }
     }
     groups.into_values().collect()

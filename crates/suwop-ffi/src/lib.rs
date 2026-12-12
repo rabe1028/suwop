@@ -46,6 +46,8 @@ fn verify_current_media_input(input: &str) -> Result<Value, String> {
 #[cfg(test)]
 use suwop_core::workflow::HashResult;
 
+#[cfg(feature = "perf")]
+pub mod catalog_perf;
 mod compact;
 mod input_limits;
 #[cfg(test)]
@@ -237,6 +239,8 @@ fn error_envelope(error: &str) -> Vec<u8> {
 }
 fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure> {
     let value = match action {
+        #[cfg(feature = "perf")]
+        246 => catalog_perf::run(input)?,
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
         3..=15 | 20..=24 | 26 | 27 => execute(action, input)?,

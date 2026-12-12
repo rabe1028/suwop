@@ -1,0 +1,131 @@
+use serde_json::{Value, json};
+use std::time::Instant;
+use suwop_catalog::{Catalog, ScanEnd, Upsert};
+use suwop_core::synthetic;
+
+#[cfg(target_vendor = "apple")]
+fn footprint() -> Result<u64, String> {
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    }
+    const TASK_VM_INFO: i32 = 22;
+    const REV1_WORDS: u32 = 38;
+    let mut info = [0u64; 19];
+    let mut count = REV1_WORDS;
+    // SAFETY: Darwin task_vm_info rev1 is 38 natural_t words ending in phys_footprint.
+    let result = unsafe {
+        task_info(
+            mach_task_self_,
+            TASK_VM_INFO,
+            info.as_mut_ptr().cast(),
+            &raw mut count,
+        )
+    };
+    if result != 0 || count != REV1_WORDS {
+        return Err("FOOTPRINT_UNAVAILABLE".into());
+    }
+    Ok(info[18])
+}
+#[cfg(not(target_vendor = "apple"))]
+fn footprint() -> Result<u64, String> {
+    Err("FOOTPRINT_UNAVAILABLE".into())
+}
+
+pub fn run(input: &str) -> Result<Value, String> {
+    let n = match input {
+        "10000" => 10_000,
+        "100000" => 100_000,
+        _ => return Err("INVALID_BENCH_SIZE".into()),
+    };
+    bench(n).map_err(|_| "CATALOG_BENCH_FAILED".into())
+}
+fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
+    let mut library = synthetic::generate(246, n);
+    let baseline = footprint()?;
+    let (stop, sampler) = std::sync::mpsc::channel::<()>();
+    let monitor = std::thread::spawn(move || -> Result<u64, String> {
+        let mut peak = baseline;
+        loop {
+            peak = peak.max(footprint()?);
+            if !matches!(
+                sampler.recv_timeout(std::time::Duration::from_millis(1)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                return Ok(peak);
+            }
+        }
+    });
+    let start = Instant::now();
+    let c = Catalog::open_temp()?;
+    let mut scopes = vec![];
+    for s in &library.snapshots {
+        let (scope, scan) = c
+            .write(|tx| {
+                let scope = tx.scope(s.provider, &s.scope)?;
+                Ok((scope, tx.begin_scan(scope)?))
+            })?
+            .value;
+        scopes.push(scope);
+        for batch in s.assets.chunks(512) {
+            c.write(|tx| tx.scan_batch(scan, batch, &[]))?;
+        }
+        let end = ScanEnd::Full {
+            access: s.access,
+            scanned_at: s.scanned_at.ok_or("missing date")?,
+            token: None,
+        };
+        while !c.write(|tx| tx.finish_scan(scan, &end))?.value.finished {}
+    }
+    for batch in library.receipts.chunks(128) {
+        c.write(|tx| {
+            for r in batch {
+                tx.fixture_receipt(r)?;
+            }
+            Ok(())
+        })?;
+    }
+    let ingest = start.elapsed().as_secs_f64();
+    let mut times = Vec::with_capacity(1000);
+    let mut random = 246u64;
+    for i in 0..2000 {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        let mut index = usize::try_from(random >> 32)? % n;
+        let (scope, a) = library
+            .snapshots
+            .iter_mut()
+            .zip(&scopes)
+            .find_map(|(s, id)| {
+                if index < s.assets.len() {
+                    Some((*id, &mut s.assets[index]))
+                } else {
+                    index -= s.assets.len();
+                    None
+                }
+            })
+            .ok_or("invalid index")?;
+        let mode = if i % 2 == 0 {
+            a.is_favorite = !a.is_favorite;
+            Upsert::Verified
+        } else {
+            a.resources[0].sha1 = Some(format!("{random:040x}"));
+            Upsert::Fingerprints
+        };
+        let t = Instant::now();
+        c.write(|tx| tx.upsert_assets(scope, std::slice::from_ref(a), mode))?;
+        let elapsed = t.elapsed().as_secs_f64() * 1000.;
+        if mode == Upsert::Verified {
+            times.push(elapsed);
+        }
+    }
+    drop(stop);
+    let peak = monitor.join().map_err(|_| "FOOTPRINT_UNAVAILABLE")??;
+    drop(library);
+    times.sort_by(f64::total_cmp);
+    let (integrity, rebuild) = c.read(|tx| Ok((tx.integrity_check()?, tx.matches_rebuild()?)))?;
+    Ok(
+        json!({"assets":n,"ingest_s":ingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild}),
+    )
+}

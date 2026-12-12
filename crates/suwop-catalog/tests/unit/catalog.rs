@@ -1,0 +1,541 @@
+use crate::{fixture::CatalogFixture, model::*, *};
+use std::collections::BTreeSet;
+type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+
+fn asset(p: Provider, id: usize) -> StoredAsset {
+    let name = format!("image-{id}");
+    StoredAsset {
+        key: AssetKey {
+            provider: p,
+            scope: format!("{p:?}"),
+            asset_id: id.to_string(),
+        },
+        name: name.clone(),
+        captured_at: Some(1.),
+        modified_at: None,
+        is_favorite: false,
+        resources: vec![PhotoResource {
+            id: "r".into(),
+            name,
+            role: ResourceRole::Image,
+            sha1: None,
+            bytes: Some(12),
+        }],
+        apple_visibility: AppleVisibility::Visible,
+        immich_visibility: None,
+        immich_stack: ImmichStackState::Unknown,
+        immich_stack_membership: None,
+        immich_parent_revision: None,
+        revision: "1".into(),
+        latitude: None,
+        longitude: None,
+        inventory_complete: true,
+        is_offline: false,
+        deletion_blockers: vec![],
+    }
+}
+fn snapshot(a: StoredAsset) -> LibrarySnapshot {
+    LibrarySnapshot {
+        provider: a.key.provider,
+        scope: a.key.scope.clone(),
+        access: ScanAccess::Full,
+        scanned_at: Some(1.),
+        assets: vec![a],
+    }
+}
+fn put(tx: &mut WriteTx<'_>, a: &StoredAsset) -> Result<()> {
+    let scope = tx.scope(a.key.provider, &a.key.scope)?;
+    tx.upsert_assets(scope, std::slice::from_ref(a), Upsert::Verified)?;
+    Ok(())
+}
+fn receipt(a: &StoredAsset, b: &StoredAsset) -> TransferReceipt {
+    TransferReceipt {
+        id: "r".into(),
+        created_at: 0.,
+        phase: TransferPhase::Copying,
+        intent: TransferIntent::Copy,
+        source: vec![a.clone()],
+        destination: vec![b.clone()],
+        destination_provider: b.key.provider,
+        destination_scope: b.key.scope.clone(),
+        signatures: BTreeSet::new(),
+    }
+}
+fn oracle(
+    tx: &ReadTx<'_>,
+    assets: &[StoredAsset],
+    hidden: &BTreeSet<AssetKey>,
+    r: &TransferReceipt,
+) -> Result<bool> {
+    let mut snapshots = vec![];
+    for p in [Provider::Apple, Provider::Immich] {
+        let mut s = snapshot(asset(p, 0));
+        s.assets = assets
+            .iter()
+            .filter(|a| a.key.provider == p && !hidden.contains(&a.key))
+            .cloned()
+            .collect();
+        snapshots.push(s);
+    }
+    let expected = unify::photos(&snapshots, std::slice::from_ref(r));
+    let mut ids = std::collections::BTreeMap::new();
+    let mut rows=tx.db.prepare_cached("SELECT s.provider,a.native_id,a.pk,a.photo_id FROM asset a JOIN scope s ON s.id=a.scope_id")?;
+    for row in rows.query_map([], |r| {
+        Ok((
+            (assets::provider(r.get(0)?)?, r.get::<_, String>(1)?),
+            (r.get::<_, i64>(2)?, r.get::<_, Option<i64>>(3)?),
+        ))
+    })? {
+        let (k, v) = row?;
+        ids.insert(k, v);
+    }
+    if ids.len() != assets.len() {
+        return Ok(false);
+    }
+    for group in expected {
+        let mut members = vec![];
+        for a in group.assets {
+            let Some(pair) = ids.remove(&(a.key.provider, a.key.asset_id)) else {
+                return Ok(false);
+            };
+            members.push(pair);
+        }
+        let id = members.iter().map(|v| v.0).min();
+        if members.iter().any(|v| v.1 != id) {
+            return Ok(false);
+        }
+    }
+    if ids.len() != hidden.len()
+        || hidden
+            .iter()
+            .any(|k| !matches!(ids.get(&(k.provider, k.asset_id.clone())), Some((_, None))))
+    {
+        return Ok(false);
+    }
+    tx.matches_rebuild()
+}
+
+#[test]
+fn incremental_matches_whole_inventory() -> Test {
+    for seed in 0..if cfg!(debug_assertions) { 4 } else { 1000 } {
+        let c = Catalog::open_temp()?;
+        let mut random = seed + 1u64;
+        let mut assets = vec![
+            asset(Provider::Apple, 0),
+            asset(Provider::Immich, 1),
+            asset(Provider::Immich, 2),
+            asset(Provider::Apple, 3),
+        ];
+        for i in [1, 3] {
+            assets[i].resources[0].sha1 = Some(format!("{i:040x}"));
+        }
+        let mut r = receipt(&assets[3], &assets[1]);
+        let mut hidden = BTreeSet::new();
+        c.write(|tx| {
+            for a in &assets {
+                put(tx, a)?;
+            }
+            tx.fixture_receipt(&r)
+        })?;
+        for step in 0..200 {
+            random = random
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let value = usize::try_from(random >> 32)?;
+            let index = value % assets.len();
+            let kind = if step < 3 { step } else { 3 + value / 17 % 11 };
+            c.write(|tx| {
+                match kind {
+                    0 | 1 | 3 | 4 => {
+                        let mut a = match kind {
+                            0 => asset(Provider::Immich, 0),
+                            1 => asset(Provider::Apple, 0),
+                            3 => asset(Provider::Apple, step + 10),
+                            _ => assets[index].clone(),
+                        };
+                        a.key.asset_id = format!("new-{step}");
+                        put(tx, &a)?;
+                        assets.push(a);
+                    }
+                    2 | 5 | 6 if assets.len() > 4 => {
+                        let i = if kind == 2 {
+                            5
+                        } else {
+                            4 + value % (assets.len() - 4)
+                        };
+                        let a = assets.swap_remove(i);
+                        hidden.remove(&a.key);
+                        tx.remove_assets(&[a.key])?;
+                    }
+                    7 => {
+                        r.phase = if r.phase == TransferPhase::Copied {
+                            TransferPhase::Copying
+                        } else {
+                            TransferPhase::Copied
+                        };
+                        tx.fixture_receipt(&r)?;
+                    }
+                    8 => {
+                        for i in [1, 2] {
+                            let a = &mut assets[i];
+                            a.immich_stack = ImmichStackState::Stacked;
+                            a.immich_stack_membership = Some(ImmichStackMembership {
+                                id: format!("s{}", (value + i) % (1 + value % 2)),
+                                primary_asset_id: "1".into(),
+                                asset_count: 2,
+                            });
+                            put(tx, a)?;
+                        }
+                    }
+                    9 | 10 => {
+                        let k = &assets[index].key;
+                        let on = hidden.insert(k.clone());
+                        if !on {
+                            hidden.remove(k);
+                        }
+                        tx.fixture_block(k, on, on)?;
+                    }
+                    _ => {
+                        let a = &mut assets[index];
+                        match kind {
+                            11 => a.resources[0].name = format!("image-{}", value % 4),
+                            12 => {
+                                a.captured_at =
+                                    Some(f64::from(u8::try_from(value % 3).unwrap_or_default()));
+                            }
+                            _ => a.resources[0].sha1 = Some(format!("{:040x}", value % 4)),
+                        }
+                        put(tx, a)?;
+                    }
+                }
+                Ok(())
+            })?;
+            assert!(
+                c.read(|tx| oracle(tx, &assets, &hidden, &r))?,
+                "oracle mismatch seed={seed} event={step}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn presence_depends_on_session_and_scope_inventory() {
+    let mut assets = [
+        asset(Provider::Apple, 0),
+        asset(Provider::Immich, 1),
+        asset(Provider::Amazon, 2),
+        asset(Provider::Immich, 3),
+    ];
+    assets[3].key.scope = "other".into();
+    for variant in 0..4 {
+        for (i, a) in assets.iter_mut().enumerate() {
+            a.resources[0].sha1 = if variant == 0 {
+                None
+            } else {
+                Some(format!("{:040x}", if variant == 2 { i } else { 1 }))
+            };
+            a.is_offline = variant == 3 && i == 1;
+        }
+        for mask in 1..16u64 {
+            let group = assets
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, a)| a.clone())
+                .collect::<Vec<_>>();
+            for state in 0..256u64 {
+                let mut flags = ScopeFlags::default();
+                let mut scopes = vec![];
+                for (i, a) in assets.iter().enumerate() {
+                    let mut s = snapshot(a.clone());
+                    let bit = 1 << i;
+                    flags.providers[s.provider as usize] |= bit;
+                    match state >> (2 * i) & 3 {
+                        0 => s.access = ScanAccess::Unavailable,
+                        1 => s.scanned_at = None,
+                        2 => s.access = ScanAccess::Limited,
+                        _ => (),
+                    }
+                    if s.access != ScanAccess::Unavailable && s.scanned_at.is_some() {
+                        flags.current |= bit;
+                    }
+                    if s.completely_indexed() {
+                        flags.indexed |= bit;
+                    }
+                    scopes.push(s);
+                }
+                assert_eq!(
+                    presence(materialize::class(&group, false), mask, &flags),
+                    unify::group_presence(&group, &scopes)
+                );
+            }
+        }
+    }
+}
+#[test]
+fn merge_split_and_regrant_never_restore_selection() -> Test {
+    let a = asset(Provider::Apple, 0);
+    let b = asset(Provider::Immich, 0);
+    let c = CatalogFixture::new()
+        .snapshot(snapshot(a.clone()))
+        .build()?;
+    let selected = || {
+        c.read(|tx| {
+            Ok(tx
+                .db
+                .query_row("SELECT count(*) FROM selection", [], |r| r.get::<_, i64>(0))?)
+        })
+    };
+    let first = c.read(|tx| tx.asset_pk(&a.key))?;
+    c.write(|tx| {
+        tx.set_apple_gate(true)?;
+        tx.select(first)
+    })?;
+    assert_eq!(selected()?, 1);
+    c.write(|tx| put(tx, &b))?;
+    assert_eq!(selected()?, 0);
+    let second = c.read(|tx| tx.asset_pk(&b.key))?;
+    c.write(|tx| tx.select(first))?;
+    assert_eq!(selected()?, 0);
+    for gate in [false, true] {
+        c.write(|tx| {
+            tx.select(first)?;
+            tx.select(second)
+        })?;
+        assert_eq!(selected()?, 2);
+        c.write(|tx| {
+            if gate {
+                tx.set_apple_gate(false)
+            } else {
+                tx.fixture_block(&a.key, false, true)
+            }
+        })?;
+        assert_eq!(selected()?, 0);
+        c.write(|tx| {
+            if gate {
+                tx.set_apple_gate(true)
+            } else {
+                tx.fixture_block(&a.key, false, false)
+            }
+        })?;
+        assert_eq!(selected()?, 0);
+    }
+    c.write(|tx| tx.remove_assets(&[b.key]))?;
+    assert_eq!(selected()?, 0);
+    Ok(())
+}
+#[test]
+fn old_epoch_resets_and_newer_catalog_survives() -> Test {
+    let root = fixture::Temp::new()?;
+    let path = root.0.join("catalog.sqlite3");
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE legacy(id); PRAGMA user_version=6;")?;
+    drop(db);
+    let c = Catalog::open(&root.0)?;
+    c.read(|tx| {
+        assert!(tx.db.prepare("SELECT * FROM legacy").is_err());
+        assert_eq!(
+            tx.db
+                .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+            7
+        );
+        Ok(())
+    })?;
+    drop(c);
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE future(id); PRAGMA user_version=8;")?;
+    drop(db);
+    assert!(matches!(
+        Catalog::open(&root.0),
+        Err(StoreError::UnsupportedCatalogVersion)
+    ));
+    rusqlite::Connection::open(path)?.prepare("SELECT * FROM future")?;
+    Ok(())
+}
+
+#[test]
+fn wal_readers_keep_their_snapshot_across_commits() -> Test {
+    let root = fixture::Temp::new()?;
+    let c = Catalog::open(&root.0)?;
+    assert!(std::sync::Arc::ptr_eq(&c, &Catalog::open(&root.0)?));
+    let a = asset(Provider::Apple, 1);
+    c.read(|first| {
+        assert!(first.asset(&a.key)?.is_none());
+        c.read(|second| {
+            assert!(second.asset(&a.key)?.is_none());
+            c.write(|tx| put(tx, &a)).map_err(|_| StoreError::Storage)?;
+            assert!(first.asset(&a.key)?.is_none());
+            assert!(second.asset(&a.key)?.is_none());
+            c.read(|third| {
+                assert_eq!(third.asset(&a.key)?, Some(a.clone()));
+                Ok(())
+            })
+        })
+    })?;
+    let rejected = CommitError::Rejected(StoreError::Storage);
+    let unknown = CommitError::Unknown(StoreError::Storage);
+    c.fail_commit(1, rejected)?;
+    assert_eq!(
+        c.write(|tx| tx.remove_assets(std::slice::from_ref(&a.key)))
+            .err(),
+        Some(rejected)
+    );
+    assert_eq!(c.seq(), ChangeSeq(1));
+    assert!(c.read(|tx| tx.asset(&a.key))?.is_some());
+    c.fail_commit(1, unknown)?;
+    assert_eq!(
+        c.write(|tx| tx.remove_assets(std::slice::from_ref(&a.key)))
+            .err(),
+        Some(unknown)
+    );
+    assert!(c.read(|tx| tx.asset(&a.key))?.is_none());
+    assert!(
+        matches!(c.changes_since(ChangeSeq(0)),Changes::Since(ChangeSeq(2),v) if v[0].photos==v[1].photos && v[1].photos.len()==1)
+    );
+    Ok(())
+}
+
+#[test]
+fn gated_counts_badges_and_text_exclude_apple_even_when_the_join_survives() -> Test {
+    let mut a = asset(Provider::Apple, 1);
+    a.is_favorite = true;
+    a.name = "private".into();
+    a.deletion_blockers.push("blocked".into());
+    let b = asset(Provider::Immich, 1);
+    let mut s = snapshot(a);
+    s.access = ScanAccess::Unavailable;
+    let c = CatalogFixture::new()
+        .snapshot(s)
+        .snapshot(snapshot(b))
+        .build()?;
+    c.read(|tx|{
+ let fields=tx.db.query_row("SELECT member_count,ungated_members,flags,ungated_flags,ungated_text FROM photo JOIN photo_text ON id=photo_id",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?)))?;
+ assert_eq!((fields.0,fields.1,fields.2,fields.3),(2,1,17,0));
+ assert!(!fields.4.contains("private"));
+ for gated in [0,1]{
+ assert_eq!(tx.db.query_row("SELECT total,favorites FROM photo_stat WHERE gated=?",[gated],|r|Ok((r.get::<_,i32>(0)?,r.get::<_,i32>(1)?)))?,(1,1-gated));
+ }
+ Ok(())
+ })?;
+    Ok(())
+}
+
+#[test]
+fn scan_sweeps_are_bounded_and_only_the_last_batch_advances_the_token() -> Test {
+    let c = Catalog::open_temp()?;
+    let items = (0..515)
+        .map(|i| asset(Provider::Apple, i))
+        .collect::<Vec<_>>();
+    let scope = c.write(|tx| tx.scope(Provider::Apple, "Apple"))?.value;
+    let start = || c.write(|tx| tx.begin_scan(scope)).map(|v| v.value);
+    let stale = start()?;
+    let scan = start()?;
+    assert!(matches!(
+        c.write(|tx| tx.scan_batch(stale, &[], &[])),
+        Err(CommitError::Rejected(StoreError::Stale))
+    ));
+    for batch in items.chunks(512) {
+        c.write(|tx| tx.scan_batch(scan, batch, &[]))?;
+    }
+    let end = |v| ScanEnd::Full {
+        access: ScanAccess::Full,
+        scanned_at: 1.,
+        token: Some(ChangeToken(vec![v])),
+    };
+    let token = || {
+        c.read(|tx| {
+            Ok(tx.db.query_row("SELECT change_token FROM scope", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })?)
+        })
+    };
+    c.write(|tx| tx.finish_scan(scan, &end(1)))?;
+    let scan = start()?;
+    let result = c.write(|tx| tx.scan_batch(scan, &items[..1], &[]))?;
+    assert_eq!(result.value.changed, 0);
+    let first = c.write(|tx| tx.finish_scan(scan, &end(2)))?.value;
+    assert_eq!((first.removed, first.finished), (512, false));
+    assert_eq!(token()?, [1]);
+    let last = c.write(|tx| tx.finish_scan(scan, &end(2)))?.value;
+    assert_eq!((last.removed, last.finished), (2, true));
+    assert_eq!(token()?, [2]);
+    assert_eq!(c.largest_closure(), 512);
+    let delta = start()?;
+    c.write(|tx| tx.scan_batch(delta, &items[1..3], &["0".into()]))?;
+    c.write(|tx| {
+        tx.finish_scan(
+            delta,
+            &ScanEnd::Delta {
+                token: ChangeToken(vec![3]),
+            },
+        )
+    })?;
+    assert_eq!(token()?, [3]);
+    assert!(c.read(|tx| tx.asset(&items[0].key))?.is_none());
+    assert!(c.read(|tx| tx.asset(&items[1].key))?.is_some());
+    Ok(())
+}
+
+#[test]
+fn scan_preserves_verified_originals_and_fences_duplicate_apple_keys() -> Test {
+    let c = Catalog::open_temp()?;
+    let mut a = asset(Provider::Apple, 1);
+    let scope = c.write(|tx| tx.scope(Provider::Apple, "Apple"))?.value;
+    let original = a.clone();
+    a.resources[0].sha1 = Some("a".repeat(40));
+    c.write(|tx| put(tx, &a))?;
+    let scan = c.write(|tx| tx.begin_scan(scope))?.value;
+    c.write(|tx| tx.scan_batch(scan, std::slice::from_ref(&original), &[]))?;
+    assert_eq!(c.read(|tx| tx.asset(&a.key))?, Some(a.clone()));
+    assert_eq!(c.read(|tx| tx.scope_flags(1, 1))?.indexed, 0);
+    c.write(|tx| tx.scan_batch(scan, &[original], &[]))?;
+    assert_eq!(
+        c.read(|tx| Ok(tx
+            .db
+            .query_row("SELECT count(*) FROM photo", [], |r| r.get::<_, i64>(0))?))?,
+        0
+    );
+    let scan = c.write(|tx| tx.begin_scan(scope))?.value;
+    c.write(|tx| tx.scan_batch(scan, &[a], &[]))?;
+    c.write(|tx| {
+        tx.finish_scan(
+            scan,
+            &ScanEnd::Full {
+                access: ScanAccess::Full,
+                scanned_at: 1.,
+                token: None,
+            },
+        )
+    })?;
+    assert_eq!(c.read(|tx| tx.scope_flags(1, 1))?.indexed, 1);
+    assert_eq!(
+        c.read(|tx| Ok(tx
+            .db
+            .query_row("SELECT count(*) FROM photo", [], |r| r.get::<_, i64>(0))?))?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn distinct_instant_bits_remain_distinct_across_a_rebuild() -> Test {
+    let mut a = asset(Provider::Apple, 1);
+    a.captured_at = Some(-0.0);
+    let mut b = asset(Provider::Immich, 1);
+    b.captured_at = Some(0.0);
+    let c = CatalogFixture::new()
+        .snapshot(snapshot(a))
+        .snapshot(snapshot(b))
+        .build()?;
+    c.read(|tx| {
+        assert!(tx.matches_rebuild()?);
+        assert_eq!(
+            tx.db
+                .query_row("SELECT count(*) FROM photo", [], |r| r.get::<_, i64>(0))?,
+            2
+        );
+        Ok(())
+    })?;
+    Ok(())
+}

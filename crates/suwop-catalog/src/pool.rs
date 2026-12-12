@@ -1,0 +1,206 @@
+use crate::{
+    ChangeSeq, ChangeSet, Changes, CommitError, Committed, ReadTx, Result, StoreError, WriteTx,
+    epoch,
+};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, Weak,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+};
+type Registry = BTreeMap<PathBuf, Weak<Catalog>>;
+static ROOTS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
+
+#[derive(Debug)]
+struct Writer {
+    db: Connection,
+    apple_ok: bool,
+    history: VecDeque<ChangeSet>,
+    #[cfg(any(test, feature = "test-support"))]
+    fault: Option<(usize, CommitError)>,
+}
+#[derive(Debug)]
+pub struct Catalog {
+    writer: Mutex<Writer>,
+    readers: [Mutex<Connection>; 3],
+    free: Mutex<Vec<usize>>,
+    ready: Condvar,
+    seq: AtomicU64,
+    largest: AtomicUsize,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) temp: Option<crate::fixture::Temp>,
+}
+struct Lease<'a>(&'a Catalog, usize);
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        self.0
+            .free
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(self.1);
+        self.0.ready.notify_one();
+    }
+}
+fn configure(db: Connection, kib: i64) -> Result<Connection> {
+    db.execute_batch(
+        "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA
+                 journal_size_limit=67108864;",
+    )?;
+    db.pragma_update(None, "cache_size", -kib)?;
+    db.set_prepared_statement_cache_capacity(64);
+    Ok(db)
+}
+impl Catalog {
+    /// On iOS the native owner supplies a completeUntilFirstUserAuthentication directory.
+    pub fn open(root: &Path) -> Result<Arc<Self>> {
+        std::fs::create_dir_all(root)?;
+        let root = root.canonicalize()?;
+        let mut roots = ROOTS.lock().map_err(|_| StoreError::Storage)?;
+        roots.retain(|_, w| w.strong_count() > 0);
+        if let Some(c) = roots.get(&root).and_then(Weak::upgrade) {
+            return Ok(c);
+        }
+        let catalog = Arc::new(Self::connect(&root)?);
+        roots.insert(root, Arc::downgrade(&catalog));
+        Ok(catalog)
+    }
+    pub(crate) fn connect(root: &Path) -> Result<Self> {
+        let path = root.join("catalog.sqlite3");
+        let db = configure(epoch::open(&path)?, 8192)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TEMP TABLE active_scan(scope_id INTEGER PRIMARY KEY, generation INTEGER,
+                 cursor INTEGER DEFAULT 0);
+             BEGIN IMMEDIATE; DELETE FROM selection; DELETE FROM scan_seen; COMMIT;",
+        )?;
+        let reader = || {
+            configure(
+                Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+                4096,
+            )
+            .map(Mutex::new)
+        };
+        Ok(Self {
+            writer: Mutex::new(Writer {
+                db,
+                apple_ok: false,
+                history: VecDeque::new(),
+                #[cfg(any(test, feature = "test-support"))]
+                fault: None,
+            }),
+            readers: [reader()?, reader()?, reader()?],
+            free: Mutex::new(vec![0, 1, 2]),
+            ready: Condvar::new(),
+            seq: AtomicU64::default(),
+            largest: AtomicUsize::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            temp: None,
+        })
+    }
+    pub fn read<T>(&self, f: impl FnOnce(&ReadTx<'_>) -> Result<T>) -> Result<T> {
+        let mut free = self.free.lock().map_err(|_| StoreError::Storage)?;
+        while free.is_empty() {
+            free = self.ready.wait(free).map_err(|_| StoreError::Storage)?;
+        }
+        let lease = Lease(self, free.pop().ok_or(StoreError::Storage)?);
+        drop(free);
+        let mut db = self.readers[lease.1]
+            .lock()
+            .map_err(|_| StoreError::Storage)?;
+        let tx = db.transaction()?;
+        f(&ReadTx { db: &tx })
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_commit(&self, n: usize, error: CommitError) -> Result<()> {
+        self.writer.lock().map_err(|_| StoreError::Storage)?.fault = Some((n, error));
+        Ok(())
+    }
+    pub fn write<T>(
+        &self,
+        f: impl FnOnce(&mut WriteTx<'_>) -> Result<T>,
+    ) -> std::result::Result<Committed<T>, CommitError> {
+        let mut writer = self.writer.lock().map_err(|_| StoreError::Storage)?;
+        let w = &mut *writer;
+        let sql =
+            w.db.transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(StoreError::from)?;
+        let mut tx = WriteTx {
+            db: &sql,
+            dirty: crate::materialize::Dirty::default(),
+            changes: ChangeSet::default(),
+            apple_ok: w.apple_ok,
+        };
+        let value = f(&mut tx)?;
+        let size = tx.repair()?;
+        let WriteTx {
+            changes, apple_ok, ..
+        } = tx;
+        #[cfg(any(test, feature = "test-support"))]
+        let fault = if let Some((n, _)) = &mut w.fault {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                w.fault.take().map(|(_, e)| e)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(e @ CommitError::Rejected(_)) = fault {
+            return Err(e);
+        }
+        if let Err(e) = sql.commit() {
+            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+                return Err(CommitError::Rejected(StoreError::Invalid));
+            }
+            w.history.clear();
+            self.seq.fetch_add(1, Ordering::Release);
+            return Err(CommitError::Unknown(StoreError::Storage));
+        }
+        w.apple_ok = apple_ok;
+        self.largest.fetch_max(size, Ordering::Relaxed);
+        if w.history.len() == 64 {
+            w.history.pop_front();
+        }
+        w.history.push_back(changes);
+        let seq = ChangeSeq(self.seq.fetch_add(1, Ordering::Release) + 1);
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(e) = fault {
+            return Err(e);
+        }
+        Ok(Committed { value, seq })
+    }
+    #[must_use]
+    pub fn seq(&self) -> ChangeSeq {
+        ChangeSeq(self.seq.load(Ordering::Acquire))
+    }
+    #[must_use]
+    pub fn largest_closure(&self) -> usize {
+        self.largest.load(Ordering::Relaxed)
+    }
+    #[must_use]
+    pub fn changes_since(&self, seq: ChangeSeq) -> Changes {
+        let w = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.seq();
+        let n = usize::try_from(now.0.wrapping_sub(seq.0)).unwrap_or(usize::MAX);
+        if n > w.history.len() {
+            Changes::Reset(now)
+        } else {
+            Changes::Since(
+                now,
+                w.history
+                    .iter()
+                    .skip(w.history.len() - n)
+                    .cloned()
+                    .collect(),
+            )
+        }
+    }
+}
