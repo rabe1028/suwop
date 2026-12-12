@@ -253,6 +253,26 @@ public struct AlbumKey: Codable, Sendable {
     }
 }
 
+public struct AlbumMemberKey: Codable, Sendable {
+    public var key: AssetKey
+    public var ordinal: Int64
+    public init(key: AssetKey, ordinal: Int64) {
+        self.key = key
+        self.ordinal = ordinal
+    }
+}
+
+public struct AlbumMembers: Codable, Sendable {
+    public var after: Int64?
+    public var key: AlbumKey
+    public var limit: Int64
+    public init(after: Int64? = nil, key: AlbumKey, limit: Int64) {
+        self.after = after
+        self.key = key
+        self.limit = limit
+    }
+}
+
 public enum AlbumMembershipExpectation: String, Codable, CaseIterable, Sendable {
     case `absent`
     case `present`
@@ -484,6 +504,17 @@ public struct AnalysisStatus: Codable, Sendable {
         self.queuedVectors = queuedVectors
         self.skipped = skipped
         self.state = state
+    }
+}
+
+public struct AnchorReply: Codable, Sendable {
+    public var cursor: Cursor?
+    public var position: PhotoPosition?
+    public var seq: Int64
+    public init(cursor: Cursor? = nil, position: PhotoPosition? = nil, seq: Int64) {
+        self.cursor = cursor
+        self.position = position
+        self.seq = seq
     }
 }
 
@@ -918,6 +949,28 @@ public enum CollectionKind: String, Codable, CaseIterable, Sendable {
     case `folder`
     case `shared`
     case `smart`
+}
+
+public struct CollectionPage: Codable, Sendable {
+    public var after: Int64?
+    public var limit: Int64
+    public var parent: String?
+    public var scope: GalleryDestinationKey
+    public init(after: Int64? = nil, limit: Int64, parent: String? = nil, scope: GalleryDestinationKey) {
+        self.after = after
+        self.limit = limit
+        self.parent = parent
+        self.scope = scope
+    }
+}
+
+public struct CollectionRow: Codable, Sendable {
+    public var collection: StoredCollection
+    public var ordinal: Int64
+    public init(collection: StoredCollection, ordinal: Int64) {
+        self.collection = collection
+        self.ordinal = ordinal
+    }
 }
 
 public struct ColorAdjustments: Codable, Sendable {
@@ -5369,10 +5422,12 @@ public struct TrashCounts: Codable, Sendable {
     public var pending: Int64
     public var pendingApple: Int64
     public var scopes: [ScopeCount]
-    public init(pending: Int64, pendingApple: Int64, scopes: [ScopeCount] = []) {
+    public var verified: GalleryDestinationKey?
+    public init(pending: Int64, pendingApple: Int64, scopes: [ScopeCount] = [], verified: GalleryDestinationKey? = nil) {
         self.pending = pending
         self.pendingApple = pendingApple
         self.scopes = scopes
+        self.verified = verified
     }
 }
 
@@ -5444,9 +5499,11 @@ public struct TrashPrompt: Codable, Sendable {
 public struct TrashRow: Codable, Sendable {
     public var item: TrashItem
     public var ordinal: Int64
-    public init(item: TrashItem, ordinal: Int64) {
+    public var verified: Bool
+    public init(item: TrashItem, ordinal: Int64, verified: Bool) {
         self.item = item
         self.ordinal = ordinal
+        self.verified = verified
     }
 }
 
@@ -5691,6 +5748,17 @@ public struct ViewModel: Codable, Sendable {
         self.state = state
         self.status = status
         self.transferTargets = transferTargets
+    }
+}
+
+public struct ViewerAnchor: Codable, Sendable {
+    public var grouping: Grouping
+    public var key: AssetKey
+    public var spec: BrowserOptions
+    public init(grouping: Grouping, key: AssetKey, spec: BrowserOptions) {
+        self.grouping = grouping
+        self.key = key
+        self.spec = spec
     }
 }
 

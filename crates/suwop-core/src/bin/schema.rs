@@ -9,6 +9,12 @@ use suwop_core::{
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct Protocol {
+    anchor_reply: suwop_core::query::AnchorReply,
+    viewer_anchor: suwop_core::query::ViewerAnchor,
+    album_member_key: suwop_core::query::AlbumMemberKey,
+    album_members: suwop_core::query::AlbumMembers,
+    collection_row: suwop_core::query::CollectionRow,
+    collection_page: suwop_core::query::CollectionPage,
     photo_detail: suwop_core::query::PhotoDetail,
     photo_info: suwop_core::query::PhotoInfo,
     viewer_page: suwop_core::query::ViewerPage,

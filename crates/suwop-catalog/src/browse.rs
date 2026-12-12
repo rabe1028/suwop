@@ -554,7 +554,10 @@ impl ReadTx<'_> {
         Ok(out)
     }
     pub fn visible_id(&self, key: &AssetKey, open: bool) -> Result<Option<i64>> {
-        Ok(self.db.prepare_cached("SELECT a.photo_id FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|r.get(0)).optional()?.flatten())
+        Ok(self.visible_identity(key, open)?.map(|(photo, _)| photo))
+    }
+    pub fn visible_identity(&self, key: &AssetKey, open: bool) -> Result<Option<(i64, i64)>> {
+        Ok(self.db.prepare_cached("SELECT a.photo_id,a.pk FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
     pub fn scope_rows(&self, open: bool) -> Result<Vec<ScopeRow>> {
         let mut stmt=self.db.prepare_cached("SELECT s.provider,s.name,s.bit,s.scanned_at,count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0) FROM scope s LEFT JOIN asset a ON a.scope_id=s.id AND a.eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) GROUP BY s.id ORDER BY s.provider,s.name")?;

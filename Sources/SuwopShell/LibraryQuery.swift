@@ -146,6 +146,18 @@ public final class LibraryQuery: WindowReading {
         try await read(23, request)
     }
 
+    public func collectionPage(_ request: CollectionPage) async throws -> [CollectionRow] {
+        try await read(24, request)
+    }
+
+    public func albumMembers(_ request: AlbumMembers) async throws -> [AlbumMemberKey] {
+        try await read(25, request)
+    }
+
+    public func viewerAnchor(_ request: ViewerAnchor) async throws -> AnchorReply {
+        try await read(26, request)
+    }
+
     public func fixtureCommand(_ action: UInt32, input: String) async throws -> Int64 {
         try await submit { handle in
             guard [247, 248].contains(action), let output = input.withCString({ suwop_call(handle, action, $0) }) else {

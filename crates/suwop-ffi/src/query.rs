@@ -8,11 +8,11 @@ use std::{
 };
 use suwop_core::{
     query::{
-        Albums, AssetRecord, Catalog, DateSections, GalleryLayout, GalleryPage, JournalPage,
-        LibrarySummary, OrganizationDuplicates, OrganizationPlaces, OrganizationRecollections,
-        OrganizationRecords, PhotoDetail, PhotoTiles, PositionOf, ReceiptDetail, Receipts,
-        SelectionSummary, SemanticHits, StoreError, TransferTargets, TrashPage, TrashSummary,
-        ViewerPage, WindowDelta,
+        AlbumMembers, Albums, AssetRecord, Catalog, CollectionPage, DateSections, GalleryLayout,
+        GalleryPage, JournalPage, LibrarySummary, OrganizationDuplicates, OrganizationPlaces,
+        OrganizationRecollections, OrganizationRecords, PhotoDetail, PhotoTiles, PositionOf,
+        ReceiptDetail, Receipts, SelectionSummary, SemanticHits, StoreError, TransferTargets,
+        TrashPage, TrashSummary, ViewerAnchor, ViewerPage, WindowDelta,
     },
     session::SessionSnapshot,
 };
@@ -69,6 +69,9 @@ impl Reader {
                 21 => read!(OrganizationRecords),
                 22 => read!(LibrarySummary),
                 23 => read!(AssetRecord),
+                24 => read!(CollectionPage),
+                25 => read!(AlbumMembers),
+                26 => read!(ViewerAnchor),
                 _ => Err(StoreError::Invalid),
             }
         })
@@ -159,7 +162,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(23))
+            .entry(1000 + kind.min(26))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -288,8 +291,8 @@ pub fn performance(
 mod tests {
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(24), 0);
-        for kind in 1..=23 {
+        assert_eq!(crate::input_limits::query_bytes(27), 0);
+        for kind in 1..=26 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));

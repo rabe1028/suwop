@@ -685,3 +685,80 @@ fn superseding_requires_an_exact_unclaimed_step_without_an_unknown_sibling() -> 
     rejected(c.write(|tx| tx.put_journal(&closure, None)));
     Ok(())
 }
+
+#[test]
+fn reopening_after_each_copy_and_move_commit_never_renews_deletion_authority() -> Test {
+    use TransferPhase::{Copied, Copying, DeletingSource, DeletionUncertain, Moved};
+    use suwop_core::domain::TransferIntent;
+    let data = synthetic::generate(246, 20);
+    for (intent, phases) in [
+        (TransferIntent::Copy, &[Copying, Copied][..]),
+        (
+            TransferIntent::Move,
+            &[Copying, Copied, DeletingSource, Moved][..],
+        ),
+    ] {
+        for stop in 0..phases.len() {
+            const CRASH: &str = "SUWOP_RECEIPT_CRASH";
+            const ROOT: &str = "SUWOP_RECEIPT_ROOT";
+            let point = format!("{intent:?}-{stop}");
+            if let Ok(target) = std::env::var(CRASH) {
+                if target != point {
+                    continue;
+                }
+                let root =
+                    std::path::PathBuf::from(std::env::var_os(ROOT).ok_or("missing crash root")?);
+                let c = Catalog::open(&root)?;
+                load(&c, &data)?;
+                let mut r = data.receipts[0].clone();
+                r.intent = intent;
+                let destination = std::mem::take(&mut r.destination);
+                let mut rev = None;
+                for &phase in &phases[..=stop] {
+                    r.phase = phase;
+                    if phase == Copied {
+                        r.destination.clone_from(&destination);
+                    }
+                    rev = Some(if matches!(phase, Copying | DeletingSource) {
+                        let stage = c.persist_receipt(&r, rev)?;
+                        let version = stage.revision();
+                        stage.authorize_receipt(&r)?;
+                        version
+                    } else {
+                        c.write(|tx| tx.put_receipt(&r, rev))?.value
+                    });
+                }
+                std::process::exit(86);
+            }
+            let root =
+                std::env::temp_dir().join(format!("suwop-reopen-{}-{point}", std::process::id()));
+            std::fs::create_dir(&root)?;
+            let status=std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact","catalog_fences::reopening_after_each_copy_and_move_commit_never_renews_deletion_authority"])
+                .env(CRASH,point)
+                .env(ROOT,&root)
+                .status()?;
+            assert_eq!(status.code(), Some(86));
+            let r = &data.receipts[0];
+            let reopened = Catalog::open(&root)?;
+            let row = reopened
+                .read(|tx| tx.receipt(&r.id))?
+                .ok_or("missing receipt")?;
+            let expected = if phases[stop] == DeletingSource {
+                DeletionUncertain
+            } else {
+                phases[stop]
+            };
+            assert_eq!(row.value.phase, expected);
+            if intent == TransferIntent::Copy || expected != Copied {
+                reopened.write(|tx| tx.set_apple_gate(true))?;
+                let mut retry = row.value;
+                retry.phase = DeletingSource;
+                rejected(reopened.persist_receipt(&retry, Some(row.rev)));
+            }
+            drop(reopened);
+            std::fs::remove_dir_all(root)?;
+        }
+    }
+    Ok(())
+}

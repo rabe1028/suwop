@@ -6,6 +6,7 @@ use std::sync::Arc;
 #[derive(Debug, Default)]
 pub struct SessionSnapshot {
     pub current: u64,
+    pub verified_trash: Option<String>,
     pub full: u64,
     pub apple_ok: bool,
     pub immich: Option<(String, Version)>,
@@ -37,6 +38,12 @@ impl SessionSnapshot {
             });
         Self {
             apple_ok,
+            verified_trash: model
+                .state
+                .trash
+                .as_ref()
+                .filter(|t| t.verified)
+                .map(|t| t.scope.clone()),
             roster: Arc::new(roster),
             immich: model
                 .session

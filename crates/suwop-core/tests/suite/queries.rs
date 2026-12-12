@@ -345,7 +345,7 @@ fn delayed_selection_uses_only_changes_affecting_the_window() -> Test {
 }
 
 #[test]
-fn receipt_identity_targets_histories_and_trash_are_library_scoped() -> Test {
+fn receipt_identity_targets_and_histories_are_library_scoped() -> Test {
     let data = synthetic::generate(246, 200);
     let c = CatalogFixture::new()
         .snapshot(data.snapshots[0].clone())
@@ -364,17 +364,6 @@ fn receipt_identity_targets_histories_and_trash_are_library_scoped() -> Test {
         )),
         ..session()
     };
-    let trash = &data.pending_trash[0];
-    let item = suwop_core::trash::TrashItem {
-        identity: trash.assets[0].clone(),
-        asset: data.snapshots[1].assets[2].clone(),
-    };
-    c.write(|tx| {
-        let scope = tx.scope(Provider::Immich, &trash.scope)?;
-        tx.put_trash(scope, "one", 3, &item)?;
-        tx.put_trash(scope, "two", 7, &item)?;
-        Ok(())
-    })?;
     let record = &data.metadata_operations[0];
     c.persist_stage(record, None)?.authorize(record)?;
     c.read(|tx| {
@@ -428,16 +417,53 @@ fn receipt_identity_targets_histories_and_trash_are_library_scoped() -> Test {
         }
         .read(tx, &s, 0)?;
         assert!(matches!(&entries[0].record,HistoryRecord::Metadata(m) if m.id==record.id));
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn trash_verification_belongs_to_the_session_and_scope() -> Test {
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new()
+        .snapshot(data.snapshots[1].clone())
+        .build()?;
+    let s = session();
+    let trash = &data.pending_trash[0];
+    let item = suwop_core::trash::TrashItem {
+        identity: trash.assets[0].clone(),
+        asset: data.snapshots[1].assets[2].clone(),
+    };
+    c.write(|tx| {
+        let scope = tx.scope(Provider::Immich, &trash.scope)?;
+        tx.put_trash(scope, "one", 3, &item)?;
+        tx.put_trash(scope, "two", 7, &item)?;
+        Ok(())
+    })?;
+    c.read(|tx| {
         assert_eq!(TrashSummary {}.read(tx, &s, 0)?.scopes[0].count, 2);
-        let rows = TrashPage {
+        let request = TrashPage {
             scope: GalleryDestinationKey {
                 provider: Provider::Immich,
                 scope: trash.scope.clone(),
             },
             after: Some(3),
             limit: 200,
-        }
-        .read(tx, &s, 0)?;
+        };
+        let rows = request.read(tx, &s, 0)?;
+        assert!(!rows[0].verified);
+        let verified = SessionSnapshot {
+            verified_trash: Some(trash.scope.clone()),
+            ..session()
+        };
+        assert!(request.read(tx, &verified, 0)?[0].verified);
+        assert_eq!(
+            TrashSummary {}
+                .read(tx, &verified, 0)?
+                .verified
+                .map(|k| k.scope),
+            Some(trash.scope.clone())
+        );
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].ordinal, 7);
         Ok(())
@@ -604,5 +630,74 @@ fn only_apple_members_seen_during_the_current_scan_are_revealed() -> Test {
     })?;
     assert_eq!((layout.counts.total, layout.counts.favorites), (1, 1));
     assert_eq!(page(&c, &s, BrowserOptions::default())?.tiles.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn hierarchy_pages_omit_descendants_and_members_retain_each_physical_copy() -> Test {
+    let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
+    snapshot.assets.truncate(2);
+    let second = snapshot.assets[1].key.clone();
+    snapshot.assets[1] = snapshot.assets[0].clone();
+    snapshot.assets[1].key = second.clone();
+    let first = snapshot.assets[0].key.clone();
+    let catalog = CatalogFixture::new().snapshot(snapshot).build()?;
+    let folder = AlbumKey {
+        album_id: "folder".into(),
+        ..album_key()
+    };
+    let nodes = serde_json::json!([
+        {"key":folder,"title":"Folder","kind":"folder","parent":null,"children":[album_key()]},
+        {"key":album_key(),"title":"One","kind":"album","parent":folder},
+        {"key":AlbumKey{album_id:"b".into(),..album_key()},"title":"Two","kind":"album","parent":folder}
+    ]);
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &nodes)?;
+        let album = tx.put_album(scope, "a", 0, "One", &AlbumPermissions::default())?;
+        tx.put_members(album, 3, &[first.asset_id.clone(), second.asset_id.clone()])
+    })?;
+    catalog.read(|tx| {
+        let mut s = session();
+        let mut level = CollectionPage {
+            scope: GalleryDestinationKey {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+            },
+            parent: None,
+            after: None,
+            limit: 1,
+        };
+        let root = level.read(tx, &s, 1)?;
+        assert_eq!(root[0].collection.key, folder);
+        assert_eq!(root[0].collection.children, []);
+        level.parent = Some(folder.album_id);
+        let one = level.read(tx, &s, 1)?;
+        assert_eq!(one[0].collection.key, album_key());
+        level.after = Some(one[0].ordinal);
+        assert_eq!(level.read(tx, &s, 1)?[0].collection.title, "Two");
+        let mut members = AlbumMembers {
+            key: album_key(),
+            after: None,
+            limit: 1,
+        };
+        let row = members.read(tx, &s, 1)?;
+        assert_eq!(row[0].key, first);
+        members.after = Some(row[0].ordinal);
+        assert_eq!(members.read(tx, &s, 1)?[0].key, second);
+        let anchor = ViewerAnchor {
+            key: second,
+            spec: album_spec(false),
+            grouping: Grouping::All,
+        };
+        let found = anchor.read(tx, &s, 42)?;
+        assert_eq!(found.cursor.map(|c| c.ordinal), Some(Some(3)));
+        assert_eq!(found.position.map(|p| (p.seq, p.index)), Some((42, 0)));
+        s.apple_ok = false;
+        assert!(anchor.read(tx, &s, 43)?.cursor.is_none());
+        assert!(members.read(tx, &s, 43)?.is_empty());
+        assert!(level.read(tx, &s, 43)?.is_empty());
+        Ok(())
+    })?;
     Ok(())
 }
