@@ -23,7 +23,7 @@ Feasible. Measurements are in `docs/evidence/coreml-20261024/`.
   vision encoder's residual stream stays below ~1,100 and runs in fp16.
 - On the Neural Engine, int8 weights reach cosine ≥ 0.999 (images) and ≥ 0.9999
   (text) against float32 transformers. The current LiteRT-LM output is 0.97 / 0.99.
-  6-bit palettes (iOS 17 allows per-tensor only) give ≥ 0.992 at 317 MB; 4-bit
+  Per-tensor 6-bit palettes give ≥ 0.992 at 317 MB; 4-bit
   is too lossy. These are model-file sizes only: see the specialization cache below.
 - Retrieval on 1,000 COCO photos is not significantly different from LiteRT-LM.
 - With tokens on the CPU, peak memory footprint was 142 MB, against ~950 MiB RSS

@@ -22,7 +22,7 @@ targets:
   SuwopiOS:
     type: application
     platform: iOS
-    deploymentTarget: '17.0'
+    deploymentTarget: '27.0'
     sources:
       - App
       - Resources/iOS/Assets.xcassets
@@ -59,7 +59,7 @@ targets:
   SuwopmacOS:
     type: application
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - App
       - Resources/macOS/Assets.xcassets
@@ -91,7 +91,7 @@ targets:
   SuwopVRTHost:
     type: application
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: App
         excludes: [SuwopApp.swift]
@@ -127,7 +127,7 @@ targets:
   SuwopVRT:
     type: bundle.unit-test
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: VRT/Tests
         # Timer-bound fixture classes need no Simulator; SuwopHostLogicTests runs them on macOS.
@@ -147,7 +147,7 @@ targets:
   SuwopHostLogicSupport:
     type: framework
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App
         excludes: [SuwopApp.swift]
@@ -176,7 +176,7 @@ targets:
   SuwopHostLogicTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: VRT/Host/ImmichLockedFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureServer.swift
@@ -230,7 +230,7 @@ targets:
   SuwopVRTUI:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       # Not the copy older captures installed here: the runner compiles from tools/flowreview.
       - path: VRT/UITests
@@ -246,7 +246,7 @@ targets:
   SuwopGalleryPerformanceHost:
     type: application
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: App
         excludes: [SuwopApp.swift]
@@ -268,7 +268,7 @@ targets:
   SuwopGalleryPerformanceUI:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/GalleryPerformanceUITests]
     dependencies:
       - target: SuwopGalleryPerformanceHost
@@ -280,7 +280,7 @@ targets:
   SuwopPhotoKitHost:
     type: application
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: App
         excludes: [SuwopApp.swift]
@@ -307,7 +307,7 @@ targets:
   SuwopPhotoKitTests:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/UITests]
     dependencies:
       - target: SuwopPhotoKitHost
@@ -319,7 +319,7 @@ targets:
   SuwopPhotoAuthorizationHost:
     type: application
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: App
         excludes: [SuwopApp.swift]
@@ -342,7 +342,7 @@ targets:
   SuwopPhotoAuthorizationTests:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/AuthorizationUITests]
     dependencies:
       - target: SuwopPhotoAuthorizationHost
@@ -354,7 +354,7 @@ targets:
   SuwopProviderConfigHost:
     type: application
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: App
         excludes: [SuwopApp.swift]
@@ -378,7 +378,7 @@ targets:
   SuwopProviderConfigTests:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: NativeAcceptance/ProviderConfigUITests
       - path: VRT/UITests/WriteMenuScrollGesture.swift
@@ -392,7 +392,7 @@ targets:
   SuwopAmazonMacTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/AmazonMacTests]
     dependencies:
       - target: SuwopmacOS
@@ -405,7 +405,7 @@ targets:
   SuwopSharingTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App/SystemSharing.swift
       - path: App/ContentPresentationEpoch.swift
@@ -430,7 +430,7 @@ targets:
   SuwopOSSharingiPadHost:
     type: application
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources:
       - path: App/SystemSharing.swift
       - path: App/ContentPresentationEpoch.swift
@@ -459,7 +459,7 @@ targets:
   SuwopOSSharingiPadTests:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: '26.4'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/OSSharingUITests]
     dependencies:
       - target: SuwopOSSharingiPadHost
@@ -471,7 +471,7 @@ targets:
   SuwopOSSharingMacHost:
     type: application
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App/SystemSharing.swift
       - path: App/ContentPresentationEpoch.swift
@@ -499,7 +499,7 @@ targets:
   SuwopOSSharingMacTests:
     type: bundle.ui-testing
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/OSSharingUITests]
     dependencies:
       - target: SuwopOSSharingMacHost
@@ -511,7 +511,7 @@ targets:
   SuwopExternalImportMacTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App/AppleFileHash.swift
       - path: App/ExternalImportInspection.swift
@@ -528,7 +528,7 @@ targets:
   SuwopPrivateVideoMacTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App/ImmichLockedVideoNativeAccess.swift
       - path: App/ImmichLockedVideoQuiescence.swift
@@ -571,7 +571,7 @@ targets:
   SuwopPrivateLiveMacHost:
     type: application
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources: [NativeAcceptance/PrivateLiveHost]
     settings:
       base:
@@ -588,7 +588,7 @@ targets:
   SuwopPrivateLiveMacTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App/ImmichLockedLiveNativeAccess.swift
       - path: App/ImmichLockedLiveLifecycle.swift
@@ -650,7 +650,7 @@ targets:
   SuwopPrivateLiveUIProbeHost:
     type: application
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: App/ImmichLockedLiveNativeAccess.swift
       - path: App/ImmichLockedLiveLifecycle.swift
@@ -718,7 +718,7 @@ targets:
   SuwopPrivateLiveUIProbeTests:
     type: bundle.ui-testing
     platform: macOS
-    deploymentTarget: '14.0'
+    deploymentTarget: '27.0'
     sources:
       - path: NativeAcceptance/PrivateLiveUIProbeTests
       - path: NativeAcceptance/PrivateLiveUIProbeShared

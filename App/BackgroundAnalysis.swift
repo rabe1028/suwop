@@ -23,7 +23,7 @@
             let request = BGProcessingTaskRequest(identifier: identifier)
             request.requiresExternalPower = true
             request.requiresNetworkConnectivity = true
-            try? BGTaskScheduler.shared.submit(request)
+            BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
         }
 
         private static func run(_ task: BGTask) {

@@ -31,7 +31,7 @@ FILES = {
 
 def build_key(commit):
     # These are the values the simulator Rust build sets before invoking Cargo.
-    os.environ.update(IPHONEOS_DEPLOYMENT_TARGET="17.0", MACOSX_DEPLOYMENT_TARGET="14.0")
+    os.environ.update(IPHONEOS_DEPLOYMENT_TARGET="27.0", MACOSX_DEPLOYMENT_TARGET="27.0")
     observations = [
         subprocess.check_output(["/usr/bin/xcodebuild", "-version"]),
         subprocess.check_output(

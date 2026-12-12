@@ -139,7 +139,7 @@ extension ApplePhotosStore {
             guard record.inventoryComplete else { throw SuwopError("Apple Photos の原本構成を確認できません。") }
             for (index, resource) in nativeResources.enumerated() where record.resources[index].role.isOriginal {
                 try Task.checkCancellation()
-                let ext = (resource.originalFilename as NSString).pathExtension
+                let ext = (record.resources[index].name as NSString).pathExtension
                 let url = directory.appendingPathComponent(UUID().uuidString)
                     .appendingPathExtension(ext.isEmpty ? "data" : ext)
                 let options = PHAssetResourceRequestOptions()
@@ -338,7 +338,7 @@ extension ApplePhotosStore {
     nonisolated static func role(_ resource: PHAssetResource) -> ResourceRole {
         switch resource.type {
         case .photo, .alternatePhoto:
-            UTType(resource.uniformTypeIdentifier)?.conforms(to: .rawImage) == true ? .rawImage : .image
+            resource.contentType.conforms(to: .rawImage) ? .rawImage : .image
         case .video: .video
         case .pairedVideo: .liveVideo
         default: .auxiliary
@@ -349,7 +349,7 @@ extension ApplePhotosStore {
         let resources = PHAssetResource.assetResources(for: asset).enumerated().map { index, resource in
             PhotoResource(
                 id: "\(index):\(resource.type.rawValue)",
-                name: resource.originalFilename,
+                name: resource.filename ?? "",
                 role: role(resource)
             )
         }

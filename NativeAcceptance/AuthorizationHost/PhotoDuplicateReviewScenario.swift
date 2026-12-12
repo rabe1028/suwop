@@ -227,7 +227,7 @@ import UIKit
         guard assets.count == 1 else { throw SuwopError("Missing generated Photos asset: \(id)") }
         let resources = PHAssetResource.assetResources(for: assets.object(at: 0))
         guard resources.count == 1, let resource = resources.first,
-              resource.type == .photo, resource.originalFilename == name
+              resource.type == .photo, resource.filename == name
         else { throw SuwopError("Expected one generated native original: \(name)") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             UUID().uuidString,

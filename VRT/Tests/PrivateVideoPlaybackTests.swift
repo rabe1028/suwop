@@ -26,9 +26,9 @@ final class PrivateVideoPlaybackTests: XCTestCase {
             XCTAssertFalse(avController.updatesNowPlayingInfoCenter)
             try await fixture.settle { avController.isReadyForDisplay && player.currentTime().seconds > 0.1 }
             let item = try XCTUnwrap(player.currentItem)
-            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            ])
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: CVPixelBufferAttributes(
+                pixelFormatTypes: [.init(rawValue: kCVPixelFormatType_32BGRA)]
+            ))
             item.add(output)
             let first = try await frame(output, player: player, fixture: fixture)
             var different = false
@@ -357,18 +357,20 @@ final class PrivateVideoPlaybackTests: XCTestCase {
     }
 
     private func fingerprint(_ output: AVPlayerItemVideoOutput, time: CMTime) -> String? {
-        guard let pixel = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
-              CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
-        defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(pixel) else { return nil }
-        guard CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA else { return nil }
-        var digest = SHA256()
-        let visibleBytes = CVPixelBufferGetWidth(pixel) * 4
-        let rowBytes = CVPixelBufferGetBytesPerRow(pixel)
-        for row in 0 ..< CVPixelBufferGetHeight(pixel) {
-            digest.update(data: Data(bytes: base.advanced(by: row * rowBytes), count: visibleBytes))
+        guard let frame = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer else { return nil }
+        return frame.withUnsafeBuffer { pixel in
+            guard CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
+            defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddress(pixel) else { return nil }
+            guard CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA else { return nil }
+            var digest = SHA256()
+            let visibleBytes = CVPixelBufferGetWidth(pixel) * 4
+            let rowBytes = CVPixelBufferGetBytesPerRow(pixel)
+            for row in 0 ..< CVPixelBufferGetHeight(pixel) {
+                digest.update(data: Data(bytes: base.advanced(by: row * rowBytes), count: visibleBytes))
+            }
+            return digest.finalize().map { String(format: "%02x", $0) }.joined()
         }
-        return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
