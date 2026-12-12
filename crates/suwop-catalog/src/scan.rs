@@ -64,21 +64,31 @@ impl WriteTx<'_> {
         )? {
             return Err(StoreError::Invalid);
         }
-        self.db
-            .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope.0])?;
+        self.clear_scan_rows(scope.0)?;
         self.db.execute(
             "INSERT OR REPLACE INTO active_scan(scope_id,generation) VALUES(?,?)",
             [scope.0, id],
         )?;
         Ok(ScanId(scope, id))
     }
+    fn clear_scan_rows(&self, scope: i64) -> Result<()> {
+        self.db
+            .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
+        if self
+            .db
+            .table_exists(Some(rusqlite::TEMP_DB), c"live_scan")?
+        {
+            self.db
+                .execute("DELETE FROM temp.live_scan WHERE scope=?", [scope])?;
+        }
+        Ok(())
+    }
     pub fn cancel_scan(&mut self, scan: ScanId) -> Result<()> {
         self.cursor(scan)?;
         let ScanId(ScopeId(scope), _) = scan;
         self.db
             .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;
-        self.db
-            .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
+        self.clear_scan_rows(scope)?;
         self.changes.scopes_changed = true;
         Ok(())
     }
@@ -87,6 +97,59 @@ impl WriteTx<'_> {
             .prepare_cached("SELECT cursor FROM active_scan WHERE scope_id=? AND generation=?")?
             .query_row([scope.0, id], |r| r.get(0))
             .map_err(|_| StoreError::Stale)
+    }
+    pub fn scan_seen(&self, scan: ScanId, id: &str) -> Result<bool> {
+        self.cursor(scan)?;
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM asset a JOIN scan_seen x
+            ON x.scope_id=a.scope_id AND x.asset_pk=a.pk WHERE a.scope_id=? AND a.native_id=?)",
+            )?
+            .query_row(params![scan.0.0, id], |r| r.get(0))?)
+    }
+
+    pub fn stage_live<'a, T: serde::Serialize + 'a>(
+        &self,
+        scan: ScanId,
+        facts: impl Iterator<Item = (&'a str, Option<&'a str>, T)>,
+    ) -> Result<()> {
+        self.cursor(scan)?;
+        self.db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS live_scan(
+            scope INTEGER,
+            id TEXT, video TEXT, body BLOB NOT NULL, PRIMARY KEY(scope,id)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS temp.live_parents ON live_scan(scope,id) WHERE video IS NOT NULL;")?;
+        let mut put = self.db.prepare_cached(
+            "INSERT INTO live_scan VALUES(?,?,?,?)
+            ON CONFLICT(scope,id) DO UPDATE SET video=excluded.video,body=excluded.body
+            WHERE body<>excluded.body",
+        )?;
+        for (id, video, body) in facts {
+            put.execute(params![scan.0.0, id, video, serde_json::to_vec(&body)?])?;
+        }
+        Ok(())
+    }
+
+    pub fn live_pairs<T: serde::de::DeserializeOwned>(
+        &self,
+        scan: ScanId,
+        after: &str,
+    ) -> Result<Vec<(T, T)>> {
+        self.cursor(scan)?;
+        let mut q = self.db.prepare_cached(
+            "SELECT p.body,v.body FROM live_scan p
+            JOIN live_scan v ON v.scope=p.scope AND v.id=p.video AND v.video IS NULL
+            WHERE p.scope=? AND p.video IS NOT NULL AND p.id>? ORDER BY p.id LIMIT 250",
+        )?;
+        let mut rows = q.query(params![scan.0.0, after])?;
+        let mut pairs = Vec::new();
+        while let Some(row) = rows.next()? {
+            pairs.push((
+                serde_json::from_slice(&row.get::<_, Vec<u8>>(0)?)?,
+                serde_json::from_slice(&row.get::<_, Vec<u8>>(1)?)?,
+            ));
+        }
+        Ok(pairs)
     }
     pub fn scan_batch(
         &mut self,
@@ -179,8 +242,7 @@ impl WriteTx<'_> {
         self.detach_confirmed_removed(scope)?;
         self.db
             .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;
-        self.db
-            .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
+        self.clear_scan_rows(scope)?;
         self.changes.scopes_changed = true;
         Ok(ScanReport {
             removed,

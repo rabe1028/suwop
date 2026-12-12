@@ -75,7 +75,12 @@ def main():
     parser.add_argument(
         "--core", action="store_true", help="measure switched core through action 246"
     )
+    parser.add_argument("--refresh", action="store_true", help="measure 100k Immich refresh on Mac")
     args = parser.parse_args()
+    if args.refresh:
+        from scripts.perf.refresh import measure
+
+        return measure()
     if not args.device:
         subprocess.run(
             [  # noqa: S607

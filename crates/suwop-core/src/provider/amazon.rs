@@ -4,14 +4,12 @@ use std::collections::BTreeSet;
 
 use super::{
     CatalogListing, CreatedCopies, ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io,
-    ListRequest, Listing, ListingRange, OriginalExport, OriginalImport, ReadIo, authorize_import,
+    ListRequest, OriginalExport, OriginalImport, ReadIo, authorize_import,
 };
 use crate::{
     amazon::{Connection, Hash, Request, UploadOutcome, UploadRecord, UploadRecordPhase, formats},
     app::{Event, ShellFailure, ShellOperation, io as shell},
-    domain::{
-        AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle, TransferFile,
-    },
+    domain::{AssetKey, Provider, StoredAsset, TransferBundle, TransferFile},
     transport::{OrdinaryContentAuthorization, OrdinaryContentPurpose, OrdinarySessionGuard},
     workflow::journal::{DurableStage, JournalChange, StageBinding},
 };
@@ -58,72 +56,19 @@ impl AmazonBackend {
         connection
     }
 
-    fn snapshot(&self, assets: Vec<StoredAsset>, access: ScanAccess, now: f64) -> LibrarySnapshot {
-        LibrarySnapshot {
-            provider: Provider::Amazon,
-            scope: self.connection.scope.clone(),
-            assets,
-            access,
-            scanned_at: Some(now),
-        }
-    }
-
-    async fn list_all(&self, io: &ReadIo<'_>, now: f64) -> Result<Listing, String> {
-        // Catalog reads use the saved connection with explicit epoch checks.
-        let connection = &self.connection;
-        let mut checked = connection.clone();
+    async fn pages(&self, io: &ReadIo<'_>) -> Result<Pages, String> {
+        let mut checked = self.connection.clone();
         checked.connect(io.ctx()).await?;
         io.check(&[])?;
-        if checked.scope != connection.scope {
+        if checked.scope != self.connection.scope {
             return Err(
                 "Amazon Photosのアカウントが変わりました。接続設定から確認してください。".into(),
             );
         }
-        let mut records = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut expected = None;
-        loop {
-            io.check(&[])?;
-            if records.len() >= LISTING_CAP {
-                return Ok(Listing {
-                    snapshot: self.snapshot(records, ScanAccess::Limited, now),
-                    range: ListingRange::WholeLibrary,
-                    warning: Some("Amazon Photosは取得可能なページ上限に達しました。取得済み分を表示しています。一覧は未完了です。".into()),
-                });
-            }
-            let (total, nodes) = connection.page(io.ctx(), records.len()).await?;
-            // A page read across an access change is never recorded.
-            io.check(&[])?;
-            if expected.is_some_and(|old| old != total)
-                || (nodes.is_empty() && records.len() != total)
-            {
-                return Err(
-                    "取得中にAmazon Photosの一覧が変わりました。未完了として再読込してください。"
-                        .into(),
-                );
-            }
-            expected = Some(total);
-            for node in nodes {
-                if !seen.insert(node.id.clone()) {
-                    return Err("Amazon Photosのページが重複しました。一覧は未完了です。".into());
-                }
-                records.push(node.record(connection));
-            }
-            if records.len() > total {
-                return Err("Amazon Photosの一覧件数が一致しません。".into());
-            }
-            // Status text only; never the working catalog state.
-            io.ctx().send_event(Event::FetchProgress {
-                status: format!("Amazon Photosを取得中: {} / {total} 件", records.len()),
-            });
-            if records.len() == total {
-                return Ok(Listing {
-                    snapshot: self.snapshot(records, ScanAccess::Full, now),
-                    range: ListingRange::WholeLibrary,
-                    warning: None,
-                });
-            }
-        }
+        Ok(Pages {
+            offset: 0,
+            expected: None,
+        })
     }
 
     async fn export_originals(
@@ -330,18 +275,57 @@ impl AmazonBackend {
     }
 }
 
+pub(crate) struct Pages {
+    offset: usize,
+    expected: Option<usize>,
+}
+impl Pages {
+    pub(crate) async fn next(
+        &mut self,
+        backend: &AmazonBackend,
+        io: &ReadIo<'_>,
+    ) -> Result<Option<Vec<StoredAsset>>, String> {
+        io.check(&[])?;
+        if self.expected == Some(self.offset) || self.offset >= LISTING_CAP {
+            return Ok(None);
+        }
+        let connection = &backend.connection;
+        let (total, nodes) = connection.page(io.ctx(), self.offset).await?;
+        io.check(&[])?;
+        if self.expected.is_some_and(|old| old != total)
+            || (nodes.is_empty() && self.offset != total)
+        {
+            return Err(
+                "取得中にAmazon Photosの一覧が変わりました。未完了として再読込してください。"
+                    .into(),
+            );
+        }
+        self.expected = Some(total);
+        self.offset += nodes.len();
+        if self.offset > total || self.offset > LISTING_CAP {
+            return Err("Amazon Photosの一覧件数が一致しません。".into());
+        }
+        io.ctx().send_event(Event::FetchProgress {
+            status: format!("Amazon Photosを取得中: {} / {total} 件", self.offset),
+        });
+        Ok(Some(
+            nodes.into_iter().map(|n| n.record(connection)).collect(),
+        ))
+    }
+    pub(crate) fn warning(&self) -> Option<String> {
+        (self.expected != Some(self.offset)).then(|| {
+            "Amazon Photosは取得可能なページ上限に達しました。取得済み分を表示しています。一覧は未完了です。".into()
+        })
+    }
+}
+
 impl CatalogListing for AmazonBackend {
     fn list<'a>(
         &'a self,
         io: ReadIo<'a>,
-        request: ListRequest,
+        _: ListRequest,
     ) -> Io<'a, super::ListResult, ShellFailure> {
-        Box::pin(async move {
-            self.list_all(&io, request.now)
-                .await
-                .map(super::ListResult::Complete)
-                .map_err(Into::into)
-        })
+        Box::pin(async move { Ok(super::ListResult::Amazon(self.pages(&io).await?)) })
     }
 }
 

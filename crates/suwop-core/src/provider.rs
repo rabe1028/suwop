@@ -195,6 +195,8 @@ pub(crate) struct ListRequest {
 }
 
 pub(crate) enum ListResult {
+    Immich(crate::immich::ListingPages),
+    Amazon(amazon::Pages),
     Complete(Listing),
     Preview(LibrarySnapshot),
     Deferred,

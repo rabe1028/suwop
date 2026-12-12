@@ -199,6 +199,7 @@ struct Shell {
     apple: Vec<StoredAsset>,
     apple_exports: usize,
     searches: usize,
+    pages: std::collections::VecDeque<Value>,
     downloads: usize,
     /// Method of every Amazon HTTP effect.
     methods: Vec<String>,
@@ -339,9 +340,11 @@ impl Shell {
                 json!({"uploadServiceUrl":if self.fault == Fault::Endpoint {"https://upload-photos.amazon.co.jp.evil.test/"} else {"https://upload-photos.amazon.co.jp/"}})
             }
             ("/drive/v1/nodes", None) => json!({"data":[{"ownerId":owner,"id":"root"}]}),
-            ("/drive/v1/search", None) => json!({
-                "count": if self.fault == Fault::HugeLibrary { 20_000 } else { 1 },
-                "data": [account_node(self.favorite)],
+            ("/drive/v1/search", None) => self.pages.pop_front().unwrap_or_else(|| {
+                json!({
+                    "count": if self.fault == Fault::HugeLibrary { 20_000 } else { 1 },
+                    "data": [account_node(self.favorite)],
+                })
             }),
             ("/drive/v1/nodes/photo", None) => account_node(self.favorite),
             ("/drive/v1/nodes/photo/contentRedirection", Some(3)) => Value::Null,
@@ -2242,5 +2245,34 @@ fn catalog_refresh_includes_amazon_photos() -> Result<(), Box<dyn std::error::Er
     assert_eq!(page.tiles.len(), 1);
     assert_eq!(page.tiles[0].preview.key, amazon_key()?);
     assert_eq!(page.tiles[0].presence, Presence::Amazon);
+    Ok(())
+}
+
+#[test]
+fn incomplete_or_repeated_amazon_pages_keep_only_committed_records_unavailable()
+-> Result<(), String> {
+    for bad in [
+        json!({"count":2,"data":[]}),
+        json!({"count":3,"data":[node(false)]}),
+        json!({"count":2,"data":[node(false)]}),
+    ] {
+        let core = core("photo.jpg")?;
+        let mut shell = Shell {
+            apple: vec![source("photo.jpg")?],
+            pages: [json!({"count":2,"data":[node(true)]}), bad].into(),
+            ..Shell::default()
+        };
+        shell.run(&core, refresh_event())?;
+        assert_eq!(shell.searches, 2);
+        assert!(core.view().error.is_some());
+        assert!(core.asset(&amazon_key()?)?.is_favorite);
+        assert!(amazon_snapshot(&core).is_none_or(|s| s.access == ScanAccess::Unavailable));
+        shell.run(&core, refresh_event())?;
+        assert_eq!(
+            amazon_snapshot(&core).ok_or("no snapshot")?.access,
+            ScanAccess::Full
+        );
+        assert!(!core.asset(&amazon_key()?)?.is_favorite);
+    }
     Ok(())
 }

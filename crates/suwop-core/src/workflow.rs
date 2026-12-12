@@ -7,9 +7,9 @@ use crate::{
     },
     immich::{Asset, Session},
     provider::{
-        Ability, AmazonBackend, AppleBackend, CreatedCopies, DeletionOutcome, ExportRequest,
-        ImmichBackend, ImportRequest, ListRequest, ListResult, Listing, OriginalImport, ReadIo,
-        Registry,
+        Ability, AmazonBackend, AppleBackend, CatalogListing, CreatedCopies, DeletionOutcome,
+        ExportRequest, ImmichBackend, ImportRequest, ListRequest, ListResult, Listing,
+        OriginalImport, ReadIo, Registry,
     },
     transfer_lifecycle::{DeletionAuthority, LifecycleEffect, LifecycleEvent},
     transport::OrdinarySessionGuard,
@@ -17,7 +17,7 @@ use crate::{
 use futures::StreamExt;
 use journal::JournalChange;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 mod albums;
 mod amazon;
 mod apple_trash;
@@ -770,6 +770,7 @@ impl Runtime<'_> {
         match first {
             Ok(ListResult::Complete(listing)) => return Ok(Some(listing)),
             Ok(ListResult::Deferred) => return Ok(None),
+            Ok(ListResult::Amazon(_) | ListResult::Immich(_)) => return Err(STORAGE_ERROR.into()),
             Err(error @ ShellFailure::Cancelled) => return Err(error.into()),
             Err(error @ ShellFailure::Failed(_)) if preview_limit.is_none() => {
                 return Err(error.into());
@@ -822,7 +823,9 @@ impl Runtime<'_> {
         match result {
             Ok(ListResult::Complete(listing)) => Ok(Some(listing)),
             Ok(ListResult::Deferred) => Ok(None),
-            Ok(ListResult::Preview(_)) => Err("Apple Photos の一覧を完了できませんでした。".into()),
+            Ok(ListResult::Preview(_) | ListResult::Amazon(_) | ListResult::Immich(_)) => {
+                Err("Apple Photos の一覧を完了できませんでした。".into())
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -974,31 +977,126 @@ impl Runtime<'_> {
         now: f64,
         errors: &mut Vec<String>,
     ) -> Result<(), String> {
-        let assets = match session.list(self.ctx, now).await {
-            Ok(assets) => assets,
-            Err(error) => {
-                self.invalidate_immich_scope(&session.scope);
-                errors.push(error);
-                return Ok(());
-            }
+        let backend = ImmichBackend::new(session.clone());
+        let ListResult::Immich(mut pages) = backend
+            .list(
+                self.read_io(),
+                ListRequest {
+                    permission: false,
+                    preview_limit: None,
+                    now,
+                },
+            )
+            .await?
+        else {
+            return Err(STORAGE_ERROR.into());
         };
-        self.check_content_generation(&[])?;
-        let scan = self
-            .catalog
-            .write(|tx| {
-                let scope = tx.scope(Provider::Immich, &session.scope)?;
-                tx.set_full_access(scope, false)?;
-                tx.begin_scan(scope)
-            })
-            .map_err(|_| STORAGE_ERROR)?
-            .value;
-        let result = self.hydrate_immich(session, now, &assets, scan).await;
-        if result.is_err() {
+        let scan = self.begin_remote(Provider::Immich, &session.scope)?;
+        let mut completed = 0;
+        let result = async {
+            let mut live = false;
+            loop {
+                let page = match session.listing_page(self.ctx, &mut pages).await {
+                    Ok(Some(page)) => page,
+                    Ok(None) => break,
+                    Err(error) => {
+                        errors.push(error);
+                        return Ok(false);
+                    }
+                };
+                self.check_content_generation(&[])?;
+                live |= self.stage_live_page(scan, &page)?;
+                self.hydrate_immich(session, now, &page, scan, &mut completed)
+                    .await?;
+            }
+            if live {
+                self.complete_live_pairs(session, scan)?;
+            }
+            self.finish_remote(
+                scan,
+                Provider::Immich,
+                &session.scope,
+                ScanAccess::Full,
+                now,
+            )?;
+            Ok(true)
+        }
+        .await;
+        if !matches!(result, Ok(true)) {
+            self.invalidate_immich_scope(&session.scope);
             self.catalog
                 .write(|tx| tx.cancel_scan(scan))
                 .map_err(|_| STORAGE_ERROR)?;
         }
-        result
+        result.map(|_| ())
+    }
+
+    fn stage_live_page(&self, scan: suwop_catalog::ScanId, page: &[Asset]) -> Result<bool, String> {
+        let mut related = page
+            .iter()
+            .filter(|a| a.live_photo_video_id.is_some() || a.media_type == "VIDEO")
+            .peekable();
+        if related.peek().is_some() {
+            self.catalog
+                .write(|tx| {
+                    tx.stage_live(
+                        scan,
+                        related.map(|a| (a.id.as_str(), a.live_photo_video_id.as_deref(), a)),
+                    )
+                })
+                .map_err(|_| STORAGE_ERROR)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn complete_live_pairs(
+        &self,
+        session: &Session,
+        scan: suwop_catalog::ScanId,
+    ) -> Result<(), String> {
+        let mut after = String::new();
+        loop {
+            self.check_content_generation(&[])?;
+            let more = self
+                .catalog
+                .write(|tx| {
+                    let pairs = tx.live_pairs::<Asset>(scan, &after)?;
+                    if pairs.is_empty() {
+                        return Ok(false);
+                    }
+                    let mut records = Vec::new();
+                    for (parent, video) in pairs {
+                        after.clone_from(&parent.id);
+                        let key = AssetKey {
+                            provider: Provider::Immich,
+                            scope: session.scope.clone(),
+                            asset_id: parent.id.clone(),
+                        };
+                        let Some(mut stored) = tx.read().asset(&key)? else {
+                            continue;
+                        };
+                        if stored.inventory_complete
+                            || !tx.scan_seen(scan, &parent.id)?
+                            || !tx.scan_seen(scan, &video.id)?
+                        {
+                            continue;
+                        }
+                        if !parent.complete_live(&mut stored, &video) {
+                            continue;
+                        }
+                        records.push(stored);
+                    }
+
+                    tx.scan_batch(scan, &records, &[])?;
+                    Ok(true)
+                })
+                .map_err(|_| STORAGE_ERROR)?
+                .value;
+            if !more {
+                return Ok(());
+            }
+        }
     }
 
     async fn hydrate_immich(
@@ -1007,20 +1105,16 @@ impl Runtime<'_> {
         now: f64,
         assets: &[Asset],
         scan: suwop_catalog::ScanId,
+        count: &mut usize,
     ) -> Result<(), String> {
-        let by_id: BTreeMap<_, _> = assets.iter().map(|a| (&a.id, a)).collect();
         let mut records = Vec::new();
-        let total = assets.len();
-        self.ctx.send_event(Event::FetchProgress {
-            status: format!("Immich の詳細を取得中: 0 / {total} 件"),
-        });
+        let mut completed = *count;
         let proofs = self.ordinary_selected.clone();
 
-        let mut completed = 0;
-        for batch in assets.chunks(512) {
-            let pending: Vec<_> = batch
+        {
+            let pending: Vec<_> = assets
                 .iter()
-                .map(|asset| self.refresh_immich_record(session, asset, &by_id))
+                .map(|asset| self.refresh_immich_record(session, asset))
                 .collect();
             let mut hydration = futures::stream::iter(pending).buffer_unordered(32);
             while let Some(result) = hydration.next().await {
@@ -1035,7 +1129,7 @@ impl Runtime<'_> {
                             .map_err(|_| crate::journal_store::ERROR)?;
                     }
                 }
-                if completed == 32 || completed % 512 == 0 {
+                if completed == 32 || completed == *count + assets.len() {
                     self.check_content_generation(&[])?;
                     self.catalog
                         .write(|tx| tx.scan_batch(scan, &records, &[]))
@@ -1061,43 +1155,20 @@ impl Runtime<'_> {
                         clear_count_progress: false,
                     });
                 }
-                if completed % 32 == 0 || completed == total {
+                if completed.is_multiple_of(32) || completed == *count + assets.len() {
                     self.ctx.send_event(Event::FetchProgress {
-                        status: format!("Immich の詳細を取得中: {completed} / {total} 件"),
+                        status: format!("Immich の詳細を取得中: {completed} 件"),
                     });
                 }
             }
         }
-        self.check_content_generation(&[])?;
-        if !records.is_empty() {
-            self.catalog
-                .write(|tx| tx.scan_batch(scan, &records, &[]))
-                .map_err(|_| STORAGE_ERROR)?;
-        }
-        self.finish_listing(
-            scan,
-            &suwop_catalog::ScanEnd::Full {
-                access: ScanAccess::Full,
-                scanned_at: now,
-                token: None,
-            },
-            false,
-        )
-        .map_err(|_| STORAGE_ERROR)?;
-        self.access.grant(&LibrarySnapshot {
-            provider: Provider::Immich,
-            scope: session.scope.clone(),
-            assets: Vec::new(),
-            access: ScanAccess::Full,
-            scanned_at: Some(now),
-        });
+        *count = completed;
         Ok(())
     }
     async fn refresh_immich_record(
         &self,
         session: &Session,
         asset: &Asset,
-        by_id: &BTreeMap<&String, &Asset>,
     ) -> Result<
         Option<(
             StoredAsset,
@@ -1152,12 +1223,7 @@ impl Runtime<'_> {
                 return Ok(None);
             }
         }
-        let companion = asset
-            .live_photo_video_id
-            .as_ref()
-            .and_then(|id| by_id.get(id).copied());
-        let record =
-            crate::provider::hydrate_immich(session, &self.read_io(), asset, companion).await?;
+        let record = crate::provider::hydrate_immich(session, &self.read_io(), asset).await?;
         Ok(Some((record, None)))
     }
     fn visibility(

@@ -69,6 +69,7 @@ struct Shell {
     reconciliation: Option<Value>,
     /// Native facts returned by the fake Immich inventory.
     remote_listing: Vec<Value>,
+    pages: std::collections::VecDeque<Value>,
 }
 impl Shell {
     fn new() -> Self {
@@ -121,6 +122,7 @@ impl Shell {
             observe_write: None,
             reconciliation: None,
             remote_listing: Vec::new(),
+            pages: std::collections::VecDeque::new(),
         }
     }
     fn handle(&mut self, operation: ShellOperation) -> Result<Value, ShellFailure> {
@@ -274,7 +276,9 @@ impl Shell {
                 json!([])
             }
         } else if request.url.ends_with("/search/metadata") {
-            json!({"assets":{"items":self.remote_listing,"nextCursor":null}})
+            self.pages.pop_front().unwrap_or_else(
+                || json!({"assets":{"items":self.remote_listing,"nextCursor":null}}),
+            )
         } else if request.method == "DELETE" {
             self.order.push("trash");
             self.deleted += 1;
@@ -2806,4 +2810,247 @@ mod catalog_refresh {
         assert_eq!(library.gallery()?.tiles.len(), 1);
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "scripts/perf/catalog_bench.py --refresh"]
+fn refresh_probe() -> Result<(), Box<dyn std::error::Error>> {
+    use suwop_core::app::{Model, Suwop};
+    let root = std::env::var("SUWOP_REFRESH_ROOT")?;
+    let port = std::env::var("SUWOP_REFRESH_PORT")?.parse::<u16>()?;
+    let catalog = suwop_catalog::Catalog::open(std::path::Path::new(&root))?;
+    catalog.write(|tx| tx.scope(Provider::Apple, "apple"))?;
+    let mut model = Model::with_catalog(catalog.clone());
+    model.ready = true;
+    let mut session = test_session("immich");
+    session.endpoint = format!("http://127.0.0.1:{port}/api");
+    model.session = Some(session);
+    let core = crux_core::Core::new_with(Suwop, model);
+    let client = ureq::Agent::new_with_defaults();
+    catalog.flush_fixture()?;
+    let barrier = |message: &str| -> std::io::Result<()> {
+        use std::io::Write;
+        writeln!(std::io::stdout(), "{message}")?;
+        std::io::stdin().read_line(&mut String::new())?;
+        Ok(())
+    };
+    barrier("READY")?;
+    let mut pending = std::collections::VecDeque::from(core.process_event(Event::Refresh {
+        permission: false,
+        now: 1_800_000_000.0,
+    }));
+    let mut files = 0;
+    while let Some(Effect::Io(mut req)) = pending.pop_front() {
+        let value = match &req.operation {
+            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: scope.clone(),
+                access: ScanAccess::Full,
+                scanned_at: None,
+                assets: vec![],
+            })?,
+            ShellOperation::Http(http) => {
+                let body = if http.url.ends_with("/search/metadata") {
+                    client
+                        .post(&http.url)
+                        .send_json(http.body.as_ref().ok_or("missing page")?)?
+                        .body_mut()
+                        .read_json::<Value>()?
+                } else if http.url.contains("/asset-files?") {
+                    files += 1;
+                    json!([])
+                } else {
+                    return Err("unexpected HTTP effect".into());
+                };
+                serde_json::to_value(HttpResponse {
+                    status: 200,
+                    body,
+                    path: None,
+                })?
+            }
+            _ => return Err("unexpected effect".into()),
+        };
+        pending.extend(core.resolve(
+            &mut req,
+            ShellResponse {
+                value: Some(value),
+                error: None,
+            },
+        )?);
+    }
+    assert_eq!(core.view().error, None);
+    assert_eq!(files, 100_000);
+    barrier("DONE")?;
+    assert!(
+        catalog
+            .read(|tx| tx.scope_rows(true))?
+            .iter()
+            .any(|s| s.provider == Provider::Immich && s.count == 100_000)
+    );
+    Ok(())
+}
+
+fn refresh_remote(shell: &mut Shell, core: &TestCore) -> Result<(), String> {
+    shell.run(
+        core,
+        Event::Refresh {
+            permission: false,
+            now: 10.0,
+        },
+    )
+}
+
+#[test]
+fn interrupted_listing_keeps_committed_pages_unavailable_until_next_complete_scan()
+-> Result<(), String> {
+    let core = core();
+    let mut shell = Shell::new();
+    shell.remote_listing = vec![shell.remote_asset()];
+    refresh_remote(&mut shell, &core)?;
+    let key = AssetKey {
+        provider: Provider::Immich,
+        scope: "immich".into(),
+        asset_id: ID.into(),
+    };
+    let mut changed = shell.remote_asset();
+    changed["isFavorite"] = json!(true);
+    shell.pages = [
+        json!({"assets":{"items":[changed],"nextCursor":"later"}}),
+        json!({"assets":{"items":[]}}),
+    ]
+    .into();
+    refresh_remote(&mut shell, &core)?;
+    assert!(core.view().error.is_some());
+    assert!(core.asset(&key)?.is_favorite);
+    assert!(
+        core.view()
+            .state
+            .snapshots
+            .iter()
+            .any(|s| s.provider == Provider::Immich && s.access == ScanAccess::Unavailable)
+    );
+    refresh_remote(&mut shell, &core)?;
+    assert!(core.view().error.is_none());
+    assert!(!core.asset(&key)?.is_favorite);
+    assert!(
+        core.view()
+            .state
+            .snapshots
+            .iter()
+            .any(|s| s.provider == Provider::Immich
+                && s.access == ScanAccess::Full
+                && s.assets.len() == 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn live_parent_and_video_match_across_pages_in_either_order_but_never_across_scans()
+-> Result<(), String> {
+    for reverse in [false, true] {
+        let core = core();
+        let mut shell = Shell::new();
+        let mut parent = shell.remote_asset();
+        let mut video = shell.remote_asset();
+        let id = "33333333-3333-4333-8333-333333333333";
+        shell.sidecar = true;
+        parent["livePhotoVideoId"] = json!(id);
+        parent["stack"] = json!({"id":OWNER,"primaryAssetId":ID,"assetCount":2});
+        video["id"] = json!(id);
+        video["type"] = json!("VIDEO");
+        video["originalFileName"] = json!("live.mov");
+        let (first, last) = if reverse {
+            (&video, &parent)
+        } else {
+            (&parent, &video)
+        };
+        shell.pages = [
+            json!({"assets":{"items":[first],"nextCursor":"more"}}),
+            json!({"assets":{"items":[last],"nextCursor":null}}),
+        ]
+        .into();
+        refresh_remote(&mut shell, &core)?;
+        let key = AssetKey {
+            provider: Provider::Immich,
+            scope: "immich".into(),
+            asset_id: ID.into(),
+        };
+        let record = core.asset(&key)?;
+        assert!(record.inventory_complete);
+        assert_eq!(record.resources[1].name, "live.mov");
+        assert_eq!(record.resources[2].role, ResourceRole::Auxiliary);
+        assert_eq!(
+            record
+                .immich_stack_membership
+                .ok_or("missing stack")?
+                .primary_asset_id,
+            ID
+        );
+        shell.remote_listing = vec![parent];
+        refresh_remote(&mut shell, &core)?;
+        assert!(!core.asset(&key)?.inventory_complete);
+    }
+    Ok(())
+}
+#[test]
+fn ordinary_image_and_its_former_video_are_no_longer_a_live_pair() -> Result<(), String> {
+    let core = core();
+    let mut shell = Shell::new();
+    let mut parent = shell.remote_asset();
+    let mut video = shell.remote_asset();
+    video["id"] = json!("33333333-3333-4333-8333-333333333333");
+    video["type"] = json!("VIDEO");
+    video["originalFileName"] = json!("live.mov");
+    parent["livePhotoVideoId"] = video["id"].clone();
+    shell.remote_listing = vec![parent, video.clone()];
+    let key = AssetKey {
+        provider: Provider::Immich,
+        scope: "immich".into(),
+        asset_id: ID.into(),
+    };
+    refresh_remote(&mut shell, &core)?;
+    let live = core.asset(&key)?;
+    assert!(live.inventory_complete);
+    assert_eq!(live.resources[1].role, ResourceRole::LiveVideo);
+
+    shell.remote_listing = vec![shell.remote_asset(), video];
+    refresh_remote(&mut shell, &core)?;
+    assert!(core.view().error.is_none());
+    let image = core.asset(&key)?;
+    assert!(image.inventory_complete);
+    assert!(
+        image
+            .resources
+            .iter()
+            .all(|r| r.role != ResourceRole::LiveVideo)
+    );
+    core.catalog
+        .write(|tx| {
+            let scope = tx.scope(Provider::Immich, "immich")?;
+            let scan = tx.begin_scan(scope)?;
+            assert_eq!(tx.live_pairs::<Value>(scan, "")?, []);
+            tx.cancel_scan(scan)
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn repeated_immich_page_does_not_rewrite_photos() -> Result<(), String> {
+    let core = core();
+    let mut shell = Shell::new();
+    let asset = shell.remote_asset();
+    shell.pages = [
+        json!({"assets":{"items":[asset],"nextCursor":"more"}}),
+        json!({"assets":{"items":[asset],"nextCursor":null}}),
+    ]
+    .into();
+    let before = core.catalog.seq();
+    refresh_remote(&mut shell, &core)?;
+    assert!(core.view().error.is_none());
+    let suwop_catalog::Changes::Since(_, changes) = core.catalog.changes_since(before) else {
+        return Err("missing changes".into());
+    };
+    assert_eq!(changes.iter().filter(|c| !c.photos.is_empty()).count(), 1);
+    Ok(())
 }

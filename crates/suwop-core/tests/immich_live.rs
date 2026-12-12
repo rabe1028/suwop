@@ -193,7 +193,11 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs_f64();
-    let assets = session.list(ctx, now).await?;
+    let mut pages = suwop_core::immich::ListingPages::new(now);
+    let mut assets = Vec::new();
+    while let Some(page) = session.listing_page(ctx, &mut pages).await? {
+        assets.extend(page);
+    }
     let snapshot = LibrarySnapshot {
         assets: assets
             .iter()
@@ -283,7 +287,11 @@ async fn wait_for(
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_secs_f64();
-        let assets = session.list(ctx, now).await?;
+        let mut pages = suwop_core::immich::ListingPages::new(now);
+        let mut assets = Vec::new();
+        while let Some(page) = session.listing_page(ctx, &mut pages).await? {
+            assets.extend(page);
+        }
         if ids
             .iter()
             .all(|id| assets.iter().any(|a| &a.id == id) == present)
