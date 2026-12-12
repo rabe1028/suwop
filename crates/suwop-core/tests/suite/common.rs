@@ -46,24 +46,24 @@ pub(super) fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapsho
 
 use std::sync::Arc;
 use suwop_catalog::Catalog;
-use suwop_core::app::{Model, SavedLibrary, Suwop};
+use suwop_core::app::{CatalogFixture, TestApp, TestLibrary};
 
 pub(super) struct TestCore {
-    core: crux_core::Core<Suwop>,
-    pub commits: std::sync::Arc<std::sync::Mutex<Vec<SavedLibrary>>>,
+    core: crux_core::Core<TestApp>,
+    pub commits: std::sync::Arc<std::sync::Mutex<Vec<CatalogFixture>>>,
     pub catalog: Arc<Catalog>,
     pub access: suwop_core::session::SessionAccess,
     pub apple_generation: Arc<std::sync::atomic::AtomicU64>,
 }
 impl std::ops::Deref for TestCore {
-    type Target = crux_core::Core<Suwop>;
+    type Target = crux_core::Core<TestApp>;
     fn deref(&self) -> &Self::Target {
         &self.core
     }
 }
 impl TestCore {
     #[expect(clippy::expect_used, reason = "catalog fixture")]
-    pub fn catalog_only(mut model: Model) -> Self {
+    pub fn catalog_only(mut model: TestLibrary) -> Self {
         let state = std::mem::take(&mut model.state);
         let mut fixture = suwop_catalog::fixture::CatalogFixture::new();
         for s in &state.snapshots {
@@ -82,49 +82,24 @@ impl TestCore {
                 tx.set_apple_gate(true)
             })
             .expect("roster");
-        let mut fresh = Model::with_catalog(catalog);
+        let mut fresh = TestLibrary::with_catalog(catalog);
         fresh.ready = true;
-        fresh.session = model.session;
+        fresh.session = model.model.session;
         for s in &state.snapshots {
             fresh.access.grant(s);
         }
-        Self::resume(Suwop, fresh)
+        Self::resume(TestApp, fresh)
     }
     #[expect(clippy::expect_used, reason = "fixture setup")]
-    pub fn new_with(app: Suwop, model: Model) -> Self {
+    pub fn new_with(app: TestApp, model: TestLibrary) -> Self {
         grant_unique(&model);
-        model
-            .catalog
-            .write(|tx| {
-                tx.put_connections(&model.state)?;
-                if let Some(clipboard)=&model.state.edit_clipboard {tx.put_kv("edit.clipboard",clipboard,None)?;}
-                if let Some(trash)=&model.state.trash {
-                    let scope=tx.scope(Provider::Immich,&trash.scope)?;
-                    for item in &trash.items {tx.append_trash(scope,&item.identity.key.asset_id,item)?;}
-                    if trash.verified{model.access.set_verified_trash(Some(trash.scope.clone()));}
-                }
-                for snapshot in &model.state.snapshots {
-                    let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
-                    tx.upsert_assets(scope, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
-                    if snapshot.provider == Provider::Apple {
-                        tx.set_apple_gate(snapshot.access != ScanAccess::Unavailable)?;
-                    }
-                }
-                if !model.state.apple_scope.is_empty() && tx.read().kv::<String>("apple.scope")?.is_none(){tx.put_kv("apple.scope",&model.state.apple_scope,None)?;}
-                macro_rules! seed {($($field:ident),*)=>{$(for row in &model.state.$field{tx.fixture_journal(row)?;})*}}
-                seed!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports,pending_trash,pending_apple_trash);
-                for receipt in &model.state.receipts {
-                    tx.fixture_receipt(receipt)?;
-                }
-                Ok(())
-            })
-            .expect("seed catalog");
+        model.state.install(&model).expect("seed catalog");
         Self::resume(app, model)
     }
     #[expect(clippy::expect_used, reason = "fixture snapshot")]
-    pub fn resume(app: Suwop, model: Model) -> Self {
+    pub fn resume(app: TestApp, mut model: TestLibrary) -> Self {
         grant_unique(&model);
-        let state = model.state.clone();
+        let state = std::mem::take(&mut model.state);
         let commits = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = commits.clone();
         let weak = Arc::downgrade(&model.catalog);
@@ -152,7 +127,7 @@ impl TestCore {
             core: crux_core::Core::new_with(app, model),
         }
     }
-    pub fn commits(&self) -> Vec<SavedLibrary> {
+    pub fn commits(&self) -> Vec<CatalogFixture> {
         self.commits
             .lock()
             .map_or_default(|mut s| std::mem::take(&mut *s))
@@ -208,7 +183,7 @@ impl TestCore {
 
 pub(super) fn read_journals(
     c: &Catalog,
-    s: &mut SavedLibrary,
+    s: &mut CatalogFixture,
 ) -> Result<(), suwop_catalog::StoreError> {
     c.read(|tx|{
         for snapshot in &mut s.snapshots{
@@ -222,43 +197,14 @@ pub(super) fn read_journals(
     })
 }
 
-#[expect(clippy::expect_used, reason = "fixture setup")]
-pub(super) fn seeded_test_core(app: Suwop, model: Model) -> TestCore {
-    let s = &model.state;
-    grant_unique(&model);
-    model
-        .catalog
-        .write(|tx| {
-            if !s.apple_scope.is_empty() && tx.read().kv::<String>("apple.scope")?.is_none() {
-                tx.put_kv("apple.scope", &s.apple_scope, None)?;
-            }
-            tx.put_connections(s)?;
-            for row in &s.protected_entries {
-                tx.fixture_journal(row)?;
-            }
-            for snapshot in &s.snapshots {
-                let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
-                tx.upsert_assets(scope, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
-                if snapshot.provider == Provider::Apple {
-                    tx.set_apple_gate(snapshot.access != ScanAccess::Unavailable)?;
-                }
-            }
-            for row in &s.pending_apple_trash {
-                tx.fixture_journal(row)?;
-            }
-            for row in &s.pending_trash {
-                tx.fixture_journal(row)?;
-            }
-            Ok(())
-        })
-        .expect("seed workflow records");
-    TestCore::resume(app, model)
+pub(super) fn seeded_test_core(app: TestApp, model: TestLibrary) -> TestCore {
+    TestCore::new_with(app, model)
 }
-pub(super) fn seeded_core(app: Suwop, model: Model) -> crux_core::Core<Suwop> {
+pub(super) fn seeded_core(app: TestApp, model: TestLibrary) -> crux_core::Core<TestApp> {
     seeded_test_core(app, model).core
 }
 
-fn grant_unique(model: &Model) {
+fn grant_unique(model: &TestLibrary) {
     for s in &model.state.snapshots {
         if model
             .state
@@ -280,7 +226,7 @@ fn grant_unique(model: &Model) {
 }
 
 #[expect(clippy::expect_used, reason = "fixture")]
-pub(super) fn preview_catalog(state: &SavedLibrary, key: &AssetKey) -> Arc<Catalog> {
+pub(super) fn preview_catalog(state: &CatalogFixture, key: &AssetKey) -> Arc<Catalog> {
     let c = Catalog::open_temp().expect("catalog");
     c.write(|tx| {
         tx.put_kv("apple.scope", &state.apple_scope, None)?;

@@ -2,7 +2,7 @@ use super::{JournalChange, Runtime};
 use crate::{
     amazon::{Connection, UploadRecord, UploadRecordPhase},
     app::{Event, ShellOperation, io},
-    domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess},
+    domain::{AssetKey, Provider},
     provider::{AmazonBackend, CatalogListing, ListRequest, ListResult},
     transport::OrdinarySessionGuard,
 };
@@ -166,7 +166,7 @@ impl Runtime<'_> {
                 .await;
             return Err("再接続するAmazon Photosのアカウントが違います。元のアカウントでログインしてください。".into());
         }
-        let old = self.state.clone();
+        let old = self.roster.clone();
         let scope = connection.scope.clone();
         let active = self
             .roster
@@ -182,10 +182,9 @@ impl Runtime<'_> {
         if replace_active || active.as_ref().is_none_or(|previous| previous == &scope) {
             self.roster.amazon_connection = Some(connection);
         }
-        self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
         self.invalidate_amazon_scope(&scope);
-        if let Err(error) = self.save_roster() {
-            self.state = old;
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Amazon)) {
+            self.roster = old;
             // A failed response can follow a committed save. Preserve both
             // credentials so a restart can use whichever settings are durable.
             return Err(error);
@@ -216,12 +215,6 @@ impl Runtime<'_> {
         self.roster
             .connection_names
             .retain(|entry| entry.key.provider != Provider::Amazon || entry.key.scope != scope);
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
-        self.state
-            .albums
-            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
     }
 
     /// A connected account without a current inventory is Unavailable, never
@@ -234,25 +227,6 @@ impl Runtime<'_> {
 
     fn invalidate_amazon_scope(&mut self, scope: &str) {
         self.access.invalidate_scope(Provider::Amazon, scope);
-        let mut found = false;
-        for snapshot in self
-            .state
-            .snapshots
-            .iter_mut()
-            .filter(|s| s.provider == Provider::Amazon && s.scope == scope)
-        {
-            snapshot.access = ScanAccess::Unavailable;
-            found = true;
-        }
-        if !found {
-            self.state.snapshots.push(LibrarySnapshot {
-                provider: Provider::Amazon,
-                scope: scope.into(),
-                assets: vec![],
-                access: ScanAccess::Unavailable,
-                scanned_at: None,
-            });
-        }
     }
 
     /// Remove a login reference that was never durably adopted. A credential
@@ -292,7 +266,7 @@ impl Runtime<'_> {
         scope: &str,
     ) -> Result<String, String> {
         let connection = self.amazon_connection_for_scope(scope)?.clone();
-        let old = self.state.clone();
+        let old = self.roster.clone();
         self.forget_amazon_connection(scope);
         if self
             .roster
@@ -302,8 +276,8 @@ impl Runtime<'_> {
         {
             self.roster.amazon_connection = None;
         }
-        if let Err(error) = self.save_roster() {
-            self.state = old;
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Amazon)) {
+            self.roster = old;
             return Err(error);
         }
         self.discard_provisional_amazon_credential(&connection.credential_id)
@@ -350,7 +324,7 @@ impl Runtime<'_> {
         };
         let (mut snapshot, warning) = listing.into_snapshot();
         self.preserve_original_fingerprints(&mut snapshot.assets);
-        self.replace(snapshot, now)?;
+        self.replace(&snapshot, now)?;
         Ok(warning)
     }
 

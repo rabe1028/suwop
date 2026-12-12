@@ -2,7 +2,7 @@
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{Model, Suwop},
+    app::{TestApp, TestLibrary},
     domain::{AssetKey, Provider},
     immich_locked::Secret,
     protection::ProtectionScenePhase,
@@ -94,14 +94,17 @@ fn start<'a>(
     agent: &'a ureq::Agent,
     fixture: &'a Fixture,
     directory: &'a Path,
-) -> Result<(Core<Suwop>, Shell<'a>, Value), String> {
+) -> Result<(Core<TestApp>, Shell<'a>, Value), String> {
     let session = &fixture.elevated.ordinary;
     let raw = selected_recovery::legacy(&fixture.key(&fixture.parent), session, "applied")?;
     let core = Core::new_with(
-        Suwop,
-        Model {
-            session: Some(session.clone()),
-            ..Model::default()
+        TestApp,
+        TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                session: Some(session.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut host = Shell::new(agent, fixture, directory, raw);
@@ -125,7 +128,7 @@ fn start<'a>(
     write_json(&directory.join("journal-before.json"), &journal)?;
     Ok((core, host, journal))
 }
-fn authenticate(host: &mut Shell<'_>, core: &Core<Suwop>, grant: &str) -> Result<(), String> {
+fn authenticate(host: &mut Shell<'_>, core: &Core<TestApp>, grant: &str) -> Result<(), String> {
     host.phase = Phase::Authenticate;
     host.run(
         core,
@@ -154,7 +157,7 @@ fn authenticate(host: &mut Shell<'_>, core: &Core<Suwop>, grant: &str) -> Result
     Ok(())
 }
 fn request(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     selected: &str,
     grant: &str,
     request: &str,
@@ -176,7 +179,7 @@ fn request(
 }
 fn positive(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     selected: &str,
     grant: &str,
     request_id: &str,
@@ -221,7 +224,7 @@ fn positive(
     assert_eq!(host.stage_count(), 0);
     Ok(())
 }
-fn close(host: &mut Shell<'_>, core: &Core<Suwop>) -> Result<(), String> {
+fn close(host: &mut Shell<'_>, core: &Core<TestApp>) -> Result<(), String> {
     host.run(core, Event::CloseImmichLocked)?;
     assert!(core.view().immich_locked_view.video.is_none());
     Ok(())
@@ -244,7 +247,7 @@ fn synthetic_absence(agent: &ureq::Agent, fixture: &Fixture, root: &Path) -> Res
 
 fn deny_ordinary(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     selected: &str,
     journal: &Value,
 ) -> Result<(), String> {

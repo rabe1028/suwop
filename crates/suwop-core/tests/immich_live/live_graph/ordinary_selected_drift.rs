@@ -9,7 +9,7 @@ enum Point {
 }
 pub(super) fn exercise(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     agent: &ureq::Agent,
     fixture: &Fixture,
     directory: &Path,
@@ -112,7 +112,7 @@ pub(super) fn exercise(
 }
 fn hold(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     point: Point,
     parent: &str,
 ) -> Result<Effect, String> {

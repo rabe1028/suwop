@@ -131,15 +131,15 @@ mod fixture {
     }
 }
 use super::*;
-use crate::app::{ConnectionSettings, Effect, Event, SavedLibrary, ShellResponse};
+use crate::app::{CatalogFixture, ConnectionSettings, Effect, Event, ShellResponse};
 use crux_core::Command;
 use serde_json::json;
 use std::sync::Mutex;
 fn scope() -> String {
     format!("https://fixture.invalid/api#{}", fixture::id(9000))
 }
-fn model(shared: bool) -> Result<Model, String> {
-    let state = SavedLibrary {
+fn model(shared: bool) -> Result<crate::app::TestLibrary, String> {
+    let state = CatalogFixture {
         schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
         connection: Some(ConnectionSettings {
             address: "https://fixture.invalid".into(),
@@ -160,9 +160,9 @@ fn model(shared: bool) -> Result<Model, String> {
             },
         }],
         immich_live_operations: vec![fixture::batch(shared, 0)?],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let model = Model::default();
+    let model = crate::app::TestLibrary::default();
     model
         .catalog
         .write(|tx| {
@@ -171,23 +171,25 @@ fn model(shared: bool) -> Result<Model, String> {
             Ok(())
         })
         .map_err(|_| "fixture")?;
-    Ok(Model {
+    Ok(crate::app::TestLibrary {
         state,
-        session: Some(Session {
-            ordinary_content_guard: None,
-            ordinary_content_context: None,
-            endpoint: "https://fixture.invalid/api".into(),
-            key: "synthetic-only".into(),
-            user_id: fixture::id(9000),
-            scope: scope(),
-            version: crate::immich::Version {
-                major: 3,
-                minor: 2,
-                patch: 4,
-            },
-        }),
-        ready: true,
-        ..model
+        model: crate::app::Model {
+            session: Some(Session {
+                ordinary_content_guard: None,
+                ordinary_content_context: None,
+                endpoint: "https://fixture.invalid/api".into(),
+                key: "synthetic-only".into(),
+                user_id: fixture::id(9000),
+                scope: scope(),
+                version: crate::immich::Version {
+                    major: 3,
+                    minor: 2,
+                    patch: 4,
+                },
+            }),
+            ready: true,
+            ..model.model
+        },
     })
 }
 fn raw(id: &str, parent_visibility: &str) -> Value {
@@ -255,7 +257,7 @@ fn drive(
         .ok_or("no result")?;
     Ok((value, count))
 }
-fn capture(model: &Model, epoch: Arc<AtomicU64>) -> Result<Request, String> {
+fn capture(model: &crate::app::TestLibrary, epoch: Arc<AtomicU64>) -> Result<Request, String> {
     Request::capture(model, &fixture::key(1), epoch, 0)
 }
 #[test]
@@ -461,7 +463,7 @@ fn independent_locked_pair_in_same_batch_is_never_read_or_published() -> Result<
     batch.steps.extend(other.steps);
     batch.intent.digest = super::super::intent_digest(&batch.intent)?;
     super::super::validate_library(&model.state)?;
-    let mut fresh = Model::with_catalog(
+    let mut fresh = crate::app::TestLibrary::with_catalog(
         suwop_catalog::fixture::CatalogFixture::new()
             .build()
             .map_err(|_| "catalog")?,

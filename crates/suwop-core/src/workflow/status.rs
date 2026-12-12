@@ -142,6 +142,8 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::BrowseAlbumCandidates { .. }
         | Event::ToggleGalleryPhoto { .. }
         | Event::SelectGalleryPhotos { .. }
+        | Event::ApplySelection { .. }
+        | Event::ChangeSelection { .. }
         | Event::ClearGallerySelection
         | Event::BrowseOrganizationPeople
         | Event::OrganizationPeopleFinished { .. }

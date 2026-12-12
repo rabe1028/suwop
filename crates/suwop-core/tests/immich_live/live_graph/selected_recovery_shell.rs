@@ -67,7 +67,7 @@ impl<'a> RecoveryShell<'a> {
     }
     pub fn authenticate(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         email: &str,
         grant: &str,
     ) -> Result<(), String> {
@@ -86,7 +86,7 @@ impl<'a> RecoveryShell<'a> {
         );
         Ok(())
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let mut effects = core.process_event(event);
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);

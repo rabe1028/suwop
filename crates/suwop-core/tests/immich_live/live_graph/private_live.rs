@@ -2,7 +2,7 @@
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{ConnectionSettings, Model, Suwop},
+    app::{ConnectionSettings, TestApp, TestLibrary},
     immich_locked::{Secret, live::*},
     protection::ProtectionScenePhase,
 };
@@ -95,8 +95,8 @@ fn start<'a>(
     agent: &'a ureq::Agent,
     fixture: &'a Fixture,
     directory: &'a Path,
-) -> Result<(Core<Suwop>, Shell<'a>), String> {
-    let state = SavedLibrary {
+) -> Result<(Core<TestApp>, Shell<'a>), String> {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         connection: Some(ConnectionSettings {
             address: fixture.elevated.ordinary.endpoint.clone(),
@@ -112,17 +112,16 @@ fn start<'a>(
             },
             version: fixture.elevated.ordinary.version.clone(),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            state: state.clone(),
+    let core = crate::seeded_core(TestLibrary {
+        state: state.clone(),
+        model: suwop_core::app::Model {
             session: Some(fixture.elevated.ordinary.clone()),
             ready: true,
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    );
+    });
     let mut host = Shell::new(
         agent,
         fixture,

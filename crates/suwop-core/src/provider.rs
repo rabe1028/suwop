@@ -259,8 +259,6 @@ pub(crate) trait OriginalImport: Send + Sync {
     fn scope(&self) -> &str;
     /// Whether verified copies here may complete an explicit Move.
     fn supports_move(&self) -> bool;
-    /// Verified copies are published as a Limited view until the next refresh.
-    fn publishes_copies(&self) -> bool;
     /// Admission before any export, journal or write.
     fn admit(&self, window: &dyn ImportWindow, keys: &[AssetKey]) -> Result<(), String>;
     fn import<'a>(

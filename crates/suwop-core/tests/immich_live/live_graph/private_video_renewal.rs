@@ -1,6 +1,6 @@
 //! Actual server heartbeat identity/status; native CAS and preparation remain explicit mocks.
 use super::*;
-fn hold_read(host: &mut Shell<'_>, core: &Core<Suwop>) -> Result<Effect, String> {
+fn hold_read(host: &mut Shell<'_>, core: &Core<TestApp>) -> Result<Effect, String> {
     while !host.pending.is_empty() {
         let effect = host.pending.remove(0);
         let Effect::Io(native) = &effect;

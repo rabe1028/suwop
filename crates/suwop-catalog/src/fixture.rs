@@ -30,13 +30,7 @@ impl CatalogFixture {
         let c = Catalog::open_temp()?;
         c.write(|tx| {
             for s in self.snapshots {
-                let scope = tx.scope(s.provider, &s.scope)?;
-                tx.db.execute(
-                    "UPDATE scope SET access=?,scanned_at=? WHERE id=?",
-                    params![s.access as i64, s.scanned_at, scope.0],
-                )?;
-                tx.upsert_assets(scope, &s.assets, Upsert::Verified)?;
-                tx.set_full_access(scope, s.access == crate::model::ScanAccess::Full)?;
+                tx.fixture_snapshot(&s)?;
             }
             for r in &self.receipts {
                 tx.fixture_receipt(r)?;
@@ -47,6 +41,16 @@ impl CatalogFixture {
     }
 }
 impl WriteTx<'_> {
+    pub fn fixture_snapshot(&mut self, s: &LibrarySnapshot) -> Result<()> {
+        let scope = self.scope(s.provider, &s.scope)?;
+        self.db.execute(
+            "UPDATE scope SET access=?,scanned_at=? WHERE id=?",
+            params![s.access as i64, s.scanned_at, scope.0],
+        )?;
+        self.upsert_assets(scope, &s.assets, Upsert::Verified)?;
+        self.set_full_access(scope, s.access == crate::model::ScanAccess::Full)?;
+        Ok(())
+    }
     pub fn fixture_receipt(&mut self, r: &TransferReceipt) -> Result<()> {
         self.store_receipt(r, 1, self.attempt()?)
     }
@@ -66,6 +70,14 @@ impl WriteTx<'_> {
     }
 }
 impl ReadTx<'_> {
+    pub fn fixture_assets(&self, scope: crate::ScopeId) -> Result<Vec<crate::model::StoredAsset>> {
+        self.db
+            .prepare_cached("SELECT pk FROM asset WHERE scope_id=? ORDER BY pk LIMIT 512")?
+            .query_map([scope.0], |row| row.get::<_, i64>(0))?
+            .map(|pk| assets::load(self.db, pk?))
+            .collect()
+    }
+
     pub fn asset_pk(&self, key: &AssetKey) -> Result<AssetPk> {
         assets::lookup(self.db, key)?
             .map(AssetPk)

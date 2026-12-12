@@ -41,7 +41,7 @@ fn real_selected_video_pin_writes_preserve_nonselected_native_graph_and_original
 }
 fn authorize_video(
     shell: &mut LiveVisibilityShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     fixture: &Fixture,
 ) -> Result<(), String> {
     shell.run(

@@ -39,7 +39,7 @@ use crate::{
     privacy::PublishedLibrary,
 };
 pub(super) fn roster(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<PublishedLibrary> {
-    let state = tx.connections::<crate::app::SavedLibrary>()?;
+    let state = tx.connections::<crate::workflow::roster::Roster>()?;
     let (current, full) = masks(tx, s)?;
     let snapshots = tx
         .scope_headers()?

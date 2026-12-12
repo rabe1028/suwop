@@ -274,18 +274,7 @@ impl Runtime<'_> {
         if !record.source_keys.is_empty() {
             self.check_content_keys(&record.source_keys)?;
         }
-        let previous_snapshots = self.state.snapshots.clone();
-        self.publish_copies(
-            record.destination,
-            &record.destination_scope,
-            assets,
-            record.created_at,
-        );
-        if let Err(error) = self.save_import_assets(record, assets) {
-            self.state.snapshots = previous_snapshots;
-            return Err(error);
-        }
-        Ok(())
+        self.save_import_assets(record, assets)
     }
 
     async fn submit_import(

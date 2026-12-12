@@ -6,7 +6,7 @@ use std::{
     ffi::{CStr, CString},
 };
 use suwop_core::{
-    app::{ConnectionSettings, Model, SavedLibrary},
+    app::{CatalogFixture, ConnectionSettings, Model},
     domain::{AppleVisibility, AssetKey, ImmichStackState, Provider, StoredAsset},
     immich::{Session, Version},
 };
@@ -20,14 +20,14 @@ impl Drop for Handle {
         suwop_drop(self.0);
     }
 }
-fn fixture() -> Result<SavedLibrary, String> {
+fn fixture() -> Result<CatalogFixture, String> {
     let corpus: Value = serde_json::from_str(include_str!(
         "../../suwop-core/tests/fixtures/live-journal-wire.json"
     ))
     .map_err(|e| e.to_string())?;
     serde_json::from_value(corpus["validStates"][0]["library"].clone()).map_err(|e| e.to_string())
 }
-fn install(model: Model, state: SavedLibrary) -> Result<Handle, String> {
+fn install(model: Model, state: CatalogFixture) -> Result<Handle, String> {
     let batch = state
         .immich_live_operations
         .first()
@@ -62,7 +62,6 @@ fn install(model: Model, state: SavedLibrary) -> Result<Handle, String> {
         .write(|tx| tx.put_connections(&state))
         .map_err(|e| e.to_string())?;
     register_core(Model {
-        state,
         session: Some(session),
         ready: true,
         ..model

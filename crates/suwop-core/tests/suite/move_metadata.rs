@@ -2,7 +2,7 @@
 use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, TransferBundle, TransferFile,
         TransferIntent, TransferPhase, TransferReceipt, apple_import_plan, verify_destination,
@@ -139,7 +139,7 @@ fn replay_core(
         access: ScanAccess::Full,
         scanned_at: Some(20.0),
     };
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         receipts: vec![receipt],
@@ -147,29 +147,31 @@ fn replay_core(
             snapshot(Provider::Immich, source.assets.clone()),
             snapshot(Provider::Apple, destination.assets.clone()),
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let photos = suwop_core::domain::catalog(&state.snapshots, &state.receipts);
     assert_eq!(photos.len(), 1, "normal UI can select this complete group");
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://test.invalid/api".into(),
-                key: "test".into(),
-                user_id: OWNER.into(),
-                scope: "immich".into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://test.invalid/api".into(),
+                    key: "test".into(),
+                    user_id: OWNER.into(),
+                    scope: "immich".into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }

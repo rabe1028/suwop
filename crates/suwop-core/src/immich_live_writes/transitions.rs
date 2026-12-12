@@ -2,9 +2,9 @@
 //! The future executor must additionally own the exact runtime cursor, fresh
 //! contract/pair authority and private response/no-submission/JOIN witnesses.
 use super::{Batch, Outcome, Validation, require, validate_library};
-use crate::app::SavedLibrary;
+use crate::v6::Rows;
 
-pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Validation {
+pub fn validate_transition(before: &Rows, after: &Rows) -> Validation {
     require(
         before.schema_version == super::CURRENT_SCHEMA_VERSION
             && after.schema_version == super::CURRENT_SCHEMA_VERSION,
@@ -16,6 +16,14 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
         &before.metadata_operations,
         &after.metadata_operations,
     )?;
+    validate_live_transition(&before.into(), &after.into())
+}
+pub(super) fn validate_live_transition(
+    before: &super::LiveRows,
+    after: &super::LiveRows,
+) -> Validation {
+    super::validate::validate_live(before)?;
+    super::validate::validate_live(after)?;
     require(
         after.immich_live_operations.len() >= before.immich_live_operations.len()
             && after
@@ -30,7 +38,10 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
     {
         if changed_outcome(old, new)? {
             outcome_changes += 1;
-            require(outcome_changes <= 1 && super::original_continuation_open(before, &old.id))?;
+            require(
+                outcome_changes <= 1
+                    && super::references::original_continuation_open(before, &old.id),
+            )?;
         }
     }
     if outcome_changes != 0 {

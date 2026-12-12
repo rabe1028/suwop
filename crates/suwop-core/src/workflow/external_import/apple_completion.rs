@@ -56,7 +56,6 @@ impl Runtime<'_> {
         // items still use the original generation and cannot acquire new writes.
         self.access
             .invalidate_scope(Provider::Apple, &self.roster.apple_scope);
-        crate::app::invalidate_apple(&mut self.state);
         self.save_import(record)
     }
 }

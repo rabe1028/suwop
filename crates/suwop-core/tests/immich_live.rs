@@ -6,7 +6,7 @@ use suwop_core::staged_image::{
     StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
 };
 use suwop_core::{
-    app::{Context, Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
+    app::{CatalogFixture, Context, Effect, Event, ShellOperation, ShellResponse},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         StoredAsset, TransferFile,
@@ -35,7 +35,7 @@ fn real_immich_upload_gps_list_download_stack_sidecar_and_trash() -> Result<(), 
         let result = Box::pin(exercise(&ctx, &address, &key, &directory)).await;
         ctx.send_event(Event::Finished {
             preview_to_select: None,
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),
@@ -194,17 +194,29 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
         .map_err(|e| e.to_string())?
         .as_secs_f64();
     let assets = session.list(ctx, now).await?;
-    let state = SavedLibrary {
-        schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-        apple_scope: "unused-test-library".into(),
-        snapshots: vec![LibrarySnapshot {
-            assets: assets
-                .iter()
-                .map(|asset| asset.record(&session.scope, None, None))
-                .collect(),
-            ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), now)
-        }],
-        ..SavedLibrary::default()
+    let snapshot = LibrarySnapshot {
+        assets: assets
+            .iter()
+            .map(|asset| asset.record(&session.scope, None, None))
+            .collect(),
+        ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), now)
+    };
+    let catalog = suwop_catalog::fixture::CatalogFixture::new()
+        .snapshot(snapshot.clone())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut model = suwop_core::app::Model::with_catalog(catalog.clone());
+    model.ready = true;
+    model.access.grant(&snapshot);
+    model.session = Some(session.clone());
+    let no_pending = || {
+        catalog
+            .read(|tx| {
+                Ok(tx
+                    .journal_in_flight::<suwop_core::trash::TrashOperation>()?
+                    .is_empty())
+            })
+            .map_err(|e| e.to_string())
     };
     let keys: Vec<_> = ids
         .iter()
@@ -221,33 +233,25 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
             action: TrashAction::Trash,
             id: "10000000-0000-4000-8000-000000000001".into(),
         },
-        state,
-        Some(session.clone()),
+        &model,
     )
     .await;
     if let Some(error) = trashed.error {
         return Err(error);
     }
-    assert!(trashed.state.pending_trash.is_empty());
+    assert!(no_pending()?);
     wait_for(ctx, session, ids, false).await?;
-    let listed = suwop_core::workflow::run(
-        ctx,
-        Event::RefreshTrash { now: now + 300.0 },
-        trashed.state,
-        Some(session.clone()),
-    )
-    .await;
+    let listed =
+        suwop_core::workflow::run(ctx, Event::RefreshTrash { now: now + 300.0 }, &model).await;
     if let Some(error) = listed.error {
         return Err(error);
     }
-    let deleted = listed.state.trash.as_ref().ok_or("trash list missing")?;
-    assert!(
-        deleted.verified
-            && ids.iter().all(|id| deleted
-                .items
-                .iter()
-                .any(|item| item.identity.key.asset_id == *id))
-    );
+    for key in &keys {
+        let item = catalog
+            .read(|tx| tx.trash_item::<suwop_core::trash::TrashItem>(key))
+            .map_err(|e| e.to_string())?;
+        assert_eq!(item.identity.key, *key);
+    }
     let restored = suwop_core::workflow::run(
         ctx,
         Event::ChangeTrash {
@@ -255,14 +259,13 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
             action: TrashAction::Restore,
             id: "10000000-0000-4000-8000-000000000002".into(),
         },
-        listed.state,
-        Some(session.clone()),
+        &model,
     )
     .await;
     if let Some(error) = restored.error {
         return Err(error);
     }
-    assert!(restored.state.pending_trash.is_empty());
+    assert!(no_pending()?);
     wait_for(ctx, session, ids, true).await?;
     // Keep the fixture cleanup behavior, after proving the user-facing round trip.
     session.trash(ctx, ids).await?;
@@ -1031,10 +1034,9 @@ fn real_dedicated_pin_session_locked_read_and_local_close() -> Result<(), String
     std::fs::remove_dir_all(directory).map_err(|e| e.to_string())?;
     Ok(())
 }
-fn live_locked_core(session: Session) -> crux_core::Core<suwop_core::app::Suwop> {
-    use crux_core::Core;
-    use suwop_core::app::{ConnectionSettings, Model, Suwop};
-    let state = SavedLibrary {
+fn live_locked_core(session: Session) -> crux_core::Core<suwop_core::app::TestApp> {
+    use suwop_core::app::{ConnectionSettings, TestLibrary};
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -1051,17 +1053,16 @@ fn live_locked_core(session: Session) -> crux_core::Core<suwop_core::app::Suwop>
             },
             version: session.version.clone(),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    Core::new_with(
-        Suwop,
-        Model {
-            state,
+    crate::seeded_core(TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             session: Some(session),
             ready: true,
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    )
+    })
 }
 fn live_locked_setup(
     agent: &ureq::Agent,
@@ -1095,7 +1096,7 @@ fn live_locked_setup(
             ),
         };
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session,
             status,
             error,
@@ -1242,7 +1243,7 @@ async fn prepare_locked_fixture(
     Ok((session, id))
 }
 fn live_locked_run(
-    core: &crux_core::Core<suwop_core::app::Suwop>,
+    core: &crux_core::Core<suwop_core::app::TestApp>,
     agent: &ureq::Agent,
     event: Event,
     directory: &Path,
@@ -1324,3 +1325,15 @@ mod external_import;
 
 #[path = "immich_live/organization_people.rs"]
 mod organization_people;
+
+#[expect(clippy::expect_used, reason = "catalog fixture")]
+fn seeded_core(
+    mut library: suwop_core::app::TestLibrary,
+) -> crux_core::Core<suwop_core::app::TestApp> {
+    let rows = std::mem::take(&mut library.state);
+    rows.install(&library).expect("seed live catalog");
+    for snapshot in &rows.snapshots {
+        library.access.grant(snapshot);
+    }
+    crux_core::Core::new_with(suwop_core::app::TestApp, library)
+}

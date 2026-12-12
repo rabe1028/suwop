@@ -29,7 +29,7 @@ impl Runtime<'_> {
 mod selected_read_resume_tests {
     use super::*;
     use crate::{
-        app::{Effect, Event, SavedLibrary},
+        app::{CatalogFixture, Effect, Event},
         domain::{
             AppleVisibility, FileSignature, LibrarySnapshot, PhotoResource, ResourceRole,
             ScanAccess, StoredAsset, TransferFile,
@@ -79,11 +79,11 @@ mod selected_read_resume_tests {
             signature: pending.signature.clone(),
         }
     }
-    fn fenced_state(source: &StoredAsset, key: &AssetKey) -> SavedLibrary {
-        let mut state = SavedLibrary {
+    fn fenced_state(source: &StoredAsset, key: &AssetKey) -> CatalogFixture {
+        let mut state = CatalogFixture {
             schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         };
         state.snapshots.push(LibrarySnapshot {
             provider: Provider::Apple,
@@ -154,7 +154,7 @@ mod selected_read_resume_tests {
                 revisions: crate::journal_store::Revisions::default(),
                 catalog,
                 access,
-                refresh_committed: false,
+                refresh: crate::workflow::RefreshStatus::Pending,
                 records: Box::default(),
                 owned_metadata: None,
                 ordinary_selected: std::sync::Arc::default(),
@@ -168,7 +168,7 @@ mod selected_read_resume_tests {
                 reversion_started: false,
                 preferred_preview: None,
                 ctx: &ctx,
-                state: SavedLibrary::default(),
+                ready: true,
                 session: Some(session.clone()),
                 workspace: None,
                 editing_token: None,

@@ -184,15 +184,17 @@ fn durable_state_available(model: &Model) -> bool {
     model.ready && !model.write_gate().blocks(Gate::ArchiveMutation)
 }
 #[must_use]
-pub fn actions(model: &Model) -> Vec<ImmichArchiveActionHint> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn actions(model: &crate::app::TestLibrary) -> Vec<ImmichArchiveActionHint> {
     let ordinary = crate::protection::ordinary_state_view(model);
     let state = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
     actions_for_public(model, &ordinary, &state)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions_for_public(
     model: &Model,
-    ordinary: &crate::app::SavedLibrary,
+    ordinary: &crate::v6::Rows,
     state: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichArchiveActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
@@ -797,7 +799,7 @@ mod recovery_tests {
 
     #[test]
     fn archive_connection_requires_an_ordinary_session_not_saved_settings() {
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         model.state.connection = Some(crate::app::ConnectionSettings {
             address: "https://fixture.invalid".into(),
             allow_http: false,

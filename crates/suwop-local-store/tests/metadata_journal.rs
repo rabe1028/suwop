@@ -2,9 +2,9 @@
 mod v5;
 
 use suwop_core::{
-    app::SavedLibrary,
     domain::{AppleVisibility, AssetKey, Provider, StoredAsset},
     metadata::{MetadataEdit, MetadataOutcome, MetadataRecord, MetadataValues, MetadataWitness},
+    v6::Rows,
 };
 use suwop_local_store::Store;
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -57,11 +57,11 @@ fn record() -> MetadataRecord {
         current: vec![],
     }
 }
-fn empty() -> SavedLibrary {
-    SavedLibrary {
+fn empty() -> Rows {
+    Rows {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "fixture".into(),
-        ..SavedLibrary::default()
+        ..Rows::default()
     }
 }
 #[test]
@@ -136,7 +136,7 @@ fn schema_ten_sqlite_read_migrate_cas_and_restart_preserves_schema_twelve() -> R
     })?;
     let mut disguised: serde_json::Value = serde_json::from_str(&raw)?;
     disguised["schemaVersion"] = 10.into();
-    assert!(suwop_core::workflow::migrate(disguised).is_err());
+    assert!(suwop_core::v6::migrate(disguised).is_err());
     Ok(())
 }
 
@@ -172,7 +172,7 @@ fn parent_lookup_token_and_legacy_absence_survive_sqlite_reopen() -> Result {
         .as_object_mut()
         .ok_or("legacy asset")?
         .remove("immichParentRevision");
-    let legacy: SavedLibrary = serde_json::from_value(legacy)?;
+    let legacy: Rows = serde_json::from_value(legacy)?;
     assert!(
         legacy.snapshots[0].assets[0]
             .immich_parent_revision

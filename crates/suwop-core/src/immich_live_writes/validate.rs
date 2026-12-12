@@ -3,12 +3,12 @@ use super::{
     ResourceObservation, Role, Validation, define, digest, require,
 };
 use crate::{
-    app::SavedLibrary,
     domain::{AssetKey, Provider},
+    v6::Rows,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub fn validate_library(state: &SavedLibrary) -> Validation {
+pub fn validate_library(state: &Rows) -> Validation {
     crate::connections::validate(state)?;
     crate::metadata::validate_records(&state.metadata_operations)?;
     let mut ids = BTreeSet::new();
@@ -35,6 +35,17 @@ pub fn validate_library(state: &SavedLibrary) -> Validation {
     {
         define(&mut ids, id)?;
     }
+    batches(&state.into(), ids)
+}
+pub(super) fn validate_live(state: &super::LiveRows) -> Validation {
+    let mut ids = BTreeSet::new();
+    for op in &state.immich_visibility_operations {
+        crate::immich_visibility::validate_operation(op)?;
+        define(&mut ids, &op.id)?;
+    }
+    batches(state, ids)
+}
+fn batches(state: &super::LiveRows, mut ids: BTreeSet<String>) -> Validation {
     for batch in &state.immich_live_operations {
         batch_structure(batch, &mut ids)?;
         outcomes(batch, &mut ids)?;

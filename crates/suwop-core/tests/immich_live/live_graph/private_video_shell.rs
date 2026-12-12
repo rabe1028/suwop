@@ -60,13 +60,13 @@ impl<'a> Shell<'a> {
     pub fn stage_count(&self) -> usize {
         self.leases.len()
     }
-    pub fn start(&mut self, core: &Core<Suwop>, event: Event) {
+    pub fn start(&mut self, core: &Core<TestApp>, event: Event) {
         assert!(self.pending.is_empty());
         self.pending.extend(core.process_event(event));
     }
     pub fn resolve(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         effect: Effect,
         value: Value,
     ) -> Result<(), String> {
@@ -77,7 +77,7 @@ impl<'a> Shell<'a> {
         );
         Ok(())
     }
-    pub fn drain(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    pub fn drain(&mut self, core: &Core<TestApp>) -> Result<(), String> {
         while !self.pending.is_empty() {
             let effect = self.pending.remove(0);
             let Effect::Io(request) = &effect;
@@ -86,13 +86,13 @@ impl<'a> Shell<'a> {
         }
         Ok(())
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         self.start(core, event);
         self.drain(core)
     }
     pub fn respond(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         operation: &ShellOperation,
     ) -> Result<Value, String> {
         match operation {
@@ -273,7 +273,7 @@ impl<'a> Shell<'a> {
     }
     fn quote(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         pending: &ImmichLockedVideoPending,
     ) -> Result<Value, String> {
         Self::current(core, pending)?;
@@ -306,7 +306,7 @@ impl<'a> Shell<'a> {
         self.trace.push("storage-quote-synthetic-capacity".into());
         serde_json::to_value(facts).map_err(|_| "video quote encode".into())
     }
-    fn current(core: &Core<Suwop>, pending: &ImmichLockedVideoPending) -> Result<(), String> {
+    fn current(core: &Core<TestApp>, pending: &ImmichLockedVideoPending) -> Result<(), String> {
         let view = core.view().immich_locked_view;
         assert_eq!(view.grant_id.as_ref(), Some(&pending.grant_id));
         assert_eq!(view.scene_id.as_ref(), Some(&pending.scene_id));
@@ -323,7 +323,7 @@ impl<'a> Shell<'a> {
     }
     fn read(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         ticket: &ImmichLockedVideoTicket,
     ) -> Result<Value, String> {
         Self::current(core, &ticket.pending)?;
@@ -388,7 +388,7 @@ impl<'a> Shell<'a> {
     }
     fn prepare(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         ticket: &ImmichLockedVideoTicket,
         id: &str,
     ) -> Result<Value, String> {
@@ -403,7 +403,7 @@ impl<'a> Shell<'a> {
             json!({"acquisitionLeaseID":lease.acquisition_lease_id,"requestID":ticket.pending.request_id,"stagedID":id}),
         )
     }
-    pub fn assert_approved(&self, core: &Core<Suwop>, request: &str) -> Result<(), String> {
+    pub fn assert_approved(&self, core: &Core<TestApp>, request: &str) -> Result<(), String> {
         let access = core
             .view()
             .immich_locked_view

@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use suwop_core::app::PersistenceUncertainty;
 use suwop_core::{
     app::{
-        ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
-        Suwop,
+        CatalogFixture, ConnectionSettings, Effect, Event, ShellOperation, ShellResponse, TestApp,
+        TestLibrary,
     },
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess},
     immich::{Asset, Session, Version},
@@ -25,7 +25,7 @@ fn key() -> AssetKey {
         asset_id: ASSET.into(),
     }
 }
-fn model() -> Result<Model, String> {
+fn model() -> Result<TestLibrary, String> {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -40,10 +40,8 @@ fn model() -> Result<Model, String> {
         },
     };
     let a: Asset = serde_json::from_value(asset()).map_err(|e| e.to_string())?;
-    let mut model = Model {
-        session: Some(session),
-        ready: true,
-        state: SavedLibrary {
+    let mut model = TestLibrary {
+        state: CatalogFixture {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             connection: Some(ConnectionSettings {
                 address: "https://fixture.example/api".into(),
@@ -57,9 +55,13 @@ fn model() -> Result<Model, String> {
                 scanned_at: Some(1.0),
                 assets: vec![a.record("scope", None, None)],
             }],
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         },
-        ..Model::default()
+        model: suwop_core::app::Model {
+            session: Some(session),
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
     model
         .state
@@ -318,8 +320,8 @@ impl Shell {
         Ok(json!({"status":200,"body":a}))
     }
 }
-fn started(m: Model) -> Result<(TestCore, Shell), String> {
-    start_core(TestCore::new_with(Suwop, m))
+fn started(m: TestLibrary) -> Result<(TestCore, Shell), String> {
+    start_core(TestCore::new_with(TestApp, m))
 }
 fn start_core(c: TestCore) -> Result<(TestCore, Shell), String> {
     let mut s = Shell {
@@ -352,7 +354,7 @@ fn ordinary_roundtrip_is_pin_free_durable_and_fenced_until_fresh_scan() -> Resul
     s.run(&c, prepare(ID, ImmichArchiveDestination::Archive))?;
     assert_eq!(s.writes, 1);
     assert_eq!(s.persists, 2);
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(s.disk.ok_or("disk")?).map_err(|e| e.to_string())?;
     assert_eq!(
         state.immich_visibility_operations[0].kind,
@@ -494,7 +496,7 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
     raw["immichVisibilityOperations"] = json!([{"id":ID,"scope":"scope","key":key(),"witnessDigest":"a".repeat(64),"from":"timeline","to":"locked","outcome":"unknown"}]);
-    let migrated = suwop_core::workflow::migrate(raw.clone())?;
+    let migrated = suwop_core::v6::migrate(raw.clone())?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -504,10 +506,10 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
         ImmichVisibilityOperationKind::LockedTransition
     );
     raw["immichVisibilityOperations"][0]["witnessDigest"] = json!("a".repeat(74));
-    assert!(suwop_core::workflow::migrate(raw.clone()).is_err());
+    assert!(suwop_core::v6::migrate(raw.clone()).is_err());
     raw["immichVisibilityOperations"][0]["witnessDigest"] = json!("a".repeat(64));
     raw["immichVisibilityOperations"][0]["kind"] = json!("ordinaryArchive");
-    assert!(suwop_core::workflow::migrate(raw.clone()).is_err());
+    assert!(suwop_core::v6::migrate(raw.clone()).is_err());
     raw["schemaVersion"] = json!(7);
     for field in [
         "metadataOperations",
@@ -517,7 +519,7 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    assert!(suwop_core::workflow::migrate(raw).is_err());
+    assert!(suwop_core::v6::migrate(raw).is_err());
     Ok(())
 }
 #[test]
@@ -792,7 +794,7 @@ fn archive_and_transfer_offers_match_dispatch_under_each_uncertainty() -> Result
         );
         let mut m = model()?;
         m.set_persistence_uncertain(reason, true);
-        let c = TestCore::new_with(Suwop, m);
+        let c = TestCore::new_with(TestApp, m);
         let _effects = c.process_event(Event::CopyTo {
             keys: vec![key()],
             destination: Provider::Apple,
@@ -815,15 +817,16 @@ fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_valida
             let mut state = m.state.clone();
             state.schema_version = 6;
             let event = Event::Finished {
-                state,
+                ready: state.schema_version
+                    == suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 session: m.session.clone(),
                 status: String::new(),
                 error: None,
                 preview_to_select: None,
             };
-            assert!(crux_core::App::update(&Suwop, event, &mut m).is_done());
+            assert!(crux_core::App::update(&TestApp, event, &mut m).is_done());
         }
-        let c = TestCore::new_with(Suwop, m);
+        let c = TestCore::new_with(TestApp, m);
         assert!(
             c.process_event(Event::SceneChanged {
                 subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
@@ -873,7 +876,7 @@ fn durable_unknown_omits_old_snapshot_archive_hint_even_after_restart() -> Resul
             .iter()
             .any(|h| h.key == key())
     );
-    let disk: SavedLibrary =
+    let disk: CatalogFixture =
         serde_json::from_value(s.disk.ok_or("durable state")?).map_err(|e| e.to_string())?;
     assert_eq!(
         disk.snapshots[0].assets[0].immich_visibility,
@@ -1051,7 +1054,7 @@ fn account_change_revokes_owner_but_retains_actual_active_scene_registration() -
     s.run(
         &c,
         Event::Finished {
-            state,
+            ready: state.schema_version == suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             session: Some(next),
             status: String::new(),
             error: None,
@@ -1091,7 +1094,7 @@ fn selected_video_uses_pin_free_ordinary_authority_only() -> Result<(), String> 
     assert_eq!(s.confirms, 1);
     assert_eq!(s.writes, 1);
     assert_eq!(s.persists, 2);
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(s.disk.ok_or("disk")?).map_err(|e| e.to_string())?;
     let op = &state.immich_visibility_operations[0];
     assert_eq!(op.kind, ImmichVisibilityOperationKind::OrdinaryArchive);
@@ -1123,7 +1126,7 @@ fn video_lost_reply_restart_keeps_write_fence_and_pin_hint_disabled() -> Result<
     s.faults.lost = true;
     s.run(&c, prepare(ID, ImmichArchiveDestination::Archive))?;
     assert_eq!(s.writes, 1);
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(s.disk.ok_or("disk")?).map_err(|e| e.to_string())?;
     assert_eq!(
         state.immich_visibility_operations[0].outcome,
@@ -1186,7 +1189,7 @@ fn ordinary_single_resource_response_must_acknowledge_exact_id_and_destination()
 }
 
 const CHILD: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-fn parent_model() -> Result<Model, String> {
+fn parent_model() -> Result<TestLibrary, String> {
     let mut raw = asset();
     raw["livePhotoVideoId"] = json!(CHILD);
     let parent: Asset = serde_json::from_value(raw).map_err(|e| e.to_string())?;
@@ -1209,7 +1212,7 @@ fn selected_live_parent_changes_only_itself_and_keeps_incomplete_inventory() -> 
     s.run(&c, prepare(ID, ImmichArchiveDestination::Archive))?;
     assert_eq!(s.writes, 1);
     assert_eq!(s.persists, 2);
-    let durable: SavedLibrary =
+    let durable: CatalogFixture =
         serde_json::from_value(s.disk.clone().ok_or("disk")?).map_err(|e| e.to_string())?;
     assert!(suwop_core::immich_visibility::fences(&durable, &key()));
     s.run(
@@ -1255,7 +1258,7 @@ fn lost_parent_reply_restart_retains_fence_without_replay_or_child_authority() -
     s.faults.lost = true;
     s.run(&c, prepare(ID, ImmichArchiveDestination::Archive))?;
     assert_eq!(s.writes, 1);
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(s.disk.ok_or("disk")?).map_err(|e| e.to_string())?;
     assert!(state.immich_visibility_operations[0].observation.is_none());
     let mut m = parent_model()?;

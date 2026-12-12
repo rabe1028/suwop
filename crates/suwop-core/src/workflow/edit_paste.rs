@@ -125,8 +125,7 @@ impl Runtime<'_> {
             .write(|tx| tx.put_kv("edit.clipboard", &clipboard, self.roster.clipboard_rev))
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         self.roster.clipboard_rev = Some(rev.value);
-        self.roster.edit_clipboard = Some(clipboard.clone());
-        self.state.edit_clipboard = Some(clipboard);
+        self.roster.edit_clipboard = Some(clipboard);
         Ok("選択した編集をコピーしました。写真は変更していません。".into())
     }
 
@@ -269,22 +268,21 @@ impl Runtime<'_> {
         let fresh = single_asset(&after, &source.key)?;
         verify_edit_source(&saved.asset, fresh)?;
         self.paste_close().await?;
-        self.finish_paste(fresh.clone())?;
+        self.finish_paste(fresh)?;
         self.preferred_preview = Some(source.key.clone());
         Ok(())
     }
 
-    fn finish_paste(&mut self, fresh: StoredAsset) -> Result<(), String> {
+    fn finish_paste(&mut self, fresh: &StoredAsset) -> Result<(), String> {
         let rows = &mut self.records.pending_edit_pastes;
         let i = rows
             .iter()
             .position(|p| p.key == fresh.key)
             .ok_or(crate::journal_store::ERROR)?;
         self.revisions
-            .remove(&self.catalog, &rows[i], std::slice::from_ref(&fresh))
+            .remove(&self.catalog, &rows[i], std::slice::from_ref(fresh))
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         rows.remove(i);
-        self.replace_records(vec![fresh]);
         Ok(())
     }
 
@@ -350,7 +348,7 @@ impl Runtime<'_> {
             }
         }
         self.paste_close().await?;
-        self.finish_paste(fresh.clone())?;
+        self.finish_paste(fresh)?;
         Ok(if applied {
             "編集の貼り付け済みを確認しました。再送していません。"
         } else {

@@ -177,6 +177,10 @@ public actor RustRuntime {
         }
     }
 
+    public func lockedPage(_ session: ImmichLockedView, after: Int64 = 0) throws -> LockedPage? {
+        try withBridge { try $0.lockedPage(session, after: after) }
+    }
+
     public func view() throws -> ShellView {
         try withBridge { try Self.shellView($0).value }
     }

@@ -2,7 +2,7 @@ use super::common;
 use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -73,11 +73,11 @@ fn bundle(asset: StoredAsset, directory: &str) -> TransferBundle {
         assets: vec![asset],
     }
 }
-fn fixture_state(access: ScanAccess, scope: &str) -> SavedLibrary {
+fn fixture_state(access: ScanAccess, scope: &str) -> CatalogFixture {
     let mut remote = asset();
     remote.key.provider = Provider::Immich;
     remote.key.scope = "remote".into();
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: scope.into(),
         snapshots: vec![
@@ -96,16 +96,18 @@ fn fixture_state(access: ScanAccess, scope: &str) -> SavedLibrary {
                 scanned_at: None,
             },
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 fn core(access: ScanAccess, scope: &str) -> TestCore {
     super::common::seeded_test_core(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state: fixture_state(access, scope),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -320,12 +322,14 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
     other.key.asset_id = "other-copy".into();
     state.snapshots[0].assets.push(other.clone());
     let core = super::common::seeded_test_core(
-        Suwop,
-        Model {
-            ready: true,
-            catalog: super::common::preview_catalog(&state, &other.key.clone()),
-            state,
-            ..Model::default()
+        TestApp,
+        TestLibrary {
+            state: state.clone(),
+            model: suwop_core::app::Model {
+                ready: true,
+                catalog: super::common::preview_catalog(&state, &other.key.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(
@@ -473,9 +477,11 @@ fn raw_jpeg_original_set_must_keep_each_role_name_hash_and_length() -> Result<()
 
 #[test]
 fn verified_edit_replaces_the_catalog_record_without_a_projection() -> Result<(), String> {
-    let c = super::common::TestCore::catalog_only(Model {
+    let c = super::common::TestCore::catalog_only(TestLibrary {
         state: fixture_state(ScanAccess::Full, "apple"),
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ..suwop_core::app::Model::default()
+        },
     });
     let mut native = Native::new(Fault::None);
     native.run(&c)?;

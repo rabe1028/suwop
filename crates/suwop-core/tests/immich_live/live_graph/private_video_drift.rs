@@ -75,7 +75,7 @@ pub(super) fn exercise(agent: &ureq::Agent, fixture: &Fixture, root: &Path) -> R
     }
     Ok(())
 }
-fn hold(host: &mut Shell<'_>, core: &Core<Suwop>, point: Point) -> Result<Effect, String> {
+fn hold(host: &mut Shell<'_>, core: &Core<TestApp>, point: Point) -> Result<Effect, String> {
     while !host.pending.is_empty() {
         let effect = host.pending.remove(0);
         let Effect::Io(request) = &effect;

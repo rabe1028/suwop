@@ -1,6 +1,5 @@
 use crate::{
     amazon::{UploadRecord, UploadRecordPhase},
-    app::SavedLibrary,
     apple_visibility::{AppleVisibilityOperation, VisibilityOutcome},
     editing::PendingEditPaste,
     external_import::{ImportJournal, ImportPhase},
@@ -12,6 +11,7 @@ use crate::{
     metadata::{MetadataOutcome, MetadataRecord},
     protection::PersistentProtectedEntry,
     trash::{AppleTrashOperation, AppleTrashOutcome, TrashOperation},
+    v6::Rows,
 };
 use std::{borrow::Cow, collections::BTreeSet};
 use suwop_catalog::{
@@ -173,8 +173,8 @@ fn refs(steps: &[StepRef]) -> Vec<(RefKind, String)> {
     }
     rows
 }
-fn targets(tx: &ReadTx<'_>, steps: &[StepRef]) -> Result<SavedLibrary> {
-    let mut state = SavedLibrary::default();
+fn targets(tx: &ReadTx<'_>, steps: &[StepRef]) -> Result<live::LiveRows> {
+    let mut state = live::LiveRows::default();
     for id in steps.iter().map(|s| &s.batch_id).collect::<BTreeSet<_>>() {
         state
             .immich_live_operations
@@ -235,9 +235,9 @@ impl JournalRecord for Batch {
         } else {
             valid(live::transitions::initial_intent(self))?;
         }
-        let state = SavedLibrary {
+        let state = live::LiveRows {
             immich_live_operations: vec![self.clone()],
-            ..SavedLibrary::default()
+            ..live::LiveRows::default()
         };
         valid(live::references::validate_records(
             &state,
@@ -256,9 +256,9 @@ impl JournalRecord for UnstartedClosure {
         refs(&self.references)
     }
     fn validate(&self, _: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
-        let state = SavedLibrary {
+        let state = live::LiveRows {
             immich_live_unstarted_closures: vec![self.clone()],
-            ..SavedLibrary::default()
+            ..live::LiveRows::default()
         };
         valid(live::references::validate_records(
             &state,
@@ -396,9 +396,41 @@ impl JournalRecord for AppleTrashOperation {
             .collect()
     }
 }
-impl Roster for SavedLibrary {
+use crate::workflow::roster::Roster as Accounts;
+impl From<&Rows> for Accounts {
+    fn from(s: &Rows) -> Self {
+        let mut r = Self::default();
+        r.apple_scope.clone_from(&s.apple_scope);
+        r.connection.clone_from(&s.connection);
+        r.immich_connections.clone_from(&s.immich_connections);
+        r.amazon_connection.clone_from(&s.amazon_connection);
+        r.amazon_connections.clone_from(&s.amazon_connections);
+        r.connection_names.clone_from(&s.connection_names);
+        r
+    }
+}
+impl Roster for Rows {
     fn validate(&self) -> Result<()> {
-        valid(crate::connections::validate(self))
+        Accounts::from(self).validate()
+    }
+    fn rows(&self) -> Result<Vec<ConnectionRow>> {
+        Accounts::from(self).rows()
+    }
+    fn from_rows(rows: Vec<ConnectionRow>) -> Result<Self> {
+        let r = Accounts::from_rows(rows)?;
+        Ok(Self {
+            connection: r.connection,
+            immich_connections: r.immich_connections,
+            amazon_connection: r.amazon_connection,
+            amazon_connections: r.amazon_connections,
+            connection_names: r.connection_names,
+            ..Self::default()
+        })
+    }
+}
+impl Roster for Accounts {
+    fn validate(&self) -> Result<()> {
+        valid(crate::connections::validate_roster(self))
     }
     fn rows(&self) -> Result<Vec<ConnectionRow>> {
         let mut rows = Vec::new();
@@ -462,7 +494,7 @@ impl Roster for SavedLibrary {
 #[cfg(feature = "test-support")]
 #[must_use]
 pub fn content_access(
-    library: &SavedLibrary,
+    library: &Rows,
     grants: &BTreeSet<crate::domain::AssetKey>,
 ) -> Vec<(crate::domain::AssetKey, bool, bool)> {
     let access = crate::privacy::ContentAccess::new(library);

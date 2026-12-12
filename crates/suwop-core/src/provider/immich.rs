@@ -255,10 +255,6 @@ impl OriginalImport for ImmichBackend {
         true
     }
 
-    fn publishes_copies(&self) -> bool {
-        false
-    }
-
     fn admit(&self, _window: &dyn ImportWindow, _keys: &[AssetKey]) -> Result<(), String> {
         Ok(())
     }

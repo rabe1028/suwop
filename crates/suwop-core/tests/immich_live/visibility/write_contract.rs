@@ -86,7 +86,7 @@ fn real_exact_release_native_image_write_gate_preserves_related_resources() -> R
 }
 fn accepted(
     shell: &mut LiveVisibilityShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     agent: &ureq::Agent,
     session: Session,
     key: &AssetKey,
@@ -155,7 +155,7 @@ fn accepted(
 }
 fn denied(
     shell: &mut LiveVisibilityShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     agent: &ureq::Agent,
     session: &Session,
     key: &AssetKey,
@@ -232,7 +232,7 @@ fn observe(
             _ => Err("unknown observer phase".into()),
         };
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),
@@ -292,7 +292,7 @@ fn setup_command(
             Err(e) => (None, String::new(), Some(e)),
         };
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session,
             status,
             error,

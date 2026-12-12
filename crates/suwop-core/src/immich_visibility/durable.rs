@@ -1,4 +1,4 @@
-use super::{VisibilityCompletion, workflow::invalidate_remote};
+use super::VisibilityCompletion;
 use crate::{
     app::{Effect, Event, Model},
     immich_archive::{self, RecoveryProof},
@@ -87,18 +87,13 @@ pub(crate) fn recover(model: &mut Model, request: RecoveryRequest<'_>) -> Comman
     clear_selected_read_proofs(model);
     model.busy = true;
     let catalog = model.catalog.clone();
-    let mut state = crate::app::SavedLibrary::default();
     Command::new(move |ctx| async move {
         let uncertain = !readback.accept(&catalog);
-        if !uncertain {
-            invalidate_remote(&mut state);
-        }
         ctx.send_event(Event::ImmichVisibilityFinished {
             result: VisibilityCompletion {
                 selected_projection: None,
                 recovery_proof: None,
                 projection: None,
-                state,
                 uncertain,
                 status: if uncertain {
                     "保存状態を確認できません。変更せず再度確認してください。"

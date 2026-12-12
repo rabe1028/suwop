@@ -9,6 +9,7 @@ use suwop_core::{
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct Protocol {
+    locked_page: suwop_core::immich_locked::LockedPage,
     anchor_reply: suwop_core::query::AnchorReply,
     viewer_anchor: suwop_core::query::ViewerAnchor,
     album_member_key: suwop_core::query::AlbumMemberKey,

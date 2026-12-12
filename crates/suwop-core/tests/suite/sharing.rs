@@ -2,7 +2,10 @@ use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
+    app::{
+        CatalogFixture, Effect, Event, ShellFailure, ShellOperation, ShellResponse, TestApp,
+        TestLibrary,
+    },
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -44,18 +47,20 @@ fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapshot {
         scanned_at: None,
     }
 }
-fn core() -> Core<Suwop> {
+fn core() -> Core<TestApp> {
     super::common::seeded_core(
-        Suwop,
-        Model {
-            ready: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 snapshots: vec![snapshot(asset(), ScanAccess::Limited)],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -184,10 +189,10 @@ fn response(result: Result<Value, ShellFailure>) -> ShellResponse {
         },
     }
 }
-fn run(native: &mut Native, core: &Core<Suwop>) -> Result<(), String> {
+fn run(native: &mut Native, core: &Core<TestApp>) -> Result<(), String> {
     run_event(native, core, event())
 }
-fn run_event(native: &mut Native, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+fn run_event(native: &mut Native, core: &Core<TestApp>, event: Event) -> Result<(), String> {
     let mut requests = core.process_event(event);
     while !requests.is_empty() {
         let Effect::Io(mut request) = requests.remove(0);
@@ -268,19 +273,21 @@ fn sharing_presentation_records_chosen_source_instead_of_equivalent_requested_ke
         asset_id: "equivalent".into(),
     };
     let core = super::common::seeded_core(
-        Suwop,
-        Model {
-            ready: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 snapshots: vec![
                     snapshot(asset(), ScanAccess::Full),
                     snapshot(remote.clone(), ScanAccess::Full),
                 ],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut native = Native::default();
@@ -479,29 +486,31 @@ fn remote_only_sharing_downloads_the_original_without_any_remote_mutation() -> R
     };
     let keys = vec![remote.key.clone()];
     let core = super::common::seeded_core(
-        Suwop,
-        Model {
-            ready: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 snapshots: vec![snapshot(remote, ScanAccess::Full)],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            session: Some(suwop_core::immich::Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://server/api".into(),
-                key: "test-key".into(),
-                scope: "immich".into(),
-                user_id: "22222222-2222-4222-8222-222222222222".into(),
-                version: suwop_core::immich::Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(suwop_core::immich::Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://server/api".into(),
+                    key: "test-key".into(),
+                    scope: "immich".into(),
+                    user_id: "22222222-2222-4222-8222-222222222222".into(),
+                    version: suwop_core::immich::Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut native = Native {

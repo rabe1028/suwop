@@ -83,6 +83,8 @@ pub struct ImmichLockedView {
     #[serde(rename = "grantID", skip_serializing_if = "Option::is_none")]
     pub grant_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "swift-schema", schemars(skip))]
+    #[cfg(any(test, feature = "test-support"))]
     pub entries: Option<Vec<ImmichLockedEntry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<ImmichLockedImageAccess>,
@@ -456,6 +458,67 @@ fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry
     entry
 }
 
+#[derive(Debug, Deserialize)]
+pub struct LockedPageRequest {
+    grant: String,
+    scene: String,
+    generation: u64,
+    lease: u64,
+    after: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+pub struct LockedPage {
+    pub entries: Vec<ImmichLockedEntry>,
+    pub next: Option<i64>,
+}
+
+#[must_use]
+pub fn page(model: &Model, request: &LockedPageRequest) -> Option<LockedPage> {
+    let open = current_open(model)?;
+    if request.after < 0
+        || request.scene != open.scene_id
+        || request.grant != open.grant_id
+        || request.generation != epoch(&model.immich_locked)
+        || request.lease != model.immich_locked.lease_id
+    {
+        return None;
+    }
+    let rows = open
+        .entries
+        .0
+        .page::<ImmichLockedEntry>(request.after)
+        .ok()?;
+    let next = rows.last().map(|(cursor, _)| *cursor);
+    let entries = rows
+        .into_iter()
+        .filter(|(_, e)| !denied(model, &e.asset.key))
+        .map(|(_, e)| entry_for_view(model, &e))
+        .collect();
+    current_open(model)?;
+    Some(LockedPage { entries, next })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn inspection(model: &Model) -> ImmichLockedView {
+    let mut view = view(model);
+    if let (Some(scene), Some(grant)) = (&view.scene_id, &view.grant_id) {
+        view.entries = page(
+            model,
+            &LockedPageRequest {
+                scene: scene.clone(),
+                grant: grant.clone(),
+                generation: view.generation,
+                lease: view.lease_id,
+                after: 0,
+            },
+        )
+        .map(|p| p.entries);
+    }
+    view
+}
+
 #[must_use]
 pub fn view(model: &Model) -> ImmichLockedView {
     let locked = &model.immich_locked;
@@ -479,13 +542,8 @@ pub fn view(model: &Model) -> ImmichLockedView {
         lease_id: locked.lease_id,
         scene_id: open.map(|open| open.scene_id.clone()),
         grant_id: open.map(|open| open.grant_id.clone()),
-        entries: open.map(|open| {
-            open.entries
-                .iter()
-                .filter(|e| !denied(model, &e.asset.key))
-                .map(|entry| entry_for_view(model, &entry))
-                .collect()
-        }),
+        #[cfg(any(test, feature = "test-support"))]
+        entries: None,
         image: open.and_then(|open| {
             open.image.clone().filter(|image| {
                 open.entries
@@ -1414,7 +1472,7 @@ mod tests {
     use super::*;
     #[test]
     fn locked_login_shows_only_a_nonempty_configured_server_address() {
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         assert!(view(&model).server_address.is_none());
         let mut settings = crate::app::ConnectionSettings {
             address: String::new(),
@@ -1434,7 +1492,7 @@ mod tests {
         assert_eq!(projection.state, ImmichLockedState::Locked);
     }
 
-    pub(super) fn open_model() -> Model {
+    pub(super) fn open_model() -> crate::app::TestLibrary {
         let ordinary = Session {
             ordinary_content_guard: None,
             ordinary_content_context: None,
@@ -1448,7 +1506,7 @@ mod tests {
                 patch: 4,
             },
         };
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         model.state.connection = Some(crate::app::ConnectionSettings {
             address: ordinary.endpoint.clone(),
             allow_http: false,
@@ -1474,7 +1532,7 @@ mod tests {
         )));
         model
     }
-    fn pending_refresh_model() -> Result<Model, String> {
+    fn pending_refresh_model() -> Result<crate::app::TestLibrary, String> {
         let mut model = open_model();
         let open = model.immich_locked.open_mut().ok_or("open session")?;
         open.lease_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

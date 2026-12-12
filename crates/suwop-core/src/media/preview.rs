@@ -51,6 +51,7 @@ impl<'a> PreviewAccess<'a> {
 
     /// Every connected account of the published roster may supply a preview.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_connections(
         library: &'a PublishedLibrary,
         session: Option<&Session>,

@@ -2,7 +2,7 @@
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{ConnectionSettings, Model, Suwop},
+    app::{ConnectionSettings, TestApp, TestLibrary},
     domain::{AssetKey, Provider},
     immich_locked::Secret,
     immich_visibility::{ImmichVisibility, ImmichVisibilityUnsupportedReason},
@@ -58,12 +58,15 @@ pub(super) fn register_connection(raw: &mut Value, session: &Session) {
         "version": session.version,
     }]);
 }
-fn fresh_core(session: &Session) -> Core<Suwop> {
+fn fresh_core(session: &Session) -> Core<TestApp> {
     Core::new_with(
-        Suwop,
-        Model {
-            session: Some(session.clone()),
-            ..Model::default()
+        TestApp,
+        TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                session: Some(session.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -107,7 +110,7 @@ pub(super) fn legacy(key: &AssetKey, session: &Session, outcome: &str) -> Result
         "witnessDigest":witness,"from":"timeline","to":"locked","outcome":outcome,
         "observation":if outcome == "applied" {json!("locked")} else {Value::Null},
         "albumMembershipObservation":if outcome == "applied" {"noAccessibleMemberships"} else {"notChecked"}});
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: 7,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -115,7 +118,7 @@ pub(super) fn legacy(key: &AssetKey, session: &Session, outcome: &str) -> Result
             allow_http: true,
             credential_id: "fixture".into(),
         }),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let mut raw = serde_json::to_value(state).map_err(|_| "legacy state encode")?;
     // Strip journals introduced after schema 7. A historical file never
@@ -225,7 +228,7 @@ fn exercise(
     reload(&mut host, fixture, outcome, &key, &old, &observed)
 }
 fn assert_projection(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     key: &AssetKey,
     motion: &str,
     outcome: &str,
@@ -269,7 +272,7 @@ fn assert_projection(
     assert!(view.immich_locked_view.image.is_none());
     Ok(())
 }
-fn assert_no_selected_row(core: &Core<Suwop>, key: &AssetKey) {
+fn assert_no_selected_row(core: &Core<TestApp>, key: &AssetKey) {
     assert!(
         core.view()
             .immich_locked_view
@@ -280,11 +283,11 @@ fn assert_no_selected_row(core: &Core<Suwop>, key: &AssetKey) {
     );
 }
 fn assert_fenced(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     host: &RecoveryShell<'_>,
     key: &AssetKey,
 ) -> Result<(), String> {
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(host.raw()?).map_err(|_| "canonical decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, key));
     assert!(!core.view().ordinary_content_keys.contains(key));

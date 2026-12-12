@@ -29,7 +29,7 @@ impl<'a> PairShell<'a> {
         agent: &'a ureq::Agent,
         fixture: &'a Fixture,
         directory: &'a Path,
-        state: &SavedLibrary,
+        state: &CatalogFixture,
     ) -> Result<Self, String> {
         let host = Self {
             agent,
@@ -50,7 +50,7 @@ impl<'a> PairShell<'a> {
         host.save(state)?;
         Ok(host)
     }
-    fn save(&self, state: &SavedLibrary) -> Result<(), String> {
+    fn save(&self, state: &CatalogFixture) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(state).map_err(|_| "pair journal encode")?;
         std::fs::write(self.directory.join("journal.tmp"), bytes)
             .map_err(|_| "pair journal write")?;
@@ -60,13 +60,13 @@ impl<'a> PairShell<'a> {
         )
         .map_err(|_| "pair journal rename".into())
     }
-    pub fn raw(&self) -> Result<SavedLibrary, String> {
+    pub fn raw(&self) -> Result<CatalogFixture, String> {
         serde_json::from_slice(
             &std::fs::read(self.directory.join("journal.json")).map_err(|_| "pair journal read")?,
         )
         .map_err(|_| "pair journal decode".into())
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let mut pending = std::collections::VecDeque::from(core.process_event(event));
         let mut count = 0;
         while let Some(effect) = pending.pop_front() {
@@ -84,7 +84,11 @@ impl<'a> PairShell<'a> {
         assert!(!core.view().busy);
         Ok(())
     }
-    fn respond(&mut self, core: &Core<Suwop>, operation: &ShellOperation) -> Result<Value, String> {
+    fn respond(
+        &mut self,
+        core: &Core<TestApp>,
+        operation: &ShellOperation,
+    ) -> Result<Value, String> {
         match operation {
             ShellOperation::Http(request) => self.http(request),
             ShellOperation::Workspace { id } => self.workspace(id),
@@ -178,7 +182,7 @@ impl<'a> PairShell<'a> {
     }
     fn begin(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         scope_id: &str,
         keys: &[suwop_core::domain::AssetKey],
         workspace: &str,

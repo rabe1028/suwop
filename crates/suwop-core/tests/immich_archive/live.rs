@@ -6,7 +6,7 @@ use crux_core::{Command, Core};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use suwop_core::{
-    app::{Context, Effect, Event, SavedLibrary, ShellOperation, Suwop},
+    app::{CatalogFixture, Context, Effect, Event, ShellOperation, TestApp},
     domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
     immich::{self, HttpResponse, Session},
     immich_archive::ImmichArchiveDestination,
@@ -178,7 +178,7 @@ fn ordinary_roundtrip(media: FixtureMedia) -> Result<(), String> {
 }
 fn refresh_initial_hint(
     shell: &mut ArchiveShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     session: &Session,
     key: &AssetKey,
 ) -> Result<(), String> {
@@ -308,7 +308,7 @@ fn assert_expected_fixture_shape(
 }
 fn recover_scan_revision_race(
     shell: &mut ArchiveShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     session: &Session,
     key: &AssetKey,
     current: ImmichArchiveDestination,
@@ -403,7 +403,7 @@ fn recover_scan_revision_race(
 }
 
 fn verify_hint(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     key: &AssetKey,
     to: ImmichArchiveDestination,
     shell: &ArchiveShell<'_>,
@@ -467,7 +467,7 @@ fn now() -> Result<f64, String> {
         .map(|d| d.as_secs_f64())
         .map_err(|e| e.to_string())
 }
-fn read_state(directory: &Path) -> Result<SavedLibrary, String> {
+fn read_state(directory: &Path) -> Result<CatalogFixture, String> {
     serde_json::from_slice(&std::fs::read(directory.join("state.json")).map_err(|e| e.to_string())?)
         .map_err(|_| "state decode".into())
 }
@@ -673,7 +673,7 @@ struct ArchiveShell<'a> {
     media: FixtureMedia,
 }
 impl ArchiveShell<'_> {
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let capture_key = match &event {
             Event::PrepareImmichArchive { key, .. } => Some(key.clone()),
             _ => None,
@@ -713,7 +713,7 @@ impl ArchiveShell<'_> {
         }
         Ok(())
     }
-    fn respond(&mut self, core: &Core<Suwop>, op: &ShellOperation) -> Result<Value, String> {
+    fn respond(&mut self, core: &Core<TestApp>, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::Http(request) => {
                 if request.url.contains("/auth/") {
@@ -826,7 +826,7 @@ fn setup(
             Err(e) => (None, String::new(), Some(e)),
         };
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session,
             status,
             error,
@@ -1053,7 +1053,7 @@ fn verify_preserved(
     Ok(())
 }
 
-fn activate_archive(shell: &mut ArchiveShell<'_>, core: &Core<Suwop>) -> Result<(), String> {
+fn activate_archive(shell: &mut ArchiveShell<'_>, core: &Core<TestApp>) -> Result<(), String> {
     shell.run(
         core,
         Event::SceneChanged {

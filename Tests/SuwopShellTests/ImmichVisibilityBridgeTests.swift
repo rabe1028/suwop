@@ -236,7 +236,7 @@ private final class VisibilityABI {
             }
             try driver.open()
             if locked {
-                let entry = try #require(driver.view().immichLockedView.entries?.first)
+                let entry = try #require(driver.bridge.lockedPage(driver.view().immichLockedView)?.entries.first)
                 #expect(entry.asset.immichStack == (missing ? .unknown : .stacked))
                 #expect(!entry.visibilityAction.canLock && !entry.visibilityAction.canShowTimeline)
                 #expect(!entry.visibilityAction.canShowArchive)
@@ -260,7 +260,8 @@ private final class VisibilityABI {
             let hint: ImmichVisibilityActionHint
             if locked {
                 try fixture.driver.open()
-                let entry = try #require(fixture.driver.view().immichLockedView.entries?.first)
+                let entry = try #require(fixture.driver.bridge.lockedPage(fixture.driver.view().immichLockedView)?
+                    .entries.first)
                 #expect(entry.asset.key == fixture.key && entry.asset.immichStack == .unknown)
                 hint = entry.visibilityAction
             } else {

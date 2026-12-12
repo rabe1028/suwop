@@ -76,7 +76,7 @@ import Testing
     ) async throws -> [EffectRequest] {
         inspecting = true
         let view = try await runtime.view()
-        let entry = try #require(view.immichLockedView.entries?.first)
+        let entry = try #require(await runtime.lockedPage(view.immichLockedView)?.entries.first)
         return try await send([
             "type": .string("inspectImmichLiveResources"), "parentKey": .from(entry.asset.key),
             "requestID": .string(requestID ?? request), "grantID": .string(grantID ?? grant),
@@ -276,7 +276,7 @@ import Testing
         driver.inventoryForward = field
         try await driver.ready()
         let effects = driver.effects
-        let entry = try #require(await driver.runtime.view().immichLockedView.entries?.first)
+        let entry = try #require(await driver.runtime.lockedPage(driver.runtime.view().immichLockedView)?.entries.first)
         #expect(entry.liveDiscovery == expected)
         #expect(driver.effects == effects, "Projecting an affordance must execute no effect")
         if expected == .unknown {
@@ -299,11 +299,13 @@ import Testing
     let driver = try LiveResourcesABI()
     driver.inventoryForward = .missing
     try await driver.ready()
-    #expect(try await driver.runtime.view().immichLockedView.entries?.first?.liveDiscovery == .unknown)
+    #expect(try await driver.runtime.lockedPage(driver.runtime.view().immichLockedView)?.entries.first?
+        .liveDiscovery == .unknown)
     driver.inventoryForward = .linked
     try await driver.drain(driver.send([
         "type": .string("refreshImmichLocked"), "grantID": .string(driver.grant), "sceneID": .string(driver.scene),
     ]))
-    #expect(try await driver.runtime.view().immichLockedView.entries?.first?.liveDiscovery == .observedLinked)
+    #expect(try await driver.runtime.lockedPage(driver.runtime.view().immichLockedView)?.entries.first?
+        .liveDiscovery == .observedLinked)
     driver.assertReadOnly()
 }

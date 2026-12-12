@@ -212,7 +212,8 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
     }
 }
 #[must_use]
-pub fn actions(model: &Model) -> Vec<ImmichVisibilityActionHint> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn actions(model: &crate::app::TestLibrary) -> Vec<ImmichVisibilityActionHint> {
     let ordinary = crate::protection::ordinary_state_view(model);
     let public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
     actions_for_public(model, &ordinary, &public)
@@ -233,9 +234,10 @@ pub(crate) fn write_availability(model: &Model) -> Option<ImmichVisibilityWriteA
         ImmichVisibilityWriteAvailability::Unsupported
     })
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions_for_public(
     model: &Model,
-    ordinary: &crate::app::SavedLibrary,
+    ordinary: &crate::v6::Rows,
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichVisibilityActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
@@ -379,7 +381,7 @@ pub fn validate_operation(operation: &ImmichVisibilityOperation) -> Result<(), S
     Ok(())
 }
 #[must_use]
-pub fn fences(state: &crate::app::SavedLibrary, key: &AssetKey) -> bool {
+pub fn fences(state: &crate::v6::Rows, key: &AssetKey) -> bool {
     if crate::immich_live_writes::fences(state, key) {
         return true;
     }
@@ -681,7 +683,6 @@ pub struct VisibilityCompletion {
     pub(crate) recovery_proof: Option<Box<crate::immich_archive::RecoveryProof>>,
     pub(crate) projection: Option<Box<VerifiedVisibilityProjection>>,
     pub(crate) selected_projection: Option<Box<VerifiedSelectedProjection>>,
-    pub(crate) state: crate::app::SavedLibrary,
     pub(crate) uncertain: bool,
     pub(crate) status: String,
 }
@@ -1004,24 +1005,9 @@ mod stack_hints {
 
 fn finish(
     model: &mut Model,
-    mut result: VisibilityCompletion,
+    result: VisibilityCompletion,
 ) -> crux_core::Command<crate::app::Effect, crate::app::Event> {
-    if model.changed_during_work {
-        crate::app::invalidate_apple(&mut result.state);
-    }
-    model.state.immich_visibility_operations.retain(|o| {
-        !result
-            .state
-            .immich_visibility_operations
-            .iter()
-            .any(|r| o.id == r.id)
-    });
-    model
-        .state
-        .immich_visibility_operations
-        .extend(result.state.immich_visibility_operations);
     if !result.uncertain {
-        workflow::invalidate_remote(&mut model.state);
         let _ = model
             .access
             .revoke(&model.catalog, Some(crate::domain::Provider::Immich));
@@ -1105,7 +1091,6 @@ mod prepared_cleanup_tests {
                 selected_projection: None,
                 recovery_proof: None,
                 projection: None,
-                state: crate::app::SavedLibrary::default(),
                 uncertain: false,
                 status: "PIN result".into(),
             },
@@ -1184,7 +1169,7 @@ mod media_policy_tests {
         locked.outcome = crate::apple_visibility::VisibilityOutcome::Unknown;
         locked.observation = None;
         let key = fresh.asset.key.clone();
-        let state = crate::app::SavedLibrary {
+        let state = crate::v6::Rows {
             snapshots: vec![crate::domain::LibrarySnapshot {
                 provider: crate::domain::Provider::Immich,
                 scope: "scope".into(),
@@ -1193,7 +1178,7 @@ mod media_policy_tests {
                 assets: vec![fresh.asset],
             }],
             immich_visibility_operations: vec![ordinary, locked],
-            ..crate::app::SavedLibrary::default()
+            ..crate::v6::Rows::default()
         };
         assert!(fences(&state, &key));
         Ok(())
@@ -1297,7 +1282,7 @@ mod selected_parent_tests {
         let fresh = ordinary_facts(&raw(), "scope", "owner")?;
         let operation: ImmichVisibilityOperation = serde_json::from_value(json!({"kind":"ordinaryArchive","id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","scope":"scope","key":fresh.key,"witnessDigest":fresh.witness,"from":"timeline","to":"archive","outcome":"applied","observation":"archive"})).map_err(|e| e.to_string())?;
         let key = fresh.asset.key.clone();
-        let mut state = crate::app::SavedLibrary {
+        let mut state = crate::v6::Rows {
             snapshots: vec![crate::domain::LibrarySnapshot {
                 provider: crate::domain::Provider::Immich,
                 scope: "scope".into(),
@@ -1306,7 +1291,7 @@ mod selected_parent_tests {
                 assets: vec![fresh.asset],
             }],
             immich_visibility_operations: vec![operation.clone()],
-            ..crate::app::SavedLibrary::default()
+            ..crate::v6::Rows::default()
         };
         assert!(!fences(&state, &key));
         state.immich_visibility_operations[0].kind =

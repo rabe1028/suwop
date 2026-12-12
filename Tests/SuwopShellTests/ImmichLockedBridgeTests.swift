@@ -203,7 +203,8 @@ final class LockedSessionABI {
     try driver.open()
     let opened = try driver.view()
     #expect(opened.immichLockedView.state == .open && opened.immichLockedView.grantID == driver.grant)
-    #expect(opened.immichLockedView.entries?.first?.asset.name == "PRIVATE-LOCKED-ABI.JPG")
+    #expect(try driver.bridge.lockedPage(opened.immichLockedView)?.entries.first?.asset
+        .name == "PRIVATE-LOCKED-ABI.JPG")
     let key = AssetKey(provider: .immich, scope: driver.endpoint + "#" + driver.owner, assetID: driver.id)
     #expect(try driver.bridge.query.ordinaryAsset(key) == nil)
     try driver.drain(driver.event([
@@ -223,7 +224,8 @@ final class LockedSessionABI {
     }
     try driver.drain(driver.event(["type": .string("closeImmichLocked")]))
     let closed = try driver.view()
-    #expect(closed.immichLockedView.entries == nil && closed.immichLockedView.image == nil)
+    #expect(closed.immichLockedView.image == nil)
+    #expect(try driver.bridge.lockedPage(opened.immichLockedView) == nil)
     #expect(closed.immichLockedView.remoteLockConfirmed == true)
     #expect(driver.routes.contains("POST auth/session/lock") && driver.routes.contains("POST auth/logout"))
 }
@@ -236,7 +238,8 @@ final class LockedSessionABI {
         try driver.open()
         let view = try driver.view()
         #expect(view.immichLockedView.state == .locked)
-        #expect(view.immichLockedView.entries == nil && view.immichLockedView.image == nil)
+        #expect(view.immichLockedView.image == nil)
+        #expect(try driver.bridge.lockedPage(view.immichLockedView) == nil)
         let key = AssetKey(provider: .immich, scope: driver.endpoint + "#" + driver.owner, assetID: driver.id)
         #expect(try driver.bridge.query.ordinaryAsset(key) == nil)
         #expect(try driver.nativeReads == 0 && driver.writes == 0)

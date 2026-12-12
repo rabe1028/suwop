@@ -298,6 +298,8 @@ impl Event {
             | Self::ResolveTrash { .. }
             | Self::ToggleGalleryPhoto { .. }
             | Self::SelectGalleryPhotos { .. }
+            | Self::ApplySelection { .. }
+            | Self::ChangeSelection { .. }
             | Self::ClearGallerySelection
             | Self::BrowseOrganizationPeople
             | Self::OrganizationPeopleFinished { .. }

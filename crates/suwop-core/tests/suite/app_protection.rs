@@ -8,8 +8,8 @@ use suwop_core::staged_image::{
 };
 use suwop_core::{
     app::{
-        Effect, Event, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, ShellResponse,
-        Suwop,
+        CatalogFixture, Effect, Event, PersistenceUncertainty, ShellOperation, ShellResponse,
+        TestApp, TestLibrary,
     },
     domain::{
         AppleVisibility, AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
@@ -55,8 +55,8 @@ fn asset(provider: Provider, id: &str) -> StoredAsset {
     }
 }
 
-fn saved() -> SavedLibrary {
-    SavedLibrary {
+fn saved() -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: [Provider::Apple, Provider::Immich]
@@ -79,30 +79,32 @@ fn saved() -> SavedLibrary {
                 }
             })
             .collect(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 
-fn core(state: SavedLibrary) -> TestCore {
+fn core(state: CatalogFixture) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://fixture.example/api".into(),
-                key: "fixture-key".into(),
-                scope: "remote".into(),
-                user_id: "owner".into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://fixture.example/api".into(),
+                    key: "fixture-key".into(),
+                    scope: "remote".into(),
+                    user_id: "owner".into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -129,7 +131,7 @@ enum PersistenceFault {
 struct Shell {
     auth: ProtectedAuthOutcome,
     persistence_fault: Option<PersistenceFault>,
-    durable: Option<SavedLibrary>,
+    durable: Option<CatalogFixture>,
     effects: Vec<&'static str>,
 }
 impl Default for Shell {
@@ -428,18 +430,23 @@ fn apple_hide_offer_matches_dispatch_under_each_uncertainty() {
     ] {
         let state = saved();
         let key = state.snapshots[0].assets[0].key.clone();
-        let mut model = Model {
+        let mut model = TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         };
         model.set_persistence_uncertain(reason, true);
         assert_eq!(
-            Suwop.view(&model).apple_visibility_hide_keys.contains(&key),
+            TestApp
+                .view(&model)
+                .apple_visibility_hide_keys
+                .contains(&key),
             !denied,
             "{reason:?}"
         );
-        let _command = Suwop.update(
+        let _command = TestApp.update(
             Event::HideApple {
                 keys: vec![key],
                 id: OPERATION.into(),
@@ -480,15 +487,17 @@ fn apple_visibility_history_offers_match_dispatch_under_each_uncertainty() {
         (ImmichArchive, false),
         (ImmichLivePlacement, false),
     ] {
-        let mut model = Model {
+        let mut model = TestLibrary {
             state: state.clone(),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         };
         model.set_persistence_uncertain(reason, true);
         for busy in [false, true] {
             model.busy = busy;
-            let history = Suwop.view(&model).state.apple_visibility_operations;
+            let history = TestApp.view(&model).state.apple_visibility_operations;
             assert_eq!(history[0].can_inspect, !denied, "{reason:?}, busy={busy}");
             assert_eq!(history[0].can_unhide, !denied, "{reason:?}, busy={busy}");
         }
@@ -502,7 +511,7 @@ fn apple_visibility_history_offers_match_dispatch_under_each_uncertainty() {
                 id: OPERATION.into(),
             },
         ] {
-            let _command = Suwop.update(event, &mut model);
+            let _command = TestApp.update(event, &mut model);
             assert_eq!(model.busy, !denied, "{reason:?}");
             assert_eq!(model.error.is_some(), denied, "{reason:?}");
             model.busy = false;
@@ -963,7 +972,7 @@ fn unavailable_or_hidden_source_can_be_unprotected_without_granting_provider_rea
     Ok(())
 }
 
-fn histories(state: &mut SavedLibrary) -> Result<(), String> {
+fn histories(state: &mut CatalogFixture) -> Result<(), String> {
     use suwop_core::domain::{FileSignature, TransferIntent, TransferPhase, TransferReceipt};
     use suwop_core::immich::{PendingUpload, UploadIntent, UploadPhase};
     let private = state.snapshots[0].assets[0].clone();
@@ -1025,7 +1034,7 @@ fn histories(state: &mut SavedLibrary) -> Result<(), String> {
 }
 
 fn add_edit_and_trash_histories(
-    state: &mut SavedLibrary,
+    state: &mut CatalogFixture,
     private: &StoredAsset,
 ) -> Result<(), String> {
     use suwop_core::editing::{
@@ -1430,24 +1439,26 @@ fn other_account_auth_can_remove_only_local_record_without_exposing_old_provider
             key: remote.key.clone(),
         });
         let c = TestCore::new_with(
-            Suwop,
-            Model {
-                ready: true,
+            TestApp,
+            TestLibrary {
                 state: initial,
-                session: connected.then(|| Session {
-                    ordinary_content_guard: None,
-                    ordinary_content_context: None,
-                    endpoint: "https://other.example/api".into(),
-                    key: "other-key".into(),
-                    scope: "other-account".into(),
-                    user_id: "other-owner".into(),
-                    version: Version {
-                        major: 3,
-                        minor: 2,
-                        patch: 4,
-                    },
-                }),
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    ready: true,
+                    session: connected.then(|| Session {
+                        ordinary_content_guard: None,
+                        ordinary_content_context: None,
+                        endpoint: "https://other.example/api".into(),
+                        key: "other-key".into(),
+                        scope: "other-account".into(),
+                        user_id: "other-owner".into(),
+                        version: Version {
+                            major: 3,
+                            minor: 2,
+                            patch: 4,
+                        },
+                    }),
+                    ..suwop_core::app::Model::default()
+                },
             },
         );
         let mut shell = Shell::default();
@@ -1582,10 +1593,12 @@ fn ambiguous_protection_save_disables_unrelated_archive_hint_until_validated_rec
 fn shared_snapshot_action_hints_match_fresh_projection_with_pending_denials() -> Result<(), String>
 {
     use crux_core::App;
-    let mut model = Model {
+    let mut model = TestLibrary {
         state: saved(),
-        ready: true,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
     model.session = Some(Session {
         ordinary_content_guard: None,
@@ -1601,7 +1614,7 @@ fn shared_snapshot_action_hints_match_fresh_projection_with_pending_denials() ->
         },
     });
     let denied = asset(Provider::Immich, "remote-photo").key;
-    let baseline = Suwop.view(&model);
+    let baseline = TestApp.view(&model);
     assert!(
         baseline
             .immich_visibility_actions
@@ -1622,7 +1635,7 @@ fn shared_snapshot_action_hints_match_fresh_projection_with_pending_denials() ->
         } else {
             model.protection.denied.insert(denied.clone());
         }
-        let view = Suwop.view(&model);
+        let view = TestApp.view(&model);
         assert_eq!(
             serde_json::to_value(&view.immich_archive_actions).map_err(|e| e.to_string())?,
             serde_json::to_value(suwop_core::immich_archive::actions(&model))
@@ -1661,11 +1674,11 @@ fn protection_removes_every_ordinary_query_path() -> Result<(), Box<dyn std::err
         tx.set_apple_gate(true)?;
         tx.seed_hits(1)
     })?;
-    let mut model = Model::with_catalog(catalog.clone());
+    let mut model = TestLibrary::with_catalog(catalog.clone());
     model.ready = true;
     model.access.grant(&snapshot);
     let session = SessionSnapshot::from_model(&model);
-    let c = TestCore::resume(Suwop, model);
+    let c = TestCore::resume(TestApp, model);
     let tile = super::queries::page(&catalog, &session, BrowserOptions::default())?
         .tiles
         .remove(0);

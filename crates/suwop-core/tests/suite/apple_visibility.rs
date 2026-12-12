@@ -2,7 +2,7 @@ use super::common;
 use super::common::TestCore;
 use serde_json::json;
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     apple_visibility::{
         AppleVisibilityApply, AppleVisibilityFacts, AppleVisibilityInspection,
         AppleVisibilityOperation, VisibilityAction, VisibilityApplyTarget, VisibilityIdentity,
@@ -48,8 +48,8 @@ fn asset(id: &str) -> StoredAsset {
         ..common::stored_asset(facts(id).key)
     }
 }
-fn state() -> SavedLibrary {
-    SavedLibrary {
+fn state() -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![LibrarySnapshot {
@@ -59,16 +59,18 @@ fn state() -> SavedLibrary {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> TestCore {
+fn core(state: CatalogFixture) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -88,7 +90,7 @@ struct Shell {
     unavailable: bool,
     malformed_second: bool,
     rejected: bool,
-    saved: Option<SavedLibrary>,
+    saved: Option<CatalogFixture>,
 }
 impl Shell {
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
@@ -329,7 +331,7 @@ fn schema_three_migrates_without_swallowing_journal_and_summary_hides_inventory(
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    let migrated = suwop_core::workflow::migrate(raw)?;
+    let migrated = suwop_core::v6::migrate(raw)?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -683,7 +685,7 @@ fn migration_rejects_duplicate_wrong_scope_and_invalid_uuid_journals() -> Result
         }
         state.apple_visibility_operations.push(op);
         let raw = serde_json::to_value(state).map_err(|e| e.to_string())?;
-        assert!(suwop_core::workflow::migrate(raw).is_err());
+        assert!(suwop_core::v6::migrate(raw).is_err());
     }
     Ok(())
 }
@@ -818,10 +820,12 @@ fn large_catalog_full_view_keeps_metadata_and_content_authority_consistent() {
     use crux_core::App;
     let mut state = state();
     state.snapshots[0].assets = (0..10_000).map(|id| asset(&id.to_string())).collect();
-    let view = Suwop.view(&Model {
+    let view = TestApp.view(&TestLibrary {
         state,
-        ready: true,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     });
     assert_eq!(view.photos.len(), 10_000);
     assert_eq!(view.ordinary_content_keys.len(), 10_000);

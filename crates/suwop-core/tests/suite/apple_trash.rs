@@ -3,7 +3,10 @@ use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_catalog::journal::JournalFamily;
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
+    app::{
+        CatalogFixture, Effect, Event, ShellFailure, ShellOperation, ShellResponse, TestApp,
+        TestLibrary,
+    },
     domain::{
         AppleFacts, AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider,
         ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent,
@@ -46,11 +49,11 @@ fn facts(asset: StoredAsset) -> AppleFacts {
         live: false,
     }
 }
-fn state() -> SavedLibrary {
+fn state() -> CatalogFixture {
     let mut counterpart = photo("counterpart");
     counterpart.key.provider = Provider::Immich;
     counterpart.key.scope = "remote".into();
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![
@@ -69,16 +72,18 @@ fn state() -> SavedLibrary {
                 scanned_at: Some(1.0),
             },
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> TestCore {
+fn core(state: CatalogFixture) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -105,7 +110,7 @@ struct Native {
     writes: usize,
     inspections: usize,
     persists: usize,
-    saved: Option<SavedLibrary>,
+    saved: Option<CatalogFixture>,
     absent: bool,
     effects: Vec<String>,
 }

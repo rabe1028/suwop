@@ -210,9 +210,11 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
     };
     let mut model = fixture("library", &record)?;
     let view = Suwop.view(&model);
-    assert_eq!(
-        view.external_imports,
-        [] as [crate::external_import::ImportJournal; 0]
+    assert!(
+        serde_json::to_value(&view)
+            .map_err(|e| e.to_string())?
+            .get("externalImports")
+            .is_none()
     );
     assert_eq!(view.import_notices.len(), 1);
     assert!(view.import_notices[0].can_inspect);

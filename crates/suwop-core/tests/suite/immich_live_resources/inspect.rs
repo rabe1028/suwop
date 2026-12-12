@@ -254,7 +254,7 @@ fn held_current_http_response_after_close_cannot_issue_member_reads() -> Result<
     Ok(())
 }
 
-fn reducer_model() -> Model {
+fn reducer_model() -> TestLibrary {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -273,19 +273,22 @@ fn reducer_model() -> Model {
         allow_http: false,
         credential_id: "fixture-only".into(),
     };
-    let roster = SavedLibrary {
+    let roster = CatalogFixture {
         immich_connections: vec![suwop_core::connections::ImmichConnection {
             scope: session.scope.clone(),
             settings: settings.clone(),
             version: session.version.clone(),
         }],
         connection: Some(settings),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let m = Model {
-        session: Some(session),
-        ready: true,
-        ..Model::default()
+    let m = TestLibrary {
+        state: suwop_core::app::CatalogFixture::default(),
+        model: suwop_core::app::Model {
+            session: Some(session),
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
     assert!(m.catalog.write(|tx| tx.put_connections(&roster)).is_ok());
     m
@@ -310,7 +313,7 @@ fn resolve_command(
     }
     Ok(command.events().collect())
 }
-fn reducer_open(model: &mut Model, s: &mut LiveShell) -> Result<(), String> {
+fn reducer_open(model: &mut TestLibrary, s: &mut LiveShell) -> Result<(), String> {
     use crux_core::App;
     let events = [
         Event::SceneChanged {
@@ -322,7 +325,7 @@ fn reducer_open(model: &mut Model, s: &mut LiveShell) -> Result<(), String> {
     ];
     let mut queue: std::collections::VecDeque<_> = events.into();
     while let Some(event) = queue.pop_front() {
-        queue.extend(resolve_command(s, Suwop.update(event, model))?);
+        queue.extend(resolve_command(s, TestApp.update(event, model))?);
     }
     Ok(())
 }
@@ -337,7 +340,7 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
             ..Shell::default()
         });
         reducer_open(&mut model, &mut s)?;
-        let events = resolve_command(&mut s, Suwop.update(inspect(OP), &mut model))?;
+        let events = resolve_command(&mut s, TestApp.update(inspect(OP), &mut model))?;
         assert_eq!(events.len(), 1);
         let epoch = model
             .ordinary_generation
@@ -354,7 +357,7 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
             }
         }
         for event in events {
-            let _ = Suwop.update(event, &mut model);
+            let _ = TestApp.update(event, &mut model);
         }
         assert_eq!(
             model
@@ -365,7 +368,7 @@ fn current_completion_denied_without_epoch_change_is_terminal_not_reappearing() 
         model.set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, false);
         model.protection.denied.clear();
-        assert!(Suwop.view(&model).immich_live_resources.is_none());
+        assert!(TestApp.view(&model).immich_live_resources.is_none());
     }
     Ok(())
 }
@@ -385,9 +388,9 @@ fn preexisting_uncertainty_does_not_emit_inspection_http() -> Result<(), String>
         } else {
             model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
         }
-        let mut command = Suwop.update(inspect(OP), &mut model);
+        let mut command = TestApp.update(inspect(OP), &mut model);
         assert_eq!(command.effects().count(), 0);
-        assert!(Suwop.view(&model).immich_live_resources.is_none());
+        assert!(TestApp.view(&model).immich_live_resources.is_none());
     }
     Ok(())
 }

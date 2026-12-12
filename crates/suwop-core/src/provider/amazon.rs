@@ -364,10 +364,6 @@ impl OriginalImport for AmazonBackend {
         false
     }
 
-    fn publishes_copies(&self) -> bool {
-        true
-    }
-
     fn admit(&self, window: &dyn ImportWindow, keys: &[AssetKey]) -> Result<(), String> {
         if window
             .amazon_uploads()

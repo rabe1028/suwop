@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{LibrarySnapshot, Provider, ScanAccess},
     immich::{
         Asset, HttpRequest, HttpResponse, Session, Version, date_string, endpoint, safe_name,
@@ -91,14 +91,14 @@ fn capture_dates_keep_subseconds_in_both_directions() -> Result<(), String> {
 fn scan(
     version: Version,
     pages: Vec<Value>,
-) -> Result<(Vec<HttpRequest>, suwop_core::app::ViewModel), String> {
+) -> Result<(Vec<HttpRequest>, suwop_core::app::Inspection), String> {
     let (requests, view, _) = scan_with_peak(version, pages)?;
     Ok((requests, view))
 }
 fn scan_with_peak(
     version: Version,
     pages: Vec<Value>,
-) -> Result<(Vec<HttpRequest>, suwop_core::app::ViewModel, usize), String> {
+) -> Result<(Vec<HttpRequest>, suwop_core::app::Inspection, usize), String> {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -109,16 +109,18 @@ fn scan_with_peak(
         version,
     };
     let core = super::common::seeded_core(
-        Suwop,
-        Model {
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            session: Some(session),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(session),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut pages: VecDeque<_> = pages.into();
@@ -182,7 +184,7 @@ fn scan_with_peak(
     }
     Ok((seen, core.view(), peak))
 }
-fn assert_partial_preview(view: &suwop_core::app::ViewModel) -> bool {
+fn assert_partial_preview(view: &suwop_core::app::Inspection) -> bool {
     if let Some(snapshot) = view
         .state
         .snapshots

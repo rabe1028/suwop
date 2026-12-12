@@ -388,6 +388,7 @@ fn phase(step: Step) -> ImmichLockedLivePhase {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn cleanup_projection(
     model: &Model,
 ) -> Vec<crate::private_media_cleanup::PrivateMediaCleanupView> {

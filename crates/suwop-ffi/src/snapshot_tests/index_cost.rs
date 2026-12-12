@@ -4,12 +4,11 @@ use crux_core::{App, Request};
 use serde_json::{Value, json};
 use std::{
     hint::black_box,
-    mem::size_of_val,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse},
+    app::{Effect, Event, ShellOperation, ShellResponse, TestLibrary as Model},
     domain::{
         FileSignature, PhotoResource, ResourceRole, StoredAsset, TransferBundle, TransferFile,
     },
@@ -24,29 +23,6 @@ fn reply(request: &mut Request<ShellOperation>, value: Value) -> Result<()> {
         error: None,
     })?;
     Ok(())
-}
-
-fn owned_payload_bytes(state: &SavedLibrary) -> usize {
-    let snapshot = &state.snapshots[0];
-    state.apple_scope.len()
-        + size_of_val(state.snapshots.as_slice())
-        + snapshot.scope.len()
-        + size_of_val(snapshot.assets.as_slice())
-        + snapshot
-            .assets
-            .iter()
-            .map(|asset| {
-                let resource = &asset.resources[0];
-                asset.key.scope.len()
-                    + asset.key.asset_id.len()
-                    + asset.name.len()
-                    + asset.revision.len()
-                    + size_of_val(asset.resources.as_slice())
-                    + resource.id.len()
-                    + resource.name.len()
-                    + resource.sha1.as_ref().map_or(0, String::len)
-            })
-            .sum::<usize>()
 }
 
 fn export_value(asset: &StoredAsset, i: usize) -> Result<Value> {
@@ -180,7 +156,6 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
         let progress = command.events().next().ok_or("missing full progress")?;
         let publish = start.elapsed();
         let Event::Progress {
-            state,
             status,
             clear_count_progress: true,
             ..
@@ -188,14 +163,19 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
         else {
             return Err("expected checkpoint progress".into());
         };
-        bytes = owned_payload_bytes(state) + status.len();
+        bytes = status.len();
 
         let start = Instant::now();
         let checkpoint_command = app.update(progress, &mut model);
         let reducer_time = start.elapsed();
         drop(black_box(checkpoint_command));
         assert!(model.fetch_status.is_none());
-        assert!(model.state.snapshots[0].assets[i].fingerprints_complete());
+        assert!(
+            model
+                .catalog
+                .read(|tx| tx.asset(&model.state.snapshots[0].assets[i].key))?
+                .is_some_and(|a| a.fingerprints_complete())
+        );
         let [library_time, progress_time] = views(&app, &query, &model, assets)?;
         count = command
             .events()
@@ -226,7 +206,7 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
 fn index_checkpoint_cost() -> Result<()> {
     assert!(!black_box(cfg!(debug_assertions)), "run with --release");
     println!(
-        "assets,preindexed,heap_bytes_per_clone,first_export_ms,count_ms,between_saves_ms,reducer_ms,checkpoint_bookends_ms,library_ms,progress_ms"
+        "assets,preindexed,progress_status_bytes,first_export_ms,count_ms,between_saves_ms,reducer_ms,checkpoint_bookends_ms,library_ms,progress_ms"
     );
     let filter = std::env::var("SUWOP_INDEX_COST_ASSETS")
         .ok()

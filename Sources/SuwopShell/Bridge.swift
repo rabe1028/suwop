@@ -306,3 +306,14 @@ public struct ShellOperation: Decodable, Sendable {
         }
     }
 }
+
+public extension CoreBridge {
+    func lockedPage(_ session: ImmichLockedView, after: Int64 = 0) throws -> LockedPage? {
+        guard let grant = session.grantID, let scene = session.sceneID else { return nil }
+        return try call(28, input: .object([
+            "grant": .string(grant), "scene": .string(scene),
+            "generation": .from(session.generation), "lease": .from(session.leaseID),
+            "after": .from(after),
+        ])).decode(LockedPage?.self)
+    }
+}

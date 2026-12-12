@@ -1,11 +1,11 @@
 use super::{
     Batch, Outcome, Step, StepRef, UnstartedClosure, Validation, define, digest, require, validate,
 };
-use crate::app::SavedLibrary;
+use crate::immich_live_writes::LiveRows;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn resolve<'a>(
-    state: &'a SavedLibrary,
+    state: &'a LiveRows,
     reference: &StepRef,
 ) -> Result<(&'a Batch, &'a Step), String> {
     let batch = state
@@ -41,8 +41,8 @@ fn no_unknown(batch: &Batch) -> Validation {
 /// Every closure/successor permanently retires the entire original cursor;
 /// further user changes need a NEW confirmed batch, not another old sibling.
 #[must_use]
-pub fn original_continuation_open(state: &SavedLibrary, batch_id: &str) -> bool {
-    super::validate_library(state).is_ok()
+pub fn original_continuation_open(state: &LiveRows, batch_id: &str) -> bool {
+    super::validate::validate_live(state).is_ok()
         && state
             .immich_live_operations
             .iter()
@@ -57,12 +57,12 @@ pub fn original_continuation_open(state: &SavedLibrary, batch_id: &str) -> bool 
             .any(|b| b.intent.supersedes.iter().any(|r| r.batch_id == batch_id))
 }
 
-pub(super) fn validate(state: &SavedLibrary, ids: &mut BTreeSet<String>) -> Validation {
+pub(super) fn validate(state: &LiveRows, ids: &mut BTreeSet<String>) -> Validation {
     validate_records(state, state, ids)
 }
 pub(crate) fn validate_records(
-    state: &SavedLibrary,
-    targets: &SavedLibrary,
+    state: &LiveRows,
+    targets: &LiveRows,
     ids: &mut BTreeSet<String>,
 ) -> Validation {
     // One historical NotStarted physical step has at most one closure OR successor.
@@ -115,7 +115,7 @@ pub(super) fn acyclic(outgoing: &BTreeMap<&str, BTreeSet<&str>>) -> Validation {
     Ok(())
 }
 fn closure_record(
-    state: &SavedLibrary,
+    state: &LiveRows,
     closure: &UnstartedClosure,
     discharged: &mut BTreeSet<(String, String)>,
 ) -> Validation {
@@ -163,7 +163,7 @@ fn closure_record(
     Ok(())
 }
 
-pub(super) fn closed(state: &SavedLibrary, batch: &Batch, step: &Step) -> bool {
+pub(super) fn closed(state: &LiveRows, batch: &Batch, step: &Step) -> bool {
     let matches = |reference: &StepRef| {
         reference.batch_id == batch.id
             && reference.step_id == step.id

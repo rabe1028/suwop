@@ -685,7 +685,7 @@ fn ordinary_motion_setup() -> Result<(TestCore, PairedShell, String), String> {
             scanned_at: Some(1.0),
             assets: vec![parsed.record(&key().scope, None, None)],
         });
-    let c = TestCore::new_with(Suwop, model);
+    let c = TestCore::new_with(TestApp, model);
     let mut base = Shell {
         confirmed: true,
         ..Shell::default()

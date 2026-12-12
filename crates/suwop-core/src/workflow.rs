@@ -1,9 +1,6 @@
 use crate::session::STORAGE_ERROR;
 use crate::{
-    app::{
-        AppleScanPreview, Context, Event, SavedLibrary, ShellFailure, ShellOperation, WorkflowKind,
-        io,
-    },
+    app::{AppleScanPreview, Context, Event, ShellFailure, ShellOperation, WorkflowKind, io},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferIntent, TransferPhase, TransferReceipt,
@@ -41,7 +38,7 @@ mod metadata_extended;
 #[cfg(test)]
 mod registry_tests;
 mod reversion;
-mod roster;
+pub(crate) mod roster;
 mod scans;
 mod sharing;
 mod status;
@@ -71,17 +68,21 @@ pub struct Outcome {
     pub(crate) refresh_committed: bool,
     pub(crate) ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
     pub preview_to_select: Option<AssetKey>,
-    pub state: SavedLibrary,
+    pub ready: bool,
     pub session: Option<Session>,
     pub status: String,
     pub error: Option<String>,
+}
+enum RefreshStatus {
+    Pending,
+    Committed,
 }
 struct Runtime<'a> {
     roster: roster::Roster,
     revisions: crate::journal_store::Revisions,
     catalog: std::sync::Arc<suwop_catalog::Catalog>,
     access: crate::session::SessionAccess,
-    refresh_committed: bool,
+    refresh: RefreshStatus,
     records: Box<crate::journal_store::OperationRows>,
     owned_metadata: Option<String>,
     ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
@@ -98,7 +99,7 @@ struct Runtime<'a> {
     reversion_started: bool,
     preferred_preview: Option<AssetKey>,
     ctx: &'a Context,
-    state: SavedLibrary,
+    ready: bool,
     session: Option<Session>,
     workspace: Option<String>,
     editing_token: Option<String>,
@@ -107,56 +108,19 @@ struct Runtime<'a> {
     injected_registry: Option<Registry>,
 }
 
-/// Standalone contract runners have no concurrent Apple observer.
-pub async fn run(
-    ctx: &Context,
-    event: Event,
-    state: SavedLibrary,
-    session: Option<Session>,
-) -> Outcome {
-    run_observed(ctx, event, state, session, std::sync::Arc::default()).await
-}
-
-pub async fn run_observed(
-    ctx: &Context,
-    event: Event,
-    state: SavedLibrary,
-    session: Option<Session>,
-    apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-) -> Outcome {
-    run_guarded(
-        ctx,
-        event,
-        state,
-        session,
-        apple_generation,
-        BTreeSet::new(),
-        std::sync::Arc::default(),
-    )
-    .await
-}
-
-pub async fn run_guarded(
-    ctx: &Context,
-    event: Event,
-    state: SavedLibrary,
-    session: Option<Session>,
-    apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    denied_content: BTreeSet<AssetKey>,
-    ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-) -> Outcome {
+pub async fn run(ctx: &Context, event: Event, model: &crate::app::Model) -> Outcome {
     run_in_library(
         ctx,
         event,
         Library {
-            catalog: crate::session::temporary_catalog(),
-            access: crate::session::SessionAccess::default(),
-            state,
-            session,
+            catalog: model.catalog.clone(),
+            access: model.access.clone(),
+            ready: model.ready,
+            session: model.session.clone(),
         },
-        apple_generation,
-        denied_content,
-        ordinary_generation,
+        model.apple_generation.clone(),
+        BTreeSet::new(),
+        model.ordinary_generation.clone(),
     )
     .await
 }
@@ -164,7 +128,7 @@ pub async fn run_guarded(
 pub(crate) struct Library {
     pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
     pub access: crate::session::SessionAccess,
-    pub state: SavedLibrary,
+    pub ready: bool,
     pub session: Option<Session>,
 }
 
@@ -174,7 +138,7 @@ pub(crate) async fn run_in_library(
     Library {
         catalog,
         access,
-        state,
+        ready,
         mut session,
     }: Library,
     apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -195,13 +159,12 @@ pub(crate) async fn run_in_library(
             &revision,
         );
     }
-    let ready = state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
     let mut runtime = Runtime {
         roster: roster::Roster::default(),
         revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
-        refresh_committed: false,
+        refresh: RefreshStatus::Pending,
         records: Box::default(),
         owned_metadata: None,
         ordinary_selected: std::sync::Arc::default(),
@@ -215,7 +178,7 @@ pub(crate) async fn run_in_library(
         reversion_started: false,
         preferred_preview: None,
         ctx,
-        state,
+        ready,
         session,
         workspace: None,
         editing_token: None,
@@ -259,19 +222,19 @@ fn workflow_outcome(
 ) -> Outcome {
     match result {
         Ok(status) => Outcome {
-            refresh_committed: runtime.refresh_committed,
+            refresh_committed: matches!(runtime.refresh, RefreshStatus::Committed),
             ordinary_selected: runtime.ordinary_selected,
             preview_to_select: runtime.preferred_preview,
-            state: runtime.state,
+            ready: runtime.ready,
             session: runtime.session,
             status,
             error: None,
         },
         Err(error) => Outcome {
-            refresh_committed: runtime.refresh_committed,
+            refresh_committed: matches!(runtime.refresh, RefreshStatus::Committed),
             ordinary_selected: std::sync::Arc::default(),
             preview_to_select: runtime.preferred_preview,
-            state: runtime.state,
+            ready: runtime.ready,
             session: runtime.session,
             status: match kind {
                 WorkflowKind::Share => {
@@ -351,7 +314,7 @@ impl Runtime<'_> {
 
     async fn initialize(&mut self, scope: String) -> Result<String, String> {
         self.access.revoke(&self.catalog, None)?;
-        self.state = SavedLibrary::default();
+        self.ready = false;
         self.catalog
             .write(|tx| {
                 if tx.read().kv::<String>("apple.scope")?.is_none() {
@@ -364,7 +327,7 @@ impl Runtime<'_> {
         self.invalidate_amazon();
         self.recover_imports().await?;
         self.records.external_imports.clear();
-        self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
+        self.ready = true;
         Ok("写真ライブラリを接続してください。".into())
     }
 
@@ -650,26 +613,9 @@ impl Runtime<'_> {
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         Ok(())
     }
-    fn replace_records(&mut self, fresh: Vec<StoredAsset>) {
-        for record in fresh {
-            for snapshot in &mut self.state.snapshots {
-                if let Some(old) = snapshot.assets.iter_mut().find(|a| a.key == record.key) {
-                    *old = record.clone();
-                }
-            }
-        }
-    }
     fn invalidate_key_accounts(&mut self, keys: &[AssetKey]) {
         for k in keys {
             self.access.invalidate_scope(k.provider, &k.scope);
-        }
-        for snapshot in &mut self.state.snapshots {
-            if keys
-                .iter()
-                .any(|key| key.provider == snapshot.provider && key.scope == snapshot.scope)
-            {
-                snapshot.access = ScanAccess::Unavailable;
-            }
         }
     }
     fn finish_verified_write(
@@ -693,7 +639,6 @@ impl Runtime<'_> {
                     invalidate(self);
                     return Err(error);
                 }
-                self.replace_records(fresh);
                 if matches!(write, VerifiedWrite::AppleReversion)
                     && self.read_io().check_apple().is_err()
                 {
@@ -756,7 +701,6 @@ impl Runtime<'_> {
                 {
                     Ok(bundle) => {
                         self.store_records(&bundle.assets)?;
-                        self.replace_records(bundle.assets);
                     }
                     Err(error @ ShellFailure::Cancelled) => {
                         self.publish_progress("記録を保存しました。", true);
@@ -787,11 +731,7 @@ impl Runtime<'_> {
         self.publish_progress(status, false);
     }
     fn publish_progress(&self, status: &str, clear_count_progress: bool) {
-        let mut state = self.state.clone();
-        state.external_imports.clear();
-        state.metadata_operations.clear();
         self.ctx.send_event(Event::Progress {
-            state,
             session: None,
             status: status.into(),
             clear_count_progress,
@@ -927,7 +867,7 @@ impl Runtime<'_> {
                 {
                     return Err(crate::session::STORAGE_ERROR.into());
                 }
-                self.replace(snapshot, now)?;
+                self.replace(&snapshot, now)?;
                 if needs_preview {
                     self.check_content_generation(&[])?;
                     self.progress("Apple Photos の一覧を取得しました。");
@@ -971,7 +911,7 @@ impl Runtime<'_> {
         self.ctx.send_event(Event::FetchProgress {
             status: "取得したカタログを保存中…".into(),
         });
-        self.refresh_committed = true;
+        self.refresh = RefreshStatus::Committed;
         self.check_content_generation(&[])?;
         self.progress("記録を保存しました。");
         if errors.is_empty() {
@@ -994,9 +934,6 @@ impl Runtime<'_> {
             .collect();
         if let Some(session) = &self.session {
             scopes.insert(session.scope.clone());
-        }
-        if !scopes.is_empty() {
-            self.forget_unregistered_immich_catalogs(&scopes);
         }
         let scopes: Vec<String> = scopes.into_iter().collect();
         for (index, scope) in scopes.iter().enumerate() {
@@ -1037,103 +974,123 @@ impl Runtime<'_> {
         now: f64,
         errors: &mut Vec<String>,
     ) -> Result<(), String> {
-        {
-            match session.list(self.ctx, now).await {
-                Ok(assets) => {
-                    let by_id: BTreeMap<_, _> = assets.iter().map(|a| (&a.id, a)).collect();
-                    let mut records = Vec::new();
-                    let total = assets.len();
-                    self.ctx.send_event(Event::FetchProgress {
-                        status: format!("Immich の詳細を取得中: 0 / {total} 件"),
-                    });
-                    // Bound native requests; publish verified subsets as Limited so
-                    // incomplete enumeration never authorizes a Move.
-                    // Do not clone the previous full remote catalog at every
-                    // publication only to discard it again. Keep failure recovery
-                    // in self.state and clone a remote-free base for partial views.
-                    let mut partial_base = self.state.clone();
-                    partial_base
-                        .snapshots
-                        .retain(|s| s.provider != Provider::Immich || s.scope != session.scope);
-                    let proofs = self.ordinary_selected.clone();
-                    let mut completed = 0;
-                    let pending: Vec<_> = assets
-                        .iter()
-                        .map(|asset| self.refresh_immich_record(session, asset, &by_id))
-                        .collect();
-                    let mut hydration = futures::stream::iter(pending).buffer_unordered(32);
-                    let mut failure = None;
-                    while let Some(result) = hydration.next().await {
-                        let result = self.check_content_generation(&[]).and(result);
-                        let record = match result {
-                            Ok(record) => record,
-                            Err(error) => {
-                                failure = Some(error);
-                                break;
-                            }
-                        };
-                        completed += 1;
-                        if let Some((record, proof)) = record {
-                            records.push(record);
-                            if let Some(proof) = proof {
-                                proofs
-                                    .put(&proof.proof_id, &proof)
-                                    .map_err(|_| crate::journal_store::ERROR)?;
-                            }
-                        }
-                        // Publish the first batch promptly, then amortize full-view work.
-                        // The canonical workflow state stays private until completion.
-                        if completed == 32 || completed % 512 == 0 {
-                            let mut partial = partial_base.clone();
-                            partial.snapshots.push(LibrarySnapshot {
-                                provider: Provider::Immich,
-                                scope: session.scope.clone(),
-                                assets: records.clone(),
-                                access: ScanAccess::Limited,
-                                scanned_at: Some(now),
-                            });
-                            self.ctx.send_event(Event::Progress {
-                                state: partial,
-                                // A session this workflow established changes the
-                                // ordinary revision that its in-flight reads carry.
-                                session: (self.session_published
-                                    && self
-                                        .session
-                                        .as_ref()
-                                        .is_some_and(|active| active.scope == session.scope))
-                                .then(|| session.clone()),
-                                status: "取得済みの写真を表示しています。".into(),
-                                clear_count_progress: false,
-                            });
-                        }
-                        if completed % 32 == 0 || completed == total {
-                            self.ctx.send_event(Event::FetchProgress {
-                                status: format!("Immich の詳細を取得中: {completed} / {total} 件"),
-                            });
-                        }
+        let assets = match session.list(self.ctx, now).await {
+            Ok(assets) => assets,
+            Err(error) => {
+                self.invalidate_immich_scope(&session.scope);
+                errors.push(error);
+                return Ok(());
+            }
+        };
+        self.check_content_generation(&[])?;
+        let scan = self
+            .catalog
+            .write(|tx| {
+                let scope = tx.scope(Provider::Immich, &session.scope)?;
+                tx.set_full_access(scope, false)?;
+                tx.begin_scan(scope)
+            })
+            .map_err(|_| STORAGE_ERROR)?
+            .value;
+        let result = self.hydrate_immich(session, now, &assets, scan).await;
+        if result.is_err() {
+            self.catalog
+                .write(|tx| tx.cancel_scan(scan))
+                .map_err(|_| STORAGE_ERROR)?;
+        }
+        result
+    }
+
+    async fn hydrate_immich(
+        &self,
+        session: &Session,
+        now: f64,
+        assets: &[Asset],
+        scan: suwop_catalog::ScanId,
+    ) -> Result<(), String> {
+        let by_id: BTreeMap<_, _> = assets.iter().map(|a| (&a.id, a)).collect();
+        let mut records = Vec::new();
+        let total = assets.len();
+        self.ctx.send_event(Event::FetchProgress {
+            status: format!("Immich の詳細を取得中: 0 / {total} 件"),
+        });
+        let proofs = self.ordinary_selected.clone();
+
+        let mut completed = 0;
+        for batch in assets.chunks(512) {
+            let pending: Vec<_> = batch
+                .iter()
+                .map(|asset| self.refresh_immich_record(session, asset, &by_id))
+                .collect();
+            let mut hydration = futures::stream::iter(pending).buffer_unordered(32);
+            while let Some(result) = hydration.next().await {
+                self.check_content_generation(&[])?;
+                let record = result?;
+                completed += 1;
+                if let Some((record, proof)) = record {
+                    records.push(record);
+                    if let Some(proof) = proof {
+                        proofs
+                            .put(&proof.proof_id, &proof)
+                            .map_err(|_| crate::journal_store::ERROR)?;
                     }
-                    drop(hydration);
-                    if let Some(error) = failure {
-                        return Err(error);
-                    }
-                    self.check_content_generation(&[])?;
-                    self.replace(
-                        LibrarySnapshot {
-                            provider: Provider::Immich,
-                            scope: session.scope.clone(),
-                            assets: records,
-                            access: ScanAccess::Full,
-                            scanned_at: Some(now),
-                        },
-                        now,
-                    )?;
                 }
-                Err(e) => {
-                    self.invalidate_immich_scope(&session.scope);
-                    errors.push(e);
+                if completed == 32 || completed % 512 == 0 {
+                    self.check_content_generation(&[])?;
+                    self.catalog
+                        .write(|tx| tx.scan_batch(scan, &records, &[]))
+                        .map_err(|_| STORAGE_ERROR)?;
+                    records.clear();
+                    self.access.grant(&LibrarySnapshot {
+                        provider: Provider::Immich,
+                        scope: session.scope.clone(),
+                        assets: Vec::new(),
+                        access: ScanAccess::Limited,
+                        scanned_at: Some(now),
+                    });
+                    self.ctx.send_event(Event::Progress {
+                        // A session this workflow established changes the
+                        // ordinary revision that its in-flight reads carry.
+                        session: (self.session_published
+                            && self
+                                .session
+                                .as_ref()
+                                .is_some_and(|active| active.scope == session.scope))
+                        .then(|| session.clone()),
+                        status: "写真の詳細を取得しています。".into(),
+                        clear_count_progress: false,
+                    });
+                }
+                if completed % 32 == 0 || completed == total {
+                    self.ctx.send_event(Event::FetchProgress {
+                        status: format!("Immich の詳細を取得中: {completed} / {total} 件"),
+                    });
                 }
             }
         }
+        self.check_content_generation(&[])?;
+        if !records.is_empty() {
+            self.catalog
+                .write(|tx| tx.scan_batch(scan, &records, &[]))
+                .map_err(|_| STORAGE_ERROR)?;
+        }
+        self.finish_listing(
+            scan,
+            &suwop_catalog::ScanEnd::Full {
+                access: ScanAccess::Full,
+                scanned_at: now,
+                token: None,
+            },
+            false,
+        )
+        .map_err(|_| STORAGE_ERROR)?;
+        self.access.grant(&LibrarySnapshot {
+            provider: Provider::Immich,
+            scope: session.scope.clone(),
+            assets: Vec::new(),
+            access: ScanAccess::Full,
+            scanned_at: Some(now),
+        });
         Ok(())
     }
     async fn refresh_immich_record(
@@ -1315,30 +1272,18 @@ impl Runtime<'_> {
         crate::immich::check_status(response.status)?;
         Ok(response.body)
     }
-    fn replace(&mut self, snapshot: LibrarySnapshot, now: f64) -> Result<(), String> {
+    fn replace(&mut self, snapshot: &LibrarySnapshot, now: f64) -> Result<(), String> {
         self.check_content_generation(&[])?;
         if snapshot.access != ScanAccess::Unavailable {
-            self.store_listing(&snapshot, now)
+            self.store_listing(snapshot, now)
                 .map_err(|_| crate::session::STORAGE_ERROR)?;
-            self.access.grant(&snapshot);
+            self.access.grant(snapshot);
         }
-        self.state
-            .snapshots
-            .retain(|s| s.provider != snapshot.provider || s.scope != snapshot.scope);
-        self.state.snapshots.push(snapshot);
         Ok(())
     }
     fn invalidate(&mut self, provider: Provider) {
         // Not propagated: revoke clears the session roster before its catalog write, so a failed write still hides the scope.
         let _ = self.access.revoke(&self.catalog, Some(provider));
-        for s in self
-            .state
-            .snapshots
-            .iter_mut()
-            .filter(|s| s.provider == provider)
-        {
-            s.access = ScanAccess::Unavailable;
-        }
     }
     fn check_keys(&self, keys: &[AssetKey]) -> Result<Provider, String> {
         self.check_content_keys(keys)?;
@@ -1686,36 +1631,6 @@ impl Runtime<'_> {
         let io = self.read_io();
         importer.import(io, self, request).await
     }
-    /// Verified copies are published as a Limited view: their own originals
-    /// were read back, but concurrent catalog membership was not.
-    fn publish_copies(
-        &mut self,
-        provider: Provider,
-        scope: &str,
-        assets: &[StoredAsset],
-        now: f64,
-    ) {
-        if let Some(snapshot) = self
-            .state
-            .snapshots
-            .iter_mut()
-            .find(|s| s.provider == provider && s.scope == scope)
-        {
-            for asset in assets {
-                snapshot.assets.retain(|a| a.key != asset.key);
-                snapshot.assets.push(asset.clone());
-            }
-            snapshot.access = ScanAccess::Limited;
-        } else {
-            self.state.snapshots.push(LibrarySnapshot {
-                provider,
-                scope: scope.into(),
-                assets: assets.to_vec(),
-                access: ScanAccess::Limited,
-                scanned_at: Some(now),
-            });
-        }
-    }
     async fn copy(
         &mut self,
         keys: &[AssetKey],
@@ -1902,10 +1817,6 @@ impl Runtime<'_> {
         self.catalog
             .persist_receipt_result(&step.receipt, rev)
             .map_err(|e| self.receipt_error(e))?;
-        self.replace_records(bundle.assets);
-        if importer.publishes_copies() {
-            self.publish_copies(destination, importer.scope(), &verification.assets, now);
-        }
         Ok(())
     }
     async fn complete_move(&mut self, id: &str, workspace: &str) -> Result<(), String> {
@@ -2020,134 +1931,6 @@ impl Runtime<'_> {
 pub struct HashResult {
     pub sha1: String,
     pub signature: crate::domain::FileSignature,
-}
-
-pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
-    let version = raw["schemaVersion"]
-        .as_u64()
-        .ok_or("カタログ形式が不正です。既存ファイルは変更しません。")?;
-    if !(1..=u64::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION)).contains(&version) {
-        return Err("未対応のカタログ形式です。既存ファイルは変更しません。".into());
-    }
-    crate::metadata::migrate_journal(&mut raw, version)?;
-    if version < 11 {
-        if raw
-            .get("externalImports")
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(
-                "旧形式に未対応の取り込み記録があります。既存ファイルは変更しません。".into(),
-            );
-        }
-        raw["externalImports"] = serde_json::json!([]);
-    } else if !raw.get("externalImports").is_some_and(Value::is_array) {
-        return Err("取り込み記録の構成が不正です。既存ファイルは変更しません。".into());
-    }
-    let live_fields = ["immichLiveOperations", "immichLiveUnstartedClosures"];
-    let live_since = u64::from(crate::immich_live_writes::LIVE_JOURNAL_SCHEMA_VERSION);
-    if version < live_since
-        && live_fields
-            .iter()
-            .any(|field| raw.get(field).is_some_and(|v| !v.is_null()))
-    {
-        return Err(
-            "旧形式に未対応の Live 変更記録があります。既存ファイルは変更しません。".into(),
-        );
-    }
-    for field in live_fields {
-        if version < live_since {
-            raw[field] = serde_json::json!([]);
-        } else if !raw.get(field).is_some_and(Value::is_array) {
-            return Err("Live 変更記録の構成が不正です。既存ファイルは変更しません。".into());
-        }
-    }
-    if version == 1 {
-        convert_dates(&mut raw);
-        raw["schemaVersion"] = Value::from(2);
-        if let Some(receipts) = raw["receipts"].as_array_mut() {
-            for r in receipts {
-                r["intent"] = Value::from("copy");
-            }
-        }
-    }
-    if version < 7
-        && raw["immichVisibilityOperations"]
-            .as_array()
-            .is_some_and(|ops| {
-                ops.iter()
-                    .any(|o| o.get("kind").is_some_and(|k| k != "lockedTransition"))
-            })
-    {
-        return Err("旧形式に未対応の操作があります。既存ファイルは変更しません。".into());
-    }
-    if version < 8
-        && raw["immichVisibilityOperations"]
-            .as_array()
-            .is_some_and(|ops| {
-                ops.iter().any(|op| {
-                    op.get("selectedObservation")
-                        .is_some_and(|value| !value.is_null())
-                })
-            })
-    {
-        return Err("旧形式に未対応の観測があります。既存ファイルは変更しません。".into());
-    }
-    if version < 12 {
-        migrate_connection_roster(&mut raw);
-    }
-    raw["schemaVersion"] = Value::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION);
-    let state: SavedLibrary = serde_json::from_value(raw)
-        .map_err(|_| "カタログを読み出せません。既存ファイルは変更しません。".to_owned())?;
-    let mut ids = BTreeSet::new();
-    for op in &state.apple_visibility_operations {
-        crate::apple_visibility::validate_operation(op, &state.apple_scope)?;
-        if !ids.insert(&op.id) {
-            return Err("非表示の操作 UUID が重複しています。".into());
-        }
-    }
-    for operation in &state.immich_visibility_operations {
-        crate::immich_visibility::validate_operation(operation)?;
-        if !ids.insert(&operation.id) {
-            return Err("非表示の操作 UUID が重複しています。".into());
-        }
-    }
-    crate::protection::validate_membership(&state)?;
-    crate::immich_live_writes::validate_library(&state)?;
-    crate::connections::validate(&state)?;
-    Ok(state)
-}
-
-/// The old Immich settings carry no account identity, so the user reconnects.
-/// Catalogs stay; unregistered scopes are forgotten on the next refresh.
-fn migrate_connection_roster(raw: &mut Value) {
-    raw["connection"] = Value::Null;
-    raw["immichConnections"] = serde_json::json!([]);
-    raw["connectionNames"] = serde_json::json!([]);
-    raw["amazonConnections"] = match raw.get("amazonConnection") {
-        Some(connection) if !connection.is_null() => serde_json::json!([connection]),
-        _ => serde_json::json!([]),
-    };
-}
-fn convert_dates(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            for (key, value) in map {
-                if ["createdAt", "capturedAt", "modifiedAt", "scannedAt"].contains(&key.as_str()) {
-                    if let Some(old) = value.as_f64() {
-                        *value = Value::from(old + 978_307_200.0);
-                    }
-                } else {
-                    convert_dates(value);
-                }
-            }
-        }
-        Value::Array(array) => {
-            for v in array {
-                convert_dates(v);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn bind_ordinary_context(

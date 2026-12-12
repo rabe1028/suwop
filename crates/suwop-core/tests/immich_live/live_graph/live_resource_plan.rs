@@ -28,30 +28,25 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
         allow_http: true,
         credential_id: "live-plan-fixture".into(),
     };
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-        connection: Some(connection),
+        connection: Some(connection.clone()),
         immich_connections: vec![suwop_core::connections::ImmichConnection {
             scope: session.scope.clone(),
-            settings: ConnectionSettings {
-                address: session.endpoint.clone(),
-                allow_http: true,
-                credential_id: "live-plan-fixture".into(),
-            },
+            settings: connection,
             version: session.version.clone(),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let raw = serde_json::to_value(&state).map_err(|_| "live plan state")?;
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            state,
+    let core = crate::seeded_core(suwop_core::app::TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             session: Some(session.clone()),
             ready: true,
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    );
+    });
     let mut shell = RecoveryShell::new(&agent, &root, session, &raw)?;
     shell.authenticate(&core, &fixture.email, GRANT)?;
     let before = shell.raw()?;

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::Runtime;
 use crate::{
-    app::{Context, Effect, Event, SavedLibrary, ShellFailure, ShellOperation, ShellResponse},
+    app::{CatalogFixture, Context, Effect, Event, ShellFailure, ShellOperation, ShellResponse},
     domain::{
         AppleVisibility, AssetKey, FileSignature, ImmichStackState, LibrarySnapshot, PhotoResource,
         Provider, ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -112,10 +112,6 @@ impl OriginalImport for FakeDestination {
         true
     }
 
-    fn publishes_copies(&self) -> bool {
-        false
-    }
-
     fn admit(&self, _window: &dyn ImportWindow, _keys: &[AssetKey]) -> Result<(), String> {
         Ok(())
     }
@@ -137,10 +133,10 @@ impl OriginalImport for FakeDestination {
 }
 
 fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
-    let mut state = SavedLibrary {
+    let mut state = CatalogFixture {
         schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     state.snapshots.push(LibrarySnapshot {
         provider: Provider::Apple,
@@ -157,7 +153,7 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
-        refresh_committed: false,
+        refresh: crate::workflow::RefreshStatus::Pending,
         records: Box::default(),
         owned_metadata: None,
         ordinary_selected: std::sync::Arc::default(),
@@ -171,7 +167,7 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         reversion_started: false,
         preferred_preview: None,
         ctx,
-        state,
+        ready: true,
         session: Some(Session {
             ordinary_content_guard: None,
             ordinary_content_context: None,

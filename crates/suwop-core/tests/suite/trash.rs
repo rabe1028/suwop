@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use suwop_catalog::journal::JournalFamily;
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, TransferIntent, TransferPhase,
         TransferReceipt,
@@ -28,14 +28,14 @@ fn key() -> AssetKey {
         asset_id: PHOTO.into(),
     }
 }
-fn state(trashed: bool) -> Result<SavedLibrary, String> {
+fn state(trashed: bool) -> Result<CatalogFixture, String> {
     let remote = asset(&native(trashed))?;
     let mut apple = remote.record("apple", None, None);
     apple.key.provider = Provider::Apple;
     apple.key.asset_id = "apple-copy".into();
     apple.is_offline = false;
     apple.deletion_blockers.clear();
-    Ok(SavedLibrary {
+    Ok(CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![
@@ -70,17 +70,19 @@ fn state(trashed: bool) -> Result<SavedLibrary, String> {
                 vec![]
             },
         }),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     })
 }
-fn core(state: SavedLibrary) -> TestCore {
+fn core(state: CatalogFixture) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            session: Some(session()),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(session()),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -113,8 +115,8 @@ struct Shell {
     photo: Value,
     extra: BTreeMap<String, Value>,
     requests: Vec<HttpRequest>,
-    persisted: Vec<SavedLibrary>,
-    journal: Option<SavedLibrary>,
+    persisted: Vec<CatalogFixture>,
+    journal: Option<CatalogFixture>,
     writes: usize,
     policies: usize,
     pages: Vec<Value>,

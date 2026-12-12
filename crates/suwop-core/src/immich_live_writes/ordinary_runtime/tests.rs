@@ -130,15 +130,15 @@ mod fixture {
     }
 }
 use super::*;
+use crate::app::{CatalogFixture, TestApp};
 use crate::app::{ConnectionSettings, Effect, Event, ShellResponse};
-use crate::app::{SavedLibrary, Suwop};
 use crux_core::Core;
 use serde_json::json;
 fn scope() -> String {
     format!("https://fixture.invalid/api#{}", fixture::id(9000))
 }
-fn model(shared: bool) -> Result<Model, String> {
-    let state = SavedLibrary {
+fn model(shared: bool) -> Result<crate::app::TestLibrary, String> {
+    let state = CatalogFixture {
         schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
         connection: Some(ConnectionSettings {
             address: "https://fixture.invalid".into(),
@@ -159,27 +159,29 @@ fn model(shared: bool) -> Result<Model, String> {
             },
         }],
         immich_live_operations: vec![fixture::batch(shared, 0)?],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let model = Model::default();
+    let model = crate::app::TestLibrary::default();
     crate::session::seed(&model.catalog, &model.access, &state);
-    Ok(Model {
+    Ok(crate::app::TestLibrary {
         state,
-        session: Some(Session {
-            ordinary_content_guard: None,
-            ordinary_content_context: None,
-            endpoint: "https://fixture.invalid/api".into(),
-            key: "synthetic-only".into(),
-            user_id: fixture::id(9000),
-            scope: scope(),
-            version: crate::immich::Version {
-                major: 3,
-                minor: 2,
-                patch: 4,
-            },
-        }),
-        ready: true,
-        ..model
+        model: crate::app::Model {
+            session: Some(Session {
+                ordinary_content_guard: None,
+                ordinary_content_context: None,
+                endpoint: "https://fixture.invalid/api".into(),
+                key: "synthetic-only".into(),
+                user_id: fixture::id(9000),
+                scope: scope(),
+                version: crate::immich::Version {
+                    major: 3,
+                    minor: 2,
+                    patch: 4,
+                },
+            }),
+            ready: true,
+            ..model.model
+        },
     })
 }
 fn raw(id: &str, parent_visibility: &str) -> Value {
@@ -218,18 +220,20 @@ fn batch_for(
     batch.intent.digest = crate::immich_live_writes::intent_digest(&batch.intent)?;
     Ok(batch)
 }
-fn many(count: u32) -> Result<Model, String> {
+fn many(count: u32) -> Result<crate::app::TestLibrary, String> {
     let mut model = model(false)?;
     model.state.immich_live_operations = (0..count)
         .map(|n| batch_for(n, n * 10, &scope()))
         .collect::<Result<_, _>>()?;
-    let new = Model::default();
+    let new = crate::app::TestLibrary::default();
     crate::session::seed(&new.catalog, &new.access, &model.state);
-    Ok(Model {
+    Ok(crate::app::TestLibrary {
         state: model.state,
-        session: model.session,
-        ready: true,
-        ..new
+        model: crate::app::Model {
+            session: model.model.session,
+            ready: true,
+            ..new.model
+        },
     })
 }
 
@@ -376,7 +380,7 @@ impl Shell {
             other => Err(format!("forbidden/unexpected effect {other:?}")),
         }
     }
-    fn drain(&mut self, core: &Core<Suwop>, effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, core: &Core<TestApp>, effects: Vec<Effect>) -> Result<(), String> {
         let mut queue: std::collections::VecDeque<_> = effects.into();
         while let Some(Effect::Io(mut request)) = queue.pop_front() {
             let response = match self.respond(&request.operation) {
@@ -396,7 +400,7 @@ impl Shell {
         }
         Ok(())
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         self.drain(core, core.process_event(event))
     }
 }
@@ -412,9 +416,9 @@ fn play_event(id: &str) -> Event {
         request_id: id.into(),
     }
 }
-fn ready() -> Result<(Core<Suwop>, Shell), String> {
+fn ready() -> Result<(Core<TestApp>, Shell), String> {
     let model = model(false)?;
-    let core = Core::new_with(Suwop, model);
+    let core = Core::new_with(TestApp, model);
     let mut shell = Shell::default();
     shell.run(&core, refresh_event("refresh-1"))?;
     assert_eq!(shell.metadata, 4);
@@ -630,7 +634,7 @@ fn native_terminal_unavailable_blocks_reads_without_cleanup_retry() -> Result<()
 fn generation_loss_before_private_acquired_completion_forbids_play() -> Result<(), String> {
     let model = model(false)?;
     let generation = model.ordinary_generation.clone();
-    let core = Core::new_with(Suwop, model);
+    let core = Core::new_with(TestApp, model);
     let mut shell = Shell::default();
     shell.run(&core, refresh_event("refresh"))?;
     let mut queue: std::collections::VecDeque<_> = core.process_event(play_event("play")).into();
@@ -748,7 +752,7 @@ fn malformed_workspace_response_is_not_used_for_begin_or_arbitrary_cleanup() -> 
 
 #[test]
 fn generic_discovery_visits_all_35_pairs_and_preserves_all_rows_on_refresh() -> Result<(), String> {
-    let core = Core::new_with(Suwop, many(35)?);
+    let core = Core::new_with(TestApp, many(35)?);
     let mut shell = Shell::default();
     assert!(core.view().ordinary_live_actions.is_empty());
     assert!(core.view().ordinary_live_pairs.is_empty());
@@ -780,7 +784,7 @@ fn generic_discovery_visits_all_35_pairs_and_preserves_all_rows_on_refresh() -> 
 fn generic_discovery_never_exposes_locked_unavailable_malformed_or_drift_ids() -> Result<(), String>
 {
     for mode in 1..=4 {
-        let core = Core::new_with(Suwop, model(false)?);
+        let core = Core::new_with(TestApp, model(false)?);
         let mut shell = Shell {
             privacy_mode: mode,
             ..Shell::default()
@@ -809,7 +813,7 @@ fn generic_discovery_filters_foreign_scope_even_when_physical_ids_are_identical(
         .state
         .immich_live_operations
         .push(batch_for(1, 0, foreign)?);
-    let core = Core::new_with(Suwop, model);
+    let core = Core::new_with(TestApp, model);
     let mut shell = Shell::default();
     assert!(core.view().ordinary_live_actions.is_empty());
     shell.run(
@@ -837,7 +841,7 @@ fn generic_discovery_filters_foreign_scope_even_when_physical_ids_are_identical(
 fn stale_proof_has_no_public_action_or_pair_identifier() -> Result<(), String> {
     let model = model(false)?;
     let generation = model.ordinary_generation.clone();
-    let core = Core::new_with(Suwop, model);
+    let core = Core::new_with(TestApp, model);
     let mut shell = Shell::default();
     shell.run(
         &core,
@@ -853,7 +857,7 @@ fn stale_proof_has_no_public_action_or_pair_identifier() -> Result<(), String> {
 }
 #[test]
 fn cancelled_generic_discovery_stops_remaining_35_candidate_gets() -> Result<(), String> {
-    let core = Core::new_with(Suwop, many(35)?);
+    let core = Core::new_with(TestApp, many(35)?);
     let mut shell = Shell::default();
     let mut effects = core.process_event(Event::RefreshOrdinaryLivePairs {
         request_id: "discover-cancel".into(),
@@ -906,7 +910,7 @@ fn account_change_exposes_only_exact_owned_cleanup_with_no_read_or_play_authorit
     shell.run(
         &core,
         Event::Finished {
-            state: other.state,
+            ready: true,
             session: Some(session),
             status: String::new(),
             error: None,

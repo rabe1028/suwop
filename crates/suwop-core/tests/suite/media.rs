@@ -2,7 +2,7 @@ use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -89,18 +89,20 @@ fn bundle(kind: PlaybackKind, directory: &str) -> TransferBundle {
         assets: vec![asset],
     }
 }
-fn core(kind: PlaybackKind) -> Core<Suwop> {
+fn core(kind: PlaybackKind) -> Core<TestApp> {
     super::common::seeded_core(
-        Suwop,
-        Model {
-            ready: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 snapshots: vec![snapshot(asset(kind), ScanAccess::Limited)],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -221,17 +223,19 @@ fn live_parent_is_selected_before_its_standalone_companion_regardless_of_ids() -
         (parent.key.clone(), PlaybackKind::Live)
     );
     let core = super::common::seeded_core(
-        Suwop,
-        Model {
-            ready: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 snapshots: snapshots.clone(),
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            session: Some(session()),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(session()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(core.view().media.values().next(), Some(&PlaybackKind::Live));
@@ -414,29 +418,31 @@ fn remote_playback_reads_the_authenticated_original_and_never_mutates_the_server
     };
     let keys = vec![video.key.clone()];
     let core = super::common::seeded_core(
-        Suwop,
-        Model {
-            ready: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 snapshots: vec![snapshot(video, ScanAccess::Full)],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            session: Some(suwop_core::immich::Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://server/api".into(),
-                key: "test-key".into(),
-                user_id: "22222222-2222-4222-8222-222222222222".into(),
-                scope: "remote".into(),
-                version: suwop_core::immich::Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(suwop_core::immich::Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://server/api".into(),
+                    key: "test-key".into(),
+                    user_id: "22222222-2222-4222-8222-222222222222".into(),
+                    scope: "remote".into(),
+                    version: suwop_core::immich::Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut requests = core.process_event(Event::Play {

@@ -1,7 +1,7 @@
 //! Read-only inspection and explicit retirement of never-submitted steps.
 use super::{
-    Arc, Authority, Command, Context, ERROR, Effect, Event, Model, Ordering, SavedLibrary,
-    ShellOperation, durable, io, prepare,
+    Arc, Authority, Command, Context, ERROR, Effect, Event, Model, Ordering, ShellOperation,
+    durable, io, prepare,
 };
 use crate::{
     app::{Gate, PersistenceUncertainty},
@@ -10,7 +10,8 @@ use crate::{
         Batch, Fact, Forward, LiveKeepPrompt, LiveKeepTarget, LivePlacementPromptAlias,
         LivePlacementPromptResource, Media, MemberObservation, ObservationFailure, ObservedState,
         Outcome, Placement, ResourceObservation, Role, StepRef, UnstartedClosure, closure_digest,
-        retired_outcomes_digest, validate, validate_library, validate_transition,
+        retired_outcomes_digest, transitions::validate_live_transition as validate_transition,
+        validate, validate::validate_live as validate_library,
     },
 };
 use std::collections::BTreeSet;
@@ -32,7 +33,7 @@ pub struct Completion {
 enum Stage {
     Observed(Result<Vec<(ResourceObservation, String)>, String>),
     Diagnostic(Vec<MemberObservation>),
-    Finished(Box<Result<SavedLibrary, RecoveryFailure>>),
+    Finished(Box<Result<(), RecoveryFailure>>),
 }
 #[derive(Debug, Clone)]
 struct RecoveryFailure {
@@ -219,6 +220,7 @@ fn completed(model: &mut Model, completion: Completion) -> Command<Effect, Event
                 let result = authority
                     .journal
                     .save(&before, &desired)
+                    .map(|_| ())
                     .map_err(|failure| RecoveryFailure {
                         durable: Some(failure),
                         message: "観測記録の保存を確認できません。".into(),
@@ -277,7 +279,7 @@ async fn save_observation(
     graph: Vec<(ResourceObservation, String)>,
     closure: Option<(String, Vec<String>)>,
     prompt: Option<LiveKeepPrompt>,
-) -> Result<SavedLibrary, RecoveryFailure> {
+) -> Result<(), RecoveryFailure> {
     let failure = || RecoveryFailure {
         durable: None,
         message: "確認が取り消されたか、現在の状態が変わりました。記録は保存していません。".into(),
@@ -343,6 +345,7 @@ async fn save_observation(
     authority
         .journal
         .save(&before, &desired)
+        .map(|_| ())
         .map_err(|failure| RecoveryFailure {
             durable: Some(failure),
             message: "観測記録の保存を確認できません。元の処理は再送しません。".into(),
@@ -452,32 +455,22 @@ fn keep_prompt(
 }
 }
 
-fn finish_saved(
-    model: &mut Model,
-    result: Result<SavedLibrary, RecoveryFailure>,
-) -> Command<Effect, Event> {
-    let (state, uncertain, saved) = match result {
-        Ok(state) => (Some(state), false, true),
+fn finish_saved(model: &mut Model, result: Result<(), RecoveryFailure>) -> Command<Effect, Event> {
+    let (uncertain, saved) = match result {
+        Ok(()) => (false, true),
         Err(failure) => {
             model.error = Some(failure.message);
             let uncertain = failure
                 .durable
                 .as_ref()
                 .is_some_and(|failure| failure.uncertain);
-            (
-                failure
-                    .durable
-                    .and_then(|failure| failure.state)
-                    .map(|state| *state),
-                uncertain,
-                false,
-            )
+            (uncertain, false)
         }
     };
     if uncertain {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
     }
-    if state.is_some() && super::refresh_live(model).is_err() {
+    if saved && super::refresh_live(model).is_err() {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
     }
     let uncertain = model

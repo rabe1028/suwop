@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use suwop_core::{
-    app::SavedLibrary,
     domain::{AssetKey, Provider},
     immich_live_writes::{
         self as live, Accepted204, Alias, Batch, Dependency, Direction, Edge, Fact, Forward,
@@ -11,13 +10,14 @@ use suwop_core::{
         Outcome, Placement, PostFacts, Resource, ResourceObservation, Role, Selection, Step,
         StepRef, UnstartedClosure,
     },
+    v6::Rows,
 };
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Case {
     name: String,
-    library: SavedLibrary,
+    library: Rows,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -181,11 +181,11 @@ fn observed(batch: &mut Batch) {
 fn case(name: &str, batch: Batch) -> Case {
     Case {
         name: name.into(),
-        library: SavedLibrary {
+        library: Rows {
             schema_version: live::CURRENT_SCHEMA_VERSION,
             apple_scope: "wire-apple".into(),
             immich_live_operations: vec![batch],
-            ..SavedLibrary::default()
+            ..Rows::default()
         },
     }
 }

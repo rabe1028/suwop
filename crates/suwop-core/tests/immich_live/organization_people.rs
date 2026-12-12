@@ -1,10 +1,6 @@
 //! Manual face associations on generated pixel fixtures; no recognition or personal data.
 use super::*;
-use crux_core::Core;
-use suwop_core::{
-    app::{Model, Suwop},
-    organization::OrganizationDate,
-};
+use suwop_core::{app::TestLibrary, organization::OrganizationDate};
 
 pub(super) async fn exercise(
     ctx: &Context,
@@ -14,16 +10,19 @@ pub(super) async fn exercise(
     let first = ids.first().ok_or("missing generated fixture")?;
     let second = ids.get(1).ok_or("missing second generated fixture")?;
     let (first, protected) = setup(ctx, session, first, second).await?;
-    let mut model = Model {
-        ready: true,
-        session: Some(session.clone()),
-        organization_reference: Some(OrganizationDate {
-            year: 2026,
-            month: 10,
-            day: 28,
-            time_zone: "UTC".into(),
-        }),
-        ..Model::default()
+    let mut model = TestLibrary {
+        state: suwop_core::app::CatalogFixture::default(),
+        model: suwop_core::app::Model {
+            ready: true,
+            session: Some(session.clone()),
+            organization_reference: Some(OrganizationDate {
+                year: 2026,
+                month: 10,
+                day: 28,
+                time_zone: "UTC".into(),
+            }),
+            ..suwop_core::app::Model::default()
+        },
     };
     model.protection.denied.insert(protected.key.clone());
     model.state.schema_version = suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION;
@@ -31,7 +30,7 @@ pub(super) async fn exercise(
         assets: vec![first.clone(), protected],
         ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), 1.0)
     });
-    let core = Core::new_with(Suwop, model);
+    let core = crate::seeded_core(model);
     let mut effects = core.process_event(Event::BrowseOrganizationPeople);
     let mut reads = 0;
     while let Some(effect) = effects.pop() {

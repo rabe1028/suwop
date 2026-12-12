@@ -1483,6 +1483,7 @@ dependencies = [
  "sha1",
  "sha2",
  "suwop-catalog",
+ "suwop-core",
  "ureq",
  "url",
 ]

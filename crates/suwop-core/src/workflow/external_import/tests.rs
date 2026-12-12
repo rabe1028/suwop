@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{Context, Effect, Event, SavedLibrary, ShellResponse};
+use crate::app::{CatalogFixture, Context, Effect, Event, ShellResponse};
 use crate::external_import::{ImportMetadata, StagedResource};
 use crux_core::App;
 use serde_json::json;
@@ -11,7 +11,7 @@ fn runtime(ctx: &Context) -> Runtime<'_> {
         revisions: crate::journal_store::Revisions::default(),
         catalog: crate::session::temporary_catalog(),
         access: crate::session::SessionAccess::default(),
-        refresh_committed: false,
+        refresh: crate::workflow::RefreshStatus::Pending,
         records: Box::default(),
         owned_metadata: None,
         ordinary_selected: std::sync::Arc::default(),
@@ -25,11 +25,7 @@ fn runtime(ctx: &Context) -> Runtime<'_> {
         reversion_started: false,
         preferred_preview: None,
         ctx,
-        state: SavedLibrary {
-            schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
-            apple_scope: "apple".into(),
-            ..SavedLibrary::default()
-        },
+        ready: true,
         session: None,
         workspace: None,
         editing_token: None,
@@ -209,16 +205,14 @@ fn duplicate_rejects_multiple_physical_sources_before_export_or_staging() -> Res
             }))).collect::<Result<Vec<crate::domain::StoredAsset>,_>>().map_err(|e|e.to_string())?;
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
             let mut runtime = runtime(&ctx);
-            runtime
-                .state
-                .snapshots
-                .push(crate::domain::LibrarySnapshot {
-                    provider: Provider::Apple,
-                    scope: "apple".into(),
-                    assets,
-                    access: crate::domain::ScanAccess::Full,
-                    scanned_at: Some(1.0),
-                });
+            let snapshot = crate::domain::LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                assets,
+                access: crate::domain::ScanAccess::Full,
+                scanned_at: Some(1.0),
+            };
+            assert!(runtime.replace(&snapshot, 1.).is_ok());
             let output = runtime
                 .duplicate(&keys, Provider::Apple, current, "operation", 1.0)
                 .await;
@@ -253,7 +247,7 @@ fn verified_import_publishes_fresh_destination_with_its_journal_and_rolls_back_b
             scope: "apple".into(),
             asset_id: "fresh".into(),
         };
-        let asset = serde_json::from_value(json!({"key":key,"appleVisibility":"visible","name":"fresh.png","revision":"r","resources":[],"isFavorite":false,"inventoryComplete":true,"isOffline":false,"deletionBlockers":[]})).map_err(|e|e.to_string())?;
+        let asset:crate::domain::StoredAsset = serde_json::from_value(json!({"key":key,"appleVisibility":"visible","name":"fresh.png","revision":"r","resources":[],"isFavorite":false,"inventoryComplete":true,"isOffline":false,"deletionBlockers":[]})).map_err(|e|e.to_string())?;
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
             let mut runtime = runtime(&ctx);
             let mut record = ImportJournal {
@@ -290,29 +284,48 @@ fn verified_import_publishes_fresh_destination_with_its_journal_and_rolls_back_b
             }
             runtime.records.external_imports.push(record.clone());
             record.phase = ImportPhase::Verified;
+            let key = asset.key.clone();
             let result = runtime.save_verified_import(record, &[asset]);
             if let Ok(mut sink) = sink.lock() {
-                runtime.state.external_imports = runtime.records.external_imports;
-                *sink = Some((result, runtime.state, runtime.catalog));
+                let state = CatalogFixture {
+                    external_imports: runtime.records.external_imports,
+                    ..Default::default()
+                };
+                *sink = Some((result, state, runtime.catalog, key));
             }
         });
         assert_eq!(command.effects().count(), 0);
-        let (result, state, catalog) = observed
+        let (result, state, catalog, key) = observed
             .lock()
             .map_err(|_| "lock")?
             .take()
             .ok_or("not completed")?;
         if fail {
             assert!(result.is_err());
-            assert!(state.snapshots.is_empty());
+            assert!(
+                catalog
+                    .read(|tx| tx.asset(&key))
+                    .map_err(|e| e.to_string())?
+                    .is_none()
+            );
             assert_eq!(state.external_imports[0].phase, ImportPhase::Submitting);
         } else {
             result?;
-            let view = crate::app::Suwop.view(&crate::app::Model {
-                state,
-                ready: true,
-                ..crate::app::Model::with_catalog(catalog)
+            let asset = catalog
+                .read(|tx| tx.asset(&key))
+                .map_err(|e| e.to_string())?
+                .ok_or("missing destination")?;
+            let model = crate::app::Model::with_catalog(catalog);
+            model.access.grant(&crate::domain::LibrarySnapshot {
+                provider: key.provider,
+                scope: key.scope,
+                assets: vec![asset],
+                access: crate::domain::ScanAccess::Limited,
+                scanned_at: None,
             });
+            let mut test = crate::app::TestLibrary::from(model);
+            test.ready = true;
+            let view = crate::app::TestApp.view(&test);
             assert_eq!(view.external_imports.len(), 1);
             assert!(view.import_notices.is_empty());
         }

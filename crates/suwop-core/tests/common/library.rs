@@ -27,8 +27,6 @@ impl TestLibrary {
     fn with_catalog(catalog: Arc<Catalog>) -> Self {
         let mut model = Model::with_catalog(catalog.clone());
         model.ready = true;
-        model.state.schema_version = suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION;
-        model.state.apple_scope = "apple".into();
         if matches!(catalog.read(|tx| tx.kv::<String>("apple.scope")), Ok(None)) {
             assert!(
                 catalog
@@ -180,10 +178,10 @@ fn check_reopened_roster(
     lib: &TestLibrary,
     destination: &GalleryDestinationKey,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(lib.model.state.apple_scope, "apple");
+    let shell = Suwop.view(&lib.model);
+    assert_eq!(shell.apple_scope, "apple");
     assert_eq!(
-        lib.model
-            .state
+        shell
             .edit_clipboard
             .as_ref()
             .ok_or("clipboard")?
@@ -193,15 +191,10 @@ fn check_reopened_roster(
         120
     );
     assert_eq!(
-        lib.model
-            .state
-            .amazon_connection
-            .as_ref()
-            .ok_or("active")?
-            .scope,
+        shell.amazon_connection.as_ref().ok_or("active")?.scope,
         destination.scope
     );
-    assert_eq!(lib.model.state.immich_connections.len(), 2);
+    assert_eq!(shell.immich_connections.len(), 2);
     Ok(())
 }
 

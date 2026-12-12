@@ -3,7 +3,10 @@ use super::common::TestCore;
 use crux_core::App;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellFailure, ShellOperation, ShellResponse, Suwop},
+    app::{
+        CatalogFixture, Effect, Event, ShellFailure, ShellOperation, ShellResponse, TestApp,
+        TestLibrary,
+    },
     domain::{
         AppleVisibility, AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider,
         ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent,
@@ -57,7 +60,7 @@ struct Shell {
     upload_fault: UploadFault,
     metadata_writes: usize,
     confirm: Option<bool>,
-    journal: Option<SavedLibrary>,
+    journal: Option<CatalogFixture>,
     capture_date: String,
     http_requests: usize,
     uploaded_name: String,
@@ -333,7 +336,7 @@ impl Shell {
             let sink = core.commits.clone();
             suwop_catalog::fixture::on_journal_commit(move |c, family, phase| {
                 use suwop_catalog::journal::JournalFamily;
-                let mut snapshot = SavedLibrary::default();
+                let mut snapshot = CatalogFixture::default();
                 assert!(super::common::read_journals(c, &mut snapshot).is_ok());
                 if let Ok(mut rows) = sink.lock() {
                     rows.push(snapshot);
@@ -419,7 +422,7 @@ impl Shell {
     }
 }
 fn core() -> TestCore {
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![LibrarySnapshot {
@@ -429,22 +432,24 @@ fn core() -> TestCore {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     core_from_state(state)
 }
-fn core_from_state(state: SavedLibrary) -> TestCore {
+fn core_from_state(state: CatalogFixture) -> TestCore {
     core_connected_to(state, "immich")
 }
-fn core_connected_to(state: SavedLibrary, scope: &str) -> TestCore {
+fn core_connected_to(state: CatalogFixture, scope: &str) -> TestCore {
     let session = test_session(scope);
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        suwop_core::app::TestLibrary {
             state,
-            session: Some(session),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(session),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -464,13 +469,13 @@ fn test_session(scope: &str) -> Session {
     }
 }
 
-fn index_failure_model(shell: &Shell) -> Model {
+fn index_failure_model(shell: &Shell) -> TestLibrary {
     let mut assets = shell.source.assets.clone();
     assets[0].resources[0].sha1 = None;
     let mut second = assets[0].clone();
     second.key.asset_id = "second".into();
     assets.push(second);
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![LibrarySnapshot {
@@ -480,11 +485,13 @@ fn index_failure_model(shell: &Shell) -> Model {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    Model {
+    suwop_core::app::TestLibrary {
         state,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ..suwop_core::app::Model::default()
+        },
     }
 }
 
@@ -585,11 +592,11 @@ fn index_assets(
     (assets, entry)
 }
 
-fn index_model(items: usize) -> Result<(Model, TransferBundle), String> {
+fn index_model(items: usize) -> Result<(TestLibrary, TransferBundle), String> {
     let Shell { source, .. } = Shell::new();
     let (assets, protected_entry) = index_assets(&source.assets[0], items);
-    let model = Model {
-        state: SavedLibrary {
+    let model = suwop_core::app::TestLibrary {
+        state: CatalogFixture {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
             protected_entries: vec![protected_entry],
@@ -600,10 +607,12 @@ fn index_model(items: usize) -> Result<(Model, TransferBundle), String> {
                 access: ScanAccess::Full,
                 scanned_at: Some(1.0),
             }],
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         },
-        ready: true,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
     model
         .catalog
@@ -631,44 +640,45 @@ fn index_model(items: usize) -> Result<(Model, TransferBundle), String> {
 fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), String> {
     const ITEMS: usize = 45;
     let (mut model, source) = index_model(ITEMS)?;
-    let indexed = |state: &SavedLibrary| {
-        state.snapshots[0]
-            .assets
-            .iter()
-            .filter(|asset| asset.fingerprints_complete())
-            .count()
+    let keys: Vec<_> = model.state.snapshots[0]
+        .assets
+        .iter()
+        .map(|a| a.key.clone())
+        .collect();
+    let catalog = model.catalog.clone();
+    let indexed = || {
+        catalog
+            .read(|tx| {
+                let mut count = 0;
+                for key in &keys {
+                    if tx.asset(key)?.is_some_and(|a| a.fingerprints_complete()) {
+                        count += 1;
+                    }
+                }
+                Ok(count)
+            })
+            .map_err(|e| e.to_string())
     };
-    let mut command = Suwop.update(Event::Index { id: "index".into() }, &mut model);
+    let mut command = TestApp.update(Event::Index { id: "index".into() }, &mut model);
     let (mut publications, mut saves, mut counts) = (Vec::new(), Vec::new(), Vec::new());
     let (mut finished, mut cleanup_status) = (0, None);
     for _ in 0..ITEMS + 10 {
         for event in command.events() {
             match &event {
-                Event::Progress { state, .. } => {
-                    publications.push(indexed(state));
-                    saves.push(
-                        model
-                            .catalog
-                            .read(|tx| {
-                                let mut count = 0usize;
-                                for asset in &state.snapshots[0].assets {
-                                    if tx
-                                        .asset(&asset.key)?
-                                        .is_some_and(|a| a.fingerprints_complete())
-                                    {
-                                        count += 1;
-                                    }
-                                }
-                                Ok(count)
-                            })
-                            .map_err(|e| e.to_string())?,
-                    );
+                Event::Progress {
+                    status,
+                    clear_count_progress,
+                    ..
+                } => {
+                    assert!(clear_count_progress);
+                    publications.push(status.clone());
+                    saves.push(indexed()?);
                 }
                 Event::FetchProgress { status } => counts.push(status.clone()),
                 Event::Finished { .. } => finished += 1,
                 _ => return Err("unexpected Index event".into()),
             }
-            assert!(Suwop.update(event, &mut model).is_done());
+            assert!(TestApp.update(event, &mut model).is_done());
         }
         let effects: Vec<_> = command.effects().collect();
         if effects.is_empty() {
@@ -685,7 +695,7 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
                     serde_json::to_value(&export).map_err(|e| e.to_string())?
                 }
                 ShellOperation::Cleanup { .. } => {
-                    cleanup_status = Some(Suwop.view(&model).status);
+                    cleanup_status = Some(TestApp.view(&model).status);
                     Value::Null
                 }
                 _ => return Err("unexpected Index effect".into()),
@@ -707,7 +717,7 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
         "Index over {ITEMS} items (full progress, persist, count-only, finished)"
     );
     assert_eq!(saves, [1, 21, 41, 45]);
-    assert_eq!(publications, saves);
+    assert_eq!(publications, ["記録を保存しました。"; 4]);
     assert_eq!(
         counts,
         (1..=ITEMS)
@@ -715,7 +725,7 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
             .collect::<Vec<_>>()
     );
     assert_eq!(cleanup_status.as_deref(), Some("記録を保存しました。"));
-    assert_eq!(indexed(&model.state), ITEMS);
+    assert_eq!(indexed()?, ITEMS);
     assert_eq!(model.status, "原本の照合が完了しました（失敗 0 件）。");
     assert!(!model.busy);
     assert!(model.error.is_none());
@@ -740,16 +750,18 @@ fn move_event() -> Event {
 fn restored_upload(shell: &Shell) -> Result<TestCore, String> {
     let state = shell.journal.as_ref().ok_or("no saved upload journal")?;
     let raw = serde_json::to_value(state).map_err(|e| e.to_string())?;
-    let restored = suwop_core::workflow::migrate(raw)?;
+    let restored = suwop_core::v6::migrate(raw)?;
     let catalog = shell.catalog.clone().ok_or("catalog")?;
     catalog.recover_open().map_err(|e| e.to_string())?;
     Ok(TestCore::resume(
-        Suwop,
-        Model {
+        TestApp,
+        suwop_core::app::TestLibrary {
             state: restored,
-            session: Some(test_session("immich")),
-            ready: true,
-            ..Model::with_catalog(catalog)
+            model: suwop_core::app::Model {
+                session: Some(test_session("immich")),
+                ready: true,
+                ..suwop_core::app::Model::with_catalog(catalog)
+            },
         },
     ))
 }
@@ -1650,7 +1662,7 @@ fn adjusted_gps_is_sent_to_immich_and_reverified() -> Result<(), String> {
 }
 #[test]
 fn schema_migration_preserves_dates_and_disables_legacy_deletion() -> Result<(), String> {
-    let state = suwop_core::workflow::migrate(
+    let state = suwop_core::v6::migrate(
         json!({"schemaVersion":1,"appleScope":"old","connection":null,"snapshots":[],"receipts":[]}),
     )?;
     assert_eq!(
@@ -1658,7 +1670,7 @@ fn schema_migration_preserves_dates_and_disables_legacy_deletion() -> Result<(),
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
     );
     assert_eq!(state.apple_scope, "old");
-    assert!(suwop_core::workflow::migrate(json!({"schemaVersion":99})).is_err());
+    assert!(suwop_core::v6::migrate(json!({"schemaVersion":99})).is_err());
     Ok(())
 }
 
@@ -1774,11 +1786,11 @@ fn pending_same_original_fences_new_apple_copy_and_move_before_any_journal_or_up
             let mut shell = Shell::new();
             let mut operation = pending_same_original("immich", SHA1);
             operation.action = action;
-            let state = SavedLibrary {
+            let state = CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "apple".into(),
                 pending_trash: vec![operation],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             };
             // No cached Apple fingerprints: the fence uses the fresh export.
             let restored = core_from_state(state);
@@ -1814,7 +1826,7 @@ fn pending_same_original_fences_new_apple_copy_and_move_before_any_journal_or_up
 fn unrelated_originals_and_other_accounts_do_not_fence_transfers() -> Result<(), String> {
     for (scope, checksum) in [("immich", "2".repeat(40)), ("other-account", SHA1.into())] {
         let mut shell = Shell::new();
-        let restored = core_from_state(SavedLibrary {
+        let restored = core_from_state(CatalogFixture {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
             snapshots: vec![LibrarySnapshot {
@@ -1825,7 +1837,7 @@ fn unrelated_originals_and_other_accounts_do_not_fence_transfers() -> Result<(),
                 scanned_at: Some(1.0),
             }],
             pending_trash: vec![pending_same_original(scope, &checksum)],
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         });
         shell.run(&restored, copy_event(&shell, TransferIntent::Copy))?;
         assert_eq!(restored.view().error, None);
@@ -1850,12 +1862,14 @@ fn pending_same_original_fences_completion_of_an_existing_move() -> Result<(), S
         .write(|tx| tx.fixture_journal(&state.pending_trash[0]))
         .map_err(|e| e.to_string())?;
     let restored = TestCore::resume(
-        Suwop,
-        Model {
+        TestApp,
+        suwop_core::app::TestLibrary {
             state,
-            ready: true,
-            session: Some(test_session("immich")),
-            ..Model::with_catalog(first.catalog.clone())
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(test_session("immich")),
+                ..suwop_core::app::Model::with_catalog(first.catalog.clone())
+            },
         },
     );
     let original_writes = (shell.writes, shell.metadata_writes, shell.http_requests);
@@ -2173,7 +2187,7 @@ fn schema2_upload_journals_resume_after_fresh_visible_scan_without_new_post() ->
                     .remove("appleVisibility");
             }
         }
-        let migrated = suwop_core::workflow::migrate(old)?;
+        let migrated = suwop_core::v6::migrate(old)?;
         for source in migrated
             .pending_uploads
             .iter()
@@ -2375,11 +2389,14 @@ fn a_lost_immich_delete_response_is_never_retried_after_reload() -> Result<(), S
     shell.uncertain_delete = false;
     core.catalog.recover_open().map_err(|e| e.to_string())?;
     let restarted = TestCore::resume(
-        Suwop,
-        Model {
-            ready: true,
-            session: Some(test_session("immich")),
-            ..Model::with_catalog(core.catalog.clone())
+        TestApp,
+        suwop_core::app::TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(test_session("immich")),
+                ..suwop_core::app::Model::with_catalog(core.catalog.clone())
+            },
         },
     );
     assert_eq!(
@@ -2480,12 +2497,14 @@ fn a_move_cannot_complete_against_another_immich_account() -> Result<(), String>
     shell.run(&core(), copy_event(&shell, TransferIntent::Move))?;
     let state = shell.journal.clone().ok_or("no journal")?;
     let other = TestCore::resume(
-        Suwop,
-        Model {
+        TestApp,
+        suwop_core::app::TestLibrary {
             state,
-            ready: true,
-            session: Some(test_session("another-server#another-owner")),
-            ..Model::with_catalog(shell.catalog.clone().ok_or("catalog")?)
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(test_session("another-server#another-owner")),
+                ..suwop_core::app::Model::with_catalog(shell.catalog.clone().ok_or("catalog")?)
+            },
         },
     );
     let requests = shell.http_requests;
@@ -2507,7 +2526,7 @@ fn identical_independent_originals_copy_but_never_authorize_a_move() -> Result<(
     file.resource = twin.resources[0].clone();
     shell.source.assets.push(twin);
     shell.source.files.push(file);
-    let core = core_from_state(SavedLibrary {
+    let core = core_from_state(CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![LibrarySnapshot {
@@ -2517,7 +2536,7 @@ fn identical_independent_originals_copy_but_never_authorize_a_move() -> Result<(
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     });
     shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
@@ -2557,7 +2576,7 @@ fn migrated_legacy_receipts_never_authorize_deletion() -> Result<(), String> {
         for receipt in raw["receipts"].as_array_mut().ok_or("receipts")? {
             receipt.as_object_mut().ok_or("receipt")?.remove("intent");
         }
-        let restored = core_from_state(suwop_core::workflow::migrate(raw)?);
+        let restored = core_from_state(suwop_core::v6::migrate(raw)?);
         assert_eq!(restored.receipt("receipt")?.intent, TransferIntent::Copy);
         shell.run(&restored, move_event())?;
         assert!(restored.view().error.is_some());
@@ -2607,7 +2626,6 @@ mod catalog_refresh {
         let mut shell = Shell::new();
         refresh(&mut library, &mut shell)?;
         let previous = library.gallery()?.tiles[0].preview.key.clone();
-        library.model.state = SavedLibrary::default();
         library.model.session = Some(test_session("immich"));
         let mut observed = false;
         library.refresh_observed(|op, model| {
@@ -2652,7 +2670,7 @@ mod catalog_refresh {
                     let mut shell = Shell::new();
                     refresh(&mut library, &mut shell)?;
                     library.model.session = Some(test_session("immich"));
-                    let core = TestCore::resume(Suwop, library.model);
+                    let core = TestCore::resume(TestApp, library.model.into());
                     suwop_catalog::fixture::on_receipt_commit(move |p| {
                         if p == phase as i64 {
                             std::process::exit(86);
@@ -2696,7 +2714,7 @@ mod catalog_refresh {
                     let mut shell = Shell::new();
                     refresh(&mut library, &mut shell)?;
                     library.model.session = Some(test_session("immich"));
-                    let core = TestCore::resume(Suwop, library.model);
+                    let core = TestCore::resume(TestApp, library.model.into());
                     if intent == TransferIntent::Copy || expected != Copied {
                         shell.run(&core, move_event())?;
                         assert!(core.view().error.is_some());
@@ -2722,7 +2740,6 @@ mod catalog_refresh {
         second.captured_at = Some(1000.);
         shell.source.assets.push(second.clone());
         refresh(&mut library, &mut shell)?;
-        library.model.state.snapshots.clear();
         assert_eq!(library.gallery()?.tiles.len(), 2);
         shell.source.assets.pop();
         refresh(&mut library, &mut shell)?;
@@ -2731,7 +2748,7 @@ mod catalog_refresh {
         assert_eq!(page.tiles.len(), 1);
         assert_eq!(page.tiles[0].preview.key, shell.source.assets[0].key);
         assert!(
-            Suwop
+            suwop_core::app::Suwop
                 .update(Event::AppleChanged, &mut library.model)
                 .is_done()
         );

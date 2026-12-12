@@ -4,7 +4,7 @@ use suwop_catalog::{
     journal::JournalRecord,
 };
 use suwop_core::{
-    app::SavedLibrary,
+    app::CatalogFixture,
     apple_visibility::VisibilityOutcome,
     domain::{ScanAccess, TransferPhase, TransferReceipt},
     immich::UploadPhase,
@@ -14,7 +14,7 @@ use suwop_core::{
 };
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-fn load(c: &Catalog, s: &SavedLibrary) -> Test {
+fn load(c: &Catalog, s: &CatalogFixture) -> Test {
     c.write(|tx| {
         tx.set_apple_gate(true)?;
         for snapshot in &s.snapshots {
@@ -61,7 +61,7 @@ fn receipt(c: &Catalog, r: &TransferReceipt, rev: Option<i64>, faults: bool) -> 
     assert!(c.persist_receipt(r, rev).is_err());
     Ok(())
 }
-fn stages(c: &Catalog, s: &SavedLibrary, faults: bool) -> Test {
+fn stages(c: &Catalog, s: &CatalogFixture, faults: bool) -> Test {
     let mut r = s.receipts[0].clone();
     let destination = std::mem::take(&mut r.destination);
     receipt(c, &r, None, faults)?;
@@ -353,7 +353,7 @@ fn invalid_records_namespace_collisions_and_illegal_transitions_roll_back() -> T
     rejected(c.write(|tx| tx.put_connections(&invalid)));
     c.write(|tx| tx.put_connections(&s))?;
     assert_eq!(
-        c.read(|tx| Ok(tx.connections::<SavedLibrary>()?.immich_connections.len()))?,
+        c.read(|tx| Ok(tx.connections::<CatalogFixture>()?.immich_connections.len()))?,
         1
     );
     let mut import = s.external_imports[0].clone();

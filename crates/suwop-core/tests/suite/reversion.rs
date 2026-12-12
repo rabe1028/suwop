@@ -2,7 +2,7 @@ use super::common;
 use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -49,11 +49,11 @@ fn asset() -> StoredAsset {
     }
 }
 
-fn state() -> SavedLibrary {
+fn state() -> CatalogFixture {
     let mut remote = asset();
     remote.key.provider = Provider::Immich;
     remote.key.scope = "remote".into();
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "library".into(),
         snapshots: vec![
@@ -72,20 +72,20 @@ fn state() -> SavedLibrary {
                 scanned_at: None,
             },
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> super::common::TestCore {
+fn core(state: CatalogFixture) -> super::common::TestCore {
+    let catalog = super::common::preview_catalog(&state, &state.snapshots[1].assets[0].key);
     super::common::seeded_test_core(
-        Suwop,
-        Model {
-            ready: true,
-            catalog: super::common::preview_catalog(
-                &state,
-                &state.snapshots[1].assets[0].key.clone(),
-            ),
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                catalog,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }

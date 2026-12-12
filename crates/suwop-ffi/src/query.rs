@@ -298,12 +298,10 @@ mod tests {
             app::Model,
             domain::{LibrarySnapshot, Provider, ScanAccess},
         };
-        let mut model = Model {
+        let model = Model {
             ready: true,
             ..Model::default()
         };
-        model.state.apple_scope = "apple".into();
-        model.state.schema_version = suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION;
         let catalog = model.catalog.clone();
         catalog.write(|tx| tx.put_kv("apple.scope", &"apple", None))?;
         let reader = super::Reader::new(&model);

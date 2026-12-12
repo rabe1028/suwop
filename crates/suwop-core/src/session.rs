@@ -1,3 +1,5 @@
+#[cfg(any(test, feature = "test-support"))]
+use crate::v6::Rows;
 use crate::{
     domain::{Provider, ScanAccess},
     immich::Version,
@@ -74,9 +76,15 @@ pub struct SessionAccess(
     Arc<std::sync::Mutex<Arc<Roster>>>,
     Arc<std::sync::atomic::AtomicBool>,
     Arc<std::sync::Mutex<Option<String>>>,
+    Arc<std::sync::Mutex<Option<crate::workflow::roster::Roster>>>,
 );
 
 impl SessionAccess {
+    pub(crate) fn acknowledge(&self, roster: &crate::workflow::roster::Roster) {
+        if let Ok(mut cache) = self.3.lock() {
+            *cache = Some(roster.clone());
+        }
+    }
     pub(crate) fn verified_trash(&self) -> Option<String> {
         self.2.lock().ok()?.clone()
     }
@@ -137,11 +145,7 @@ impl SessionAccess {
 }
 pub(crate) const STORAGE_ERROR: &str = "写真の一覧を保存できませんでした。";
 
-use crate::{
-    app::{Model, SavedLibrary},
-    domain::AssetKey,
-    immich_visibility::ImmichVisibilityOperation,
-};
+use crate::{app::Model, domain::AssetKey, immich_visibility::ImmichVisibilityOperation};
 use suwop_catalog::{fences::FenceKind, journal::JournalRecord};
 
 impl SessionAccess {
@@ -168,16 +172,18 @@ impl SessionAccess {
 }
 
 impl Model {
-    pub(crate) fn roster(&self) -> SavedLibrary {
+    pub(crate) fn roster(&self) -> crate::workflow::roster::Roster {
+        if self.access.uncertain()
+            && let Ok(cache) = self.access.3.lock()
+            && let Some(previous) = cache.as_ref()
+        {
+            return previous.clone();
+        }
         self.catalog
-            .read(|tx| {
-                let mut rows = tx.connections::<SavedLibrary>()?;
-                rows.apple_scope = tx.kv::<String>("apple.scope")?.map_or_default(|r| r.value);
-                Ok(rows)
-            })
+            .read(crate::workflow::roster::Roster::read)
             .unwrap_or_else(|_| {
                 self.access.mark_uncertain();
-                SavedLibrary::default()
+                crate::workflow::roster::Roster::default()
             })
     }
     pub(crate) fn fenced(&self, key: &AssetKey, kinds: &[FenceKind]) -> bool {
@@ -226,7 +232,7 @@ impl Model {
 }
 
 #[cfg(test)]
-pub(crate) fn seed(catalog: &suwop_catalog::Catalog, access: &SessionAccess, state: &SavedLibrary) {
+pub(crate) fn seed(catalog: &suwop_catalog::Catalog, access: &SessionAccess, state: &Rows) {
     let mut roster = state.clone();
     if let Some(settings) = &state.connection
         && !roster
@@ -315,4 +321,97 @@ impl<T: serde::Serialize + serde::de::DeserializeOwned> SessionMap<T> {
         })
         .flatten()
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn inspect(
+    catalog: &suwop_catalog::Catalog,
+    access: &SessionAccess,
+) -> Result<Rows, suwop_catalog::StoreError> {
+    use crate::albums::{AlbumKey, AlbumSnapshot, StoredAlbum};
+    let mut state = catalog.read(|tx| {
+        let mut s = tx.connections::<Rows>()?;
+        s.apple_scope = tx.kv::<String>("apple.scope")?.map_or_default(|r| r.value);
+        s.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
+        s.edit_clipboard = tx.kv("edit.clipboard")?.map(|r| r.value);
+        s.receipts = tx.recent_receipts(None, 512)?;
+        s.receipts.reverse();
+        let albums = tx.albums_page(true, u64::MAX, (-1, -1), 512, None, None)?;
+        let mut headers = tx.scope_headers()?;
+        headers.sort_by_key(|h| tx.album_scope_id(h.provider, &h.name).ok().map(|id| id.0));
+        for header in headers {
+            let provider = header.provider;
+            let scope = header.name;
+            let id = tx.album_scope_id(provider, &scope)?;
+            let assets = tx.fixture_assets(id)?;
+            if !assets.is_empty()
+                || header.date.is_some()
+                || access.registered(provider, &scope)
+                || (provider == Provider::Immich
+                    && s.immich_connections.iter().any(|a| a.scope == scope))
+                || (provider == Provider::Amazon
+                    && s.amazon_connections.iter().any(|a| a.scope == scope))
+            {
+                s.snapshots.push(crate::domain::LibrarySnapshot {
+                    provider,
+                    scope: scope.clone(),
+                    access: access.access(provider, &scope),
+                    scanned_at: header.date,
+                    assets,
+                });
+            }
+            if let Ok((a, collections)) = tx.album_scope(id) {
+                let mut rows = vec![];
+                for row in albums
+                    .iter()
+                    .filter(|r| r.provider == provider && r.name == scope)
+                {
+                    rows.push(StoredAlbum {
+                        key: AlbumKey {
+                            provider,
+                            scope: scope.clone(),
+                            album_id: row.native.clone(),
+                        },
+                        title: row.title.clone(),
+                        permissions: serde_json::from_str(&row.permissions)?,
+                        members: tx
+                            .members(row.id, 0)?
+                            .into_iter()
+                            .map(|asset_id| AssetKey {
+                                provider,
+                                scope: scope.clone(),
+                                asset_id,
+                            })
+                            .collect(),
+                    });
+                }
+                s.albums.push(AlbumSnapshot {
+                    provider,
+                    scope: scope.clone(),
+                    access: a,
+                    collections,
+                    albums: rows,
+                });
+            }
+            if provider == Provider::Immich {
+                let items = tx.trash_page(id, 0)?;
+                let verified = access.verified_trash().as_ref() == Some(&scope);
+                if !items.is_empty()
+                    || verified
+                    || tx
+                        .kv::<String>("fixture.trash")?
+                        .is_some_and(|row| row.value == scope)
+                {
+                    s.trash = Some(crate::trash::TrashSnapshot {
+                        scope,
+                        items,
+                        verified,
+                    });
+                }
+            }
+        }
+        Ok(s)
+    })?;
+    crate::journal_store::Revisions::default().project(catalog, &mut state)?;
+    Ok(state)
 }

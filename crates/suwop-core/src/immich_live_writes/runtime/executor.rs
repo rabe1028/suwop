@@ -1,15 +1,17 @@
-use super::{Authority, Context, ERROR, Prepared, SavedLibrary, fresh_graph, issued_id, prepare};
+use super::{Authority, Context, ERROR, Prepared, fresh_graph, issued_id, prepare};
+use crate::immich_live_writes::LiveRows;
 use crate::{
     immich::HttpResponse,
     immich_live_writes::{
-        Accepted204, Media, NoSubmissionRecord, Outcome, Placement, PostFacts, Role,
-        original_continuation_open, post_digest, validate_transition,
+        Accepted204, Media, NoSubmissionRecord, Outcome, Placement, PostFacts, Role, post_digest,
+        references::original_continuation_open,
+        transitions::validate_live_transition as validate_transition,
     },
 };
 
 #[derive(Debug, Clone)]
 pub(super) struct Finished {
-    pub(super) state: Option<Box<SavedLibrary>>,
+    pub(super) committed: bool,
     pub(super) uncertain: bool,
     pub(super) status: String,
 }
@@ -50,9 +52,9 @@ pub(crate) enum SubmissionResult {
     NotSubmitted,
     Response(Result<HttpResponse, String>),
 }
-fn finish(state: Option<SavedLibrary>, uncertain: bool, status: &str) -> Finished {
+fn finish(committed: bool, uncertain: bool, status: &str) -> Finished {
     Finished {
-        state: state.map(Box::new),
+        committed,
         uncertain,
         status: status.into(),
     }
@@ -60,15 +62,15 @@ fn finish(state: Option<SavedLibrary>, uncertain: bool, status: &str) -> Finishe
 fn saved(
     ctx: &Context,
     authority: &Authority,
-    before: &SavedLibrary,
-    desired: &SavedLibrary,
-) -> Result<SavedLibrary, Finished> {
+    before: &LiveRows,
+    desired: &LiveRows,
+) -> Result<LiveRows, Finished> {
     authority
         .journal
         .save(before, desired)
         .inspect(|_| super::publish_durable(ctx, authority))
         .map_err(|failure| Finished {
-            state: failure.state,
+            committed: false,
             uncertain: failure.uncertain,
             status: "変更記録の保存を確認できません。書込みは再送しません。".into(),
         })
@@ -79,13 +81,13 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
         || authority.session.verify_write_contract(ctx).await.is_err()
         || fresh_graph(ctx, authority, &prepared.batch).await.is_err()
     {
-        return finish(None, false, ERROR);
+        return finish(false, false, ERROR);
     }
     let Ok(before) = authority
         .journal
         .for_resources(&prepared.batch.intent.resources)
     else {
-        return finish(None, true, ERROR);
+        return finish(false, true, ERROR);
     };
     let mut desired = before.clone();
     desired.immich_live_operations.push(prepared.batch.clone());
@@ -98,7 +100,7 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
         .iter()
         .position(|b| b.id == prepared.batch.id)
     else {
-        return finish(Some(durable), true, ERROR);
+        return finish(true, true, ERROR);
     };
     let count = prepared.batch.steps.len();
     for index in 0..count {
@@ -118,7 +120,7 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
             accepted: None,
         } = &step.outcome
         else {
-            return finish(Some(durable), true, ERROR);
+            return finish(true, true, ERROR);
         };
         let attempt_id = attempt_id.clone();
         let Some(resource) = batch
@@ -127,20 +129,20 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
             .iter()
             .find(|r| r.id == step.resource_id)
         else {
-            return finish(Some(durable), true, ERROR);
+            return finish(true, true, ERROR);
         };
         let resource = resource.clone();
         let step_id = step.id.clone();
         // Nothing that follows this preflight can implicitly replay the call.
         let response = submit(ctx, authority, batch, &resource, &step_id).await;
         if matches!(response, SubmissionResult::NotSubmitted) {
-            return not_submitted(ctx, &prepared, durable, batch_index, index);
+            return not_submitted(ctx, &prepared, &durable, batch_index, index);
         }
 
         let accepted = matches!(response,SubmissionResult::Response(Ok(ref response)) if response.status==204 && response.body.is_null() && response.path.is_none());
         if !accepted {
             return finish(
-                Some(durable),
+                true,
                 false,
                 "変更結果が不明です。自動再送せず、現在の状態を確認してください。",
             );
@@ -167,7 +169,7 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
         };
     }
     finish(
-        Some(durable),
+        true,
         false,
         "選択した関連原本の表示先を確認しました。通常表示へ戻すには現在のペアを読み直してください。",
     )
@@ -176,10 +178,10 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
 async fn next_intent(
     ctx: &Context,
     prepared: &Prepared,
-    durable: SavedLibrary,
+    durable: LiveRows,
     batch_index: usize,
     index: usize,
-) -> Result<SavedLibrary, Finished> {
+) -> Result<LiveRows, Finished> {
     let authority = &prepared.authority;
 
     let batch = &durable.immich_live_operations[batch_index];
@@ -189,7 +191,7 @@ async fn next_intent(
         || fresh_graph(ctx, authority, batch).await.is_err()
     {
         return Err(finish(
-            Some(durable),
+            true,
             false,
             "残りの原本は変更していません。新しい確認または現在の状態の保持を選んでください。",
         ));
@@ -206,7 +208,7 @@ async fn next_intent(
 fn not_submitted(
     ctx: &Context,
     prepared: &Prepared,
-    durable: SavedLibrary,
+    durable: &LiveRows,
     batch_index: usize,
     index: usize,
 ) -> Finished {
@@ -218,7 +220,7 @@ fn not_submitted(
         accepted: None,
     } = &step.outcome
     else {
-        return finish(Some(durable), true, ERROR);
+        return finish(true, true, ERROR);
     };
     let attempt_id = attempt_id.clone();
     let step_id = step.id.clone();
@@ -229,7 +231,7 @@ fn not_submitted(
         .find(|resource| resource.id == step.resource_id)
         .cloned()
     else {
-        return finish(Some(durable), true, ERROR);
+        return finish(true, true, ERROR);
     };
 
     let mut next = durable.clone();
@@ -243,9 +245,9 @@ fn not_submitted(
             intent_digest: prepared.batch.intent.digest.clone(),
         },
     };
-    match saved(ctx, authority, &durable, &next) {
-        Ok(state) => finish(
-            Some(state),
+    match saved(ctx, authority, durable, &next) {
+        Ok(_) => finish(
+            true,
             false,
             "送信前に条件が失効しました。残りの原本は変更していません。",
         ),
@@ -256,11 +258,11 @@ fn not_submitted(
 async fn verified_post(
     ctx: &Context,
     prepared: &Prepared,
-    durable: SavedLibrary,
+    durable: LiveRows,
     batch_index: usize,
     index: usize,
     receipt: Accepted204,
-) -> Result<SavedLibrary, Finished> {
+) -> Result<LiveRows, Finished> {
     let authority = &prepared.authority;
     let attempt_id = receipt.attempt_id.clone();
     let step_id = receipt.step_id.clone();
@@ -268,7 +270,7 @@ async fn verified_post(
     // does not become Applied merely because a later Inspect matches.
     if authority.valid().is_err() {
         return Err(finish(
-            Some(durable),
+            true,
             false,
             "応答を記録しました。結果の再確認が必要です。",
         ));
@@ -284,7 +286,7 @@ async fn verified_post(
             Ok((fact, _)) => observed.push(fact),
             Err(_) => {
                 return Err(finish(
-                    Some(durable),
+                    true,
                     false,
                     "保存後の関連原本を確認できません。結果の記録を保持しています。",
                 ));
@@ -302,7 +304,7 @@ async fn verified_post(
     };
     post.digest = match post_digest(&post) {
         Ok(value) => value,
-        Err(_) => return Err(finish(Some(durable), false, ERROR)),
+        Err(_) => return Err(finish(true, false, ERROR)),
     };
     let mut verified = durable.clone();
     verified.immich_live_operations[batch_index].steps[index].outcome = Outcome::Applied {
@@ -312,7 +314,7 @@ async fn verified_post(
     };
     if validate_transition(&durable, &verified).is_err() || authority.valid().is_err() {
         return Err(finish(
-            Some(durable),
+            true,
             false,
             "関連原本の状態が変わりました。以降の変更は開始しません。",
         ));

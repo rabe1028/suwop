@@ -9,7 +9,54 @@ import subprocess
 import tarfile
 
 
-def migrate_rust(source):
+def migrate_models(source, root):
+    pattern = re.compile(r"(?m)(?<!-> )\bModel \{\n(?P<indent> +)(?=\S)")
+    for match in reversed(list(pattern.finditer(source))):
+        start = match.start()
+        indent = match["indent"]
+        end = source.find("\n" + indent[4:] + "}", match.end())
+        if end < 0:
+            continue
+        body = source[match.end() - len(indent) : end]
+        if not re.search(r"(?m)^" + indent + r"state[:,]", body):
+            continue
+        if not re.search(r"(?m)^" + indent + r"\.\.", body):
+            continue
+        fields = re.split(r"(?m)(?=^" + indent + r"(?:\w+[:,]|\.\.))", body)
+        fixture = "Default::default()"
+        other = ""
+        for field in fields:
+            if field.strip() == "state,":
+                fixture = "state"
+            elif field.strip().startswith("state:"):
+                fixture = field.strip()[6:].strip().rstrip(",")
+            else:
+                other += field
+        other = re.sub(r"\.\.(new|model)\s*$", r"..\1.model", other)
+        other = other.replace("..Model::", ".." + root + "::app::Model::")
+        if source[:start].endswith(root + "::app::"):
+            start -= len(root + "::app::")
+        elif source[:start].endswith("::"):
+            continue
+        source = (
+            source[:start]
+            + root
+            + "::app::TestLibrary { state: "
+            + fixture
+            + ", model: "
+            + root
+            + "::app::Model {\n"
+            + other
+            + "\n"
+            + indent[4:]
+            + "}"
+            + source[end:]
+        )
+    return source
+
+
+def migrate_rust(source, root):
+    source = migrate_models(source, root).replace("SavedLibrary", "CatalogFixture")
     source = re.sub(
         r"(?m)^ +ShellOperation::(?:Persist\(_\)|ReadState) => (?:Ok\()?Value::Null\)?,\n",
         "",
@@ -51,7 +98,11 @@ def migrate():
     for paths, rewrite in groups:
         for path in sorted(paths):
             source = path.read_text()
-            updated = rewrite(source)
+            if rewrite is migrate_rust:
+                root = "crate" if "src" in path.parts else "suwop_core"
+                updated = rewrite(source, root)
+            else:
+                updated = rewrite(source)
             if source != updated:
                 path.write_text(updated)
 

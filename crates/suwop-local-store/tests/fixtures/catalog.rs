@@ -1,7 +1,7 @@
 use suwop_core::{
     analysis::AnalysisModel,
-    app::SavedLibrary,
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset},
+    v6::Rows,
 };
 
 pub fn model() -> AnalysisModel {
@@ -13,8 +13,8 @@ pub fn model() -> AnalysisModel {
         dimensions: 4,
     }
 }
-pub fn state(count: u32) -> SavedLibrary {
-    SavedLibrary {
+pub fn state(count: u32) -> Rows {
+    Rows {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "test".into(),
         snapshots: vec![LibrarySnapshot {
@@ -48,6 +48,6 @@ pub fn state(count: u32) -> SavedLibrary {
                 })
                 .collect(),
         }],
-        ..SavedLibrary::default()
+        ..Rows::default()
     }
 }

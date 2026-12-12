@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::PersistenceUncertainty;
 use crate::{
-    app::{Effect, ShellResponse, Suwop},
+    app::{Effect, ShellResponse, TestApp},
     immich::Session,
     immich_locked::{
         DedicatedSession, ImmichLockedEntry, ImmichLockedState, LockedSessionState,
@@ -21,7 +21,7 @@ const LEASE: &str = "55555555-5555-4555-8555-555555555555";
 fn raw() -> Value {
     json!({"id":ID,"ownerId":"owner","type":"VIDEO","originalFileName":"private.mov","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"revision","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"locked","livePhotoVideoId":null,"stack":null,"exifInfo":{"fileSizeInByte":123}})
 }
-fn model(raw: &Value) -> Result<Model, String> {
+fn model(raw: &Value) -> Result<crate::app::TestLibrary, String> {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -37,7 +37,7 @@ fn model(raw: &Value) -> Result<Model, String> {
     };
     let asset: Asset = serde_json::from_value(raw.clone()).map_err(|_| "fixture")?;
     let asset = asset.record("scope", None, None);
-    let mut model = Model::default();
+    let mut model = crate::app::TestLibrary::default();
     model.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
     model.state.connection = Some(crate::app::ConnectionSettings {
         address: session.endpoint.clone(),
@@ -76,8 +76,8 @@ fn model(raw: &Value) -> Result<Model, String> {
     )));
     Ok(model)
 }
-fn core(raw: &Value) -> Result<Core<Suwop>, String> {
-    Ok(Core::new_with(Suwop, model(raw)?))
+fn core(raw: &Value) -> Result<Core<TestApp>, String> {
+    Ok(Core::new_with(TestApp, model(raw)?))
 }
 fn request() -> Event {
     Event::RequestImmichLockedVideo {
@@ -229,7 +229,7 @@ impl Shell {
             _ => Err("unexpected privileged effect".into()),
         }
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &Core<TestApp>, mut effects: Vec<Effect>) -> Result<(), String> {
         while !effects.is_empty() {
             let Effect::Io(mut req) = effects.remove(0);
             let response = match self.respond(&req.operation) {
@@ -246,7 +246,7 @@ impl Shell {
         }
         Ok(())
     }
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, c: &Core<TestApp>, event: Event) -> Result<(), String> {
         self.drain(c, c.process_event(event))
     }
 }
@@ -372,7 +372,7 @@ fn queued_prepared_completion_checks_captured_deadline_even_with_current_grant()
     Ok(())
 }
 
-fn approved_model() -> Result<Model, String> {
+fn approved_model() -> Result<crate::app::TestLibrary, String> {
     let mut model = model(&raw())?;
     let entry = model
         .immich_locked
@@ -483,7 +483,6 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
     let mut model = approved_model()?;
     model.ordinary_selected.active_refresh = Some(1);
     let origin = crate::ordinary_selected::RefreshOrigin::capture(&model);
-    let old = model.state.clone();
     model
         .state
         .protected_entries
@@ -509,13 +508,13 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
         refresh_committed: true,
         ordinary_selected: std::sync::Arc::default(),
         preview_to_select: None,
-        state: old,
+        ready: true,
         session: model.session.clone(),
         status: "stale".into(),
         error: None,
     };
     let mut command = crux_core::App::update(
-        &Suwop,
+        &TestApp,
         Event::OrdinarySelectedRefreshFinished {
             result: Box::new(result),
             expected_generation: 0,

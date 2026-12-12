@@ -3,7 +3,7 @@ use super::common::TestCore;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -63,21 +63,23 @@ pub(super) fn clipboard() -> Result<EditClipboard, String> {
         },
     })
 }
-fn core(mut state: SavedLibrary) -> TestCore {
+fn core(mut state: CatalogFixture) -> TestCore {
     for snapshot in &mut state.snapshots {
         snapshot.access = ScanAccess::Full;
     }
     TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
-fn state() -> Result<SavedLibrary, String> {
-    Ok(SavedLibrary {
+fn state() -> Result<CatalogFixture, String> {
+    Ok(CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         edit_clipboard: Some(clipboard()?),
@@ -88,7 +90,7 @@ fn state() -> Result<SavedLibrary, String> {
             access: ScanAccess::Full,
             scanned_at: None,
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     })
 }
 #[derive(Clone, Copy, Default)]
@@ -110,7 +112,7 @@ struct Native {
     current: BTreeMap<AssetKey, StoredAsset>,
     adjustments: BTreeMap<AssetKey, AppleAdjustment>,
     operations: Vec<&'static str>,
-    persisted: Vec<SavedLibrary>,
+    persisted: Vec<CatalogFixture>,
     writes: Vec<AssetKey>,
     fault: Fault,
     confirmed: bool,

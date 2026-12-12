@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use suwop_catalog::model::StoredAsset;
-use suwop_core::app::SavedLibrary;
+use suwop_core::v6::Rows;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migration-v1.sql")),
@@ -33,7 +33,7 @@ static COMMIT_MS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new())
 
 impl Store {
     #[cfg(feature = "test-support")]
-    pub fn read_v6(path: &Path) -> Result<SavedLibrary> {
+    pub fn read_v6(path: &Path) -> Result<Rows> {
         let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(io_error)?;
         let tx = db.transaction().map_err(io_error)?;
@@ -180,11 +180,11 @@ impl Store {
         Ok(after < before)
     }
     /// Import once, inside the new database transaction; keep the legacy file intact.
-    pub fn read(&mut self) -> Result<Option<SavedLibrary>> {
+    pub fn read(&mut self) -> Result<Option<Rows>> {
         self.read_versioned().map(|versioned| versioned.state)
     }
     /// Metadata and the analysis outbox commit together. Never takes the analysis lock.
-    pub fn persist(&mut self, state: &SavedLibrary) -> Result<()> {
+    pub fn persist(&mut self, state: &Rows) -> Result<()> {
         self.save(state, false, None).map(|_| ())
     }
     /// Read the journal, its revision, and the catalog rows from one SQLite snapshot.
@@ -199,7 +199,7 @@ impl Store {
             }
             let raw =
                 serde_json::from_slice(&std::fs::read(path).map_err(io_error)?).map_err(invalid)?;
-            let state = suwop_core::workflow::migrate(raw)?;
+            let state = suwop_core::v6::migrate(raw)?;
             self.save(&state, true, None)?;
         }
         Ok(self.read_committed()?.unwrap_or_else(|| VersionedLibrary {
@@ -219,15 +219,10 @@ impl Store {
             })
             .transpose()
     }
-    pub fn persist_if_current(&mut self, revision: &str, state: &SavedLibrary) -> Result<bool> {
+    pub fn persist_if_current(&mut self, revision: &str, state: &Rows) -> Result<bool> {
         self.save(state, false, Some(revision))
     }
-    fn save(
-        &mut self,
-        state: &SavedLibrary,
-        import_only: bool,
-        expected: Option<&str>,
-    ) -> Result<bool> {
+    fn save(&mut self, state: &Rows, import_only: bool, expected: Option<&str>) -> Result<bool> {
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -249,12 +244,12 @@ impl Store {
         let before = current
             .as_ref()
             .map(|(journal, _)| {
-                suwop_core::workflow::migrate(serde_json::from_str(journal).map_err(invalid)?)
+                suwop_core::v6::migrate(serde_json::from_str(journal).map_err(invalid)?)
             })
             .transpose()?
-            .unwrap_or_else(|| SavedLibrary {
+            .unwrap_or_else(|| Rows {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-                ..SavedLibrary::default()
+                ..Rows::default()
             });
         if import_only {
             // Historical backup import is not a newly issued provider attempt.
@@ -415,13 +410,13 @@ mod tests {
     fn late_legacy_import_does_not_replace_a_committed_catalog() -> Result<()> {
         let root = tempfile::tempdir().map_err(error)?;
         let mut store = Store::open(root.path())?;
-        let current = SavedLibrary {
+        let current = Rows {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "newer".into(),
-            ..SavedLibrary::default()
+            ..Rows::default()
         };
         store.persist(&current)?;
-        let old = SavedLibrary {
+        let old = Rows {
             apple_scope: "legacy".into(),
             ..current
         };
@@ -465,7 +460,7 @@ mod tests {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         };
-        let state = SavedLibrary {
+        let state = Rows {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
             snapshots: vec![
@@ -474,7 +469,7 @@ mod tests {
             ],
             amazon_connections: vec![connection.clone()],
             amazon_connection: Some(connection),
-            ..SavedLibrary::default()
+            ..Rows::default()
         };
         store.persist(&state)?;
         let providers: Vec<String> = store
@@ -494,7 +489,7 @@ mod tests {
 #[serde(rename_all = "camelCase")]
 pub struct VersionedLibrary {
     pub revision: String,
-    pub state: Option<SavedLibrary>,
+    pub state: Option<Rows>,
 }
 fn row_revision(revision: Option<i64>) -> String {
     revision.map_or_else(
@@ -513,7 +508,7 @@ fn current(db: &Connection) -> Result<Option<(String, i64)>> {
     .map_err(io_error)
 }
 
-fn write_journal(db: &Connection, state: &SavedLibrary) -> Result<()> {
+fn write_journal(db: &Connection, state: &Rows) -> Result<()> {
     db.execute(
         "INSERT INTO library_state(id,journal,revision) VALUES(1,CAST(?1 AS TEXT),1)
          ON CONFLICT(id) DO UPDATE SET journal=excluded.journal, revision=library_state.revision+1",
@@ -525,7 +520,7 @@ fn write_journal(db: &Connection, state: &SavedLibrary) -> Result<()> {
 
 fn upgrade_blob(db: &Connection) -> Result<()> {
     if let Some((raw, _)) = current(db)? {
-        let state = suwop_core::workflow::migrate(serde_json::from_str(&raw).map_err(invalid)?)?;
+        let state = suwop_core::v6::migrate(serde_json::from_str(&raw).map_err(invalid)?)?;
         db.execute(
             "UPDATE library_state SET journal=CAST(?1 AS TEXT) WHERE id=1",
             [catalog_rows::journal(&state)?],

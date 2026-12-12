@@ -62,7 +62,7 @@ fn relinked_inspection_records_selected_state_without_rewriting_operation_or_aut
     for private in ["Digest", CHILD, "PRIVATE", ASSET] {
         assert!(!summary.contains(private));
     }
-    let durable = suwop_core::workflow::migrate(shell.disk.clone().ok_or("disk")?)?;
+    let durable = suwop_core::v6::migrate(shell.disk.clone().ok_or("disk")?)?;
     assert!(suwop_core::immich_visibility::fences(&durable, &key()));
     assert!(!view.ordinary_content_keys.contains(&key()));
     Ok(())
@@ -105,7 +105,7 @@ fn unlocked_changed_configuration_never_releases_content_or_new_mutation() -> Re
     let after = disk_operation(&shell)?;
     assert_eq!(legacy_fields(before), legacy_fields(after.clone()));
     assert_eq!(after["selectedObservation"]["visibility"], "timeline");
-    let state = suwop_core::workflow::migrate(shell.disk.clone().ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.disk.clone().ok_or("disk")?)?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     assert!(!core.view().ordinary_content_keys.contains(&key()));
     shell.run(&core, prepare(NEXT, ImmichVisibility::Archive))?;
@@ -169,7 +169,7 @@ fn schema_seven_and_older_migrate_without_inventing_observation_or_changing_old_
         expected_state["externalImports"] = json!([]);
         expected_state["immichLiveOperations"] = json!([]);
         expected_state["immichLiveUnstartedClosures"] = json!([]);
-        let state = suwop_core::workflow::migrate(raw)?;
+        let state = suwop_core::v6::migrate(raw)?;
         assert_eq!(
             state.schema_version,
             suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -194,7 +194,7 @@ fn selected_observation_requires_schema_eight_provenance() -> Result<(), String>
     shell.run(&core, inspect())?;
     let raw = shell.disk.clone().ok_or("disk")?;
     assert!(!raw["immichVisibilityOperations"][0]["selectedObservation"].is_null());
-    assert!(suwop_core::workflow::migrate(raw.clone()).is_ok());
+    assert!(suwop_core::v6::migrate(raw.clone()).is_ok());
     let mut legacy = raw.clone();
     legacy["schemaVersion"] = json!(7);
     for field in [
@@ -205,7 +205,7 @@ fn selected_observation_requires_schema_eight_provenance() -> Result<(), String>
     ] {
         legacy.as_object_mut().ok_or("object")?.remove(field);
     }
-    assert!(suwop_core::workflow::migrate(legacy.clone()).is_err());
+    assert!(suwop_core::v6::migrate(legacy.clone()).is_err());
     assert_eq!(
         legacy["immichVisibilityOperations"],
         raw["immichVisibilityOperations"]
@@ -335,7 +335,7 @@ fn recovered_ambiguous_observation_disables_cached_hints_and_direct_prepare() ->
 fn selected_observation_installs_a_fence_even_for_an_old_not_applied_record() -> Result<(), String>
 {
     let (_, shell) = locked()?;
-    let mut state = suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?;
+    let mut state = suwop_core::v6::migrate(shell.disk.ok_or("disk")?)?;
     state.immich_visibility_operations[0].outcome =
         suwop_core::apple_visibility::VisibilityOutcome::NotApplied;
     state.immich_visibility_operations[0].observation = None;
@@ -348,7 +348,7 @@ fn selected_observation_installs_a_fence_even_for_an_old_not_applied_record() ->
     };
     shell.run(&core, open(GRANT))?;
     shell.run(&core, inspect())?;
-    let state = suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.disk.ok_or("disk")?)?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     assert_eq!(
         state.immich_visibility_operations[0].outcome,
@@ -381,7 +381,7 @@ fn fresh_same_grant_unknown_locked_observation_allows_c1_read_only_but_durable_o
     );
     preview(&core, &mut shell)?;
     assert!(core.view().immich_locked_view.image.is_some());
-    let state = suwop_core::workflow::migrate(shell.disk.clone().ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.disk.clone().ok_or("disk")?)?;
     assert_eq!(
         state.immich_visibility_operations[0].outcome,
         suwop_core::apple_visibility::VisibilityOutcome::Unknown
@@ -482,7 +482,7 @@ fn selected_preview_rechecks_stack_and_link_after_native_read() -> Result<(), St
 fn inspecting_another_key_preserves_current_selected_read_proof_and_preview() -> Result<(), String>
 {
     let (_, shell) = unknown_lock()?;
-    let state = suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.disk.ok_or("disk")?)?;
     let mut operations = state.immich_visibility_operations;
     let mut other = operations[0].clone();
     other.id = NEXT.into();

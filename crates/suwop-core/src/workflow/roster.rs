@@ -1,4 +1,4 @@
-use super::{Provider, Runtime, SavedLibrary};
+use super::{Provider, Runtime};
 use crate::{
     app::ConnectionSettings,
     connections::{ConnectionName, ImmichConnection},
@@ -6,8 +6,8 @@ use crate::{
 };
 use suwop_catalog::{ReadTx, StoreError, stage::RowRev};
 
-#[derive(Default)]
-pub(super) struct Roster {
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Roster {
     pub apple_scope: String,
     pub connection: Option<ConnectionSettings>,
     pub immich_connections: Vec<ImmichConnection>,
@@ -26,8 +26,8 @@ impl Roster {
             ..Self::default()
         }
     }
-    fn read(tx: &ReadTx<'_>) -> Result<Self, StoreError> {
-        let rows = tx.connections::<SavedLibrary>()?;
+    pub(crate) fn read(tx: &ReadTx<'_>) -> Result<Self, StoreError> {
+        let rows = tx.connections::<Self>()?;
         let clipboard = tx.kv::<EditClipboard>("edit.clipboard")?;
         Ok(Self {
             apple_scope: tx.kv::<String>("apple.scope")?.map_or_default(|r| r.value),
@@ -41,15 +41,6 @@ impl Roster {
             revision: tx.kv::<()>("connection.revision")?.map(|r| r.rev),
         })
     }
-    fn project(&self, s: &mut SavedLibrary) {
-        s.apple_scope.clone_from(&self.apple_scope);
-        s.connection.clone_from(&self.connection);
-        s.immich_connections.clone_from(&self.immich_connections);
-        s.amazon_connection.clone_from(&self.amazon_connection);
-        s.amazon_connections.clone_from(&self.amazon_connections);
-        s.connection_names.clone_from(&self.connection_names);
-        s.edit_clipboard.clone_from(&self.edit_clipboard);
-    }
 }
 impl Runtime<'_> {
     pub(super) fn load_roster(&mut self) -> Result<(), String> {
@@ -57,33 +48,49 @@ impl Runtime<'_> {
             .catalog
             .read(Roster::read)
             .map_err(|_| crate::journal_store::ERROR)?;
-        self.roster.project(&mut self.state);
+        self.access.acknowledge(&self.roster);
         Ok(())
     }
     pub(super) fn save_roster(&mut self) -> Result<(), String> {
-        let mut rows = SavedLibrary::default();
-        self.roster.project(&mut rows);
+        self.save_accounts(None)
+    }
+    pub(super) fn save_accounts(&mut self, prune: Option<Provider>) -> Result<(), String> {
+        let rows = &self.roster;
         let result = self
             .catalog
             .write(|tx| {
                 let rev = tx.put_kv("connection.revision", &(), self.roster.revision)?;
-                let old = tx.read().connections::<SavedLibrary>()?;
-                for c in old.immich_connections {
-                    if !rows.immich_connections.iter().any(|r| r.scope == c.scope) {
-                        tx.forget_inventory(Provider::Immich, &c.scope)?;
+                for header in tx.read().scope_headers()? {
+                    if Some(header.provider) != prune {
+                        continue;
+                    }
+                    let keep = match header.provider {
+                        Provider::Immich => rows
+                            .immich_connections
+                            .iter()
+                            .any(|r| r.scope == header.name),
+                        Provider::Amazon => rows
+                            .amazon_connections
+                            .iter()
+                            .any(|r| r.scope == header.name),
+                        Provider::Apple => true,
+                    };
+                    if !keep {
+                        tx.forget_inventory(header.provider, &header.name)?;
                     }
                 }
-                for c in old.amazon_connections {
-                    if !rows.amazon_connections.iter().any(|r| r.scope == c.scope) {
-                        tx.forget_inventory(Provider::Amazon, &c.scope)?;
-                    }
+                for account in &rows.immich_connections {
+                    tx.scope(Provider::Immich, &account.scope)?;
                 }
-                tx.put_connections(&rows)?;
+                for account in &rows.amazon_connections {
+                    tx.scope(Provider::Amazon, &account.scope)?;
+                }
+                tx.put_connections(rows)?;
                 Ok(rev)
             })
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         self.roster.revision = Some(result.value);
-        self.roster.project(&mut self.state);
+        self.access.acknowledge(&self.roster);
         if self
             .access
             .verified_trash()

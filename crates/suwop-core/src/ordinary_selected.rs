@@ -73,6 +73,7 @@ pub struct OrdinarySelectedModel {
 pub(crate) fn proof_id(proof: &VerifiedPresentation) -> String {
     proof.proof_id.clone()
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn presentations(model: &crate::app::Model) -> Vec<OrdinarySelectedPresentation> {
     model
         .ordinary_selected
@@ -93,6 +94,7 @@ pub(crate) fn presentations(model: &crate::app::Model) -> Vec<OrdinarySelectedPr
         })
         .collect()
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn images(model: &crate::app::Model) -> Vec<OrdinarySelectedImageAccess> {
     model
         .ordinary_selected
@@ -108,9 +110,10 @@ pub(crate) fn images(model: &crate::app::Model) -> Vec<OrdinarySelectedImageAcce
         .cloned()
         .collect()
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn public_library_from(
     model: &crate::app::Model,
-    ordinary: &crate::app::SavedLibrary,
+    ordinary: &crate::v6::Rows,
     mut public: crate::privacy::PublishedLibrary,
 ) -> crate::privacy::PublishedLibrary {
     if model.ordinary_selected.proofs.is_empty() {
@@ -172,6 +175,7 @@ fn install(model: &mut crate::app::Model, proofs: &suwop_catalog::session::Rows)
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageRequest> {
     model
         .ordinary_selected
@@ -201,10 +205,7 @@ pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageReq
 pub(crate) use images::{reconcile, reconcile_current, update};
 
 #[cfg(test)]
-pub(crate) fn security_differs(
-    before: &crate::app::SavedLibrary,
-    after: &crate::app::SavedLibrary,
-) -> bool {
+pub(crate) fn security_differs(before: &crate::v6::Rows, after: &crate::v6::Rows) -> bool {
     crate::immich_live_writes::security_differs(before, after)
         || serde_json::to_value(&before.protected_entries).ok()
             != serde_json::to_value(&after.protected_entries).ok()
@@ -309,7 +310,7 @@ pub(crate) fn finish_refresh(
     let command = crux_core::App::update(
         &crate::app::Suwop,
         crate::app::Event::Finished {
-            state: result.state,
+            ready: result.ready,
             session: result.session,
             status: result.status,
             error: result.error,

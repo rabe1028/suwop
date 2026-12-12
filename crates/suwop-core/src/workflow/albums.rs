@@ -4,7 +4,7 @@ use crate::{
         AlbumAction, AlbumEdit, AlbumKey, AlbumSnapshot, validate_edit, validate_snapshot,
         validate_title,
     },
-    domain::{Provider, ScanAccess},
+    domain::Provider,
     provider::{Ability, PROVIDERS, offers, unsupported},
 };
 
@@ -60,16 +60,10 @@ impl Runtime<'_> {
                     Ok(())
                 })
                 .map_err(|e| crate::journal_store::failure(&self.access, e))?;
-            Ok(snapshot)
+            Ok(())
         });
         match result {
-            Ok(snapshot) => {
-                self.state
-                    .albums
-                    .retain(|s| s.provider != provider || s.scope != snapshot.scope);
-                self.state.albums.push(snapshot);
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(error) => {
                 self.invalidate_albums(provider);
                 Err(error)
@@ -89,11 +83,6 @@ impl Runtime<'_> {
             .is_err()
         {
             self.access.mark_uncertain();
-        }
-        for s in self.state.albums.iter_mut().filter(|s| {
-            s.provider == provider && scope.as_ref().is_none_or(|scope| &s.scope == scope)
-        }) {
-            s.access = ScanAccess::Unavailable;
         }
     }
 

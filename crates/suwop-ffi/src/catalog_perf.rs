@@ -132,7 +132,7 @@ fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
 
 fn stage_metrics(
     c: &Catalog,
-    library: &suwop_core::app::SavedLibrary,
+    library: &suwop_core::app::CatalogFixture,
 ) -> Result<(f64, f64), Box<dyn std::error::Error>> {
     use suwop_core::metadata::MetadataRecord;
     c.recover_open()?;

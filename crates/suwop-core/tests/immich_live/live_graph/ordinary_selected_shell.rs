@@ -65,13 +65,13 @@ impl<'a> Shell<'a> {
         )
         .map_err(|_| "journal decode".into())
     }
-    pub fn start(&mut self, core: &Core<Suwop>, event: Event) {
+    pub fn start(&mut self, core: &Core<TestApp>, event: Event) {
         assert!(self.pending.is_empty());
         self.pending.extend(core.process_event(event));
     }
     pub fn resolve(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         effect: Effect,
         value: Value,
     ) -> Result<(), String> {
@@ -82,7 +82,7 @@ impl<'a> Shell<'a> {
         );
         Ok(())
     }
-    pub fn drain(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    pub fn drain(&mut self, core: &Core<TestApp>) -> Result<(), String> {
         while !self.pending.is_empty() {
             let effect = self.pending.remove(0);
             let Effect::Io(request) = &effect;
@@ -91,13 +91,13 @@ impl<'a> Shell<'a> {
         }
         Ok(())
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         self.start(core, event);
         self.drain(core)
     }
     pub fn respond(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         operation: &ShellOperation,
     ) -> Result<Value, String> {
         match operation {
@@ -222,7 +222,7 @@ impl<'a> Shell<'a> {
     }
     fn live_ticket(
         &self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         ticket: &StagedImageTicket,
         authority: &OrdinarySelectedImageAuthority,
     ) {
@@ -254,7 +254,7 @@ impl<'a> Shell<'a> {
                 .any(|a| a.request_id == ticket.request_id)
         );
     }
-    fn read(&mut self, core: &Core<Suwop>, ticket: &StagedImageTicket) -> Result<Value, String> {
+    fn read(&mut self, core: &Core<TestApp>, ticket: &StagedImageTicket) -> Result<Value, String> {
         let authority = ordinary(ticket)?;
         self.live_ticket(core, ticket, authority);
         let expected = self
@@ -304,7 +304,7 @@ impl<'a> Shell<'a> {
     }
     fn publish(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         ticket: &StagedImageTicket,
         id: &str,
     ) -> Result<Value, String> {
@@ -324,7 +324,7 @@ impl<'a> Shell<'a> {
         self.trace.push("publish-staged".into());
         Ok(json!({"requestID":ticket.request_id,"stagedID":id}))
     }
-    pub fn assert_approved(&self, core: &Core<Suwop>, request_id: &str) -> Result<(), String> {
+    pub fn assert_approved(&self, core: &Core<TestApp>, request_id: &str) -> Result<(), String> {
         let view = core.view();
         let access = view
             .ordinary_selected_images

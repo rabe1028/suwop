@@ -2246,7 +2246,6 @@ public struct ImmichLockedVideoTicket: Codable, Sendable {
 }
 
 public struct ImmichLockedView: Codable, Sendable {
-    public var entries: [ImmichLockedEntry]?
     public var error: String?
     public var generation: Int64
     public var grantID: String?
@@ -2262,8 +2261,7 @@ public struct ImmichLockedView: Codable, Sendable {
     public var video: ImmichLockedVideoAccess?
     public var videoAcquisition: ImmichLockedVideoAcquisitionState?
     public var videoPending: ImmichLockedVideoPending?
-    public init(entries: [ImmichLockedEntry]? = [], error: String? = nil, generation: Int64, grantID: String? = nil, image: ImmichLockedImageAccess? = nil, leaseID: Int64, live: ImmichLockedLivePublication? = nil, liveAcquisition: ImmichLockedLiveAcquisitionState? = nil, livePending: ImmichLockedLivePending? = nil, remoteLockConfirmed: Bool? = nil, sceneID: String? = nil, serverAddress: String? = nil, state: ImmichLockedState, video: ImmichLockedVideoAccess? = nil, videoAcquisition: ImmichLockedVideoAcquisitionState? = nil, videoPending: ImmichLockedVideoPending? = nil) {
-        self.entries = entries
+    public init(error: String? = nil, generation: Int64, grantID: String? = nil, image: ImmichLockedImageAccess? = nil, leaseID: Int64, live: ImmichLockedLivePublication? = nil, liveAcquisition: ImmichLockedLiveAcquisitionState? = nil, livePending: ImmichLockedLivePending? = nil, remoteLockConfirmed: Bool? = nil, sceneID: String? = nil, serverAddress: String? = nil, state: ImmichLockedState, video: ImmichLockedVideoAccess? = nil, videoAcquisition: ImmichLockedVideoAcquisitionState? = nil, videoPending: ImmichLockedVideoPending? = nil) {
         self.error = error
         self.generation = generation
         self.grantID = grantID
@@ -3089,6 +3087,15 @@ public enum LockedMediaTicket: Codable, Sendable {
             try values.encode("live", forKey: .type)
             try values.encode(data, forKey: .data)
         }
+    }
+}
+
+public struct LockedPage: Codable, Sendable {
+    public var entries: [ImmichLockedEntry]
+    public var next: Int64?
+    public init(entries: [ImmichLockedEntry] = [], next: Int64? = nil) {
+        self.entries = entries
+        self.next = next
     }
 }
 

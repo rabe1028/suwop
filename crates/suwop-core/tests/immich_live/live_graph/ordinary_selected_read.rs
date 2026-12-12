@@ -3,7 +3,7 @@ use super::selected_recovery::Fixture;
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{Model, Suwop},
+    app::{TestApp, TestLibrary},
     domain::{AssetKey, Provider},
     immich_locked::Secret,
     ordinary_selected::OrdinarySelectedImageKind as Kind,
@@ -48,10 +48,13 @@ fn exercise(
 ) -> Result<(), String> {
     let session = &fixture.elevated.ordinary;
     let core = Core::new_with(
-        Suwop,
-        Model {
-            session: Some(session.clone()),
-            ..Model::default()
+        TestApp,
+        TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                session: Some(session.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let raw = super::selected_recovery::legacy(&fixture.key(), session, outcome)?;
@@ -128,7 +131,7 @@ fn exercise(
 }
 fn acquire_locked_observation(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     fixture: &Fixture,
 ) -> Result<(), String> {
     host.run(
@@ -206,7 +209,7 @@ fn acquire_locked_observation(
 }
 fn reject_privileged(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     fixture: &Fixture,
     directory: &Path,
     locked: &Value,
@@ -243,7 +246,7 @@ fn reject_privileged(
     }
     Ok(())
 }
-fn refresh(host: &mut Shell<'_>, core: &Core<Suwop>) -> Result<(), String> {
+fn refresh(host: &mut Shell<'_>, core: &Core<TestApp>) -> Result<(), String> {
     host.run(
         core,
         Event::Refresh {
@@ -260,7 +263,7 @@ fn image(key: &AssetKey, kind: Kind, id: &str) -> Event {
         kind,
     }
 }
-fn assert_readonly(core: &Core<Suwop>, key: &AssetKey, visibility: &str) -> Result<(), String> {
+fn assert_readonly(core: &Core<TestApp>, key: &AssetKey, visibility: &str) -> Result<(), String> {
     let view = core.view();
     let proof = view
         .ordinary_selected_presentation
@@ -343,10 +346,13 @@ fn fixture_visibility(agent: &ureq::Agent, fixture: &Fixture) -> Result<String, 
 }
 fn reload(host: &mut Shell<'_>, session: &Session, locked: &Value) -> Result<(), String> {
     let core = Core::new_with(
-        Suwop,
-        Model {
-            session: Some(session.clone()),
-            ..Model::default()
+        TestApp,
+        TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                session: Some(session.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     host.phase = Phase::Initialize;

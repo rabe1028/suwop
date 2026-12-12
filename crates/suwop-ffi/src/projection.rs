@@ -12,6 +12,7 @@ use suwop_core::{
 
 pub enum Selection {
     Publish,
+    Locked(suwop_core::immich_locked::LockedPageRequest),
     Ordinary(Vec<AssetKey>),
     /// Exact private paired raster ticket. Answers only issued/not issued.
     PairImage(Box<PairImageTicket>, PairImagePhase),
@@ -41,6 +42,7 @@ impl ProjectionApp {
 #[serde(untagged)]
 pub enum Projection {
     Unavailable,
+    Locked(Option<suwop_core::immich_locked::LockedPage>),
     Progress {
         version: String,
         progress: Option<String>,
@@ -72,6 +74,9 @@ impl App for ProjectionApp {
             return Projection::Unavailable;
         };
         match query.as_ref() {
+            Some(Selection::Locked(request)) => {
+                Projection::Locked(suwop_core::immich_locked::page(model, request))
+            }
             Some(Selection::Publish) => {
                 if let Some(reader) = &self.reader {
                     reader.publish(model);

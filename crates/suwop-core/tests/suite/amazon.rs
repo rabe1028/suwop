@@ -2,7 +2,7 @@ use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
     amazon::{Connection, Node, UploadRecord, UploadRecordPhase, admit_url, formats},
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AppleVisibility, AssetKey, FileSignature, LibrarySnapshot, Presence, Provider,
         ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent,
@@ -48,9 +48,9 @@ fn twin() -> Result<StoredAsset, String> {
     asset.key.asset_id = "twin".into();
     Ok(asset)
 }
-fn state(name: &str) -> Result<SavedLibrary, String> {
+fn state(name: &str) -> Result<CatalogFixture, String> {
     let asset = source(name)?;
-    Ok(SavedLibrary {
+    Ok(CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         amazon_connection: Some(connection()?),
@@ -62,16 +62,18 @@ fn state(name: &str) -> Result<SavedLibrary, String> {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     })
 }
-fn core_from(state: SavedLibrary) -> TestCore {
+fn core_from(state: CatalogFixture) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -80,7 +82,7 @@ fn core(name: &str) -> Result<TestCore, String> {
 }
 /// A fully indexed (empty) Immich library, so only Amazon can prevent an
 /// Apple-only presence claim.
-fn with_indexed_immich(mut state: SavedLibrary) -> SavedLibrary {
+fn with_indexed_immich(mut state: CatalogFixture) -> CatalogFixture {
     state.snapshots.push(LibrarySnapshot {
         provider: Provider::Immich,
         scope: "remote".into(),
@@ -184,7 +186,7 @@ enum Fault {
 
 #[derive(Default)]
 struct Shell {
-    saved: Option<SavedLibrary>,
+    saved: Option<CatalogFixture>,
     /// Upload effects observed, including those never handed to the network.
     attempts: usize,
     /// Upload tasks that actually resumed.
@@ -380,14 +382,14 @@ impl Shell {
             }
             if effects.is_empty() {
                 if previous != revision()? || self.saved.is_some() {
-                    let mut saved = self.saved.take().unwrap_or_else(|| SavedLibrary {
+                    let mut saved = self.saved.take().unwrap_or_else(|| CatalogFixture {
                         snapshots: core.view().state.snapshots,
                         ..Default::default()
                     });
                     let roster = core
                         .catalog
                         .read(|tx| {
-                            let rows = tx.connections::<SavedLibrary>()?;
+                            let rows = tx.connections::<CatalogFixture>()?;
                             Ok((rows.amazon_connection, rows.amazon_connections))
                         })
                         .map_err(|e| e.to_string())?;
@@ -1345,7 +1347,7 @@ fn connected_library_whose_root_read_fails_never_claims_apple_only() -> Result<(
 
 /// Live journal corpus shared with the Swift wire tests; `validStates[0]` holds
 /// an uncertain Live batch over Immich originals in `wire-owner-scope`.
-fn live_library() -> Result<SavedLibrary, String> {
+fn live_library() -> Result<CatalogFixture, String> {
     let corpus: Value = serde_json::from_str(include_str!("../fixtures/live-journal-wire.json"))
         .map_err(|e| e.to_string())?;
     serde_json::from_value(corpus["validStates"][0]["library"].clone()).map_err(|e| e.to_string())
@@ -1366,7 +1368,7 @@ fn live_held_key() -> Result<AssetKey, String> {
 fn amazon_v9_catalog() -> Result<Value, String> {
     amazon_v9_from(&state("photo.jpg")?)
 }
-fn amazon_v9_from(library: &SavedLibrary) -> Result<Value, String> {
+fn amazon_v9_from(library: &CatalogFixture) -> Result<Value, String> {
     let mut raw = serde_json::to_value(library).map_err(|e| e.to_string())?;
     raw["schemaVersion"] = json!(9);
     let object = raw.as_object_mut().ok_or("object")?;
@@ -1396,7 +1398,7 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
     let raw = amazon_v9_from(&copied)?;
     let expected_connection = raw["amazonConnection"].clone();
     let expected_uploads = raw["amazonUploads"].clone();
-    let migrated = suwop_core::workflow::migrate(raw)?;
+    let migrated = suwop_core::v6::migrate(raw)?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1441,11 +1443,11 @@ fn schema_nine_with_live_fields_and_malformed_schema_ten_are_rejected() -> Resul
         } else {
             json!([])
         };
-        assert!(suwop_core::workflow::migrate(raw).is_err(), "{field}");
+        assert!(suwop_core::v6::migrate(raw).is_err(), "{field}");
         let mut current = serde_json::to_value(state("photo.jpg")?).map_err(|e| e.to_string())?;
-        suwop_core::workflow::migrate(current.clone())?;
+        suwop_core::v6::migrate(current.clone())?;
         current[field] = json!({});
-        assert!(suwop_core::workflow::migrate(current).is_err(), "{field}");
+        assert!(suwop_core::v6::migrate(current).is_err(), "{field}");
     }
     Ok(())
 }
@@ -1492,24 +1494,26 @@ fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> 
             library.immich_live_operations = live_library()?.immich_live_operations;
         }
         Ok(TestCore::new_with(
-            Suwop,
-            Model {
+            TestApp,
+            TestLibrary {
                 state: library,
-                session: Some(suwop_core::immich::Session {
-                    ordinary_content_guard: None,
-                    ordinary_content_context: None,
-                    endpoint: "https://test/api".into(),
-                    key: "test".into(),
-                    user_id: "owner".into(),
-                    scope: held.scope.clone(),
-                    version: suwop_core::immich::Version {
-                        major: 3,
-                        minor: 3,
-                        patch: 3,
-                    },
-                }),
-                ready: true,
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    session: Some(suwop_core::immich::Session {
+                        ordinary_content_guard: None,
+                        ordinary_content_context: None,
+                        endpoint: "https://test/api".into(),
+                        key: "test".into(),
+                        user_id: "owner".into(),
+                        scope: held.scope.clone(),
+                        version: suwop_core::immich::Version {
+                            major: 3,
+                            minor: 3,
+                            patch: 3,
+                        },
+                    }),
+                    ready: true,
+                    ..suwop_core::app::Model::default()
+                },
             },
         ))
     };
@@ -1544,7 +1548,7 @@ fn second_connection() -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn roster_state() -> Result<SavedLibrary, String> {
+fn roster_state() -> Result<CatalogFixture, String> {
     let mut state = state("photo.jpg")?;
     state.amazon_connections = vec![connection()?, second_connection()?];
     for connection in &state.amazon_connections {
@@ -1970,7 +1974,7 @@ fn duplicate_amazon_scope_is_rejected_before_activation_or_network() -> Result<(
     let saved = core
         .catalog
         .read(|tx| {
-            let rows = tx.connections::<SavedLibrary>()?;
+            let rows = tx.connections::<CatalogFixture>()?;
             Ok((rows.amazon_connection, rows.amazon_connections))
         })
         .map_err(|e| e.to_string())?;
@@ -2230,10 +2234,8 @@ fn amazon_favorites_route_to_the_keys_account_and_reject_another_scope() -> Resu
 #[test]
 fn catalog_refresh_includes_amazon_photos() -> Result<(), Box<dyn std::error::Error>> {
     let mut library = crate::library::TestLibrary::new()?;
-    library.model.state = state("photo.jpg")?;
-    library
-        .catalog
-        .write(|tx| tx.put_connections(&library.model.state))?;
+    let initial = state("photo.jpg")?;
+    library.catalog.write(|tx| tx.put_connections(&initial))?;
     let mut shell = Shell::default();
     library.refresh(|op| shell.handle(op))?;
     let page = library.gallery()?;

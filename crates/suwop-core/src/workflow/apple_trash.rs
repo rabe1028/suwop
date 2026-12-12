@@ -1,7 +1,7 @@
 use super::{CatalogAccess, Runtime};
 use crate::{
     app::{ShellOperation, io},
-    domain::{AssetKey, Provider, ScanAccess, StoredAsset},
+    domain::{AssetKey, Provider, StoredAsset},
     immich::valid_id,
     trash::{
         AppleTrashInspection, AppleTrashOperation, AppleTrashOutcome, AppleTrashPrompt,
@@ -160,21 +160,8 @@ impl Runtime<'_> {
                 tx.invalidate_albums(Provider::Apple, Some(&operation.scope))
             })
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
-        let keys: BTreeSet<_> = operation.assets.iter().map(|a| &a.key).collect();
-        // Touch only selected Apple records, never counterpart originals or receipts.
-        for s in &mut self.state.snapshots {
-            if s.provider == Provider::Apple && s.scope == operation.scope {
-                if operation.outcome == AppleTrashOutcome::Applied {
-                    s.assets.retain(|a| !keys.contains(&a.key));
-                }
-                s.access = ScanAccess::Unavailable;
-            }
-        }
-        for s in &mut self.state.albums {
-            if s.provider == Provider::Apple && s.scope == operation.scope {
-                s.access = ScanAccess::Unavailable;
-            }
-        }
+        self.access
+            .invalidate_scope(Provider::Apple, &operation.scope);
         self.records.pending_apple_trash.retain(|o| o.id != id);
         Ok(())
     }

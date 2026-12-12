@@ -2,7 +2,7 @@
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{Model, Suwop},
+    app::{TestApp, TestLibrary},
     domain::{LibrarySnapshot, Provider},
     metadata::{MetadataEdit, MetadataOutcome},
 };
@@ -117,31 +117,30 @@ async fn prepare_metadata_fixture(
     }
     Ok(asset)
 }
-fn metadata_core(state: SavedLibrary, session: &Session) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+fn metadata_core(state: CatalogFixture, session: &Session) -> Core<TestApp> {
+    crate::seeded_core(TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             ready: true,
-            state,
             session: Some(session.clone()),
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    )
+    })
 }
-fn metadata_state(stored: suwop_core::domain::StoredAsset, session: &Session) -> SavedLibrary {
-    SavedLibrary {
+fn metadata_state(stored: suwop_core::domain::StoredAsset, session: &Session) -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         snapshots: vec![LibrarySnapshot {
             assets: vec![stored],
             ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), 1.0)
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 async fn drive(
     ctx: &Context,
-    core: &Core<Suwop>,
-    journal: &mut SavedLibrary,
+    core: &Core<TestApp>,
+    journal: &mut CatalogFixture,
     event: Event,
 ) -> Result<usize, String> {
     let event_kind = match &event {
@@ -229,7 +228,7 @@ fn verify_inspected_witness(record: &Value) -> Result<(), String> {
 
 async fn exercise_date_location(
     ctx: &Context,
-    journal: &mut SavedLibrary,
+    journal: &mut CatalogFixture,
     key: &AssetKey,
     session: &Session,
 ) -> Result<(), String> {
@@ -323,8 +322,8 @@ async fn exercise_date_location(
 
 async fn verify_undo(
     ctx: &Context,
-    core: &Core<Suwop>,
-    journal: &mut SavedLibrary,
+    core: &Core<TestApp>,
+    journal: &mut CatalogFixture,
     session: &Session,
     operation: &str,
 ) -> Result<(), String> {

@@ -2,14 +2,14 @@ use super::common;
 use crux_core::{App, Core};
 use serde_json::json;
 use suwop_core::{
-    app::{Event, Model, SavedLibrary, Suwop},
+    app::{CatalogFixture, Event, TestApp, TestLibrary},
     domain::{
         AppleVisibility, AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider,
         ResourceRole, ScanAccess, StoredAsset, TransferIntent, TransferPhase, TransferReceipt,
     },
     immich::{PendingUpload, Session, UploadIntent, UploadPhase, Version},
     trash::{AppleTrashOperation, AppleTrashOutcome},
-    workflow::migrate,
+    v6::migrate,
 };
 
 fn asset(provider: Provider, visibility: AppleVisibility) -> StoredAsset {
@@ -55,14 +55,14 @@ fn snapshot(asset: StoredAsset) -> LibrarySnapshot {
         scanned_at: Some(1.0),
     }
 }
-fn state(visibility: AppleVisibility) -> SavedLibrary {
+fn state(visibility: AppleVisibility) -> CatalogFixture {
     let apple = asset(Provider::Apple, visibility);
     let mut remote = asset(Provider::Immich, AppleVisibility::Unknown);
     remote.revision = "remote-revision".into();
     remote.latitude = None;
     remote.longitude = None;
     remote.resources[0].name = "public-copy.jpg".into();
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![snapshot(apple.clone()), snapshot(remote.clone())],
@@ -84,14 +84,16 @@ fn state(visibility: AppleVisibility) -> SavedLibrary {
             outcome: AppleTrashOutcome::Unknown,
             visibility: None,
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn model(state: SavedLibrary) -> Model {
-    Model {
-        ready: true,
+fn model(state: CatalogFixture) -> TestLibrary {
+    TestLibrary {
         state,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     }
 }
 
@@ -141,7 +143,7 @@ fn album_membership_metadata_is_canonical_but_public_members_require_exact_ordin
         };
         let model = model(canonical.clone());
         let before = serde_json::to_value(&model.state)?;
-        let view = Suwop.view(&model);
+        let view = TestApp.view(&model);
         let expected = if unavailable || stale_album {
             vec![]
         } else {
@@ -167,7 +169,7 @@ const PRIVATE_BLOCKERS: [&str; 4] = [
     "補助リソースを含む非公開写真です。",
 ];
 
-fn fingerprint_state(visibility: AppleVisibility, unavailable: bool) -> SavedLibrary {
+fn fingerprint_state(visibility: AppleVisibility, unavailable: bool) -> CatalogFixture {
     let mut canonical = state(visibility);
     let mut private = canonical.snapshots[0].assets[0].clone();
     private.resources[0].id = "PRIVATE-live-inventory-id".into();
@@ -213,7 +215,7 @@ fn fingerprint_state(visibility: AppleVisibility, unavailable: bool) -> SavedLib
     canonical
 }
 
-fn add_fingerprint_uploads(canonical: &mut SavedLibrary, sources: &[StoredAsset]) {
+fn add_fingerprint_uploads(canonical: &mut CatalogFixture, sources: &[StoredAsset]) {
     for source in sources {
         let private = source.key.provider == Provider::Apple;
         let signature = FileSignature {
@@ -255,7 +257,7 @@ fn private_upload_and_receipt_fingerprints_and_move_facts_do_not_escape_the_whol
         let saved = serde_json::to_value(&canonical)?;
         let model = model(canonical.clone());
         seed_receipts(&model, &canonical)?;
-        let view = Suwop.view(&model);
+        let view = TestApp.view(&model);
         let published = serde_json::to_string(&view)?;
         for secret in [
             "b".repeat(40),
@@ -348,7 +350,7 @@ fn visible_immich_same_hash_evidence_is_preserved_independently_of_private_apple
         canonical.snapshots[0].assets[0].resources[0].sha1,
         public.resources[0].sha1
     );
-    let view = Suwop.view(&model(canonical));
+    let view = TestApp.view(&model(canonical));
     assert_eq!(view.photos.len(), 1);
     assert_eq!(view.photos[0].assets, vec![public.clone()]);
     assert_eq!(view.state.receipts[0].destination, vec![public]);
@@ -364,7 +366,7 @@ fn private_projection_retains_counterpart_and_pending_recovery_without_mutating_
         let canonical = state(visibility);
         let saved = serde_json::to_value(&canonical)?;
         let model = model(canonical);
-        let view = Suwop.view(&model);
+        let view = TestApp.view(&model);
         let public = serde_json::to_string(&view)?;
         for secret in [
             "PRIVATE-original.jpg",
@@ -417,7 +419,7 @@ fn journal_only_sources_are_redacted_from_state() -> Result<(), Box<dyn std::err
         signature,
         live_id: None,
     });
-    let view = Suwop.view(&model(canonical));
+    let view = TestApp.view(&model(canonical));
     let public = serde_json::to_string(&view)?;
     assert!(!public.contains("PRIVATE-"));
     assert_eq!(view.state.pending_uploads.len(), 1);
@@ -562,7 +564,7 @@ fn stale_apple_anchor_cannot_fall_back_to_visible_immich_for_reads() {
                 id: "share".into(),
             },
         ] {
-            let core = Core::new_with(Suwop, model(saved.clone()));
+            let core = Core::new_with(TestApp, model(saved.clone()));
             assert!(core.process_event(event).is_empty());
             assert!(!core.view().busy);
             assert!(core.view().error.is_some());
@@ -603,7 +605,7 @@ fn local_journal_disposition_confirmation_does_not_reveal_a_private_apple_source
             token: "intent".into(),
         },
     ] {
-        let core = super::common::TestCore::new_with(Suwop, model(canonical.clone()));
+        let core = super::common::TestCore::new_with(TestApp, model(canonical.clone()));
         let mut effects = core.process_event(event);
         assert_eq!(effects.len(), 1);
         let suwop_core::app::Effect::Io(request) = effects.remove(0);
@@ -640,7 +642,7 @@ fn visibility_journal_fence_redacts_nested_state_without_hiding_counterpart()
         });
     let before = serde_json::to_value(&canonical)?;
     let model = model(canonical);
-    let view = Suwop.view(&model);
+    let view = TestApp.view(&model);
     let public = serde_json::to_string(&view)?;
     for secret in [
         "PRIVATE-original.jpg",
@@ -681,10 +683,12 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation()
         for access in [ScanAccess::Full, ScanAccess::Unavailable] {
             model.state.snapshots[0].access = access;
             model.access.grant(&model.state.snapshots[0]);
-            let full = Suwop.view(&model);
-            let (keys, revision) =
-                Suwop::ordinary_content_membership(&model, std::slice::from_ref(&key))
-                    .ok_or("membership")?;
+            let full = TestApp.view(&model);
+            let (keys, revision) = suwop_core::app::Suwop::ordinary_content_membership(
+                &model,
+                std::slice::from_ref(&key),
+            )
+            .ok_or("membership")?;
             assert_eq!(
                 keys.contains(&key),
                 full.ordinary_content_keys.contains(&key)
@@ -695,9 +699,12 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation()
                 .ordinary_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             assert_ne!(
-                Suwop::ordinary_content_membership(&model, std::slice::from_ref(&key))
-                    .ok_or("membership")?
-                    .1,
+                suwop_core::app::Suwop::ordinary_content_membership(
+                    &model,
+                    std::slice::from_ref(&key)
+                )
+                .ok_or("membership")?
+                .1,
                 revision
             );
         }
@@ -715,7 +722,7 @@ fn protected_parent_lookup_token_is_redacted_from_nested_records()
     // A retained workflow record must be redacted too, not only omitted snapshots.
     canonical.pending_apple_trash[0].assets[0] = canonical.snapshots[0].assets[0].clone();
     let model = model(canonical);
-    let view = Suwop.view(&model);
+    let view = TestApp.view(&model);
     assert!(
         view.state.pending_apple_trash[0].assets[0]
             .immich_parent_revision
@@ -732,8 +739,8 @@ fn protected_parent_lookup_token_is_redacted_from_nested_records()
 }
 
 fn seed_receipts(
-    model: &Model,
-    canonical: &SavedLibrary,
+    model: &TestLibrary,
+    canonical: &CatalogFixture,
 ) -> Result<(), suwop_catalog::CommitError> {
     model.catalog.write(|tx| {
         for snapshot in &canonical.snapshots {

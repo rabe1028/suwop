@@ -5,7 +5,7 @@ use suwop_core::staged_image::{
     StagedImageReleaseScope, StagedImageTicket,
 };
 const CHILD: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-fn seed() -> Result<SavedLibrary, String> {
+fn seed() -> Result<CatalogFixture, String> {
     let (c, mut shell) = opened(false)?;
     shell.run(
         &c,
@@ -13,9 +13,9 @@ fn seed() -> Result<SavedLibrary, String> {
     )?;
     shell.relationship = Some(json!(CHILD));
     shell.run(&c, inspect())?;
-    suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)
+    suwop_core::v6::migrate(shell.disk.ok_or("disk")?)
 }
-fn ordinary(state: SavedLibrary) -> TestCore {
+fn ordinary(state: CatalogFixture) -> TestCore {
     ordinary_version(
         state,
         Version {
@@ -25,22 +25,24 @@ fn ordinary(state: SavedLibrary) -> TestCore {
         },
     )
 }
-fn ordinary_version(state: SavedLibrary, version: Version) -> TestCore {
+fn ordinary_version(state: CatalogFixture, version: Version) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        suwop_core::app::TestLibrary {
             state,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://fixture.example/api".into(),
-                key: "ordinary-secret".into(),
-                user_id: OWNER.into(),
-                scope: key().scope,
-                version,
-            }),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://fixture.example/api".into(),
+                    key: "ordinary-secret".into(),
+                    user_id: OWNER.into(),
+                    scope: key().scope,
+                    version,
+                }),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -339,7 +341,7 @@ fn explicit_ordinary_refresh_restores_only_current_own_still_without_pin_or_jour
             .all(|p| p == "search/metadata" || p == &format!("assets/{ASSET}"))
     );
     c.catalog.recover_open().map_err(|e| e.to_string())?;
-    let restarted = TestCore::resume(Suwop, Model::with_catalog(c.catalog.clone()));
+    let restarted = TestCore::resume(TestApp, TestLibrary::with_catalog(c.catalog.clone()));
     assert!(restarted.view().ordinary_selected_presentation.is_empty());
     Ok(())
 }
@@ -375,11 +377,13 @@ fn gallery_browse_keeps_the_selected_image_but_refresh_releases_it() -> Result<(
 #[test]
 fn first_refresh_keeps_its_authorization_revision_until_finished() -> Result<(), String> {
     let c = TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        suwop_core::app::TestLibrary {
             state: seed()?,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut shell = ReadShell::default();
@@ -794,7 +798,6 @@ fn readonly_and_operational_same_hash_sources_can_both_be_selected_without_grant
         &c,
         Event::Progress {
             session: None,
-            state: changed,
             status: "fixture change".into(),
             clear_count_progress: false,
         },
@@ -914,7 +917,7 @@ fn completed_request_tombstones_are_bounded_and_reset_only_after_proof_revocatio
     assert_eq!(shell.staged, 4097);
     Ok(())
 }
-fn duplicate_for(state: &mut SavedLibrary, id: &str) -> Result<(), String> {
+fn duplicate_for(state: &mut CatalogFixture, id: &str) -> Result<(), String> {
     use sha2::Digest;
     let mut other = state.immich_visibility_operations[0].clone();
     other.id = uuid(9000);
@@ -1270,7 +1273,6 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
             &c,
             Event::Progress {
                 session: None,
-                state: changed,
                 status: "fixture update".into(),
                 clear_count_progress: false,
             },
@@ -1323,7 +1325,6 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
         &c,
         Event::Progress {
             session: None,
-            state: protected,
             status: "fixture protection".into(),
             clear_count_progress: false,
         },
@@ -1375,7 +1376,7 @@ fn protection_committed_after_refresh_before_publication_blocks_stale_results() 
     use crux_core::App as _;
     let state = seed()?;
     let c = ordinary(state.clone());
-    let mut model = Model::with_catalog(c.catalog.clone());
+    let mut model = TestLibrary::with_catalog(c.catalog.clone());
     model.state = state;
     model.ready = true;
     model.access = c.access.clone();
@@ -1393,7 +1394,7 @@ fn protection_committed_after_refresh_before_publication_blocks_stale_results() 
         },
     });
     let mut shell = ReadShell::default();
-    let mut refresh = Suwop.update(
+    let mut refresh = TestApp.update(
         Event::Refresh {
             permission: false,
             now: 1_800_000_000.0,
@@ -1405,7 +1406,7 @@ fn protection_committed_after_refresh_before_publication_blocks_stale_results() 
             if matches!(event, Event::OrdinarySelectedRefreshFinished { .. }) {
                 break 'pending event;
             }
-            drop(Suwop.update(event, &mut model));
+            drop(TestApp.update(event, &mut model));
         }
         let Some(Effect::Io(mut request)) = refresh.effects().next() else {
             return Err("missing refresh completion".into());
@@ -1426,8 +1427,8 @@ fn protection_committed_after_refresh_before_publication_blocks_stale_results() 
             })
         })
         .map_err(|e| e.to_string())?;
-    drop(Suwop.update(held, &mut model));
-    let c = TestCore::resume(Suwop, model);
+    drop(TestApp.update(held, &mut model));
+    let c = TestCore::resume(TestApp, model);
     assert!(c.view().ordinary_selected_presentation.is_empty());
     assert!(c.view().immich_visibility_view.persistence_uncertain);
     assert!(!c.view().can_transfer);
@@ -1454,7 +1455,7 @@ fn initialized_saved_connection_bootstraps_ordinary_refresh_without_pin() -> Res
             patch: 4,
         },
     }];
-    let model = Model::default();
+    let model = TestLibrary::default();
     model
         .catalog
         .write(|tx| {
@@ -1465,7 +1466,7 @@ fn initialized_saved_connection_bootstraps_ordinary_refresh_without_pin() -> Res
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    let c = TestCore::resume(Suwop, model);
+    let c = TestCore::resume(TestApp, model);
     let mut shell = ReadShell::default();
     shell.run(
         &c,

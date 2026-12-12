@@ -86,6 +86,7 @@ pub(super) fn completed(
     }
     Command::done()
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn projection(
     model: &Model,
 ) -> Vec<crate::private_media_cleanup::PrivateMediaCleanupView> {

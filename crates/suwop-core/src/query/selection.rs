@@ -39,7 +39,9 @@ impl SelectionSummary {
         })
     }
 }
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum SelectionWrite {
     Select {
         ids: Vec<i64>,

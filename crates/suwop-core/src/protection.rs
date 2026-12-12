@@ -1,6 +1,6 @@
 //! App-local exact-key protection. Grants and native staging permits are ephemeral.
 use crate::{
-    app::{Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, io},
+    app::{Effect, Event, Gate, Model, PersistenceUncertainty, ShellOperation, io},
     domain::{AppleVisibility, AssetKey, Provider, ScanAccess, StoredAsset},
     staged_image::{
         self, ProtectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
@@ -171,10 +171,13 @@ pub struct ProtectionModel {
     pub error: Option<String>,
 }
 
-pub fn validate_membership(state: &SavedLibrary) -> Result<(), String> {
+pub fn validate_membership(state: &crate::v6::Rows) -> Result<(), String> {
+    validate_entries(&state.protected_entries)
+}
+fn validate_entries(entries: &[PersistentProtectedEntry]) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     let mut keys = BTreeSet::new();
-    for entry in &state.protected_entries {
+    for entry in entries {
         crate::apple_visibility::valid_operation_id(&entry.id)?;
         if entry.key.scope.is_empty()
             || entry.key.asset_id.is_empty()
@@ -189,7 +192,7 @@ pub fn validate_membership(state: &SavedLibrary) -> Result<(), String> {
 /// Every persisted connection reference, including the active selection.
 /// Contains opaque credential IDs only, never Keychain secrets. A server
 /// version is observed state, not identity.
-pub(crate) fn connection_identity(state: &SavedLibrary) -> serde_json::Value {
+pub(crate) fn connection_identity(state: &crate::workflow::roster::Roster) -> serde_json::Value {
     let immich: Vec<_> = state
         .immich_connections
         .iter()
@@ -249,10 +252,18 @@ fn current_asset(model: &Model, key: &AssetKey) -> Option<StoredAsset> {
         .ok()
         .flatten()
 }
-pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLibrary> {
-    // Most snapshots have no pending denial. Borrow the canonical state rather
-    // than copying every asset for each read-only projection.
-    let mut state = std::borrow::Cow::Borrowed(&model.state);
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn ordinary_state_view(
+    model: &crate::app::TestLibrary,
+) -> std::borrow::Cow<'_, crate::v6::Rows> {
+    overlay(model, &model.state)
+}
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn overlay<'a>(
+    model: &Model,
+    rows: &'a crate::v6::Rows,
+) -> std::borrow::Cow<'a, crate::v6::Rows> {
+    let mut state = std::borrow::Cow::Borrowed(rows);
     if let Some(snapshot) = model.current_apple_scan_preview() {
         let snapshots = &mut state.to_mut().snapshots;
         snapshots.retain(|existing| existing.provider != Provider::Apple);
@@ -395,22 +406,12 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
             operation_id,
             grant_id,
         } => mutate(model, vec![], Some(ids), &operation_id, &grant_id),
-        Event::ProtectedPersisted {
-            state,
-            keys,
-            outcome,
-        } => persisted(model, state, keys, outcome),
+        Event::ProtectedPersisted { keys, outcome } => persisted(model, keys, outcome),
 
         Event::ReconcileProtectedState { grant_id } => reconcile_durable(model, &grant_id),
-        Event::ProtectedReconciled { state } => {
+        Event::ProtectedReconciled { confirmed } => {
             model.busy = false;
-            if state.is_some() && model.access.revoke(&model.catalog, None).is_ok() {
-                for snapshot in &mut model.state.snapshots {
-                    snapshot.access = ScanAccess::Unavailable;
-                }
-                for snapshot in &mut model.state.albums {
-                    snapshot.access = ScanAccess::Unavailable;
-                }
+            if confirmed && model.access.revoke(&model.catalog, None).is_ok() {
                 model.protection.denied.clear();
                 model
                     .set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
@@ -489,10 +490,7 @@ fn mutate(
         model.protection.error = Some(crate::journal_store::ERROR.into());
         return Command::done();
     };
-    let before = SavedLibrary {
-        protected_entries: entries,
-        ..Default::default()
-    };
+    let before = entries;
     let mut changed = before.clone();
     let affected = if let Some(ids) = ids {
         if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
@@ -501,14 +499,14 @@ fn mutate(
         }
         let selected = ids
             .iter()
-            .filter_map(|id| before.protected_entries.iter().find(|e| e.id == *id))
+            .filter_map(|id| before.iter().find(|e| e.id == *id))
             .collect::<Vec<_>>();
         if selected.len() != ids.len() {
             model.protection.error = Some("保護する写真を確認できません。".into());
             return Command::done();
         }
         let affected = selected.iter().map(|e| e.key.clone()).collect::<Vec<_>>();
-        changed.protected_entries.retain(|e| !ids.contains(&e.id));
+        changed.retain(|e| !ids.contains(&e.id));
         affected
     } else {
         if keys.is_empty()
@@ -521,14 +519,14 @@ fn mutate(
             return Command::done();
         }
         for key in &keys {
-            changed.protected_entries.push(PersistentProtectedEntry {
+            changed.push(PersistentProtectedEntry {
                 id: entry_id(operation, key),
                 key: key.clone(),
             });
         }
         keys
     };
-    if validate_membership(&changed).is_err() {
+    if validate_entries(&changed).is_err() {
         model.protection.error = Some("保護する写真の記録が不正です。".into());
         return Command::done();
     }
@@ -548,7 +546,6 @@ fn mutate(
         // submitted, its acknowledgement must still be processed after relock.
         if epoch.load(Ordering::Relaxed) != started {
             ctx.send_event(Event::ProtectedPersisted {
-                state: changed,
                 keys: affected,
                 outcome: ProtectedPersistOutcome::NotApplied,
             });
@@ -556,7 +553,6 @@ fn mutate(
         }
         let outcome = commit_membership(&catalog, revisions, &before, &changed);
         ctx.send_event(Event::ProtectedPersisted {
-            state: changed,
             keys: affected,
             outcome,
         });
@@ -883,39 +879,18 @@ fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::E
     model.busy = true;
     let catalog = model.catalog.clone();
     Command::new(move |ctx| async move {
-        let state = catalog
-            .read(crate::journal_store::live_revision)
-            .ok()
-            .map(|_| SavedLibrary::default());
-        ctx.send_event(Event::ProtectedReconciled { state });
+        let confirmed = catalog.read(crate::journal_store::live_revision).is_ok();
+        ctx.send_event(Event::ProtectedReconciled { confirmed });
     })
 }
 
 fn persisted(
     model: &mut Model,
-    mut state: SavedLibrary,
     keys: Vec<AssetKey>,
     outcome: ProtectedPersistOutcome,
 ) -> Command<crate::app::Effect, Event> {
     model.busy = false;
-    if model.changed_during_work {
-        for snapshot in state
-            .snapshots
-            .iter_mut()
-            .filter(|s| s.provider == Provider::Apple)
-        {
-            snapshot.access = ScanAccess::Unavailable;
-        }
-    }
     if outcome == ProtectedPersistOutcome::Applied {
-        model
-            .state
-            .protected_entries
-            .retain(|e| !keys.contains(&e.key));
-        model
-            .state
-            .protected_entries
-            .extend(state.protected_entries);
         for key in keys {
             model.protection.denied.remove(&key);
         }
@@ -943,7 +918,7 @@ mod snapshot_borrow_tests {
 
     #[test]
     fn ordinary_state_borrows_until_a_new_denial_requires_an_overlay() {
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         assert!(matches!(
             ordinary_state_view(&model),
             std::borrow::Cow::Borrowed(_)
@@ -999,7 +974,7 @@ mod connection_revocation_tests {
                 serde_json::json!([{"credentialID":"new-cookie", "ownerId":"owner", "scope":"amazon.co.jp|owner", "rootId":"root"}]),
             ),
         ] {
-            let mut model = Model::default();
+            let mut model = crate::app::TestLibrary::default();
             let mut initial = serde_json::to_value(&model.state).map_err(|e| e.to_string())?;
             initial[field] = serde_json::from_str(&value.to_string().replace("new-", "old-"))
                 .map_err(|e| e.to_string())?;
@@ -1035,9 +1010,11 @@ mod connection_revocation_tests {
             "immichConnections": [{"scope":"remote", "settings":{"address":"https://immich.test", "allowHTTP":false, "credentialID":"key"}, "version":{"major":2,"minor":0,"patch":0}}]
         }))
         .map_err(|e| e.to_string())?;
-        let mut model = Model {
+        let mut model = crate::app::TestLibrary {
             state,
-            ..Model::default()
+            model: crate::app::Model {
+                ..crate::app::Model::default()
+            },
         };
         crate::session::seed(&model.catalog, &model.access, &model.state);
         model.protection.phase = ProtectionScenePhase::Active;
@@ -1060,21 +1037,21 @@ mod connection_revocation_tests {
 fn commit_membership(
     catalog: &suwop_catalog::Catalog,
     mut revisions: crate::journal_store::Revisions,
-    before: &crate::app::SavedLibrary,
-    changed: &crate::app::SavedLibrary,
+    before: &[PersistentProtectedEntry],
+    changed: &[PersistentProtectedEntry],
 ) -> ProtectedPersistOutcome {
     use suwop_catalog::stage::JournalChange;
     let mut batch = Vec::new();
-    for row in &before.protected_entries {
-        if !changed.protected_entries.iter().any(|x| x.id == row.id) {
+    for row in before {
+        if !changed.iter().any(|x| x.id == row.id) {
             let Some(rev) = revisions.get(row) else {
                 return ProtectedPersistOutcome::NotApplied;
             };
             batch.push(JournalChange::Remove(row, rev));
         }
     }
-    for row in &changed.protected_entries {
-        if !before.protected_entries.iter().any(|x| x.id == row.id) {
+    for row in changed {
+        if !before.iter().any(|x| x.id == row.id) {
             batch.push(JournalChange::Stage(row, None));
         }
     }

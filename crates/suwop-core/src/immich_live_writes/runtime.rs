@@ -4,10 +4,7 @@ use super::{
     ResourceObservation, Role,
 };
 use crate::{
-    app::{
-        Context, Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation,
-        io,
-    },
+    app::{Context, Effect, Event, Gate, Model, PersistenceUncertainty, ShellOperation, io},
     domain::{AssetKey, Provider},
     immich_locked::{VisibilitySession, live, video},
 };
@@ -18,6 +15,7 @@ use std::sync::{
 };
 mod durable;
 pub(crate) mod executor;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod history;
 mod prepare;
 pub(crate) mod recovery;
@@ -674,13 +672,10 @@ fn drained_complete(
 }
 
 fn refresh_live(model: &mut Model) -> Result<(), suwop_catalog::StoreError> {
-    let (batches, closures) = model.catalog.read(|tx| {
-        let mut rev = crate::journal_store::Revisions::default();
-        Ok((rev.rows(tx)?, rev.rows(tx)?))
-    })?;
-    model.state.immich_live_operations = batches;
-    model.state.immich_live_unstarted_closures = closures;
-    Ok(())
+    model
+        .catalog
+        .read(crate::journal_store::live_revision)
+        .map(|_| ())
 }
 fn durable_complete(model: &mut Model) -> Command<Effect, Event> {
     if refresh_live(model).is_err() {
@@ -695,7 +690,7 @@ fn finished_complete(model: &mut Model, result: executor::Finished) -> Command<E
     if result.uncertain {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
     }
-    if result.state.is_some() && refresh_live(model).is_err() {
+    if result.committed && refresh_live(model).is_err() {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
         model.busy = false;
         model.error = Some("新しい変更記録と競合しました。書込みは再送しません。".into());

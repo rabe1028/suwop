@@ -435,6 +435,15 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
             runtime.bulk_replies.remove(&response.id);
         }
         2 => bridge.view(&mut output).map_err(|e| e.to_string())?,
+        28 => {
+            let request =
+                serde_json::from_str(input).map_err(|_| "非公開の写真を取得できません。")?;
+            *runtime.query.lock().map_err(|_| BRIDGE_FAILURE)? =
+                Some(projection::Selection::Locked(request));
+            let result = bridge.view(&mut output);
+            *runtime.query.lock().map_err(|_| BRIDGE_FAILURE)? = None;
+            result.map_err(|_| BRIDGE_FAILURE)?;
+        }
         17 => {
             *runtime.query.lock().map_err(|e| e.to_string())? =
                 Some(projection::Selection::Progress);

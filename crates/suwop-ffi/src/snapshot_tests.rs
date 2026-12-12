@@ -2,7 +2,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 use suwop_core::{
-    app::Model,
+    app::TestLibrary as Model,
     domain::{
         AppleVisibility, AssetKey, ImmichStackState, LibrarySnapshot, Provider, ScanAccess,
         StoredAsset,
@@ -73,7 +73,7 @@ fn install(mut model: Model) -> Result<u64, String> {
         model.protection.denied.insert(p.key.clone());
     }
     let reader = query::Reader::new(&model);
-    register(model, Some(reader))
+    register(model.model, Some(reader))
 }
 fn read_asset(handle: u64, key: &AssetKey) -> Result<Value, String> {
     let reader = query::lookup(handle).ok_or("reader")?;

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 use suwop_core::{
-    app::{Context, Effect, Event, SavedLibrary, ShellOperation, Suwop},
+    app::{CatalogFixture, Context, Effect, Event, ShellOperation, TestApp},
     domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
     immich::{self, HttpRequest, HttpResponse, Session},
     immich_locked::Secret,
@@ -105,7 +105,7 @@ fn real_immich_single_image_visibility_removes_two_owned_albums_and_never_restor
 }
 fn authorize_image_lock(
     shell: &mut LiveVisibilityShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     agent: &ureq::Agent,
     session: &Session,
     key: &AssetKey,
@@ -168,7 +168,7 @@ fn prepare(key: &AssetKey, id: &str, to: ImmichVisibility, grant: &str) -> Event
         scene_id: SCENE.into(),
     }
 }
-fn journal(directory: &Path) -> Result<SavedLibrary, String> {
+fn journal(directory: &Path) -> Result<CatalogFixture, String> {
     serde_json::from_slice(
         &std::fs::read(directory.join("journal.json")).map_err(|e| e.to_string())?,
     )
@@ -223,7 +223,7 @@ struct LiveVisibilityShell<'a> {
     fact_requests: BTreeMap<String, HttpRequest>,
 }
 impl LiveVisibilityShell<'_> {
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let prepare_id = if let Event::PrepareImmichVisibility { operation_id, .. } = &event {
             Some(operation_id.clone())
         } else {
@@ -282,7 +282,7 @@ impl LiveVisibilityShell<'_> {
         }
         Ok(())
     }
-    fn drain(&mut self, core: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, core: &Core<TestApp>, mut effects: Vec<Effect>) -> Result<(), String> {
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
             let result = self.respond(core, &request.operation);
@@ -298,7 +298,7 @@ impl LiveVisibilityShell<'_> {
     }
     fn validate_provider_request(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         request: &HttpRequest,
     ) -> Result<(), String> {
         if matches!(request.method.as_str(), "PUT" | "PATCH" | "DELETE") {
@@ -350,7 +350,11 @@ impl LiveVisibilityShell<'_> {
         );
         Ok(())
     }
-    fn respond(&mut self, core: &Core<Suwop>, operation: &ShellOperation) -> Result<Value, String> {
+    fn respond(
+        &mut self,
+        core: &Core<TestApp>,
+        operation: &ShellOperation,
+    ) -> Result<Value, String> {
         match operation {
             ShellOperation::Http(request) => {
                 self.validate_provider_request(core, request)?;
@@ -454,7 +458,7 @@ fn setup(
             Err(error) => (None, String::new(), Some(error)),
         };
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session,
             status,
             error,
@@ -570,7 +574,7 @@ async fn prepare_fixture(
 
 fn verify_cycles(
     shell: &mut LiveVisibilityShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     agent: &ureq::Agent,
     session: &Session,
     key: &AssetKey,
@@ -727,7 +731,7 @@ pub(super) fn wait_for_stable_asset(
 
 fn verify_stacked_hints(
     shell: &mut LiveVisibilityShell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     session: &Session,
     directory: &Path,
 ) -> Result<(), String> {
@@ -845,7 +849,7 @@ fn fixture_lock_stack(agent: &ureq::Agent, session: &Session, id: &str) -> Resul
 }
 
 fn assert_roster(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     key: &AssetKey,
     grant: &str,
     locked: bool,

@@ -125,7 +125,7 @@ pub struct SimilarityHit {
 /// has no native embedding image source yet; its assets are never queued, so
 /// they cannot pause an analysis run.
 pub fn visible_assets(
-    state: &crate::app::SavedLibrary,
+    state: &crate::v6::Rows,
 ) -> impl Iterator<Item = &crate::domain::StoredAsset> {
     let access = crate::privacy::ContentAccess::new(state);
     state
@@ -146,7 +146,7 @@ pub struct AnalysisPresence<'a> {
 }
 impl<'a> AnalysisPresence<'a> {
     #[must_use]
-    pub fn new(state: &'a crate::app::SavedLibrary) -> Self {
+    pub fn new(state: &'a crate::v6::Rows) -> Self {
         use std::collections::{BTreeMap, BTreeSet};
         let mut snapshots = BTreeMap::new();
         for snapshot in &state.snapshots {

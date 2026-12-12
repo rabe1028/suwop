@@ -84,7 +84,7 @@ fn preput_downgrade_is_durable_not_applied_without_submission() -> Result<(), St
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
     assert_eq!(shell.confirmations, 1);
     assert_eq!(shell.writes, 0);
-    let state = suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.disk.ok_or("disk")?)?;
     assert_eq!(
         state.immich_visibility_operations[0].outcome,
         VisibilityOutcome::NotApplied
@@ -97,7 +97,7 @@ fn transport_loss_after_submission_remains_unknown() -> Result<(), String> {
     let (c, mut shell) = opened(false)?;
     shell.write_fault = WriteFault::LostApplied;
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
-    let state = suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.disk.ok_or("disk")?)?;
     assert_eq!(shell.writes, 1);
     assert_eq!(
         state.immich_visibility_operations[0].outcome,
@@ -119,7 +119,7 @@ fn version_transport_failures_keep_read_grant_and_classify_submission() -> Resul
         assert_eq!(c.view().immich_locked_view.grant_id.as_deref(), Some(GRANT));
         assert_eq!(shell.writes, 0);
         if fail == 3 {
-            let state = suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?;
+            let state = suwop_core::v6::migrate(shell.disk.ok_or("disk")?)?;
             assert_eq!(
                 state.immich_visibility_operations[0].outcome,
                 VisibilityOutcome::NotApplied

@@ -1,4 +1,6 @@
-use crate::{app::SavedLibrary, domain::StoredAsset, session::SessionAccess};
+#[cfg(any(test, feature = "test-support"))]
+use crate::v6::Rows;
+use crate::{domain::StoredAsset, session::SessionAccess};
 use std::collections::BTreeMap;
 use suwop_catalog::{
     Catalog, CommitError, ReadTx, StoreError, journal::JournalRecord, stage::RowRev,
@@ -26,6 +28,7 @@ pub(crate) struct OperationRows {
 pub(crate) struct Revisions(BTreeMap<(i64, String), RowRev>);
 
 impl Revisions {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rows<R: JournalRecord>(&mut self, tx: &ReadTx<'_>) -> Result<Vec<R>, StoreError> {
         self.select(tx, |_| true)
     }
@@ -52,7 +55,8 @@ impl Revisions {
             }
         }
     }
-    pub fn project(&mut self, c: &Catalog, s: &mut SavedLibrary) -> Result<(), StoreError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn project(&mut self, c: &Catalog, s: &mut Rows) -> Result<(), StoreError> {
         c.read(|tx| {
             s.external_imports.clear();
             s.metadata_operations.clear();
@@ -70,7 +74,8 @@ impl Revisions {
             Ok(())
         })
     }
-    fn uploads(&mut self, c: &Catalog, s: &mut SavedLibrary) -> Result<(), StoreError> {
+    #[cfg(any(test, feature = "test-support"))]
+    fn uploads(&mut self, c: &Catalog, s: &mut Rows) -> Result<(), StoreError> {
         c.read(|tx| {
             s.pending_uploads = self.rows(tx)?;
             s.upload_intents = self.rows(tx)?;
@@ -270,10 +275,23 @@ pub(crate) fn failure(a: &SessionAccess, e: CommitError) -> String {
     }
     ERROR.into()
 }
-pub(crate) fn published(model: &crate::app::Model) -> std::borrow::Cow<'_, SavedLibrary> {
-    let mut ordinary = crate::protection::ordinary_state_view(model);
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn published(model: &crate::app::TestLibrary) -> Rows {
+    if !model.state.snapshots.is_empty()
+        || !model.state.albums.is_empty()
+        || !model.state.receipts.is_empty()
+        || !model.state.apple_visibility_operations.is_empty()
+        || !model.state.pending_uploads.is_empty()
+    {
+        return crate::protection::ordinary_state_view(model).into_owned();
+    }
+    let mut records = crate::session::inspect(&model.catalog, &model.access).unwrap_or_default();
+    let roster = model.roster();
+    records.amazon_connection = roster.amazon_connection;
+    records.amazon_connections = roster.amazon_connections;
+    let mut ordinary = crate::protection::overlay(model, &records);
     let mut rows = Revisions::default();
-    let mut pending = SavedLibrary::default();
+    let mut pending = Rows::default();
     if rows.uploads(&model.catalog, &mut pending).is_err() {
         model.access.mark_uncertain();
     }
@@ -286,7 +304,7 @@ pub(crate) fn published(model: &crate::app::Model) -> std::borrow::Cow<'_, Saved
         s.pending_uploads = pending.pending_uploads;
         s.upload_intents = pending.upload_intents;
     }
-    ordinary
+    ordinary.into_owned()
 }
 use crate::domain::AssetKey;
 use std::{collections::BTreeSet, sync::Arc};
@@ -376,5 +394,7 @@ macro_rules! history {
     };
 }
 history!(imports, Import, crate::external_import::ImportJournal);
+#[cfg(any(test, feature = "test-support"))]
 history!(metadata, Metadata, crate::metadata::MetadataRecord);
+#[cfg(any(test, feature = "test-support"))]
 history!(live, Live, crate::immich_live_writes::Batch);

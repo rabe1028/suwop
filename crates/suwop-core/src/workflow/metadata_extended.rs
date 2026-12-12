@@ -210,7 +210,6 @@ impl Runtime<'_> {
         self.preserve_original_fingerprints(&mut assets);
         self.save_row(&record, false, &assets)?;
         self.records.metadata_operations[index] = record;
-        self.replace_records(assets);
         Ok(
             if provider == Provider::Apple && matches!(edit, MetadataEdit::Description { .. }) {
                 "アプリ内の説明を保存しました。Photosのキャプションには同期しません。"

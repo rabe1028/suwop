@@ -5,7 +5,7 @@ use super::*;
 use crux_core::Core;
 use sha2::{Digest, Sha256};
 use suwop_core::{
-    app::{Model, Suwop},
+    app::{TestApp, TestLibrary},
     external_import::{ImportItem, ImportMetadata, ImportPhase, StagedResource},
 };
 
@@ -21,9 +21,9 @@ pub(super) async fn exercise(
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let sets = fixtures::items(&root)?;
     for (case, item) in sets.into_iter().enumerate() {
-        let state = SavedLibrary {
+        let state = CatalogFixture {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         };
         let core = fixture_core(state.clone(), session);
         let mut host = Host {
@@ -212,7 +212,7 @@ async fn reconcile_freshness_refusal(host: &mut Host<'_>, session: &Session) -> 
         [] as [suwop_core::domain::AssetKey; 0]
     );
     let writes = host.mutations.clone();
-    let disk: SavedLibrary = serde_json::from_slice(
+    let disk: CatalogFixture = serde_json::from_slice(
         &std::fs::read(host.root.join("journal.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
@@ -258,9 +258,9 @@ async fn reconcile_freshness_refusal(host: &mut Host<'_>, session: &Session) -> 
 }
 
 async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<(), String> {
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let core = fixture_core(state.clone(), session);
     let mut host = Host {
@@ -298,7 +298,7 @@ async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<
     assert_eq!(saved.created, None);
     // A process restart reads the durable journal. No destination ID can be
     // guessed from a checksum, and inspecting must never upload again.
-    let disk: SavedLibrary = serde_json::from_slice(
+    let disk: CatalogFixture = serde_json::from_slice(
         &std::fs::read(root.join("journal.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
@@ -320,29 +320,28 @@ async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<
     Ok(())
 }
 
-fn fixture_core(state: SavedLibrary, session: &Session) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+fn fixture_core(state: CatalogFixture, session: &Session) -> Core<TestApp> {
+    crate::seeded_core(TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             ready: true,
-            state,
             session: Some(session.clone()),
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    )
+    })
 }
 
 struct Host<'a> {
     ctx: &'a Context,
     root: std::path::PathBuf,
-    state: SavedLibrary,
+    state: CatalogFixture,
     mutations: Vec<(String, String)>,
     lose_upload: bool,
     observations: BTreeMap<String, (String, String)>,
     diagnostics: Vec<String>,
 }
 impl Host<'_> {
-    async fn drive(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    async fn drive(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let mut pending = std::collections::VecDeque::from(core.process_event(event));
         let mut count = 0;
         while let Some(Effect::Io(mut request)) = pending.pop_front() {

@@ -12,6 +12,7 @@ mod holds;
 mod interaction;
 pub(crate) mod ordinary;
 pub use ordinary::PairPresentation;
+#[cfg(any(test, feature = "test-support"))]
 pub use runtime::history::{
     LivePlacementHistory, LivePlacementHistoryBatch, LivePlacementHistoryResource,
 };
@@ -39,7 +40,27 @@ pub(crate) use holds::held_keys;
 #[cfg(test)]
 pub(crate) use holds::security_differs;
 pub use holds::{LiveHold, LiveHoldReason, fences, holds};
-pub use references::original_continuation_open;
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LiveRows {
+    pub immich_live_operations: Vec<Batch>,
+    pub immich_live_unstarted_closures: Vec<UnstartedClosure>,
+    pub immich_visibility_operations: Vec<crate::immich_visibility::ImmichVisibilityOperation>,
+    pub protected_entries: Vec<crate::protection::PersistentProtectedEntry>,
+}
+impl From<&crate::v6::Rows> for LiveRows {
+    fn from(rows: &crate::v6::Rows) -> Self {
+        Self {
+            immich_live_operations: rows.immich_live_operations.clone(),
+            immich_live_unstarted_closures: rows.immich_live_unstarted_closures.clone(),
+            immich_visibility_operations: rows.immich_visibility_operations.clone(),
+            protected_entries: rows.protected_entries.clone(),
+        }
+    }
+}
+#[must_use]
+pub fn original_continuation_open(state: &crate::v6::Rows, id: &str) -> bool {
+    validate_library(state).is_ok() && references::original_continuation_open(&state.into(), id)
+}
 pub use transitions::validate_transition;
 pub use validate::{transition_allowed, validate_library};
 

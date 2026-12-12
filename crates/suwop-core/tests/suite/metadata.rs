@@ -2,7 +2,7 @@ use super::common::TestCore;
 use super::common::{ID, SHA, asset as fixture_asset, snapshot};
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent, TransferPhase,
@@ -150,10 +150,10 @@ fn metadata_requires_one_complete_provider_group_and_full_current_access() -> Re
     Ok(())
 }
 
-fn fixture_state(provider: Provider, access: ScanAccess) -> SavedLibrary {
+fn fixture_state(provider: Provider, access: ScanAccess) -> CatalogFixture {
     let local = asset(Provider::Apple);
     let remote = asset(Provider::Immich);
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![snapshot(asset(provider), access)],
@@ -168,29 +168,31 @@ fn fixture_state(provider: Provider, access: ScanAccess) -> SavedLibrary {
             destination_scope: "remote".into(),
             signatures: std::collections::BTreeSet::new(),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 fn core(provider: Provider, access: ScanAccess) -> TestCore {
     TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state: fixture_state(provider, access),
-            session: (provider == Provider::Immich).then(|| Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://server/api".into(),
-                key: "test".into(),
-                scope: "remote".into(),
-                user_id: USER.into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: (provider == Provider::Immich).then(|| Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://server/api".into(),
+                    key: "test".into(),
+                    scope: "remote".into(),
+                    user_id: USER.into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -218,7 +220,7 @@ enum Fault {
 struct Native {
     writes: usize,
     persists: usize,
-    saved: Option<SavedLibrary>,
+    saved: Option<CatalogFixture>,
     fault: Fault,
     input: Option<MetadataInput>,
     apple_asset: Option<StoredAsset>,
@@ -514,11 +516,13 @@ fn metadata_and_normal_refresh_preserve_unified_identity_but_not_the_old_deletio
         .snapshots
         .push(snapshot(asset(Provider::Immich), ScanAccess::Full));
     let core = TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(core.view().photos.len(), 1);
@@ -642,11 +646,13 @@ fn metadata_keeps_known_partial_original_matches_without_inventing_unknown_hashe
         .snapshots
         .push(snapshot(asset(Provider::Immich), ScanAccess::Full));
     let core = TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(core.view().photos.len(), 1);
@@ -766,7 +772,7 @@ enum PreflightFault {
 }
 struct DurableMetadataNative {
     current: StoredAsset,
-    disk: Option<SavedLibrary>,
+    disk: Option<CatalogFixture>,
     writes: usize,
     fail_write: bool,
     fail_final_save: bool,
@@ -913,11 +919,13 @@ fn durable_apple_description_is_local_and_undo_survives_restart() -> Result<(), 
         Some("Tokyo station 東京")
     );
     let restarted = TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state: saved,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     run_durable_metadata(
@@ -1027,16 +1035,14 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
         .iter()
         .map(|record| record.key.clone())
         .collect::<Vec<_>>();
-    let core = TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
-            state,
-            ..Model::default()
-        },
-    );
+    let mut library = TestLibrary {
+        state,
+        ..TestLibrary::default()
+    };
+    library.ready = true;
+    let core = TestCore::new_with(TestApp, library);
 
-    let mut disk: Option<SavedLibrary> = None;
+    let mut disk: Option<CatalogFixture> = None;
     let mut writes = 0;
     let operation = "88888888-8888-4888-8888-888888888888";
     for event in [
@@ -1288,10 +1294,12 @@ fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<
         (ImmichArchive, false),
         (ImmichLivePlacement, false),
     ] {
-        let mut model = Model {
-            ready: true,
+        let mut model = TestLibrary {
             state: state.clone(),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         };
         model.access.grant(&state.snapshots[0]);
         model
@@ -1308,7 +1316,7 @@ fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<
             })
             .map_err(|e| e.to_string())?;
         model.set_persistence_uncertain(reason, true);
-        let view = Suwop.view(&model);
+        let view = TestApp.view(&model);
         let target = view
             .metadata_targets
             .values()
@@ -1351,7 +1359,7 @@ fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<
                 original: true,
             },
         ] {
-            let _command = Suwop.update(event, &mut model);
+            let _command = TestApp.update(event, &mut model);
             assert_eq!(model.busy, !denied, "{reason:?}");
             model.busy = false;
         }
@@ -1386,11 +1394,13 @@ fn immich_missing_original_location_is_explained_before_undo_and_never_submitted
     let mut state = fixture_state(Provider::Immich, ScanAccess::Full);
     state.metadata_operations = vec![record.clone()];
     let core = TestCore::new_with(
-        Suwop,
-        Model {
-            ready: true,
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     for original in [false, true] {
@@ -1413,7 +1423,7 @@ fn immich_missing_original_location_is_explained_before_undo_and_never_submitted
     Ok(())
 }
 
-fn distinct_date_fixture() -> Result<(SavedLibrary, [StoredAsset; 2]), String> {
+fn distinct_date_fixture() -> Result<(CatalogFixture, [StoredAsset; 2]), String> {
     let mut first = asset(Provider::Apple);
     first.captured_at = Some(10.0);
     let mut second = first.clone();
@@ -1436,14 +1446,16 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
         state.snapshots[0].assets = records.clone();
         let keys = records.iter().map(|a| a.key.clone()).collect::<Vec<_>>();
         let core = TestCore::new_with(
-            Suwop,
-            Model {
-                ready: true,
+            TestApp,
+            TestLibrary {
                 state,
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    ready: true,
+                    ..suwop_core::app::Model::default()
+                },
             },
         );
-        let mut disk: Option<SavedLibrary> = None;
+        let mut disk: Option<CatalogFixture> = None;
         let mut batches = 0;
         let mut requests = core.process_event(Event::EditMetadata {
             keys: keys.clone(),
@@ -1511,9 +1523,11 @@ mod intent_persistence;
 
 #[test]
 fn metadata_admission_uses_catalog_members_without_a_projection() -> Result<(), String> {
-    let c = TestCore::catalog_only(Model {
+    let c = TestCore::catalog_only(TestLibrary {
         state: fixture_state(Provider::Apple, ScanAccess::Full),
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ..suwop_core::app::Model::default()
+        },
     });
     let mut native = DurableMetadataNative::new();
     let keys = vec![native.current.key.clone()];

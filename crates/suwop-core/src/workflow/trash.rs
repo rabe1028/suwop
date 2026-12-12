@@ -1,23 +1,19 @@
 use super::{CatalogAccess, Runtime};
 use crate::{
     app::{ShellOperation, io},
-    domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, normalize_sha1},
+    domain::{AssetKey, Provider, normalize_sha1},
     immich::{Asset, Session, valid_id},
-    trash::{TrashAction, TrashIdentity, TrashItem, TrashOperation, TrashPrompt, TrashSnapshot},
+    trash::{TrashAction, TrashIdentity, TrashItem, TrashOperation, TrashPrompt},
 };
 use std::collections::BTreeSet;
 
 impl Runtime<'_> {
     pub(super) async fn refresh_trash(&mut self, now: f64) -> Result<String, String> {
         self.access.set_verified_trash(None);
-        if let Some(snapshot) = &mut self.state.trash {
-            snapshot.verified = false;
-        }
         self.ensure_session().await?;
         let session = self.session()?;
         let items = session.list_trash(self.ctx, now).await?;
         let scope = session.scope.clone();
-        let deleted: BTreeSet<_> = items.iter().map(|item| &item.identity.key).collect();
         self.catalog
             .write(|tx| {
                 let id = tx.scope(Provider::Immich, &scope)?;
@@ -34,20 +30,7 @@ impl Runtime<'_> {
                 Ok(())
             })
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
-        self.access.set_verified_trash(Some(scope.clone()));
-        for snapshot in &mut self.state.snapshots {
-            if snapshot.provider == Provider::Immich && snapshot.scope == scope {
-                snapshot
-                    .assets
-                    .retain(|asset| !deleted.contains(&asset.key));
-            }
-        }
-        self.state.trash = Some(TrashSnapshot {
-            scope,
-            items,
-            verified: true,
-        });
-
+        self.access.set_verified_trash(Some(scope));
         Ok("Immich の最近削除した項目を更新しました。".into())
     }
 
@@ -120,12 +103,8 @@ impl Runtime<'_> {
         };
         // The durable pending record is a write fence. A timeout, cancellation, crash,
         // or failed readback leaves it in place and never schedules another mutation.
-        let before = self.state.clone();
         self.save_row(&operation, true, &[])?;
         self.invalidate(Provider::Immich);
-        if let Some(trash) = &mut self.state.trash {
-            trash.verified = false;
-        }
         self.records.pending_trash.push(operation.clone());
         let ids: Vec<_> = assets.iter().map(|asset| asset.id.clone()).collect();
         match action {
@@ -133,8 +112,7 @@ impl Runtime<'_> {
             TrashAction::Restore => session.restore_selected(self.ctx, &ids).await?,
         }
         let fresh = self.verify_trash_result(&session, &operation).await?;
-        self.finish_trash(&session, &operation, &fresh, Some(&before))
-            .await?;
+        self.finish_trash(&session, &operation, &fresh).await?;
         Ok(match action {
             TrashAction::Trash => format!("{} 件を Immich のゴミ箱に移しました。", keys.len()),
             TrashAction::Restore => {
@@ -209,8 +187,7 @@ impl Runtime<'_> {
         let session = self.session()?.clone();
         self.validate_pending_trash(&session, &operation)?;
         let fresh = self.verify_trash_result(&session, &operation).await?;
-        self.finish_trash(&session, &operation, &fresh, None)
-            .await?;
+        self.finish_trash(&session, &operation, &fresh).await?;
         Ok("ゴミ箱の操作結果を読み取りで確認しました。一覧を更新してください。".into())
     }
 
@@ -279,7 +256,6 @@ impl Runtime<'_> {
         session: &Session,
         operation: &TrashOperation,
         fresh: &[Asset],
-        before: Option<&crate::app::SavedLibrary>,
     ) -> Result<(), String> {
         let mut records = Vec::new();
         if operation.action == TrashAction::Restore {
@@ -320,57 +296,6 @@ impl Runtime<'_> {
             })
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         self.access.set_verified_trash(None);
-        let changed: BTreeSet<_> = operation.assets.iter().map(|asset| &asset.key).collect();
-        if let Some(before) = before {
-            self.state.snapshots.clone_from(&before.snapshots);
-        }
-        for snapshot in &mut self.state.snapshots {
-            if snapshot.provider == Provider::Immich && snapshot.scope == session.scope {
-                snapshot
-                    .assets
-                    .retain(|asset| !changed.contains(&asset.key));
-            }
-        }
-        if operation.action == TrashAction::Restore {
-            if let Some(snapshot) = self
-                .state
-                .snapshots
-                .iter_mut()
-                .find(|s| s.provider == Provider::Immich && s.scope == session.scope)
-            {
-                snapshot.assets.extend(records);
-            } else {
-                self.state.snapshots.push(LibrarySnapshot {
-                    provider: Provider::Immich,
-                    scope: session.scope.clone(),
-                    assets: records,
-                    access: ScanAccess::Limited,
-                    scanned_at: None,
-                });
-            }
-        }
-        if let Some(snapshot) = &mut self.state.trash {
-            snapshot
-                .items
-                .retain(|item| !changed.contains(&item.identity.key));
-            snapshot.verified = false;
-        }
-        if operation.action == TrashAction::Trash {
-            if let Some(snapshot) = self
-                .state
-                .trash
-                .as_mut()
-                .filter(|s| s.scope == session.scope)
-            {
-                snapshot.items.extend(items);
-            } else {
-                self.state.trash = Some(TrashSnapshot {
-                    scope: session.scope.clone(),
-                    items,
-                    verified: false,
-                });
-            }
-        }
         self.records
             .pending_trash
             .retain(|pending| pending.id != operation.id);

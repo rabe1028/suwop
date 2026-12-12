@@ -5,8 +5,8 @@ use suwop_core::staged_image::{
 };
 use suwop_core::{
     app::{
-        ConnectionSettings, Effect, Event, Model, PersistenceUncertainty, SavedLibrary,
-        ShellOperation, ShellResponse, Suwop,
+        CatalogFixture, ConnectionSettings, Effect, Event, PersistenceUncertainty, ShellOperation,
+        ShellResponse, TestApp, TestLibrary,
     },
     domain::{AssetKey, Provider},
     immich::{Session, Version},
@@ -34,13 +34,13 @@ fn core_denials(
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
     denied: std::collections::BTreeSet<AssetKey>,
 ) -> TestCore {
-    TestCore::new_with(Suwop, model_denials(protected, operations, denied))
+    TestCore::new_with(TestApp, model_denials(protected, operations, denied))
 }
 fn model_denials(
     protected: bool,
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
     denied: std::collections::BTreeSet<AssetKey>,
-) -> Model {
+) -> TestLibrary {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -54,7 +54,7 @@ fn model_denials(
             patch: 4,
         },
     };
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         immich_visibility_operations: operations,
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
@@ -84,13 +84,15 @@ fn model_denials(
         } else {
             vec![]
         },
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let model = Model {
+    let model = TestLibrary {
         state,
-        session: Some(session),
-        ready: true,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            session: Some(session),
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
     model.protection.denied.extend(denied);
     model
@@ -607,7 +609,7 @@ fn archive_and_pin_visibility_offers_survive_busy_but_dispatch_is_refused() -> R
         access: ScanAccess::Full,
         scanned_at: None,
     }];
-    let c = TestCore::new_with(Suwop, model);
+    let c = TestCore::new_with(TestApp, model);
     let mut shell = Shell::default();
     shell.run(&c, open(GRANT))?;
     activate_archive(&mut shell, &c)?;
@@ -684,7 +686,7 @@ fn pin_lock_offer_matches_prepare_under_each_uncertainty() -> Result<(), String>
             scanned_at: None,
         }];
         model.set_persistence_uncertain(reason, true);
-        let c = TestCore::new_with(Suwop, model);
+        let c = TestCore::new_with(TestApp, model);
         let hint = &c.view().immich_visibility_actions[0];
         assert_eq!(
             hint.write_availability,
@@ -728,7 +730,7 @@ fn pin_restore_offers_match_prepare_under_each_uncertainty() -> Result<(), Strin
         for destination in [ImmichVisibility::Timeline, ImmichVisibility::Archive] {
             let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
             model.set_persistence_uncertain(reason, true);
-            let c = TestCore::new_with(Suwop, model);
+            let c = TestCore::new_with(TestApp, model);
             Shell {
                 visibility: Some("locked".into()),
                 pages: Some([locked_page()].into()),
@@ -780,7 +782,7 @@ fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() 
         if let Some(other) = other {
             model.set_persistence_uncertain(other, true);
         }
-        let c = TestCore::new_with(Suwop, model);
+        let c = TestCore::new_with(TestApp, model);
         Shell::default().run(&c, open(GRANT))?;
         let view = c.view().immich_visibility_view;
         assert!(view.persistence_uncertain);
@@ -835,7 +837,7 @@ fn lost_response_blocks_new_uuid_until_explicit_inspection() -> Result<(), Strin
     let disk = shell.disk.as_ref().ok_or("disk")?;
     assert_eq!(disk["immichVisibilityOperations"][0]["outcome"], "unknown");
     assert!(disk["immichVisibilityOperations"][0]["observation"].is_null());
-    let state: suwop_core::app::SavedLibrary =
+    let state: suwop_core::app::CatalogFixture =
         serde_json::from_value(disk.clone()).map_err(|_| "decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     shell.run(&c, prepare(NEXT, ImmichVisibility::Locked))?;
@@ -845,7 +847,7 @@ fn lost_response_blocks_new_uuid_until_explicit_inspection() -> Result<(), Strin
         shell.disk.as_ref().ok_or("disk")?["immichVisibilityOperations"][0]["observation"],
         "timeline"
     );
-    let state: suwop_core::app::SavedLibrary =
+    let state: suwop_core::app::CatalogFixture =
         serde_json::from_value(shell.disk.as_ref().ok_or("disk")?.clone()).map_err(|_| "decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     shell.write_fault = WriteFault::None;
@@ -955,7 +957,7 @@ fn lock_unlock_cycle_updates_all_history_without_releasing_stale_scan() -> Resul
     {
         assert_eq!(record["observation"], "archive");
     }
-    let state: SavedLibrary = serde_json::from_value(disk.clone()).map_err(|_| "decode")?;
+    let state: CatalogFixture = serde_json::from_value(disk.clone()).map_err(|_| "decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     Ok(())
 }
@@ -968,7 +970,7 @@ fn explicit_unlocked_observation_requires_matching_fresh_full_scan() -> Result<(
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
     shell.visibility = Some("timeline".into());
     shell.run(&c, inspect())?;
-    let mut state: SavedLibrary =
+    let mut state: CatalogFixture =
         serde_json::from_value(shell.disk.ok_or("disk")?).map_err(|_| "decode")?;
     let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
     let mut record = native.record(&key().scope, None, None);
@@ -998,11 +1000,13 @@ fn explicit_unlocked_observation_requires_matching_fresh_full_scan() -> Result<(
         }],
     }];
     let projection = TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state: state.clone(),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(
@@ -1090,7 +1094,7 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    let state = suwop_core::workflow::migrate(raw.clone())?;
+    let state = suwop_core::v6::migrate(raw.clone())?;
     assert_eq!(
         state.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1101,7 +1105,7 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
         .as_array_mut()
         .ok_or("records")?
         .push(record);
-    assert!(suwop_core::workflow::migrate(raw).is_err());
+    assert!(suwop_core::v6::migrate(raw).is_err());
     Ok(())
 }
 #[test]
@@ -1188,7 +1192,7 @@ fn private_receipts_and_exact_remote_content_disappear_but_same_hash_apple_remai
     use suwop_core::immich_visibility::ImmichVisibility;
     let (c, mut shell) = opened(false)?;
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
-    let mut state: SavedLibrary =
+    let mut state: CatalogFixture =
         serde_json::from_value(shell.disk.ok_or("disk")?).map_err(|_| "state")?;
     let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
     let remote = native.record(&key().scope, None, None);
@@ -1235,11 +1239,13 @@ fn private_receipts_and_exact_remote_content_disappear_but_same_hash_apple_remai
     independent.source = vec![apple];
     state.receipts = vec![mixed, independent];
     let c = TestCore::new_with(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let view = c.view();
@@ -1262,7 +1268,7 @@ fn later_app_protection_hides_pin_history_and_blocks_inspection() -> Result<(), 
     use suwop_core::immich_visibility::ImmichVisibility;
     let (c, mut shell) = opened(false)?;
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(shell.disk.ok_or("disk")?).map_err(|_| "state")?;
     let c = core_operations(true, state.immich_visibility_operations);
     let mut shell = Shell::default();
@@ -1306,7 +1312,7 @@ fn queued_read_cannot_renew_origin_generation_or_start_a_following_write() -> Re
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
         let result = session.favorite(&ctx, ASSET, true).await;
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),
@@ -1369,7 +1375,7 @@ fn acknowledged_mutation_response_survives_generation_change_for_cleanup() -> Re
             )
             .await;
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),
@@ -1520,10 +1526,13 @@ fn public_content_revision_has_no_same_key_set_aba() {
     };
     let generation = Arc::new(AtomicU64::new(0));
     let c = TestCore::new_with(
-        Suwop,
-        Model {
-            ordinary_generation: generation.clone(),
-            ..Model::default()
+        TestApp,
+        TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                ordinary_generation: generation.clone(),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let first = c.view();
@@ -1715,7 +1724,7 @@ fn same_session_refresh_recovers_known_unsubmitted_failure_but_not_unknown() -> 
         ..Shell::default()
     };
     shell.run(&c, open(GRANT))?;
-    let before = SavedLibrary {
+    let before = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -1736,7 +1745,7 @@ fn same_session_refresh_recovers_known_unsubmitted_failure_but_not_unknown() -> 
                 patch: 4,
             },
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     shell.disk = Some(serde_json::to_value(before).map_err(|_| "before")?);
     shell.fail_persist = Some(1);
@@ -1998,13 +2007,13 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
             };
             let mut operations = vec![operation];
             if restart {
-                let persisted = SavedLibrary {
+                let persisted = CatalogFixture {
                     schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                     immich_visibility_operations: operations,
-                    ..SavedLibrary::default()
+                    ..CatalogFixture::default()
                 };
                 let raw = serde_json::to_value(persisted).map_err(|e| e.to_string())?;
-                let loaded = suwop_core::workflow::migrate(raw)?;
+                let loaded = suwop_core::v6::migrate(raw)?;
                 assert!(suwop_core::immich_visibility::fences(&loaded, &key()));
                 operations = loaded.immich_visibility_operations;
             }

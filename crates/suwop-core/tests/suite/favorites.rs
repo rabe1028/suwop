@@ -2,7 +2,7 @@ use super::common::TestCore;
 use super::common::{ID, SHA, asset as fixture_asset, snapshot};
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         FileSignature, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferFile, TransferIntent, TransferPhase, TransferReceipt, verify_source,
@@ -16,37 +16,39 @@ const OWNER: &str = "22222222-2222-4222-8222-222222222222";
 fn asset(provider: Provider) -> StoredAsset {
     fixture_asset(provider, false)
 }
-fn state() -> SavedLibrary {
-    SavedLibrary {
+fn state() -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: [Provider::Apple, Provider::Immich]
             .into_iter()
             .map(|provider| snapshot(asset(provider), ScanAccess::Full))
             .collect(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> TestCore {
+fn core(state: CatalogFixture) -> TestCore {
     super::common::seeded_test_core(
-        Suwop,
-        Model {
+        TestApp,
+        TestLibrary {
             state,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://test/api".into(),
-                key: "test".into(),
-                user_id: OWNER.into(),
-                scope: "remote".into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://test/api".into(),
+                    key: "test".into(),
+                    user_id: OWNER.into(),
+                    scope: "remote".into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }

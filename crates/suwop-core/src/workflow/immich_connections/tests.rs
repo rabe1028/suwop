@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    app::{Effect, Event, SavedLibrary, ShellResponse},
+    app::{CatalogFixture, Effect, Event, ShellResponse},
     browser::GalleryDestinationKey,
     domain::{LibrarySnapshot, ScanAccess},
     immich::{HttpResponse, Version},
@@ -17,7 +17,7 @@ fn remote_asset(owner: &str, favorite: bool) -> Value {
     json!({"id":ASSET,"ownerId":owner,"type":"IMAGE","originalFileName":"synthetic.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","isFavorite":favorite,"isOffline":false,"isTrashed":false,"visibility":"timeline","isEdited":false,"isExternal":false})
 }
 
-fn favorite_state() -> Result<SavedLibrary, String> {
+fn favorite_state() -> Result<CatalogFixture, String> {
     let mut state = state();
     let b = entry(OWNER_B, "key-b");
     for (owner, scope) in [
@@ -39,7 +39,7 @@ fn favorite_state() -> Result<SavedLibrary, String> {
     Ok(state)
 }
 
-fn unregistered_catalog_state() -> SavedLibrary {
+fn unregistered_catalog_state() -> CatalogFixture {
     let mut state = state();
     let b = entry(OWNER_B, "key-b");
     state.connection = None;
@@ -96,9 +96,9 @@ fn entry(owner: &str, credential: &str) -> ImmichConnection {
     }
 }
 
-fn state() -> SavedLibrary {
+fn state() -> CatalogFixture {
     let a = entry(OWNER_A, "key-a");
-    SavedLibrary {
+    CatalogFixture {
         schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(a.settings.clone()),
@@ -110,7 +110,7 @@ fn state() -> SavedLibrary {
             scanned_at: Some(1.0),
         }],
         immich_connections: vec![a],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 
@@ -219,40 +219,26 @@ impl Fake {
     }
 }
 
-fn run(
-    state: SavedLibrary,
-    event: Event,
-    fake: &mut Fake,
-) -> Result<super::super::Outcome, String> {
+struct ResultRows {
+    state: CatalogFixture,
+    session: Option<Session>,
+    error: Option<String>,
+}
+fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRows, String> {
     let output = Arc::new(Mutex::new(None));
     let sink = output.clone();
     let generation = fake.generation.clone().unwrap_or_default();
     let fail_save = fake.faults.contains(&Fault::Save);
     let store = crate::session::temporary_catalog();
     let catalog = store.clone();
-    let access = crate::session::SessionAccess::default();
-    for s in &state.snapshots {
-        access.grant(s);
+    let model = crate::app::Model::with_catalog(catalog.clone());
+    state.install(&model).map_err(|_| "fixture")?;
+    let access = model.access;
+    for s in state.snapshots {
+        access.grant(&s);
     }
+    let grants = access.clone();
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
-        assert!(
-            catalog
-                .write(|tx| {
-                    tx.put_connections(&state)?;
-                    for s in &state.snapshots {
-                        let scope = tx.scope(s.provider, &s.scope)?;
-                        tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
-                    }
-                    if !state.apple_scope.is_empty() {
-                        tx.put_kv("apple.scope", &state.apple_scope, None)?;
-                    }
-                    for r in &state.protected_entries {
-                        tx.put_journal(r, None)?;
-                    }
-                    Ok(())
-                })
-                .is_ok()
-        );
         if fail_save {
             assert!(
                 catalog
@@ -267,7 +253,7 @@ fn run(
             &ctx,
             event,
             super::super::Library {
-                state,
+                ready: true,
                 catalog,
                 session: None,
                 access,
@@ -291,7 +277,7 @@ fn run(
                 assert!(
                     store
                         .read(|tx| Ok(!tx
-                            .connections::<SavedLibrary>()?
+                            .connections::<CatalogFixture>()?
                             .immich_connections
                             .iter()
                             .any(|c| &c.settings.credential_id == account)))
@@ -314,15 +300,17 @@ fn run(
                 .map_err(|_| "effect resolution failed")?;
         }
     }
-    let mut outcome = output
+    let outcome = output
         .lock()
         .map_err(|_| "output lock")?
         .take()
         .ok_or("workflow did not finish")?;
-    outcome.state.protected_entries = store
-        .read(|tx| crate::journal_store::Revisions::default().rows(tx))
-        .map_err(|_| "protection")?;
-    Ok(outcome)
+    let state = crate::session::inspect(&store, &grants).map_err(|e| e.to_string())?;
+    Ok(ResultRows {
+        state,
+        error: outcome.error,
+        session: outcome.session,
+    })
 }
 
 fn add(settings: ConnectionSettings, key: &str) -> Event {
@@ -343,7 +331,7 @@ fn configure(id: &str) -> Event {
     }
 }
 
-fn active_credential(output: &super::super::Outcome) -> Option<&str> {
+fn active_credential(output: &ResultRows) -> Option<&str> {
     output
         .state
         .connection
@@ -473,7 +461,15 @@ fn activating_a_registered_account_selects_it_and_drops_the_previous_trash() -> 
     )?;
     assert!(output.error.is_none(), "{:?}", output.error);
     assert_eq!(active_credential(&output), Some("key-b"));
-    assert!(output.state.trash.is_none());
+    assert!(
+        output
+            .state
+            .trash
+            .as_ref()
+            .is_none_or(|trash| !trash.verified
+                && trash.items.is_empty()
+                && trash.scope != b.scope)
+    );
     assert_eq!(output.session.map(|s| s.scope), Some(b.scope));
     assert!(!fake.effects.iter().any(|e| e.starts_with("remove:")));
     crate::connections::validate(&output.state)?;

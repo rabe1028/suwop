@@ -6,6 +6,7 @@ use crate::{
 
 /// An account-bound opaque status for a result whose destination has not yet
 /// entered the ordinary catalog. Never exposes resource names, hashes or IDs.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice> {
     notices_for(model, |key| ordinary.contains(key))
 }

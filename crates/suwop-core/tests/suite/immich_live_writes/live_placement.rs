@@ -133,7 +133,7 @@ impl BatchShell {
                 let ids = body["ids"].as_array().ok_or("ids")?;
                 assert_eq!(ids.len(), 1);
                 let id = ids[0].as_str().ok_or("id")?.to_owned();
-                let state = suwop_core::workflow::migrate(self.base.disk.clone().ok_or("disk")?)?;
+                let state = suwop_core::v6::migrate(self.base.disk.clone().ok_or("disk")?)?;
                 let batch = state.immich_live_operations.last().ok_or("batch")?;
                 assert!(self.confirmed_batches.contains(&batch.id));
                 let step = batch
@@ -232,7 +232,7 @@ fn product_pair_lock_restore_has_durable_order_and_successful_model_adoption() -
     assert_eq!(shell.puts, vec![ASSET.to_owned(), MOTION.to_owned()]);
     assert!(!core.view().busy);
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
-    let locked = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let locked = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert!(
         locked.immich_live_operations[0]
             .steps
@@ -253,7 +253,7 @@ fn product_pair_lock_restore_has_durable_order_and_successful_model_adoption() -
     assert_eq!(shell.facts[MOTION]["visibility"], "hidden");
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert!(!core.view().busy);
-    let restored = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let restored = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert!(
         restored
             .immich_live_operations
@@ -308,7 +308,7 @@ fn lost_first_response_keeps_unknown_and_never_submits_motion() -> Result<(), St
     shell.lose_response_at = Some(1);
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
     assert_eq!(shell.puts, vec![ASSET]);
-    let state = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert!(matches!(
         state.immich_live_operations[0].steps[0].outcome,
         Outcome::Unknown { accepted: None, .. }
@@ -326,7 +326,7 @@ fn closing_scene_after_response_keeps_accepted_unknown_without_next_put() -> Res
     shell.cancel_after_put = true;
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
     assert_eq!(shell.puts, vec![ASSET]);
-    let state = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert!(matches!(
         state.immich_live_operations[0].steps[0].outcome,
         Outcome::Unknown {
@@ -364,10 +364,10 @@ fn inspect_then_keep_unstarted_never_upgrades_unknown_or_retries_provider() -> R
     let mut shell = BatchShell::new(base)?;
     shell.lose_response_at = Some(1);
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
-    let before = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let before = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     let outcomes = before.immich_live_operations[0].steps.clone();
     shell.run(&core, inspect_batch())?;
-    let inspected = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let inspected = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(inspected.immich_live_operations[0].steps, outcomes);
     assert_eq!(
         inspected.immich_live_operations[0]
@@ -376,7 +376,7 @@ fn inspect_then_keep_unstarted_never_upgrades_unknown_or_retries_provider() -> R
         2
     );
     shell.run(&core, keep_batch(outcomes[1].id.clone()))?;
-    let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let after = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(after.immich_live_operations[0].steps, outcomes);
     assert_eq!(
         core.catalog
@@ -401,7 +401,7 @@ fn keep_refusal_and_storage_failure_do_not_report_saved_or_change_outcomes() -> 
         shell.lose_response_at = Some(1);
         shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
         let before = shell.base.disk.clone().ok_or("disk")?;
-        let state = suwop_core::workflow::migrate(before.clone())?;
+        let state = suwop_core::v6::migrate(before.clone())?;
         shell.confirmation = if refuse {
             Confirmation::Reject
         } else {
@@ -424,11 +424,11 @@ fn inspect_partial_failure_and_changed_own_relation_remain_diagnostic_only() -> 
     let mut shell = BatchShell::new(base)?;
     shell.lose_response_at = Some(1);
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
-    let before = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let before = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     shell.facts.get_mut(ASSET).ok_or("parent")?["livePhotoVideoId"] = Value::Null;
     shell.diagnostic_fail.insert(MOTION.into());
     shell.run(&core, inspect_batch())?;
-    let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let after = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(
         before.immich_live_operations[0].steps,
         after.immich_live_operations[0].steps
@@ -451,7 +451,7 @@ fn inspect_cancel_stops_new_reads_and_records_unobserved_remainder() -> Result<(
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
     shell.cancel_after_read = true;
     shell.run(&core, inspect_batch())?;
-    let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let after = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert!(matches!(
         &after.immich_live_operations[0].latest_observations[1].state,
         suwop_core::immich_live_writes::ObservedState::NotObserved
@@ -521,7 +521,7 @@ fn explicit_mixed_shared_motion_writes_once_in_safe_dependency_order() -> Result
         ),
     )?;
     assert_eq!(shell.puts, vec![ASSET, MOTION, SECOND]);
-    let state = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(state.immich_live_operations[0].intent.resources.len(), 3);
     assert_eq!(state.immich_live_operations[0].intent.edges.len(), 2);
     assert!(
@@ -562,13 +562,13 @@ fn explicit_new_intent_retires_unstarted_cursor_without_rewriting_old_result() -
     let (first, base) = opened(false)?;
     let mut initial = BatchShell::new(base)?;
     initial.run(&first, placement(OP, LivePlacementDestination::Locked))?;
-    let mut state = suwop_core::workflow::migrate(initial.base.disk.clone().ok_or("disk")?)?;
+    let mut state = suwop_core::v6::migrate(initial.base.disk.clone().ok_or("disk")?)?;
     state.immich_live_operations[0].steps[1].outcome = Outcome::NotStarted;
     suwop_core::immich_live_writes::validate_library(&state)?;
     let original = state.immich_live_operations[0].clone();
     let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
     model.state = state.clone();
-    let core = TestCore::new_with(Suwop, model);
+    let core = TestCore::new_with(TestApp, model);
     let mut base = Shell {
         confirmed: true,
         disk: Some(serde_json::to_value(&state).map_err(|e| e.to_string())?),
@@ -586,7 +586,7 @@ fn explicit_new_intent_retires_unstarted_cursor_without_rewriting_old_result() -
             vec![original.steps[1].id.clone()],
         ),
     )?;
-    let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let after = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(after.immich_live_operations.len(), 2);
     assert_eq!(after.immich_live_operations[0], original);
     assert!(!suwop_core::immich_live_writes::original_continuation_open(
@@ -640,7 +640,7 @@ fn paused_shared_with_uncertainty(
             scene_id: SCENE.into(),
         },
     )?;
-    let mut state = suwop_core::workflow::migrate(initial.base.disk.clone().ok_or("disk")?)?;
+    let mut state = suwop_core::v6::migrate(initial.base.disk.clone().ok_or("disk")?)?;
     for step in state.immich_live_operations[0].steps.iter_mut().skip(1) {
         step.outcome = Outcome::NotStarted;
     }
@@ -651,7 +651,7 @@ fn paused_shared_with_uncertainty(
     if let Some(reason) = reason {
         model.set_persistence_uncertain(reason, true);
     }
-    let core = TestCore::new_with(Suwop, model);
+    let core = TestCore::new_with(TestApp, model);
     let mut base = Shell {
         confirmed: true,
         disk: Some(serde_json::to_value(&state).map_err(|e| e.to_string())?),
@@ -748,14 +748,14 @@ fn live_placement_candidate_matches_prepare_under_each_uncertainty() -> Result<(
         model.set_persistence_uncertain(reason, true);
         model.busy = true;
         assert_eq!(
-            crux_core::App::view(&Suwop, &model)
+            crux_core::App::view(&TestApp, &model)
                 .live_placement_candidates
                 .contains(&key()),
             !denied,
             "{reason:?}, busy"
         );
         model.busy = false;
-        let c = TestCore::new_with(Suwop, model);
+        let c = TestCore::new_with(TestApp, model);
         assert_eq!(
             c.view().live_placement_candidates.contains(&key()),
             !denied,
@@ -777,7 +777,7 @@ fn partial_keep_allows_fresh_remaining_intent_but_never_reuses_closed_reference(
     use suwop_core::immich_live_writes::Placement;
     let (core, mut shell, steps) = paused_shared()?;
     shell.run(&core, keep_batch(steps[1].id.clone()))?;
-    let kept = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let kept = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert!(!suwop_core::immich_live_writes::original_continuation_open(
         &kept, OP
     ));
@@ -822,7 +822,7 @@ fn partial_keep_allows_fresh_remaining_intent_but_never_reuses_closed_reference(
             vec![steps[2].id.clone()],
         ),
     )?;
-    let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let after = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(after.immich_live_operations.len(), 2);
     assert_eq!(after.immich_live_operations[0].steps, steps);
     assert_eq!(after.immich_live_unstarted_closures.len(), 1);
@@ -844,7 +844,7 @@ fn partial_keep_allows_second_explicit_keep_and_rejects_duplicate_target() -> Re
         scene_id: SCENE.into(),
     };
     shell.run(&core, second)?;
-    let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
+    let after = suwop_core::v6::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(
         after.immich_live_unstarted_closures.len(),
         2,
@@ -868,7 +868,7 @@ fn unknown_predecessor_and_active_runtime_cannot_start_new_intent_or_keep_unknow
     shell.lose_response_at = Some(1);
     shell.run(&core, placement(OP, LivePlacementDestination::Locked))?;
     let before = shell.base.disk.clone();
-    let state = suwop_core::workflow::migrate(before.clone().ok_or("disk")?)?;
+    let state = suwop_core::v6::migrate(before.clone().ok_or("disk")?)?;
     shell.run(
         &core,
         explicit(

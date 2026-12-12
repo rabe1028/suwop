@@ -6,6 +6,20 @@ impl Runtime<'_> {
         self.catalog
             .write(|tx| {
                 tx.scope(Provider::Apple, &self.roster.apple_scope)?;
+                if !self.roster.immich_connections.is_empty() {
+                    for header in tx.read().scope_headers()? {
+                        if header.provider == Provider::Immich
+                            && !self
+                                .roster
+                                .immich_connections
+                                .iter()
+                                .any(|a| a.scope == header.name)
+                            && self.session.as_ref().is_none_or(|s| s.scope != header.name)
+                        {
+                            tx.forget_inventory(header.provider, &header.name)?;
+                        }
+                    }
+                }
                 for account in &self.roster.immich_connections {
                     tx.scope(Provider::Immich, &account.scope)?;
                 }
@@ -21,6 +35,28 @@ impl Runtime<'_> {
         Ok(())
     }
 
+    pub(super) fn finish_listing(
+        &self,
+        scan: suwop_catalog::ScanId,
+        end: &ScanEnd,
+        apple: bool,
+    ) -> Result<(), CommitError> {
+        loop {
+            if self
+                .catalog
+                .write(|tx| {
+                    let report = tx.finish_scan(scan, end)?;
+                    if report.finished && apple {
+                        tx.set_apple_gate(true)?;
+                    }
+                    Ok(report.finished)
+                })?
+                .value
+            {
+                return Ok(());
+            }
+        }
+    }
     pub(super) fn store_listing(
         &self,
         snapshot: &LibrarySnapshot,
@@ -43,21 +79,7 @@ impl Runtime<'_> {
             for batch in snapshot.assets.chunks(512) {
                 self.catalog.write(|tx| tx.scan_batch(scan, batch, &[]))?;
             }
-            loop {
-                if self
-                    .catalog
-                    .write(|tx| {
-                        let report = tx.finish_scan(scan, &end)?;
-                        if report.finished && apple {
-                            tx.set_apple_gate(true)?;
-                        }
-                        Ok(report.finished)
-                    })?
-                    .value
-                {
-                    return Ok(());
-                }
-            }
+            self.finish_listing(scan, &end, apple)
         })();
         if result.is_err() {
             self.catalog.write(|tx| tx.cancel_scan(scan))?;

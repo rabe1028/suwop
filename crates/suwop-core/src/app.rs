@@ -3,13 +3,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    domain::{
-        LibrarySnapshot, Provider, ScanAccess, TransferIntent, TransferReceipt, UnifiedPhoto,
-    },
+    domain::{LibrarySnapshot, Provider, ScanAccess, TransferIntent},
     immich::Session,
     transport::HttpRequest,
 };
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::domain::UnifiedPhoto;
+#[cfg(any(test, feature = "test-support"))]
+mod inspection;
+#[cfg(any(test, feature = "test-support"))]
+pub use inspection::{Inspection, TestApp, TestLibrary};
 mod event_policy;
 mod write_gate;
 pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
@@ -29,63 +33,8 @@ pub struct ConnectionSettings {
     #[serde(rename = "credentialID")]
     pub credential_id: String,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct SavedLibrary {
-    /// An intent save and its readback both failed. This is a process-local
-    /// admission fence, never a journal record or data to persist/export.
-    #[serde(skip)]
-    #[cfg_attr(feature = "swift-schema", schemars(skip))]
-    pub metadata_intent_holds: Vec<crate::domain::AssetKey>,
-    #[serde(default)]
-    pub external_imports: Vec<crate::external_import::ImportJournal>,
-    #[serde(default)]
-    pub metadata_operations: Vec<crate::metadata::MetadataRecord>,
-    #[serde(default)]
-    pub immich_live_operations: Vec<crate::immich_live_writes::Batch>,
-    #[serde(default)]
-    pub immich_live_unstarted_closures: Vec<crate::immich_live_writes::UnstartedClosure>,
-    #[serde(default)]
-    pub amazon_connection: Option<crate::amazon::Connection>,
-    #[serde(default)]
-    pub amazon_connections: Vec<crate::amazon::Connection>,
-    #[serde(default)]
-    pub immich_connections: Vec<crate::connections::ImmichConnection>,
-    #[serde(default)]
-    pub connection_names: Vec<crate::connections::ConnectionName>,
-    #[serde(default)]
-    pub amazon_uploads: Vec<crate::amazon::UploadRecord>,
-    #[serde(default)]
-    pub immich_visibility_operations: Vec<crate::immich_visibility::ImmichVisibilityOperation>,
-    #[serde(default)]
-    pub protected_entries: Vec<crate::protection::PersistentProtectedEntry>,
-    #[serde(default)]
-    pub apple_visibility_operations: Vec<crate::apple_visibility::AppleVisibilityOperation>,
-    #[serde(default)]
-    pub edit_clipboard: Option<crate::editing::EditClipboard>,
-    #[serde(default)]
-    pub pending_edit_pastes: Vec<crate::editing::PendingEditPaste>,
-    pub schema_version: u32,
-    pub apple_scope: String,
-    pub connection: Option<ConnectionSettings>,
-    #[serde(default)]
-    pub snapshots: Vec<LibrarySnapshot>,
-    #[serde(default)]
-    pub receipts: Vec<TransferReceipt>,
-    #[serde(default)]
-    pub albums: Vec<crate::albums::AlbumSnapshot>,
-    #[serde(default)]
-    pub pending_uploads: Vec<crate::immich::PendingUpload>,
-    #[serde(default)]
-    pub upload_intents: Vec<crate::immich::UploadIntent>,
-    #[serde(default)]
-    pub trash: Option<crate::trash::TrashSnapshot>,
-    #[serde(default)]
-    pub pending_trash: Vec<crate::trash::TrashOperation>,
-    #[serde(default)]
-    pub pending_apple_trash: Vec<crate::trash::AppleTrashOperation>,
-}
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::v6::Rows as CatalogFixture;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -1052,7 +1001,7 @@ pub enum Event {
     },
     #[serde(skip)]
     ProtectedReconciled {
-        state: Option<SavedLibrary>,
+        confirmed: bool,
     },
     ProtectPhotos {
         keys: Vec<crate::domain::AssetKey>,
@@ -1084,7 +1033,6 @@ pub enum Event {
     },
     #[serde(skip)]
     ProtectedPersisted {
-        state: SavedLibrary,
         keys: Vec<crate::domain::AssetKey>,
         outcome: crate::protection::ProtectedPersistOutcome,
     },
@@ -1224,6 +1172,12 @@ pub enum Event {
         selected: bool,
     },
     ClearGallerySelection,
+    ChangeSelection {
+        change: Box<crate::query::SelectionWrite>,
+    },
+    ApplySelection {
+        action: crate::gallery_selection::SelectionCommand,
+    },
     BrowseOrganizationPeople,
     #[serde(skip)]
     OrganizationPeopleFinished {
@@ -1313,14 +1267,13 @@ pub enum Event {
     },
     #[serde(skip)]
     Progress {
-        state: SavedLibrary,
         session: Option<Session>,
         status: String,
         clear_count_progress: bool,
     },
     #[serde(skip)]
     Finished {
-        state: SavedLibrary,
+        ready: bool,
         session: Option<Session>,
         status: String,
         error: Option<String>,
@@ -1361,7 +1314,6 @@ pub struct Model {
     pub organization_reference: Option<crate::organization::OrganizationDate>,
     pub organization_error: Option<String>,
     pub browser: crate::browser::BrowserOptions,
-    pub state: SavedLibrary,
     pub session: Option<Session>,
     pub busy: bool,
     pub ready: bool,
@@ -1404,7 +1356,6 @@ impl Model {
             organization_reference: None,
             organization_error: None,
             browser: crate::browser::BrowserOptions::default(),
-            state: SavedLibrary::default(),
             session: None,
             busy: false,
             ready: false,
@@ -1446,69 +1397,6 @@ pub enum LibraryReadiness {
     Ready,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ViewModel {
-    pub library_readiness: LibraryReadiness,
-    pub content_change_independent_providers: Vec<crate::domain::Provider>,
-    pub transfer_targets: Vec<crate::transfer_presentation::TransferTarget>,
-    pub move_sources:
-        std::collections::BTreeMap<String, Vec<crate::browser::GalleryDestinationKey>>,
-    pub import_notices: Vec<crate::external_import::ImportNotice>,
-    pub external_imports: Vec<crate::external_import::ImportJournal>,
-    pub metadata_restore_availability: Vec<crate::metadata::MetadataRestoreAvailability>,
-    pub metadata_operations: Vec<crate::metadata::MetadataRecord>,
-    pub ordinary_live_image_pending:
-        Vec<crate::immich_live_writes::ordinary_images::PairImagePending>,
-    pub ordinary_live_images: Vec<crate::immich_live_writes::ordinary_images::PairImageAccess>,
-    pub live_placement_cleanup: Option<crate::immich_live_writes::LivePlacementCleanup>,
-    pub ordinary_live_progress:
-        Option<crate::immich_live_writes::ordinary_runtime::OrdinaryLiveReadProgress>,
-    pub live_placement_candidates: Vec<crate::domain::AssetKey>,
-    pub ordinary_live_actions:
-        Vec<crate::immich_live_writes::ordinary_runtime::OrdinaryLivePairAction>,
-    pub live_placement_history: crate::immich_live_writes::LivePlacementHistory,
-    pub live_keep_prompt: Option<crate::immich_live_writes::LiveKeepPrompt>,
-    pub ordinary_live_pairs: Vec<crate::immich_live_writes::ordinary::PairPresentation>,
-    pub live_placement_prompt: Option<crate::immich_live_writes::LivePlacementPrompt>,
-    pub private_media_cleanup: Vec<crate::private_media_cleanup::PrivateMediaCleanupView>,
-    pub immich_live_resources: Option<crate::immich_live_resources::ImmichLiveResourcesView>,
-    pub ordinary_selected_presentation: Vec<crate::ordinary_selected::OrdinarySelectedPresentation>,
-    pub ordinary_selected_pending: Vec<crate::ordinary_selected::OrdinarySelectedImageRequest>,
-    pub ordinary_selected_images: Vec<crate::ordinary_selected::OrdinarySelectedImageAccess>,
-    pub ordinary_selected_generation: u64,
-    pub immich_archive_view: crate::immich_archive::ImmichArchiveView,
-    pub immich_archive_actions: Vec<crate::immich_archive::ImmichArchiveActionHint>,
-    pub ordinary_content_keys: Vec<crate::domain::AssetKey>,
-    pub private_content_revision: String,
-    pub immich_visibility_actions: Vec<crate::immich_visibility::ImmichVisibilityActionHint>,
-    pub immich_visibility_view: crate::immich_visibility::ImmichVisibilityView,
-    pub immich_locked_view: crate::immich_locked::ImmichLockedView,
-    pub protected_view: crate::protection::ProtectedView,
-    pub apple_visibility_hide_keys: Vec<crate::domain::AssetKey>,
-    pub preview_choices: std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>>,
-    pub remote_version: Option<crate::immich::Version>,
-    pub editing_targets: std::collections::BTreeMap<String, Vec<crate::editing::EditingTarget>>,
-    pub metadata_targets: std::collections::BTreeMap<String, Vec<crate::metadata::MetadataTarget>>,
-    pub preview_sources: std::collections::BTreeMap<String, crate::domain::AssetKey>,
-    pub media: std::collections::BTreeMap<String, crate::media::PlaybackKind>,
-    pub albums: Vec<crate::albums::AlbumView>,
-    pub organization: crate::organization::OrganizationView,
-    pub gallery_destinations: Vec<crate::browser::GalleryDestination>,
-    pub gallery_selection: crate::gallery_selection::GallerySelection,
-    pub browser: crate::browser::BrowserView,
-    pub state: crate::privacy::PublishedLibrary,
-    pub photos: Vec<UnifiedPhoto>,
-    pub apple_scan_preview: bool,
-    pub busy: bool,
-    pub status: String,
-    pub error: Option<String>,
-    pub server_version: Option<String>,
-    pub can_transfer: bool,
-    pub pending_apple_count: usize,
-    pub move_blockers: std::collections::BTreeMap<String, Vec<String>>,
-}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1575,7 +1463,11 @@ impl Suwop {
             });
         ShellView {
             browser: model.browser.clone(),
-            schema_version: model.state.schema_version,
+            schema_version: if model.ready {
+                crate::immich_live_writes::CURRENT_SCHEMA_VERSION
+            } else {
+                0
+            },
             edit_clipboard,
             private_content_revision: ordinary_revision(
                 model.session.as_ref().map(|s| s.scope.as_str()),
@@ -1616,7 +1508,7 @@ pub struct Suwop;
 impl crux_core::App for Suwop {
     type Event = Event;
     type Model = Model;
-    type ViewModel = ViewModel;
+    type ViewModel = ShellView;
     type Effect = Effect;
     fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
         if model.access.uncertain() {
@@ -1625,19 +1517,25 @@ impl crux_core::App for Suwop {
 
         let command = Self::reduce(event, model)
             .and(crate::immich_live_writes::ordinary_images::reconcile(model));
-        model.state.amazon_uploads.clear();
-        model.state.pending_uploads.clear();
-        model.state.upload_intents.clear();
         crate::organization_people::reconcile(model);
 
         command
     }
-    fn view(&self, model: &Model) -> ViewModel {
-        Self::library_view(model)
+    fn view(&self, model: &Model) -> ShellView {
+        Self::shell_view(model)
     }
 }
 impl Suwop {
     fn reduce(event: Event, model: &mut Model) -> Command<Effect, Event> {
+        let event = if let Event::ApplySelection { action } = event {
+            let Ok(event) = action.resolve(model) else {
+                model.error = Some("選択した写真を確認できません。一覧を更新してください。".into());
+                return Command::done();
+            };
+            event
+        } else {
+            event
+        };
         if crate::gallery_selection::update(&event, model) {
             return Command::done();
         }
@@ -1805,16 +1703,6 @@ impl Suwop {
             .and(crate::immich_locked::video::reconcile(model))
             .and(crate::immich_locked::live::reconcile(model))
     }
-    fn install_projection(model: &mut Model, mut state: SavedLibrary) {
-        if crate::journal_store::Revisions::default()
-            .project(&model.catalog, &mut state)
-            .is_err()
-        {
-            model.access.mark_uncertain();
-            state.snapshots.clear();
-        }
-        model.state = state;
-    }
     fn update_library(event: Event, model: &mut Model) -> Command<Effect, Event> {
         let admission = event.policy().ordinary_admission;
         if admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
@@ -1863,15 +1751,10 @@ impl Suwop {
                 Command::done()
             }
             Event::Progress {
-                mut state,
                 session,
                 status,
                 clear_count_progress,
             } => {
-                if model.changed_during_work {
-                    invalidate_apple(&mut state);
-                }
-                Self::install_projection(model, state);
                 if let Some(session) = session {
                     model.session = Some(session);
                 }
@@ -1880,19 +1763,13 @@ impl Suwop {
                 crate::protection::reconcile(model)
             }
             Event::Finished {
-                mut state,
+                ready,
                 session,
                 status,
                 error,
                 preview_to_select,
             } => {
-                if model.changed_during_work {
-                    invalidate_apple(&mut state);
-                }
-
-                model.ready =
-                    state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
-                Self::install_projection(model, state);
+                model.ready = ready;
                 model.session = session;
                 model.status = status;
                 model.error = error;
@@ -1910,7 +1787,6 @@ impl Suwop {
                 if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
                     model.error = Some(error);
                 }
-                invalidate_apple(&mut model.state);
                 model.apple_scan_preview = None;
                 model.changed_during_work = model.busy;
                 crate::protection::reconcile(model)
@@ -1933,18 +1809,7 @@ impl Suwop {
         let library = crate::workflow::Library {
             catalog: model.catalog.clone(),
             access: model.access.clone(),
-            state: SavedLibrary {
-                schema_version: if model.ready {
-                    crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-                } else {
-                    0
-                },
-                receipts: model.state.receipts.clone(),
-                snapshots: model.state.snapshots.clone(),
-                albums: model.state.albums.clone(),
-                trash: model.state.trash.clone(),
-                ..SavedLibrary::default()
-            },
+            ready: model.ready,
             session: model.session.clone(),
         };
         let apple_generation = model.apple_generation.clone();
@@ -1982,161 +1847,13 @@ impl Suwop {
                 return;
             }
             ctx.send_event(Event::Finished {
-                state: result.state,
+                ready: result.ready,
                 session: result.session,
                 status: result.status,
                 error: result.error,
                 preview_to_select: result.preview_to_select,
             });
         })
-    }
-    fn transfer_queries(
-        model: &Model,
-    ) -> (
-        std::collections::BTreeMap<String, Vec<String>>,
-        Vec<crate::transfer_presentation::TransferTarget>,
-    ) {
-        let session = crate::session::SessionSnapshot::from_model(model);
-        model
-            .catalog
-            .read(|tx| {
-                let receipts = crate::query::Receipts {
-                    after: None,
-                    limit: 100,
-                }
-                .read(tx, &session, 0)?;
-                let targets = crate::query::TransferTargets {}.read(tx, &session, 0)?;
-                Ok((
-                    receipts
-                        .into_iter()
-                        .filter(|r| {
-                            tx.receipt(&r.id).is_ok_and(|row| {
-                                row.is_some_and(|row| {
-                                    let keys = row
-                                        .value
-                                        .source
-                                        .iter()
-                                        .chain(&row.value.destination)
-                                        .map(|a| a.key.clone())
-                                        .collect::<Vec<_>>();
-                                    tx.fences(&keys).is_ok_and(|f| {
-                                        !f.iter().any(|(_, kind)| {
-                                            use suwop_catalog::fences::FenceKind;
-                                            matches!(
-                                                kind,
-                                                FenceKind::AppProtected
-                                                    | FenceKind::LiveHeld
-                                                    | FenceKind::ImmichVisibility
-                                            )
-                                        })
-                                    })
-                                })
-                            })
-                        })
-                        .map(|r| (r.id, r.move_blockers))
-                        .collect(),
-                    targets,
-                ))
-            })
-            .unwrap_or_default()
-    }
-    fn library_view(model: &Model) -> ViewModel {
-        let can_transfer = can_transfer(model);
-        let ordinary = crate::journal_store::published(model);
-        let (move_blockers, transfer_targets) = Self::transfer_queries(model);
-        let operation_public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
-        let public = paired_public_library(model, &ordinary, &operation_public);
-        let photos = crate::display_catalog::photos(&public.snapshots, &public.receipts);
-        let preview_choices = photo_preview_choices(model, &public, &photos);
-        let displayed_dates = displayed_dates(&preview_choices);
-        let (ordinary_content_keys, private_content_revision) =
-            ordinary_projection(model, &operation_public);
-        let descriptions = public_descriptions(model, &photos, &ordinary_content_keys);
-        let (status, error) = public_messages(model);
-        let metadata_operations = public_metadata(model, &ordinary_content_keys);
-        let gallery_destinations = crate::browser::gallery_destinations(&public);
-        let move_sources = crate::transfer_presentation::move_sources(&public, &photos);
-        ViewModel {
-            library_readiness: library_readiness(model),
-            content_change_independent_providers: vec![crate::domain::Provider::Immich],
-            transfer_targets,
-            move_sources,
-            apple_scan_preview: model.current_apple_scan_preview().is_some(),
-            import_notices: crate::external_import::history::notices(model, &ordinary_content_keys),
-            external_imports: public_imports(model, &ordinary_content_keys),
-            metadata_restore_availability: public_metadata_restore(model, &metadata_operations),
-            metadata_operations,
-            live_placement_cleanup: crate::immich_live_writes::runtime::cleanup(model),
-            ordinary_live_image_pending: crate::immich_live_writes::ordinary_images::pending(model),
-            ordinary_live_images: crate::immich_live_writes::ordinary_images::images(model),
-            ordinary_live_progress: crate::immich_live_writes::ordinary_runtime::progress(model),
-            live_placement_candidates: crate::immich_live_writes::runtime::history::candidates(
-                model,
-                &operation_public,
-            ),
-            ordinary_live_actions: crate::immich_live_writes::ordinary_runtime::actions(model),
-            live_placement_history: crate::immich_live_writes::runtime::history::view(model),
-            live_keep_prompt: crate::immich_live_writes::runtime::recovery::prompt(model),
-            ordinary_live_pairs: crate::immich_live_writes::ordinary_runtime::presentations(model),
-            live_placement_prompt: crate::immich_live_writes::runtime::prompt(model),
-            private_media_cleanup: crate::private_media_cleanup::projection(model),
-            ordinary_selected_presentation: crate::ordinary_selected::presentations(model),
-            ordinary_selected_images: crate::ordinary_selected::images(model),
-            ordinary_selected_pending: crate::ordinary_selected::pending(model),
-            ordinary_selected_generation: crate::ordinary_selected::generation(model),
-            organization: organization_view(model, &operation_public, &ordinary_content_keys),
-            gallery_destinations,
-            gallery_selection: crate::gallery_selection::reconcile(
-                &photos,
-                &ordinary_content_keys,
-                &crate::gallery_selection::projected_keys(model),
-            ),
-            ordinary_content_keys,
-            private_content_revision,
-            immich_archive_view: crate::immich_archive::view(model),
-            immich_archive_actions: crate::immich_archive::actions_for_public(
-                model,
-                &ordinary,
-                &operation_public,
-            ),
-            immich_visibility_actions: crate::immich_visibility::actions_for_public(
-                model,
-                &ordinary,
-                &operation_public,
-            ),
-            immich_visibility_view: crate::immich_visibility::view(model),
-            immich_live_resources: crate::immich_live_resources::view(model),
-            immich_locked_view: crate::immich_locked::view(model),
-            protected_view: crate::protection::view(model),
-            apple_visibility_hide_keys: apple_visibility_hide_keys(model, &ordinary),
-            remote_version: model.session.as_ref().map(|s| s.version.clone()),
-            editing_targets: public_editing_targets(model, &photos, &operation_public),
-            metadata_targets: public_metadata_targets(model, &photos, &operation_public),
-            preview_sources: public_preview_sources(&preview_choices),
-            preview_choices,
-            media: public_media(&photos),
-            albums: crate::albums::views_for_picker(
-                &public.albums,
-                &photos,
-                &public.snapshots,
-                model.album_candidate_key.as_ref(),
-            ),
-            browser: crate::browser::browse_with_descriptions(
-                &photos,
-                &model.browser,
-                &displayed_dates,
-                &descriptions,
-            ),
-            photos,
-            pending_apple_count: pending_apple_count(&public),
-            state: with_apple_visibility_availability(model, public),
-            busy: model.busy,
-            status,
-            error,
-            server_version: model.session.as_ref().map(|s| s.version.description()),
-            can_transfer,
-            move_blockers,
-        }
     }
 }
 fn library_readiness(model: &Model) -> LibraryReadiness {
@@ -2147,119 +1864,6 @@ fn library_readiness(model: &Model) -> LibraryReadiness {
     }
 }
 
-fn with_apple_visibility_availability(
-    model: &Model,
-    mut public: crate::privacy::PublishedLibrary,
-) -> crate::privacy::PublishedLibrary {
-    if model.write_gate().blocks(Gate::LibraryWorkflow) {
-        for record in &mut public.apple_visibility_operations {
-            record.can_inspect = false;
-            record.can_unhide = false;
-        }
-    }
-    public
-}
-
-fn public_metadata_restore(
-    model: &Model,
-    records: &[crate::metadata::MetadataRecord],
-) -> Vec<crate::metadata::MetadataRestoreAvailability> {
-    if model.write_gate().blocks(Gate::LibraryWorkflow) {
-        vec![]
-    } else {
-        crate::metadata::restore_availability(records)
-    }
-}
-
-fn public_metadata_targets(
-    model: &Model,
-    photos: &[UnifiedPhoto],
-    public: &crate::privacy::PublishedLibrary,
-) -> std::collections::BTreeMap<String, Vec<crate::metadata::MetadataTarget>> {
-    let access = crate::metadata::MetadataAccess::new(&public.snapshots);
-    let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
-    photos
-        .iter()
-        .map(|photo| {
-            let mut targets = access.targets(photo);
-            if blocked {
-                for target in &mut targets {
-                    target.can_remove_location = false;
-                    target
-                        .disabled_reason
-                        .get_or_insert_with(|| LIBRARY_UNCERTAIN.into());
-                }
-            }
-            (crate::browser::photo_id(photo), targets)
-        })
-        .collect()
-}
-
-fn public_preview_sources(
-    choices: &std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>>,
-) -> std::collections::BTreeMap<String, crate::domain::AssetKey> {
-    choices
-        .iter()
-        .filter_map(|(id, choices)| {
-            crate::media::selected_preview(choices).map(|key| (id.clone(), key))
-        })
-        .collect()
-}
-
-fn public_editing_targets(
-    model: &Model,
-    photos: &[UnifiedPhoto],
-    public: &crate::privacy::PublishedLibrary,
-) -> std::collections::BTreeMap<String, Vec<crate::editing::EditingTarget>> {
-    let access = crate::editing::EditingAccess::new(&public.snapshots, &model.roster().apple_scope);
-    let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
-    photos
-        .iter()
-        .map(|photo| {
-            let mut targets = access.targets(photo);
-            if blocked {
-                for target in &mut targets {
-                    target
-                        .disabled_reason
-                        .get_or_insert_with(|| LIBRARY_UNCERTAIN.into());
-                }
-            }
-            (crate::browser::photo_id(photo), targets)
-        })
-        .collect()
-}
-
-fn organization_view(
-    model: &Model,
-    public: &crate::privacy::PublishedLibrary,
-    keys: &[crate::domain::AssetKey],
-) -> crate::organization::OrganizationView {
-    let mut view = if model.organization_reference.is_some() {
-        crate::organization::project(
-            &public.snapshots,
-            keys,
-            model.organization_reference.as_ref(),
-            model.organization_error.as_ref(),
-        )
-    } else {
-        crate::organization::OrganizationView {
-            error: model.organization_error.clone(),
-            ..crate::organization::OrganizationView::default()
-        }
-    };
-    view.people = crate::organization_people::view(model);
-    view
-}
-
-fn pending_apple_count(public: &crate::privacy::PublishedLibrary) -> usize {
-    public
-        .snapshots
-        .iter()
-        .filter(|s| matches!(s.provider, Provider::Apple | Provider::Amazon))
-        .flat_map(|s| &s.assets)
-        .filter(|a| !a.fingerprints_complete())
-        .count()
-}
 fn public_messages(model: &Model) -> (String, Option<String>) {
     (
         model
@@ -2268,32 +1872,6 @@ fn public_messages(model: &Model) -> (String, Option<String>) {
             .unwrap_or_else(|| model.status.clone()),
         model.error.clone(),
     )
-}
-fn apple_visibility_hide_keys(
-    model: &Model,
-    ordinary: &SavedLibrary,
-) -> Vec<crate::domain::AssetKey> {
-    if model.ready && !model.busy && !model.write_gate().blocks(Gate::LibraryWorkflow) {
-        crate::apple_visibility::hide_keys(ordinary)
-    } else {
-        vec![]
-    }
-}
-fn displayed_dates(
-    previews: &std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>>,
-) -> std::collections::BTreeMap<String, Option<f64>> {
-    previews
-        .iter()
-        .map(|(id, choices)| {
-            (
-                id.clone(),
-                choices
-                    .iter()
-                    .find(|c| c.selected)
-                    .and_then(|c| c.captured_at),
-            )
-        })
-        .collect()
 }
 fn choose_preview(
     model: &mut Model,
@@ -2338,23 +1916,6 @@ fn update_preview_preferences(model: &mut Model, selected: Option<crate::domain:
         let _ = choose_preview(model, &key, &key);
     }
 }
-pub(crate) fn invalidate_apple(state: &mut SavedLibrary) {
-    for s in state
-        .albums
-        .iter_mut()
-        .filter(|s| s.provider == Provider::Apple)
-    {
-        s.access = ScanAccess::Unavailable;
-    }
-    for s in state
-        .snapshots
-        .iter_mut()
-        .filter(|s| s.provider == Provider::Apple)
-    {
-        s.access = ScanAccess::Unavailable;
-    }
-}
-
 pub async fn io<T: serde::de::DeserializeOwned>(
     ctx: &Context,
     op: ShellOperation,
@@ -2387,39 +1948,6 @@ pub(crate) fn ordinary_revision(scope: Option<&str>, generation: u64) -> String 
     ))
 }
 
-fn ordinary_projection(
-    model: &Model,
-    public: &crate::privacy::PublishedLibrary,
-) -> (Vec<crate::domain::AssetKey>, String) {
-    (
-        ordinary_keys(public),
-        ordinary_revision(
-            model.session.as_ref().map(|s| s.scope.as_str()),
-            model
-                .ordinary_generation
-                .load(std::sync::atomic::Ordering::SeqCst),
-        ),
-    )
-}
-fn ordinary_keys(public: &crate::privacy::PublishedLibrary) -> Vec<crate::domain::AssetKey> {
-    let keys: Vec<_> = public
-        .snapshots
-        .iter()
-        .filter(|snapshot| snapshot.access != crate::domain::ScanAccess::Unavailable)
-        .flat_map(|snapshot| {
-            snapshot
-                .assets
-                .iter()
-                .filter(|asset| asset.content_visible())
-                .map(|asset| asset.key.clone())
-        })
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-
-    keys
-}
-
 fn can_transfer(model: &Model) -> bool {
     let roster = model.roster();
     model.ready
@@ -2429,128 +1957,4 @@ fn can_transfer(model: &Model) -> bool {
             || roster.amazon_connection.is_some())
         && !model.busy
         && !model.write_gate().blocks(Gate::LibraryWorkflow)
-}
-
-fn paired_public_library(
-    model: &Model,
-    ordinary: &SavedLibrary,
-    operation_public: &crate::privacy::PublishedLibrary,
-) -> crate::privacy::PublishedLibrary {
-    let mut public =
-        crate::ordinary_selected::public_library_from(model, ordinary, operation_public.clone());
-    // Fresh pair proofs extend display only. Operation permissions continue
-    // to use canonical operation_public and its historical mutation fences.
-    for asset in crate::immich_live_writes::ordinary_runtime::assets(model) {
-        if let Some(snapshot) = public.snapshots.iter_mut().find(|snapshot| {
-            snapshot.provider == asset.key.provider
-                && snapshot.scope == asset.key.scope
-                && snapshot.access == crate::domain::ScanAccess::Full
-        }) {
-            snapshot.assets.retain(|prior| prior.key != asset.key);
-            snapshot.assets.push(asset);
-        }
-    }
-    public
-}
-
-fn public_media(
-    photos: &[UnifiedPhoto],
-) -> std::collections::BTreeMap<String, crate::media::PlaybackKind> {
-    photos
-        .iter()
-        .filter_map(|photo| {
-            crate::media::kind(photo).map(|kind| (crate::browser::photo_id(photo), kind))
-        })
-        .collect()
-}
-
-fn preview_keys(
-    tx: &suwop_catalog::ReadTx<'_>,
-) -> Result<Vec<crate::domain::AssetKey>, suwop_catalog::StoreError> {
-    tx.preview_keys()
-}
-fn photo_preview_choices(
-    model: &Model,
-    public: &crate::privacy::PublishedLibrary,
-    photos: &[UnifiedPhoto],
-) -> std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>> {
-    let preview_access =
-        crate::media::PreviewAccess::with_connections(public, model.session.as_ref());
-    let preferences = model.catalog.read(preview_keys).unwrap_or_default();
-    let choices: std::collections::BTreeMap<_, _> = photos
-        .iter()
-        .map(|p| {
-            (
-                crate::browser::photo_id(p),
-                preview_access.choices(p, &preferences),
-            )
-        })
-        .collect();
-    choices
-}
-
-fn public_descriptions(
-    model: &Model,
-    photos: &[UnifiedPhoto],
-    ordinary_content_keys: &[crate::domain::AssetKey],
-) -> std::collections::BTreeMap<String, String> {
-    let records = crate::journal_store::metadata(model);
-    let ordinary_content_keys: std::collections::BTreeSet<_> =
-        ordinary_content_keys.iter().collect();
-    photos
-        .iter()
-        .map(|photo| {
-            let text = photo
-                .assets
-                .iter()
-                .filter(|asset| ordinary_content_keys.contains(&asset.key))
-                .filter_map(|asset| crate::metadata::description_for(&asset.key, &records))
-                .collect::<Vec<_>>()
-                .join(" ");
-            (crate::browser::photo_id(photo), text)
-        })
-        .collect()
-}
-
-fn public_imports(
-    model: &Model,
-    ordinary_content_keys: &[crate::domain::AssetKey],
-) -> Vec<crate::external_import::ImportJournal> {
-    crate::journal_store::imports(model)
-        .iter()
-        .filter(|record| {
-            let scope_valid = match record.destination {
-                Provider::Apple => record.destination_scope == model.roster().apple_scope,
-                Provider::Immich => model
-                    .session
-                    .as_ref()
-                    .is_some_and(|session| session.scope == record.destination_scope),
-                Provider::Amazon => false,
-            };
-            scope_valid
-                && record
-                    .source_keys
-                    .iter()
-                    .chain(&record.destination_keys)
-                    .all(|key| ordinary_content_keys.contains(key))
-        })
-        .cloned()
-        .collect()
-}
-
-fn public_metadata(
-    model: &Model,
-    ordinary_content_keys: &[crate::domain::AssetKey],
-) -> Vec<crate::metadata::MetadataRecord> {
-    crate::journal_store::metadata(model)
-        .iter()
-        .filter(|record| {
-            !record.keys.is_empty()
-                && record
-                    .keys
-                    .iter()
-                    .all(|key| ordinary_content_keys.contains(key))
-        })
-        .cloned()
-        .collect()
 }
