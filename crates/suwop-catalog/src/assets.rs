@@ -245,7 +245,7 @@ impl WriteTx<'_> {
                     }
                 }
                 let pk = self.store(scope, &fresh, hash, duplicate)?;
-                self.refresh_eligibility(pk)?;
+                self.recount(pk, &fresh)?;
                 report.changed += 1;
                 pk
             };
@@ -356,10 +356,9 @@ impl WriteTx<'_> {
              AND EXISTS(SELECT 1
              FROM scope s
              WHERE s.id=asset.scope_id
-             AND (s.provider<>0 OR (apple_visibility=1
-             AND s.name=(SELECT json_extract(body,'$')
+             AND (s.provider<>0 OR s.name=(SELECT json_extract(body,'$')
              FROM kv
-             WHERE key='apple.scope'))))
+             WHERE key='apple.scope')))
              WHERE pk=?",
             )?
             .execute([pk])?;
@@ -387,9 +386,13 @@ impl WriteTx<'_> {
              AND asset_pk=?1",
             )?
             .execute([pk])?;
-        self.db
-            .prepare_cached("DELETE FROM asset WHERE pk=?")?
-            .execute([pk])?;
+        let id: Option<String> = self
+            .db
+            .prepare_cached("DELETE FROM asset WHERE pk=? RETURNING analysis_id")?
+            .query_row([pk], |r| r.get(0))?;
+        if let Some(id) = id {
+            self.obsolete(&id)?;
+        }
         Ok(())
     }
 }

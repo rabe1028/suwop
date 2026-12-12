@@ -10,6 +10,7 @@ pub struct WriteTx<'a> {
     pub(crate) dirty: Dirty,
     pub(crate) changes: ChangeSet,
     pub(crate) apple_ok: bool,
+    pub(crate) live: crate::journal::LiveWrites,
 }
 #[derive(Debug)]
 pub struct Committed<T> {

@@ -95,6 +95,8 @@ CREATE TABLE fence (
 	satisfied INTEGER NOT NULL DEFAULT 1,
 	PRIMARY KEY(provider, scope, native_id, kind, owner)
 ) WITHOUT ROWID;
+CREATE INDEX fence_session ON fence(session) WHERE session=1;
+CREATE INDEX fence_record ON fence(owner);
 CREATE INDEX fence_owner ON fence(kind, owner);
 
 CREATE TABLE receipt (
@@ -103,7 +105,7 @@ CREATE TABLE receipt (
 	destination_provider INTEGER NOT NULL, destination_scope TEXT NOT NULL,
 	rev INTEGER NOT NULL DEFAULT 1,
 	attempt_id BLOB UNIQUE,
-	body TEXT NOT NULL
+	body TEXT NOT NULL, CHECK(phase NOT IN (0,2) OR length(attempt_id)=16 AND attempt_id IS NOT NULL)
 ) WITHOUT ROWID;
 CREATE INDEX receipt_open ON receipt(phase) WHERE phase IN (0, 2, 4);
 CREATE INDEX receipt_recent ON receipt(created_at, id);
@@ -122,13 +124,16 @@ CREATE TABLE journal (
 	ordinal INTEGER NOT NULL,
 	phase INTEGER NOT NULL,
 	rev INTEGER NOT NULL DEFAULT 1,
-	attempt_id BLOB UNIQUE,
+	attempt_id BLOB UNIQUE NOT NULL CHECK(length(attempt_id)=16),
 	body TEXT NOT NULL,
+	recovery_phase INTEGER, recovery_body TEXT,
 	PRIMARY KEY(family, id)
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX journal_order ON journal(family, ordinal);
+CREATE INDEX journal_active ON journal(family,phase) WHERE recovery_phase IS NOT NULL;
 CREATE INDEX journal_phase ON journal(family, phase);
 CREATE TABLE journal_name (name TEXT PRIMARY KEY, family INTEGER NOT NULL, id TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX journal_names ON journal_name(family,id);
 CREATE TABLE journal_ref (family INTEGER NOT NULL, id TEXT NOT NULL, kind INTEGER NOT NULL, target TEXT NOT NULL,
 	PRIMARY KEY(family, id, kind, target)) WITHOUT ROWID;
 CREATE INDEX journal_ref_target ON journal_ref(target, kind);

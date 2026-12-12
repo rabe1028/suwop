@@ -28,11 +28,11 @@ pub use interaction::{
 };
 pub use runtime::LivePlacementCleanup;
 pub mod readback;
-mod references;
+pub(crate) mod references;
 #[cfg(test)]
 mod tests;
-mod transitions;
-mod validate;
+pub(crate) mod transitions;
+pub(crate) mod validate;
 
 pub use digest::{
     closure_digest, intent_digest, legacy_record_digest, post_digest, reconciliation_digest,

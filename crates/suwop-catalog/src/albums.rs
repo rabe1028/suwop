@@ -1,0 +1,83 @@
+use crate::{ReadTx, Result, ScopeId, WriteTx, model::ScanAccess};
+use rusqlite::params;
+use serde::{Serialize, de::DeserializeOwned};
+impl WriteTx<'_> {
+    pub fn put_album_scope<T: Serialize>(
+        &mut self,
+        scope: ScopeId,
+        access: ScanAccess,
+        collections: &T,
+    ) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO album_scope VALUES(?,?,?)",
+            params![scope.0, access as i64, serde_json::to_string(collections)?],
+        )?;
+        self.db
+            .execute("DELETE FROM album WHERE scope_id=?", [scope.0])?;
+        Ok(())
+    }
+    pub fn put_album<T: Serialize>(
+        &mut self,
+        scope: ScopeId,
+        id: &str,
+        ordinal: i64,
+        title: &str,
+        body: &T,
+    ) -> Result<i64> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO album(scope_id, native_id, ordinal, title, body)
+             VALUES(?, ?, ?, ?, ?)",
+            params![scope.0, id, ordinal, title, serde_json::to_string(body)?],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+    pub fn put_members(&mut self, album: i64, offset: i64, ids: &[String]) -> Result<()> {
+        for (index, id) in ids.iter().enumerate() {
+            self.db
+                .prepare_cached("INSERT OR REPLACE INTO album_member VALUES(?,?,?)")?
+                .execute(params![
+                    album,
+                    offset
+                        .checked_add(i64::try_from(index).map_err(|_| crate::StoreError::Invalid)?)
+                        .ok_or(crate::StoreError::Invalid)?,
+                    id
+                ])?;
+        }
+        Ok(())
+    }
+}
+impl ReadTx<'_> {
+    pub fn album<T: DeserializeOwned>(&self, scope: ScopeId, id: &str) -> Result<T> {
+        Ok(serde_json::from_str(&self.db.query_row(
+            "SELECT body FROM album WHERE scope_id=? AND native_id=?",
+            params![scope.0, id],
+            |r| r.get::<_, String>(0),
+        )?)?)
+    }
+    pub fn members(&self, album: i64, offset: i64) -> Result<Vec<String>> {
+        Ok(self
+            .db
+            .prepare(
+                "SELECT native_id FROM album_member
+             WHERE album_id=? AND ordinal>=? ORDER BY ordinal LIMIT 512",
+            )?
+            .query_map(params![album, offset], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
+impl ReadTx<'_> {
+    pub fn album_scope<T: DeserializeOwned>(&self, scope: ScopeId) -> Result<(ScanAccess, T)> {
+        let (access, body) = self.db.query_row(
+            "SELECT access,collections FROM album_scope WHERE scope_id=?",
+            [scope.0],
+            |r| Ok((r.get::<_, u8>(0)?, r.get::<_, String>(1)?)),
+        )?;
+        let access = match access {
+            0 => ScanAccess::Full,
+            1 => ScanAccess::Limited,
+            2 => ScanAccess::Unavailable,
+            _ => return Err(crate::StoreError::Invalid),
+        };
+        Ok((access, serde_json::from_str(&body)?))
+    }
+}

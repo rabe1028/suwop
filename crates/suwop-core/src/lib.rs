@@ -50,5 +50,6 @@ pub mod organization;
 pub mod gallery_selection;
 pub mod organization_people;
 
+pub mod journal_records;
 #[cfg(feature = "test-support")]
 pub mod synthetic;
