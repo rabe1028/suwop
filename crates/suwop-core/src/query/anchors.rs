@@ -47,7 +47,7 @@ pub struct AnchorReply {
 }
 use super::{
     AlbumKey, AssetKey, BrowserOptions, Cursor, GalleryDestinationKey, Grouping, PhotoPosition,
-    Provider, ReadTx, Result, SessionSnapshot, bounded, gallery, masks,
+    Provider, ReadTx, Result, SessionSnapshot, bounded, gallery,
 };
 
 impl CollectionPage {
@@ -89,13 +89,14 @@ impl AlbumMembers {
         let Some(row) = tx
             .albums_page(
                 s.apple_ok,
-                masks(tx, s)?.1,
+                super::albums::access(tx, s)?,
                 (0, 0),
                 1,
                 Some((k.provider, &k.scope, &k.album_id)),
                 None,
             )?
             .pop()
+            .filter(|r| r.readable)
         else {
             return Ok(vec![]);
         };

@@ -10,6 +10,7 @@ use suwop_core::{
 type Test = Result<(), Box<dyn std::error::Error>>;
 fn session() -> SessionSnapshot {
     SessionSnapshot {
+        albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
         current: 7,
         full: 7,
         ready: true,
@@ -73,6 +74,37 @@ pub(super) fn page(
         Ok(rows)
     })
 }
+fn check_album_access(c: &Catalog) -> Test {
+    let unverified = SessionSnapshot {
+        albums: std::sync::Arc::default(),
+        ..session()
+    };
+    for picker in [false, true] {
+        assert!(page(c, &unverified, album_spec(picker))?.tiles.is_empty());
+    }
+    c.read(|tx| {
+        let albums = Albums {
+            after: None,
+            limit: 1,
+        }
+        .read(tx, &unverified, 0)?;
+        assert_eq!(albums[0].title, "One");
+        assert!(!albums[0].permissions.add);
+        assert_eq!(
+            PhotoDetail { id: 1 }.read(tx, &unverified, 0)?.albums,
+            [] as [AlbumKey; 0]
+        );
+        Ok(())
+    })?;
+    let limited = SessionSnapshot {
+        albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Limited)].into(),
+        ..session()
+    };
+    assert_eq!(page(c, &limited, album_spec(false))?.tiles.len(), 2);
+    assert!(page(c, &limited, album_spec(true))?.tiles.is_empty());
+    Ok(())
+}
+
 #[test]
 fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
     let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
@@ -102,6 +134,7 @@ fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
         tx.put_members(album, 0, &[ids[1].clone(), ids[0].clone()])?;
         tx.seed_hits(4)
     })?;
+    check_album_access(&c)?;
     let s = session();
     let rows = page(&c, &s, album_spec(true))?;
     assert_eq!(rows.tiles.len(), 2);

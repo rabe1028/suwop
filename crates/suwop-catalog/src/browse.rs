@@ -519,6 +519,20 @@ pub enum AlbumWindow {
     Candidates { album: i64, scope: i64 },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct AlbumAccess {
+    pub readable: u64,
+    pub editable: u64,
+    pub full: u64,
+}
+impl AlbumAccess {
+    pub const CANONICAL: Self = Self {
+        readable: u64::MAX,
+        editable: u64::MAX,
+        full: u64::MAX,
+    };
+}
+
 #[derive(Debug)]
 pub struct AlbumRow {
     pub id: i64,
@@ -529,6 +543,8 @@ pub struct AlbumRow {
     pub provider: Provider,
     pub name: String,
     pub permissions: String,
+    pub readable: bool,
+    pub editable: bool,
     pub full: bool,
 }
 
@@ -578,16 +594,17 @@ impl ReadTx<'_> {
     pub fn albums_page(
         &self,
         open: bool,
-        full: u64,
+        access: AlbumAccess,
         after: (i64, i64),
         limit: u32,
         key: Option<(Provider, &str, &str)>,
         photo: Option<i64>,
     ) -> Result<Vec<AlbumRow>> {
-        let mut stmt=self.db.prepare_cached("SELECT b.id,b.scope_id,b.ordinal,b.title,b.native_id,s.provider,s.name,coalesce(json_extract(b.body,'$.permissions'),b.body),s.bit,t.access
+        let mut stmt=self.db.prepare_cached("SELECT b.id,b.scope_id,b.ordinal,b.title,b.native_id,s.provider,s.name,coalesce(json_extract(b.body,'$.permissions'),b.body),s.bit,t.access,
+ (t.access IN (0,1) AND (?9 & (1 << s.bit))<>0) AS readable
  FROM album b JOIN scope s ON b.scope_id=s.id JOIN album_scope t ON t.scope_id=s.id
- WHERE (? OR s.provider<>0) AND (b.scope_id,b.ordinal)>(?,?) AND (?4 IS NULL OR (s.provider,s.name,b.native_id)=(?4,?5,?6))
- AND (?7 IS NULL OR EXISTS(SELECT 1 FROM asset a INDEXED BY asset_photo CROSS JOIN album_member m INDEXED BY album_member_asset ON m.native_id=a.native_id AND m.album_id=b.id WHERE a.scope_id=b.scope_id AND a.photo_id=?7))
+ WHERE (?1 OR s.provider<>0) AND (b.scope_id,b.ordinal)>(?2,?3) AND (?4 IS NULL OR (s.provider,s.name,b.native_id)=(?4,?5,?6))
+ AND (?7 IS NULL OR (readable AND EXISTS(SELECT 1 FROM asset a INDEXED BY asset_photo CROSS JOIN album_member m INDEXED BY album_member_asset ON m.native_id=a.native_id AND m.album_id=b.id WHERE a.scope_id=b.scope_id AND a.photo_id=?7)))
  ORDER BY b.scope_id,b.ordinal LIMIT ?8")?;
         let mut rows = stmt.query(params![
             open,
@@ -597,7 +614,8 @@ impl ReadTx<'_> {
             key.map(|v| v.1),
             key.map(|v| v.2),
             photo,
-            limit
+            limit,
+            access.readable.cast_signed()
         ])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
@@ -610,7 +628,10 @@ impl ReadTx<'_> {
                 provider: assets::provider(r.get(5)?)?,
                 name: r.get(6)?,
                 permissions: r.get(7)?,
-                full: r.get::<_, u8>(9)? == 0 && full & (1 << r.get::<_, u32>(8)?) != 0,
+                readable: r.get(10)?,
+                editable: r.get::<_, u8>(9)? == 0
+                    && access.editable & (1 << r.get::<_, u32>(8)?) != 0,
+                full: r.get::<_, u8>(9)? == 0 && access.full & (1 << r.get::<_, u32>(8)?) != 0,
             });
         }
         Ok(out)

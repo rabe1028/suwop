@@ -262,6 +262,7 @@ pub fn performance(
             })?;
         }
         *reader.session.write().map_err(|_| StoreError::Storage)? = Arc::new(SessionSnapshot {
+            albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
             apple_ok: true,
             current: 1,
             full: 1,
@@ -767,12 +768,13 @@ pub(crate) fn metrics(
     assets: &[suwop_catalog::model::StoredAsset],
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     use serde_json::json;
-    use suwop_catalog::model::Provider;
+    use suwop_catalog::model::{Provider, ScanAccess};
     use suwop_core::{browser::BrowserOptions, query::WindowSource};
     seed_queries(c, assets)?;
     let session = SessionSnapshot {
         current: 7,
         full: 7,
+        albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
         apple_ok: true,
         ready: true,
         ..Default::default()

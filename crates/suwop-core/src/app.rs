@@ -1786,6 +1786,7 @@ impl Suwop {
                 model
                     .apple_generation
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                model.access.revoke_albums(Some(Provider::Apple), None);
                 if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
                     model.error = Some(error);
                 }

@@ -41,7 +41,18 @@ pub enum WindowSource {
     Album(AlbumKey),
     AlbumCandidates(AlbumKey),
 }
-use suwop_catalog::browse::{AlbumRow, AlbumWindow};
+use suwop_catalog::browse::{AlbumAccess, AlbumRow, AlbumWindow};
+
+pub(super) fn access(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<AlbumAccess> {
+    let (current, full) = masks(tx, s)?;
+    let (albums, editable) = tx.access_masks(&s.albums)?;
+    Ok(AlbumAccess {
+        readable: current & albums,
+        editable,
+        full: full & editable,
+    })
+}
+
 pub(super) fn key(row: &AlbumRow) -> AlbumKey {
     AlbumKey {
         provider: row.provider,
@@ -52,16 +63,15 @@ pub(super) fn key(row: &AlbumRow) -> AlbumKey {
 pub(super) fn resolve(
     tx: &ReadTx<'_>,
     source: Option<&WindowSource>,
-    full: u64,
-    open: bool,
+    s: &SessionSnapshot,
 ) -> Result<Option<AlbumWindow>> {
     let Some(WindowSource::Album(k) | WindowSource::AlbumCandidates(k)) = source else {
         return Ok(None);
     };
     let Some(row) = tx
         .albums_page(
-            open,
-            full,
+            s.apple_ok,
+            access(tx, s)?,
             (0, 0),
             1,
             Some((k.provider, &k.scope, &k.album_id)),
@@ -71,7 +81,9 @@ pub(super) fn resolve(
     else {
         return Ok(Some(AlbumWindow::Empty));
     };
-    Ok(Some(if matches!(source, Some(WindowSource::Album(_))) {
+    Ok(Some(if !row.readable {
+        AlbumWindow::Empty
+    } else if matches!(source, Some(WindowSource::Album(_))) {
         AlbumWindow::Members(row.id)
     } else if row.full && serde_json::from_str::<AlbumPermissions>(&row.permissions)?.add {
         AlbumWindow::Candidates {
@@ -92,10 +104,14 @@ impl Albums {
         bounded(self.limit, 200)?;
         let b = gallery::browse(tx, s, &BrowserOptions::default(), Grouping::All)?;
         let after = self.after.as_ref().map_or((0, 0), |v| (v.scope, v.ordinal));
-        tx.albums_page(s.apple_ok, masks(tx, s)?.1, after, self.limit, None, None)?
+        tx.albums_page(s.apple_ok, access(tx, s)?, after, self.limit, None, None)?
             .into_iter()
             .map(|row| {
-                let (visible_count, id) = tx.album_stats(row.id)?;
+                let (visible_count, id) = if row.readable {
+                    tx.album_stats(row.id)?
+                } else {
+                    (0, None)
+                };
                 let cover = b
                     .tiles(id.as_slice())?
                     .pop()
@@ -107,7 +123,11 @@ impl Albums {
                     },
                     key: key(&row),
                     title: row.title,
-                    permissions: serde_json::from_str(&row.permissions)?,
+                    permissions: if row.editable {
+                        serde_json::from_str(&row.permissions)?
+                    } else {
+                        AlbumPermissions::default()
+                    },
                     visible_count,
                     full_access: row.full,
                     cover,

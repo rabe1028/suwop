@@ -186,6 +186,13 @@ impl Shell {
     }
     fn respond(&mut self, op: &ShellOperation) -> Result<Value, String> {
         match op {
+            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(
+                super::fixtures::full_snapshot(Provider::Apple, scope.clone(), 1.0),
+            )
+            .map_err(|_| "scan".into()),
+            ShellOperation::AppleAlbums { scope } => {
+                Ok(json!({"provider":"apple","scope":scope,"albums":[],"access":"full"}))
+            }
             ShellOperation::CapturePrivateMediaKey { key, .. } => {
                 self.captures.push(key.clone());
                 Ok(Value::Null)
@@ -339,6 +346,16 @@ impl Shell {
                 self.ordinary_reads += 1;
                 Ok(json!({"status":403,"body":null}))
             }
+            request
+                if request.headers.contains_key("x-api-key") && self.ordinary_asset.is_some() =>
+            {
+                let path = request
+                    .url
+                    .strip_prefix("https://fixture.example/api/")
+                    .ok_or("ordinary endpoint")?;
+                let body = self.ordinary_page(path, request)?;
+                Ok(json!({"status":200,"body":body}))
+            }
             request => self.http(request),
         }
     }
@@ -361,6 +378,28 @@ impl Shell {
             .versions
             .pop_front()
             .unwrap_or_else(|| json!({"major":3,"minor":3,"patch":3,"prerelease":null})))
+    }
+    fn ordinary_page(
+        &self,
+        path: &str,
+        request: &suwop_core::immich::HttpRequest,
+    ) -> Result<Value, String> {
+        let album = json!({"id":NEXT,"albumName":"Trip","ownerId":OWNER});
+        let body = match path {
+            "albums" => json!([album]),
+            _ if path == format!("albums/{NEXT}") => album,
+            "search/metadata" => {
+                let removed = self.writes > 0
+                    && request
+                        .body
+                        .as_ref()
+                        .is_some_and(|b| b["filter"]["albumIds"].is_object());
+                let items = if removed { vec![] } else { vec![asset()] };
+                json!({"assets":{"items":items,"nextCursor":null}})
+            }
+            _ => return Err("unexpected ordinary request".into()),
+        };
+        Ok(body)
     }
     fn http(&mut self, request: &suwop_core::immich::HttpRequest) -> Result<Value, String> {
         let path = request
@@ -800,6 +839,55 @@ fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() 
     }
     Ok(())
 }
+#[test]
+fn album_membership_needs_verification_after_unlock() -> Result<(), String> {
+    use suwop_core::{domain::ScanAccess, immich_visibility::ImmichVisibility};
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    model.session.as_mut().ok_or("session")?.version = Version {
+        major: 3,
+        minor: 3,
+        patch: 3,
+    };
+    let c = TestCore::new_with(TestApp, model);
+    let mut shell = Shell {
+        confirmed: true,
+        ordinary_asset: Some(asset()),
+        ..Shell::default()
+    };
+    let scan = || Event::Refresh {
+        permission: false,
+        now: 1_800_000_000.0,
+    };
+    shell.run(&c, scan())?;
+    shell.run(&c, Event::RefreshAlbums)?;
+    let album = || {
+        c.view()
+            .albums
+            .into_iter()
+            .find(|a| a.album.key.album_id == NEXT)
+            .ok_or("album")
+    };
+    assert_eq!(album()?.album.members, [key()]);
+    shell.run(&c, open(GRANT))?;
+    shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
+    shell.pages = Some([locked_page()].into());
+    shell.run(&c, open(NEXT))?;
+    let mut restore = prepare(NEXT, ImmichVisibility::Timeline);
+    if let Event::PrepareImmichVisibility { grant_id, .. } = &mut restore {
+        *grant_id = NEXT.into();
+    }
+    shell.run(&c, restore)?;
+    assert_eq!(shell.writes, 2);
+    shell.run(&c, scan())?;
+    assert!(c.view().ordinary_content_keys.contains(&key()));
+    assert_eq!(album()?.album.members, [] as [AssetKey; 0]);
+    assert_eq!(album()?.access, ScanAccess::Unavailable);
+    shell.run(&c, Event::RefreshAlbums)?;
+    assert_eq!(album()?.access, ScanAccess::Full);
+    assert_eq!(album()?.album.members, [] as [AssetKey; 0]);
+    Ok(())
+}
+
 #[test]
 fn durable_unknown_precedes_one_write_and_anonymous_history() -> Result<(), String> {
     use suwop_core::immich_visibility::{AlbumMembershipObservation, ImmichVisibility};

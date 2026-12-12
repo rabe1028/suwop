@@ -246,25 +246,26 @@ fn check_pages(
                 .iter()
                 .any(|d| &d.key == destination && d.label.as_deref() == Some("Family"))
         );
-        assert_eq!(
-            (Albums {
-                after: None,
-                limit: 10
-            })
-            .read(tx, &s, 0)?[0]
-                .visible_count,
-            1
-        );
-        assert_eq!(
-            (AlbumMembers {
-                key: key.clone(),
-                after: None,
-                limit: 10
-            })
-            .read(tx, &s, 0)?[0]
-                .ordinal,
-            512
-        );
+        let albums = Albums {
+            after: None,
+            limit: 10,
+        }
+        .read(tx, &s, 0)?;
+        assert_eq!(albums[0].key, *key);
+        assert_eq!(albums[0].visible_count, u32::from(!reopened));
+        assert_eq!(albums[0].cover.is_some(), !reopened);
+        assert_eq!(albums[0].full_access, !reopened);
+        let members = AlbumMembers {
+            key: key.clone(),
+            after: None,
+            limit: 10,
+        }
+        .read(tx, &s, 0)?;
+        if reopened {
+            assert!(members.is_empty());
+        } else {
+            assert_eq!(members[0].ordinal, 512);
+        }
         assert_eq!(
             (CollectionPage {
                 scope: GalleryDestinationKey {
@@ -297,6 +298,40 @@ fn check_pages(
         assert_eq!(trash[0].verified, !reopened);
         Ok(())
     })
+}
+
+#[test]
+fn apple_change_requires_a_new_album_read_even_after_asset_access_returns()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut lib = TestLibrary::new()?;
+    let mut apple = super::common::asset(Provider::Apple, false);
+    apple.key = super::albums::photo_key();
+    let snapshot = super::common::snapshot(apple.clone(), suwop_core::domain::ScanAccess::Full);
+    lib.catalog.write(|tx| {
+        let id = tx.scope(Provider::Apple, "apple")?;
+        tx.upsert_assets(id, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
+        tx.set_apple_gate(true)
+    })?;
+    lib.model.access.grant(&snapshot);
+    let key = load_albums(&mut lib, &apple)?;
+    let members = |lib: &TestLibrary| {
+        let session = SessionSnapshot::from_model(&lib.model);
+        lib.catalog.read(|tx| {
+            AlbumMembers {
+                key: key.clone(),
+                after: None,
+                limit: 1,
+            }
+            .read(tx, &session, 0)
+        })
+    };
+    assert_eq!(members(&lib)?[0].key, apple.key);
+    lib.run(Event::AppleChanged, |_, _| Err("unexpected effect".into()))?;
+    lib.model.access.grant(&snapshot);
+    assert!(members(&lib)?.is_empty());
+    load_albums(&mut lib, &apple)?;
+    assert_eq!(members(&lib)?[0].key, apple.key);
+    Ok(())
 }
 
 #[test]

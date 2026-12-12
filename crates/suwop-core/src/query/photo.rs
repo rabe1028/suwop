@@ -1,7 +1,7 @@
 use super::{
     AlbumKey, AssetKey, BrowserOptions, Cursor, GalleryDestinationKey, Grouping, PhotoTile,
     PhotoTiles, PlaybackKind, Presence, ReadTx, Result, SessionSnapshot, StoreError, StoredAsset,
-    albums, gallery, library, masks,
+    albums, gallery, library,
 };
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -136,7 +136,7 @@ impl PhotoDetail {
         }
         let albums = tx.albums_page(
             s.apple_ok,
-            masks(tx, s)?.1,
+            albums::access(tx, s)?,
             (0, 0),
             201,
             None,

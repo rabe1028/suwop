@@ -12,7 +12,8 @@ pub struct SessionSnapshot {
     pub full: u64,
     pub apple_ok: bool,
     pub immich: Option<(String, Version)>,
-    pub roster: Arc<Vec<(Provider, String, ScanAccess)>>,
+    pub roster: Arc<Roster>,
+    pub albums: Arc<Roster>,
     pub busy: bool,
     pub ready: bool,
     pub generations: [u64; 5],
@@ -37,6 +38,7 @@ impl SessionSnapshot {
             apple_ok,
             verified_trash: model.access.verified_trash(),
             roster,
+            albums: model.access.albums(),
             immich: model
                 .session
                 .as_ref()
@@ -77,7 +79,21 @@ pub struct SessionAccess(
     Arc<std::sync::atomic::AtomicBool>,
     Arc<std::sync::Mutex<Option<String>>>,
     Arc<std::sync::Mutex<Option<crate::workflow::roster::Roster>>>,
+    Arc<std::sync::Mutex<Arc<Roster>>>,
 );
+
+fn grant_scope(
+    roster: &std::sync::Mutex<Arc<Roster>>,
+    provider: Provider,
+    scope: &str,
+    access: ScanAccess,
+) {
+    if let Ok(mut roster) = roster.lock() {
+        let rows = Arc::make_mut(&mut roster);
+        rows.retain(|(p, name, _)| *p != provider || name != scope);
+        rows.push((provider, scope.to_owned(), access));
+    }
+}
 
 impl SessionAccess {
     pub(crate) fn acknowledge(&self, roster: &crate::workflow::roster::Roster) {
@@ -104,10 +120,35 @@ impl SessionAccess {
     }
 
     pub fn grant(&self, snapshot: &crate::domain::LibrarySnapshot) {
-        if let Ok(mut roster) = self.0.lock() {
-            let rows = Arc::make_mut(&mut roster);
-            rows.retain(|(p, name, _)| *p != snapshot.provider || *name != snapshot.scope);
-            rows.push((snapshot.provider, snapshot.scope.clone(), snapshot.access));
+        grant_scope(&self.0, snapshot.provider, &snapshot.scope, snapshot.access);
+    }
+
+    fn albums(&self) -> Arc<Roster> {
+        self.4.lock().map_or_default(|v| v.clone())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn album_access(&self, provider: Provider, scope: &str, stored: ScanAccess) -> ScanAccess {
+        if self
+            .albums()
+            .iter()
+            .any(|(p, name, level)| *p == provider && name == scope && *level == stored)
+        {
+            stored
+        } else {
+            ScanAccess::Unavailable
+        }
+    }
+
+    pub(crate) fn grant_albums(&self, snapshot: &crate::albums::AlbumSnapshot) {
+        grant_scope(&self.4, snapshot.provider, &snapshot.scope, snapshot.access);
+    }
+
+    pub(crate) fn revoke_albums(&self, provider: Option<Provider>, scope: Option<&str>) {
+        if let Ok(mut roster) = self.4.lock() {
+            Arc::make_mut(&mut roster).retain(|(p, name, _)| {
+                provider.is_some_and(|v| v != *p) || scope.is_some_and(|s| s != name)
+            });
         }
     }
 
@@ -116,6 +157,9 @@ impl SessionAccess {
         catalog: &suwop_catalog::Catalog,
         provider: Option<Provider>,
     ) -> Result<(), String> {
+        if provider.is_none() {
+            self.revoke_albums(None, None);
+        }
         if provider.is_none_or(|p| p == Provider::Immich) {
             self.set_verified_trash(None);
         }
@@ -340,7 +384,14 @@ pub(crate) fn inspect(
         s.edit_clipboard = tx.kv("edit.clipboard")?.map(|r| r.value);
         s.receipts = tx.recent_receipts(None, 512)?;
         s.receipts.reverse();
-        let albums = tx.albums_page(true, u64::MAX, (-1, -1), 512, None, None)?;
+        let albums = tx.albums_page(
+            true,
+            suwop_catalog::browse::AlbumAccess::CANONICAL,
+            (-1, -1),
+            512,
+            None,
+            None,
+        )?;
         let mut headers = tx.scope_headers()?;
         headers.sort_by_key(|h| tx.album_scope_id(h.provider, &h.name).ok().map(|id| id.0));
         for header in headers {
@@ -392,7 +443,7 @@ pub(crate) fn inspect(
                 s.albums.push(AlbumSnapshot {
                     provider,
                     scope: scope.clone(),
-                    access: a,
+                    access: access.album_access(provider, &scope, a),
                     collections,
                     albums: rows,
                 });

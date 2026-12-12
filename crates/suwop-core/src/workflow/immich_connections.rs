@@ -210,6 +210,8 @@ impl Runtime<'_> {
             // credential references until the saved settings can be read again.
             return Err(error);
         }
+        self.access
+            .revoke_albums(Some(Provider::Immich), Some(&session.scope));
         if let Some(previous) = replaced {
             self.remove_unused_immich_credential(previous.settings.credential_id)
                 .await;
@@ -265,6 +267,8 @@ impl Runtime<'_> {
             self.roster = old;
             return Err(error);
         }
+        self.access
+            .revoke_albums(Some(Provider::Immich), Some(scope));
         if selected {
             self.session = None;
         }
@@ -338,15 +342,15 @@ impl Runtime<'_> {
             replaced.push(scope);
         }
         let mut removed = BTreeSet::new();
-        for scope in replaced {
+        for scope in &replaced {
             removed.extend(
                 self.roster
                     .immich_connections
                     .iter()
-                    .filter(|c| c.scope == scope)
+                    .filter(|c| c.scope == *scope)
                     .map(|c| c.settings.credential_id.clone()),
             );
-            self.forget_immich_connection(&scope);
+            self.forget_immich_connection(scope);
         }
         self.roster.immich_connections.push(ImmichConnection {
             scope: session.scope.clone(),
@@ -358,6 +362,10 @@ impl Runtime<'_> {
             self.roster = old;
             // Do not strand a connection whose save committed before a lost reply.
             return Err(error);
+        }
+        for scope in replaced {
+            self.access
+                .revoke_albums(Some(Provider::Immich), Some(&scope));
         }
         removed.extend(old.connection.map(|previous| previous.credential_id));
         for account in removed {

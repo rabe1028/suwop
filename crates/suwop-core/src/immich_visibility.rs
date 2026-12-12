@@ -1010,6 +1010,9 @@ fn finish(
     model: &mut Model,
     result: VisibilityCompletion,
 ) -> crux_core::Command<crate::app::Effect, crate::app::Event> {
+    model
+        .access
+        .revoke_albums(Some(crate::domain::Provider::Immich), None);
     if !result.uncertain {
         let _ = model
             .access
