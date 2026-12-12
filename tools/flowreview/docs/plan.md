@@ -168,3 +168,42 @@ The Rust tests build their traces by hand, so the simulator proves the runner si
 - [x] The app was changed to keep a `protectedRaster` image on the relocked screen for 2 seconds. `verify` failed only the relock arrival, naming the raster in `trees/p01-3-forbidden.json` and in the snapshot tree. On the same build, the flow with those absences in `identify.none` instead of `forbid` passed 7 of 7, because the runner waited the 2 seconds out.
 - [x] With the probe trees also checked, the same change with a 1 second linger failed only the relock arrival the same way. The runner saved `trees/p01-3-forbidden.json`, which only its observer writes, and the other 6 arrivals passed. Settling and the screenshot pair finish within that second, so the snapshot tree still showed the raster too. A clean snapshot with a forbidden first tree is covered by `fails_when_only_the_saved_forbidden_tree_contains_a_match`.
 - [ ] Hosted: the Flow lanes pass with the new runner and stay under 15 minutes. This PR leaves the app unchanged, so CI uploads a head-only artifact and the two-sided comparison is first seen on the next app change.
+
+## PR 13. Semantic search and protected photo tests as flows
+
+Five flow files replace seven XCUITests. Each context is `isolated: true`, so fixtures that show the same screens do not compete, and each state has `only: {language: ja, text_size: L}`, the size the tests ran at, so only `iphone-default-ja` captures them.
+
+- `semantic.yaml` and `semantic-failure.yaml` replace `testSearchTabSwitchesDimensionWithoutResumingPausedAnalysis` and `testUnreadablePhotoCanBeExcludedAndAnalysisContinues`.
+- `protected.yaml` replaces `testLockedSurfaceDisclosesNoNamesOrRasterAndCloseRelocks`, `testDisplayButtonDoesNotUnprotectOrWriteMembership` and `testUnprotectButtonDoesNotReadOrDisplayImage`.
+- `protected-product.yaml` replaces `testGalleryViewerProtectionPersistsOnlyTheDisplayedPhysicalCopy`, and `protected-product-cancel.yaml` replaces `testGalleryViewerFailedAuthenticationDoesNotPersistProtection`.
+
+- [x] Each assertion is a matcher of the state the test checked it in, with the element type the test queried.
+  - An absence a test checked right after a wait is in `forbid`, so a lingering element fails instead of delaying arrival.
+  - An absence a test waited for, such as the filename after Unprotect, stays in `identify.none`.
+  - Sheet states require `closeProtectedPhotos`, and the gallery and viewer states exclude it.
+  - The name search state requires the `photoSearch` field.
+- [x] A state is one checkpoint, so a test that waits for A, checks an absence, then waits for B became one state that waits for A and B and forbids the absence from there:
+  - After Exclude, the state waits for the skipped count and Resume, then forbids Exclude and Pause. The test checked Exclude as soon as the count appeared. The flow checks it later, because analysis legitimately shows Pause until Resume appears.
+  - Both arrivals at 256 dimensions wait for Resume and forbid Pause from there. The query field moved to `expect`, because the test waited for it only on the first entry.
+  - After a cancelled authentication, the state waits for the error and forbids Protect from there. Retry is an `expect`, so it is checked on the snapshot rather than the error's first tree.
+  - After protecting, the state waits for the counters and a closed viewer and forbids the original tile from there. The surviving tile is an `expect`. The test allowed it 10 s, so a slow grid fails the flow rather than passing it.
+- [x] Three assertions changed form:
+  - The tests found the Search tab inside the tab bar. Matchers have no container, so a same-labelled toolbar button would also satisfy `library`. The next state's name search field proves that the tab opened.
+  - The test waited for the viewer's Close button after protecting. The flow's tap waits for that button.
+  - The test's wait for `protectExactSource` to disappear is a `wait` action inside the transition.
+- [x] On the simulator, on `iphone-default-ja`, every repository flow passed `verify --settled`, 41 of 41 arrivals in 134 s of capture.
+- [x] The flows catch the behavior the tests guarded. One build combined four app changes:
+  - `excludeFailed()` does nothing
+  - `semanticSearch` loses its `disabled` modifier
+  - the protected sheet's Close no longer closes the session
+  - Unprotect also requests the image
+
+  `verify` failed exactly four arrivals:
+  - The exclusion step timed out at `semantic-failure/failed`, with `excludeFailedInference` forbidden.
+  - `semantic/content-512` showed `semanticSearch` enabled, in both the first tree and the snapshot.
+  - The close step timed out at `protected/previewing`, with the filename and raster forbidden.
+  - `protected/unprotected` missed `reads=0`.
+
+  The other 37 arrivals passed. That run used the previous revision of these flows. The current revision moves later the checkpoints listed above, and adds the disjointness requirements. Every one of the four failure points stays in `identify`, `forbid` or `expect`.
+- [x] `testSlowModelPreparationDoesNotBlockNameSearchOrGallery` stays an XCUITest. Its preparing state shows an indeterminate `ProgressView`, so the screenshot never settles and no base could be saved. `testBackgroundRelocksAnActuallyVisibleProtectedRaster` stays too, because flows cannot send the app to the background.
+- [ ] Hosted: `Flow iphone-default-ja` stays under 15 minutes with the new paths, and the UI lanes no longer run the seven tests.

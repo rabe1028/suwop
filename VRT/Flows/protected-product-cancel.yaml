@@ -1,0 +1,68 @@
+context: protected-product-cancel
+title: Failed authentication leaves the photo unprotected
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--protected-fixture, --product-entry, --cancel-auth]}
+states:
+  gallery:
+    title: Gallery with the original copy, nothing written
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, id: photo-protected-original}]
+      none:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: closeProtectedPhotos}
+    expect:
+      - {role: staticText, id: protectionFixtureWrites, label: writes=0}
+      - {role: staticText, id: protectionFixtureExactSource, label: exactSource=false}
+  viewer:
+    title: Viewer
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, label: 写真を編集}
+      none: [{role: button, id: closeProtectedPhotos}]
+  authentication:
+    title: Protection asks for authentication
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, id: closeProtectedPhotos}
+        - {role: button, id: authenticateProtectedPhotos}
+      none:
+        - {role: button, id: protectExactSource}
+        - {role: staticText, label: 認証を完了できませんでした。}
+  failed:
+    title: Authentication failed, retry offered
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, id: closeProtectedPhotos}
+        - {role: staticText, label: 認証を完了できませんでした。}
+    forbid:
+      - {role: button, id: protectExactSource}
+    expect:
+      - {role: button, id: authenticateProtectedPhotos}
+transitions:
+  - from: gallery
+    to: viewer
+    name: Open the photo
+    do: [{tap: {role: button, id: photo-protected-original}}]
+  - from: viewer
+    to: authentication
+    name: Protect the displayed copy
+    do:
+      - {tap: {role: button, label: 写真を編集}}
+      - {tap: {role: button, id: protectDisplayedSource}}
+  - from: authentication
+    to: failed
+    name: Authentication is cancelled
+    do: [{tap: {role: button, id: authenticateProtectedPhotos}}]
+  - from: failed
+    to: gallery
+    name: Close the sheet and the viewer
+    do:
+      - {tap: {role: button, id: closeProtectedPhotos}}
+      - {tap: {role: button, label: 写真を閉じる}}
