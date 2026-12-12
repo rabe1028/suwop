@@ -41,16 +41,14 @@ final class ImmichArchiveTests: XCTestCase {
         }
         let albums = fixture.server.albumMembers
         for destination in [ImmichArchiveDestination.archive, .timeline] {
-            let view = try await fixture.runtime.view()
-            let asset = try XCTUnwrap(view.state.snapshots.flatMap(\.assets).first {
-                $0.key == ImmichArchiveFixtureServer.key
-            })
+            let reply = try await model.fixtureRecord(ImmichArchiveFixtureServer.key)
+            let asset = try XCTUnwrap(reply.asset)
             XCTAssertEqual(asset.resources.map(\.role), [.video])
             XCTAssertTrue(asset.inventoryComplete)
-            XCTAssertEqual(view.immichArchiveActions.first?.to, destination)
-            XCTAssertFalse(view.immichVisibilityActions.first?.canLock ?? true)
-            XCTAssertNil(view.immichVisibilityActions.first?.reason)
-            XCTAssertEqual(view.immichVisibilityActions.first?.writeAvailability, .unsupported)
+            XCTAssertEqual(reply.archiveAction?.to, destination)
+            XCTAssertFalse(reply.visibilityAction?.canLock ?? true)
+            XCTAssertNil(reply.visibilityAction?.reason)
+            XCTAssertEqual(reply.visibilityAction?.writeAvailability, .unsupported)
             fixture.prepare(destination)
             try await fixture
                 .settle { !model.immichArchive.busy && !fixture.journal.immichVisibilityOperations.isEmpty }
@@ -91,17 +89,21 @@ final class ImmichArchiveTests: XCTestCase {
             XCTAssertEqual(fixture.server.albumMembers, albums)
             XCTAssertEqual(fixture.journal.immichVisibilityOperations.last?.kind, .ordinaryArchive)
             let view = try await fixture.runtime.view()
-            XCTAssertTrue(view.ordinaryContentKeys.contains(apple.key))
+            do {
+                let permitted = try await model.ordinaryAccess(apple.key)
+                XCTAssertTrue(permitted)
+            }
             XCTAssertNil(view.immichVisibilityView.history)
             XCTAssertEqual(view.immichLockedView.state, .locked)
             model.refresh()
-            try await fixture.settle { !model.isBusy && !model.photos.isEmpty }
+            try await fixture.settle { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         }
         XCTAssertEqual(fixture.server.mutationAttempts, 2)
         XCTAssertEqual(fixture.server.authenticationRequests, 0)
         XCTAssertEqual(fixture.deviceAuthCalls, 0)
+        let copy = try await model.fixtureRecord(apple.key)
         XCTAssertEqual(
-            fixture.journal.snapshots.flatMap(\.assets).first { $0.key == apple.key }?.revision,
+            copy.asset?.revision,
             apple.revision
         )
         XCTAssertTrue(fixture.confirmations.allSatisfy { $0.from != $0.to })
@@ -124,11 +126,14 @@ final class ImmichArchiveTests: XCTestCase {
             XCTAssertTrue(fixture.journal.immichVisibilityOperations.isEmpty)
             let view = try await fixture.runtime.view()
             if !cancelled {
-                try assertKnownBeforeReadback(fixture)
+                XCTAssertEqual(try fixture.journal.contents(), fixture.beforeIntent)
             }
             XCTAssertFalse(view.immichArchiveView.persistenceUncertain)
             XCTAssertTrue(view.canTransfer)
-            XCTAssertTrue(view.ordinaryContentKeys.contains(ImmichArchiveFixtureServer.key))
+            do {
+                let permitted = try await model.ordinaryAccess(ImmichArchiveFixtureServer.key)
+                XCTAssertTrue(permitted)
+            }
             XCTAssertEqual(fixture.server.authenticationRequests, 0)
         }
     }
@@ -140,10 +145,10 @@ final class ImmichArchiveTests: XCTestCase {
             model.immichArchive.close(sceneID: ImmichArchivePhotoFixture.sceneID)
             fixture.releaseHeld()
         }
-        let canonical = try Wire.encoder().encode(fixture.journal)
-        let reads = fixture.readStateAttempts
+        let canonical = try fixture.journal.contents()
         fixture.persistFault = .beforeWrite
         fixture.unavailableReadState = true
+        let attempts = fixture.journal.unsettledAttempts
         fixture.prepare(.archive)
         try await fixture.settle {
             !model.immichArchive.busy && model.immichArchive.projection?.persistenceUncertain == true
@@ -151,10 +156,13 @@ final class ImmichArchiveTests: XCTestCase {
         let view = try await fixture.runtime.view()
         XCTAssertTrue(view.immichArchiveView.persistenceUncertain)
         XCTAssertFalse(view.canTransfer)
-        XCTAssertFalse(view.ordinaryContentKeys.contains(ImmichArchiveFixtureServer.key))
-        XCTAssertEqual(fixture.readStateAttempts, reads + 1)
-        XCTAssertNil(fixture.persistenceReadback)
-        XCTAssertNotNil(fixture.failedPersist)
+        do {
+            let permitted = try await model.ordinaryAccess(ImmichArchiveFixtureServer.key)
+            XCTAssertFalse(permitted)
+        }
+        XCTAssertEqual(fixture.journal.unsettledAttempts, attempts + 1)
+        XCTAssertTrue(fixture.journal.immichVisibilityOperations.isEmpty)
+        XCTAssertNotNil(fixture.beforeIntent)
         for event in try [
             JSONValue.object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]),
             .object([
@@ -167,7 +175,7 @@ final class ImmichArchiveTests: XCTestCase {
         ] {
             try await fixture.drainNonmutatingCleanup(fixture.runtime.update(event))
         }
-        XCTAssertEqual(try Wire.encoder().encode(fixture.journal), canonical)
+        XCTAssertEqual(try fixture.journal.contents(), canonical)
         XCTAssertTrue(fixture.journal.immichVisibilityOperations.isEmpty)
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
@@ -225,7 +233,7 @@ final class ImmichArchiveTests: XCTestCase {
         fixture.prepare(.archive)
         try await fixture
             .settle { !model.immichArchive.busy && model.immichArchive.projection?.persistenceUncertain == true }
-        let canonical = try Wire.encoder().encode(fixture.journal)
+        let canonical = try fixture.journal.contents()
         let writes = fixture.writes
         for event in try [
             JSONValue.object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]),
@@ -240,7 +248,7 @@ final class ImmichArchiveTests: XCTestCase {
         ] {
             try await fixture.drainNonmutatingCleanup(fixture.runtime.update(event))
         }
-        XCTAssertEqual(try Wire.encoder().encode(fixture.journal), canonical)
+        XCTAssertEqual(try fixture.journal.contents(), canonical)
         XCTAssertEqual(fixture.writes, writes)
         fixture.persistFault = .none
         fixture.unavailableReadState = false
@@ -251,24 +259,5 @@ final class ImmichArchiveTests: XCTestCase {
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
         XCTAssertEqual(fixture.server.authenticationRequests, 0)
         XCTAssertEqual(fixture.journal.immichVisibilityOperations.first?.outcome, .unknown)
-    }
-}
-
-private extension ImmichArchiveTests {
-    @MainActor func assertKnownBeforeReadback(_ fixture: ImmichArchivePhotoFixture) throws {
-        guard case var .object(before) = fixture.failedPersist,
-              case var .array(operations) = before["immichVisibilityOperations"], !operations.isEmpty,
-              let readback = fixture.persistenceReadback
-        else {
-            XCTFail("Expected the actual failed intent and successful storage readback")
-            return
-        }
-        // The workflow creates the initial intent by appending this operation
-        // to before. Observe that state without changing disk or the model.
-        operations.removeLast()
-        before["immichVisibilityOperations"] = .array(operations)
-        let beforeData = try Wire.encoder().encode(JSONValue.object(before))
-        let readbackData = try Wire.encoder().encode(readback)
-        XCTAssertEqual(beforeData, readbackData)
     }
 }

@@ -3,18 +3,17 @@ import SuwopShell
 import XCTest
 
 @MainActor private final class HeldInitializationEffects {
-    var firstSave: CheckedContinuation<Void, Never>?
+    var firstScan: CheckedContinuation<Void, Never>?
     private var held = false
 
     func execute(_ operation: ShellOperation) async throws -> JSONValue {
         switch operation.type {
-        case "readState": return .null
-        case "persist":
+        case "appleScan":
             if !held {
                 held = true
-                await withCheckedContinuation { firstSave = $0 }
+                await withCheckedContinuation { firstScan = $0 }
             }
-            return .null
+            return try .from(LibrarySnapshot(provider: .apple, scope: "fixture", assets: [], access: .full))
         default: throw SuwopError("Unexpected readiness fixture effect: \(operation.type)")
         }
     }
@@ -22,25 +21,29 @@ import XCTest
 
 /// Analysis reads the Immich connection from the library, so it waits for the library to settle.
 final class LibraryReadinessTests: XCTestCase {
-    @MainActor func testSnapshotPublishedBeforeInitializationEffectsResolveIsNotSettled() async throws {
+    @MainActor func testSnapshotPublishedBeforeInitialScanResolvesIsNotSettled() async throws {
         let effects = HeldInitializationEffects()
-        let model = try LibraryModel(runtime: RustRuntime()) { try await effects.execute($0) }
+        let model = try LibraryModel(runtime: RustRuntime(root: FixtureCatalog.directory())) {
+            try await effects.execute($0)
+        }
         XCTAssertFalse(model.settled)
+        XCTAssertFalse(model.libraryReady)
         model.send(["type": .string("initialize"), "scope": .string("fixture")])
-        try await waitUntil { effects.firstSave != nil }
+        try await waitUntil { !model.isBusy && model.libraryReady }
+        model.refresh()
+        try await waitUntil { effects.firstScan != nil }
         var waited = false
         let waiter = Task { @MainActor in
             await model.untilSettled()
             waited = true
         }
-        // The view is published before the initialization effects finish.
         XCTAssertNotNil(model.view)
-        XCTAssertFalse(model.libraryReady)
+        XCTAssertTrue(model.libraryReady)
         XCTAssertFalse(model.settled)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(waited)
-        effects.firstSave?.resume()
-        effects.firstSave = nil
+        effects.firstScan?.resume()
+        effects.firstScan = nil
         await waiter.value
         XCTAssertTrue(model.libraryReady)
         XCTAssertTrue(model.settled)
@@ -48,7 +51,7 @@ final class LibraryReadinessTests: XCTestCase {
     }
 
     @MainActor func testWaitingForTheLibraryEndsWhenCancelled() async throws {
-        let model = try LibraryModel(runtime: RustRuntime()) { _ in .null }
+        let model = try LibraryModel(runtime: RustRuntime(root: FixtureCatalog.directory())) { _ in .null }
         let waiter = Task { @MainActor in await model.untilSettled() }
         waiter.cancel()
         await waiter.value

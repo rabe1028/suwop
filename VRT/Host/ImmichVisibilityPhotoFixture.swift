@@ -11,11 +11,13 @@ import SuwopShell
     let timerBarrier = ImmichLockedTimerBarrier()
     let appleAssets: [StoredAsset]
     private(set) var model: LibraryModel?
-    private(set) var journal: SavedLibrary
-    private var rawJournal = JSONValue.null
-    private(set) var failedPersist: JSONValue?
-    private(set) var persistenceReadback: JSONValue?
-    @Published private(set) var writes = 0
+    private(set) var journal: FixtureCatalog
+    private(set) var beforeIntent: [String]?
+    private var initialWrites = 0
+    var writes: Int {
+        journal.writes - initialWrites
+    }
+
     @Published private(set) var ordinaryReads = 0
     @Published private(set) var lockedReads = 0
     @Published private(set) var confirmations: [ImmichVisibilityPrompt] = []
@@ -25,10 +27,33 @@ import SuwopShell
     var acceptConfirmation = true
     var holdConfirmation = false
     var heldConfirmation: CheckedContinuation<Void, Never>?
-    var persistFault = PersistFault.none
-    var unavailableReadState = false
-    var holdPersist = false
-    var heldPersist: CheckedContinuation<Void, Never>?
+    var persistFault = PersistFault.none {
+        didSet {
+            do {
+                beforeIntent = try journal.contents()
+                try journal.execute("DROP TRIGGER IF EXISTS block_intent")
+                let condition: String
+                switch persistFault {
+                case .beforeWrite: condition = "1"
+                case .nextIntentAfterApplied:
+                    condition = "EXISTS(SELECT 1 FROM journal WHERE family=6 AND json_extract(body,'$.outcome')='applied')"
+                default: return
+                }
+                try journal
+                    .execute("CREATE TRIGGER block_intent BEFORE INSERT ON journal WHEN NEW.family=6 AND " + condition +
+                        " BEGIN SELECT RAISE(ABORT,'fixture'); END")
+            } catch { preconditionFailure("Fixture trigger unavailable") }
+        }
+    }
+
+    var unavailableReadState = false {
+        didSet {
+            do { try journal.put(unavailableReadState, key: "vrt.visibility.unsettled") } catch {
+                preconditionFailure("Fixture settlement fault unavailable")
+            }
+        }
+    }
+
     var holdOrdinaryHTTP = false
     var heldOrdinaryHTTP: CheckedContinuation<Void, Never>?
     var holdOrdinaryRaster = false
@@ -47,27 +72,32 @@ import SuwopShell
         appleCopy: Bool = false,
         protectedSource: Bool = false,
         kind: ImmichVisibilityFixtureServer.SourceKind = .image,
-        persisted: SavedLibrary? = nil,
+        persisted: FixtureCatalog? = nil,
         sharedServer: ImmichVisibilityFixtureServer? = nil
     ) throws {
-        runtime = try RustRuntime()
+        let root = persisted?.root ?? FixtureCatalog.directory()
+        runtime = try RustRuntime(root: root)
         weak var fixture: ImmichVisibilityPhotoFixture?
         let access = ImmichLockedNativeAccess { _, _ in
             guard let fixture else { throw CancellationError() }
             fixture.lockedReads += 1
             return ProtectedPhotoFixture.raster()
         }
-        shell = try AppleShell(immichLockedAccess: access)
+        shell = try AppleShell(root: root, immichLockedAccess: access)
         server = try sharedServer ?? ImmichVisibilityFixtureServer(visibility: visibility, kind: kind)
         appleAssets = appleCopy ? [ImmichVisibilityFixtureData.appleCopy()] : []
-        journal = persisted ?? SavedLibrary(
+        journal = try persisted ?? FixtureCatalog(
+            root: root,
             appleScope: ImmichVisibilityFixtureData.appleScope,
             connection: ConnectionSettings(
-                address: ImmichLockedFixtureData.endpoint, allowHTTP: false, credentialID: "ordinary-key"
+                address: ImmichLockedFixtureData.endpoint,
+                allowHTTP: false,
+                credentialID: "ordinary-key"
             ),
             immichConnections: [
                 ImmichConnection(
-                    scope: ImmichLockedFixtureData.endpoint + "#" + ImmichLockedFixtureData.ownerID,
+                    scope: ImmichLockedFixtureData
+                        .endpoint + "#" + ImmichLockedFixtureData.ownerID,
                     settings: ConnectionSettings(
                         address: ImmichLockedFixtureData.endpoint,
                         allowHTTP: false,
@@ -77,14 +107,13 @@ import SuwopShell
                 ),
             ],
             protectedEntries: protectedSource ? [
-                PersistentProtectedEntry(
+                FixtureProtection(
                     id: "77777777-7777-4777-8777-777777777777",
-                    key: ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)
+                    key: ImmichLockedFixtureData
+                        .key(ImmichVisibilityFixtureData.sourceID)
                 ),
-            ] : [],
-            schemaVersion: 12
+            ] : []
         )
-        rawJournal = try .from(journal)
         fixture = self
     }
 
@@ -112,7 +141,7 @@ import SuwopShell
         library.refresh()
         try await settle { !library.isBusy && library.canTransfer }
         model = library
-        writes = 0
+        initialWrites = journal.writes
         library.immichLocked.sceneChanged(sceneID: ImmichLockedFixtureData.sceneID, phase: .active)
         return library
     }
@@ -166,13 +195,6 @@ import SuwopShell
 
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         switch operation.type {
-        case "readState":
-            if unavailableReadState {
-                throw SuwopError("Synthetic unavailable storage read")
-            }
-            persistenceReadback = rawJournal
-            return rawJournal
-        case "persist": return try await persistData(operation.data ?? .null)
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
         case "confirmImmichVisibility":
             confirmationRequests += 1
@@ -183,27 +205,6 @@ import SuwopShell
             ))
         default: return try await shell.execute(operation, context: context)
         }
-    }
-
-    private func persistData(_ raw: JSONValue) async throws -> JSONValue {
-        let desired = try raw.decode(SavedLibrary.self)
-        let rejectNext = persistFault == .nextIntentAfterApplied && journal.immichVisibilityOperations.last?
-            .outcome == .applied
-            && desired.immichVisibilityOperations.count > journal.immichVisibilityOperations.count
-        if persistFault == .beforeWrite || rejectNext {
-            failedPersist = raw
-            throw SuwopError("Synthetic pre-write persistence failure")
-        }
-        journal = desired
-        rawJournal = raw
-        writes += 1
-        if holdPersist {
-            await withCheckedContinuation { heldPersist = $0 }
-        }
-        if persistFault == .afterWrite {
-            throw SuwopError("Synthetic ambiguous persisted acknowledgement")
-        }
-        return .null
     }
 
     private func executeHTTP(
@@ -233,7 +234,7 @@ import SuwopShell
             password: ImmichLockedFixtureData.password,
             pinCode: ImmichLockedFixtureData.pin
         )
-        try await settle { session.view(for: ImmichLockedFixtureData.sceneID) != nil }
+        try await settle { session.view(for: ImmichLockedFixtureData.sceneID) != nil && session.listing.page != nil }
     }
 
     func prepare(_ to: ImmichVisibility, operationID: String? = nil) {
@@ -289,8 +290,6 @@ import SuwopShell
     func releaseHeld() {
         heldConfirmation?.resume()
         heldConfirmation = nil
-        heldPersist?.resume()
-        heldPersist = nil
         heldOrdinaryHTTP?.resume()
         heldOrdinaryHTTP = nil
         heldOrdinaryRaster?.resume()

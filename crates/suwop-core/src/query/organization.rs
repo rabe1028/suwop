@@ -3,6 +3,7 @@ use super::{ReadTx, Result, SessionSnapshot, StoreError, bounded, masks};
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrganizationPlaces {
+    pub after: Option<i64>,
     pub limit: u32,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -86,7 +87,7 @@ impl OrganizationPlaces {
     ) -> Result<Vec<RecordGroupSummary>> {
         bounded(self.limit, 100)?;
         Ok(tx
-            .places(masks(tx, s)?.0, s.apple_ok, self.limit)?
+            .places(masks(tx, s)?.0, s.apple_ok, self.after, self.limit)?
             .into_iter()
             .map(|(cell, count)| {
                 let n = f64::from(i32::try_from(cell).unwrap_or_default());

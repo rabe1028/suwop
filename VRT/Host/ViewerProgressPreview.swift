@@ -21,7 +21,7 @@ enum ViewerProgressPreview: String, CaseIterable {
 
     @MainActor func makeView() throws -> some View {
         let model = try SnapshotLibraryFixture.model()
-        guard let key = model.photos.first?.assets.first?.key else {
+        guard let key = SnapshotLibraryFixture.assets().first?.key else {
             throw SuwopError("Viewer progress fixture has no photo")
         }
         try phase.publish(to: model, revision: 10001)

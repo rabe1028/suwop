@@ -16,26 +16,26 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         try await fixture.settle {
             !model.immichLocked.visibility.busy && fixture.journal.immichVisibilityOperations.last?.outcome == .applied
         }
-        XCTAssertEqual(model.immichLocked.view(for: scene)?.entries?.count, 1)
-        let before = try Wire.encoder().encode(fixture.journal)
+        XCTAssertEqual(model.immichLocked.listing.page?.entries.count, 1)
+        let before = try fixture.journal.contents()
         let writes = fixture.writes
         fixture.persistFault = .nextIntentAfterApplied
         fixture.prepare(.timeline)
         try await fixture.settle { !model.immichLocked.visibility.busy }
-        XCTAssertTrue(model.immichLocked.view(for: scene)?.entries?.isEmpty == true)
-        XCTAssertEqual(try Wire.encoder().encode(fixture.journal), before)
+        XCTAssertTrue(model.immichLocked.listing.page?.entries.isEmpty == true)
+        XCTAssertEqual(try fixture.journal.contents(), before)
         let failed = try await fixture.runtime.view()
-        try assertC2KnownBeforeReadback(fixture)
+        XCTAssertEqual(try fixture.journal.contents(), fixture.beforeIntent)
         XCTAssertFalse(failed.immichVisibilityView.persistenceUncertain)
         XCTAssertEqual(fixture.server.mutationAttempts, 1)
         model.immichLocked.refresh(sceneID: scene)
         try await fixture
-            .settle { !model.immichLocked.busy && model.immichLocked.view(for: scene)?.entries?.count == 1 }
+            .settle { !model.immichLocked.busy && model.immichLocked.listing.page?.entries.count == 1 }
         XCTAssertEqual(model.immichLocked.view(for: scene)?.grantID, grant)
         XCTAssertEqual(fixture.server.logins, 1)
         XCTAssertEqual(fixture.server.pinSubmissions, 1)
         XCTAssertEqual(fixture.writes, writes)
-        XCTAssertEqual(try Wire.encoder().encode(fixture.journal), before)
+        XCTAssertEqual(try fixture.journal.contents(), before)
         XCTAssertEqual(fixture.server.mutationAttempts, 1)
     }
 
@@ -115,7 +115,7 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         currentRead = nil
         try await fixture.settle { completedGrants.contains(freshGrant) && !session.busy }
         XCTAssertEqual(session.view(for: scene)?.grantID, freshGrant)
-        XCTAssertEqual(session.view(for: scene)?.entries?.count, 1)
+        XCTAssertEqual(session.listing.page?.entries.count, 1)
         XCTAssertEqual(fixture.server.logins, 2)
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
@@ -147,7 +147,7 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         try await fixture.settle { completedGrants.contains(grant) }
         XCTAssertEqual(completedGrants.filter { $0 == grant }.count, 1)
         XCTAssertTrue(model.immichLocked.shielded)
-        XCTAssertNil(model.immichLocked.projection?.entries)
+        XCTAssertNil(model.immichLocked.listing.page)
         XCTAssertNil(model.immichLocked.projection?.image)
         XCTAssertEqual(fixture.shell.immichLockedAccess.stagingCount, 0)
         let reads = fixture.server.routes.count
@@ -156,22 +156,4 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         XCTAssertEqual(fixture.server.logins, 1)
         XCTAssertEqual(fixture.writes, 0)
     }
-}
-
-@MainActor func assertC2KnownBeforeReadback(_ fixture: ImmichVisibilityPhotoFixture) throws {
-    guard case var .object(before) = fixture.failedPersist,
-          case var .array(operations) = before["immichVisibilityOperations"], !operations.isEmpty,
-          let readback = fixture.persistenceReadback
-    else {
-        XCTFail("Expected actual failed intent and actual storage readback")
-        return
-    }
-    operations.removeLast()
-    before["immichVisibilityOperations"] = .array(operations)
-    let derivedBefore = JSONValue.object(before)
-    // Remove only the uncommitted new intent to check the actual before
-    // state; never replace storage readback or the running canonical model.
-    let beforeData = try Wire.encoder().encode(derivedBefore)
-    let readbackData = try Wire.encoder().encode(readback)
-    XCTAssertEqual(beforeData, readbackData)
 }

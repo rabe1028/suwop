@@ -396,5 +396,3 @@ macro_rules! history {
 history!(imports, Import, crate::external_import::ImportJournal);
 #[cfg(any(test, feature = "test-support"))]
 history!(metadata, Metadata, crate::metadata::MetadataRecord);
-#[cfg(any(test, feature = "test-support"))]
-history!(live, Live, crate::immich_live_writes::Batch);

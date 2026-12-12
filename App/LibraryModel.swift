@@ -4,9 +4,25 @@ import SuwopShell
 import SwiftUI
 
 @MainActor final class LibraryModel: ObservableObject {
-    @Published private(set) var view: ViewModel?
+    @Published private(set) var view: ShellView?
     let progress = LibraryProgress()
-    private(set) var presentationIndex: LibraryPresentationIndex?
+    @Published var query: LibraryQuery?
+    @Published var catalogSeq: Int64 = -1
+    @Published var gallery: PhotoWindow?
+    @Published var selection = SelectionCounts(assets: 0, photos: 0)
+    @Published var libraryInfo: LibraryInfo?
+    @Published var albums: [AlbumSummary] = []
+    @Published var receipts: [ReceiptSummary] = []
+    @Published var transferTargets: [TransferTarget] = []
+    @Published var histories: [HistoryFamily: [JournalEntry]] = [:]
+    @Published var trashRows: [TrashRow] = []
+    @Published var trashCounts: TrashCounts?
+    @Published var detail: SuwopShell.PhotoInfo?
+    @Published var galleryReturn: Cursor?
+    var registry = WindowRegistry()
+    var refreshReads: Task<Void, Never>?
+    var galleryRequest: GalleryLayout?
+    var grouping: Grouping = .all
     private var effectViewVersion: String?
     @Published var errorMessage: String?
     @Published private(set) var runtimeRecovery = LibraryRuntimeRecovery.idle
@@ -35,8 +51,6 @@ import SwiftUI
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     private var publishedRevision: UInt64 = 0
-    private var publishedPresentation: LibraryPresentationRevision?
-    private var timelineSectionCache = TimelineSectionCache()
     private(set) var started = false
     var pendingInitialization = false
     var deferredRefreshes = LibraryDeferredRefreshes()
@@ -46,7 +60,6 @@ import SwiftUI
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
     let previewLoads = ImageLoadQueue(width: 3)
-    var thumbnailAnchor: (position: Int, forward: Bool)?
     let protection = ProtectedLibrarySession()
     let immichLocked = ImmichLockedLibrarySession()
     let immichArchive = ImmichArchiveSession()
@@ -60,17 +73,32 @@ import SwiftUI
         -> String? = validateShellImageRevision
     var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster
 
-    private var previousPresentation: @MainActor (LibraryModel) throws -> LibraryPresentationRevision? = {
-        $0.publishedPresentation
-    }
-
     #if SUWOP_VRT
+        private var fixtureBridge: CoreBridge?
+
+        init(bridge: CoreBridge, snapshotView: ShellView, images: [AssetKey: PlatformImage]) {
+            fixtureBridge = bridge
+            started = true
+            cachedImage = { key, _, _ in images[key] }
+            validateImageRevision = { _, _, _, revision in revision }
+            fetchThumbnail = { _, key, _ in
+                guard let image = images[key] else { throw CancellationError() }
+                return image
+            }
+            var snapshot = RuntimeSnapshot(revision: 0, view: snapshotView)
+            snapshot.query = bridge.query
+            publish(snapshot)
+        }
+
         init(
             runtime: RustRuntime,
+            semanticSearch: SemanticSearchModel? = nil,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,
             executeEffect: @escaping @MainActor (ShellOperation) async throws -> JSONValue
         ) {
             self.runtime = runtime
+            self.semanticSearch = semanticSearch
+            semanticSearch?.library = self
             self.executeEffect = { operation, _ in try await executeEffect(operation) }
             if let thumbnailEffect {
                 fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
@@ -80,21 +108,6 @@ import SwiftUI
                     keys: [key], expectedRevision: revision, requiresPublishedKey: true
                 )
             }
-            started = true
-        }
-
-        init(snapshotView: ViewModel, images: [AssetKey: PlatformImage], semanticSearch: SemanticSearchModel? = nil) {
-            view = snapshotView
-            presentationIndex = LibraryPresentationIndex(view: snapshotView)
-            cachedImage = { key, id, cache in images[key] ?? cache.object(forKey: id) }
-            validateImageRevision = { model, key, _, _ in
-                guard images[key] != nil else { throw CancellationError() }
-                return model.view?.privateContentRevision
-            }
-            previousPresentation = { model in
-                try model.publishedPresentation ?? model.view.map { try LibraryPresentationRevision(fixture: $0) }
-            }
-            self.semanticSearch = semanticSearch
             started = true
         }
 
@@ -114,6 +127,7 @@ import SwiftUI
         ) {
             self.runtime = runtime
             self.shell = shell
+            shell.runtime = runtime
             appleAuthorization = initialAppleAuthorization
             if let thumbnailEffect {
                 fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
@@ -149,10 +163,11 @@ import SwiftUI
             }
         #endif
         do {
-            runtime = try RustRuntime { [weak self] revision, error in
+            let nativeShell = try AppleShell()
+            runtime = try RustRuntime(root: nativeShell.root) { [weak self] revision, error in
                 Task { @MainActor in await self?.recoverRuntime(after: revision, error: error) }
             }
-            let nativeShell = try AppleShell()
+            nativeShell.runtime = runtime
             shell = nativeShell
             semanticSearch = .connected(to: nativeShell, library: self)
             installEffectExecutor { operation, context in
@@ -241,17 +256,35 @@ import SwiftUI
             }
         }
     }
+}
 
-    func selectGalleryPhotos(_ photoIDs: [String], selected: Bool) {
+extension LibraryModel {
+    func select(_ tile: PhotoTile, selected: Bool) {
         queueGallerySelection([
-            "type": .string("selectGalleryPhotos"),
-            "photoIDs": .array(photoIDs.map(JSONValue.string)),
-            "selected": .bool(selected),
+            "type": .string("changeSelection"),
+            "change": .object([
+                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
+            ]),
         ])
     }
 
-    func toggleGalleryPhoto(_ photoID: String) {
-        queueGallerySelection(["type": .string("toggleGalleryPhoto"), "photoID": .string(photoID)])
+    func selectAll() {
+        guard let spec = galleryRequest?.spec, let seq = gallery?.layout?.seq else { return }
+        do {
+            try queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object([
+                    "type": .string("selectAll"), "spec": .from(spec), "seq": .number(Double(seq)),
+                ]),
+            ])
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func applySelection(_ type: String, _ parameters: [String: JSONValue] = [:]) {
+        var action = parameters
+        action["type"] = .string(type)
+        action["id"] = .string(UUID().uuidString)
+        send(["type": .string("applySelection"), "action": .object(action)])
     }
 
     func clearGallerySelection() {
@@ -298,7 +331,7 @@ import SwiftUI
             do {
                 try Task.checkCancellation()
                 let requests = try await runtime.update(.object(event))
-                try await publish(runtime.presentationSnapshot())
+                try await publish(runtime.snapshot())
                 if !requests.isEmpty {
                     try await resolveRequests(requests, context: shell?.beginWorkflow())
                 }
@@ -377,18 +410,12 @@ import SwiftUI
 }
 
 extension LibraryModel {
-    func timelineSections(grouping: TimelineGrouping, sort: PhotoSort) -> [TimelineSection] {
-        timelineSectionCache.sections(revision: publishedRevision, grouping: grouping, sort: sort, rows: visibleRows) {
-            displayedSource($0.photo)?.capturedAt
-        }
-    }
-
     private func readView() async throws {
         guard let runtime else { return }
         let version = try await runtime.progress().version // First: a racing change forces another read.
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
-        try await publish(runtime.presentationSnapshot())
+        try await publish(runtime.snapshot())
         effectViewVersion = version
     }
 
@@ -397,26 +424,21 @@ extension LibraryModel {
         PerformanceTrace.recordSnapshot(snapshot)
         let span = PerformanceTrace.begin(.publish)
         defer { PerformanceTrace.end(span) }
-        // Best-effort background retirement: keep a copy until every session
-        // receives the new snapshot. Other owners may still release on MainActor.
-        let retiredView = view
-        let retiredIndex = presentationIndex
-        let retiredPresentation = publishedPresentation
-        defer {
-            Task.detached(priority: .utility) {
-                withExtendedLifetime((retiredView, retiredIndex, retiredPresentation)) {}
-            }
-        }
         publishedRevision = snapshot.revision
         shell?.presentationEpoch.independentProviders = Set(snapshot.view.contentChangeIndependentProviders)
         progress.value = nil
-        applyInvalidations(from: snapshot.presentationRevision)
-        publishedPresentation = snapshot.presentationRevision
+        if view?.privateContentRevision != snapshot.view.privateContentRevision {
+            shell?.invalidateContentPresentations()
+            invalidateThumbnails()
+            redactErrorAfterAccessChange()
+            detail = nil
+        }
+        if view?.protectedView.generation != snapshot.view.protectedView.generation {
+            shell?.invalidateProtectedPresentations()
+        }
         ordinaryLivePairImages.receive(snapshot)
-        presentationIndex = snapshot.presentationIndex
-        timelineSectionCache = TimelineSectionCache()
         view = snapshot.view
-        prefetchAfterPublish()
+        updateWindows(snapshot)
         protection.receive(snapshot)
         immichLocked.receive(snapshot)
         immichArchive.receive(snapshot)
@@ -424,30 +446,6 @@ extension LibraryModel {
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
         if let failure = view?.error, errorMessage == nil {
             errorMessage = failure
-        }
-    }
-
-    private func applyInvalidations(from current: LibraryPresentationRevision?) {
-        do {
-            guard let current else { throw CancellationError() }
-            let changes = try current.invalidations(since: previousPresentation(self))
-            if changes.protectedContent {
-                shell?.invalidateProtectedPresentations()
-            }
-            if changes.ordinaryContent {
-                shell?.invalidateContentPresentations()
-            }
-            if changes.thumbnails {
-                invalidateThumbnails()
-            }
-            if changes.redactError {
-                redactErrorAfterAccessChange()
-            }
-        } catch {
-            shell?.invalidateProtectedPresentations()
-            shell?.invalidateContentPresentations()
-            invalidateThumbnails()
-            redactErrorAfterAccessChange()
         }
     }
 }
@@ -530,12 +528,11 @@ private extension LibraryModel {
         organizationNavigationWork?.cancel()
         previewWork?.cancel()
         publishedRevision = max(publishedRevision, revision)
-        publishedPresentation = nil
+        refreshReads?.cancel()
+        resetWindows()
         view = nil
-        presentationIndex = nil
         progress.value = nil
         effectViewVersion = nil
-        timelineSectionCache = TimelineSectionCache()
         retireSessionPresentations(at: revision)
     }
 
@@ -559,7 +556,7 @@ private extension LibraryModel {
             }
         }
         guard publishing else { return }
-        guard try await runtime.progress().version == effectViewVersion else { return try await readView() }
+        try await readView()
         progress.value = nil // Count-only progress keeps the version; clear it as publish would.
     }
 

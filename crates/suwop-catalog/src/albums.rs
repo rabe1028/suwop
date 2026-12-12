@@ -130,19 +130,25 @@ impl ReadTx<'_> {
         album: i64,
         after: Option<i64>,
         limit: u32,
+        photo_id: Option<i64>,
     ) -> Result<Vec<(i64, String)>> {
-        Ok(self
+        let limit = limit.min(512);
+        let keys = self
             .db
             .prepare_cached(
                 "SELECT m.ordinal,m.native_id FROM album_member m JOIN album b ON b.id=m.album_id
              JOIN asset a ON a.scope_id=b.scope_id AND a.native_id=m.native_id
-             WHERE m.album_id=? AND m.ordinal>? AND a.eligible AND a.photo_id IS NOT NULL
-             ORDER BY m.ordinal LIMIT ?",
+             WHERE m.album_id=? AND m.ordinal>? AND a.eligible AND a.photo_id IS NOT NULL AND (?3 IS NULL OR a.photo_id=?3)
+             ORDER BY m.ordinal LIMIT ?4",
             )?
-            .query_map(params![album, after.unwrap_or(-1), limit.min(512)], |row| {
+            .query_map(params![album, after.unwrap_or(-1), photo_id, if photo_id.is_some() {limit + 1} else {limit}], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?
-            .collect::<rusqlite::Result<_>>()?)
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if keys.len() > limit as usize {
+            return Err(crate::StoreError::Invalid);
+        }
+        Ok(keys)
     }
 }
 

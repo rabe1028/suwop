@@ -22,16 +22,20 @@ import SwiftUI
 
 @MainActor private struct ArchiveBusyMenu: View {
     @ObservedObject var model: LibraryModel
+    @State private var hint: ImmichArchiveActionHint?
 
     var body: some View {
         Menu("表示先の操作") {
             ImmichArchivePhotoAction(
                 session: model.immichArchive,
                 key: ImmichArchiveFixtureServer.key,
-                hint: model.view?.immichArchiveActions.first { $0.key == ImmichArchiveFixtureServer.key },
+                hint: hint,
                 sceneID: ImmichArchivePhotoFixture.sceneID
             )
         }.accessibilityIdentifier("archiveBusyMenu")
+            .task(id: model.catalogSeq) {
+                hint = try? await model.query?.assetRecord(.init(key: ImmichArchiveFixtureServer.key)).archiveAction
+            }
     }
 }
 
@@ -109,6 +113,7 @@ import SwiftUI
 
 @MainActor private struct ArchiveBusyTelemetry: View {
     @ObservedObject var model: LibraryModel
+    @State private var hint: ImmichArchiveActionHint?
     @ObservedObject var session: ImmichArchiveSession
 
     var body: some View {

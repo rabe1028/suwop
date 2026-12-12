@@ -8,8 +8,14 @@ pub enum Group {
 }
 const VISIBLE: &str = "a.eligible AND NOT a.is_offline AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND coalesce(a.immich_visibility,0)=0 AND ((1<<s.bit)&?1)<>0 AND (?2 OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))";
 impl ReadTx<'_> {
-    pub fn places(&self, current: u64, open: bool, limit: u32) -> Result<Vec<(i64, u32)>> {
-        Ok(self.db.prepare_cached(&format!("SELECT geo_cell,count(*) FROM asset a INDEXED BY asset_geo JOIN scope s ON s.id=a.scope_id WHERE geo_cell IS NOT NULL AND {VISIBLE} GROUP BY geo_cell ORDER BY geo_cell LIMIT ?3"))?.query_map(params![current.cast_signed(),open,limit],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    pub fn places(
+        &self,
+        current: u64,
+        open: bool,
+        after: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<(i64, u32)>> {
+        Ok(self.db.prepare_cached(&format!("SELECT geo_cell,count(*) FROM asset a INDEXED BY asset_geo JOIN scope s ON s.id=a.scope_id WHERE geo_cell > ?3 AND {VISIBLE} GROUP BY geo_cell ORDER BY geo_cell LIMIT ?4"))?.query_map(params![current.cast_signed(),open,after.unwrap_or(i64::MIN),limit],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn duplicates(
         &self,

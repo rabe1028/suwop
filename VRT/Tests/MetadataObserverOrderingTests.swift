@@ -16,7 +16,7 @@ import XCTest
     var retiredContext: ContentPresentationContext?
 
     init(count: Int) throws {
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: root)
         shell = try AppleShell(root: root)
         assets = (0 ..< count).map { index in
             StoredAsset(
@@ -40,8 +40,6 @@ import XCTest
     }
 
     func start() async throws -> LibraryModel {
-        let saved = SavedLibrary(appleScope: "observer-generated", schemaVersion: 12)
-        try await shell.localStore.persist(.from(saved))
         let library = LibraryModel(runtime: runtime, shell: shell) { [weak self] operation, context in
             guard let self else { throw CancellationError() }
             return try await execute(operation, context: context)
@@ -91,8 +89,8 @@ import XCTest
         let members = try (operation.data ?? .null)["members"].decode([AppleMetadataMember].self)
         let keys = members.map(\.before.key)
         _ = try await shell.ordinaryContent.validate(keys: keys, context: context)
-        let disk = try await shell.localStore.readVersioned()["state"].decode(SavedLibrary.self)
-        guard disk.metadataOperations.last?.outcome == .submittedUnknown else {
+        let disk = try FixtureCatalog(root: root, appleScope: "observer-generated")
+        guard (disk.rows(1) as [MetadataRecord]).last?.outcome == .submittedUnknown else {
             throw SuwopError("Missing durable intent before generated transaction")
         }
         XCTAssertEqual(Set(keys), Set(assets.map(\.key)))
@@ -109,7 +107,7 @@ import XCTest
         XCTAssertFalse(context.permits(), "The actual observer path must retire the presentation before readback")
         // Require its Core AppleChanged event before delivering callback facts.
         for _ in 0 ..< 200 {
-            if try await runtime.snapshot().view.ordinaryContentKeys.isEmpty {
+            if try await runtime.query.librarySummary().appleAccess == .unavailable {
                 try context.requireProtectionCurrent()
                 return try .from(assets)
             }
@@ -125,8 +123,8 @@ final class MetadataObserverOrderingTests: XCTestCase {
             let fixture = try ObserverMetadataFixture(count: count)
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             let model = try await fixture.start()
-            try await waitUntil { !model.isBusy && !model.photos.isEmpty }
-            let photo = try XCTUnwrap(model.photos.first)
+            try await waitUntil { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
+            let photo = try await model.loadFixturePhoto()
             let target = try XCTUnwrap(model.metadataTargets(photo).first)
             XCTAssertEqual(target.keys.count, count)
             var completed = false
@@ -137,8 +135,8 @@ final class MetadataObserverOrderingTests: XCTestCase {
             }
             try await waitUntil { completed && !model.isBusy }
             XCTAssertTrue(succeeded, model.errorMessage ?? "metadata completion failed")
-            let disk = try await fixture.shell.localStore.readVersioned()["state"].decode(SavedLibrary.self)
-            let record = try XCTUnwrap(disk.metadataOperations.last)
+            let disk = try FixtureCatalog(root: fixture.root, appleScope: "observer-generated")
+            let record = try XCTUnwrap((disk.rows(1) as [MetadataRecord]).last)
             XCTAssertEqual(record.outcome, .verifiedApplied)
             XCTAssertEqual(record.after.count, count)
             XCTAssertEqual(fixture.batches, 1)

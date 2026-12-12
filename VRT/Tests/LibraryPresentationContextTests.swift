@@ -40,7 +40,7 @@ import XCTest
             contexts.append(context)
         }
         switch operation.type {
-        case "readState", "persist", "copyFile": return .null
+        case "copyFile": return .null
         case "appleScan": return try scan(operation.data ?? .null)
         case "workspace": return .string("/tmp/generated-workflow-context")
         case "sharingWorkspace": sharingWorkspaces += 1
@@ -86,14 +86,14 @@ final class LibraryPresentationContextTests: XCTestCase {
         for race in [WorkflowContextEffects.Race.beforeFirstEffect, .beforePresentation] {
             let shell = try AppleShell()
             let effects = WorkflowContextEffects(race: race, shell: shell)
-            let runtime = try RustRuntime()
+            let runtime = try RustRuntime(root: FixtureCatalog.directory())
             let model = LibraryModel(runtime: runtime, shell: shell, executeEffect: effects.execute)
             model.send(["type": .string("initialize"), "scope": .string(effects.asset.key.scope)])
             try await waitUntil { !model.isBusy && !model.status.isEmpty }
             model.refresh()
             try await waitUntil { effects.scans == 1 && !model.isBusy }
             effects.preparing = true
-            try model.share([XCTUnwrap(model.photos.first)])
+            try await model.share([model.loadFixturePhoto()])
             if race == .beforeFirstEffect {
                 // send() has returned, but its Task/runtime.update has not run.
                 shell.invalidateContentPresentations()
@@ -110,7 +110,7 @@ final class LibraryPresentationContextTests: XCTestCase {
                 )
             }
             XCTAssertTrue(shell.beginWorkflow().permits(sourceKeys: [effects.asset.key]))
-            XCTAssertEqual(model.photos.count, 1)
+            XCTAssertEqual(model.gallery?.layout?.total, 1)
             print("WORKFLOW_PRESENTATION_CONTEXT_PASS \(race)")
         }
     }

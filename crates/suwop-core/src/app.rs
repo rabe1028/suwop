@@ -1186,6 +1186,10 @@ pub enum Event {
         request: u64,
         result: Result<crate::organization_people::ResultData, String>,
     },
+    BrowseHistory {
+        family: String,
+        after: Option<i64>,
+    },
     EndOrganizationBrowse,
     BrowseOrganization {
         reference: crate::organization::OrganizationDate,
@@ -1313,6 +1317,7 @@ pub struct Model {
     pub apple_scan_preview: Option<AppleScanPreview>,
     pub album_candidate_key: Option<crate::albums::AlbumKey>,
     pub organization_people: crate::organization_people::PeopleState,
+    pub history_after: [Option<i64>; 3],
     pub organization_reference: Option<crate::organization::OrganizationDate>,
     pub organization_error: Option<String>,
     pub browser: crate::browser::BrowserOptions,
@@ -1355,6 +1360,7 @@ impl Model {
             apple_scan_preview: None,
             album_candidate_key: None,
             organization_people: crate::organization_people::PeopleState::default(),
+            history_after: [None; 3],
             organization_reference: None,
             organization_error: None,
             browser: crate::browser::BrowserOptions::default(),
@@ -1403,6 +1409,20 @@ pub enum LibraryReadiness {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ShellView {
+    pub ordinary_live_image_pending:
+        Vec<crate::immich_live_writes::ordinary_images::PairImagePending>,
+    pub ordinary_live_images: Vec<crate::immich_live_writes::ordinary_images::PairImageAccess>,
+    pub ordinary_live_actions:
+        Vec<crate::immich_live_writes::ordinary_runtime::OrdinaryLivePairAction>,
+    pub live_placement_history: crate::immich_live_writes::LivePlacementHistory,
+    pub ordinary_live_pairs: Vec<crate::immich_live_writes::ordinary::PairPresentation>,
+    pub private_media_cleanup: Vec<crate::private_media_cleanup::PrivateMediaCleanupView>,
+    pub ordinary_selected_presentation: Vec<crate::ordinary_selected::OrdinarySelectedPresentation>,
+    pub ordinary_selected_pending: Vec<crate::ordinary_selected::OrdinarySelectedImageRequest>,
+    pub ordinary_selected_images: Vec<crate::ordinary_selected::OrdinarySelectedImageAccess>,
+    pub ordinary_selected_generation: u64,
+    pub organization_reference: Option<crate::organization::OrganizationDate>,
+    pub people: crate::organization_people::OrganizationPeopleView,
     pub browser: crate::browser::BrowserOptions,
     pub library_readiness: LibraryReadiness,
     pub content_change_independent_providers: Vec<crate::domain::Provider>,
@@ -1464,6 +1484,18 @@ impl Suwop {
                 Some(clipboard)
             });
         ShellView {
+            ordinary_live_image_pending: crate::immich_live_writes::ordinary_images::pending(model),
+            ordinary_live_images: crate::immich_live_writes::ordinary_images::images(model),
+            ordinary_live_actions: crate::immich_live_writes::ordinary_runtime::actions(model),
+            live_placement_history: crate::immich_live_writes::runtime::history::view(model),
+            ordinary_live_pairs: crate::immich_live_writes::ordinary_runtime::presentations(model),
+            private_media_cleanup: crate::private_media_cleanup::projection(model),
+            ordinary_selected_presentation: crate::ordinary_selected::presentations(model),
+            ordinary_selected_pending: crate::ordinary_selected::pending(model),
+            ordinary_selected_images: crate::ordinary_selected::images(model),
+            ordinary_selected_generation: crate::ordinary_selected::generation(model),
+            organization_reference: model.organization_reference.clone(),
+            people: crate::organization_people::view(model),
             browser: model.browser.clone(),
             schema_version: if model.ready {
                 crate::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1727,6 +1759,15 @@ impl Suwop {
             }
             Event::BrowseAlbumCandidates { key } => {
                 model.album_candidate_key = key;
+                Command::done()
+            }
+            Event::BrowseHistory { family, after } => {
+                match family.as_str() {
+                    "visibility" => model.history_after[0] = after,
+                    "archive" => model.history_after[1] = after,
+                    "live" => model.history_after[2] = after,
+                    _ => {}
+                }
                 Command::done()
             }
             Event::EndOrganizationBrowse => {

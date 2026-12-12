@@ -20,7 +20,6 @@ import UIKit
     var mode: ReplyMode = .success
     private var held: CheckedContinuation<Void, Never>?
     private var revoked = false
-    private var journal: JSONValue = .null
 
     func start() async {
         guard model == nil else { return }
@@ -28,9 +27,16 @@ import UIKit
             nativeContentSize = try OrganizationFixtureTraits.apply(
                 largeText: VRTLaunch.arguments.contains("--large-text")
             )
-            journal = try .from(SavedLibrary(
+            let root = FixtureCatalog.directory()
+            let runtime = try RustRuntime(root: root)
+            _ = try FixtureCatalog(
+                root: root,
                 appleScope: "organization-people-apple",
-                connection: ConnectionSettings(address: Self.address, allowHTTP: false, credentialID: "generated"),
+                connection: ConnectionSettings(
+                    address: Self.address,
+                    allowHTTP: false,
+                    credentialID: "generated"
+                ),
                 immichConnections: [
                     ImmichConnection(
                         scope: Self.endpoint + "#" + Self.owner,
@@ -43,7 +49,7 @@ import UIKit
                     ),
                 ],
                 protectedEntries: [
-                    PersistentProtectedEntry(
+                    FixtureProtection(
                         id: "66666666-6666-4666-8666-666666666666",
                         key: AssetKey(
                             provider: .immich,
@@ -51,12 +57,11 @@ import UIKit
                             assetID: Self.protectedID
                         )
                     ),
-                ],
-                schemaVersion: 12
-            ))
+                ]
+            )
             let library = try LibraryModel(
-                runtime: RustRuntime(),
-                shell: AppleShell(),
+                runtime: runtime,
+                shell: AppleShell(root: root),
                 initialAppleAuthorization: .authorized,
                 thumbnailEffect: { _, _ in ProtectedPhotoFixture.raster() },
                 executeEffect: { [weak self] operation, _ in
@@ -69,7 +74,7 @@ import UIKit
             library.refresh()
             await library.untilSettled()
             model = library
-        } catch { failure = error.localizedDescription }
+        } catch { failure = error.userFacingMessage }
     }
 
     func releasePage() {
@@ -116,9 +121,6 @@ import UIKit
 
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         switch operation.type {
-        case "readState": return journal
-        case "persist": journal = operation.data ?? .null
-            return .null
         case "readCredential": return .string("generated-key")
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple, scope: "organization-people-apple", assets: [], access: .full

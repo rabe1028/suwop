@@ -7,7 +7,8 @@ struct MetadataHistorySection: View {
 
     var body: some View {
         Section("この保存先の変更記録") {
-            ForEach((model.view?.metadataOperations ?? []).filter { $0.keys == target.keys }, id: \.id) { record in
+            HistoryNavigation(model: model, family: .metadata)
+            ForEach((model.metadataHistory).filter { $0.keys == target.keys }, id: \.id) { record in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(status(record.outcome))
                     if target.provider == .immich {
@@ -23,7 +24,8 @@ struct MetadataHistorySection: View {
                         }
                     }
                     if record.outcome == .verifiedApplied {
-                        let availability = model.view?.metadataRestoreAvailability.first { $0.id == record.id }
+                        let availability = model.histories[.metadata]?.compactMap(\.restore)
+                            .first { $0.id == record.id }
                         if let reason = availability?.undoReason {
                             Text(reason).font(.caption)
                         }

@@ -55,11 +55,11 @@ struct ConnectionView: View {
                             }
                         }
                     }
-                    if !model.amazonConnections.isEmpty, model.view?.state.amazonConnection == nil {
+                    if !model.amazonConnections.isEmpty, model.view?.amazonConnection == nil {
                         Text("標準のAmazon Photosアカウントがありません。アカウントの「標準の接続に設定」を選んでください。")
                             .font(.caption).foregroundStyle(.orange)
                     }
-                    if model.view?.state.amazonConnection != nil {
+                    if model.view?.amazonConnection != nil {
                         Text("CookieはKeychainに保存されています。").font(.caption)
                         Button("標準の接続のアップロード結果を再確認") {
                             model.send(["type": .string("resolveAmazonUploads"), "id": .string(UUID().uuidString)])
@@ -219,7 +219,7 @@ struct ConnectionView: View {
             Spacer()
             Menu {
                 Button("名前を変更") {
-                    connectionName = model.view?.state.connectionNames.first { $0.key == destination }?.name ?? ""
+                    connectionName = model.view?.connectionNames.first { $0.key == destination }?.name ?? ""
                     renaming = destination
                 }
                 actions()

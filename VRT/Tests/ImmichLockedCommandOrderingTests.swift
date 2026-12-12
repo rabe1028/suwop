@@ -92,7 +92,7 @@ final class ImmichLockedCommandOrderingTests: XCTestCase {
             fixture.releaseHeld()
         }
         try await fixture.open()
-        let entry = try XCTUnwrap(session.view(for: sceneID)?.entries?.first(where: \.canPlayVideo))
+        let entry = try XCTUnwrap(session.listing.page?.entries.first(where: \.canPlayVideo))
         session.requestVideo(entryID: entry.id, sceneID: sceneID)
         guard await XCTWaiter.fulfillment(of: [readStarted], timeout: 3) == .completed else {
             XCTFail("The original read was not issued: \(session.error ?? "no session error")")

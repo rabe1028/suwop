@@ -34,7 +34,6 @@ private struct PhotoImageRequestCanceller: @unchecked Sendable {
     let provider: Provider = .apple
     let scope: String
     private let imageManager = PHCachingImageManager()
-    private var knownAssets: [AssetKey: StoredAsset] = [:]
     #if SUWOP_NATIVE_ACCEPTANCE
         var checkpointAfterFirstScanAsset: (@Sendable (AssetKey) async throws -> Void)?
     #endif
@@ -108,9 +107,6 @@ extension ApplePhotosStore {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == authorization else {
             throw CancellationError()
         }
-        if fetchLimit == nil {
-            knownAssets = Dictionary(records.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        }
         return LibrarySnapshot(
             provider: .apple,
             scope: scope,
@@ -171,11 +167,7 @@ extension ApplePhotosStore {
             guard record.revision == after.revision else { throw SuwopError("読み出し中に写真が変更されました。再実行してください。") }
             records.append(record)
         }
-        let result = TransferBundle(assets: records, files: files)
-        for record in records {
-            knownAssets[record.key] = record
-        }
-        return result
+        return TransferBundle(assets: records, files: files)
     }
 
     func importPlan(_ plan: AppleImportPlan) async throws -> [AssetKey] {

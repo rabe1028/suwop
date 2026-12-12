@@ -441,7 +441,6 @@ pub(crate) fn consume_resume(model: &mut Model, id: &str, key: &AssetKey) -> boo
 }
 
 /// Projection contains no physical identities or the canceled write intent.
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn cleanup_projection(
     model: &Model,
 ) -> Vec<crate::private_media_cleanup::PrivateMediaCleanupView> {

@@ -102,7 +102,7 @@ final class ProtectedPhotosTests: XCTestCase {
         let model = try await fixture.start()
         let session = model.protection
         XCTAssertNil(session.view(for: ProtectedPhotoFixture.sceneID))
-        XCTAssertTrue(model.photos.isEmpty)
+        XCTAssertTrue(model.gallery?.layout?.total == 0)
         try await fixture.open()
         let firstGrant = try XCTUnwrap(session.view(for: ProtectedPhotoFixture.sceneID)?.grantID)
         XCTAssertEqual(

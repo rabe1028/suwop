@@ -13,8 +13,12 @@ import SuwopShell
     let server = ImmichLockedFixtureServer()
     let timerBarrier = ImmichLockedTimerBarrier()
     private(set) var model: LibraryModel?
-    private(set) var journal: SavedLibrary
-    @Published private(set) var writes = 0
+    private(set) var journal: FixtureCatalog
+    private var initialWrites = 0
+    var writes: Int {
+        journal.writes - initialWrites
+    }
+
     @Published private(set) var rasterReads = 0
     var holdLogin = false
     var heldLogin: CheckedContinuation<Void, Never>?
@@ -31,14 +35,17 @@ import SuwopShell
         videoFiles: PrivateVideoFiles? = nil,
         fetchRaster: ImmichLockedNativeAccess.RasterFetch? = nil
     ) throws {
-        runtime = try RustRuntime()
+        let root = FixtureCatalog.directory()
+        runtime = try RustRuntime(root: root)
         weak var fixture: ImmichLockedPhotoFixture?
         let access = ImmichLockedNativeAccess(fetchRaster: fetchRaster ?? { ticket, _ in
             guard let fixture else { throw CancellationError() }
             return try await fixture.raster(ticket)
         })
         shell = try AppleShell(
-            immichLockedAccess: access, immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles)
+            root: root,
+            immichLockedAccess: access,
+            immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles)
         )
         if multiple {
             server.records = [
@@ -52,14 +59,18 @@ import SuwopShell
                 ImmichLockedFixtureData.protectedID, name: "APP-PROTECTED-MUST-NOT-APPEAR.JPG"
             ))
         }
-        journal = SavedLibrary(
+        journal = try FixtureCatalog(
+            root: root,
             appleScope: "locked-library",
             connection: ConnectionSettings(
-                address: ImmichLockedFixtureData.endpoint, allowHTTP: false, credentialID: "ordinary-key"
+                address: ImmichLockedFixtureData.endpoint,
+                allowHTTP: false,
+                credentialID: "ordinary-key"
             ),
             immichConnections: [
                 ImmichConnection(
-                    scope: ImmichLockedFixtureData.endpoint + "#" + ImmichLockedFixtureData.ownerID,
+                    scope: ImmichLockedFixtureData.endpoint + "#" + ImmichLockedFixtureData
+                        .ownerID,
                     settings: ConnectionSettings(
                         address: ImmichLockedFixtureData.endpoint,
                         allowHTTP: false,
@@ -69,12 +80,11 @@ import SuwopShell
                 ),
             ],
             protectedEntries: protectedSource ? [
-                PersistentProtectedEntry(
+                FixtureProtection(
                     id: "77777777-7777-4777-8777-777777777777",
                     key: ImmichLockedFixtureData.key(ImmichLockedFixtureData.protectedID)
                 ),
-            ] : [],
-            schemaVersion: 12
+            ] : []
         )
         fixture = self
     }
@@ -114,18 +124,13 @@ import SuwopShell
         library.refresh()
         try await settle { !library.isBusy && library.canTransfer }
         model = library
-        writes = 0
+        initialWrites = journal.writes
         library.immichLocked.sceneChanged(sceneID: ImmichLockedFixtureData.sceneID, phase: .active)
         return library
     }
 
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         switch operation.type {
-        case "readState": return try .from(journal)
-        case "persist":
-            journal = try (operation.data ?? .null).decode(SavedLibrary.self)
-            writes += 1
-            return .null
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple, scope: journal.appleScope, access: .full
@@ -157,7 +162,7 @@ import SuwopShell
             password: ImmichLockedFixtureData.password,
             pinCode: ImmichLockedFixtureData.pin
         )
-        try await settle { session.view(for: ImmichLockedFixtureData.sceneID) != nil }
+        try await settle { session.view(for: ImmichLockedFixtureData.sceneID) != nil && session.listing.page != nil }
     }
 
     func releaseHeld() {

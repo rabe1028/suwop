@@ -15,8 +15,9 @@ import SwiftUI
     }
 
     @Published var budgetMiB = 1536
+    weak var library: LibraryModel?
     @Published var query = ""
-    @Published private(set) var hits: [SimilarityHit] = []
+    @Published private(set) var hits: [SemanticHit] = []
     @Published private(set) var status: AnalysisStatus?
     @Published private(set) var inference: InferenceStatus?
     @Published private(set) var busy = false
@@ -275,7 +276,7 @@ import SwiftUI
                     throw SuwopError("メモリ予算に達しました。")
                 }
                 let projected = try await store.projectEmbedding(vector, dimensions: submittedDimensions)
-                let results = try await store.search(modelKey: key, vector: projected)
+                let results = try await semanticHits(key, vector: projected)
                 try Task.checkCancellation()
                 hits = results
                 message = hits.isEmpty ? "該当する写真がありません。索引の進捗を確認してください。" : "\(hits.count) 件の候補"

@@ -9,9 +9,10 @@ extension SemanticSearchModel {
             // Immich photos need the stored connection and the session refresh establishes.
             await library?.untilSettled()
             try Task.checkCancellation()
-            let immich = library?.view?.state.immichConnections.first { $0.scope == job.asset.key.scope }
+            let immich = library?.view?.immichConnections.first { $0.scope == job.asset.key.scope }
             return try await shell.embeddingImage(job, immich: immich)
         }
+        search.library = library
         shell.catalogChanged = { [weak search] in search?.wake() }
         #if os(iOS)
             search.requestBackgroundTime = { BackgroundAnalysis.schedule() }
@@ -61,5 +62,12 @@ extension SemanticSearchModel {
                   status.awaitingEmbeddings == 0 else { return }
             try await Task.sleep(for: .milliseconds(250))
         }
+    }
+}
+
+extension SemanticSearchModel {
+    func semanticHits(_ key: String, vector: [Float]) async throws -> [SemanticHit] {
+        guard let query = library?.query else { throw CancellationError() }
+        return try await query.semanticHits(.init(limit: 20, modelKey: key, vector: vector.map(Double.init)))
     }
 }

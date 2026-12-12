@@ -20,7 +20,7 @@ import XCTest
 
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         switch operation.type {
-        case "readState", "persist", "cleanup": return .null
+        case "cleanup": return .null
         case "workspace": return .string("/tmp/visibility")
         case "sharingWorkspace": sharingWorkspaces += 1
             return .string("/tmp/visibility")
@@ -47,24 +47,24 @@ final class AppleVisibilityTests: XCTestCase {
     @MainActor func testCachedThumbnailAndNativeErrorAreDiscardedAfterVisibilityChanges() async throws {
         let effects = VisibilityEffects()
         let model = try await readyModel(effects)
-        let old = try XCTUnwrap(model.photos.first)
-        _ = try await model.thumbnail(old)
-        _ = try await model.thumbnail(old)
+        let ref = try await model.fixtureTile().preview
+        _ = try await model.thumbnail(ref)
+        _ = try await model.thumbnail(ref)
         XCTAssertEqual(effects.loads, 1)
         model.errorMessage = "PRIVATE.jpg at /private/PRIVATE.jpg"
         effects.hidden = true
         model.refresh(preservingError: true)
-        try await waitUntil { !model.isBusy && model.photos.isEmpty }
+        try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 0 }
         XCTAssertNotNil(model.errorMessage)
         XCTAssertFalse(model.errorMessage?.contains("PRIVATE") == true)
         do {
-            _ = try await model.thumbnail(old)
+            _ = try await model.thumbnail(ref)
             XCTFail("A cached image must not bypass current membership")
         } catch { XCTAssertEqual(effects.loads, 1) }
         effects.hidden = false
         model.refresh()
-        try await waitUntil { !model.isBusy && model.photos.count == 1 }
-        _ = try await model.thumbnail(XCTUnwrap(model.photos.first))
+        try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 1 }
+        _ = try await model.thumbnail(model.fixtureTile().preview)
         XCTAssertEqual(effects.loads, 2)
         print("VISIBILITY_CACHE_PASS hit-rejected recovery-fresh native-error-redacted")
     }
@@ -73,18 +73,19 @@ final class AppleVisibilityTests: XCTestCase {
         for preview in [false, true] {
             let effects = VisibilityEffects()
             let model = try await readyModel(effects)
-            let old = try XCTUnwrap(model.photos.first)
+            let ref = try await model.fixtureTile().preview
+            let old = try await model.loadFixturePhoto()
             effects.delayed = true
             let loading = Task {
                 if preview {
                     return try await model.preview(old)
                 }
-                return try await model.thumbnail(old)
+                return try await model.thumbnail(ref)
             }
             try await waitUntil { effects.waiting != nil }
             effects.hidden = true
             model.refresh()
-            try await waitUntil { !model.isBusy && model.photos.isEmpty }
+            try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 0 }
             effects.waiting?.resume(returning: SnapshotFixtures.image(index: 0))
             effects.waiting = nil
             do {
@@ -97,8 +98,8 @@ final class AppleVisibilityTests: XCTestCase {
             effects.hidden = false
             effects.delayed = false
             model.refresh()
-            try await waitUntil { !model.isBusy && model.photos.count == 1 }
-            _ = try await model.thumbnail(XCTUnwrap(model.photos.first))
+            try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 1 }
+            _ = try await model.thumbnail(model.fixtureTile().preview)
             XCTAssertEqual(effects.loads, 2, "Discarded image must not populate the cache")
             print("VISIBILITY_LATE_PASS \(preview ? "preview" : "thumbnail")")
         }
@@ -107,13 +108,13 @@ final class AppleVisibilityTests: XCTestCase {
     @MainActor func testCoreErrorFromVisibleSourceIsRedactedAfterManualHiddenRefresh() async throws {
         let effects = VisibilityEffects()
         let model = try await readyModel(effects)
-        try model.shareCurrentImage(XCTUnwrap(model.photos.first))
+        try await model.shareCurrentImage(model.loadFixturePhoto())
         try await waitUntil { !model.isBusy && model.errorMessage?.contains("PRIVATE") == true }
         XCTAssertEqual(effects.sharingWorkspaces, 1)
         XCTAssertEqual(effects.currentImageReads, 1, "The intended native error injection must be reached")
         effects.hidden = true
         model.refresh(preservingError: true)
-        try await waitUntil { !model.isBusy && model.photos.isEmpty }
+        try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 0 }
         XCTAssertNotNil(model.errorMessage)
         XCTAssertFalse(model.errorMessage?.contains("PRIVATE") == true)
         print("VISIBILITY_CORE_ERROR_PASS manual-refresh without-observer")
@@ -121,14 +122,14 @@ final class AppleVisibilityTests: XCTestCase {
 
     @MainActor private func readyModel(_ effects: VisibilityEffects) async throws -> LibraryModel {
         let model = try LibraryModel(
-            runtime: RustRuntime(),
+            runtime: RustRuntime(root: FixtureCatalog.directory()),
             thumbnailEffect: { try await effects.image($0, preview: $1) },
             executeEffect: { try effects.execute($0) }
         )
         model.send(["type": .string("initialize"), "scope": .string("visibility")])
         try await waitUntil { !model.isBusy && !model.status.isEmpty }
         model.refresh()
-        try await waitUntil { !model.isBusy && model.photos.count == 1 }
+        try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 1 }
         return model
     }
 

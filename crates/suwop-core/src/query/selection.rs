@@ -20,7 +20,13 @@ pub struct SelectionCounts {
 pub enum SelectionAction {
     Clear,
     Share,
+    ShareCurrent,
     Transfer,
+    Favorite,
+    PasteEdits,
+    HideApple,
+    TrashApple,
+    TrashImmich,
 }
 impl SelectionSummary {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<SelectionCounts> {
@@ -28,8 +34,34 @@ impl SelectionSummary {
         let mut actions = vec![];
         if photos > 0 {
             actions.push(SelectionAction::Clear);
-            if s.ready && !s.busy && !s.gate.library_blocked {
-                actions.extend([SelectionAction::Share, SelectionAction::Transfer]);
+            if s.ready
+                && !s.busy
+                && !s.gate.library_blocked
+                && assets <= crate::gallery_selection::ACTION_LIMIT
+            {
+                use crate::domain::Provider;
+                actions.extend([
+                    SelectionAction::Share,
+                    SelectionAction::Transfer,
+                    SelectionAction::Favorite,
+                ]);
+                if assets <= 500 {
+                    actions.push(SelectionAction::ShareCurrent);
+                }
+                let providers = tx.selected_providers(s.apple_ok)?;
+                if providers.contains(&Provider::Apple) {
+                    if assets <= 50
+                        && tx
+                            .kv::<crate::editing::EditClipboard>("edit.clipboard")?
+                            .is_some()
+                    {
+                        actions.push(SelectionAction::PasteEdits);
+                    }
+                    actions.extend([SelectionAction::HideApple, SelectionAction::TrashApple]);
+                }
+                if providers.contains(&Provider::Immich) {
+                    actions.push(SelectionAction::TrashImmich);
+                }
             }
         }
         Ok(SelectionCounts {

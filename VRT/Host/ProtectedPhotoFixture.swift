@@ -16,11 +16,15 @@ import SuwopShell
     let runtime: RustRuntime
     let shell: AppleShell
     private(set) var model: LibraryModel?
-    @Published private(set) var writes = 0
+    private var initialWrites = 0
+    var writes: Int {
+        journal.writes - initialWrites
+    }
+
     @Published private(set) var reads = 0
     private(set) var submittedImageEntryIDs: [String] = []
     private(set) var refreshedAppleKeys: [AssetKey] = []
-    private(set) var journal: SavedLibrary
+    private(set) var journal: FixtureCatalog
     var authSucceeds = true
     var holdAuthentication = false
     var authenticationReply: (@Sendable (Bool) -> Void)?
@@ -33,8 +37,9 @@ import SuwopShell
 
     init(multiple: Bool = false, initiallyProtected: Bool = true) throws {
         ordinaryImagesAllowed = !initiallyProtected
-        runtime = try RustRuntime()
-        shell = try AppleShell()
+        let root = FixtureCatalog.directory()
+        runtime = try RustRuntime(root: root)
+        shell = try AppleShell(root: root)
         asset = StoredAsset(
             appleVisibility: .visible,
             key: AssetKey(provider: .apple, scope: "protection-fixture", assetID: "protected-original"),
@@ -63,14 +68,13 @@ import SuwopShell
         }
         assets = records
         let ids = [Self.entryID, Self.secondEntryID, Self.lastEntryID]
-        journal = SavedLibrary(
+        journal = try FixtureCatalog(
+            root: root,
             appleScope: "protection-fixture",
-            protectedEntries: initiallyProtected ? zip(ids, records).map { PersistentProtectedEntry(
+            protectedEntries: initiallyProtected ? zip(ids, records).map { FixtureProtection(
                 id: $0.0,
                 key: $0.1.key
-            ) } : [],
-            schemaVersion: 12,
-            snapshots: [LibrarySnapshot(provider: .apple, scope: "protection-fixture", assets: records, access: .full)]
+            ) } : []
         )
     }
 
@@ -124,18 +128,13 @@ import SuwopShell
         library.refresh()
         try await settle { !library.isBusy }
         model = library
-        writes = 0
+        initialWrites = journal.writes
         library.protection.sceneChanged(sceneID: Self.sceneID, phase: .active)
         return library
     }
 
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         switch operation.type {
-        case "readState": return try .from(journal)
-        case "persist":
-            journal = try (operation.data ?? .null).decode(SavedLibrary.self)
-            writes += 1
-            return .null
         case "readStagedImage":
             let ticket = try (operation.data ?? .null)["ticket"].decode(StagedImageTicket.self)
             if case let .protected(authority) = ticket.authority {

@@ -16,8 +16,8 @@ extension LibraryModel {
         guard let shell = model.shell else { throw SuwopError("入出力が利用できません。") }
         return try await shell.thumbnail(
             key,
-            immich: model.view?.state.immichConnections.first { $0.scope == key.scope },
-            amazonConnection: model.view?.state.amazonConnections.first { $0.scope == key.scope },
+            immich: model.view?.immichConnections.first { $0.scope == key.scope },
+            amazonConnection: model.view?.amazonConnections.first { $0.scope == key.scope },
             preview: preview
         )
     }

@@ -40,9 +40,10 @@ final class ImmichLockedPhotosTests: XCTestCase {
         }
         try await fixture.open()
         let opened = try XCTUnwrap(session.view(for: ImmichLockedFixtureData.sceneID))
-        XCTAssertEqual(opened.entries?.map(\.id), [ImmichLockedFixtureData.firstID])
+        let page = try await fixture.runtime.lockedPage(opened)
+        XCTAssertEqual(page?.entries.map(\.id), [ImmichLockedFixtureData.firstID])
         XCTAssertNil(session.view(for: "88888888-8888-4888-8888-888888888888"))
-        XCTAssertTrue(model.photos.isEmpty)
+        XCTAssertTrue(model.gallery?.layout?.total == 0)
         XCTAssertEqual(fixture.writes, 0)
         let ordinary = try await fixture.runtime.update(.object([
             "type": .string("share"), "keys": .from([ImmichLockedFixtureData.key(ImmichLockedFixtureData.firstID)]),
@@ -52,7 +53,7 @@ final class ImmichLockedPhotosTests: XCTestCase {
         XCTAssertEqual(fixture.rasterReads, 0)
         XCTAssertEqual(fixture.writes, 0)
         let view = try await fixture.runtime.view()
-        let ordinaryJSON = try JSONEncoder().encode(view.state)
+        let ordinaryJSON = try JSONEncoder().encode(view)
         let text = try XCTUnwrap(String(data: ordinaryJSON, encoding: .utf8))
         XCTAssertFalse(text.contains("PRIVATE-LOCKED"))
         for secret in [
@@ -92,7 +93,8 @@ final class ImmichLockedPhotosTests: XCTestCase {
         }
         let view = try await fixture.runtime.view()
         XCTAssertEqual(view.immichLockedView.state, .locked)
-        XCTAssertTrue(view.photos.isEmpty)
+        let layout = try await fixture.runtime.query.layout(.init(grouping: .all, spec: view.browser))
+        XCTAssertEqual(layout.total, 0)
         XCTAssertNotNil(view.error, "The ordinary share must still be refused")
     }
 
@@ -113,7 +115,7 @@ final class ImmichLockedPhotosTests: XCTestCase {
             )
             try await fixture.settle { !session.connecting && session.error != nil }
             XCTAssertNil(session.view(for: ImmichLockedFixtureData.sceneID))
-            XCTAssertNil(session.projection?.entries)
+            XCTAssertNil(session.listing.page)
             XCTAssertNil(session.projection?.image)
             XCTAssertEqual(fixture.rasterReads, 0)
             XCTAssertEqual(fixture.writes, 0)
@@ -282,7 +284,7 @@ final class ImmichLockedPhotosTests: XCTestCase {
         let after = try await fixture.runtime.snapshot()
         XCTAssertGreaterThan(after.revision, beforeLateResponse, "The delayed response must actually be processed")
         XCTAssertEqual(after.view.immichLockedView.state, .locked)
-        XCTAssertNil(after.view.immichLockedView.entries)
+        XCTAssertNil(session.listing.page)
         XCTAssertNil(after.view.immichLockedView.image)
         XCTAssertNil(session.view(for: ImmichLockedFixtureData.sceneID))
         print("IMMICH_LOCKED_DELAYED_STATUS_PASS positive-reply-processed no-renewal no-reopen")

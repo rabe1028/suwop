@@ -34,15 +34,10 @@ extension AppleShell {
         try context.requireOwner(presentationEpoch)
         try context.requireProtectionCurrent()
         try Task.checkCancellation()
-        let state = try await localStore.read().decode(SavedLibrary.self)
+        guard let runtime else { throw CancellationError() }
+        let record = try await runtime.query.importReadback(.init(id: itemID, keys: keys, operation: operation))
         try context.requireProtectionCurrent()
-        guard let record = state.externalImports.first(where: { $0.id == itemID }),
-              record.stagingOperation == operation, record.destination == .apple,
-              record.destinationScope == state.appleScope, record.phase == .submitting,
-              record.created == true, !keys.isEmpty, Set(keys).count == keys.count,
-              record.destinationKeys == keys,
-              !state.protectedEntries.contains(where: { keys.contains($0.key) || record.sourceKeys.contains($0.key) })
-        else { throw SuwopError("作成済みの取り込み記録を確認できません。") }
+        try Task.checkCancellation()
         try validateImportedNativeKeys(
             keys + record.sourceKeys.filter { $0.provider == .apple },
             scope: record.destinationScope

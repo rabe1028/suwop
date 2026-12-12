@@ -52,8 +52,20 @@ import SwiftUI
                 let store = try LocalStore(root: root)
                 let failedPhoto = VRTLaunch.arguments.contains("--semantic-failure")
                 let slowWarmup = VRTLaunch.arguments.contains("--semantic-warmup")
+                let runtime = try RustRuntime(root: root)
+                _ = try await runtime.update(.object(["type": .string("initialize"), "scope": .string("test")]))
                 if failedPhoto || slowWarmup {
-                    try await store.persist(Wire.decoder().decode(JSONValue.self, from: Data(Self.failedPhoto.utf8)))
+                    let sample = try Wire.decoder().decode(JSONValue.self, from: Data(Self.failedPhoto.utf8))
+                    let snapshot = try sample["snapshots"].decode([LibrarySnapshot].self)[0]
+                    var requests = try await runtime.update(.object([
+                        "type": .string("refresh"),
+                        "permission": .bool(false),
+                        "now": .number(1),
+                    ]))
+                    while let request = requests.first {
+                        guard request.effect["Io"]?.type == "appleScan" else { throw CancellationError() }
+                        requests = try await runtime.resolve(request, value: .from(snapshot), error: nil)
+                    }
                 }
                 let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
                 if slowWarmup {
@@ -82,9 +94,10 @@ import SwiftUI
                     image: { _ in throw SuwopError("Fixture must not perform image inference") }
                 )
                 await search.restore()
-                let view = try CoreBridge().call(2).decode(ViewModel.self)
-                library = LibraryModel(snapshotView: view, images: [:], semanticSearch: search)
-            } catch { failure = error.localizedDescription }
+                let model = LibraryModel(runtime: runtime, semanticSearch: search) { _ in throw CancellationError() }
+                try await model.publish(runtime.snapshot())
+                library = model
+            } catch { failure = error.userFacingMessage }
         }
     }
 }

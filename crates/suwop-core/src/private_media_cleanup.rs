@@ -1,7 +1,6 @@
 //! In-memory cleanup obligations. A recovery locator grants neither media nor write access.
 use crate::app::{Effect, Event, Model};
 use crux_core::Command;
-#[cfg(any(test, feature = "test-support"))]
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, OnceLock,
@@ -10,7 +9,6 @@ use std::sync::{
 
 // JSONValue carries numbers as IEEE-754; every accepted counter must roundtrip exactly.
 const MAX_ATTEMPT: u64 = 9_007_199_254_740_991;
-#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +17,6 @@ pub enum PrivateMediaCleanupState {
     NeedsAttention,
     Quarantined,
 }
-#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -103,7 +100,6 @@ impl Recovery {
     pub(crate) fn accepts_retry(&self, id: &str, expected: u64) -> bool {
         self.id.as_deref() == Some(id) && self.attempt == expected && self.failed && !self.joining
     }
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn view(&self) -> Option<PrivateMediaCleanupView> {
         (self.joining || self.failed).then(|| PrivateMediaCleanupView {
             recovery_id: self.id.clone(),
@@ -118,7 +114,6 @@ impl Recovery {
         })
     }
 }
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn projection(model: &Model) -> Vec<PrivateMediaCleanupView> {
     let mut rows = crate::private_media_capture::cleanup_projection(model);
     rows.extend(crate::immich_locked::live::cleanup_projection(model));

@@ -73,7 +73,6 @@ pub struct OrdinarySelectedModel {
 pub(crate) fn proof_id(proof: &VerifiedPresentation) -> String {
     proof.proof_id.clone()
 }
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn presentations(model: &crate::app::Model) -> Vec<OrdinarySelectedPresentation> {
     model
         .ordinary_selected
@@ -94,7 +93,6 @@ pub(crate) fn presentations(model: &crate::app::Model) -> Vec<OrdinarySelectedPr
         })
         .collect()
 }
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn images(model: &crate::app::Model) -> Vec<OrdinarySelectedImageAccess> {
     model
         .ordinary_selected
@@ -175,7 +173,6 @@ fn install(model: &mut crate::app::Model, proofs: &suwop_catalog::session::Rows)
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageRequest> {
     model
         .ordinary_selected

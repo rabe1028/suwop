@@ -12,13 +12,16 @@ import SuwopShell
     let timerBarrier = ImmichLockedTimerBarrier()
     private let fixtureRoot: URL?
     private(set) var model: LibraryModel?
-    private var saved: SavedLibrary
     private(set) var safeEffectTrace: [String] = []
     private(set) var liveQuiescenceRequests = 0
     private(set) var issuedOriginals = 0
     private(set) var videoReadFailure: String?
     var videoInspectionBarrier: (@MainActor (ImmichLockedVideoPending) async -> Void)?
-    private(set) var persistedWrites = 0
+    private var catalog: FixtureCatalog?
+    var persistedWrites: Int {
+        catalog?.writes ?? 0
+    }
+
     var inspectionCompletionBarrier: (@MainActor () async -> Void)?
     var preparationCompletionBarrier: (@MainActor () async -> Void)?
     private(set) var lastReadTicket: ImmichLockedVideoTicket?
@@ -42,7 +45,6 @@ import SuwopShell
         filenameOverride: String? = nil,
         files: PrivateVideoFiles? = nil
     ) throws {
-        runtime = try RustRuntime()
         let root = try Self.makeFixtureRoot()
         var initialized = false
         defer {
@@ -62,7 +64,7 @@ import SuwopShell
         fields["exifInfo"] = expectedBytesKnown
             ? .object(["fileSizeInByte": .number(Double(media.count))]) : .object([:])
         server = try ImmichVisibilityFixtureServer(visibility: "locked", kind: .video, customRecord: .object(fields))
-        saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 12)
+        runtime = try RustRuntime(root: shell.root)
         initialized = true
     }
 
@@ -85,7 +87,10 @@ import SuwopShell
 
     private static func makeShell(videoFiles: PrivateVideoFiles?, fixtureRoot: URL?) throws -> AppleShell {
         guard let fixtureRoot else {
-            return try AppleShell(immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles))
+            return try AppleShell(
+                root: FixtureCatalog.directory(),
+                immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles)
+            )
         }
         let workspaces = try OperationWorkspaces(
             root: fixtureRoot.appendingPathComponent("Workspaces", isDirectory: true)
@@ -140,14 +145,18 @@ import SuwopShell
     func start() async throws -> LibraryModel {
         try await transport.start()
         guard let endpoint = transport.endpoint else { throw SuwopError("Missing loopback fixture endpoint") }
-        saved.connection = ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "private-video-key")
-        saved.immichConnections = [
-            ImmichConnection(
-                scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
-                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "private-video-key"),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ]
+        catalog = try FixtureCatalog(
+            root: shell.root,
+            appleScope: ImmichVisibilityFixtureData.appleScope,
+            connection: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "private-video-key"),
+            immichConnections: [
+                ImmichConnection(
+                    scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                    settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "private-video-key"),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ]
+        )
         shell.httpTransport = { [weak self] request, submission in
             try submission?.submit {}
             guard let self else { throw CancellationError() }
@@ -162,7 +171,7 @@ import SuwopShell
         })
         library.immichLocked.waitForTimer = { [timerBarrier] in await timerBarrier.wait($0) }
         model = library
-        library.send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
+        library.send(["type": .string("initialize"), "scope": .string(ImmichVisibilityFixtureData.appleScope)])
         try await settle(stage: "initialize") { library.view != nil && !library.isBusy }
         library.refresh()
         try await settle(stage: "refresh") { !library.isBusy && library.canTransfer }
@@ -182,14 +191,9 @@ import SuwopShell
             return try await mediaEffect(effect, operation: operation, context: context)
         }
         switch operation.type {
-        case "readState": return try .from(saved)
-        case "persist":
-            persistedWrites += 1
-            saved = try (operation.data ?? .null).decode(SavedLibrary.self)
-            return .null
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
         case "appleScan": return try .from(LibrarySnapshot(
-                provider: .apple, scope: saved.appleScope, assets: [], access: .full
+                provider: .apple, scope: ImmichVisibilityFixtureData.appleScope, assets: [], access: .full
             ))
         default: return try await shell.execute(operation, context: context)
         }
@@ -289,7 +293,7 @@ import SuwopShell
             pinCode: ImmichLockedFixtureData.pin
         )
         try await settle(stage: "open") {
-            session.view(for: ImmichLockedFixtureData.sceneID)?.entries?.contains(where: \.canPlayVideo) == true
+            session.listing.page?.entries.contains(where: \.canPlayVideo) == true
                 && !session.busy
         }
     }
@@ -307,7 +311,7 @@ import SuwopShell
 
     func play() throws {
         guard let session = model?.immichLocked,
-              let entry = session.view(for: ImmichLockedFixtureData.sceneID)?.entries?.first
+              let entry = session.listing.page?.entries.first
         else {
             throw CancellationError()
         }

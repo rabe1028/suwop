@@ -8,6 +8,7 @@ struct AppleTrashView: View {
     var body: some View {
         NavigationStack {
             List {
+                HistoryNavigation(model: model, family: .appleTrash)
                 Section("Apple Photos で復元") {
                     Text(
                         "Apple Photos を開き、「コレクション」から「ユーティリティ」→「最近削除した項目」を開きます。ロックを解除し、写真を選んで「復元」してください。Mac ではサイドバーの「最近削除した項目」を開きます。"

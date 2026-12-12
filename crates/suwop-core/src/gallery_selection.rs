@@ -106,6 +106,8 @@ pub enum SelectionCommand {
     },
 }
 
+pub(crate) const ACTION_LIMIT: u32 = 512;
+
 impl SelectionCommand {
     pub(crate) fn resolve(self, model: &Model) -> Result<Event, suwop_catalog::StoreError> {
         use crate::domain::{Provider, ScanAccess};
@@ -114,6 +116,10 @@ impl SelectionCommand {
             return Err(StoreError::Stale);
         }
         let (keys, expected_apple) = model.catalog.read(|tx| {
+            let count = tx.selection_counts(true)?.1;
+            if count > ACTION_LIMIT {
+                return Err(StoreError::Invalid);
+            }
             let mut keys = Vec::new();
             let mut witnesses = Vec::new();
             let mut after = 0;
@@ -131,16 +137,28 @@ impl SelectionCommand {
                         let asset = tx.asset(&key)?.ok_or(StoreError::Stale)?;
                         witnesses.push(crate::apple_write::AppleFavoriteWitness::from(&asset));
                     }
+                    if keys.len() >= ACTION_LIMIT as usize {
+                        return Err(StoreError::Invalid);
+                    }
                     keys.push(key);
                 }
             }
-            if keys.is_empty()
-                || usize::try_from(tx.selection_counts(true)?.1).ok() != Some(keys.len())
-            {
+            if keys.is_empty() || usize::try_from(count).ok() != Some(keys.len()) {
                 return Err(StoreError::Stale);
             }
             Ok((keys, witnesses))
         })?;
+        let mut keys = keys;
+        match self {
+            Self::TrashApple { .. } | Self::HideApple { .. } => {
+                keys.retain(|k| k.provider == Provider::Apple);
+            }
+            Self::TrashImmich { .. } => keys.retain(|k| k.provider == Provider::Immich),
+            _ => {}
+        }
+        if keys.is_empty() {
+            return Err(StoreError::Stale);
+        }
         Ok(self.event(keys, expected_apple))
     }
     fn event(

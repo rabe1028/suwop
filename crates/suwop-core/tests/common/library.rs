@@ -248,6 +248,7 @@ fn check_pages(
         );
         assert_eq!(
             (Albums {
+                key: None,
                 after: None,
                 limit: 10
             })
@@ -257,6 +258,7 @@ fn check_pages(
         );
         assert_eq!(
             (AlbumMembers {
+                photo_id: None,
                 key: key.clone(),
                 after: None,
                 limit: 10

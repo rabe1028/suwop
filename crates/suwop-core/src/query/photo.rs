@@ -24,6 +24,7 @@ pub struct PhotoInfo {
     pub description: String,
     pub albums: Vec<AlbumKey>,
     pub operation_keys: Vec<AssetKey>,
+    pub apple_hide_keys: Vec<AssetKey>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -138,13 +139,22 @@ impl PhotoDetail {
             s.apple_ok,
             masks(tx, s)?.1,
             (0, 0),
-            201,
+            200,
             None,
             Some(self.id),
         )?;
-        if albums.len() > 200 {
-            return Err(StoreError::Invalid);
-        }
+        let apple_hide_keys = if s.ready && !s.busy && !s.gate.library_blocked {
+            crate::domain::LibrarySnapshot::full_in_scope(
+                &library.snapshots,
+                crate::domain::Provider::Apple,
+                &library.apple_scope,
+            )
+            .into_iter()
+            .flat_map(|scope| scope.assets.iter().map(|asset| asset.key.clone()))
+            .collect()
+        } else {
+            vec![]
+        };
         Ok(PhotoInfo {
             id: self.id,
             media: crate::media::kind(&photo),
@@ -157,6 +167,7 @@ impl PhotoDetail {
             description: descriptions.join(" "),
             albums: albums.iter().map(albums::key).collect(),
             operation_keys,
+            apple_hide_keys,
         })
     }
 }

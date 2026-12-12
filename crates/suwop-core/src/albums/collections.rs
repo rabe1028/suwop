@@ -336,7 +336,13 @@ fn validate_children_order(
             .map(|n| &n.key)
             .collect()
     };
-    if edit.collections.len() != expected.len()
+    let expected = expected
+        .into_iter()
+        .skip(edit.index)
+        .take(100)
+        .collect::<Vec<_>>();
+    if expected.is_empty()
+        || edit.collections.len() != expected.len()
         || edit.collections.iter().collect::<BTreeSet<_>>() != expected.into_iter().collect()
     {
         return Err("順序変更する全コレクションを再取得してください。".into());
@@ -357,7 +363,9 @@ fn validate_photos_order(
         .iter()
         .find(|a| a.key == n.key)
         .ok_or("アルバムがありません。")?;
-    if edit.photos.len() != album.members.len()
+    if edit.photos.is_empty()
+        || edit.photos.len() > 100
+        || edit.photos.len() != album.members.len()
         || edit.photos.iter().collect::<BTreeSet<_>>() != album.members.iter().collect()
     {
         return Err(

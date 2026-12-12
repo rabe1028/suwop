@@ -21,8 +21,36 @@ impl Runtime<'_> {
             && let Some(key) = &edit.key
             && key.provider == provider
             && key.scope == scope
-            && let Some(album) = self.stored_album(key, false, None)?
+            && let Some(mut album) = self.stored_album(key, true, None)?
         {
+            album.members = self
+                .catalog
+                .read(|tx| {
+                    let row = tx
+                        .albums_page(
+                            true,
+                            u64::MAX,
+                            (0, 0),
+                            1,
+                            Some((provider, scope, &key.album_id)),
+                            None,
+                        )?
+                        .pop()
+                        .ok_or(suwop_catalog::StoreError::Stale)?;
+                    let start = i64::try_from(edit.index)
+                        .map_err(|_| suwop_catalog::StoreError::Invalid)?;
+                    Ok(tx
+                        .members(row.id, start)?
+                        .into_iter()
+                        .take(100)
+                        .map(|asset_id| crate::domain::AssetKey {
+                            provider,
+                            scope: scope.to_owned(),
+                            asset_id,
+                        })
+                        .collect())
+                })
+                .map_err(|_| crate::session::STORAGE_ERROR)?;
             albums.push(album);
         }
         Ok(AlbumSnapshot {
@@ -112,7 +140,9 @@ pub(crate) fn verify_collection_change(
                 && siblings(after, edit.parent.as_ref()).get(edit.index) == edit.key.as_ref()
         }
         CollectionAction::ReorderChildren => {
-            siblings(after, edit.parent.as_ref()) == edit.collections
+            siblings(after, edit.parent.as_ref())
+                .get(edit.index..edit.index.saturating_add(edit.collections.len()))
+                == Some(edit.collections.as_slice())
         }
         CollectionAction::ReorderPhotos => edit.key.as_ref().is_some_and(|key| {
             after

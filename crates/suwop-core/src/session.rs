@@ -22,6 +22,7 @@ pub struct SessionSnapshot {
 pub struct WriteGateFlags {
     pub library_blocked: bool,
     pub visibility: Option<crate::immich_visibility::ImmichVisibilityWriteAvailability>,
+    pub live_available: bool,
     pub archive_available: bool,
 }
 impl SessionSnapshot {
@@ -45,6 +46,10 @@ impl SessionSnapshot {
             ready: model.ready,
             gate: WriteGateFlags {
                 visibility: crate::immich_visibility::write_availability(model),
+                live_available: crate::immich_live_writes::runtime::prepare_state_available(model)
+                    && !model
+                        .write_gate()
+                        .blocks(crate::app::Gate::LockedMembership),
                 archive_available: model.ready
                     && !model.write_gate().blocks(crate::app::Gate::ArchiveMutation),
                 library_blocked: model.write_gate().blocks(crate::app::Gate::LibraryWorkflow),
@@ -205,6 +210,34 @@ impl Model {
             .ok()
             .flatten()
             .map(|r| r.value)
+    }
+    pub(crate) fn private_page<R: JournalRecord>(
+        &self,
+        after: Option<i64>,
+        include: impl Fn(&R) -> bool,
+    ) -> (Vec<R>, Option<i64>) {
+        let mut cursor = after;
+        let mut rows = Vec::new();
+        loop {
+            let Ok(page) = self.catalog.read(|tx| tx.history::<R>(cursor, 25)) else {
+                return (vec![], None);
+            };
+            let end = page.len() < 25;
+            for (ordinal, row) in page {
+                if include(&row) {
+                    if rows.len() == 25 {
+                        rows.reverse();
+                        return (rows, cursor);
+                    }
+                    rows.push(row);
+                }
+                cursor = Some(ordinal);
+            }
+            if end {
+                rows.reverse();
+                return (rows, None);
+            }
+        }
     }
     pub(crate) fn recent<R: JournalRecord>(&self) -> Vec<R> {
         self.catalog
@@ -418,4 +451,33 @@ pub(crate) fn inspect(
     })?;
     crate::journal_store::Revisions::default().project(catalog, &mut state)?;
     Ok(state)
+}
+
+#[cfg(all(test, feature = "test-support"))]
+#[test]
+fn private_history_pages_keep_authorized_rows_beyond_the_first_hundred()
+-> Result<(), Box<dyn std::error::Error>> {
+    let model = Model::default();
+    let mut row = crate::synthetic::generate(246, 200)
+        .immich_visibility_operations
+        .remove(0);
+    model.catalog.write(|tx| {
+        for i in 0..150 {
+            row.id = format!("record-{i}");
+            row.scope = if i % 2 == 0 { "mine" } else { "other" }.to_owned();
+            tx.fixture_journal(&row)?;
+        }
+        Ok(())
+    })?;
+    let mut after = None;
+    for first in [100, 50, 0] {
+        let (page, next) =
+            model.private_page::<ImmichVisibilityOperation>(after, |r| r.scope == "mine");
+        assert_eq!(page.len(), 25);
+        assert_eq!(page[0].id, format!("record-{first}"));
+        assert!(page.iter().all(|r| r.scope == "mine"));
+        assert_eq!(next.is_some(), first != 0);
+        after = next;
+    }
+    Ok(())
 }

@@ -124,6 +124,8 @@ pub struct ImmichVisibilitySummary {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ImmichVisibilityView {
+    pub history_next: Option<i64>,
+    pub history_older: bool,
     pub persistence_uncertain: bool,
     pub can_recover: bool,
     #[serde(rename = "sceneID", skip_serializing_if = "Option::is_none")]
@@ -177,6 +179,20 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
     let uncertain = model
         .write_gate()
         .is_uncertain(PersistenceUncertainty::ImmichVisibility);
+    let (rows, history_next) = authorized
+        .as_ref()
+        .map(|c| {
+            model.private_page::<crate::immich_visibility::ImmichVisibilityOperation>(
+                model.history_after[0],
+                |o| {
+                    o.kind == ImmichVisibilityOperationKind::LockedTransition
+                        && o.scope == c.scope()
+                        && !model.protected(&o.key)
+                        && !model.protection.denied.contains(&o.key)
+                },
+            )
+        })
+        .map_or((None, None), |(rows, next)| (Some(rows), next));
     ImmichVisibilityView {
         persistence_uncertain: uncertain,
         can_recover: uncertain
@@ -184,16 +200,10 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
             && authorized.is_some()
             && !model.busy,
         scene_id: authorized.as_ref().map(|c| c.scene_id.clone()),
-        history: authorized.as_ref().map(|c| {
-            model
-                .recent::<crate::immich_visibility::ImmichVisibilityOperation>()
-                .iter()
-                .filter(|o| {
-                    o.kind == ImmichVisibilityOperationKind::LockedTransition
-                        && o.scope == c.scope()
-                        && !model.protected(&o.key)
-                        && !model.protection.denied.contains(&o.key)
-                })
+        history_next,
+        history_older: authorized.is_some() && model.history_after[0].is_some(),
+        history: rows.map(|rows| {
+            rows.iter()
                 .map(|o| ImmichVisibilitySummary {
                     record_id: o.id.clone(),
                     from: o.from,

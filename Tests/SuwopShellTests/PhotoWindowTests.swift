@@ -45,8 +45,12 @@ private actor WindowSource: WindowReading {
         return TilePage(seq: seq, tiles: tiles)
     }
 
-    func delta(_: WindowDelta) -> WindowDeltaReply {
-        .unchanged(.init(seq: reads))
+    func delta(_ input: WindowDelta) -> WindowDeltaReply {
+        switch input.spec.query {
+        case "layout": .layout(.init(seq: 2))
+        case "rows": .rows(.init(seq: 2))
+        default: .unchanged(.init(seq: 2))
+        }
     }
 }
 
@@ -59,6 +63,33 @@ private actor WindowSource: WindowReading {
             try await Task.sleep(for: .milliseconds(2))
         }
         throw SuwopError("Missing tile")
+    }
+
+    @Test func registryRoutesEachDeltaToItsWindow() async throws {
+        let registry = WindowRegistry()
+        let windows = ["unchanged", "rows", "layout"].map { text in
+            PhotoWindow(query: WindowSource(stale: false), request: .init(
+                grouping: .all, spec: .init(filter: .all, query: text, sort: .newest)
+            ))
+        }
+        for window in windows {
+            registry.register(window)
+            await window.reload()
+            _ = try await loaded(window, row: 1)
+        }
+        registry.changed(2)
+        for _ in 0 ..< 500 {
+            if windows.allSatisfy({ $0.layout?.seq == 2 }) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(windows.map { $0.layout?.seq } == [2, 2, 2])
+        #expect(windows.map(\.rowsApplied) == [0, 1, 0])
+        let first = try await loaded(windows[0], row: 1)
+        let refreshed = try await loaded(windows[2], row: 1)
+        #expect(first.preview.revision == "1")
+        #expect(refreshed.preview.revision == "2")
     }
 
     @Test func distantScrollKeepsAtMostSixteenPages() async throws {

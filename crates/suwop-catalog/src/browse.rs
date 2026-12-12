@@ -698,6 +698,20 @@ impl Browse<'_> {
         }
         for (tile, seek) in tiles.iter_mut().zip(seeks) {
             tile.cursor = seek.clone();
+            if let Some(AlbumWindow::Members(album)) = self.criteria.album {
+                let asset = self
+                    .tx
+                    .db
+                    .prepare_cached(
+                        "SELECT a.pk FROM album_member m JOIN album b ON b.id=m.album_id
+                     JOIN asset a ON a.scope_id=b.scope_id AND a.native_id=m.native_id
+                     WHERE m.album_id=? AND m.ordinal=? AND a.photo_id=?",
+                    )?
+                    .query_row(rusqlite::params![album, seek.ordinal, seek.id], |row| {
+                        row.get(0)
+                    })?;
+                tile.candidate = Some(assets::load(self.tx.db, asset)?.key);
+            }
             if matches!(self.criteria.album, Some(AlbumWindow::Candidates { .. })) {
                 tile.candidate =
                     Some(assets::load(self.tx.db, seek.ordinal.ok_or(StoreError::Invalid)?)?.key);

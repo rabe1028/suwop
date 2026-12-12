@@ -35,7 +35,7 @@ final class PrivateLiveSelectionTests: XCTestCase {
 
     @MainActor func testReselectionIgnoresOldPlanReplyAndKeepsNewRequest() async throws {
         try await withHeldSelection { fixture, model, old, completed in
-            let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first {
+            let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first {
                 $0.asset.key.assetID == fixture.secondParentID
             })
             model.immichLocked.liveSelection.start(
@@ -83,7 +83,7 @@ final class PrivateLiveSelectionTests: XCTestCase {
         defer { window.close() }
         do {
             let model = try await fixture.start()
-            let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first {
+            let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first {
                 $0.asset.key.assetID == ImmichVisibilityFixtureData.sourceID
             })
             model.immichLocked.liveSelection.start(
@@ -127,7 +127,7 @@ final class PrivateLiveSelectionTests: XCTestCase {
                 captured = true
                 await hold.wait()
             }
-            let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first {
+            let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first {
                 $0.asset.key.assetID == ImmichVisibilityFixtureData.sourceID
             })
             model.immichLocked.liveSelection.start(

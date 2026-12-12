@@ -318,7 +318,7 @@ import SuwopShell
             } onCancel: { task.cancel() }
             let current = try await validate(ticket.pending, epoch: captured, revision: ticket.expectedRevision)
             try acquisition.authorized {}
-            let resource = current.entries?.first { $0.id == ticket.pending.entryID }?.asset.resources.first {
+            let resource = try await runtime?.lockedEntry(current, id: ticket.pending.entryID)?.asset.resources.first {
                 $0.id == ticket.pending.key.assetID && $0.role == .video
             }
             let mime = output.mimeType ?? resource.flatMap { PrivateVideoMediaHint.filename($0.name) }
@@ -455,13 +455,14 @@ extension ImmichLockedVideoNativeAccess {
               ownerSceneID == pending.sceneID,
               expectedRequestID == pending.requestID, epoch == captured else { throw CancellationError() }
         let view = try await runtime.snapshot().view.immichLockedView
+        let matched = try await runtime.lockedEntry(view, id: pending.entryID)
         guard consumerCurrent(binding, epoch: captured), revokedBinding != binding, active, epoch == captured,
               ownerSceneID == pending.sceneID,
               expectedRequestID == pending.requestID, view.state == .open,
               view.grantID == pending.grantID, view.sceneID == pending.sceneID,
               view.generation == pending.generation, let live = view.videoPending,
               PrivateVideoBinding(live) == PrivateVideoBinding(pending),
-              let entry = view.entries?.first(where: { $0.id == pending.entryID }),
+              let entry = matched,
               entry.asset.key == pending.key, revision == nil || entry.asset.revision == revision
         else {
             throw CancellationError()

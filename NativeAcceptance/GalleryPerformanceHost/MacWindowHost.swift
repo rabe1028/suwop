@@ -12,7 +12,7 @@
             WindowGroup {
                 Group {
                     if let window {
-                        WindowedPhotoGrid(
+                        PerformancePhotoGrid(
                             window: window,
                             thumbnail: { _ in Image(systemName: "photo.fill") },
                             favorite: {

@@ -5,26 +5,48 @@ import SuwopShell
 import XCTest
 
 @MainActor final class LibraryPerformanceTests: XCTestCase {
-    func testPreparedRowsFollowRustOrderAndRejectOlderPublication() throws {
+    func testPreparedRowsFollowRustOrderAndRejectOlderPublication() async throws {
         let model = try SnapshotFixtures.model()
+        let query = try XCTUnwrap(model.query)
         var view = try XCTUnwrap(model.view)
-        let expected = Array(view.photos.reversed().prefix(2))
-        view.browser.photoIDs = expected.map(\.id) + ["missing-photo"]
-        try model.publish(RuntimeSnapshot(revision: 2, view: view))
-        XCTAssertEqual(model.visiblePhotos.map(\.id), expected.map(\.id))
-        XCTAssertEqual(model.visibleRows.map(\.id), expected.map(\.id))
-        view.browser.photoIDs = []
-        view.photos = []
-        try model.publish(RuntimeSnapshot(revision: 1, view: view))
-        XCTAssertEqual(model.visibleRows.map(\.id), expected.map(\.id))
-        try model.publish(RuntimeSnapshot(revision: 3, view: view))
-        XCTAssertTrue(model.visiblePhotos.isEmpty)
-        XCTAssertTrue(model.photoIDs.isEmpty)
+        view.browser.sort = .oldest
+        var snapshot = RuntimeSnapshot(revision: 2, view: view)
+        snapshot.query = query
+        model.publish(snapshot)
+        let window = try XCTUnwrap(model.gallery)
+        let sections = try await query.sections(.init(grouping: .all, limit: 1, spec: view.browser))
+        let cursor = try XCTUnwrap(sections.sections.first?.start)
+        let expected = try await query.page(.init(
+            anchor: cursor,
+            grouping: .all,
+            limit: 2,
+            skip: 0,
+            spec: view.browser
+        ))
+        for _ in 0 ..< 200 where window.tile(row: 1, column: 1) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(expected.tiles.count, 2)
+        XCTAssertEqual((0 ..< 2).compactMap { window.tile(row: 1, column: $0)?.id }, expected.tiles.map(\.id))
+        view.browser.query = "missing-photo"
+        snapshot = RuntimeSnapshot(revision: 1, view: view)
+        snapshot.query = query
+        model.publish(snapshot)
+        XCTAssertTrue(model.gallery === window)
+        XCTAssertEqual(window.visibleTile?.id, expected.tiles.first?.id)
+        snapshot = RuntimeSnapshot(revision: 3, view: view)
+        snapshot.query = query
+        model.publish(snapshot)
+        for _ in 0 ..< 200 where model.gallery?.layout == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.gallery?.layout?.total, 0)
+        XCTAssertNil(model.gallery?.visibleTile)
     }
 
-    func testProgressDoesNotInvalidateGalleryAndAuthorityIndexIsReplaced() throws {
+    func testProgressDoesNotInvalidateGalleryAndAuthorityIndexIsReplaced() async throws {
         let model = try SnapshotFixtures.model()
-        let photo = try XCTUnwrap(model.view?.photos.first)
+        let photo = try await model.loadFixturePhoto()
         var changes = 0
         let observation = model.objectWillChange.sink { changes += 1 }
         model.progress.value = "1 / 50000"
@@ -32,34 +54,38 @@ import XCTest
         XCTAssertEqual(changes, 0)
         XCTAssertFalse(model.operationKeys(photo).isEmpty)
         var view = try XCTUnwrap(model.view)
-        view.ordinaryContentKeys = []
-        try model.publish(RuntimeSnapshot(revision: 1, view: view))
+        view.privateContentRevision += "-revoked"
+        model.publish(RuntimeSnapshot(revision: 1, view: view))
         XCTAssertTrue(model.operationKeys(photo).isEmpty, "A removed permission must not survive in the index")
         withExtendedLifetime(observation) {}
     }
 
-    func testAddingPhotosDoesNotInvalidateExistingThumbnails() throws {
-        let model = try SnapshotFixtures.model()
-        var view = try XCTUnwrap(model.view)
-        let key = try XCTUnwrap(view.photos.first?.assets.first?.key)
+    func testAddingPhotosDoesNotInvalidateExistingThumbnails() async throws {
+        let model = try await FixtureCatalog.sample(root: FixtureCatalog.directory())
+        let runtime = try XCTUnwrap(model.runtime)
+        let first = try await model.loadFixturePhoto()
+        var added = try XCTUnwrap(first.assets.first)
+        added.key.assetID = "new-photo"
+        added.name = "new.jpg"
         let before = model.thumbnailGeneration
-        view.previewSources["new-photo"] = key
-        try model.publish(RuntimeSnapshot(revision: 1, view: view))
+        try await FixtureCatalog.scan(runtime, snapshot: LibrarySnapshot(
+            provider: .apple, scope: "test", assets: first.assets + [added], access: .full
+        ))
+        try await model.publish(runtime.snapshot())
         XCTAssertEqual(model.thumbnailGeneration, before)
-        view.previewSources.removeValue(forKey: "new-photo")
-        try model.publish(RuntimeSnapshot(revision: 2, view: view))
+        try await FixtureCatalog.scan(runtime, snapshot: LibrarySnapshot(
+            provider: .apple, scope: "test", assets: first.assets, access: .full
+        ))
+        try await model.publish(runtime.snapshot())
         XCTAssertNotEqual(model.thumbnailGeneration, before)
     }
 
-    func testLargeLibraryLookupBeforeAfterBenchmark() throws {
-        let fixture = try SnapshotFixtures.model()
-        var view = try XCTUnwrap(fixture.view)
-        let photo = try XCTUnwrap(view.photos.first)
+    func testLargeLibraryLookupBeforeAfterBenchmark() async throws {
+        let model = try SnapshotFixtures.model()
+        let photo = try await model.loadFixturePhoto()
         let keys = (0 ..< 50000).map {
             AssetKey(provider: .apple, scope: "benchmark", assetID: String($0))
         } + photo.assets.map(\.key)
-        view.ordinaryContentKeys = keys
-        let model = LibraryModel(snapshotView: view, images: [:])
         let clock = ContinuousClock()
         var before: [AssetKey] = []
         let beforeDuration = clock.measure {

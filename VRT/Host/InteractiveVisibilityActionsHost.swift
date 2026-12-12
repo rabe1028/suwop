@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 @MainActor private final class InteractiveVisibilityActionEffects {
-    private var journal: SavedLibrary?
+    var runtime: RustRuntime?
     private var hidden = false
     private let confirmation = SystemConfirmation()
     private let key = AssetKey(provider: .apple, scope: "visibility-product", assetID: "private-physical-id")
@@ -40,10 +40,6 @@ import UIKit
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState": return try .from(journal)
-        case "persist":
-            journal = try data.decode(SavedLibrary.self)
-            return .null
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: key.scope,
@@ -64,8 +60,8 @@ import UIKit
                 .changeAppleVisibility(data["prompt"].decode(AppleVisibilityPrompt.self), context: context))
         case "appleVisibilityApply":
             let request = try data["request"].decode(AppleVisibilityApply.self)
-            guard journal?.appleVisibilityOperations.last?.id == request.id,
-                  journal?.appleVisibilityOperations.last?.outcome == .unknown
+            guard let record = try await runtime?.query.journalPage(.init(family: .appleVisibility, limit: 1)).first,
+                  case let .appleVisibility(intent) = record.record, intent.id == request.id, intent.outcome == .unknown
             else { throw SuwopError("Fixture intent was not persisted") }
             _ = try CoreBridge.utility(14, input: .object([
                 "request": .from(request),
@@ -91,8 +87,9 @@ import UIKit
             }
         }.task {
             do {
-                let runtime = try RustRuntime()
-                let shell = try AppleShell()
+                let shell = try AppleShell(root: FixtureCatalog.directory())
+                let runtime = try RustRuntime(root: shell.root)
+                effects.runtime = runtime
                 let library = LibraryModel(
                     runtime: runtime,
                     shell: shell,

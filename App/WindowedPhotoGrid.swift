@@ -2,7 +2,7 @@
     import SuwopShell
     import SwiftUI
 
-    struct WindowedPhotoGrid: View {
+    struct PerformancePhotoGrid: View {
         let window: PhotoWindow
         let thumbnail: (PreviewRef) -> Image?
         let favorite: () -> Void
@@ -86,6 +86,302 @@
                     }
                 }.padding(.vertical, 1)
             }
+        }
+    }
+#endif
+#if !SUWOP_GALLERY_PERFORMANCE || os(iOS)
+    import SuwopShell
+    import SwiftUI
+
+    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+        enum VRTThumbnailEvent {
+            case viewport(CGRect)
+            case tileFrame(String, CGRect)
+            case tileRemoved(String)
+            case raster(String, Bool)
+        }
+
+        private struct VRTThumbnailObservationKey: EnvironmentKey {
+            static let defaultValue: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? = nil
+        }
+
+        extension EnvironmentValues {
+            var vrtThumbnailObservation: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? {
+                get { self[VRTThumbnailObservationKey.self] }
+                set { self[VRTThumbnailObservationKey.self] = newValue }
+            }
+        }
+    #endif
+
+    extension Grouping {
+        var title: String {
+            switch self {
+            case .all: "すべて"
+            case .days: "日"
+            case .months: "月"
+            case .years: "年"
+            }
+        }
+    }
+
+    struct WindowedPhotoGrid: View {
+        @ObservedObject var model: LibraryModel
+        let window: PhotoWindow
+        var density = 3
+        let selecting: Bool
+        var selected: ((PhotoTile) -> Bool)?
+        var beginSelection: (() -> Void)?
+        let tap: (PhotoTile) -> Void
+        @State private var current = 0
+        #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+            @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
+        #endif
+
+        var body: some View {
+            GeometryReader { geometry in
+                let count = max(density, Int(geometry.size.width / (density == 5 ? 85 : 140)))
+                let edge = max(1, (geometry.size.width + 2) / CGFloat(count) - 2)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(0 ..< window.rowCount, id: \.self) { row in
+                                line(row, edge: edge).id(row)
+                            }
+                        }.scrollTargetLayout()
+                    }
+                    .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { rows in
+                        window.show(rows)
+                    }
+                    .onScrollGeometryChange(for: Int.self) { max(0, Int($0.visibleRect.minY / (edge + 2)))
+                    } action: { _, row in
+                        current = row
+                        window.approach(row)
+                    }
+                    .onChange(of: count, initial: true) { _, count in window.resize(count) }
+                    .onChange(of: model.galleryReturn?.id) { _, _ in
+                        guard window === model.gallery, let cursor = model.galleryReturn else { return }
+                        Task {
+                            if let row = await window.row(for: cursor, query: model.query) {
+                                reader.scrollTo(
+                                    row,
+                                    anchor: .center
+                                )
+                            }
+                            model.galleryReturn = nil
+                        }
+                    }
+                    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        thumbnailObservation?(.viewport($0))
+                    }
+                    #endif
+                    .overlay(alignment: .trailing) {
+                        if window.rowCount > 30 {
+                            Slider(
+                                value: Binding(
+                                    get: { Double(min(current, window.rowCount - 1)) },
+                                    set: { reader.scrollTo(Int($0), anchor: .top) }
+                                ),
+                                in: 0 ... Double(max(
+                                    1,
+                                    window.rowCount - 1
+                                ))
+                            )
+                            .frame(width: 160).rotationEffect(.degrees(90)).frame(width: 28)
+                            .accessibilityLabel("写真の位置")
+                        }
+                    }
+                    .overlay {
+                        if let failure = window.failure {
+                            Text(failure)
+                        } else if window.layout?.total == 0, !model.isBusy {
+                            ContentUnavailableView("写真が見つかりません", systemImage: "magnifyingglass")
+                        }
+                    }
+                }
+            }
+        }
+
+        @ViewBuilder private func line(_ row: Int, edge: CGFloat) -> some View {
+            if let band = window.band(at: row), row == band.id {
+                if window.grouping != .all {
+                    HStack {
+                        Text(heading(band)).font(.headline)
+                        Spacer()
+                        Text("\(band.section.count) 枚").font(.caption)
+                    }.padding(.horizontal, 12).padding(.vertical, 10).background(.regularMaterial)
+                }
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(0 ..< window.width, id: \.self) { column in
+                        if let tile = window.tile(row: row, column: column) {
+                            let active = selected?(tile) ?? tile.selected
+                            Button { tap(tile) } label: {
+                                TileImage(photo: tile, model: model, selected: active, selecting: selecting)
+                                    .accessibilityElement(children: .ignore)
+                            }.buttonStyle(.plain).frame(width: edge, height: edge)
+                            #if SUWOP_GALLERY_PERFORMANCE
+                                .onAppear {
+                                    if row == window.rowCount - 1 {
+                                        GalleryTiles.reachedEnd = true
+                                    }
+                                }
+                            #endif
+                                .accessibilityLabel(tile.presence.title)
+                                .accessibilityIdentifier("photo-\(tile.candidate?.assetID ?? tile.preview.key.assetID)")
+                                .accessibilityAddTraits(active ? .isSelected : [])
+                                .accessibilityActions {
+                                    if let beginSelection {
+                                        Button("写真を選択") { beginSelection()
+                                            model.select(tile, selected: true)
+                                        }
+                                    }
+                                }
+                                .contextMenu {
+                                    if let beginSelection {
+                                        Button("写真を選択", systemImage: "checkmark.circle") {
+                                            beginSelection()
+                                            model.select(tile, selected: true)
+                                        }
+                                        let favorite = tile.badges & 1 != 0
+                                        Button(
+                                            favorite ? "お気に入りから削除" : "お気に入りに追加",
+                                            systemImage: favorite ? "heart.slash" : "heart"
+                                        ) {
+                                            Task { await model.toggleFavorite(tile) }
+                                        }.disabled(model.isBusy)
+                                        if !selecting {
+                                            Button(
+                                                "写真を表示",
+                                                systemImage: "arrow.up.left.and.arrow.down.right"
+                                            ) { tap(tile) }
+                                        }
+                                    }
+                                }
+                        } else {
+                            Color.clear.frame(width: edge, height: edge)
+                        }
+                    }
+                }.frame(height: edge)
+            }
+        }
+
+        private func heading(_ band: PhotoWindow.Band) -> String {
+            guard let instant = band.section.start.instant else { return "撮影日不明" }
+            let date = Date(timeIntervalSince1970: instant)
+            switch window.grouping {
+            case .years: return date.formatted(.dateTime.year())
+            case .months: return date.formatted(.dateTime.year().month())
+            default: return date.formatted(date: .long, time: .omitted)
+            }
+        }
+    }
+
+    struct TileImage: View {
+        let photo: PhotoTile
+        @ObservedObject var model: LibraryModel
+        let selected: Bool
+        let selecting: Bool
+        @Environment(\.protectionSceneID) private var sceneID
+        #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+            @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
+        #endif
+        @State private var image: PlatformImage?
+        @State private var imageIdentifier = ""
+        private var readOnly: Bool {
+            model.ordinarySelected.descriptor(for: photo.preview.key) != nil ||
+                model.ordinaryLivePairImages.descriptor(for: photo.preview.key) != nil
+        }
+
+        var body: some View {
+            GeometryReader { geometry in
+                ZStack(alignment: .bottomLeading) {
+                    Rectangle().fill(.secondary.opacity(0.15))
+                    if let proof = model.ordinarySelected.descriptor(for: photo.preview.key), let sceneID {
+                        OrdinarySelectedRasterView(
+                            session: model.ordinarySelected,
+                            key: proof.key,
+                            sceneID: sceneID,
+                            kind: .thumbnail
+                        ) { image in
+                            platformImage(image).resizable().scaledToFill().frame(
+                                width: geometry.size.width, height: geometry.size.height
+                            ).clipped()
+                        }
+                    } else if let proof = model.ordinaryLivePairImages.descriptor(for: photo.preview.key), let sceneID {
+                        OrdinaryLivePairRasterView(
+                            session: model.ordinaryLivePairImages,
+                            key: proof.parentKey,
+                            sceneID: sceneID,
+                            kind: .thumbnail
+                        ) { image in
+                            platformImage(image).resizable().scaledToFill().frame(
+                                width: geometry.size.width,
+                                height: geometry.size.height
+                            ).clipped()
+                                .accessibilityIdentifier("ordinaryLivePairThumbnail")
+                        }
+                    } else if let image, imageIdentifier == model.tileID(photo.preview) {
+                        platformImage(image).resizable().scaledToFill().frame(
+                            width: geometry.size.width,
+                            height: geometry.size.height
+                        ).clipped()
+                        #if SUWOP_GALLERY_PERFORMANCE
+                            .onAppear { GalleryTiles.appeared(String(photo.id)) }
+                        #elseif SUWOP_VRT
+                            .onAppear { thumbnailObservation?(.raster(String(photo.id), true)) }
+                            .onDisappear { thumbnailObservation?(.raster(String(photo.id), false)) }
+                        #endif
+                    } else {
+                        Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 4) {
+                        if photo.badges & 1 != 0 {
+                            Image(systemName: "heart.fill")
+                        }
+                        if photo.playback == .live {
+                            Image(systemName: "livephoto")
+                        } else if photo.playback == .video {
+                            Image(systemName: "video.fill")
+                        }
+                        if photo.badges & 8 != 0 {
+                            Text("RAW").bold()
+                        }
+                        if readOnly {
+                            Text("表示のみ")
+                        }
+                        Spacer()
+                        if photo.presence == .both {
+                            Image(systemName: "checkmark.icloud.fill")
+                        }
+                        if selecting {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
+                                .foregroundStyle(selected ? Color.accentColor : .white)
+                        }
+                    }.font(.caption2).foregroundStyle(.white).shadow(color: .black, radius: 2).padding(6)
+                    if selected {
+                        Rectangle().fill(.white.opacity(0.16)).allowsHitTesting(false)
+                    }
+                }.clipped()
+            }.aspectRatio(1, contentMode: .fit)
+                .contentShape(Rectangle())
+            #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    thumbnailObservation?(.tileFrame(String(photo.id), frame))
+                }
+                .onDisappear { thumbnailObservation?(.tileRemoved(String(photo.id))) }
+            #endif
+                .task(id: model.tileID(photo.preview)) {
+                    image = nil
+                    guard !readOnly else { return }
+                    let identifier = model.tileID(photo.preview)
+                    let loaded = try? await model.thumbnail(photo.preview)
+                    if !Task.isCancelled, identifier == model.tileID(photo.preview) {
+                        imageIdentifier = identifier
+                        image = loaded
+                    }
+                }
         }
     }
 #endif

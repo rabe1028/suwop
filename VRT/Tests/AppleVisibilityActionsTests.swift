@@ -9,7 +9,7 @@ import XCTest
     var hidden = false
     var scans = 0
     var requests: [AppleVisibilityApply] = []
-    var journal: SavedLibrary?
+    var journal: FixtureCatalog?
     let key = AssetKey(provider: .apple, scope: "visibility-actions", assetID: "exact-physical")
     let privateName = "PRIVATE-HIDE.JPG"
 
@@ -45,10 +45,6 @@ import XCTest
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState": return try .from(journal)
-        case "persist":
-            journal = try data.decode(SavedLibrary.self)
-            return .null
         case "appleScan":
             guard case .null = data["previewLimit"] else { throw SuwopError("Fixture only supplies complete scans.") }
             scans += 1
@@ -70,7 +66,8 @@ import XCTest
             return .bool(confirmed)
         case "appleVisibilityApply":
             let request = try data["request"].decode(AppleVisibilityApply.self)
-            XCTAssertEqual(journal?.appleVisibilityOperations.last?.outcome, .unknown)
+            let operations: [AppleVisibilityOperation] = journal?.rows(8) ?? []
+            XCTAssertEqual(operations.last?.outcome, .unknown)
             XCTAssertEqual(request.targets.map(\.key), [key])
             _ = try CoreBridge.utility(14, input: .object(["request": .from(request), "fresh": .from(inspection)]))
             requests.append(request)
@@ -94,7 +91,9 @@ final class AppleVisibilityActionsTests: XCTestCase {
         XCTAssertTrue(model.visibilityHideKeys(in: [otherCopy]).isEmpty)
         model.hideOnApple([effects.key])
         try await waitUntil { !model.isBusy && effects.scans == 2 }
-        XCTAssertEqual(model.photos.count, 1)
+        await model.gallery?.reload()
+        await model.readHistory(.appleVisibility)
+        XCTAssertEqual(model.gallery?.layout?.total, 1)
         XCTAssertTrue(effects.requests.isEmpty)
         XCTAssertTrue(model.appleVisibilityOperations.isEmpty)
         XCTAssertFalse(model.showAppleVisibility)
@@ -106,7 +105,9 @@ final class AppleVisibilityActionsTests: XCTestCase {
         let model = try await ready(effects)
         model.hideOnApple([effects.key])
         try await waitUntil { !model.isBusy && effects.scans == 2 }
-        XCTAssertTrue(model.photos.isEmpty)
+        await model.gallery?.reload()
+        await model.readHistory(.appleVisibility)
+        XCTAssertTrue(model.gallery?.layout?.total == 0)
         XCTAssertTrue(model.showAppleVisibility)
         XCTAssertNotNil(model.errorMessage)
         let operation = try XCTUnwrap(model.appleVisibilityOperations.first)
@@ -119,6 +120,7 @@ final class AppleVisibilityActionsTests: XCTestCase {
         effects.unavailable = true
         model.inspectAppleVisibility(operation)
         try await waitUntil { !model.isBusy && effects.scans == 3 }
+        await model.readHistory(.appleVisibility)
         let unavailable = try XCTUnwrap(model.appleVisibilityOperations.first)
         XCTAssertTrue(unavailable.photosHandoff)
         XCTAssertFalse(unavailable.canUnhide)
@@ -134,32 +136,40 @@ final class AppleVisibilityActionsTests: XCTestCase {
         let model = try await ready(effects)
         model.hideOnApple([effects.key])
         try await waitUntil { !model.isBusy && effects.scans == 2 }
+        await model.gallery?.reload()
+        await model.readHistory(.appleVisibility)
         let original = try XCTUnwrap(model.appleVisibilityOperations.first)
         model.inspectAppleVisibility(original)
         try await waitUntil { !model.isBusy && effects.scans == 3 }
+        await model.readHistory(.appleVisibility)
         let observed = try XCTUnwrap(model.appleVisibilityOperations.first)
         XCTAssertEqual(observed.observations.compactMap(\.self), [.observedHidden])
         XCTAssertTrue(observed.canUnhide)
         effects.loseResponse = false
         model.unhideOnApple(observed)
         try await waitUntil { !model.isBusy && effects.scans == 4 }
+        await model.gallery?.reload()
+        await model.readHistory(.appleVisibility)
         XCTAssertEqual(effects.requests.count, 2)
         let request = try XCTUnwrap(effects.requests.last)
         XCTAssertEqual(request.action, .unhide)
         XCTAssertNotEqual(request.id, original.id)
         XCTAssertNotNil(UUID(uuidString: request.id))
-        XCTAssertEqual(model.photos.count, 1)
-        XCTAssertEqual(model.appleVisibilityOperations.first?.outcome, .unknown)
-        XCTAssertEqual(model.appleVisibilityOperations.last?.outcome, .applied)
+        XCTAssertEqual(model.gallery?.layout?.total, 1)
+        XCTAssertEqual(model.appleVisibilityOperations.last?.outcome, .unknown)
+        XCTAssertEqual(model.appleVisibilityOperations.first?.outcome, .applied)
     }
 
     @MainActor private func ready(_ effects: VisibilityActionEffects) async throws -> LibraryModel {
-        let runtime = try RustRuntime()
+        let root = FixtureCatalog.directory()
+        let runtime = try RustRuntime(root: root)
+        effects.journal = try FixtureCatalog(root: root, appleScope: effects.key.scope)
         let model = LibraryModel(runtime: runtime) { try effects.execute($0) }
         model.send(["type": .string("initialize"), "scope": .string(effects.key.scope)])
         try await waitUntil { !model.isBusy && !model.status.isEmpty }
         model.refresh()
         try await waitUntil { !model.isBusy && effects.scans == 1 }
+        _ = try await model.loadFixturePhoto()
         return model
     }
 

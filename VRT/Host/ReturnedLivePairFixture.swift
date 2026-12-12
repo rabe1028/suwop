@@ -36,7 +36,7 @@ import UIKit
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("returned-pair-\(UUID().uuidString)")
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: root)
         shell = try AppleShell(root: root)
         guard let image = Bundle.main.url(forResource: "synthetic-still", withExtension: "jpg"),
               let video = Bundle.main.url(forResource: "synthetic-motion", withExtension: "mov")
@@ -78,9 +78,14 @@ import UIKit
             scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
             assetID: ImmichVisibilityFixtureData.sourceID
         )
-        let state = SavedLibrary(
+        let state = try FixtureCatalog(
+            root: root,
             appleScope: "returned-pair-generated",
-            connection: .init(address: endpoint, allowHTTP: true, credentialID: "returned-generated-key"),
+            connection: .init(
+                address: endpoint,
+                allowHTTP: true,
+                credentialID: "returned-generated-key"
+            ),
             immichConnections: [
                 ImmichConnection(
                     scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
@@ -91,10 +96,8 @@ import UIKit
                     ),
                     version: Version(major: 2, minor: 0, patch: 0)
                 ),
-            ],
-            schemaVersion: 12
+            ]
         )
-        try await shell.localStore.persist(.from(state))
         installTransport(endpoint: endpoint)
         let library = LibraryModel(
             runtime: runtime,
@@ -138,7 +141,7 @@ import UIKit
         library.immichLocked.discoverOrdinaryLivePairs()
         try await settle { library.view?.ordinaryLivePairs.count == 1 && !library.immichLocked.busy }
         library.ordinaryLivePairImages.sceneChanged(sceneID: ImmichLockedFixtureData.sceneID, phase: .active)
-        guard let photo = library.photos.first(where: { $0.assets.contains(where: { $0.key == key }) }) else {
+        guard let photo = try? await library.loadFixturePhoto(key) else {
             throw SuwopError("Returned pair missing from actual Gallery")
         }
         library.choosePreview(photo, key: key) { _ in }
@@ -216,10 +219,6 @@ import UIKit
                 }.count ?? 0
             }
             let value = try await shell.execute(op, context: context)
-            if op.type == "persistIfCurrent" || op.type == "persist" {
-                let saved = try await shell.localStore.readVersioned()["state"].decode(SavedLibrary.self)
-                journalBatches = saved.immichLiveOperations.count
-            }
             try recordCleanup(op.type, value: value, scopeID: op.data?["scopeID"].string)
             if op.type == "publishOrdinaryLivePairImage", let data = op.data {
                 try recordPixels(data)
@@ -291,8 +290,8 @@ import UIKit
         try? await Task.sleep(for: .milliseconds(200))
         do {
             let view = try await runtime.snapshot().view
-            let saved = try await shell.localStore.readVersioned()["state"].decode(SavedLibrary.self)
-            revokedEvidence = "journal=\(saved.immichLiveOperations.count);pending=\(view.livePlacementPrompt != nil)"
+            let saved = try await runtime.query.journalPage(.init(family: .live, limit: 100))
+            revokedEvidence = "journal=\(saved.count);pending=\(view.livePlacementPrompt != nil)"
                 + ";confirmations=\(preparations)"
         } catch { failures += 1 }
     }
@@ -306,6 +305,10 @@ import UIKit
 
     func settle(_ condition: @MainActor () -> Bool, line: Int = #line) async throws {
         for _ in 0 ..< 500 {
+            let saved = try await runtime.query.journalPage(.init(family: .live, limit: 25))
+            if journalBatches != saved.count {
+                journalBatches = saved.count
+            }
             if condition() {
                 return
             }

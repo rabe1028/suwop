@@ -12,8 +12,9 @@ extension OrdinarySelectedPhotoFixture {
         visibility.server.additionalRecords[id] = .object(fields)
         model.refresh()
         try await settleSecond("ordinary-list", key: key) {
-            !model.isBusy && model.photos.contains { $0.assets.contains { $0.key == key } }
+            !model.isBusy
         }
+        guard try await model.query?.assetRecord(.init(key: key)).asset != nil else { throw CancellationError() }
         try await visibility.open()
         let grant = model.immichLocked.view(for: ImmichLockedFixtureData.sceneID)?.grantID
         model.immichLocked.visibility.prepare(key: key, to: .locked, sceneID: ImmichLockedFixtureData.sceneID)
@@ -52,9 +53,10 @@ extension OrdinarySelectedPhotoFixture {
     ) async throws {
         do { try await visibility.settle(condition) } catch {
             let snapshot = try await visibility.runtime.snapshot().view
-            let hint = snapshot.immichVisibilityActions.first { $0.key == key }
+            let record = try await visibility.runtime.query.assetRecord(.init(key: key))
+            let hint = record.visibilityAction
             let owner = model?.immichLocked.view(for: ImmichLockedFixtureData.sceneID)
-            let ownKey = snapshot.photos.contains { $0.assets.contains { $0.key == key } }
+            let ownKey = record.asset != nil
             print("SELECTED_SECOND_STAGE \(stage) busy=\(snapshot.busy) ownKey=\(ownKey) " +
                 "canLock=\(hint?.canLock == true) reason=\(hint?.reason?.rawValue ?? "none") " +
                 "availability=\(hint?.writeAvailability.rawValue ?? "none") " +

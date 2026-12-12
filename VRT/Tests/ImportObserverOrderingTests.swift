@@ -33,17 +33,17 @@ import XCTest
     init(root: URL? = nil) throws {
         let root = root ?? FileManager.default.temporaryDirectory.appendingPathComponent("import-observer-\(UUID())")
         self.root = root
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: root)
         shell = try AppleShell(root: root)
     }
 
     func start(reopening: Bool = false) async throws -> LibraryModel {
         if !reopening {
-            try await shell.localStore.persist(.from(SavedLibrary(
+            _ = try FixtureCatalog(
+                root: root,
                 appleScope: key.scope,
-                protectedEntries: [PersistentProtectedEntry(id: entryID, key: protectedAsset.key)],
-                schemaVersion: 12
-            )))
+                protectedEntries: [FixtureProtection(id: entryID, key: protectedAsset.key)]
+            )
         }
         let model = LibraryModel(runtime: runtime, shell: shell) { [weak self] operation, context in
             guard let self else { throw CancellationError() }
@@ -120,8 +120,8 @@ import XCTest
             ))
         case "releaseStagedImage" where (operation.data ?? .null)["authority"].string == "protected":
             XCTAssertEqual((operation.data ?? .null)["stagedID"].string, stagedID)
-            importPhaseAtRelease = try await shell.localStore.read().decode(SavedLibrary.self).externalImports.first?
-                .phase
+            importPhaseAtRelease = try (FixtureCatalog(root: root, appleScope: key.scope).rows(0) as [ImportJournal])
+                .first?.phase
             if holdRelease {
                 await withCheckedContinuation { releasing = $0 }
             }
@@ -144,8 +144,7 @@ import XCTest
         model.photoLibraryChanged(assetsChanged: true)
         // Wait for the real observer's Core event before returning new IDs.
         for _ in 0 ..< 200 {
-            let snapshots = try await runtime.snapshot().view.state.snapshots
-            if snapshots.contains(where: { $0.provider == .apple && $0.access == .unavailable }) {
+            if try await runtime.query.librarySummary().appleAccess == .unavailable {
                 if holdSubmission {
                     await withCheckedContinuation { submitted = $0 }
                 }
@@ -163,8 +162,8 @@ import XCTest
         let data = operation.data ?? .null
         let keys = try data["keys"].decode([AssetKey].self)
         XCTAssertEqual(keys, [key])
-        let disk = try await shell.localStore.read().decode(SavedLibrary.self)
-        let record = try XCTUnwrap(disk.externalImports.first { $0.id == data["item_id"].string })
+        let disk = try FixtureCatalog(root: root, appleScope: key.scope)
+        let record = try XCTUnwrap((disk.rows(0) as [ImportJournal]).first { $0.id == data["item_id"].string })
         XCTAssertEqual(record.phase, .submitting)
         XCTAssertEqual(record.destinationKeys, keys)
         XCTAssertEqual(record.created, true)
@@ -209,8 +208,8 @@ final class ImportObserverOrderingTests: XCTestCase {
         submitted.resume()
         try await waitUntil { fixture.releases == 1 && model.settled }
         XCTAssertEqual(fixture.importPhaseAtRelease, .verified)
-        let disk = try await fixture.shell.localStore.read().decode(SavedLibrary.self)
-        XCTAssertEqual(disk.externalImports.map(\.phase), [.verified])
+        let disk = try FixtureCatalog(root: fixture.root, appleScope: fixture.key.scope)
+        XCTAssertEqual((disk.rows(0) as [ImportJournal]).map(\.phase), [.verified])
     }
 
     @MainActor func testStopLetsObserverCleanupFinishWithoutStartingAnotherDrain() async throws {
@@ -267,12 +266,15 @@ final class ImportObserverOrderingTests: XCTestCase {
             let items = (0 ..< count).map { _ in item() }
             model.importExternalFiles(operation: UUID().uuidString, destination: .apple, items: items)
             try await waitUntil { fixture.submissions > 0 && !model.isBusy }
-            let disk = try await fixture.shell.localStore.read().decode(SavedLibrary.self)
-            XCTAssertEqual(disk.externalImports.map(\.phase), count == 1 ? [.verified] : [.verified, .cancelled])
+            let disk = try FixtureCatalog(root: fixture.root, appleScope: fixture.key.scope)
+            XCTAssertEqual(
+                (disk.rows(0) as [ImportJournal]).map(\.phase),
+                count == 1 ? [.verified] : [.verified, .cancelled]
+            )
             if count == 1 {
                 XCTAssertNil(model.errorMessage)
             }
-            XCTAssertEqual(disk.externalImports.first?.destinationKeys, [fixture.key])
+            XCTAssertEqual((disk.rows(0) as [ImportJournal]).first?.destinationKeys, [fixture.key])
             XCTAssertEqual(fixture.submissions, 1)
             XCTAssertEqual(fixture.readbacks, 1)
             XCTAssertThrowsError(try NativeMutationSubmission.permit(

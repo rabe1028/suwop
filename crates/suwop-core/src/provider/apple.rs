@@ -222,7 +222,17 @@ impl AlbumEditor for AppleBackend {
                 ShellOperation::AppleCollectionEdit {
                     scope: self.scope.clone(),
                     edit: edit.clone(),
-                    expected: expected.clone(),
+                    expected: if edit.action == crate::albums::CollectionAction::ReorderPhotos {
+                        AlbumSnapshot {
+                            collections: Vec::new(),
+                            albums: expected.albums.clone(),
+                            scope: expected.scope.clone(),
+                            access: expected.access,
+                            provider: expected.provider,
+                        }
+                    } else {
+                        expected.clone()
+                    },
                 },
             )
             .await

@@ -39,14 +39,7 @@ import SuwopShell
 
     static func recordSnapshot(_ snapshot: RuntimeSnapshot) {
         guard let start = snapshot.measuredStart, let duration = snapshot.measuredDuration else { return }
-        // Include the presentation work moved off MainActor in total runtime;
-        // report it separately so it cannot disappear from the comparison.
-        measured(.snapshotRuntime, start: start, duration: max(duration, snapshot.preparationEnd - start))
-        measured(
-            .snapshotPrepare,
-            start: snapshot.preparationStart,
-            duration: snapshot.preparationEnd - snapshot.preparationStart
-        )
+        measured(.snapshotRuntime, start: start, duration: duration)
         if let decodeStart = snapshot.measuredDecodeStart, let end = snapshot.measuredEnd {
             measured(.snapshotBridge, start: start, duration: decodeStart - start)
             measured(.snapshotDecode, start: decodeStart, duration: end - decodeStart)

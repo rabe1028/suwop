@@ -185,7 +185,7 @@ final class ImmichArchiveRevocationTests: XCTestCase {
         try await fixture.settle { !model.immichArchive.busy && fixture.journal.immichVisibilityOperations.count == 1 }
         let record = try XCTUnwrap(fixture.journal.immichVisibilityOperations.first)
         model.refresh()
-        try await fixture.settle { !model.isBusy && !model.photos.isEmpty }
+        try await fixture.settle { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         fixture.allowDeviceAuth = true
         let scene = ImmichArchivePhotoFixture.sceneID
         model.protection.sceneChanged(sceneID: scene, phase: .active)

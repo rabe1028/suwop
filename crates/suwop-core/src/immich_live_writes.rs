@@ -13,7 +13,6 @@ mod holds;
 mod interaction;
 pub(crate) mod ordinary;
 pub use ordinary::PairPresentation;
-#[cfg(any(test, feature = "test-support"))]
 pub use runtime::history::{
     LivePlacementHistory, LivePlacementHistoryBatch, LivePlacementHistoryResource,
 };

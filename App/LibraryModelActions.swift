@@ -11,38 +11,33 @@ struct LibraryDeferredRefreshes {
 
 extension LibraryModel {
     var editClipboard: EditClipboard? {
-        view?.state.editClipboard
+        view?.editClipboard
     }
 
     var pendingEditPastes: [PendingEditPaste] {
-        view?.state.pendingEditPastes ?? []
+        histories[.editPaste]?.compactMap {
+            if case let .editPaste(row) = $0.record {
+                return row
+            }
+            return nil
+        } ?? []
     }
 
-    var browser: BrowserView? {
-        view?.browser
-    }
-
-    var albums: [AlbumView] {
-        view?.albums ?? []
-    }
-
-    var selectedGalleryKeys: Set<AssetKey> {
-        Set(view?.gallerySelection.keys ?? [])
-    }
-
-    var selectedGalleryPhotos: [UnifiedPhoto] {
-        let selected = presentationIndex?.selectedPhotoIDs ?? []
-        return photos.filter { selected.contains($0.id) }
-    }
-
-    func isGallerySelected(_ photo: UnifiedPhoto) -> Bool {
-        presentationIndex?.selectedPhotoIDs.contains(photo.id) == true
-    }
-
-    func favorite(_ photos: [UnifiedPhoto], value: Bool) {
+    func toggleFavorite(_ tile: PhotoTile) async {
+        guard let query else { return }
+        let seq = catalogSeq
         do {
-            let keys = Set(photos.flatMap { operationKeys($0) })
-            let expectedApple = photos.flatMap(\.assets)
+            let row = try await query.photoDetail(.init(id: tile.id))
+            guard !isBusy, self.query === query, seq == catalogSeq else { return }
+            favorite(row, value: tile.badges & 1 == 0)
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func favorite(_ row: SuwopShell.PhotoInfo, value: Bool) {
+        guard !row.operationKeys.isEmpty else { return }
+        do {
+            let keys = Set(row.operationKeys)
+            let expectedApple = row.members
                 .filter { $0.key.provider == .apple && keys.contains($0.key) }
                 .map { AppleFavoriteWitness(isFavorite: $0.isFavorite, key: $0.key, revision: $0.revision) }
             try send([
@@ -65,7 +60,7 @@ extension LibraryModel {
     }
 
     func previewChoices(_ photo: UnifiedPhoto) -> [PreviewChoice] {
-        view?.previewChoices[photo.id] ?? []
+        info(photo)?.previewChoices ?? []
     }
 
     func displayedSource(_ photo: UnifiedPhoto) -> PreviewChoice? {
@@ -77,11 +72,21 @@ extension LibraryModel {
     }
 
     var pendingUploads: [PendingUpload] {
-        view?.state.pendingUploads ?? []
+        histories[.pendingUpload]?.compactMap {
+            if case let .pendingUpload(row) = $0.record {
+                return row
+            }
+            return nil
+        } ?? []
     }
 
     var uploadIntents: [UploadIntent] {
-        view?.state.uploadIntents ?? []
+        histories[.uploadIntent]?.compactMap {
+            if case let .uploadIntent(row) = $0.record {
+                return row
+            }
+            return nil
+        } ?? []
     }
 
     func forgetUploadIntent(_ upload: UploadIntent) {
@@ -101,7 +106,7 @@ extension LibraryModel {
     }
 
     var connection: ConnectionSettings? {
-        view?.state.connection
+        view?.connection
     }
 
     var remoteVersion: Version? {
@@ -113,7 +118,7 @@ extension LibraryModel {
     }
 
     func operationKeys(_ photo: UnifiedPhoto) -> [AssetKey] {
-        photo.assets.map(\.key).filter { presentationIndex?.operationKeys.contains($0) == true }
+        info(photo)?.operationKeys ?? []
     }
 
     func refreshTrash(preservingError: Bool = true) {
@@ -244,9 +249,5 @@ extension LibraryModel {
             deferredRefreshes.trash = false
             refreshTrash()
         }
-    }
-
-    func moveBlockers(_ receipt: TransferReceipt) -> [String] {
-        view?.moveBlockers[receipt.id] ?? ["記録を確認できません"]
     }
 }
