@@ -12,7 +12,9 @@ fn runtime(ctx: &Context) -> Runtime<'_> {
         catalog: crate::session::temporary_catalog(),
         access: crate::session::SessionAccess::default(),
         refresh_persist_issued: false,
-        ordinary_selected: vec![],
+        records: Box::default(),
+        owned_metadata: None,
+        ordinary_selected: std::sync::Arc::default(),
         denied_content: std::collections::BTreeSet::default(),
         ordinary_generation: Arc::default(),
         started_ordinary_generation: 0,
@@ -72,7 +74,7 @@ fn failed_prepared_or_submitting_save_never_calls_provider_and_restores_memory()
                 .import_staged("operation", Provider::Apple, vec![item()], 1.0)
                 .await;
             if let Ok(mut sink) = sink.lock() {
-                *sink = Some((result, runtime.state.external_imports));
+                *sink = Some((result, runtime.records.external_imports));
             }
         });
 
@@ -131,7 +133,7 @@ fn lost_native_response_leaves_durable_uncertainty_without_a_second_creation() -
             .import_staged("operation", Provider::Apple, vec![item()], 1.0)
             .await;
         if let Ok(mut sink) = sink.lock() {
-            *sink = Some((result, runtime.state.external_imports));
+            *sink = Some((result, runtime.records.external_imports));
         }
     });
     let mut submissions = 0;
@@ -286,10 +288,11 @@ fn verified_import_publishes_fresh_destination_with_its_journal_and_rolls_back_b
                         .is_ok()
                 );
             }
-            runtime.state.external_imports.push(record.clone());
+            runtime.records.external_imports.push(record.clone());
             record.phase = ImportPhase::Verified;
             let result = runtime.save_verified_import(record, &[asset]);
             if let Ok(mut sink) = sink.lock() {
+                runtime.state.external_imports = runtime.records.external_imports;
                 *sink = Some((result, runtime.state, runtime.catalog));
             }
         });

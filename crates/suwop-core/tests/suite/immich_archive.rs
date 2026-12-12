@@ -339,7 +339,9 @@ impl Shell {
     }
 }
 fn started(m: Model) -> Result<(TestCore, Shell), String> {
-    let c = TestCore::new_with(Suwop, m);
+    start_core(TestCore::new_with(Suwop, m))
+}
+fn start_core(c: TestCore) -> Result<(TestCore, Shell), String> {
     let mut s = Shell {
         confirm: true,
         ..Shell::default()
@@ -832,7 +834,16 @@ fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_valida
         let mut m = model()?;
         m.ready = ready;
         if ready {
-            m.state.schema_version = 6;
+            let mut state = m.state.clone();
+            state.schema_version = 6;
+            let event = Event::Finished {
+                state,
+                session: m.session.clone(),
+                status: String::new(),
+                error: None,
+                preview_to_select: None,
+            };
+            assert!(crux_core::App::update(&Suwop, event, &mut m).is_done());
         }
         let c = TestCore::new_with(Suwop, m);
         assert!(
@@ -1307,5 +1318,14 @@ fn parent_only_authority_never_borrows_child_protection_and_respects_account_and
             assert_eq!(s.persists, 0);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn archive_uses_the_catalog_when_the_projection_is_empty() -> Result<(), String> {
+    let (c, mut shell) = start_core(TestCore::catalog_only(model()?))?;
+    shell.run(&c, prepare(ID, ImmichArchiveDestination::Archive))?;
+    assert_eq!(shell.writes, 1);
+    assert_eq!(shell.persists, 2);
     Ok(())
 }

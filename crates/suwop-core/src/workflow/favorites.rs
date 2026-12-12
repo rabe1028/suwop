@@ -49,7 +49,7 @@ impl Runtime<'_> {
                 if asset.key.provider == Provider::Apple
                     && apple_witnesses
                         .get(&asset.key)
-                        .is_none_or(|witness| !witness.matches(asset))
+                        .is_none_or(|witness| !witness.matches(&asset))
                 {
                     return Err(STALE_FAVORITE.into());
                 }

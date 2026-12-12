@@ -186,13 +186,12 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
         scene_id: authorized.as_ref().map(|c| c.scene_id.clone()),
         history: authorized.as_ref().map(|c| {
             model
-                .state
-                .immich_visibility_operations
+                .recent::<crate::immich_visibility::ImmichVisibilityOperation>()
                 .iter()
                 .filter(|o| {
                     o.kind == ImmichVisibilityOperationKind::LockedTransition
                         && o.scope == c.scope()
-                        && !model.state.protected_entries.iter().any(|e| e.key == o.key)
+                        && !model.protected(&o.key)
                         && !model.protection.denied.contains(&o.key)
                 })
                 .map(|o| ImmichVisibilitySummary {
@@ -723,14 +722,13 @@ pub(crate) fn update(
                 return Some(Command::done());
             };
             let Some(operation) = model
-                .state
-                .immich_visibility_operations
+                .record::<crate::immich_visibility::ImmichVisibilityOperation>(&record_id)
                 .iter()
                 .find(|o| {
                     o.id == record_id
                         && o.kind == ImmichVisibilityOperationKind::LockedTransition
                         && o.scope == capability.scope()
-                        && !model.state.protected_entries.iter().any(|e| e.key == o.key)
+                        && !model.protected(&o.key)
                         && !model.protection.denied.contains(&o.key)
                 })
                 .cloned()
@@ -741,7 +739,7 @@ pub(crate) fn update(
             crate::immich_locked::clear_visibility_key_image(model, &operation.key);
             let cleanup = crate::immich_locked::video::stop_for_key(model, &operation.key);
             model.busy = true;
-            let Ok((journal, before)) = workflow::Journal::open(model) else {
+            let Ok((journal, before)) = workflow::Journal::open(model, &operation.key) else {
                 model.busy = false;
                 return Some(cleanup);
             };
@@ -788,7 +786,7 @@ fn prepared(
         abandon_prepared(model);
         return Command::done();
     }
-    let Ok((journal, before)) = workflow::Journal::open(model) else {
+    let Ok((journal, before)) = workflow::Journal::open(model, &prepared.operation.key) else {
         abandon_prepared(model);
         return Command::done();
     };
@@ -833,18 +831,16 @@ fn preparation_failed(model: &mut Model, message: String) {
 }
 
 pub(crate) fn durable_state_available(model: &Model) -> bool {
-    model.ready
-        && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        && !model.write_gate().blocks(Gate::VisibilityMutation)
+    model.ready && !model.write_gate().blocks(Gate::VisibilityMutation)
 }
 
 pub(crate) fn mutation_key_available(model: &Model, key: &AssetKey, scope: &str) -> bool {
     key.scope == scope
         && key.provider == crate::domain::Provider::Immich
-        && !crate::immich_live_writes::fences(&model.state, key)
-        && !model.state.protected_entries.iter().any(|e| e.key == *key)
+        && !model.fenced(key, &[suwop_catalog::fences::FenceKind::LiveHeld])
+        && !model.protected(key)
         && !model.protection.denied.contains(key)
-        && !model.state.immich_visibility_operations.iter().any(|o| {
+        && !model.visibility(key).iter().any(|o| {
             o.key == *key
                 && (o.selected_observation.is_some()
                     || o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
@@ -868,8 +864,7 @@ pub(crate) fn capture_authority(
         || !mutation_key_available(model, key, capability.scope())
         || crate::apple_visibility::valid_operation_id(operation_id).is_err()
         || model
-            .state
-            .immich_visibility_operations
+            .record::<crate::immich_visibility::ImmichVisibilityOperation>(operation_id)
             .iter()
             .any(|o| o.id == operation_id)
         || model.immich_durable.used_ids.contains(operation_id) != reserved
@@ -1012,7 +1007,23 @@ fn finish(
     if model.changed_during_work {
         crate::app::invalidate_apple(&mut result.state);
     }
-    model.state = result.state;
+    model.state.immich_visibility_operations.retain(|o| {
+        !result
+            .state
+            .immich_visibility_operations
+            .iter()
+            .any(|r| o.id == r.id)
+    });
+    model
+        .state
+        .immich_visibility_operations
+        .extend(result.state.immich_visibility_operations);
+    if !result.uncertain {
+        workflow::invalidate_remote(&mut model.state);
+        let _ = model
+            .access
+            .revoke(&model.catalog, Some(crate::domain::Provider::Immich));
+    }
     model.busy = false;
     model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, result.uncertain);
     let ordinary = model.immich_archive.working;

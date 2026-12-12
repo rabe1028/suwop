@@ -109,8 +109,20 @@ fn witness(asset: &StoredAsset) -> Option<String> {
     Some(hex(&Sha256::digest(bytes)))
 }
 impl ReadTx<'_> {
+    pub fn metadata_held(&self, k: &AssetKey, operation: Option<&str>) -> Result<bool> {
+        let owner =
+            operation.map(|id| format!("j{}:{id}", crate::journal::JournalFamily::Metadata as i64));
+        Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind=? AND owner IS NOT ?)")?.query_row(params![k.provider as i64,k.scope,k.asset_id,FenceKind::MetadataIntentHold as i64,owner],|row|row.get(0))?)
+    }
     pub fn session_held(&self, kind: FenceKind, k: &AssetKey) -> Result<bool> {
         Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind=? AND session=1)")?.query_row(params![k.provider as i64,k.scope,k.asset_id,kind as i64],|row|row.get(0))?)
+    }
+    pub fn has_session_fences(&self, kind: FenceKind) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fence WHERE session=1 AND kind=?)",
+            [kind as i64],
+            |r| r.get(0),
+        )?)
     }
     pub fn session_keys(&self, kind: FenceKind) -> Result<BTreeSet<AssetKey>> {
         self.db
@@ -170,6 +182,24 @@ impl ReadTx<'_> {
     }
 }
 impl WriteTx<'_> {
+    pub fn session_key(&mut self, kind: FenceKind, key: &AssetKey, held: bool) -> Result<()> {
+        let owner = format!("s{}:session", kind as i64);
+        if held {
+            self.db.execute(
+                "INSERT OR IGNORE INTO fence VALUES(?,?,?,?,?,1,NULL,0)",
+                params![
+                    key.provider as i64,
+                    key.scope,
+                    key.asset_id,
+                    kind as i64,
+                    owner
+                ],
+            )?;
+        } else {
+            self.db.execute("DELETE FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind=? AND owner=?",params![key.provider as i64,key.scope,key.asset_id,kind as i64,owner])?;
+        }
+        self.recount_key(key)
+    }
     pub fn set_fences(&mut self, owner: &str, kind: FenceKind, keys: &[AssetKey]) -> Result<()> {
         let fences = keys
             .iter()
@@ -335,6 +365,12 @@ impl WriteTx<'_> {
                     asset_id,
                 })?;
             }
+        }
+        Ok(())
+    }
+    pub fn grant_key_presentation(&mut self, key: &AssetKey, grant: bool) -> Result<()> {
+        if let Some(pk) = crate::assets::lookup(self.db, key)? {
+            self.grant_presentation(AssetPk(pk), grant)?;
         }
         Ok(())
     }

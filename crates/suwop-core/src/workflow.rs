@@ -46,12 +46,8 @@ mod scans;
 mod sharing;
 mod status;
 pub(crate) use status::initial_status;
-pub(crate) fn metadata_event_blocked(
-    event: &Event,
-    state: &SavedLibrary,
-    catalog: &suwop_catalog::Catalog,
-) -> bool {
-    metadata_admission::blocked(event, state, catalog)
+pub(crate) fn metadata_event_blocked(event: &Event, catalog: &suwop_catalog::Catalog) -> bool {
+    metadata_admission::blocked(event, catalog)
 }
 mod trash;
 mod trash_fence;
@@ -73,7 +69,7 @@ enum CatalogAccess {
 #[derive(Debug, Clone)]
 pub struct Outcome {
     pub(crate) refresh_persist_issued: bool,
-    pub(crate) ordinary_selected: Vec<crate::ordinary_selected::VerifiedPresentation>,
+    pub(crate) ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
     pub preview_to_select: Option<AssetKey>,
     pub state: SavedLibrary,
     pub session: Option<Session>,
@@ -86,7 +82,9 @@ struct Runtime<'a> {
     catalog: std::sync::Arc<suwop_catalog::Catalog>,
     access: crate::session::SessionAccess,
     refresh_persist_issued: bool,
-    ordinary_selected: Vec<crate::ordinary_selected::VerifiedPresentation>,
+    records: Box<crate::journal_store::OperationRows>,
+    owned_metadata: Option<String>,
+    ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
     denied_content: BTreeSet<AssetKey>,
     ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     started_ordinary_generation: u64,
@@ -197,13 +195,16 @@ pub(crate) async fn run_in_library(
             &revision,
         );
     }
+    let ready = state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
     let mut runtime = Runtime {
         roster: roster::Roster::default(),
         revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
         refresh_persist_issued: false,
-        ordinary_selected: Vec::new(),
+        records: Box::default(),
+        owned_metadata: None,
+        ordinary_selected: std::sync::Arc::default(),
         ordinary_generation,
         started_ordinary_generation,
         ordinary_revision: revision.clone(),
@@ -222,7 +223,11 @@ pub(crate) async fn run_in_library(
         injected_registry: None,
     };
     let kind = event.policy().workflow;
-    let mut result = runtime.execute_loaded(event).await;
+    let mut result = if ready || matches!(event, Event::Initialize { .. }) {
+        runtime.execute_loaded(event).await
+    } else {
+        Err("ローカル記録が利用できません。転送は無効です。".into())
+    };
     if let Some(token) = runtime.editing_token.take() {
         let close: Result<Value, _> = io(ctx, ShellOperation::AppleEditClose { token }).await;
         if let Err(error) = close {
@@ -244,6 +249,14 @@ pub(crate) async fn run_in_library(
         session.ordinary_content_context = None;
         session.ordinary_content_guard = None;
     }
+    workflow_outcome(runtime, kind, result)
+}
+
+fn workflow_outcome(
+    runtime: Runtime<'_>,
+    kind: WorkflowKind,
+    result: Result<String, String>,
+) -> Outcome {
     match result {
         Ok(status) => Outcome {
             refresh_persist_issued: runtime.refresh_persist_issued,
@@ -256,7 +269,7 @@ pub(crate) async fn run_in_library(
         },
         Err(error) => Outcome {
             refresh_persist_issued: runtime.refresh_persist_issued,
-            ordinary_selected: Vec::new(),
+            ordinary_selected: std::sync::Arc::default(),
             preview_to_select: runtime.preferred_preview,
             state: runtime.state,
             session: runtime.session,
@@ -331,18 +344,15 @@ impl Runtime<'_> {
             self.load_roster()?;
         }
         self.revisions
-            .load_event(&self.catalog, &mut self.state, &event)
+            .load_event(&self.catalog, &mut self.records, &event)
             .map_err(|_| crate::journal_store::ERROR)?;
-        let result = self.execute(event).await;
-        self.state.metadata_operations.clear();
-        self.state.external_imports.clear();
-        result
+        self.execute(event).await
     }
 
     async fn initialize(&mut self, scope: String) -> Result<String, String> {
         self.access.revoke(&self.catalog, None)?;
         let raw: Value = io(self.ctx, ShellOperation::ReadState).await?;
-        self.state = if raw.is_null() {
+        let mut initial = if raw.is_null() {
             SavedLibrary {
                 schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: scope.clone(),
@@ -351,6 +361,8 @@ impl Runtime<'_> {
         } else {
             migrate(raw)?
         };
+        let retired = std::mem::take(&mut initial.retired_credentials);
+        self.state = initial;
         self.catalog
             .write(|tx| {
                 if tx.read().kv::<String>("apple.scope")?.is_none() {
@@ -362,20 +374,14 @@ impl Runtime<'_> {
         self.load_roster()?;
         self.state.albums.clear();
         self.state.trash = None;
-        self.revisions
-            .load(&self.catalog, &mut self.state)
-            .map_err(|_| crate::journal_store::ERROR)?;
+        crate::journal_store::strip(&mut self.state);
         for s in &mut self.state.snapshots {
             s.access = ScanAccess::Unavailable;
         }
         self.invalidate_amazon();
-        self.state.external_imports = self
-            .catalog
-            .read(|tx| self.revisions.rows(tx))
-            .map_err(|_| crate::journal_store::ERROR)?;
         self.recover_imports().await?;
-        self.state.external_imports.clear();
-        for account in std::mem::take(&mut self.state.retired_credentials) {
+        self.records.external_imports.clear();
+        for account in retired {
             self.remove_unused_immich_credential(account).await;
         }
         self.persist().await?;
@@ -389,18 +395,13 @@ impl Runtime<'_> {
         event: Event,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + '_>>
     {
-        if metadata_event_blocked(&event, &self.state, &self.catalog) {
+        if metadata_event_blocked(&event, &self.catalog) {
             return Box::pin(async {
                 Err("この写真には結果不明の情報変更があります。変更履歴で保存先の状態を確認してください。自動再送は行いません。".into())
             });
         }
         match event {
             Event::Initialize { scope } => Box::pin(async move { self.initialize(scope).await }),
-            _ if self.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION => {
-                Box::pin(async move {
-                    Err("ローカル記録が利用できません。転送は無効です。".into())
-                })
-            }
             event => self.execute_ready(event),
         }
     }
@@ -641,18 +642,10 @@ impl Runtime<'_> {
     fn preserve_original_fingerprints(&self, fresh: &mut [StoredAsset]) {
         for record in fresh {
             let cached = self.catalog.read(|tx| tx.asset(&record.key)).ok().flatten();
-            if let Some(old) = self
-                .state
-                .snapshots
-                .iter()
-                .flat_map(|s| &s.assets)
-                .chain(cached.iter())
-                .find(|old| {
-                    old.key == record.key
-                        && (record.key.provider != Provider::Amazon
-                            || old.revision == record.revision)
-                })
-            {
+            if let Some(old) = cached.iter().find(|old| {
+                old.key == record.key
+                    && (record.key.provider != Provider::Amazon || old.revision == record.revision)
+            }) {
                 if record.key.provider == Provider::Amazon {
                     crate::amazon::preserve_fingerprints(old, record);
                 } else {
@@ -660,6 +653,22 @@ impl Runtime<'_> {
                 }
             }
         }
+    }
+    fn store_records(&self, fresh: &[StoredAsset]) -> Result<(), String> {
+        self.catalog
+            .write(|tx| {
+                for asset in fresh {
+                    let scope = tx.scope(asset.key.provider, &asset.key.scope)?;
+                    tx.upsert_assets(
+                        scope,
+                        std::slice::from_ref(asset),
+                        suwop_catalog::Upsert::Verified,
+                    )?;
+                }
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        Ok(())
     }
     fn replace_records(&mut self, fresh: Vec<StoredAsset>) {
         for record in fresh {
@@ -671,6 +680,9 @@ impl Runtime<'_> {
         }
     }
     fn invalidate_key_accounts(&mut self, keys: &[AssetKey]) {
+        for k in keys {
+            self.access.invalidate_scope(k.provider, &k.scope);
+        }
         for snapshot in &mut self.state.snapshots {
             if keys
                 .iter()
@@ -679,10 +691,6 @@ impl Runtime<'_> {
                 snapshot.access = ScanAccess::Unavailable;
             }
         }
-    }
-    fn replace_property_records(&mut self, mut fresh: Vec<StoredAsset>) {
-        self.preserve_original_fingerprints(&mut fresh);
-        self.replace_records(fresh);
     }
     async fn finish_verified_write(
         &mut self,
@@ -697,13 +705,15 @@ impl Runtime<'_> {
             }
         };
         match result {
-            Ok(fresh) => {
-                match write {
-                    VerifiedWrite::Properties => self.replace_property_records(fresh),
-                    VerifiedWrite::AppleEdit | VerifiedWrite::AppleReversion => {
-                        self.replace_records(fresh);
-                    }
+            Ok(mut fresh) => {
+                if matches!(write, VerifiedWrite::Properties) {
+                    self.preserve_original_fingerprints(&mut fresh);
                 }
+                if let Err(error) = self.store_records(&fresh) {
+                    invalidate(self);
+                    return Err(error);
+                }
+                self.replace_records(fresh);
                 if matches!(write, VerifiedWrite::AppleReversion)
                     && self.read_io().check_apple().is_err()
                 {
@@ -725,44 +735,64 @@ impl Runtime<'_> {
     }
     async fn index(&mut self, id: &str) -> Result<String, String> {
         self.workspace(id).await?;
-        let access = crate::privacy::ContentAccess::new(&self.state);
-        let keys: Vec<_> = self
-            .state
-            .snapshots
-            .iter()
-            .filter(|s| {
-                matches!(s.provider, Provider::Apple | Provider::Amazon)
-                    && s.access != ScanAccess::Unavailable
-            })
-            .flat_map(|s| &s.assets)
-            .filter(|a| {
-                access.visible(&a.key)
-                    && !self.denied_content.contains(&a.key)
-                    && !a.fingerprints_complete()
-            })
-            .map(|a| a.key.clone())
-            .collect();
-        drop(access);
-        let mut failures = 0;
-        for (n, key) in keys.iter().enumerate() {
-            self.ctx.send_event(Event::FetchProgress {
-                status: format!("原本を照合中 {} / {}", n + 1, keys.len()),
-            });
-            match self
-                .export(std::slice::from_ref(key), &format!("index-{n}"))
-                .await
-            {
-                Ok(bundle) => {
-                    self.replace_records(bundle.assets);
-                }
-                Err(error @ ShellFailure::Cancelled) => {
-                    self.persist_with_progress(true).await?;
-                    return Err(error.into());
-                }
-                Err(_) => failures += 1,
+        let mut total = 0;
+        let mut cursor = 0;
+        loop {
+            let page = self
+                .catalog
+                .read(|tx| tx.index_page(cursor))
+                .map_err(|_| crate::session::STORAGE_ERROR)?;
+            if page.is_empty() {
+                break;
             }
-            if n % 20 == 0 {
-                self.persist_with_progress(true).await?;
+            for (pk, key) in page {
+                cursor = pk;
+                if self.access.access(key.provider, &key.scope) != ScanAccess::Unavailable
+                    && !self.denied(&key)
+                {
+                    total += 1;
+                }
+            }
+        }
+        let mut failures = 0;
+        let mut after = 0;
+        let mut n = 0;
+        loop {
+            let page = self
+                .catalog
+                .read(|tx| tx.index_page(after))
+                .map_err(|_| crate::session::STORAGE_ERROR)?;
+            if page.is_empty() {
+                break;
+            }
+            for (pk, key) in &page {
+                after = *pk;
+                if self.access.access(key.provider, &key.scope) == ScanAccess::Unavailable
+                    || self.denied(key)
+                {
+                    continue;
+                }
+                self.ctx.send_event(Event::FetchProgress {
+                    status: format!("原本を照合中 {} / {total}", n + 1),
+                });
+                match self
+                    .export(std::slice::from_ref(key), &format!("index-{n}"))
+                    .await
+                {
+                    Ok(bundle) => {
+                        self.store_records(&bundle.assets)?;
+                        self.replace_records(bundle.assets);
+                    }
+                    Err(error @ ShellFailure::Cancelled) => {
+                        self.persist_with_progress(true).await?;
+                        return Err(error.into());
+                    }
+                    Err(_) => failures += 1,
+                }
+                if n % 20 == 0 {
+                    self.persist_with_progress(true).await?;
+                }
+                n += 1;
             }
         }
         self.persist_with_progress(true).await?;
@@ -910,10 +940,10 @@ impl Runtime<'_> {
         self.ctx.send_event(Event::FetchProgress {
             status: "Apple Photos の一覧を確認中…".into(),
         });
-        let needs_preview = !self.state.snapshots.iter().any(|snapshot| {
-            snapshot.provider == Provider::Apple
-                && matches!(snapshot.access, ScanAccess::Full | ScanAccess::Limited)
-        });
+        let needs_preview = self
+            .access
+            .access(Provider::Apple, &self.roster.apple_scope)
+            == ScanAccess::Unavailable;
         match self
             .list_apple(permission, now, needs_preview.then_some(32))
             .await
@@ -921,17 +951,11 @@ impl Runtime<'_> {
             Ok(Some(listing)) if self.read_io().check_apple().is_ok() => {
                 let (mut snapshot, _) = listing.into_snapshot();
                 // Reuse hashes only for the exact same revision and resource inventory.
-                let previous: BTreeMap<_, _> = self
-                    .state
-                    .snapshots
-                    .iter()
-                    .filter(|s| s.provider == Provider::Apple)
-                    .flat_map(|s| &s.assets)
-                    .map(|a| (&a.key, a))
-                    .collect();
                 for asset in &mut snapshot.assets {
-                    if let Some(old) = previous
-                        .get(&asset.key)
+                    if let Some(old) = self
+                        .catalog
+                        .read(|tx| tx.asset(&asset.key))
+                        .map_err(|_| crate::session::STORAGE_ERROR)?
                         .filter(|old| old.revision == asset.revision)
                     {
                         for resource in &mut asset.resources {
@@ -1079,7 +1103,7 @@ impl Runtime<'_> {
                     partial_base
                         .snapshots
                         .retain(|s| s.provider != Provider::Immich || s.scope != session.scope);
-                    let mut proofs = Vec::new();
+                    let proofs = self.ordinary_selected.clone();
                     let mut completed = 0;
                     let pending: Vec<_> = assets
                         .iter()
@@ -1100,7 +1124,9 @@ impl Runtime<'_> {
                         if let Some((record, proof)) = record {
                             records.push(record);
                             if let Some(proof) = proof {
-                                proofs.push(proof);
+                                proofs
+                                    .put(&proof.proof_id, &proof)
+                                    .map_err(|_| crate::journal_store::ERROR)?;
                             }
                         }
                         // Publish the first batch promptly, then amortize full-view work.
@@ -1135,7 +1161,6 @@ impl Runtime<'_> {
                         }
                     }
                     drop(hydration);
-                    self.ordinary_selected.extend(proofs);
                     if let Some(error) = failure {
                         return Err(error);
                     }
@@ -1176,9 +1201,8 @@ impl Runtime<'_> {
             scope: session.scope.clone(),
             asset_id: asset.id.clone(),
         };
-        if self
-            .state
-            .immich_visibility_operations
+        let visibility = self.visibility(&key)?;
+        if visibility
             .iter()
             .any(|o| o.key == key && o.selected_observation.is_some())
         {
@@ -1187,9 +1211,7 @@ impl Runtime<'_> {
                 .await
                 .map(|proof| (proof.asset.clone(), Some(proof))));
         }
-        let tracked = self
-            .state
-            .immich_visibility_operations
+        let tracked = visibility
             .iter()
             .filter(|o| o.key == key && o.observation.is_some())
             .collect::<Vec<_>>();
@@ -1229,20 +1251,44 @@ impl Runtime<'_> {
             crate::provider::hydrate_immich(session, &self.read_io(), asset, companion).await?;
         Ok(Some((record, None)))
     }
+    fn visibility(
+        &self,
+        key: &AssetKey,
+    ) -> Result<Vec<crate::immich_visibility::ImmichVisibilityOperation>, String> {
+        self.catalog
+            .read(|tx| {
+                crate::journal_store::Revisions::default().select(
+                    tx,
+                    |o: &crate::immich_visibility::ImmichVisibilityOperation| o.key == *key,
+                )
+            })
+            .map_err(|_| crate::journal_store::ERROR.into())
+    }
     async fn selected_candidate(
         &self,
         session: &Session,
         key: &AssetKey,
     ) -> Option<crate::ordinary_selected::VerifiedPresentation> {
-        if self.denied_content.contains(key)
-            || self.state.protected_entries.iter().any(|e| e.key == *key)
+        if self.denied(key)
+            || self
+                .catalog
+                .read(|tx| {
+                    Ok(tx.fences(std::slice::from_ref(key))?.iter().any(|(_, k)| {
+                        matches!(
+                            k,
+                            suwop_catalog::fences::FenceKind::AppProtected
+                                | suwop_catalog::fences::FenceKind::LiveHeld
+                        )
+                    }))
+                })
+                .unwrap_or(true)
         {
             return None;
         }
         let raw = self.selected_reconciliation(session, key).await.ok()?;
         let proof = crate::ordinary_selected::VerifiedPresentation::from_fresh(
             &raw,
-            &self.state,
+            &self.catalog,
             session,
             self.started_ordinary_generation,
         )
@@ -1259,8 +1305,7 @@ impl Runtime<'_> {
         if key.provider != Provider::Immich
             || key.scope != session.scope
             || !self
-                .state
-                .immich_visibility_operations
+                .visibility(key)?
                 .iter()
                 .any(|o| o.key == *key && o.selected_observation.is_some())
         {
@@ -1288,7 +1333,7 @@ impl Runtime<'_> {
         crate::immich::valid_id(&key.asset_id)?;
         if key.scope != session.scope
             || key.provider != Provider::Immich
-            || !self.state.immich_visibility_operations.iter().any(|o| {
+            || !self.visibility(key)?.iter().any(|o| {
                 o.key == *key
                     && matches!(
                         o.observation,
@@ -1351,7 +1396,7 @@ impl Runtime<'_> {
         &self,
         keys: &[AssetKey],
         access: CatalogAccess,
-    ) -> Result<Vec<&StoredAsset>, String> {
+    ) -> Result<Vec<StoredAsset>, String> {
         let refresh = "選択した写真を確認できません。一覧を更新してください。";
         let first = keys.first().ok_or(refresh)?;
         let current = match first.provider {
@@ -1371,21 +1416,23 @@ impl Runtime<'_> {
         if !current {
             return Err(refresh.into());
         }
-        let snapshot =
-            LibrarySnapshot::unique_in_scope(&self.state.snapshots, first.provider, &first.scope)
-                .ok_or(refresh)?;
-        match (access, snapshot.access) {
+        if !self.access.registered(first.provider, &first.scope) {
+            return Err(refresh.into());
+        }
+        match (access, self.access.access(first.provider, &first.scope)) {
             (CatalogAccess::Full, ScanAccess::Limited | ScanAccess::Unavailable) => {
                 return Err("選択した写真をフルアクセスの一覧で確認してください。".into());
             }
             (CatalogAccess::Readable, ScanAccess::Unavailable) => return Err(refresh.into()),
             _ => {}
         }
-        let selected: BTreeSet<_> = keys.iter().collect();
-        let current = snapshot.unique_assets(|key| selected.contains(key));
-        keys.iter()
-            .map(|key| current.get(key).copied().ok_or_else(|| refresh.into()))
-            .collect()
+        self.catalog
+            .read(|tx| {
+                keys.iter()
+                    .map(|k| tx.asset(k)?.ok_or(suwop_catalog::StoreError::Invalid))
+                    .collect()
+            })
+            .map_err(|_| refresh.into())
     }
     fn check_ordinary_generation(&self) -> Result<(), String> {
         self.read_io().check_ordinary()
@@ -1404,13 +1451,64 @@ impl Runtime<'_> {
             Ok(())
         }
     }
+    fn display_name(&self, key: Option<&AssetKey>, name: &str) -> String {
+        if key.is_some_and(|k| self.check_content_keys(std::slice::from_ref(k)).is_ok()) {
+            name.into()
+        } else {
+            "非公開の写真".into()
+        }
+    }
+    fn denied(&self, key: &AssetKey) -> bool {
+        use suwop_catalog::fences::FenceKind::{AppProtected, ImmichVisibility};
+        self.denied_content.contains(key)
+            || self
+                .catalog
+                .read(|tx| {
+                    if tx.metadata_held(key, self.owned_metadata.as_deref())? {
+                        return Ok(true);
+                    }
+                    for kind in [AppProtected, ImmichVisibility] {
+                        if tx.session_held(kind, key)? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                })
+                .unwrap_or(true)
+    }
+    fn blocked_content(&self, keys: &[AssetKey]) -> bool {
+        use suwop_catalog::fences::FenceKind::{
+            AppProtected, AppleVisibility, ImmichVisibility, LiveHeld,
+        };
+        self.catalog
+            .read(|tx| {
+                Ok(tx.fences(keys)?.iter().any(|(_, k)| {
+                    matches!(
+                        k,
+                        AppProtected | LiveHeld | ImmichVisibility | AppleVisibility
+                    )
+                }))
+            })
+            .unwrap_or(true)
+    }
     fn check_content_keys(&self, keys: &[AssetKey]) -> Result<(), String> {
         self.check_ordinary_generation()?;
-        if keys.iter().any(|key| self.denied_content.contains(key)) {
+        if keys.iter().any(|key| self.denied(key)) {
             return Err("保護する写真を通常の操作から利用できません。".into());
         }
-        let access = crate::privacy::ContentAccess::new(&self.state);
-        if keys.iter().any(|k| !access.visible(k)) {
+        if self.blocked_content(keys)
+            || keys.iter().any(|k| {
+                k.provider == Provider::Apple
+                    && (k.scope != self.roster.apple_scope
+                        || self.access.access(k.provider, &k.scope) == ScanAccess::Unavailable
+                        || !self
+                            .catalog
+                            .read(|tx| tx.asset(k))
+                            .ok()
+                            .flatten()
+                            .is_some_and(|a| a.content_visible()))
+            })
+        {
             return Err("Apple Photos の可視性を確認して一覧を更新してください。".into());
         }
         Ok(())
@@ -1418,22 +1516,23 @@ impl Runtime<'_> {
     // Scope, exact set and pending-write fences also apply to newly created copies.
     fn check_key_fences<'k>(&self, keys: &'k [AssetKey]) -> Result<&'k AssetKey, String> {
         self.check_ordinary_generation()?;
-        if keys.iter().any(|key| {
-            self.denied_content.contains(key)
-                || crate::immich_visibility::fences(&self.state, key)
-                || self
-                    .state
-                    .protected_entries
-                    .iter()
-                    .any(|entry| entry.key == *key)
-        }) {
+        if self.blocked_content(keys) || keys.iter().any(|key| self.denied(key)) {
             return Err("保護する写真を通常の操作から利用できません。".into());
         }
         if self
-            .state
-            .pending_edit_pastes
-            .iter()
-            .any(|pending| keys.contains(&pending.key))
+            .catalog
+            .read(|tx| {
+                for key in keys {
+                    if tx
+                        .journal::<crate::editing::PendingEditPaste>(&serde_json::to_string(key)?)?
+                        .is_some()
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            })
+            .map_err(|_| crate::journal_store::ERROR)?
         {
             return Err(
                 "編集の貼り付け結果を先に確認してください。書き込みは再送しません。".into(),
@@ -1442,11 +1541,14 @@ impl Runtime<'_> {
         self.check_apple_trash_keys(keys)?;
         self.check_visibility_keys(keys)?;
         if self
-            .state
-            .pending_trash
-            .iter()
-            .flat_map(|operation| &operation.assets)
-            .any(|asset| keys.contains(&asset.key))
+            .catalog
+            .read(|tx| {
+                Ok(tx
+                    .fences(keys)?
+                    .iter()
+                    .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::TrashPending))
+            })
+            .map_err(|_| crate::journal_store::ERROR)?
         {
             return Err("ゴミ箱の操作結果を先に確認してください。書き込みは再送しません。".into());
         }
@@ -1705,21 +1807,18 @@ impl Runtime<'_> {
     fn check_catalog_source<'k>(&self, keys: &'k [AssetKey]) -> Result<&'k AssetKey, String> {
         self.check_content_keys(keys)?;
         let source = self.check_key_fences(keys)?;
-        let mut matching = self
-            .state
-            .snapshots
-            .iter()
-            .filter(|s| s.provider == source.provider && s.scope == source.scope);
-        let present = matching.next().is_some_and(|s| {
-            s.access != ScanAccess::Unavailable
-                && keys.iter().all(|key| {
-                    s.assets
-                        .iter()
-                        .filter(|a| a.key == *key && a.content_visible())
-                        .count()
-                        == 1
+        let present = self.access.access(source.provider, &source.scope) != ScanAccess::Unavailable
+            && self
+                .catalog
+                .read(|tx| {
+                    for key in keys {
+                        if !tx.asset(key)?.is_some_and(|a| a.content_visible()) {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
                 })
-        }) && matching.next().is_none();
+                .unwrap_or(false);
         if !present {
             return Err("転送元へのアクセスを確認できません。一覧を更新してください。".into());
         }

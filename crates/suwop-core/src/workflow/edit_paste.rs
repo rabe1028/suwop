@@ -24,7 +24,7 @@ impl Runtime<'_> {
         anchors: &[AssetKey],
     ) -> Result<Vec<AssetKey>, String> {
         let photos = catalog(
-            &self.state.presentation_snapshots(),
+            &self.selected_snapshots(anchors)?,
             &self.receipts_touching(anchors)?,
         );
         let mut keys = std::collections::BTreeSet::new();
@@ -50,7 +50,7 @@ impl Runtime<'_> {
 
     fn paste_asset(&self, key: &AssetKey) -> Result<StoredAsset, String> {
         let photos = catalog(
-            &self.state.presentation_snapshots(),
+            &self.selected_snapshots(std::slice::from_ref(key))?,
             &self.receipts_touching(std::slice::from_ref(key))?,
         );
         let photo = photos
@@ -59,7 +59,7 @@ impl Runtime<'_> {
             .ok_or("写真を確認できません。一覧を更新してください。")?;
         let target = targets(
             photo,
-            &self.state.presentation_snapshots(),
+            &self.selected_snapshots(std::slice::from_ref(key))?,
             &self.roster.apple_scope,
         )
         .into_iter()
@@ -186,7 +186,7 @@ impl Runtime<'_> {
         let prepared = self.prepare_pastes(keys, &clipboard).await?;
         let unchanged = prepared.iter().filter(|p| p.plan.is_none()).count();
         let prompt = PasteEditsPrompt {
-            source_name: crate::privacy::public_clipboard_name(&self.state, &clipboard),
+            source_name: self.display_name(clipboard.source_key.as_ref(), &clipboard.source_name),
             options: clipboard.options,
             names: prepared
                 .iter()
@@ -251,7 +251,7 @@ impl Runtime<'_> {
             plan: plan.clone(),
         };
         self.save_row(&row, true, &[])?;
-        self.state.pending_edit_pastes.push(row);
+        self.records.pending_edit_pastes.push(row);
         let saved: AppleEditResult = io(
             self.ctx,
             ShellOperation::AppleEditSave {
@@ -275,7 +275,7 @@ impl Runtime<'_> {
     }
 
     fn finish_paste(&mut self, fresh: StoredAsset) -> Result<(), String> {
-        let rows = &mut self.state.pending_edit_pastes;
+        let rows = &mut self.records.pending_edit_pastes;
         let i = rows
             .iter()
             .position(|p| p.key == fresh.key)
@@ -291,7 +291,10 @@ impl Runtime<'_> {
     async fn paste_export(&self, key: &AssetKey, name: &str) -> Result<TransferBundle, String> {
         // Read-only inspection must bypass the pending-write fence. No caller
         // of this helper is allowed to dispatch a mutation without a journal.
-        self.check_content_keys(std::slice::from_ref(key))?;
+        self.check_ordinary_generation()?;
+        if self.blocked_content(std::slice::from_ref(key)) {
+            return Err(crate::journal_store::ERROR.into());
+        }
         let bundle: TransferBundle = io(
             self.ctx,
             ShellOperation::AppleExport {
@@ -311,7 +314,7 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         let pending = self
-            .state
+            .records
             .pending_edit_pastes
             .iter()
             .find(|p| p.key == *key)

@@ -7,13 +7,13 @@ use crate::{
 /// An account-bound opaque status for a result whose destination has not yet
 /// entered the ordinary catalog. Never exposes resource names, hashes or IDs.
 pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice> {
-    let access = crate::privacy::ContentAccess::new(&model.state);
+    let scope = model.roster().apple_scope;
     let can_inspect = !model.write_gate().blocks(Gate::LibraryWorkflow);
     crate::journal_store::imports(model)
         .iter()
         .filter(|record| {
             let current = match record.destination {
-                Provider::Apple => record.destination_scope == model.state.apple_scope,
+                Provider::Apple => record.destination_scope == scope,
                 Provider::Immich => model
                     .session
                     .as_ref()
@@ -24,18 +24,13 @@ pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice>
                 && record.source_keys.iter().all(|k| ordinary.contains(k))
                 && !record.destination_keys.iter().all(|k| ordinary.contains(k))
                 && record.destination_keys.iter().all(|key| {
-                    !access.protected(key)
-                        && !model
-                            .state
-                            .apple_visibility_operations
-                            .iter()
-                            .any(|o| o.fences(key))
-                        && (!model
-                            .state
-                            .snapshots
-                            .iter()
-                            .any(|s| s.assets.iter().any(|a| &a.key == key))
-                            || ordinary.contains(key))
+                    model
+                        .catalog
+                        .read(|tx| {
+                            Ok(tx.fences(std::slice::from_ref(key))?.is_empty()
+                                && (tx.asset(key)?.is_none() || ordinary.contains(key)))
+                        })
+                        .unwrap_or(false)
                 })
         })
         .map(|record| ImportNotice {

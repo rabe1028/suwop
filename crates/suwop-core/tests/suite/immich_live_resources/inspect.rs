@@ -268,20 +268,27 @@ fn reducer_model() -> Model {
             patch: 4,
         },
     };
-    Model {
-        state: SavedLibrary {
-            schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-            connection: Some(ConnectionSettings {
-                address: session.endpoint.clone(),
-                allow_http: false,
-                credential_id: "fixture-only".into(),
-            }),
-            ..SavedLibrary::default()
-        },
+    let settings = ConnectionSettings {
+        address: session.endpoint.clone(),
+        allow_http: false,
+        credential_id: "fixture-only".into(),
+    };
+    let roster = SavedLibrary {
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: session.scope.clone(),
+            settings: settings.clone(),
+            version: session.version.clone(),
+        }],
+        connection: Some(settings),
+        ..SavedLibrary::default()
+    };
+    let m = Model {
         session: Some(session),
         ready: true,
         ..Model::default()
-    }
+    };
+    assert!(m.catalog.write(|tx| tx.put_connections(&roster)).is_ok());
+    m
 }
 fn resolve_command(
     s: &mut LiveShell,

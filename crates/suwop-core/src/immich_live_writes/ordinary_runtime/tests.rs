@@ -161,6 +161,8 @@ fn model(shared: bool) -> Result<Model, String> {
         immich_live_operations: vec![fixture::batch(shared, 0)?],
         ..SavedLibrary::default()
     };
+    let model = Model::default();
+    crate::session::seed(&model.catalog, &model.access, &state);
     Ok(Model {
         state,
         session: Some(Session {
@@ -177,7 +179,7 @@ fn model(shared: bool) -> Result<Model, String> {
             },
         }),
         ready: true,
-        ..Model::default()
+        ..model
     })
 }
 fn raw(id: &str, parent_visibility: &str) -> Value {
@@ -221,7 +223,14 @@ fn many(count: u32) -> Result<Model, String> {
     model.state.immich_live_operations = (0..count)
         .map(|n| batch_for(n, n * 10, &scope()))
         .collect::<Result<_, _>>()?;
-    Ok(model)
+    let new = Model::default();
+    crate::session::seed(&new.catalog, &new.access, &model.state);
+    Ok(Model {
+        state: model.state,
+        session: model.session,
+        ready: true,
+        ..new
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -405,10 +414,6 @@ fn play_event(id: &str) -> Event {
 }
 fn ready() -> Result<(Core<Suwop>, Shell), String> {
     let model = model(false)?;
-    model
-        .catalog
-        .write(|tx| tx.fixture_journal(&model.state.immich_live_operations[0]))
-        .map_err(|e| e.to_string())?;
     let core = Core::new_with(Suwop, model);
     let mut shell = Shell::default();
     shell.run(&core, refresh_event("refresh-1"))?;

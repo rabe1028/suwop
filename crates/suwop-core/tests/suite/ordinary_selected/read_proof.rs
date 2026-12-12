@@ -776,6 +776,13 @@ fn readonly_and_operational_same_hash_sources_can_both_be_selected_without_grant
             snapshot.access = suwop_core::domain::ScanAccess::Unavailable;
         }
     }
+    c.access.grant(
+        changed
+            .snapshots
+            .iter()
+            .find(|s| s.provider == Provider::Immich)
+            .ok_or("scope")?,
+    );
     shell.run(
         &c,
         Event::Progress {
@@ -1224,6 +1231,21 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
                 }
             }
         }
+        c.catalog
+            .write(|tx| {
+                if protect {
+                    tx.fixture_journal(&changed.protected_entries[0])?;
+                } else {
+                    let scope = tx.scope(Provider::Immich, &key().scope)?;
+                    for s in &changed.snapshots {
+                        if s.provider == Provider::Immich {
+                            tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
         shell.run(
             &c,
             Event::Progress {
@@ -1274,6 +1296,9 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
         id: uuid(5000),
         key: key(),
     });
+    c.catalog
+        .write(|tx| tx.fixture_journal(&protected.protected_entries[0]))
+        .map_err(|e| e.to_string())?;
     shell.run(
         &c,
         Event::Progress {
@@ -1356,6 +1381,9 @@ fn already_issued_refresh_persist_conflict_is_not_published_as_current_or_claime
         id: uuid(5000),
         key: key(),
     });
+    c.catalog
+        .write(|tx| tx.fixture_journal(&changed.protected_entries[0]))
+        .map_err(|e| e.to_string())?;
     shell.run(
         &c,
         Event::Progress {
@@ -1368,10 +1396,8 @@ fn already_issued_refresh_persist_conflict_is_not_published_as_current_or_claime
     let value = shell.respond(&c, &held.operation)?;
     assert_eq!(shell.persists, 1);
     assert_eq!(
-        shell.disk.as_ref().ok_or("acknowledged disk")?["protectedEntries"]
-            .as_array()
-            .ok_or("members")?,
-        &Vec::<serde_json::Value>::new()
+        shell.disk.as_ref().ok_or("acknowledged disk")?["protectedEntries"][0]["id"],
+        uuid(5000)
     );
     let effects = c
         .resolve(
@@ -1449,5 +1475,16 @@ fn partial_refresh_error_never_grants_new_selected_presentation() -> Result<(), 
     assert!(c.view().error.is_some());
     assert!(c.view().ordinary_selected_presentation.is_empty());
     assert_eq!(shell.staged, 0);
+    Ok(())
+}
+
+#[test]
+fn selected_refresh_uses_catalog_history_without_the_projection() -> Result<(), String> {
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    model.state = seed()?;
+    let c = TestCore::catalog_only(model);
+    ReadShell::default().refresh(&c)?;
+    assert_eq!(c.view().ordinary_selected_presentation.len(), 1);
+    assert!(!c.view().ordinary_content_keys.contains(&key()));
     Ok(())
 }

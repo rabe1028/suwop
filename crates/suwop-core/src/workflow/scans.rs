@@ -65,3 +65,49 @@ impl Runtime<'_> {
         result
     }
 }
+
+impl Runtime<'_> {
+    pub(super) fn selected_snapshots(
+        &self,
+        keys: &[crate::domain::AssetKey],
+    ) -> Result<Vec<LibrarySnapshot>, String> {
+        self.catalog
+            .read(|tx| {
+                let mut rows: Vec<LibrarySnapshot> = Vec::new();
+                let mut seen = std::collections::BTreeSet::new();
+                for key in keys {
+                    let Some(id) = tx.visible_id(key, true)? else {
+                        continue;
+                    };
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    for member in tx.photo_members(id, true)? {
+                        let asset = member.asset;
+                        let provider = asset.key.provider;
+                        let scope = &asset.key.scope;
+                        let access = self.access.access(provider, scope);
+                        if !member.operable || access == crate::domain::ScanAccess::Unavailable {
+                            continue;
+                        }
+                        if let Some(row) = rows
+                            .iter_mut()
+                            .find(|s| s.provider == provider && s.scope == *scope)
+                        {
+                            row.assets.push(asset);
+                        } else {
+                            rows.push(LibrarySnapshot {
+                                provider,
+                                scope: scope.clone(),
+                                access,
+                                scanned_at: None,
+                                assets: vec![asset],
+                            });
+                        }
+                    }
+                }
+                Ok(rows)
+            })
+            .map_err(|_| crate::session::STORAGE_ERROR.into())
+    }
+}

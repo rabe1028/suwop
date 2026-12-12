@@ -83,40 +83,13 @@ fn candidates(model: &Model) -> Vec<StoredAsset> {
     let Some(session) = &model.session else {
         return vec![];
     };
-    let public = crate::privacy::PublishedLibrary::from_canonical(
-        &crate::protection::ordinary_state_view(model),
-    );
-    let (keys, _) = crate::app::Suwop::ordinary_content_membership(model);
-    let allowed: BTreeSet<_> = keys.into_iter().collect();
-    let mut records: BTreeMap<AssetKey, Option<&StoredAsset>> = BTreeMap::new();
-    for snapshot in &public.snapshots {
-        if snapshot.provider != Provider::Immich
-            || snapshot.scope != session.scope
-            || snapshot.access == ScanAccess::Unavailable
-        {
-            continue;
-        }
-        for asset in &snapshot.assets {
-            if allowed.contains(&asset.key)
-                && asset.key.provider == snapshot.provider
-                && asset.key.scope == snapshot.scope
-                && !asset.is_offline
-                && asset.immich_visibility
-                    == Some(crate::immich_visibility::ImmichVisibility::Timeline)
-            {
-                records
-                    .entry(asset.key.clone())
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(asset));
-            }
-        }
+    if model.access.access(Provider::Immich, &session.scope) == ScanAccess::Unavailable {
+        return vec![];
     }
-    records
-        .into_values()
-        .flatten()
-        .take(ASSET_LIMIT + 1)
-        .cloned()
-        .collect()
+    model
+        .catalog
+        .read(|tx| tx.people_candidates(&session.scope, ASSET_LIMIT + 1))
+        .unwrap_or_default()
 }
 fn current(model: &Model, active: &Active) -> bool {
     model.organization_reference.is_some()
@@ -469,7 +442,7 @@ mod tests {
     }
     fn model() -> Result<Model, String> {
         let asset: Asset = serde_json::from_value(raw()).map_err(|error| error.to_string())?;
-        Ok(Model {
+        let model = Model {
             ready: true,
             session: Some(Session {
                 ordinary_content_guard: None,
@@ -502,7 +475,9 @@ mod tests {
                 ..SavedLibrary::default()
             },
             ..Model::default()
-        })
+        };
+        crate::session::seed(&model.catalog, &model.access, &model.state);
+        Ok(model)
     }
     fn reply(
         core: &Core<Suwop>,
@@ -696,6 +671,7 @@ mod tests {
                 2 => model.session.as_mut().ok_or("session")?.scope = "other".into(),
                 _ => model.session.as_mut().ok_or("session")?.user_id = "other".into(),
             }
+            crate::session::seed(&model.catalog, &model.access, &model.state);
             assert!(Suwop.view(&model).organization.people.groups.is_empty());
         }
         Ok(())
@@ -758,6 +734,7 @@ mod tests {
         assert!(exported.immich_parent_revision.is_some());
         let mut model = model()?;
         model.state.snapshots[0].assets = vec![exported];
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         Ok((model, parent_json))
     }
 
@@ -851,6 +828,11 @@ mod tests {
         assert!(legacy.immich_parent_revision.is_none());
         assert_eq!(legacy.revision, exported.revision);
         state_model.state.snapshots[0].assets = vec![legacy];
+        crate::session::seed(
+            &state_model.catalog,
+            &state_model.access,
+            &state_model.state,
+        );
         let core = Core::new_with(Suwop, state_model);
         let effect = core
             .process_event(Event::BrowseOrganizationPeople)
@@ -865,6 +847,7 @@ mod tests {
             serde_json::from_value(parent_json.clone()).map_err(|error| error.to_string())?;
         let mut refreshed = model()?;
         refreshed.state.snapshots[0].assets = vec![parent.record("fixture", None, None)];
+        crate::session::seed(&refreshed.catalog, &refreshed.access, &refreshed.state);
         let fresh_core = Core::new_with(Suwop, refreshed);
         let effect = fresh_core
             .process_event(Event::BrowseOrganizationPeople)

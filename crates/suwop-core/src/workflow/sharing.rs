@@ -21,7 +21,7 @@ impl Runtime<'_> {
     ) -> Result<String, String> {
         self.check_content_keys(keys)?;
         let keys = sources(
-            &self.state.presentation_snapshots(),
+            &self.selected_snapshots(keys)?,
             &self.receipts_touching(keys)?,
             keys,
         )?;

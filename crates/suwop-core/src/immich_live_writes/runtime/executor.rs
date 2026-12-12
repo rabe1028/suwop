@@ -81,7 +81,10 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
     {
         return finish(None, false, ERROR);
     }
-    let Ok(before) = authority.journal.read() else {
+    let Ok(before) = authority
+        .journal
+        .for_resources(&prepared.batch.intent.resources)
+    else {
         return finish(None, true, ERROR);
     };
     let mut desired = before.clone();

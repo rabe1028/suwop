@@ -234,6 +234,7 @@ impl Runtime<'_> {
     }
 
     fn invalidate_amazon_scope(&mut self, scope: &str) {
+        self.access.invalidate_scope(Provider::Amazon, scope);
         let mut found = false;
         for snapshot in self
             .state
@@ -409,51 +410,64 @@ impl Runtime<'_> {
             .scope
             .clone();
         self.workspace(id).await?;
-        let unresolved: Vec<_> = self
-            .state
-            .amazon_uploads
-            .iter()
-            .filter(|r| r.scope == scope && r.phase() != UploadRecordPhase::Verified)
-            .cloned()
-            .collect();
-        for (index, saved) in unresolved.into_iter().enumerate() {
-            let node_id = if let Some(node_id) = &saved.node_id {
-                node_id.clone()
-            } else {
-                let node_id = self.find_uploaded_node(&saved).await?;
-                self.persist_stage(JournalChange::AmazonCreated {
-                    record: saved.clone(),
-                    node_id: node_id.clone(),
-                })?;
-                node_id
-            };
-            let created = UploadRecord {
-                node_id: Some(node_id.clone()),
-                ..saved
-            };
-            // Bind the exact journaled destination. Current owner, generation,
-            // protection and denial still apply to it; drift keeps the fence.
-            let key = AssetKey {
-                provider: Provider::Amazon,
-                scope: scope.clone(),
-                asset_id: node_id,
-            };
-            let keys = std::slice::from_ref(&key);
-            self.check_keys(keys)?;
-            let connection = self.amazon_session(
-                keys,
-                crate::transport::OrdinaryContentPurpose::DestinationReadback,
-            )?;
-            let node = connection.node(self.ctx, &key.asset_id).await?;
-            let path = format!("{}/amazon-{index}", self.directory("reconcile")?);
-            let hash = connection.download(self.ctx, &node, &path).await?;
-            if hash.signature != created.signature || hash.md5 != created.md5 {
-                return Err(
-                    "Amazon Photosの原本と転送記録が一致しません。元の原本は残します。".into(),
-                );
+        let mut after = None;
+        let mut index = 0;
+        loop {
+            let page = self
+                .catalog
+                .read(|tx| tx.journal_page::<UploadRecord>(after, 128))
+                .map_err(|_| crate::journal_store::ERROR)?;
+            if page.is_empty() {
+                break;
             }
-            self.check_keys(keys)?;
-            self.persist_stage(JournalChange::AmazonVerified(created))?;
+            for (ordinal, row) in page {
+                after = Some(ordinal);
+                let saved = row.value;
+                if saved.scope != scope || saved.phase() == UploadRecordPhase::Verified {
+                    continue;
+                }
+                self.revisions = crate::journal_store::Revisions::default();
+                self.revisions.record(&saved, row.rev);
+                self.records.amazon_uploads = vec![saved.clone()];
+                let node_id = if let Some(node_id) = &saved.node_id {
+                    node_id.clone()
+                } else {
+                    let node_id = self.find_uploaded_node(&saved).await?;
+                    self.persist_stage(JournalChange::AmazonCreated {
+                        record: saved.clone(),
+                        node_id: node_id.clone(),
+                    })?;
+                    node_id
+                };
+                let created = UploadRecord {
+                    node_id: Some(node_id.clone()),
+                    ..saved
+                };
+                // Bind the exact journaled destination. Current owner, generation,
+                // protection and denial still apply to it; drift keeps the fence.
+                let key = AssetKey {
+                    provider: Provider::Amazon,
+                    scope: scope.clone(),
+                    asset_id: node_id,
+                };
+                let keys = std::slice::from_ref(&key);
+                self.check_keys(keys)?;
+                let connection = self.amazon_session(
+                    keys,
+                    crate::transport::OrdinaryContentPurpose::DestinationReadback,
+                )?;
+                let node = connection.node(self.ctx, &key.asset_id).await?;
+                let path = format!("{}/amazon-{index}", self.directory("reconcile")?);
+                let hash = connection.download(self.ctx, &node, &path).await?;
+                if hash.signature != created.signature || hash.md5 != created.md5 {
+                    return Err(
+                        "Amazon Photosの原本と転送記録が一致しません。元の原本は残します。".into(),
+                    );
+                }
+                self.check_keys(keys)?;
+                self.persist_stage(JournalChange::AmazonVerified(created))?;
+                index += 1;
+            }
         }
         Ok(
             "Amazon Photosのアップロード結果を再取得して照合しました。書込みの再送はしていません。"

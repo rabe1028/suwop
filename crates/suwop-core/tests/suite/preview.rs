@@ -79,8 +79,8 @@ fn state() -> SavedLibrary {
         ..SavedLibrary::default()
     }
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+fn core(state: SavedLibrary) -> super::common::TestCore {
+    super::common::TestCore::new_with(
         Suwop,
         Model {
             ready: true,
@@ -99,7 +99,33 @@ fn choose(core: &Core<Suwop>, key: AssetKey) {
         .is_empty()
     );
 }
-fn finish(core: &Core<Suwop>, state: SavedLibrary) {
+fn finish(core: &super::common::TestCore, state: SavedLibrary) {
+    for s in &state.snapshots {
+        core.access.grant(s);
+    }
+    assert!(
+        core.catalog
+            .write(|tx| {
+                for s in &state.snapshots {
+                    if s.access == ScanAccess::Unavailable {
+                        continue;
+                    }
+                    let scope = tx.scope(s.provider, &s.scope)?;
+                    let scan = tx.begin_scan(scope)?;
+                    tx.scan_batch(scan, &s.assets, &[])?;
+                    tx.finish_scan(
+                        scan,
+                        &suwop_catalog::ScanEnd::Full {
+                            access: s.access,
+                            scanned_at: 1.,
+                            token: None,
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .is_ok()
+    );
     assert!(
         core.process_event(Event::Finished {
             state,
@@ -160,7 +186,7 @@ fn choosing_a_preview_during_a_native_operation_does_not_change_its_selection() 
             busy: true,
             state: state(),
             session: Some(session()),
-            preview_preferences: vec![remote.clone()],
+            catalog: super::common::preview_catalog(&state(), &remote.clone()),
             ..Model::default()
         },
     );
@@ -418,4 +444,38 @@ fn unverified_display_pair_can_switch_sources_without_establishing_identity() {
         after.state.receipts,
         [] as [suwop_core::domain::TransferReceipt; 0]
     );
+}
+
+#[test]
+fn gallery_selection_and_preview_use_the_catalog_without_a_projection()
+-> Result<(), Box<dyn std::error::Error>> {
+    let state = state();
+    let anchor = state.snapshots[0].assets[0].key.clone();
+    let key = state.snapshots[1].assets[0].key.clone();
+    let photo = catalog(&state.snapshots, &[])
+        .into_iter()
+        .find(|p| p.assets.len() == 2)
+        .ok_or("group")?;
+    let c = common::TestCore::catalog_only(Model {
+        state,
+        session: Some(session()),
+        ..Model::default()
+    });
+    assert!(
+        c.process_event(Event::SelectGalleryPhotos {
+            photo_ids: vec![photo_id(&photo)],
+            selected: true
+        })
+        .is_empty()
+    );
+    assert!(
+        c.process_event(Event::ChoosePreview {
+            anchor,
+            key: key.clone()
+        })
+        .is_empty()
+    );
+    assert_eq!(c.catalog.read(|tx| tx.selected_page(0))?.len(), 2);
+    assert!(c.catalog.read(|tx| Ok(tx.preview_keys()? == [key]))?);
+    Ok(())
 }

@@ -1,13 +1,9 @@
 use crate::{
-    app::{Event, MetadataWriteTargets, SavedLibrary},
+    app::{Event, MetadataWriteTargets},
     domain::AssetKey,
 };
 
-pub(super) fn blocked(
-    event: &Event,
-    _state: &SavedLibrary,
-    catalog: &suwop_catalog::Catalog,
-) -> bool {
+pub(super) fn blocked(event: &Event, catalog: &suwop_catalog::Catalog) -> bool {
     let blocked_keys = |keys: &[AssetKey]| {
         catalog
             .read(|tx| {
@@ -74,7 +70,7 @@ mod tests {
             scene_id: "scene".into(),
         };
         let catalog = crate::session::temporary_catalog();
-        assert!(!blocked(&event, &SavedLibrary::default(), &catalog));
+        assert!(!blocked(&event, &catalog));
         for held in [parent, motion] {
             assert!(
                 catalog
@@ -85,7 +81,7 @@ mod tests {
                     ))
                     .is_ok()
             );
-            assert!(blocked(&event, &SavedLibrary::default(), &catalog,));
+            assert!(blocked(&event, &catalog,));
         }
     }
 }

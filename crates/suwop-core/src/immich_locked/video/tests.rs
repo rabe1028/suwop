@@ -44,6 +44,7 @@ fn model(raw: &Value) -> Result<Model, String> {
         allow_http: false,
         credential_id: "fixture".into(),
     });
+    crate::session::seed(&model.catalog, &model.access, &model.state);
     model.ready = true;
     model.session = Some(session.clone());
     model.immich_locked.phase = ProtectionScenePhase::Active;
@@ -59,13 +60,18 @@ fn model(raw: &Value) -> Result<Model, String> {
             },
             hard_deadline: std::time::Instant::now() + std::time::Duration::from_mins(15),
             lease_deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
-            entries: vec![ImmichLockedEntry {
-                can_play_video: false,
-                live_discovery: crate::immich_locked::live::ImmichLockedLiveDiscovery::Unsupported,
-                id: ID.into(),
-                visibility_action: crate::immich_visibility::locked_action(asset.key.clone()),
-                asset,
-            }],
+            entries: {
+                let mut rows = crate::immich_locked::LockedEntries::default();
+                rows.push(&ImmichLockedEntry {
+                    can_play_video: false,
+                    live_discovery:
+                        crate::immich_locked::live::ImmichLockedLiveDiscovery::Unsupported,
+                    id: ID.into(),
+                    visibility_action: crate::immich_visibility::locked_action(asset.key.clone()),
+                    asset,
+                });
+                rows
+            },
         },
     )));
     Ok(model)
@@ -368,7 +374,14 @@ fn queued_prepared_completion_checks_captured_deadline_even_with_current_grant()
 
 fn approved_model() -> Result<Model, String> {
     let mut model = model(&raw())?;
-    let entry = model.immich_locked.open().ok_or("open session")?.entries[0].clone();
+    let entry = model
+        .immich_locked
+        .open()
+        .ok_or("open session")?
+        .entries
+        .get(ID)
+        .ok_or("entry")?
+        .clone();
     let pending = ImmichLockedVideoPending {
         request_id: REQUEST.into(),
         entry_id: ID.into(),
@@ -435,17 +448,24 @@ fn approved_video_uses_renewed_live_lease_but_never_escapes_hard_identity_or_epo
             }
             2 => model.session.as_mut().ok_or("ordinary")?.user_id = "other".into(),
             3 => {
-                model
+                let entries = &mut model
                     .immich_locked
                     .open_mut()
                     .ok_or("open session")?
-                    .entries[0]
-                    .asset
-                    .revision = "changed".into();
+                    .entries;
+                let mut entry = entries.get(ID).ok_or("entry")?;
+                entry.asset.revision = "changed".into();
+                entries.push(&entry);
             }
             _ => {
                 model.protection.denied.insert(
-                    model.immich_locked.open().ok_or("open session")?.entries[0]
+                    model
+                        .immich_locked
+                        .open()
+                        .ok_or("open session")?
+                        .entries
+                        .get(ID)
+                        .ok_or("entry")?
                         .asset
                         .key
                         .clone(),
@@ -469,15 +489,25 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
         .protected_entries
         .push(crate::protection::PersistentProtectedEntry {
             id: "77777777-7777-4777-8777-777777777777".into(),
-            key: model.immich_locked.open().ok_or("open session")?.entries[0]
+            key: model
+                .immich_locked
+                .open()
+                .ok_or("open session")?
+                .entries
+                .get(ID)
+                .ok_or("entry")?
                 .asset
                 .key
                 .clone(),
         });
+    model
+        .catalog
+        .write(|tx| tx.fixture_journal(&model.state.protected_entries[0]))
+        .map_err(|e| e.to_string())?;
     model.ordinary_generation.fetch_add(1, Ordering::SeqCst);
     let result = crate::workflow::Outcome {
         refresh_persist_issued: true,
-        ordinary_selected: vec![],
+        ordinary_selected: std::sync::Arc::default(),
         preview_to_select: None,
         state: old,
         session: model.session.clone(),
@@ -667,7 +697,13 @@ fn bounded_retired_capacity_blocks_new_admission_without_evicting_any_owner() ->
         grant_id: GRANT.into(),
         scene_id: SCENE.into(),
         generation: 0,
-        key: state.immich_locked.open().ok_or("open session")?.entries[0]
+        key: state
+            .immich_locked
+            .open()
+            .ok_or("open session")?
+            .entries
+            .get(ID)
+            .ok_or("entry")?
             .asset
             .key
             .clone(),

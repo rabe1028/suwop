@@ -53,14 +53,10 @@ impl Runtime<'_> {
         if self.check_keys(keys)? != Provider::Apple {
             return Err("Apple Photos の写真を選択してください。".into());
         }
-        if self.state.pending_apple_trash.iter().any(|o| o.id == id) {
+        if self.records.pending_apple_trash.iter().any(|o| o.id == id) {
             return Err("この操作の記録がすでにあります。削除は再送しません。".into());
         }
-        let expected: Vec<_> = self
-            .current_assets(keys, CatalogAccess::Full)?
-            .into_iter()
-            .cloned()
-            .collect();
+        let expected: Vec<_> = self.current_assets(keys, CatalogAccess::Full)?;
         let first = self.inspect_apple_trash(keys).await?;
         validate_ordinary_apple_trash(&expected, &first.assets)?;
         let confirmed: bool = io(
@@ -98,7 +94,7 @@ impl Runtime<'_> {
             visibility: None,
         };
         self.save_row(&operation, true, &[])?;
-        self.state.pending_apple_trash.push(operation.clone());
+        self.records.pending_apple_trash.push(operation.clone());
         self.check_content_generation(keys)?;
         // Any error/cancellation from this point is ambiguous and retains the fence.
         let result = self.apply_apple_trash(&expected).await?;
@@ -110,7 +106,7 @@ impl Runtime<'_> {
         };
         self.save_row(&pending, false, &[])?;
         *self
-            .state
+            .records
             .pending_apple_trash
             .last_mut()
             .ok_or(crate::journal_store::ERROR)? = pending;
@@ -143,7 +139,7 @@ impl Runtime<'_> {
     }
     fn finish_apple_trash(&mut self, id: &str) -> Result<(), String> {
         let operation = self
-            .state
+            .records
             .pending_apple_trash
             .iter()
             .find(|o| o.id == id && (o.outcome != AppleTrashOutcome::Unknown))
@@ -179,12 +175,12 @@ impl Runtime<'_> {
                 s.access = ScanAccess::Unavailable;
             }
         }
-        self.state.pending_apple_trash.retain(|o| o.id != id);
+        self.records.pending_apple_trash.retain(|o| o.id != id);
         Ok(())
     }
     pub(super) async fn resolve_apple_trash(&mut self, id: &str) -> Result<String, String> {
         let operation = self
-            .state
+            .records
             .pending_apple_trash
             .iter()
             .find(|o| o.id == id)
@@ -217,7 +213,7 @@ impl Runtime<'_> {
         let mut updated = operation;
         updated.visibility = Some(visibility);
         self.save_row(&updated, false, &[])?;
-        self.state
+        self.records
             .pending_apple_trash
             .iter_mut()
             .find(|o| o.id == id)
@@ -229,7 +225,7 @@ impl Runtime<'_> {
     }
     fn validate_apple_trash_journal(&self, operation: &AppleTrashOperation) -> Result<(), String> {
         if self
-            .state
+            .records
             .pending_apple_trash
             .iter()
             .filter(|o| o.id == operation.id)
@@ -241,23 +237,40 @@ impl Runtime<'_> {
         validate_apple_trash_operation(operation, &self.roster.apple_scope)
     }
     pub(super) fn check_apple_trash_keys(&self, keys: &[AssetKey]) -> Result<(), String> {
-        let records: Vec<_> = self
-            .state
-            .snapshots
-            .iter()
-            .flat_map(|s| &s.assets)
-            .filter(|a| keys.contains(&a.key))
-            .collect();
-        for o in &self.state.pending_apple_trash {
-            self.validate_apple_trash_journal(o)?;
-            if o.assets.iter().any(|pending| {
-                keys.contains(&pending.key)
-                    || records
-                        .iter()
-                        .any(|a| !a.checksums().is_disjoint(&pending.checksums()))
-            }) {
-                return Err("Apple Photos の削除結果が不明です。書き込みは再送しません。Apple Photos で確認してください。".into());
-            }
+        let records = self
+            .catalog
+            .read(|tx| {
+                keys.iter()
+                    .map(|key| tx.asset(key))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|_| crate::journal_store::ERROR)?;
+        if self
+            .catalog
+            .read(|tx| {
+                let mut after = None;
+                loop {
+                    let page = tx.journal_page::<AppleTrashOperation>(after, 128)?;
+                    if page.is_empty() {
+                        return Ok(false);
+                    }
+                    for (id, row) in page {
+                        after = Some(id);
+                        if row.value.assets.iter().any(|pending| {
+                            keys.contains(&pending.key)
+                                || records
+                                    .iter()
+                                    .flatten()
+                                    .any(|a| !a.checksums().is_disjoint(&pending.checksums()))
+                        }) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            })
+            .map_err(|_| crate::journal_store::ERROR)?
+        {
+            return Err("Apple Photos の削除結果が不明です。書き込みは再送しません。Apple Photos で確認してください。".into());
         }
         Ok(())
     }

@@ -61,6 +61,10 @@ fn install(model: Model, state: SavedLibrary) -> Result<Handle, String> {
         version: session.version.clone(),
     }];
     state.connection = Some(settings);
+    model
+        .catalog
+        .write(|tx| tx.put_connections(&state))
+        .map_err(|e| e.to_string())?;
     register_core(Model {
         state,
         session: Some(session),

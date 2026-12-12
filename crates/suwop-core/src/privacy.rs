@@ -50,10 +50,7 @@ pub struct PublishedLibrary {
 }
 
 impl SavedLibrary {
-    pub(crate) fn apple_content_visible(&self, key: &AssetKey) -> bool {
-        ContentAccess::new(self).visible(key)
-    }
-
+    #[cfg(feature = "test-support")]
     pub(crate) fn presentation_snapshots(&self) -> Vec<LibrarySnapshot> {
         let access = ContentAccess::new(self);
         self.snapshots
@@ -146,9 +143,7 @@ impl ContentAccess {
             && !self.live_held.contains(key)
             && (self.can_operate(key) || presentation.contains(key))
     }
-    pub(crate) fn protected(&self, key: &AssetKey) -> bool {
-        self.protected.contains(key)
-    }
+
     pub(crate) fn receipt_visible(&self, receipt: &TransferReceipt) -> bool {
         receipt
             .source
@@ -380,28 +375,6 @@ fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     asset.is_favorite = false;
     asset.inventory_complete = false;
     asset.deletion_blockers = vec!["可視性を確認できない写真です。".into()];
-}
-
-pub(crate) fn public_asset_name(state: &SavedLibrary, asset: &StoredAsset) -> String {
-    if state.apple_content_visible(&asset.key) {
-        asset.name.clone()
-    } else {
-        "非公開の写真".into()
-    }
-}
-pub(crate) fn public_clipboard_name(
-    state: &SavedLibrary,
-    clipboard: &crate::editing::EditClipboard,
-) -> String {
-    if clipboard
-        .source_key
-        .as_ref()
-        .is_some_and(|key| state.apple_content_visible(key))
-    {
-        clipboard.source_name.clone()
-    } else {
-        "非公開の写真".into()
-    }
 }
 
 #[cfg(test)]

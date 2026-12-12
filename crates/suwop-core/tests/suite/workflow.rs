@@ -473,27 +473,35 @@ fn test_session(scope: &str) -> Session {
     }
 }
 
+fn index_failure_model(shell: &Shell) -> Model {
+    let mut assets = shell.source.assets.clone();
+    assets[0].resources[0].sha1 = None;
+    let mut second = assets[0].clone();
+    second.key.asset_id = "second".into();
+    assets.push(second);
+    let state = SavedLibrary {
+        schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+        apple_scope: "apple".into(),
+        snapshots: vec![LibrarySnapshot {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            assets,
+            access: ScanAccess::Full,
+            scanned_at: Some(1.0),
+        }],
+        ..SavedLibrary::default()
+    };
+    Model {
+        state,
+        ..Model::default()
+    }
+}
+
 #[test]
 fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), String> {
     for cancelled in [false, true] {
         let mut shell = Shell::new();
-        let mut assets = shell.source.assets.clone();
-        assets[0].resources[0].sha1 = None;
-        let mut second = assets[0].clone();
-        second.key.asset_id = "second".into();
-        assets.push(second);
-        let core = core_from_state(SavedLibrary {
-            schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-            apple_scope: "apple".into(),
-            snapshots: vec![LibrarySnapshot {
-                provider: Provider::Apple,
-                scope: "apple".into(),
-                assets,
-                access: ScanAccess::Full,
-                scanned_at: Some(1.0),
-            }],
-            ..SavedLibrary::default()
-        });
+        let core = super::common::TestCore::catalog_only(index_failure_model(&shell));
         let mut effects = core.process_event(Event::Index { id: "index".into() });
         let [Effect::Io(workspace)] = effects.as_mut_slice() else {
             return Err("missing workspace request".into());
@@ -598,12 +606,10 @@ fn index_assets(
     (assets, entry)
 }
 
-#[test]
-fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), String> {
-    const ITEMS: usize = 45;
+fn index_model(items: usize) -> Result<(Model, TransferBundle), String> {
     let Shell { source, .. } = Shell::new();
-    let (assets, protected_entry) = index_assets(&source.assets[0], ITEMS);
-    let mut model = Model {
+    let (assets, protected_entry) = index_assets(&source.assets[0], items);
+    let model = Model {
         state: SavedLibrary {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
@@ -624,9 +630,28 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
         .catalog
         .write(|tx| {
             tx.put_kv("apple.scope", &"apple", None)?;
+            let scope = tx.scope(Provider::Apple, "apple")?;
+            let scan = tx.begin_scan(scope)?;
+            tx.scan_batch(scan, &model.state.snapshots[0].assets, &[])?;
+            tx.finish_scan(
+                scan,
+                &suwop_catalog::ScanEnd::Full {
+                    access: ScanAccess::Full,
+                    scanned_at: 1.,
+                    token: None,
+                },
+            )?;
+            tx.set_apple_gate(true)?;
             tx.fixture_journal(&model.state.protected_entries[0])
         })
         .map_err(|e| e.to_string())?;
+    model.access.grant(&model.state.snapshots[0]);
+    Ok((model, source))
+}
+#[test]
+fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), String> {
+    const ITEMS: usize = 45;
+    let (mut model, source) = index_model(ITEMS)?;
     let indexed = |state: &SavedLibrary| {
         state.snapshots[0]
             .assets
@@ -2567,6 +2592,7 @@ mod catalog_refresh {
         let mut shell = Shell::new();
         refresh(&mut library, &mut shell)?;
         let previous = library.gallery()?.tiles[0].preview.key.clone();
+        library.model.state = SavedLibrary::default();
         library.model.session = Some(test_session("immich"));
         let mut observed = false;
         library.refresh_observed(|op, model| {

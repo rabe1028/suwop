@@ -113,7 +113,10 @@ pub(super) async fn prepare(
         pairs,
     } = discover(ctx, &authority, &parents).await?;
     let (direction, resources) = resources_for(&facts, explicit.as_ref(), destination, &batch_id)?;
-    let before = authority.journal.read().map_err(|_| ERROR)?;
+    let before = authority
+        .journal
+        .for_resources(&resources)
+        .map_err(|_| ERROR)?;
     let supersedes = supersedes(&before, explicit.as_ref())?;
     check_history(&before, &resources, &supersedes)?;
     let Relations {

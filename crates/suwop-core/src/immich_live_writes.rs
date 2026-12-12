@@ -38,8 +38,10 @@ pub use digest::{
     closure_digest, intent_digest, legacy_record_digest, post_digest, reconciliation_digest,
     retired_outcomes_digest,
 };
+pub(crate) use holds::held_keys;
+#[cfg(test)]
+pub(crate) use holds::security_differs;
 pub use holds::{LiveHold, LiveHoldReason, fences, holds};
-pub(crate) use holds::{held_keys, security_differs};
 pub use references::original_continuation_open;
 pub use transitions::validate_transition;
 pub use validate::{transition_allowed, validate_library};

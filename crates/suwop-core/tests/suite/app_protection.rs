@@ -1662,3 +1662,91 @@ fn shared_snapshot_action_hints_match_fresh_projection_with_pending_denials() ->
     }
     Ok(())
 }
+
+#[cfg(feature = "test-support")]
+#[test]
+fn protection_removes_every_ordinary_query_path() -> Result<(), Box<dyn std::error::Error>> {
+    use suwop_core::{browser::BrowserOptions, query::*, session::SessionSnapshot};
+    let snapshot = saved().snapshots.remove(0);
+    let key = snapshot.assets[0].key.clone();
+    let catalog = suwop_catalog::fixture::CatalogFixture::new()
+        .snapshot(snapshot.clone())
+        .build()?;
+    catalog.write(|tx| {
+        tx.set_apple_gate(true)?;
+        tx.seed_hits(1)
+    })?;
+    let mut model = Model::with_catalog(catalog.clone());
+    model.ready = true;
+    model.access.grant(&snapshot);
+    let session = SessionSnapshot::from_model(&model);
+    let c = TestCore::resume(Suwop, model);
+    let tile = super::queries::page(&catalog, &session, BrowserOptions::default())?
+        .tiles
+        .remove(0);
+    let id = tile.id;
+    let check = |visible: bool| -> Result<(), StoreError> {
+        catalog.read(|tx| {
+            for query in ["", "PRIVATE"] {
+                let spec = BrowserOptions {
+                    query: query.into(),
+                    ..Default::default()
+                };
+                let page = GalleryPage {
+                    spec,
+                    grouping: Grouping::All,
+                    anchor: tile.cursor.clone(),
+                    section: None,
+                    skip: 0,
+                    limit: 10,
+                }
+                .read(tx, &session, 0)?;
+                assert_eq!(page.tiles.len(), usize::from(visible));
+            }
+            assert_eq!(
+                PhotoTiles { ids: vec![id] }
+                    .read(tx, &session, 0)?
+                    .tiles
+                    .len(),
+                usize::from(visible)
+            );
+            let hits = SemanticHits {
+                model_key: "fixture".into(),
+                vector: vec![1., 0.],
+                limit: 10,
+            }
+            .read(tx, &session, 0)?;
+            assert_eq!(hits.len(), usize::from(visible));
+            let detail = PhotoDetail { id }.read(tx, &session, 0);
+            if visible {
+                assert_eq!(detail?.members.len(), 1);
+            } else {
+                assert!(matches!(detail, Err(StoreError::Stale)));
+            }
+            assert_eq!(
+                AssetRecord { key: key.clone() }
+                    .read(tx, &session, 0)?
+                    .asset
+                    .is_some(),
+                visible
+            );
+            Ok(())
+        })
+    };
+    check(true)?;
+    let mut shell = Shell::default();
+    shell.activate(&c)?;
+    shell.authenticate(&c, ProtectedPurpose::Protect)?;
+    shell.run(
+        &c,
+        Event::ProtectPhotos {
+            keys: vec![key.clone()],
+            operation_id: OPERATION.into(),
+            grant_id: CHALLENGE.into(),
+        },
+    )?;
+    c.require_stage::<PersistentProtectedEntry>(|row| row.key == key);
+    check(false)?;
+    assert!(!serde_json::to_string(&c.view())?.contains("PRIVATE"));
+    Ok(())
+}

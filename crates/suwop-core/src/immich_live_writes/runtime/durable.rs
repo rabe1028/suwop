@@ -20,17 +20,74 @@ impl Journal {
         let revision = catalog.read(|tx| Ok(Arc::new(Mutex::new(tx.live_revision()?))))?;
         Ok(Self { catalog, revision })
     }
-    pub(super) fn read(&self) -> Result<SavedLibrary, StoreError> {
+    #[cfg(test)]
+    fn read(&self) -> Result<SavedLibrary, StoreError> {
+        self.catalog.read(|tx| {
+            if tx.live_revision()? != *self.revision.lock().map_err(|_| StoreError::Storage)? {
+                return Err(StoreError::Stale);
+            }
+            Ok(SavedLibrary {
+                immich_live_operations: Revisions::default().rows(tx)?,
+                ..SavedLibrary::default()
+            })
+        })
+    }
+    pub(super) fn read_batch(&self, id: &str) -> Result<SavedLibrary, StoreError> {
+        let batch = self
+            .catalog
+            .read(|tx| tx.journal::<Batch>(id))?
+            .ok_or(StoreError::Invalid)?;
+        self.for_resources(&batch.value.intent.resources)
+    }
+    pub(super) fn for_resources(
+        &self,
+        resources: &[super::super::Resource],
+    ) -> Result<SavedLibrary, StoreError> {
         let expected = self.revision.lock().map_err(|_| StoreError::Storage)?;
         self.catalog.read(|tx| {
             if tx.live_revision()? != *expected {
                 return Err(StoreError::Stale);
             }
             let mut rev = Revisions::default();
-            let protected_entries = rev.rows(tx)?;
-            let immich_visibility_operations = rev.rows(tx)?;
-            let batches = rev.rows::<Batch>(tx)?;
-            let closures = rev.rows::<UnstartedClosure>(tx)?;
+            let keys = resources
+                .iter()
+                .map(|r| &r.initial.key)
+                .collect::<std::collections::BTreeSet<_>>();
+            let protected_entries = rev
+                .select(tx, |p: &crate::protection::PersistentProtectedEntry| {
+                    keys.contains(&p.key)
+                })?;
+            let immich_visibility_operations = rev.select(
+                tx,
+                |p: &crate::immich_visibility::ImmichVisibilityOperation| keys.contains(&p.key),
+            )?;
+            let mut batches = rev.select(tx, |batch: &Batch| {
+                batch
+                    .intent
+                    .resources
+                    .iter()
+                    .any(|r| keys.contains(&r.initial.key))
+            })?;
+            let mut ids = batches
+                .iter()
+                .map(|b| b.id.clone())
+                .collect::<std::collections::BTreeSet<_>>();
+            let closures = rev.select(tx, |row: &UnstartedClosure| {
+                row.references.iter().any(|r| ids.contains(&r.batch_id))
+            })?;
+            let mut missing = closures
+                .iter()
+                .flat_map(|c| &c.references)
+                .chain(batches.iter().flat_map(|b| &b.intent.supersedes))
+                .map(|r| r.batch_id.clone())
+                .collect::<Vec<_>>();
+            while let Some(id) = missing.pop() {
+                if ids.insert(id.clone()) {
+                    let target = tx.journal::<Batch>(&id)?.ok_or(StoreError::Invalid)?.value;
+                    missing.extend(target.intent.supersedes.iter().map(|r| r.batch_id.clone()));
+                    batches.push(target);
+                }
+            }
             Ok(SavedLibrary {
                 protected_entries,
                 immich_visibility_operations,

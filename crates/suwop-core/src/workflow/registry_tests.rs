@@ -149,13 +149,18 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         access: ScanAccess::Full,
         scanned_at: Some(1.0),
     });
+    let catalog = crate::session::temporary_catalog();
+    let access = crate::session::SessionAccess::default();
+    crate::session::seed(&catalog, &access, &state);
     Runtime {
         roster: crate::workflow::roster::Roster::fixture(),
         revisions: crate::journal_store::Revisions::default(),
-        catalog: crate::session::temporary_catalog(),
-        access: crate::session::SessionAccess::default(),
+        catalog,
+        access,
         refresh_persist_issued: false,
-        ordinary_selected: vec![],
+        records: Box::default(),
+        owned_metadata: None,
+        ordinary_selected: std::sync::Arc::default(),
         denied_content: std::collections::BTreeSet::new(),
         ordinary_generation: Arc::default(),
         started_ordinary_generation: 0,

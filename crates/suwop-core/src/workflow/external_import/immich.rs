@@ -72,7 +72,7 @@ impl Runtime<'_> {
         created: bool,
     ) -> Result<(), String> {
         let mut partial = self
-            .state
+            .records
             .external_imports
             .iter()
             .find(|entry| entry.id == record.id)

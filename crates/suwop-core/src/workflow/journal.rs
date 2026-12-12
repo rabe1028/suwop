@@ -133,9 +133,9 @@ impl Runtime<'_> {
     pub(super) fn persist_stage(&mut self, change: JournalChange) -> Result<DurableStage, String> {
         use crate::journal_store::{ERROR, failure};
         let binding = change.binding();
-        let rows = &mut self.state.amazon_uploads;
-        let intents = &mut self.state.upload_intents;
-        let copies = &mut self.state.pending_uploads;
+        let rows = &mut self.records.amazon_uploads;
+        let intents = &mut self.records.upload_intents;
+        let copies = &mut self.records.pending_uploads;
         let fail = |e| failure(&self.access, e);
         let c = &self.catalog;
         let rev = &mut self.revisions;
@@ -201,24 +201,19 @@ impl Runtime<'_> {
 
 impl ImportWindow for Runtime<'_> {
     fn upload_intents(&self) -> Vec<UploadIntent> {
-        self.state.upload_intents.clone()
+        self.records.upload_intents.clone()
     }
 
     fn pending_uploads(&self) -> Vec<PendingUpload> {
-        self.state.pending_uploads.clone()
+        self.records.pending_uploads.clone()
     }
 
     fn amazon_uploads(&self) -> Vec<UploadRecord> {
-        self.state.amazon_uploads.clone()
+        self.records.amazon_uploads.clone()
     }
 
     fn cataloged(&self, key: &AssetKey) -> Option<StoredAsset> {
-        self.state
-            .snapshots
-            .iter()
-            .flat_map(|s| &s.assets)
-            .find(|a| a.key == *key)
-            .cloned()
+        self.catalog.read(|tx| tx.asset(key)).ok().flatten()
     }
 
     fn work_directory(&self, name: &str) -> Result<String, String> {

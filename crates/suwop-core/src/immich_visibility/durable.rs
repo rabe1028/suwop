@@ -6,19 +6,16 @@ use crate::{
 };
 use crux_core::Command;
 
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Debug, Default)]
 pub struct DurableOperationModel {
     pub archive: DurableOperationState,
     pub visibility: DurableOperationState,
-    pub(crate) used_ids: BTreeSet<String>,
+    pub(crate) used_ids: suwop_catalog::session::Rows,
 }
 
 #[derive(Debug, Default)]
@@ -90,12 +87,9 @@ pub(crate) fn recover(model: &mut Model, request: RecoveryRequest<'_>) -> Comman
     clear_selected_read_proofs(model);
     model.busy = true;
     let catalog = model.catalog.clone();
-    let mut state = model.state.clone();
+    let mut state = crate::app::SavedLibrary::default();
     Command::new(move |ctx| async move {
-        let uncertain = !readback.accept(&catalog)
-            || crate::journal_store::Revisions::default()
-                .load(&catalog, &mut state)
-                .is_err();
+        let uncertain = !readback.accept(&catalog);
         if !uncertain {
             invalidate_remote(&mut state);
         }

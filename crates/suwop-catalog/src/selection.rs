@@ -114,3 +114,15 @@ impl WriteTx<'_> {
         Ok(())
     }
 }
+
+impl ReadTx<'_> {
+    pub fn selected(&self, id: i64) -> Result<bool> {
+        Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM selection x JOIN asset a ON a.pk=x.asset_pk WHERE a.photo_id=?)")?.query_row([id],|r|r.get(0))?)
+    }
+    pub fn selected_page(&self, after: i64) -> Result<Vec<(i64, crate::model::AssetKey)>> {
+        self.db.prepare_cached("SELECT a.pk,s.provider,s.name,a.native_id FROM selection x JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE x.asset_pk>? ORDER BY x.asset_pk LIMIT 512")?.query_map([after],|r|Ok((r.get(0)?,crate::model::AssetKey{provider:crate::assets::provider(r.get(1)?)?,scope:r.get(2)?,asset_id:r.get(3)?})))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+    pub fn preview_keys(&self) -> Result<Vec<crate::model::AssetKey>> {
+        self.db.prepare_cached("SELECT s.provider,s.name,a.native_id FROM preview_preference x JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id")?.query_map([],|r|Ok(crate::model::AssetKey{provider:crate::assets::provider(r.get(0)?)?,scope:r.get(1)?,asset_id:r.get(2)?}))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+}

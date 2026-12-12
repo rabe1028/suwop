@@ -167,7 +167,7 @@ pub struct ProtectionModel {
     pub image: Option<ProtectedImageAccess>,
     pub pending_image: Option<StagedImageTicket>,
     pub denied: crate::journal_store::SessionFences,
-    pub used_ids: BTreeSet<String>,
+    pub used_ids: suwop_catalog::session::Rows,
     pub error: Option<String>,
 }
 
@@ -206,7 +206,7 @@ pub(crate) fn connection_identity(state: &SavedLibrary) -> serde_json::Value {
 
 fn scope(model: &Model) -> String {
     serde_json::to_string(&(
-        connection_identity(&model.state),
+        connection_identity(&model.roster()),
         model.session.as_ref().map(|s| &s.scope),
     ))
     .unwrap_or_default()
@@ -224,45 +224,30 @@ fn current_grant(model: &Model, id: &str, purpose: ProtectedPurpose) -> bool {
                 && Some(&g.scene_id) == model.protection.scene_id.as_ref()
         })
 }
-fn current_asset<'a>(model: &'a Model, key: &AssetKey) -> Option<&'a StoredAsset> {
-    let snapshots = model
-        .state
-        .snapshots
-        .iter()
-        .filter(|s| s.provider == key.provider && s.scope == key.scope)
-        .collect::<Vec<_>>();
-    let [snapshot] = snapshots.as_slice() else {
-        return None;
-    };
+fn current_asset(model: &Model, key: &AssetKey) -> Option<StoredAsset> {
     let current = match key.provider {
-        Provider::Apple => key.scope == model.state.apple_scope,
+        Provider::Apple => key.scope == model.roster().apple_scope,
         Provider::Immich => model.session.as_ref().is_some_and(|s| s.scope == key.scope),
-        // Protected image tickets currently support Apple/Immich native adapters only.
         Provider::Amazon => false,
     };
-    if !current || snapshot.access == ScanAccess::Unavailable {
+    if !current || model.access.access(key.provider, &key.scope) == ScanAccess::Unavailable {
         return None;
     }
-    let assets = snapshot
-        .assets
-        .iter()
-        .filter(|a| a.key == *key)
-        .collect::<Vec<_>>();
-    let [asset] = assets.as_slice() else {
-        return None;
-    };
-    if crate::immich_visibility::fences(&model.state, key)
-        || model.immich_visibility.denied.contains(key)
-        || !asset.content_visible()
-        || model
-            .state
-            .apple_visibility_operations
-            .iter()
-            .any(|o| o.fences(key))
-    {
-        return None;
-    }
-    Some(*asset)
+    model
+        .catalog
+        .read(|tx| {
+            use suwop_catalog::fences::FenceKind::{AppleVisibility, ImmichVisibility, LiveHeld};
+            if tx
+                .fences(std::slice::from_ref(key))?
+                .iter()
+                .any(|(_, k)| matches!(k, LiveHeld | AppleVisibility | ImmichVisibility))
+            {
+                return Ok(None);
+            }
+            Ok(tx.asset(key)?.filter(StoredAsset::content_visible))
+        })
+        .ok()
+        .flatten()
 }
 pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLibrary> {
     // Most snapshots have no pending denial. Borrow the canonical state rather
@@ -331,12 +316,11 @@ pub fn view(model: &Model) -> ProtectedView {
         if grant.purpose == ProtectedPurpose::View {
             result.entries = Some(
                 model
-                    .state
-                    .protected_entries
+                    .recent::<PersistentProtectedEntry>()
                     .iter()
                     .map(|entry| ProtectedEntryView {
                         id: entry.id.clone(),
-                        asset: current_asset(model, &entry.key).cloned(),
+                        asset: current_asset(model, &entry.key),
                     })
                     .collect(),
             );
@@ -420,14 +404,13 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
         Event::ReconcileProtectedState { grant_id } => reconcile_durable(model, &grant_id),
         Event::ProtectedReconciled { state } => {
             model.busy = false;
-            if let Some(mut state) = state {
-                for snapshot in &mut state.snapshots {
+            if state.is_some() && model.access.revoke(&model.catalog, None).is_ok() {
+                for snapshot in &mut model.state.snapshots {
                     snapshot.access = ScanAccess::Unavailable;
                 }
-                for snapshot in &mut state.albums {
+                for snapshot in &mut model.state.albums {
                     snapshot.access = ScanAccess::Unavailable;
                 }
-                model.state = state;
                 model.protection.denied.clear();
                 model
                     .set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
@@ -477,11 +460,9 @@ fn mutate(
     operation: &str,
     grant: &str,
 ) -> Command<crate::app::Effect, Event> {
-    let purpose = if ids.is_some() {
-        ProtectedPurpose::View
-    } else {
-        ProtectedPurpose::Protect
-    };
+    let purpose = ids
+        .as_ref()
+        .map_or(ProtectedPurpose::Protect, |_| ProtectedPurpose::View);
     if model.busy
         || model.write_gate().blocks(Gate::ProtectionMutation)
         || !current_grant(model, grant, purpose)
@@ -493,12 +474,25 @@ fn mutate(
     }
     let catalog = model.catalog.clone();
     let mut revisions = crate::journal_store::Revisions::default();
-    let Ok(entries) = catalog.read(|tx| revisions.rows::<PersistentProtectedEntry>(tx)) else {
+    let Ok(entries) = catalog.read(|tx| {
+        ids.iter()
+            .flatten()
+            .map(|id| {
+                let row = tx
+                    .journal::<PersistentProtectedEntry>(id)?
+                    .ok_or(suwop_catalog::StoreError::Invalid)?;
+                revisions.record(&row.value, row.rev);
+                Ok(row.value)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    }) else {
         model.protection.error = Some(crate::journal_store::ERROR.into());
         return Command::done();
     };
-    let mut before = model.state.clone();
-    before.protected_entries = entries;
+    let before = SavedLibrary {
+        protected_entries: entries,
+        ..Default::default()
+    };
     let mut changed = before.clone();
     let affected = if let Some(ids) = ids {
         if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
@@ -521,7 +515,7 @@ fn mutate(
             || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
             || keys
                 .iter()
-                .any(|k| !model.state.apple_content_visible(k) || current_asset(model, k).is_none())
+                .any(|k| model.protected(k) || current_asset(model, k).is_none())
         {
             model.protection.error = Some("保護する写真を確認できません。".into());
             return Command::done();
@@ -587,12 +581,7 @@ fn request_image(
     {
         return Command::done();
     }
-    let Some(entry) = model
-        .state
-        .protected_entries
-        .iter()
-        .find(|e| e.id == entry_id)
-    else {
+    let Some(entry) = model.record::<PersistentProtectedEntry>(entry_id) else {
         return Command::done();
     };
     let Some(asset) = current_asset(model, &entry.key) else {
@@ -682,10 +671,8 @@ impl Store for ProtectedImageAuthority {
             && current_grant(model, &self.grant_id, ProtectedPurpose::View)
             && ticket.generation == generation(model)
             && model
-                .state
-                .protected_entries
-                .iter()
-                .any(|e| e.id == self.entry_id && e.key == ticket.key)
+                .record::<PersistentProtectedEntry>(&self.entry_id)
+                .is_some_and(|e| e.key == ticket.key)
             && current_asset(model, &ticket.key)
                 .is_some_and(|a| a.revision == ticket.expected_revision)
     }
@@ -895,12 +882,11 @@ fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::E
     }
     model.busy = true;
     let catalog = model.catalog.clone();
-    let mut current = model.state.clone();
     Command::new(move |ctx| async move {
-        let state = crate::journal_store::Revisions::default()
-            .load(&catalog, &mut current)
+        let state = catalog
+            .read(crate::journal_store::live_revision)
             .ok()
-            .map(|()| current);
+            .map(|_| SavedLibrary::default());
         ctx.send_event(Event::ProtectedReconciled { state });
     })
 }
@@ -922,7 +908,14 @@ fn persisted(
         }
     }
     if outcome == ProtectedPersistOutcome::Applied {
-        model.state = state;
+        model
+            .state
+            .protected_entries
+            .retain(|e| !keys.contains(&e.key));
+        model
+            .state
+            .protected_entries
+            .extend(state.protected_entries);
         for key in keys {
             model.protection.denied.remove(&key);
         }
@@ -1011,6 +1004,7 @@ mod connection_revocation_tests {
             initial[field] = serde_json::from_str(&value.to_string().replace("new-", "old-"))
                 .map_err(|e| e.to_string())?;
             model.state = serde_json::from_value(initial).map_err(|e| e.to_string())?;
+            crate::session::seed(&model.catalog, &model.access, &model.state);
             model.protection.phase = ProtectionScenePhase::Active;
             model.protection.scene_id = Some("scene".into());
             model.protection.grant = Elevation::Granted(ProtectedChallenge {
@@ -1024,6 +1018,7 @@ mod connection_revocation_tests {
             let mut saved = serde_json::to_value(&model.state).map_err(|e| e.to_string())?;
             saved[field] = value;
             model.state = serde_json::from_value(saved).map_err(|e| e.to_string())?;
+            crate::session::seed(&model.catalog, &model.access, &model.state);
             assert_eq!(view(&model).state, ProtectedViewState::Locked, "{field}");
             let _ = reconcile(&mut model);
             assert!(matches!(model.protection.grant, Elevation::Idle), "{field}");
@@ -1044,6 +1039,7 @@ mod connection_revocation_tests {
             state,
             ..Model::default()
         };
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         model.protection.phase = ProtectionScenePhase::Active;
         model.protection.scene_id = Some("scene".into());
         model.protection.grant = Elevation::Granted(ProtectedChallenge {
@@ -1054,6 +1050,7 @@ mod connection_revocation_tests {
             generation: generation(&model),
         });
         model.state.immich_connections[0].version.minor = 3;
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         assert_eq!(view(&model).state, ProtectedViewState::Open);
         let _ = reconcile(&mut model);
         assert_eq!(view(&model).state, ProtectedViewState::Open);

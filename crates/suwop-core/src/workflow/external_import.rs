@@ -85,11 +85,9 @@ impl Runtime<'_> {
             }
         }
         if let Some(source) = self
-            .state
-            .snapshots
-            .iter()
-            .flat_map(|snapshot| &snapshot.assets)
-            .find(|asset| keys.contains(&asset.key))
+            .catalog
+            .read(|tx| tx.asset(&keys[0]))
+            .map_err(|_| crate::session::STORAGE_ERROR)?
         {
             for item in &mut items {
                 item.metadata.captured_at = source.captured_at.map(crate::immich::date_string);
@@ -120,7 +118,7 @@ impl Runtime<'_> {
             return Err("取り込む写真を1〜100件選択してください。".into());
         }
         if self
-            .state
+            .records
             .external_imports
             .iter()
             .any(|entry| entry.staging_operation == id)
@@ -180,7 +178,7 @@ impl Runtime<'_> {
         }
         for row in &records {
             self.save_row(row, false, &[])?;
-            self.state.external_imports.push(row.clone());
+            self.records.external_imports.push(row.clone());
         }
         for record in records {
             if let Err(error) = self.submit_import_record(&record).await {
@@ -237,7 +235,7 @@ impl Runtime<'_> {
 
     fn mark_import_uncertain(&mut self, id: &str) -> Result<(), String> {
         let latest = self
-            .state
+            .records
             .external_imports
             .iter()
             .find(|entry| entry.id == id)
@@ -255,15 +253,15 @@ impl Runtime<'_> {
         assets: &[crate::domain::StoredAsset],
     ) -> Result<(), String> {
         let i = self
-            .state
+            .records
             .external_imports
             .iter()
             .position(|r| r.id == record.id)
             .ok_or(crate::journal_store::ERROR)?;
         let native = record.phase == ImportPhase::Submitting
-            && self.state.external_imports[i].phase == ImportPhase::Prepared;
+            && self.records.external_imports[i].phase == ImportPhase::Prepared;
         self.save_row(&record, native, assets)?;
-        self.state.external_imports[i] = record;
+        self.records.external_imports[i] = record;
         Ok(())
     }
 
@@ -387,15 +385,7 @@ impl Runtime<'_> {
         if !record.source_keys.is_empty() {
             self.check_content_keys(&record.source_keys)?;
         }
-        let access = crate::privacy::ContentAccess::new(&self.state);
-        if record.destination_keys.iter().any(|key| {
-            access.protected(key)
-                || self
-                    .state
-                    .apple_visibility_operations
-                    .iter()
-                    .any(|o| o.fences(key))
-        }) {
+        if self.blocked_content(&record.destination_keys) {
             return Err("保護された保存結果は通常の取り込み記録から確認できません。".into());
         }
         Ok(())
@@ -403,7 +393,7 @@ impl Runtime<'_> {
 
     pub(super) async fn inspect_import(&mut self, id: &str) -> Result<(), String> {
         let record = self
-            .state
+            .records
             .external_imports
             .iter()
             .find(|entry| entry.id == id)
@@ -477,7 +467,7 @@ impl Runtime<'_> {
         )?;
         self.save_verified_import(finished, &bundle.assets)?;
         if self
-            .state
+            .records
             .external_imports
             .iter()
             .filter(|entry| entry.staging_operation == record.staging_operation)

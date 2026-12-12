@@ -4,7 +4,23 @@ use suwop_catalog::{
     Catalog, CommitError, ReadTx, StoreError, journal::JournalRecord, stage::RowRev,
 };
 
+pub(crate) fn live_revision(tx: &ReadTx<'_>) -> Result<RowRev, StoreError> {
+    tx.live_revision()
+}
 pub(crate) const ERROR: &str = "操作記録を保存できませんでした。処理を停止しました。";
+
+#[derive(Default)]
+pub(crate) struct OperationRows {
+    pub external_imports: Vec<crate::external_import::ImportJournal>,
+    pub metadata_operations: Vec<crate::metadata::MetadataRecord>,
+    pub amazon_uploads: Vec<crate::amazon::UploadRecord>,
+    pub apple_visibility_operations: Vec<crate::apple_visibility::AppleVisibilityOperation>,
+    pub pending_edit_pastes: Vec<crate::editing::PendingEditPaste>,
+    pub pending_uploads: Vec<crate::immich::PendingUpload>,
+    pub upload_intents: Vec<crate::immich::UploadIntent>,
+    pub pending_trash: Vec<crate::trash::TrashOperation>,
+    pub pending_apple_trash: Vec<crate::trash::AppleTrashOperation>,
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Revisions(BTreeMap<(i64, String), RowRev>);
@@ -13,7 +29,7 @@ impl Revisions {
     pub fn rows<R: JournalRecord>(&mut self, tx: &ReadTx<'_>) -> Result<Vec<R>, StoreError> {
         self.select(tx, |_| true)
     }
-    fn select<R: JournalRecord>(
+    pub(crate) fn select<R: JournalRecord>(
         &mut self,
         tx: &ReadTx<'_>,
         mut include: impl FnMut(&R) -> bool,
@@ -36,7 +52,7 @@ impl Revisions {
             }
         }
     }
-    pub fn load(&mut self, c: &Catalog, s: &mut SavedLibrary) -> Result<(), StoreError> {
+    pub fn project(&mut self, c: &Catalog, s: &mut SavedLibrary) -> Result<(), StoreError> {
         c.read(|tx| {
             s.external_imports.clear();
             s.metadata_operations.clear();
@@ -62,24 +78,69 @@ impl Revisions {
             Ok(())
         })
     }
+    fn one<R: JournalRecord>(&mut self, tx: &ReadTx<'_>, id: &str) -> Result<Vec<R>, StoreError> {
+        let Some(row) = tx.journal::<R>(id)? else {
+            return Ok(Vec::new());
+        };
+        self.record(&row.value, row.rev);
+        Ok(vec![row.value])
+    }
     pub fn load_event(
         &mut self,
         c: &Catalog,
-        s: &mut SavedLibrary,
+        s: &mut OperationRows,
         event: &crate::app::Event,
     ) -> Result<(), StoreError> {
         use crate::{app::Event, external_import::ImportJournal, metadata::MetadataRecord};
         if matches!(event, Event::Initialize { .. }) {
             return Ok(());
         }
-        self.load(c, s)?;
         match event {
-            Event::Copy { .. }
-            | Event::CopyTo { .. }
-            | Event::CopyToConnection { .. }
-            | Event::ResolveAmazonUploads { .. }
-            | Event::ForgetUploadRecord { .. }
-            | Event::ForgetUploadIntent { .. } => self.uploads(c, s)?,
+            Event::Copy { keys, id, .. }
+            | Event::CopyTo { keys, id, .. }
+            | Event::CopyToConnection { keys, id, .. } => c.read(|tx| {
+                s.pending_uploads = self.select(tx, |r: &crate::immich::PendingUpload| {
+                    keys.contains(&r.source.key)
+                })?;
+                s.upload_intents = self.select(tx, |r: &crate::immich::UploadIntent| {
+                    keys.contains(&r.source.key)
+                })?;
+                let mut scopes = BTreeSet::new();
+                s.amazon_uploads = self.select(tx, |r: &crate::amazon::UploadRecord| {
+                    r.receipt_id == *id
+                        || (r.phase() != crate::amazon::UploadRecordPhase::Verified
+                            && scopes.insert(r.scope.clone()))
+                })?;
+                Ok(())
+            })?,
+            Event::ForgetUploadRecord { key } => {
+                s.pending_uploads = c.read(|tx| self.one(tx, &serde_json::to_string(key)?))?;
+            }
+            Event::ForgetUploadIntent { token, .. } => {
+                s.upload_intents = c.read(|tx| self.one(tx, token))?;
+            }
+            Event::ResolveEditPaste { key, .. } => {
+                s.pending_edit_pastes = c.read(|tx| self.one(tx, &serde_json::to_string(key)?))?;
+            }
+            Event::ChangeTrash { id, .. } | Event::ResolveTrash { id } => {
+                s.pending_trash = c.read(|tx| self.one(tx, id))?;
+            }
+            Event::TrashApple { id, .. } | Event::ResolveAppleTrash { id } => {
+                s.pending_apple_trash = c.read(|tx| self.one(tx, id))?;
+            }
+            Event::UnhideApple { record_id, .. } | Event::InspectAppleVisibility { record_id } => {
+                s.apple_visibility_operations = c.read(|tx| {
+                    use crate::apple_visibility::AppleVisibilityOperation;
+                    let Some(row) = tx.journal::<AppleVisibilityOperation>(record_id)? else {
+                        return Ok(vec![]);
+                    };
+                    self.select(tx, |o: &AppleVisibilityOperation| {
+                        o.targets
+                            .iter()
+                            .any(|t| row.value.targets.iter().any(|u| t.key == u.key))
+                    })
+                })?;
+            }
             Event::ImportStaged { id, .. }
             | Event::Duplicate { id, .. }
             | Event::InspectImport { id } => {
@@ -269,33 +330,39 @@ impl SessionFences {
             .is_some_and(|(c, k, _)| c.read(|tx| tx.session_held(*k, key)).unwrap_or(true))
     }
     pub fn is_empty(&self) -> bool {
-        self.keys().is_empty()
+        self.0
+            .as_ref()
+            .is_none_or(|(c, k, _)| matches!(c.read(|tx| tx.has_session_fences(*k)), Ok(false)))
     }
-    fn set(&self, keys: &[AssetKey]) -> bool {
+    fn change(
+        &self,
+        update: impl FnOnce(&mut suwop_catalog::WriteTx<'_>, FenceKind) -> Result<(), StoreError>,
+    ) -> bool {
         let Some((c, k, a)) = &self.0 else {
             return false;
         };
-        if c.write(|tx| tx.set_fences("session", *k, keys)).is_err() {
+        if c.write(|tx| update(tx, *k)).is_err() {
             a.mark_uncertain();
             return false;
         }
         true
     }
     pub fn extend(&self, keys: impl IntoIterator<Item = AssetKey>) -> bool {
-        let mut all = self.keys();
-        all.extend(keys);
-        self.set(&all.into_iter().collect::<Vec<_>>())
+        self.change(|tx, k| {
+            for key in keys {
+                tx.session_key(k, &key, true)?;
+            }
+            Ok(())
+        })
     }
     pub fn insert(&self, key: AssetKey) -> bool {
         self.extend([key])
     }
     pub fn remove(&self, key: &AssetKey) {
-        let mut all = self.keys();
-        all.remove(key);
-        self.set(&all.into_iter().collect::<Vec<_>>());
+        self.change(|tx, k| tx.session_key(k, key, false));
     }
     pub fn clear(&self) {
-        self.set(&[]);
+        self.change(|tx, k| tx.clear_fences("session", k));
     }
 }
 

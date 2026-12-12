@@ -780,13 +780,7 @@ pub enum Event {
     ImmichLockedRefreshed {
         generation: u64,
         refresh_id: u64,
-        result: Result<
-            (
-                Vec<crate::immich_locked::ImmichLockedEntry>,
-                std::time::Instant,
-            ),
-            String,
-        >,
+        result: Result<(crate::immich_locked::LockedEntries, std::time::Instant), String>,
     },
     PrepareImmichArchive {
         key: crate::domain::AssetKey,
@@ -1371,6 +1365,7 @@ pub struct Model {
     pub immich_archive: crate::immich_archive::ImmichArchiveModel,
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
     pub immich_durable: crate::immich_visibility::DurableOperationModel,
+    pub security_revision: i64,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub immich_locked: crate::immich_locked::ImmichLockedModel,
     pub protection: crate::protection::ProtectionModel,
@@ -1379,10 +1374,8 @@ pub struct Model {
     pub apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A provisional native scan is only used by read projections.
     pub apple_scan_preview: Option<AppleScanPreview>,
-    pub preview_preferences: Vec<crate::domain::AssetKey>,
     pub album_candidate_key: Option<crate::albums::AlbumKey>,
     pub organization_people: crate::organization_people::PeopleState,
-    pub gallery_selection_keys: std::collections::BTreeSet<crate::domain::AssetKey>,
     pub organization_reference: Option<crate::organization::OrganizationDate>,
     pub organization_error: Option<String>,
     pub browser: crate::browser::BrowserOptions,
@@ -1417,16 +1410,15 @@ impl Model {
             immich_archive: crate::immich_archive::ImmichArchiveModel::default(),
             immich_visibility: crate::immich_visibility::ImmichVisibilityModel::default(),
             immich_durable: crate::immich_visibility::DurableOperationModel::default(),
+            security_revision: 0,
             ordinary_generation: std::sync::Arc::default(),
             immich_locked: crate::immich_locked::ImmichLockedModel::default(),
             protection: crate::protection::ProtectionModel::default(),
             persistence_uncertainties: WriteGate::default(),
             apple_generation: std::sync::Arc::default(),
             apple_scan_preview: None,
-            preview_preferences: Vec::new(),
             album_candidate_key: None,
             organization_people: crate::organization_people::PeopleState::default(),
-            gallery_selection_keys: std::collections::BTreeSet::default(),
             organization_reference: None,
             organization_error: None,
             browser: crate::browser::BrowserOptions::default(),
@@ -1546,16 +1538,14 @@ impl crux_core::App for Suwop {
         if model.access.uncertain() {
             model.set_persistence_uncertain(PersistenceUncertainty::Receipt, true);
         }
-        let count_only = matches!(event, Event::FetchProgress { .. });
+
         let command = Self::reduce(event, model)
             .and(crate::immich_live_writes::ordinary_images::reconcile(model));
         model.state.amazon_uploads.clear();
         model.state.pending_uploads.clear();
         model.state.upload_intents.clear();
         crate::organization_people::reconcile(model);
-        if !count_only {
-            crate::gallery_selection::reconcile_model(model);
-        }
+
         command
     }
     fn view(&self, model: &Model) -> ViewModel {
@@ -1570,7 +1560,7 @@ impl Suwop {
         if let Some(command) = crate::organization_people::update(&event, model) {
             return command;
         }
-        if crate::workflow::metadata_event_blocked(&event, &model.state, &model.catalog) {
+        if crate::workflow::metadata_event_blocked(&event, &model.catalog) {
             model.error = Some("この写真には結果不明の情報変更があります。変更履歴で保存先の状態を確認してください。".into());
             return Command::done();
         }
@@ -1601,18 +1591,6 @@ impl Suwop {
         cleanup.and(Self::update_after_capture(event, model))
     }
 
-    pub(crate) fn gallery_selection_catalog(
-        model: &Model,
-    ) -> (Vec<UnifiedPhoto>, Vec<crate::domain::AssetKey>) {
-        let ordinary = crate::protection::ordinary_state_view(model);
-        let operation_public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
-        let public = paired_public_library(model, &ordinary, &operation_public);
-        (
-            crate::display_catalog::photos(&public.snapshots, &public.receipts),
-            ordinary_projection(model, &operation_public).0,
-        )
-    }
-
     /// Ordinary membership has no clock-dependent grants. Native callers still
     /// validate their presentation context before and after every read.
     #[must_use]
@@ -1634,8 +1612,9 @@ impl Suwop {
             OrdinaryGeneration::Keep => (false, false),
             OrdinaryGeneration::Advance => (true, false),
             OrdinaryGeneration::ConnectionChange => (true, true),
-            OrdinaryGeneration::CompareProgress(state) => (
-                crate::ordinary_selected::security_differs(&model.state, state),
+            OrdinaryGeneration::CompareProgress => (
+                model.catalog.read(crate::journal_store::live_revision).ok()
+                    != Some(model.security_revision),
                 false,
             ),
             OrdinaryGeneration::Finished(session) => (
@@ -1714,6 +1693,16 @@ impl Suwop {
             .and(crate::immich_locked::video::reconcile(model))
             .and(crate::immich_locked::live::reconcile(model))
     }
+    fn install_projection(model: &mut Model, mut state: SavedLibrary) {
+        if crate::journal_store::Revisions::default()
+            .project(&model.catalog, &mut state)
+            .is_err()
+        {
+            model.access.mark_uncertain();
+            state.snapshots.clear();
+        }
+        model.state = state;
+    }
     fn update_library(event: Event, model: &mut Model) -> Command<Effect, Event> {
         let admission = event.policy().ordinary_admission;
         if admission == OrdinaryAdmission::RequiresConfirmedVisibilityBeforeProtection
@@ -1731,7 +1720,7 @@ impl Suwop {
         }
         match event {
             Event::ChoosePreview { anchor, key } if !model.busy => {
-                model.error = choose_preview(model, &anchor, key).err();
+                model.error = choose_preview(model, &anchor, &key).err();
                 Command::done()
             }
             Event::BrowseAlbumCandidates { key } => {
@@ -1758,7 +1747,7 @@ impl Suwop {
                 Command::done()
             }
             Event::AppleScanPreview { preview } => {
-                model.apple_scan_preview = preview;
+                model.apple_scan_preview = preview.filter(|p| p.snapshot.assets.len() <= 32);
                 Command::done()
             }
             Event::Progress {
@@ -1770,7 +1759,7 @@ impl Suwop {
                 if model.changed_during_work {
                     invalidate_apple(&mut state);
                 }
-                model.state = state;
+                Self::install_projection(model, state);
                 if let Some(session) = session {
                     model.session = Some(session);
                 }
@@ -1789,15 +1778,16 @@ impl Suwop {
                     invalidate_apple(&mut state);
                 }
 
-                model.state = state;
+                model.ready =
+                    state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
+                Self::install_projection(model, state);
                 model.session = session;
                 model.status = status;
                 model.error = error;
                 model.busy = false;
                 model.apple_scan_preview = None;
                 model.fetch_status = None;
-                model.ready =
-                    model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
+
                 update_preview_preferences(model, preview_to_select);
                 crate::protection::reconcile(model)
             }
@@ -1818,6 +1808,10 @@ impl Suwop {
         }
     }
     fn start_workflow(event: Event, model: &mut Model) -> Command<Effect, Event> {
+        model.security_revision = model
+            .catalog
+            .read(crate::journal_store::live_revision)
+            .unwrap_or(-1);
         model.busy = true;
         model.apple_scan_preview = None;
         model.error = None;
@@ -1827,25 +1821,22 @@ impl Suwop {
         let library = crate::workflow::Library {
             catalog: model.catalog.clone(),
             access: model.access.clone(),
-            state: model.state.clone(),
+            state: SavedLibrary {
+                schema_version: if model.ready {
+                    crate::immich_live_writes::CURRENT_SCHEMA_VERSION
+                } else {
+                    0
+                },
+                receipts: model.state.receipts.clone(),
+                snapshots: model.state.snapshots.clone(),
+                albums: model.state.albums.clone(),
+                trash: model.state.trash.clone(),
+                ..SavedLibrary::default()
+            },
             session: model.session.clone(),
         };
         let apple_generation = model.apple_generation.clone();
-        let denied_content = model
-            .protection
-            .denied
-            .keys()
-            .union(&model.immich_visibility.denied.keys())
-            .cloned()
-            .chain(
-                model
-                    .catalog
-                    .read(|tx| {
-                        tx.session_keys(suwop_catalog::fences::FenceKind::MetadataIntentHold)
-                    })
-                    .unwrap_or_default(),
-            )
-            .collect();
+        let denied_content = std::collections::BTreeSet::new();
         let ordinary_generation = model.ordinary_generation.clone();
         let expected_generation = ordinary_generation.load(std::sync::atomic::Ordering::SeqCst);
         let is_refresh = matches!(event, Event::Refresh { .. });
@@ -1986,7 +1977,7 @@ impl Suwop {
             gallery_selection: crate::gallery_selection::reconcile(
                 &photos,
                 &ordinary_content_keys,
-                &model.gallery_selection_keys,
+                &crate::gallery_selection::projected_keys(model),
             ),
             ordinary_content_keys,
             private_content_revision,
@@ -2108,7 +2099,7 @@ fn public_editing_targets(
     photos: &[UnifiedPhoto],
     public: &crate::privacy::PublishedLibrary,
 ) -> std::collections::BTreeMap<String, Vec<crate::editing::EditingTarget>> {
-    let access = crate::editing::EditingAccess::new(&public.snapshots, &model.state.apple_scope);
+    let access = crate::editing::EditingAccess::new(&public.snapshots, &model.roster().apple_scope);
     let blocked = model.write_gate().blocks(Gate::LibraryWorkflow);
     photos
         .iter()
@@ -2195,60 +2186,44 @@ fn displayed_dates(
 fn choose_preview(
     model: &mut Model,
     anchor: &crate::domain::AssetKey,
-    key: crate::domain::AssetKey,
+    key: &crate::domain::AssetKey,
 ) -> Result<(), String> {
     if !model.ready {
         return Err("写真ライブラリを読み込んでください。".into());
     }
-    if model.protection.denied.contains(anchor) || model.protection.denied.contains(&key) {
+    if model.protection.denied.contains(anchor) || model.protection.denied.contains(key) {
         return Err("保護した写真を通常の一覧から表示できません。".into());
     }
-    // The same display set the view built the photo from, including fresh pair
-    // proofs. A preview preference is display-only and grants no operation.
-    let ordinary = crate::protection::ordinary_state_view(model);
-    let operation_public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
-    let public = paired_public_library(model, &ordinary, &operation_public);
-    let present = |key: &crate::domain::AssetKey| {
-        public
-            .snapshots
-            .iter()
-            .filter(|s| s.access != crate::domain::ScanAccess::Unavailable)
-            .flat_map(|s| &s.assets)
-            .any(|a| a.key == *key)
+    if anchor == key
+        && crate::immich_live_writes::ordinary_runtime::image_proof(model, anchor).is_some()
+    {
+        return Ok(());
+    }
+    let ok = crate::session::SessionSnapshot::from_model(model).apple_ok;
+    let enabled = |k: &crate::domain::AssetKey| {
+        model.access.access(k.provider, &k.scope) != ScanAccess::Unavailable
     };
-    if !present(anchor) || !present(&key) {
+    if !enabled(anchor) || !enabled(key) {
         return Err("写真の可視性を確認してください。".into());
     }
-    let photos = crate::display_catalog::photos(&public.snapshots, &public.receipts);
-    let photo = photos
-        .iter()
-        .find(|p| p.assets.iter().any(|a| a.key == *anchor))
-        .ok_or("表示する写真を確認できません。一覧を更新してください。")?;
-    let choices = crate::media::PreviewAccess::with_connections(&public, model.session.as_ref())
-        .choices(photo, &model.preview_preferences);
-    let choice = choices
-        .iter()
-        .find(|c| c.key == key)
-        .ok_or("この写真に属する表示元を選んでください。")?;
-    if let Some(reason) = &choice.disabled_reason {
-        return Err(reason.clone());
-    }
-    crate::media::remember_preview(&mut model.preview_preferences, photo, key);
+    model
+        .catalog
+        .write(|tx| {
+            let (id, pk) = tx
+                .read()
+                .visible_identity(key, ok)?
+                .ok_or(suwop_catalog::StoreError::Stale)?;
+            if tx.read().visible_id(anchor, ok)? != Some(id) {
+                return Err(suwop_catalog::StoreError::Stale);
+            }
+            tx.prefer_preview(suwop_catalog::AssetPk(pk))
+        })
+        .map_err(|_| "この写真に属する表示元を選んでください。")?;
     Ok(())
 }
 fn update_preview_preferences(model: &mut Model, selected: Option<crate::domain::AssetKey>) {
-    let photos = crate::display_catalog::photos(&model.state.snapshots, &[]);
-    model.preview_preferences.retain(|key| {
-        photos
-            .iter()
-            .any(|p| p.assets.iter().any(|a| a.key == *key))
-    });
-    if let Some(key) = selected
-        && let Some(photo) = photos
-            .iter()
-            .find(|p| p.assets.iter().any(|a| a.key == key))
-    {
-        crate::media::remember_preview(&mut model.preview_preferences, photo, key);
+    if let Some(key) = selected {
+        let _ = choose_preview(model, &key, &key);
     }
 }
 pub(crate) fn invalidate_apple(state: &mut SavedLibrary) {
@@ -2334,11 +2309,12 @@ fn ordinary_keys(public: &crate::privacy::PublishedLibrary) -> Vec<crate::domain
 }
 
 fn can_transfer(model: &Model) -> bool {
+    let roster = model.roster();
     model.ready
         && (model.session.is_some()
-            || !model.state.immich_connections.is_empty()
-            || !model.state.amazon_connections.is_empty()
-            || model.state.amazon_connection.is_some())
+            || !roster.immich_connections.is_empty()
+            || !roster.amazon_connections.is_empty()
+            || roster.amazon_connection.is_some())
         && !model.busy
         && !model.write_gate().blocks(Gate::LibraryWorkflow)
 }
@@ -2376,6 +2352,11 @@ fn public_media(
         .collect()
 }
 
+fn preview_keys(
+    tx: &suwop_catalog::ReadTx<'_>,
+) -> Result<Vec<crate::domain::AssetKey>, suwop_catalog::StoreError> {
+    tx.preview_keys()
+}
 fn photo_preview_choices(
     model: &Model,
     public: &crate::privacy::PublishedLibrary,
@@ -2383,12 +2364,13 @@ fn photo_preview_choices(
 ) -> std::collections::BTreeMap<String, Vec<crate::media::PreviewChoice>> {
     let preview_access =
         crate::media::PreviewAccess::with_connections(public, model.session.as_ref());
+    let preferences = model.catalog.read(preview_keys).unwrap_or_default();
     let choices: std::collections::BTreeMap<_, _> = photos
         .iter()
         .map(|p| {
             (
                 crate::browser::photo_id(p),
-                preview_access.choices(p, &model.preview_preferences),
+                preview_access.choices(p, &preferences),
             )
         })
         .collect();
@@ -2426,7 +2408,7 @@ fn public_imports(
         .iter()
         .filter(|record| {
             let scope_valid = match record.destination {
-                Provider::Apple => record.destination_scope == model.state.apple_scope,
+                Provider::Apple => record.destination_scope == model.roster().apple_scope,
                 Provider::Immich => model
                     .session
                     .as_ref()

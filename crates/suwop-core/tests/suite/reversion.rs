@@ -80,7 +80,10 @@ fn core(state: SavedLibrary) -> Core<Suwop> {
         Suwop,
         Model {
             ready: true,
-            preview_preferences: vec![state.snapshots[1].assets[0].key.clone()],
+            catalog: super::common::preview_catalog(
+                &state,
+                &state.snapshots[1].assets[0].key.clone(),
+            ),
             state,
             ..Model::default()
         },

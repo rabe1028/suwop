@@ -951,7 +951,7 @@ fn durable_apple_description_is_local_and_undo_survives_restart() -> Result<(), 
             id: id.into(),
         },
     )?;
-    assert!(core.view().error.is_none());
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert_eq!(native.writes, 0);
     let saved = native.disk.clone().ok_or("missing durable state")?;
     assert_eq!(
@@ -1559,3 +1559,30 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
 
 #[path = "metadata/intent.rs"]
 mod intent_persistence;
+
+#[test]
+fn metadata_admission_uses_catalog_members_without_a_projection() -> Result<(), String> {
+    let c = TestCore::catalog_only(Model {
+        state: fixture_state(Provider::Apple, ScanAccess::Full),
+        ..Model::default()
+    });
+    let mut native = DurableMetadataNative::new();
+    let keys = vec![native.current.key.clone()];
+    run_durable_metadata(
+        &c,
+        &mut native,
+        Event::EditMetadata {
+            keys,
+            edit: suwop_core::metadata::MetadataEdit::Description {
+                text: "note".into(),
+            },
+            id: "33333333-3333-4333-8333-333333333333".into(),
+        },
+    )?;
+    assert!(c.view().error.is_none());
+    assert_eq!(
+        native.disk.ok_or("journal")?.metadata_operations[0].outcome,
+        suwop_core::metadata::MetadataOutcome::VerifiedApplied
+    );
+    Ok(())
+}

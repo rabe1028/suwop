@@ -96,7 +96,7 @@ fn begin(
         model.error = Some(crate::journal_store::ERROR.into());
         return Command::done();
     };
-    let Ok(history) = journal.read() else {
+    let Ok(history) = journal.read_batch(batch_id) else {
         return Command::done();
     };
     if validate_library(&history).is_err() {
@@ -197,7 +197,7 @@ fn completed(model: &mut Model, completion: Completion) -> Command<Effect, Event
     let authority = work.authority.clone();
     let batch_id = work.batch_id.clone();
     let closure = work.closure.clone();
-    let Ok(before) = authority.journal.read() else {
+    let Ok(before) = authority.journal.read_batch(&batch_id) else {
         model.busy = false;
         model.live_placement.recovery = None;
         model.error = Some(crate::journal_store::ERROR.into());
@@ -299,7 +299,10 @@ async fn save_observation(
     if graph != current {
         return Err(failure());
     }
-    let before = authority.journal.read().map_err(|_| failure())?;
+    let before = authority
+        .journal
+        .read_batch(&batch.id)
+        .map_err(|_| failure())?;
     let mut desired = before.clone();
     let target = desired
         .immich_live_operations

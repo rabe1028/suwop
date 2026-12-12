@@ -2318,3 +2318,28 @@ mod private_media_capture;
 
 #[path = "immich_live_writes/live_placement.rs"]
 mod live_placement;
+
+#[test]
+fn locked_visibility_uses_the_catalog_when_the_projection_is_empty() -> Result<(), String> {
+    let c = TestCore::catalog_only(model_denials(
+        false,
+        vec![],
+        std::collections::BTreeSet::new(),
+    ));
+    let mut shell = Shell {
+        confirmed: true,
+        ..Shell::default()
+    };
+    shell.run(&c, open(GRANT))?;
+    shell.run(
+        &c,
+        prepare(OP, suwop_core::immich_visibility::ImmichVisibility::Locked),
+    )?;
+    assert!(
+        c.catalog
+            .read(|tx| tx.journal::<suwop_core::immich_visibility::ImmichVisibilityOperation>(OP))
+            .map_err(|_| "record")?
+            .is_some()
+    );
+    Ok(())
+}

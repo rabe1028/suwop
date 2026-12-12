@@ -21,7 +21,7 @@ impl Runtime<'_> {
                 return Err("異なる項目が返りました。".into());
             }
             let previous = self
-                .state
+                .records
                 .metadata_operations
                 .iter()
                 .rev()

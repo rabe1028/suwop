@@ -129,7 +129,7 @@ fn batch(driver: &mut Driver) -> Result<(Result<(), String>, Vec<ImportJournal>)
             )
             .await;
         if let Ok(mut sink) = sink.lock() {
-            *sink = Some((result, runtime.state.external_imports));
+            *sink = Some((result, runtime.records.external_imports));
         }
     });
     driver.finish(&mut command)?;

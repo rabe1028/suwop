@@ -217,7 +217,7 @@ fn an_inactive_roster_without_an_active_account_is_valid() -> Result<(), String>
 }
 
 fn core_with(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+    super::common::seeded_core(
         Suwop,
         Model {
             state,
@@ -290,12 +290,19 @@ fn gallery_destinations_carry_the_saved_label_only_for_the_exact_account() {
             name: "Never matches".into(),
         },
     ];
-    let labels: Vec<_> = core_with(state)
-        .view()
-        .gallery_destinations
-        .into_iter()
-        .map(|d| (d.key.provider, d.key.scope, d.label))
-        .collect();
+    let labels: Vec<_> = Core::new_with(
+        Suwop,
+        Model {
+            state,
+            ready: true,
+            ..Default::default()
+        },
+    )
+    .view()
+    .gallery_destinations
+    .into_iter()
+    .map(|d| (d.key.provider, d.key.scope, d.label))
+    .collect();
     assert_eq!(
         labels,
         vec![
@@ -425,6 +432,12 @@ fn previews_are_available_for_every_registered_account_and_not_for_unregistered_
 
 #[test]
 fn a_roster_without_an_active_session_still_enables_transfers() {
+    let core_with = |state| {
+        common::TestCore::catalog_only(Model {
+            state,
+            ..Model::default()
+        })
+    };
     let mut state = SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),

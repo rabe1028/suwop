@@ -117,7 +117,7 @@ pub struct ImmichArchiveModel {
 fn allowed(model: &Model, key: &AssetKey) -> bool {
     model.session.as_ref().is_some_and(|s| s.scope == key.scope)
         && key.provider == crate::domain::Provider::Immich
-        && !model.state.protected_entries.iter().any(|e| e.key == *key)
+        && !model.protected(key)
         && !model.protection.denied.contains(key)
 }
 #[must_use]
@@ -143,8 +143,7 @@ pub fn view(model: &Model) -> ImmichArchiveView {
         },
         history: active.then(|| {
             model
-                .state
-                .immich_visibility_operations
+                .recent::<crate::immich_visibility::ImmichVisibilityOperation>()
                 .iter()
                 .filter(|o| {
                     o.kind == ImmichVisibilityOperationKind::OrdinaryArchive
@@ -182,9 +181,7 @@ pub fn view(model: &Model) -> ImmichArchiveView {
 }
 // Keep the hint stable during work. Capture checks transient admission separately.
 fn durable_state_available(model: &Model) -> bool {
-    model.ready
-        && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        && !model.write_gate().blocks(Gate::ArchiveMutation)
+    model.ready && !model.write_gate().blocks(Gate::ArchiveMutation)
 }
 #[must_use]
 pub fn actions(model: &Model) -> Vec<ImmichArchiveActionHint> {
@@ -631,9 +628,18 @@ pub(crate) fn capture_authority(
     if model.busy
         || model.immich_archive.working
         || !durable_state_available(model)
-        || crate::immich_visibility::fences(&model.state, key)
+        || model.fenced(
+            key,
+            &[
+                suwop_catalog::fences::FenceKind::LiveHeld,
+                suwop_catalog::fences::FenceKind::ImmichVisibility,
+            ],
+        )
         || crate::apple_visibility::valid_operation_id(id).is_err()
-        || model.state.immich_visibility_operations.iter().any(|o| {
+        || model
+            .record::<crate::immich_visibility::ImmichVisibilityOperation>(id)
+            .is_some()
+        || model.visibility(key).iter().any(|o| {
             o.id == id
                 || (o.key == *key
                     && o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
@@ -683,8 +689,7 @@ fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effe
         return Command::done();
     }
     let Some(operation) = model
-        .state
-        .immich_visibility_operations
+        .record::<crate::immich_visibility::ImmichVisibilityOperation>(id)
         .iter()
         .find(|o| {
             o.id == id
@@ -712,7 +717,9 @@ fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effe
     };
     model.immich_archive.working = true;
     model.busy = true;
-    let Ok((journal, before)) = crate::immich_visibility::workflow::Journal::open(model) else {
+    let Ok((journal, before)) =
+        crate::immich_visibility::workflow::Journal::open(model, &operation.key)
+    else {
         model.busy = false;
         model.immich_archive.working = false;
         return Command::done();

@@ -242,11 +242,19 @@ fn run(
     let fail_save = fake.faults.contains(&Fault::Save);
     let store = crate::session::temporary_catalog();
     let catalog = store.clone();
+    let access = crate::session::SessionAccess::default();
+    for s in &state.snapshots {
+        access.grant(s);
+    }
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
         assert!(
             catalog
                 .write(|tx| {
                     tx.put_connections(&state)?;
+                    for s in &state.snapshots {
+                        let scope = tx.scope(s.provider, &s.scope)?;
+                        tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+                    }
                     if !state.apple_scope.is_empty() {
                         tx.put_kv("apple.scope", &state.apple_scope, None)?;
                     }
@@ -274,7 +282,7 @@ fn run(
                 state,
                 catalog,
                 session: None,
-                access: crate::session::SessionAccess::default(),
+                access,
             },
             Arc::default(),
             BTreeSet::new(),
@@ -318,11 +326,15 @@ fn run(
                 .map_err(|_| "effect resolution failed")?;
         }
     }
-    output
+    let mut outcome = output
         .lock()
         .map_err(|_| "output lock")?
         .take()
-        .ok_or("workflow did not finish".into())
+        .ok_or("workflow did not finish")?;
+    outcome.state.protected_entries = store
+        .read(|tx| crate::journal_store::Revisions::default().rows(tx))
+        .map_err(|_| "protection")?;
+    Ok(outcome)
 }
 
 fn add(settings: ConnectionSettings, key: &str) -> Event {

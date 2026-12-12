@@ -59,7 +59,7 @@ impl Runtime<'_> {
     ) -> Result<String, String> {
         valid_id(id)?;
         if self
-            .state
+            .records
             .pending_trash
             .iter()
             .any(|operation| operation.id == id)
@@ -126,7 +126,7 @@ impl Runtime<'_> {
         if let Some(trash) = &mut self.state.trash {
             trash.verified = false;
         }
-        self.state.pending_trash.push(operation.clone());
+        self.records.pending_trash.push(operation.clone());
         let ids: Vec<_> = assets.iter().map(|asset| asset.id.clone()).collect();
         match action {
             TrashAction::Trash => session.trash(self.ctx, &ids).await?,
@@ -159,7 +159,7 @@ impl Runtime<'_> {
             match action {
                 TrashAction::Trash => {
                     let expected =
-                        self.current_assets(std::slice::from_ref(key), CatalogAccess::Full)?[0];
+                        &self.current_assets(std::slice::from_ref(key), CatalogAccess::Full)?[0];
                     let original = expected
                         .resources
                         .iter()
@@ -199,7 +199,7 @@ impl Runtime<'_> {
 
     pub(super) async fn resolve_trash(&mut self, id: &str) -> Result<String, String> {
         let operation = self
-            .state
+            .records
             .pending_trash
             .iter()
             .find(|operation| operation.id == id)
@@ -224,7 +224,7 @@ impl Runtime<'_> {
             valid_id(&identity.key.asset_id)?;
         }
         if self
-            .state
+            .records
             .pending_trash
             .iter()
             .filter(|pending| pending.id == operation.id)
@@ -371,7 +371,7 @@ impl Runtime<'_> {
                 });
             }
         }
-        self.state
+        self.records
             .pending_trash
             .retain(|pending| pending.id != operation.id);
         Ok(())

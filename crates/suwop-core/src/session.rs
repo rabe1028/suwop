@@ -131,3 +131,183 @@ impl SessionAccess {
     }
 }
 pub(crate) const STORAGE_ERROR: &str = "写真の一覧を保存できませんでした。";
+
+use crate::{
+    app::{Model, SavedLibrary},
+    domain::AssetKey,
+    immich_visibility::ImmichVisibilityOperation,
+};
+use suwop_catalog::{fences::FenceKind, journal::JournalRecord};
+
+impl SessionAccess {
+    pub(crate) fn registered(&self, provider: Provider, scope: &str) -> bool {
+        self.roster()
+            .iter()
+            .any(|(p, s, _)| *p == provider && s == scope)
+    }
+    pub(crate) fn invalidate_scope(&self, provider: Provider, scope: &str) {
+        if let Ok(mut roster) = self.0.lock() {
+            for (p, s, a) in Arc::make_mut(&mut roster) {
+                if *p == provider && s == scope {
+                    *a = ScanAccess::Unavailable;
+                }
+            }
+        }
+    }
+    pub(crate) fn access(&self, provider: Provider, scope: &str) -> ScanAccess {
+        self.roster()
+            .iter()
+            .find(|(p, s, _)| *p == provider && s == scope)
+            .map_or(ScanAccess::Unavailable, |r| r.2)
+    }
+}
+
+impl Model {
+    pub(crate) fn roster(&self) -> SavedLibrary {
+        self.catalog
+            .read(|tx| {
+                let mut rows = tx.connections::<SavedLibrary>()?;
+                rows.apple_scope = tx.kv::<String>("apple.scope")?.map_or_default(|r| r.value);
+                Ok(rows)
+            })
+            .unwrap_or_else(|_| {
+                self.access.mark_uncertain();
+                SavedLibrary::default()
+            })
+    }
+    pub(crate) fn fenced(&self, key: &AssetKey, kinds: &[FenceKind]) -> bool {
+        self.catalog
+            .read(|tx| {
+                Ok(tx
+                    .fences(std::slice::from_ref(key))?
+                    .iter()
+                    .any(|(_, kind)| kinds.contains(kind)))
+            })
+            .unwrap_or(true)
+    }
+    pub(crate) fn protected(&self, key: &AssetKey) -> bool {
+        self.fenced(key, &[FenceKind::AppProtected])
+    }
+    pub(crate) fn record<R: JournalRecord>(&self, id: &str) -> Option<R> {
+        self.catalog
+            .read(|tx| tx.journal::<R>(id))
+            .ok()
+            .flatten()
+            .map(|r| r.value)
+    }
+    pub(crate) fn recent<R: JournalRecord>(&self) -> Vec<R> {
+        self.catalog
+            .read(|tx| {
+                Ok(tx
+                    .history::<R>(None, 100)?
+                    .into_iter()
+                    .rev()
+                    .map(|(_, r)| r)
+                    .collect())
+            })
+            .unwrap_or_default()
+    }
+    pub(crate) fn visibility(&self, key: &AssetKey) -> Vec<ImmichVisibilityOperation> {
+        self.catalog
+            .read(|tx| {
+                crate::journal_store::Revisions::default()
+                    .select(tx, |r: &ImmichVisibilityOperation| r.key == *key)
+            })
+            .unwrap_or_else(|_| {
+                self.access.mark_uncertain();
+                Vec::new()
+            })
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn seed(catalog: &suwop_catalog::Catalog, access: &SessionAccess, state: &SavedLibrary) {
+    let mut roster = state.clone();
+    if let Some(settings) = &state.connection
+        && !roster
+            .immich_connections
+            .iter()
+            .any(|c| c.settings.credential_id == settings.credential_id)
+    {
+        roster.immich_connections = vec![crate::connections::ImmichConnection {
+            scope: "scope".into(),
+            settings: settings.clone(),
+            version: Version {
+                major: 3,
+                minor: 2,
+                patch: 4,
+            },
+        }];
+    }
+    if let Some(active) = &state.amazon_connection {
+        roster.amazon_connections = vec![active.clone()];
+    }
+    for s in &state.snapshots {
+        access.grant(s);
+    }
+    assert!(
+        catalog
+            .write(|tx| {
+                tx.put_connections(&roster)?;
+                for s in &state.snapshots {
+                    let scope = tx.scope(s.provider, &s.scope)?;
+                    tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+                    if s.provider == Provider::Apple {
+                        tx.set_apple_gate(true)?;
+                    }
+                }
+                for r in &state.immich_live_operations {
+                    tx.fixture_journal(r)?;
+                }
+                for r in &state.immich_visibility_operations {
+                    tx.fixture_journal(r)?;
+                }
+                Ok(())
+            })
+            .is_ok()
+    );
+}
+
+#[derive(Debug)]
+pub(crate) struct SessionMap<T>(suwop_catalog::session::Rows, std::marker::PhantomData<T>);
+impl<T> Default for SessionMap<T> {
+    fn default() -> Self {
+        Self(
+            suwop_catalog::session::Rows::default(),
+            std::marker::PhantomData,
+        )
+    }
+}
+impl<T: serde::Serialize + serde::de::DeserializeOwned> SessionMap<T> {
+    pub(crate) fn get(&self, key: &AssetKey) -> Option<T> {
+        self.0.get(&serde_json::to_string(key).ok()?).ok().flatten()
+    }
+    pub(crate) fn insert(&mut self, key: &AssetKey, value: &T) {
+        if serde_json::to_string(&key).map_or(true, |id| self.0.put(&id, value).is_err()) {
+            self.clear();
+        }
+    }
+    pub(crate) fn remove(&mut self, key: &AssetKey) {
+        if serde_json::to_string(key).map_or(true, |id| self.0.remove(&id).is_err()) {
+            self.clear();
+        }
+    }
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub(crate) fn page(&self, after: i64) -> Result<Vec<(i64, T)>, suwop_catalog::StoreError> {
+        self.0.page(after)
+    }
+    pub(crate) fn values(&self) -> impl Iterator<Item = T> {
+        let mut after = 0;
+        std::iter::from_fn(move || {
+            let page = self.0.page::<T>(after).ok()?;
+            after = page.last()?.0;
+            Some(page.into_iter().map(|(_, v)| v))
+        })
+        .flatten()
+    }
+}

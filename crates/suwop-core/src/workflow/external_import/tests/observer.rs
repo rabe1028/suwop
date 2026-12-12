@@ -31,6 +31,7 @@ fn creation_notification_completes_exact_item_but_cancels_unsubmitted_remainder(
                 .import_staged("operation", Provider::Apple, vec![item(), second], 1.0)
                 .await;
             if let Ok(mut sink) = sink.lock() {
+                runtime.state.external_imports = runtime.records.external_imports;
                 *sink = Some((result, runtime.state));
             }
         });

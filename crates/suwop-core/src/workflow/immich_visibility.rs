@@ -90,16 +90,21 @@ pub(crate) struct Journal {
 impl Journal {
     pub(crate) fn open(
         model: &crate::app::Model,
+        key: &AssetKey,
     ) -> Result<(Self, crate::app::SavedLibrary), suwop_catalog::StoreError> {
         let mut revisions = crate::journal_store::Revisions::default();
-        let mut before = model.state.clone();
-        before.immich_visibility_operations = model.catalog.read(|tx| revisions.rows(tx))?;
+        let immich_visibility_operations = model
+            .catalog
+            .read(|tx| revisions.select(tx, |o: &ImmichVisibilityOperation| o.key == *key))?;
         Ok((
             Self {
                 catalog: model.catalog.clone(),
                 revisions,
             },
-            before,
+            crate::app::SavedLibrary {
+                immich_visibility_operations,
+                ..crate::app::SavedLibrary::default()
+            },
         ))
     }
 }

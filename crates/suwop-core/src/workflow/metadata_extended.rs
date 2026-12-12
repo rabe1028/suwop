@@ -90,7 +90,8 @@ impl Runtime<'_> {
             }
             return Err(e);
         }
-        self.state.metadata_operations.push(record.clone());
+        self.owned_metadata = Some(id.into());
+        self.records.metadata_operations.push(record.clone());
         // Only this private cursor can attest no provider submission occurred.
         let mut submitted = false;
         let applied = self
@@ -134,19 +135,19 @@ impl Runtime<'_> {
     }
     pub(super) fn metadata_not_applied(&mut self, id: &str) {
         let Some(index) = self
-            .state
+            .records
             .metadata_operations
             .iter()
             .position(|record| record.id == id)
         else {
             return;
         };
-        self.state.metadata_operations[index].outcome = MetadataOutcome::NotApplied;
+        self.records.metadata_operations[index].outcome = MetadataOutcome::NotApplied;
         if self
-            .save_row(&self.state.metadata_operations[index].clone(), false, &[])
+            .save_row(&self.records.metadata_operations[index].clone(), false, &[])
             .is_err()
         {
-            self.state.metadata_operations[index].outcome = MetadataOutcome::SubmittedUnknown;
+            self.records.metadata_operations[index].outcome = MetadataOutcome::SubmittedUnknown;
         }
     }
     async fn finish_metadata(
@@ -200,7 +201,7 @@ impl Runtime<'_> {
         record.after.clone_from(&after);
         record.outcome = MetadataOutcome::VerifiedApplied;
         let index = self
-            .state
+            .records
             .metadata_operations
             .iter()
             .position(|item| item.id == id)
@@ -208,7 +209,7 @@ impl Runtime<'_> {
         let mut assets: Vec<_> = after.into_iter().map(|w| w.asset).collect();
         self.preserve_original_fingerprints(&mut assets);
         self.save_row(&record, false, &assets)?;
-        self.state.metadata_operations[index] = record;
+        self.records.metadata_operations[index] = record;
         self.replace_records(assets);
         Ok(
             if provider == Provider::Apple && matches!(edit, MetadataEdit::Description { .. }) {
@@ -228,14 +229,14 @@ impl Runtime<'_> {
     ) -> Result<(Provider, Vec<MetadataEdit>), String> {
         crate::immich::valid_id(id)?;
         if self
-            .state
+            .records
             .metadata_operations
             .iter()
             .any(|record| record.id == id)
         {
             return Err("この変更IDは既に記録されています。再送しません。".into());
         }
-        if self.state.metadata_operations.iter().any(|record| {
+        if self.records.metadata_operations.iter().any(|record| {
             record.outcome == MetadataOutcome::SubmittedUnknown
                 && record.keys.iter().any(|key| keys.contains(key))
         }) {
@@ -271,6 +272,7 @@ impl Runtime<'_> {
         Ok((provider, member_edits))
     }
     fn admit_metadata_target(&self, keys: &[AssetKey], edit: &MetadataEdit) -> Result<(), String> {
+        let snapshots = self.selected_snapshots(keys)?;
         // Reuse the canonical complete provider/scope grouping admission.
         if let Some(change) = &edit.change()? {
             let input = crate::metadata::MetadataInput {
@@ -280,22 +282,13 @@ impl Runtime<'_> {
                 latitude: change.location.as_ref().map(|p| p.latitude.to_string()),
                 longitude: change.location.as_ref().map(|p| p.longitude.to_string()),
             };
-            crate::metadata::prepare(
-                &self.state.presentation_snapshots(),
-                &self.receipts_touching(keys)?,
-                keys,
-                &input,
-            )?;
+            crate::metadata::prepare(&snapshots, &self.receipts_touching(keys)?, keys, &input)?;
         } else {
-            let grouped = crate::display_catalog::photos(
-                &self.state.presentation_snapshots(),
-                &self.receipts_touching(keys)?,
-            );
+            let grouped =
+                crate::display_catalog::photos(&snapshots, &self.receipts_touching(keys)?);
             let target = grouped
                 .iter()
-                .flat_map(|photo| {
-                    crate::metadata::targets(photo, &self.state.presentation_snapshots())
-                })
+                .flat_map(|photo| crate::metadata::targets(photo, &snapshots))
                 .find(|target| target.keys == keys)
                 .ok_or("写真の構成が変わりました。")?;
             if let Some(reason) = target.disabled_reason {
@@ -365,12 +358,12 @@ impl Runtime<'_> {
     }
     pub(super) async fn inspect_metadata(&mut self, operation_id: &str) -> Result<String, String> {
         let index = self
-            .state
+            .records
             .metadata_operations
             .iter()
             .position(|record| record.id == operation_id)
             .ok_or("変更記録がありません。")?;
-        let keys = self.state.metadata_operations[index].keys.clone();
+        let keys = self.records.metadata_operations[index].keys.clone();
         let provider = self.check_keys(&keys)?;
         self.ensure_connections([provider]).await?;
         let mut observations = Vec::new();
@@ -387,8 +380,8 @@ impl Runtime<'_> {
                 witness,
             });
         }
-        self.state.metadata_operations[index].current = observations;
-        self.save_row(&self.state.metadata_operations[index].clone(), false, &[])?;
+        self.records.metadata_operations[index].current = observations;
+        self.save_row(&self.records.metadata_operations[index].clone(), false, &[])?;
         Ok(
             "現在のメタデータを記録しました。過去の結果不明は変更せず、書込みも再送しません。"
                 .into(),
@@ -401,14 +394,14 @@ impl Runtime<'_> {
         original: bool,
     ) -> Result<String, String> {
         let record = self
-            .state
+            .records
             .metadata_operations
             .iter()
             .find(|record| record.id == operation_id)
             .cloned()
             .ok_or("変更記録がありません。")?;
         let edits =
-            crate::metadata::restore_edits(&self.state.metadata_operations, &record, original)?;
+            crate::metadata::restore_edits(&self.records.metadata_operations, &record, original)?;
         let now = self.metadata_witnesses(&record.keys).await?;
         same_witnesses(&record.after, &now)?;
         let first = edits.first().ok_or("元の値がありません。")?.clone();

@@ -157,6 +157,7 @@ impl Runtime<'_> {
     }
 
     pub(super) fn invalidate_immich_scope(&mut self, scope: &str) {
+        self.access.invalidate_scope(Provider::Immich, scope);
         let mut found = false;
         for snapshot in self
             .state

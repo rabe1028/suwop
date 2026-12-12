@@ -20,7 +20,7 @@ const OWNER: &str = "44444444-4444-4444-8444-444444444444";
 fn asset() -> Value {
     json!({"id":ASSET,"ownerId":OWNER,"type":"IMAGE","originalFileName":"PRIVATE-LOCKED.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"revision1","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"locked","isExternal":false,"stack":null})
 }
-fn core(protected: bool) -> Core<Suwop> {
+fn core(protected: bool) -> super::common::TestCore {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -34,7 +34,7 @@ fn core(protected: bool) -> Core<Suwop> {
             patch: 4,
         },
     };
-    let state = SavedLibrary {
+    let mut state = SavedLibrary {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -56,15 +56,21 @@ fn core(protected: bool) -> Core<Suwop> {
         },
         ..SavedLibrary::default()
     };
-    Core::new_with(
-        Suwop,
-        Model {
-            state,
-            session: Some(session),
-            ready: true,
-            ..Model::default()
-        },
-    )
+    if let Some(settings) = state.connection.clone() {
+        state
+            .immich_connections
+            .push(suwop_core::connections::ImmichConnection {
+                scope: session.scope.clone(),
+                settings,
+                version: session.version.clone(),
+            });
+    }
+    super::common::TestCore::catalog_only(Model {
+        state,
+        session: Some(session),
+        ready: true,
+        ..Model::default()
+    })
 }
 fn open(id: &str) -> Event {
     Event::OpenImmichLocked {

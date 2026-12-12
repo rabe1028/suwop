@@ -331,8 +331,8 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
         Suwop,
         Model {
             ready: true,
+            catalog: super::common::preview_catalog(&state, &other.key.clone()),
             state,
-            preview_preferences: vec![other.key.clone()],
             ..Model::default()
         },
     );
@@ -467,5 +467,24 @@ fn raw_jpeg_original_set_must_keep_each_role_name_hash_and_length() -> Result<()
         }
         assert!(verify_edited_originals(&before, &bad).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn verified_edit_replaces_the_catalog_record_without_a_projection() -> Result<(), String> {
+    let c = super::common::TestCore::catalog_only(Model {
+        state: fixture_state(ScanAccess::Full, "apple"),
+        ..Model::default()
+    });
+    let mut native = Native::new(Fault::None);
+    native.run(&c)?;
+    assert!(c.view().error.is_none());
+    assert_eq!(native.writes, 1);
+    let saved = c
+        .catalog
+        .read(|tx| tx.asset(&asset().key))
+        .map_err(|_| "catalog")?
+        .ok_or("missing")?;
+    assert_eq!(saved.revision, "edited");
     Ok(())
 }

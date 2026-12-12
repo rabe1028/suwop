@@ -71,11 +71,13 @@ fn model(shared: bool) -> Result<Model, String> {
         version: session.version.clone(),
     }];
     state.connection = Some(settings);
+    let model = Model::default();
+    crate::session::seed(&model.catalog, &model.access, &state);
     Ok(Model {
         state,
         session: Some(session),
         ready: true,
-        ..Model::default()
+        ..model
     })
 }
 fn add_alias(state: &mut SavedLibrary) -> Result<(), String> {

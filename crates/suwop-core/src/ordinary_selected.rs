@@ -62,13 +62,13 @@ pub(crate) use proof::VerifiedPresentation;
 pub struct OrdinarySelectedModel {
     pub(crate) active_refresh: Option<u64>,
     pub(crate) refresh_sequence: u64,
-    proofs: std::collections::BTreeMap<AssetKey, VerifiedPresentation>,
+    proofs: crate::session::SessionMap<VerifiedPresentation>,
     pending: std::collections::BTreeMap<
         (String, AssetKey, OrdinarySelectedImageKind),
         StagedImageTicket,
     >,
     images: Vec<OrdinarySelectedImageAccess>,
-    used_requests: std::collections::BTreeSet<String>,
+    used_requests: suwop_catalog::session::Rows,
 }
 pub(crate) fn proof_id(proof: &VerifiedPresentation) -> String {
     proof.proof_id.clone()
@@ -81,7 +81,7 @@ pub(crate) fn presentations(model: &crate::app::Model) -> Vec<OrdinarySelectedPr
         .filter(|p| p.current(model))
         .map(|p| OrdinarySelectedPresentation {
             key: p.asset.key.clone(),
-            proof_id: proof_id(p),
+            proof_id: proof_id(&p),
             generation: p.generation,
             current_visibility: if p.observation.visibility
                 == crate::immich_visibility::ImmichVisibility::Timeline
@@ -103,7 +103,7 @@ pub(crate) fn images(model: &crate::app::Model) -> Vec<OrdinarySelectedImageAcce
                 .ordinary_selected
                 .proofs
                 .get(&image.key)
-                .is_some_and(|p| p.current(model) && proof_id(p) == image.proof_id)
+                .is_some_and(|p| p.current(model) && proof_id(&p) == image.proof_id)
         })
         .cloned()
         .collect()
@@ -141,21 +141,33 @@ pub(crate) fn public_library_from(
     }
     public
 }
-pub(crate) fn install(model: &mut crate::app::Model, proofs: Vec<VerifiedPresentation>) {
-    for mut proof in proofs {
-        if model
-            .ordinary_generation
-            .load(std::sync::atomic::Ordering::SeqCst)
-            != proof.generation.wrapping_add(1)
-        {
-            continue;
+fn install(model: &mut crate::app::Model, proofs: &suwop_catalog::session::Rows) {
+    let mut after = 0;
+    while let Ok(page) = proofs.page::<VerifiedPresentation>(after) {
+        if page.is_empty() {
+            break;
         }
-        proof.generation = proof.generation.wrapping_add(1);
-        if proof.current(model) {
-            model
-                .ordinary_selected
-                .proofs
-                .insert(proof.asset.key.clone(), proof);
+        for (cursor, mut proof) in page {
+            after = cursor;
+            if model
+                .ordinary_generation
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != proof.generation.wrapping_add(1)
+            {
+                continue;
+            }
+            proof.generation = proof.generation.wrapping_add(1);
+            if proof.current(model)
+                && model
+                    .catalog
+                    .write(|tx| tx.grant_key_presentation(&proof.asset.key, true))
+                    .is_ok()
+            {
+                model
+                    .ordinary_selected
+                    .proofs
+                    .insert(&proof.asset.key, &proof);
+            }
         }
     }
 }
@@ -172,7 +184,7 @@ pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageReq
                 return None;
             };
             let proof = model.ordinary_selected.proofs.get(key)?;
-            (proof.current(model) && proof_id(proof) == authority.proof_id).then(|| {
+            (proof.current(model) && proof_id(&proof) == authority.proof_id).then(|| {
                 OrdinarySelectedImageRequest {
                     request_id: t.request_id.clone(),
                     scene_id: t.scene_id.clone(),
@@ -188,6 +200,7 @@ pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageReq
 
 pub(crate) use images::{reconcile, reconcile_current, update};
 
+#[cfg(test)]
 pub(crate) fn security_differs(
     before: &crate::app::SavedLibrary,
     after: &crate::app::SavedLibrary,
@@ -200,6 +213,7 @@ pub(crate) fn security_differs(
 }
 #[derive(Clone, Debug)]
 pub struct RefreshOrigin {
+    revision: Option<i64>,
     session: Option<(String, String, String)>,
     connection: Option<serde_json::Value>,
     apple_scope: String,
@@ -207,13 +221,14 @@ pub struct RefreshOrigin {
 impl RefreshOrigin {
     pub(crate) fn capture(model: &crate::app::Model) -> Self {
         Self {
+            revision: model.catalog.read(crate::journal_store::live_revision).ok(),
             session: Self::identity(model.session.as_ref()),
             connection: model
-                .state
+                .roster()
                 .connection
                 .as_ref()
                 .and_then(|c| serde_json::to_value(c).ok()),
-            apple_scope: model.state.apple_scope.clone(),
+            apple_scope: model.roster().apple_scope.clone(),
         }
     }
     fn identity(session: Option<&crate::immich::Session>) -> Option<(String, String, String)> {
@@ -229,11 +244,11 @@ impl RefreshOrigin {
         if (self.session != current && !published_initial)
             || self.connection
                 != model
-                    .state
+                    .roster()
                     .connection
                     .as_ref()
                     .and_then(|c| serde_json::to_value(c).ok())
-            || self.apple_scope != model.state.apple_scope
+            || self.apple_scope != model.roster().apple_scope
         {
             return false;
         }
@@ -243,7 +258,7 @@ impl RefreshOrigin {
         let Some(session) = result.session.as_ref() else {
             return true;
         };
-        model.state.connection.as_ref().is_some_and(|c| {
+        model.roster().connection.as_ref().is_some_and(|c| {
             crate::immich::endpoint(&c.address, c.allow_http).is_ok_and(|endpoint| {
                 session.endpoint == endpoint
                     && !session.user_id.is_empty()
@@ -254,7 +269,7 @@ impl RefreshOrigin {
 }
 pub(crate) fn finish_refresh(
     model: &mut crate::app::Model,
-    mut result: Box<crate::workflow::Outcome>,
+    result: Box<crate::workflow::Outcome>,
     expected_generation: u64,
     refresh_id: u64,
     origin: &RefreshOrigin,
@@ -270,12 +285,13 @@ pub(crate) fn finish_refresh(
         && origin.accepts(model, &result)
         && !model.write_gate().blocks(Gate::OrdinarySelected);
     if !admitted {
-        if result.refresh_persist_issued && security_differs(&model.state, &result.state) {
+        if result.refresh_persist_issued
+            && model
+                .catalog
+                .read(crate::journal_store::live_revision)
+                .map_or(true, |r| Some(r) != origin.revision)
+        {
             model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
-            model
-                .protection
-                .denied
-                .extend(model.state.protected_entries.iter().map(|e| e.key.clone()));
         }
         if owns {
             model.ordinary_selected.active_refresh = None;
@@ -289,13 +305,7 @@ pub(crate) fn finish_refresh(
         return reconcile_current(model);
     }
     model.ordinary_selected.active_refresh = None;
-    if result.error.is_some() {
-        result.ordinary_selected.clear();
-    }
-    let proofs = std::mem::take(&mut result.ordinary_selected)
-        .into_iter()
-        .filter(|p| p.same_records(&model.state))
-        .collect();
+    let success = result.error.is_none();
     let command = crux_core::App::update(
         &crate::app::Suwop,
         crate::app::Event::Finished {
@@ -307,7 +317,9 @@ pub(crate) fn finish_refresh(
         },
         model,
     );
-    install(model, proofs);
+    if success {
+        install(model, &result.ordinary_selected);
+    }
     command
 }
 
