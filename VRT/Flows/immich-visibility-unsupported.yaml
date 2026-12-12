@@ -19,7 +19,7 @@ states:
     identify:
       all:
         - {role: button, id: lockDisplayedImmichPhoto}
-        - {label: このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。}
+        - {label: このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。, hittable: true}
     forbid: [{role: textField, id: immichLockedEmail}]
 transitions:
   - from: gallery
@@ -30,6 +30,8 @@ transitions:
       - {tap: {role: button, label: 写真を編集}}
       - wait: {role: button, id: lockDisplayedImmichPhoto}
         expect: [{role: button, id: lockDisplayedImmichPhoto, enabled: false}]
+      - wait: {label: このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。}
+        forbid: [{role: textField, id: immichLockedEmail}]
   - from: menu
     to: gallery
     name: Dismiss the menu and close the viewer
