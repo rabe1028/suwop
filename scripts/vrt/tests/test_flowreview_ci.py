@@ -61,11 +61,12 @@ class FlowReviewWorkflowTest(TestCase):
                 shard_counts(config)
 
     def test_base_rust_cache_matches_ios_test_build(self):
-        build, base = job("ios-test-build"), job("flow-base")
+        build, base = job("ios-test-build"), job("flow-base-build")
         for setting, pattern in (
             ("CARGO_INCREMENTAL", r"(?m)^      CARGO_INCREMENTAL: (.+)$"),
             ("CARGO_PROFILE_DEV_DEBUG", r"(?m)^      CARGO_PROFILE_DEV_DEBUG: (.+)$"),
             ("rust-cache-key", r"(?m)^          rust-cache-key: (.+)$"),
+            ("apple-compiler-cache", r"(?m)^          apple-compiler-cache: (.+)$"),
         ):
             with self.subTest(setting=setting):
                 build_value = re.search(pattern, build)
@@ -73,6 +74,63 @@ class FlowReviewWorkflowTest(TestCase):
                 self.assertIsNotNone(build_value)
                 self.assertIsNotNone(base_value)
                 self.assertEqual(build_value[1], base_value[1])
+
+    def test_base_build_and_shards_run_only_for_missing_shards(self):
+        build, shard = job("flow-base-build"), job("flow-base")
+        missing = "needs.flow-base-plan.outputs.missing"
+        has_missing = f"{missing} != '' && {missing} != '[]'"
+        self.assertIn("    name: Flow base build\n", build)
+        self.assertIn("    needs: flow-base-plan\n", build)
+        self.assertIn(f"    if: {has_missing}\n", build)
+        self.assertIn("    needs: [flow-base-plan, flow-base-build]\n", shard)
+        self.assertIn(
+            "    if: >-\n"
+            "      !cancelled() && needs.flow-base-build.result == 'success' &&\n"
+            "      needs.flow-base-build.outputs.simulator-artifact-id != '' &&\n"
+            f"      {has_missing}\n",
+            shard,
+        )
+        self.assertIn(f"include: ${{{{ fromJSON({missing}) }}}}", shard)
+        for body in (build, shard):
+            self.assertIn("    continue-on-error: true\n", body)
+            self.assertIn("    timeout-minutes: 15\n", body)
+            self.assertIn("ref: ${{ needs.flow-base-plan.outputs.base-sha }}", body)
+        self.assertIn("github.event_name == 'pull_request'", job("flow-base-plan"))
+        self.assertNotIn("flow-base", job("ios-vrt-gate"))
+
+    def test_base_shards_download_and_unpack_the_base_build_artifact(self):
+        build, shard = job("flow-base-build"), job("flow-base")
+        self.assertIn("run: bash scripts/vrt/flowreview-base.sh base", build)
+        self.assertIn(
+            'tar -czf "$RUNNER_TEMP/simulator-products.tgz"'
+            " -C base/DerivedData/SimulatorProducts/current .",
+            build,
+        )
+        self.assertIn(
+            "name: flow-base-simulator-products-${{ github.run_id }}-${{ github.run_attempt }}",
+            build,
+        )
+        self.assertIn(
+            "simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}", build
+        )
+        self.assertIn("id: retain-products\n", build)
+        self.assertRegex(
+            shard,
+            r"uses: actions/download-artifact@[0-9a-f]{40}[^\n]*\n"
+            r"        with:\n"
+            r"          artifact-ids: \$\{\{ needs\.flow-base-build\.outputs"
+            r"\.simulator-artifact-id }}",
+        )
+        self.assertIn(
+            "SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci",
+            shard,
+        )
+        self.assertIn(
+            'tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"', shard
+        )
+        self.assertIn("bash scripts/vrt/flowreview-capture.sh base VRT/Flows", shard)
+        for build_tool in ("rust-cache-key", "apple-compiler-cache", "xcodegen"):
+            self.assertNotIn(build_tool, shard)
 
 
 class FlowReviewVerifiedTest(TestCase):
@@ -87,6 +145,7 @@ class FlowReviewVerifiedTest(TestCase):
         ]
         self.other = [
             {"name": "Flow base plan", "conclusion": "success"},
+            {"name": "Flow base build", "conclusion": "failure"},
             {
                 "name": self.head[-1]["name"].replace("Flow ", "Flow base ", 1),
                 "conclusion": "success",
