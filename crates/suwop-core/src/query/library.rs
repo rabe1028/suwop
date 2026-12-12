@@ -9,7 +9,6 @@ pub struct LibrarySummary {}
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
-    pub action_limit: u32,
     pub apple_access: ScanAccess,
     pub destinations: Vec<crate::browser::GalleryDestination>,
     pub pending_apple_count: u32,
@@ -112,7 +111,6 @@ impl LibrarySummary {
             })
             .collect();
         Ok(LibraryInfo {
-            action_limit: crate::gallery_selection::ACTION_LIMIT,
             apple_access,
             destinations: crate::browser::gallery_destinations(&library),
             pending_apple_count,

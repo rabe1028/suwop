@@ -2741,13 +2741,11 @@ public struct LibraryCounts: Codable, Sendable {
 }
 
 public struct LibraryInfo: Codable, Sendable {
-    public var actionLimit: Int64
     public var appleAccess: ScanAccess
     public var destinations: [GalleryDestination]
     public var pendingAppleCount: Int64
     public var scopes: [ScopeCount]
-    public init(actionLimit: Int64, appleAccess: ScanAccess, destinations: [GalleryDestination] = [], pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
-        self.actionLimit = actionLimit
+    public init(appleAccess: ScanAccess, destinations: [GalleryDestination] = [], pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
         self.appleAccess = appleAccess
         self.destinations = destinations
         self.pendingAppleCount = pendingAppleCount

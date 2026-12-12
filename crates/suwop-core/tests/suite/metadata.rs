@@ -1440,9 +1440,14 @@ fn distinct_date_fixture() -> Result<(CatalogFixture, [StoredAsset; 2]), String>
 fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catalog()
 -> Result<(), String> {
     use suwop_core::metadata::{MetadataEdit, MetadataOutcome};
-    for count in [1, 2] {
+    for count in [1, 2, 501] {
         let (mut state, records) = distinct_date_fixture()?;
         let mut records = records.into_iter().take(count).collect::<Vec<_>>();
+        for index in records.len()..count {
+            let mut member = records[0].clone();
+            member.key.asset_id = format!("member-{index}");
+            records.push(member);
+        }
         state.snapshots[0].assets = records.clone();
         let keys = records.iter().map(|a| a.key.clone()).collect::<Vec<_>>();
         let core = TestCore::new_with(
@@ -1477,19 +1482,23 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
             let value = match &request.operation {
                 ShellOperation::AppleMetadataObserve { .. } if batches == 0 => serde_json::to_value(&records).map_err(|e| e.to_string())?,
                 ShellOperation::AppleMetadataBatchVerified { members } => {
-                    assert_eq!(members.len(), count);
+                    assert_eq!(members.len(), (count - batches * 500).min(500));
                     assert_eq!(disk.as_ref().and_then(|s| s.metadata_operations.last()).map(|r| r.outcome), Some(MetadataOutcome::SubmittedUnknown));
+                    let mut changed = Vec::new();
                     for member in members {
                         let asset = records.iter_mut().find(|a| a.key == member.before.key).ok_or("missing member")?;
                         assert_eq!(asset.revision, member.before.revision);
                         asset.captured_at = member.change.captured_at;
                         asset.revision = "native-committed".into();
+                        changed.push(asset.clone());
                     }
                     batches += 1;
                     // This is the actual Core event sent by LibraryModel's
                     // PhotoObserver callback before the native result arrives.
-                    assert!(core.process_event(Event::AppleChanged).is_empty());
-                    serde_json::to_value(&records).map_err(|e| e.to_string())?
+                    if batches == count.div_ceil(500) {
+                        assert!(core.process_event(Event::AppleChanged).is_empty());
+                    }
+                    serde_json::to_value(&changed).map_err(|e| e.to_string())?
                 }
                 _ => return Err("observer must not trigger a stale-context post-write observation or extra write".into()),
             };
@@ -1504,9 +1513,10 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
                 .map_err(|e| e.to_string())?,
             );
         }
-        assert_eq!(batches, 1);
+        assert_eq!(batches, count.div_ceil(500));
         assert!(core.view().error.is_none(), "{:?}", core.view().error);
         let saved = disk.ok_or("missing durable readback")?;
+        assert_eq!(saved.metadata_operations.len(), 2);
         let record = saved.metadata_operations.last().ok_or("missing record")?;
         assert_eq!(record.outcome, MetadataOutcome::VerifiedApplied);
         assert_eq!(record.after.len(), count);

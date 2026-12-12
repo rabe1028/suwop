@@ -841,10 +841,12 @@ fn album_ordering_seeks_one_overlapping_page_of_physical_members() -> Test {
 }
 
 #[test]
-fn selection_availability_is_constant_size_and_cannot_expand_a_bulk_native_request() -> Test {
-    let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
-    snapshot.assets = synthetic::gallery_batch(0, 10000);
-    let catalog = CatalogFixture::new().snapshot(snapshot).build()?;
+fn selection_offers_bulk_actions_for_two_thousand_assets() -> Test {
+    let mut fixture = CatalogFixture::new();
+    for snapshot in synthetic::generate(246, 2000).snapshots {
+        fixture = fixture.snapshot(snapshot);
+    }
+    let catalog = fixture.build()?;
     let s = session();
     catalog.write(|tx| tx.set_apple_gate(true))?;
     SelectionWrite::SelectAll {
@@ -853,11 +855,19 @@ fn selection_availability_is_constant_size_and_cannot_expand_a_bulk_native_reque
     }
     .apply(&catalog, &s)?;
     let summary = catalog.read(|tx| SelectionSummary {}.read(tx, &s, 0))?;
-    assert_eq!(summary.assets, 10000);
+    assert_eq!(summary.assets, 2000);
     assert!(matches!(
         summary.actions.as_slice(),
-        [SelectionAction::Clear]
+        [
+            SelectionAction::Clear,
+            SelectionAction::Share,
+            SelectionAction::Transfer,
+            SelectionAction::Favorite,
+            SelectionAction::HideApple,
+            SelectionAction::TrashApple,
+            SelectionAction::TrashImmich
+        ]
     ));
-    assert!(serde_json::to_vec(&summary)?.len() < 100);
+    assert!(serde_json::to_vec(&summary)?.len() < 256);
     Ok(())
 }

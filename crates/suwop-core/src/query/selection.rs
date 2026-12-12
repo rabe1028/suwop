@@ -34,11 +34,7 @@ impl SelectionSummary {
         let mut actions = vec![];
         if photos > 0 {
             actions.push(SelectionAction::Clear);
-            if s.ready
-                && !s.busy
-                && !s.gate.library_blocked
-                && assets <= crate::gallery_selection::ACTION_LIMIT
-            {
+            if s.ready && !s.busy && !s.gate.library_blocked {
                 use crate::domain::Provider;
                 actions.extend([
                     SelectionAction::Share,
@@ -50,10 +46,9 @@ impl SelectionSummary {
                 }
                 let providers = tx.selected_providers(s.apple_ok)?;
                 if providers.contains(&Provider::Apple) {
-                    if assets <= 50
-                        && tx
-                            .kv::<crate::editing::EditClipboard>("edit.clipboard")?
-                            .is_some()
+                    if tx
+                        .kv::<crate::editing::EditClipboard>("edit.clipboard")?
+                        .is_some()
                     {
                         actions.push(SelectionAction::PasteEdits);
                     }

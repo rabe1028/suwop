@@ -40,14 +40,12 @@ struct AlbumGrid: View {
     @State private var selectionRead: Task<Void, Never>?
 
     private func toggle(_ tile: PhotoTile) {
-        guard let member = tile.candidate, let limit = model.libraryInfo?.actionLimit else { return }
+        guard let member = tile.candidate else { return }
         if candidates || tile.memberCount == 1 {
             if selected.contains(member) {
                 selected.remove(member)
-            } else if selected.count < limit {
-                selected.insert(member)
             } else {
-                model.errorMessage = "一度に選択できるのは \(limit) 件までです。"
+                selected.insert(member)
             }
             return
         }
@@ -57,15 +55,17 @@ struct AlbumGrid: View {
         selectionRead = Task {
             await previous?.value
             do {
-                let page = try await query.albumMembers(.init(key: key, limit: 512, photoId: tile.id))
-                try Task.checkCancellation()
-                guard seq == model.catalogSeq, selecting else { return }
-                let keys = Set(page.map(\.key))
+                var keys = Set<AssetKey>()
+                var after: Int64?
+                while true {
+                    let page = try await query.albumMembers(.init(after: after, key: key, limit: 512, photoId: tile.id))
+                    try Task.checkCancellation()
+                    guard seq == model.catalogSeq, selecting else { return }
+                    keys.formUnion(page.map(\.key))
+                    guard page.count == 512 else { break }
+                    after = page.last?.ordinal
+                }
                 if selected.isDisjoint(with: keys) {
-                    guard selected.count + keys.count <= limit else {
-                        model.errorMessage = "一度に選択できるのは \(limit) 件までです。"
-                        return
-                    }
                     selected.formUnion(keys)
                 } else {
                     selected.subtract(keys)

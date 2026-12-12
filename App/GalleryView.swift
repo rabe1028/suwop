@@ -24,6 +24,7 @@ struct GalleryView: View {
     @State private var confirmIndex = false
     @State private var creatingAlbum = false
     @State private var confirmingShare = false
+    @State private var transferDestination: TransferTarget?
     @AppStorage("galleryDensity") private var density = 3
     @State private var timeline: Grouping = .all
 
@@ -168,6 +169,27 @@ struct GalleryView: View {
             .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmIndex, titleVisibility: .visible) {
                 Button("原本を照合") { model.indexOriginals() }
             } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }
+            .confirmationDialog(
+                "選択した写真を転送",
+                isPresented: Binding(
+                    get: { transferDestination != nil },
+                    set: {
+                        if !$0 {
+                            transferDestination = nil
+                        }
+                    }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = transferDestination, let connection = target.connection {
+                    Button("原本をコピー") { transferSelection(to: connection, intent: .copy) }
+                    if target.acceptsMove {
+                        Button("コピーして移動を準備") { transferSelection(to: connection, intent: .move) }
+                    }
+                }
+            } message: {
+                Text("コピー後も元の写真は残ります。移動は転送履歴で確認して完了します。")
+            }
             .confirmationDialog("原本ファイルを共有", isPresented: $confirmingShare, titleVisibility: .visible) {
                 Button("\(model.selection.photos) 件の原本を共有") { model.applySelection("share") }
                 Button("現在の内容を共有") { model.applySelection("shareCurrentImages", ["removeLocation": .bool(false)]) }
@@ -321,20 +343,37 @@ struct GalleryView: View {
         } label: { Label("表示と操作", systemImage: "ellipsis.circle") }
             .accessibilityIdentifier("galleryOptions")
     }
+}
+
+extension GalleryView {
+    private func transferSelection(to destination: GalleryDestinationKey, intent: TransferIntent) {
+        do {
+            try model.applySelection("copy", [
+                "destination": .from(destination),
+                "intent": .from(intent),
+                "now": .number(Date().timeIntervalSince1970),
+            ])
+            model.showTransfers = true
+        } catch { model.errorMessage = error.userFacingMessage }
+    }
 
     private var footer: some View {
         VStack(spacing: 4) {
             if selecting {
                 HStack {
-                    if let limit = model.libraryInfo?.actionLimit, model.selection.assets > limit {
-                        Text("一度に操作できるのは \(limit) 件までです。")
-                    }
                     Text("\(model.selection.photos) 件を選択").font(.subheadline)
                         .accessibilityIdentifier("gallerySelectionCount")
                     Spacer()
                     Menu {
                         Button("原本ファイルを共有", systemImage: "square.and.arrow.up") { confirmingShare = true }
                             .disabled(!model.selection.actions.contains(.share))
+                        Menu("転送先を選択", systemImage: "arrow.left.arrow.right") {
+                            ForEach(model.transferTargets.filter { $0.connection != nil }, id: \.connection) { target in
+                                if let connection = target.connection {
+                                    Button(model.contextualConnectionTitle(connection)) { transferDestination = target }
+                                }
+                            }
+                        }.disabled(!model.canTransfer || !model.selection.actions.contains(.transfer))
                         Button("お気に入りに追加", systemImage: "heart") { model.applySelection(
                             "favorite",
                             ["value": .bool(true)]

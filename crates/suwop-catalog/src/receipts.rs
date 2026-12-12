@@ -6,7 +6,7 @@ use crate::{
     stage::RowRev,
 };
 use rusqlite::{OptionalExtension, params};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 impl ReadTx<'_> {
     pub fn receipt(&self, id: &str) -> Result<Option<Versioned<TransferReceipt>>> {
         self.db
@@ -17,21 +17,21 @@ impl ReadTx<'_> {
             .transpose()
     }
     pub fn receipts_touching(&self, keys: &[AssetKey]) -> Result<Vec<TransferReceipt>> {
-        let mut rows = BTreeMap::new();
+        let mut ids = BTreeSet::new();
         let mut stmt = self.db.prepare_cached(
-            "SELECT r.id, r.body FROM receipt_member m
-             JOIN receipt r ON r.id=m.receipt_id
-             WHERE m.provider=? AND m.scope=? AND m.native_id=?",
+            "SELECT receipt_id FROM receipt_member
+             WHERE provider=? AND scope=? AND native_id=?",
         )?;
         for k in keys {
-            for row in stmt.query_map(params![k.provider as i64, k.scope, k.asset_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            for id in stmt.query_map(params![k.provider as i64, k.scope, k.asset_id], |r| {
+                r.get::<_, String>(0)
             })? {
-                let (id, body) = row?;
-                rows.insert(id, serde_json::from_str(&body)?);
+                ids.insert(id?);
             }
         }
-        Ok(rows.into_values().collect())
+        ids.into_iter()
+            .map(|id| Ok(self.receipt(&id)?.ok_or(StoreError::Invalid)?.value))
+            .collect()
     }
     pub fn check_transfer_trash(
         &self,

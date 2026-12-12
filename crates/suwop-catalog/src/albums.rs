@@ -141,13 +141,10 @@ impl ReadTx<'_> {
              WHERE m.album_id=? AND m.ordinal>? AND a.eligible AND a.photo_id IS NOT NULL AND (?3 IS NULL OR a.photo_id=?3)
              ORDER BY m.ordinal LIMIT ?4",
             )?
-            .query_map(params![album, after.unwrap_or(-1), photo_id, if photo_id.is_some() {limit + 1} else {limit}], |row| {
+            .query_map(params![album, after.unwrap_or(-1), photo_id, limit], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if keys.len() > limit as usize {
-            return Err(crate::StoreError::Invalid);
-        }
         Ok(keys)
     }
 }
