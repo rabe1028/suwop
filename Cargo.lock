@@ -1513,6 +1513,7 @@ dependencies = [
  "sha2",
  "suwop-catalog",
  "suwop-core",
+ "suwop-local-store",
  "tempfile",
 ]
 

@@ -171,10 +171,7 @@ pub struct ProtectionModel {
     pub error: Option<String>,
 }
 
-pub fn validate_membership(state: &crate::v6::Rows) -> Result<(), String> {
-    validate_entries(&state.protected_entries)
-}
-fn validate_entries(entries: &[PersistentProtectedEntry]) -> Result<(), String> {
+pub(crate) fn validate_entries(entries: &[PersistentProtectedEntry]) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     let mut keys = BTreeSet::new();
     for entry in entries {
@@ -255,14 +252,14 @@ fn current_asset(model: &Model, key: &AssetKey) -> Option<StoredAsset> {
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn ordinary_state_view(
     model: &crate::app::TestLibrary,
-) -> std::borrow::Cow<'_, crate::v6::Rows> {
+) -> std::borrow::Cow<'_, crate::app::CatalogFixture> {
     overlay(model, &model.state)
 }
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn overlay<'a>(
     model: &Model,
-    rows: &'a crate::v6::Rows,
-) -> std::borrow::Cow<'a, crate::v6::Rows> {
+    rows: &'a crate::app::CatalogFixture,
+) -> std::borrow::Cow<'a, crate::app::CatalogFixture> {
     let mut state = std::borrow::Cow::Borrowed(rows);
     if let Some(snapshot) = model.current_apple_scan_preview() {
         let snapshots = &mut state.to_mut().snapshots;

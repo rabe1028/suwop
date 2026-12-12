@@ -760,10 +760,7 @@ fn read_only_drift_denial_and_unobserved_members_roundtrip_without_authority_or_
     for n in [1, 2, 3] {
         assert!(super::fences(&loaded, &key(n)));
     }
-    assert!(crate::ordinary_selected::security_differs(
-        &state(original),
-        &loaded
-    ));
+    assert_security_revision_changes(&original, after)?;
     Ok(())
 }
 
@@ -1031,7 +1028,7 @@ fn unknown_receipt_only_update_is_one_durable_change_and_cannot_hide_batch_appen
 fn live_history_fences_exact_physical_keys_and_invalidates_ordinary_authority() -> Result<(), String>
 {
     let mut library = state(batch(true, 0)?);
-    let before = library.clone();
+    let before = library.immich_live_operations[0].clone();
     let held = library.immich_live_operations[0].intent.resources[0]
         .initial
         .key
@@ -1052,9 +1049,7 @@ fn live_history_fences_exact_physical_keys_and_invalidates_ordinary_authority() 
             state: super::ObservedState::Own(Box::new(r.initial.clone())),
         })
         .collect();
-    assert!(crate::ordinary_selected::security_differs(
-        &before, &library
-    ));
+    assert_security_revision_changes(&before, &library.immich_live_operations[0])?;
     assert!(super::fences(&library, &held));
     // A matching observation never becomes an old submission receipt.
     assert!(matches!(
@@ -1114,5 +1109,23 @@ fn keep_unstarted_sibling_preserves_unknown_and_retires_original_cursor() -> Res
         accepted: None,
     };
     assert!(super::validate_transition(&after, &late).is_err());
+    Ok(())
+}
+
+fn assert_security_revision_changes(before: &Batch, after: &Batch) -> Result<(), String> {
+    let catalog = crate::session::temporary_catalog();
+    catalog
+        .write(|tx| tx.fixture_journal(before))
+        .map_err(|_| "seed")?;
+    let revision = || {
+        catalog
+            .read(crate::journal_store::live_revision)
+            .map_err(|_| "revision")
+    };
+    let initial = revision()?;
+    catalog
+        .persist_result(after, Some(1))
+        .map_err(|_| "observation")?;
+    assert_ne!(initial, revision()?);
     Ok(())
 }

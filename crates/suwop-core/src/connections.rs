@@ -26,9 +26,6 @@ pub(crate) fn same_settings(a: &ConnectionSettings, b: &ConnectionSettings) -> b
 }
 
 /// The active fields of each provider are always one roster entry.
-pub(crate) fn validate(state: &crate::v6::Rows) -> Result<(), String> {
-    validate_roster(&state.into())
-}
 pub(crate) fn validate_roster(state: &crate::workflow::roster::Roster) -> Result<(), String> {
     let mut immich = std::collections::BTreeSet::new();
     if !state

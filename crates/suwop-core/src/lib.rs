@@ -26,6 +26,7 @@ pub mod transfer_lifecycle;
 mod transfer_presentation;
 pub mod transport;
 pub mod trash;
+#[cfg(any(test, feature = "test-support"))]
 pub mod v6;
 pub mod workflow;
 

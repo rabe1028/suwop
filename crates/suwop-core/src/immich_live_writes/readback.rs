@@ -1,5 +1,5 @@
 //! Pure classification only. No HTTP, native effect, replay or fence release.
-use crate::v6::Rows;
+use crate::app::CatalogFixture;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,7 +10,11 @@ pub enum DurableReadback {
 }
 
 #[must_use]
-pub fn classify(before: &Rows, desired: &Rows, raw: Option<&Value>) -> DurableReadback {
+pub fn classify(
+    before: &CatalogFixture,
+    desired: &CatalogFixture,
+    raw: Option<&Value>,
+) -> DurableReadback {
     let Some(raw) = raw else {
         return DurableReadback::Uncertain;
     };
@@ -23,7 +27,7 @@ pub fn classify(before: &Rows, desired: &Rows, raw: Option<&Value>) -> DurableRe
     {
         return DurableReadback::Uncertain;
     }
-    let matches = |state: &Rows| {
+    let matches = |state: &CatalogFixture| {
         serde_json::to_value(state)
             .is_ok_and(|value| crate::immich_visibility::workflow::readback::matches(&value, raw))
     };

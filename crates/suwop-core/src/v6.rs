@@ -1,68 +1,8 @@
-//! Row interchange for the offline v6 store and catalog fixtures.
-use crate::{
-    app::ConnectionSettings,
-    domain::{LibrarySnapshot, TransferReceipt},
-};
-use serde::{Deserialize, Serialize};
+use crate::app::CatalogFixture;
 use serde_json::Value;
 use std::collections::BTreeSet;
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Rows {
-    /// An intent save and its readback both failed. This is a process-local
-    /// admission fence, never a journal record or data to persist/export.
-    #[serde(skip)]
-    pub metadata_intent_holds: Vec<crate::domain::AssetKey>,
-    #[serde(default)]
-    pub external_imports: Vec<crate::external_import::ImportJournal>,
-    #[serde(default)]
-    pub metadata_operations: Vec<crate::metadata::MetadataRecord>,
-    #[serde(default)]
-    pub immich_live_operations: Vec<crate::immich_live_writes::Batch>,
-    #[serde(default)]
-    pub immich_live_unstarted_closures: Vec<crate::immich_live_writes::UnstartedClosure>,
-    #[serde(default)]
-    pub amazon_connection: Option<crate::amazon::Connection>,
-    #[serde(default)]
-    pub amazon_connections: Vec<crate::amazon::Connection>,
-    #[serde(default)]
-    pub immich_connections: Vec<crate::connections::ImmichConnection>,
-    #[serde(default)]
-    pub connection_names: Vec<crate::connections::ConnectionName>,
-    #[serde(default)]
-    pub amazon_uploads: Vec<crate::amazon::UploadRecord>,
-    #[serde(default)]
-    pub immich_visibility_operations: Vec<crate::immich_visibility::ImmichVisibilityOperation>,
-    #[serde(default)]
-    pub protected_entries: Vec<crate::protection::PersistentProtectedEntry>,
-    #[serde(default)]
-    pub apple_visibility_operations: Vec<crate::apple_visibility::AppleVisibilityOperation>,
-    #[serde(default)]
-    pub edit_clipboard: Option<crate::editing::EditClipboard>,
-    #[serde(default)]
-    pub pending_edit_pastes: Vec<crate::editing::PendingEditPaste>,
-    pub schema_version: u32,
-    pub apple_scope: String,
-    pub connection: Option<ConnectionSettings>,
-    #[serde(default)]
-    pub snapshots: Vec<LibrarySnapshot>,
-    #[serde(default)]
-    pub receipts: Vec<TransferReceipt>,
-    #[serde(default)]
-    pub albums: Vec<crate::albums::AlbumSnapshot>,
-    #[serde(default)]
-    pub pending_uploads: Vec<crate::immich::PendingUpload>,
-    #[serde(default)]
-    pub upload_intents: Vec<crate::immich::UploadIntent>,
-    #[serde(default)]
-    pub trash: Option<crate::trash::TrashSnapshot>,
-    #[serde(default)]
-    pub pending_trash: Vec<crate::trash::TrashOperation>,
-    #[serde(default)]
-    pub pending_apple_trash: Vec<crate::trash::AppleTrashOperation>,
-}
 
-pub fn migrate(mut raw: Value) -> Result<Rows, String> {
+pub fn migrate(mut raw: Value) -> Result<CatalogFixture, String> {
     let version = raw["schemaVersion"]
         .as_u64()
         .ok_or("カタログ形式が不正です。既存ファイルは変更しません。")?;
@@ -136,7 +76,7 @@ pub fn migrate(mut raw: Value) -> Result<Rows, String> {
         migrate_connection_roster(&mut raw);
     }
     raw["schemaVersion"] = Value::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION);
-    let state: Rows = serde_json::from_value(raw)
+    let state: CatalogFixture = serde_json::from_value(raw)
         .map_err(|_| "カタログを読み出せません。既存ファイルは変更しません。".to_owned())?;
     let mut ids = BTreeSet::new();
     for op in &state.apple_visibility_operations {
@@ -151,9 +91,8 @@ pub fn migrate(mut raw: Value) -> Result<Rows, String> {
             return Err("非表示の操作 UUID が重複しています。".into());
         }
     }
-    crate::protection::validate_membership(&state)?;
+    crate::protection::validate_entries(&state.protected_entries)?;
     crate::immich_live_writes::validate_library(&state)?;
-    crate::connections::validate(&state)?;
     Ok(state)
 }
 

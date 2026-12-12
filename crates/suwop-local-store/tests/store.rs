@@ -10,8 +10,8 @@ use std::{
 };
 use suwop_core::{
     analysis::{AnalysisBudget, EmbeddingInput},
+    app::CatalogFixture,
     domain::{AssetKey, PhotoResource, Provider, ResourceRole, ScanAccess},
-    v6::Rows,
 };
 use suwop_local_store::{Command, Request, Store, dispatch, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -1479,7 +1479,9 @@ fn explicit_exclusions_survive_visibility_refresh_until_revision_or_rebuild() ->
     Ok(())
 }
 
-fn live_wire_library(index: usize) -> std::result::Result<Rows, Box<dyn std::error::Error>> {
+fn live_wire_library(
+    index: usize,
+) -> std::result::Result<CatalogFixture, Box<dyn std::error::Error>> {
     let corpus: serde_json::Value = serde_json::from_str(include_str!(
         "../../suwop-core/tests/fixtures/live-journal-wire.json"
     ))?;
@@ -1771,7 +1773,9 @@ fn former_litert_files_are_removed_and_other_model_files_kept() -> Result {
 }
 
 /// An upstream Amazon (schema 9) row: Amazon fields, no Live journal fields.
-fn amazon_v9_row(library: &Rows) -> std::result::Result<String, Box<dyn std::error::Error>> {
+fn amazon_v9_row(
+    library: &CatalogFixture,
+) -> std::result::Result<String, Box<dyn std::error::Error>> {
     let mut raw = serde_json::to_value(library)?;
     raw["schemaVersion"] = serde_json::json!(9);
     let object = raw.as_object_mut().ok_or("object")?;
@@ -1785,7 +1789,7 @@ fn amazon_v9_row(library: &Rows) -> std::result::Result<String, Box<dyn std::err
     }
     Ok(serde_json::to_string(&raw)?)
 }
-fn with_amazon(mut library: Rows) -> std::result::Result<Rows, String> {
+fn with_amazon(mut library: CatalogFixture) -> std::result::Result<CatalogFixture, String> {
     let mut connection = suwop_core::amazon::Connection::provisional("amazon-credential")?;
     connection.owner_id = "owner".into();
     connection.scope = "amazon.co.jp|owner".into();

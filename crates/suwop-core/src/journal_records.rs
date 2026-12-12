@@ -1,3 +1,5 @@
+#[cfg(feature = "test-support")]
+use crate::app::CatalogFixture;
 use crate::{
     amazon::{UploadRecord, UploadRecordPhase},
     apple_visibility::{AppleVisibilityOperation, VisibilityOutcome},
@@ -11,7 +13,6 @@ use crate::{
     metadata::{MetadataOutcome, MetadataRecord},
     protection::PersistentProtectedEntry,
     trash::{AppleTrashOperation, AppleTrashOutcome, TrashOperation},
-    v6::Rows,
 };
 use std::{borrow::Cow, collections::BTreeSet};
 use suwop_catalog::{
@@ -397,37 +398,6 @@ impl JournalRecord for AppleTrashOperation {
     }
 }
 use crate::workflow::roster::Roster as Accounts;
-impl From<&Rows> for Accounts {
-    fn from(s: &Rows) -> Self {
-        let mut r = Self::default();
-        r.apple_scope.clone_from(&s.apple_scope);
-        r.connection.clone_from(&s.connection);
-        r.immich_connections.clone_from(&s.immich_connections);
-        r.amazon_connection.clone_from(&s.amazon_connection);
-        r.amazon_connections.clone_from(&s.amazon_connections);
-        r.connection_names.clone_from(&s.connection_names);
-        r
-    }
-}
-impl Roster for Rows {
-    fn validate(&self) -> Result<()> {
-        Accounts::from(self).validate()
-    }
-    fn rows(&self) -> Result<Vec<ConnectionRow>> {
-        Accounts::from(self).rows()
-    }
-    fn from_rows(rows: Vec<ConnectionRow>) -> Result<Self> {
-        let r = Accounts::from_rows(rows)?;
-        Ok(Self {
-            connection: r.connection,
-            immich_connections: r.immich_connections,
-            amazon_connection: r.amazon_connection,
-            amazon_connections: r.amazon_connections,
-            connection_names: r.connection_names,
-            ..Self::default()
-        })
-    }
-}
 impl Roster for Accounts {
     fn validate(&self) -> Result<()> {
         valid(crate::connections::validate_roster(self))
@@ -494,7 +464,7 @@ impl Roster for Accounts {
 #[cfg(feature = "test-support")]
 #[must_use]
 pub fn content_access(
-    library: &Rows,
+    library: &CatalogFixture,
     grants: &BTreeSet<crate::domain::AssetKey>,
 ) -> Vec<(crate::domain::AssetKey, bool, bool)> {
     let access = crate::privacy::ContentAccess::new(library);

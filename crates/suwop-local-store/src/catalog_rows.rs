@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use suwop_catalog::model::{LibrarySnapshot, TransferReceipt};
 use suwop_core::{
     albums::{AlbumSnapshot, StoredAlbum, StoredCollection},
+    app::CatalogFixture,
     trash::TrashSnapshot,
-    v6::Rows,
 };
 
 pub(crate) const INVALID: &str = "Local catalog data is invalid";
@@ -23,8 +23,8 @@ const RECEIPTS: i64 = 1;
 const ALBUMS: i64 = 2;
 const TRASH: i64 = 3;
 
-pub(crate) fn journal(state: &Rows) -> Result<Vec<u8>> {
-    let Rows {
+pub(crate) fn journal(state: &CatalogFixture) -> Result<Vec<u8>> {
+    let CatalogFixture {
         metadata_intent_holds,
         snapshots: _,
         receipts: _,
@@ -52,7 +52,7 @@ pub(crate) fn journal(state: &Rows) -> Result<Vec<u8>> {
         pending_trash,
         pending_apple_trash,
     } = state;
-    serde_json::to_vec(&Rows {
+    serde_json::to_vec(&CatalogFixture {
         metadata_intent_holds: metadata_intent_holds.clone(),
         snapshots: Vec::new(),
         receipts: Vec::new(),
@@ -154,7 +154,7 @@ struct SnapshotHeader {
     asset_count: usize,
 }
 
-fn encode(diff: &mut Diff<'_>, state: &Rows) -> Result<()> {
+fn encode(diff: &mut Diff<'_>, state: &CatalogFixture) -> Result<()> {
     for (outer, snapshot) in state.snapshots.iter().enumerate() {
         let outer = i64::try_from(outer).map_err(invalid)?;
         let LibrarySnapshot {
@@ -301,7 +301,7 @@ fn encode_albums(diff: &mut Diff<'_>, snapshots: &[AlbumSnapshot]) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn write(db: &Connection, state: &Rows) -> Result<bool> {
+pub(crate) fn write(db: &Connection, state: &CatalogFixture) -> Result<bool> {
     let (deletes, writes) = {
         let mut select = db.prepare(SELECT).map_err(io_error)?;
         let mut diff = Diff {
@@ -374,7 +374,7 @@ fn require_empty_arrays(value: &Value, fields: &[&str]) -> Result<()> {
     }
 }
 
-pub(crate) fn read(db: &Connection, journal: &str) -> Result<Rows> {
+pub(crate) fn read(db: &Connection, journal: &str) -> Result<CatalogFixture> {
     let mut raw: Value = serde_json::from_str(journal).map_err(invalid)?;
     require_empty_arrays(&raw, &["snapshots", "receipts", "albums"])?;
     if !raw.get("trash").is_some_and(Value::is_null) {

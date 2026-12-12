@@ -1,23 +1,8 @@
 //! Structural durable evolution, not proof of a live request/session/submission.
 //! The future executor must additionally own the exact runtime cursor, fresh
 //! contract/pair authority and private response/no-submission/JOIN witnesses.
-use super::{Batch, Outcome, Validation, require, validate_library};
-use crate::v6::Rows;
+use super::{Batch, Outcome, Validation, require};
 
-pub fn validate_transition(before: &Rows, after: &Rows) -> Validation {
-    require(
-        before.schema_version == super::CURRENT_SCHEMA_VERSION
-            && after.schema_version == super::CURRENT_SCHEMA_VERSION,
-    )?;
-    validate_library(before)?;
-    validate_library(after)?;
-    crate::external_import::validate_transition(&before.external_imports, &after.external_imports)?;
-    crate::metadata::validate_record_transition(
-        &before.metadata_operations,
-        &after.metadata_operations,
-    )?;
-    validate_live_transition(&before.into(), &after.into())
-}
 pub(super) fn validate_live_transition(
     before: &super::LiveRows,
     after: &super::LiveRows,

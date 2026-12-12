@@ -113,7 +113,7 @@ pub(crate) fn images(model: &crate::app::Model) -> Vec<OrdinarySelectedImageAcce
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn public_library_from(
     model: &crate::app::Model,
-    ordinary: &crate::v6::Rows,
+    ordinary: &crate::app::CatalogFixture,
     mut public: crate::privacy::PublishedLibrary,
 ) -> crate::privacy::PublishedLibrary {
     if model.ordinary_selected.proofs.is_empty() {
@@ -204,14 +204,6 @@ pub(crate) fn pending(model: &crate::app::Model) -> Vec<OrdinarySelectedImageReq
 
 pub(crate) use images::{reconcile, reconcile_current, update};
 
-#[cfg(test)]
-pub(crate) fn security_differs(before: &crate::v6::Rows, after: &crate::v6::Rows) -> bool {
-    crate::immich_live_writes::security_differs(before, after)
-        || serde_json::to_value(&before.protected_entries).ok()
-            != serde_json::to_value(&after.protected_entries).ok()
-        || serde_json::to_value(&before.immich_visibility_operations).ok()
-            != serde_json::to_value(&after.immich_visibility_operations).ok()
-}
 #[derive(Clone, Debug)]
 pub struct RefreshOrigin {
     revision: Option<i64>,

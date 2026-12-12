@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 use suwop_catalog::model::{AssetKey, StoredAsset};
-use suwop_core::v6::Rows;
+use suwop_core::app::CatalogFixture;
 
 type Link = (String, i64);
 type Identity<'a> = (u8, &'a str, &'a str);
@@ -31,7 +31,7 @@ pub(crate) struct Projection<'s> {
     pub(crate) upserts: Vec<(usize, String, &'s str, Vec<u8>)>,
 }
 impl<'s> Projection<'s> {
-    fn new(state: &'s Rows) -> Self {
+    fn new(state: &'s CatalogFixture) -> Self {
         let mut result = Self::default();
         for (position, asset) in suwop_core::analysis::visible_assets(state).enumerate() {
             result
@@ -100,7 +100,7 @@ struct InventoryWriter<'db, 's> {
     buffer: Vec<u8>,
 }
 impl<'db, 's> InventoryWriter<'db, 's> {
-    fn new(db: &'db Connection, state: &'s Rows, upgrading: bool) -> Result<Self> {
+    fn new(db: &'db Connection, state: &'s CatalogFixture, upgrading: bool) -> Result<Self> {
         Ok(Self {
             select: db.prepare(SELECT).map_err(io_error)?,
             put: db.prepare(UPSERT).map_err(io_error)?,
@@ -247,7 +247,7 @@ impl<'db, 's> InventoryWriter<'db, 's> {
 
 pub(crate) fn write<'s>(
     db: &Connection,
-    state: &'s Rows,
+    state: &'s CatalogFixture,
     upgrading: bool,
 ) -> Result<(bool, Projection<'s>)> {
     let mut writer = InventoryWriter::new(db, state, upgrading)?;

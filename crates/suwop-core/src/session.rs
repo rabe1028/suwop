@@ -1,5 +1,5 @@
 #[cfg(any(test, feature = "test-support"))]
-use crate::v6::Rows;
+use crate::app::CatalogFixture;
 use crate::{
     domain::{Provider, ScanAccess},
     immich::Version,
@@ -232,8 +232,12 @@ impl Model {
 }
 
 #[cfg(test)]
-pub(crate) fn seed(catalog: &suwop_catalog::Catalog, access: &SessionAccess, state: &Rows) {
-    let mut roster = state.clone();
+pub(crate) fn seed(
+    catalog: &suwop_catalog::Catalog,
+    access: &SessionAccess,
+    state: &CatalogFixture,
+) {
+    let mut roster = crate::workflow::roster::Roster::from(state);
     if let Some(settings) = &state.connection
         && !roster
             .immich_connections
@@ -327,10 +331,10 @@ impl<T: serde::Serialize + serde::de::DeserializeOwned> SessionMap<T> {
 pub(crate) fn inspect(
     catalog: &suwop_catalog::Catalog,
     access: &SessionAccess,
-) -> Result<Rows, suwop_catalog::StoreError> {
+) -> Result<CatalogFixture, suwop_catalog::StoreError> {
     use crate::albums::{AlbumKey, AlbumSnapshot, StoredAlbum};
     let mut state = catalog.read(|tx| {
-        let mut s = tx.connections::<Rows>()?;
+        let mut s = tx.connections::<CatalogFixture>()?;
         s.apple_scope = tx.kv::<String>("apple.scope")?.map_or_default(|r| r.value);
         s.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
         s.edit_clipboard = tx.kv("edit.clipboard")?.map(|r| r.value);

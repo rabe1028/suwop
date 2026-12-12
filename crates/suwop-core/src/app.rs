@@ -34,7 +34,9 @@ pub struct ConnectionSettings {
     pub credential_id: String,
 }
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::v6::Rows as CatalogFixture;
+mod fixture;
+#[cfg(any(test, feature = "test-support"))]
+pub use fixture::CatalogFixture;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]

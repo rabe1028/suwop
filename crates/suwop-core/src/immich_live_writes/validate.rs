@@ -2,41 +2,9 @@ use super::{
     Alias, Batch, Direction, Fact, Forward, Intent, Media, Outcome, Placement, Resource,
     ResourceObservation, Role, Validation, define, digest, require,
 };
-use crate::{
-    domain::{AssetKey, Provider},
-    v6::Rows,
-};
+use crate::domain::{AssetKey, Provider};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub fn validate_library(state: &Rows) -> Validation {
-    crate::connections::validate(state)?;
-    crate::metadata::validate_records(&state.metadata_operations)?;
-    let mut ids = BTreeSet::new();
-    for record in &state.external_imports {
-        record.validate()?;
-        define(&mut ids, &record.id)?;
-    }
-
-    for record in &state.metadata_operations {
-        define(&mut ids, &record.id)?;
-    }
-
-    for op in &state.apple_visibility_operations {
-        crate::apple_visibility::validate_operation(op, &state.apple_scope)?;
-    }
-    for op in &state.immich_visibility_operations {
-        crate::immich_visibility::validate_operation(op)?;
-    }
-    for id in state
-        .apple_visibility_operations
-        .iter()
-        .map(|op| &op.id)
-        .chain(state.immich_visibility_operations.iter().map(|op| &op.id))
-    {
-        define(&mut ids, id)?;
-    }
-    batches(&state.into(), ids)
-}
 pub(super) fn validate_live(state: &super::LiveRows) -> Validation {
     let mut ids = BTreeSet::new();
     for op in &state.immich_visibility_operations {
@@ -45,7 +13,7 @@ pub(super) fn validate_live(state: &super::LiveRows) -> Validation {
     }
     batches(state, ids)
 }
-fn batches(state: &super::LiveRows, mut ids: BTreeSet<String>) -> Validation {
+pub(super) fn batches(state: &super::LiveRows, mut ids: BTreeSet<String>) -> Validation {
     for batch in &state.immich_live_operations {
         batch_structure(batch, &mut ids)?;
         outcomes(batch, &mut ids)?;

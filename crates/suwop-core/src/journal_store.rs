@@ -1,5 +1,5 @@
 #[cfg(any(test, feature = "test-support"))]
-use crate::v6::Rows;
+use crate::app::CatalogFixture;
 use crate::{domain::StoredAsset, session::SessionAccess};
 use std::collections::BTreeMap;
 use suwop_catalog::{
@@ -56,7 +56,7 @@ impl Revisions {
         }
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn project(&mut self, c: &Catalog, s: &mut Rows) -> Result<(), StoreError> {
+    pub fn project(&mut self, c: &Catalog, s: &mut CatalogFixture) -> Result<(), StoreError> {
         c.read(|tx| {
             s.external_imports.clear();
             s.metadata_operations.clear();
@@ -75,7 +75,7 @@ impl Revisions {
         })
     }
     #[cfg(any(test, feature = "test-support"))]
-    fn uploads(&mut self, c: &Catalog, s: &mut Rows) -> Result<(), StoreError> {
+    fn uploads(&mut self, c: &Catalog, s: &mut CatalogFixture) -> Result<(), StoreError> {
         c.read(|tx| {
             s.pending_uploads = self.rows(tx)?;
             s.upload_intents = self.rows(tx)?;
@@ -276,7 +276,7 @@ pub(crate) fn failure(a: &SessionAccess, e: CommitError) -> String {
     ERROR.into()
 }
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn published(model: &crate::app::TestLibrary) -> Rows {
+pub(crate) fn published(model: &crate::app::TestLibrary) -> CatalogFixture {
     if !model.state.snapshots.is_empty()
         || !model.state.albums.is_empty()
         || !model.state.receipts.is_empty()
@@ -291,7 +291,7 @@ pub(crate) fn published(model: &crate::app::TestLibrary) -> Rows {
     records.amazon_connections = roster.amazon_connections;
     let mut ordinary = crate::protection::overlay(model, &records);
     let mut rows = Revisions::default();
-    let mut pending = Rows::default();
+    let mut pending = CatalogFixture::default();
     if rows.uploads(&model.catalog, &mut pending).is_err() {
         model.access.mark_uncertain();
     }

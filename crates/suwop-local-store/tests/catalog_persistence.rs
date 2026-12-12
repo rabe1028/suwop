@@ -9,18 +9,18 @@ use suwop_core::{
         AlbumDateOrder, AlbumKey, AlbumPermissions, AlbumSnapshot, CollectionAbility,
         CollectionKind, StoredAlbum, StoredCollection,
     },
+    app::CatalogFixture,
     domain::{
         AppleVisibility, FileSignature, Provider, ScanAccess, TransferIntent, TransferPhase,
         TransferReceipt,
     },
     trash::{TrashIdentity, TrashItem, TrashSnapshot},
-    v6::Rows,
 };
 use suwop_local_store::Store;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
-fn mixed_library() -> Rows {
+fn mixed_library() -> CatalogFixture {
     let mut library = fixture::state(3);
     let snapshot = &mut library.snapshots[0];
     snapshot.scanned_at = Some(1.234_567_890_123_456_7);

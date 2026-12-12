@@ -1,16 +1,21 @@
+use crate::{Result, digest, error};
+#[cfg(feature = "test-support")]
 use crate::{
-    Result, catalog_assets, catalog_rows,
+    catalog_assets, catalog_rows,
     catalog_rows::{invalid, io_error},
-    digest, error,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
+#[cfg(feature = "test-support")]
+use rusqlite::{OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
 use suwop_catalog::model::StoredAsset;
-use suwop_core::v6::Rows;
+#[cfg(feature = "test-support")]
+use suwop_core::app::CatalogFixture;
 
+#[cfg(feature = "test-support")]
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migration-v1.sql")),
     (2, include_str!("migration-v2.sql")),
@@ -19,6 +24,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("migration-v5.sql")),
     (6, include_str!("migration-v6.sql")),
 ];
+#[cfg(feature = "test-support")]
 const CATALOG_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 pub(crate) const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
 
@@ -33,7 +39,7 @@ static COMMIT_MS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new())
 
 impl Store {
     #[cfg(feature = "test-support")]
-    pub fn read_v6(path: &Path) -> Result<Rows> {
+    pub fn read_v6(path: &Path) -> Result<CatalogFixture> {
         let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(io_error)?;
         let tx = db.transaction().map_err(io_error)?;
@@ -64,6 +70,7 @@ impl Store {
         store.catalog = Some(catalog);
         Ok(store)
     }
+    #[cfg(feature = "test-support")]
     pub fn open(root: &Path) -> Result<Self> {
         Self::open_impl(root, true)
     }
@@ -85,8 +92,7 @@ impl Store {
         if create {
             flags |= rusqlite::OpenFlags::SQLITE_OPEN_CREATE;
         }
-        let mut db =
-            Connection::open_with_flags(root.join("catalog.sqlite3"), flags).map_err(error)?;
+        let db = Connection::open_with_flags(root.join("catalog.sqlite3"), flags).map_err(error)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -109,6 +115,14 @@ impl Store {
                 catalog: None,
             });
         }
+        #[cfg(feature = "test-support")]
+        if create || version == CATALOG_VERSION {
+            return Self::open_offline(root, db, version);
+        }
+        Err(UNSUPPORTED_CATALOG_VERSION.into())
+    }
+    #[cfg(feature = "test-support")]
+    fn open_offline(root: PathBuf, mut db: Connection, version: i64) -> Result<Self> {
         if version > CATALOG_VERSION {
             return Err(UNSUPPORTED_CATALOG_VERSION.into());
         }
@@ -179,12 +193,15 @@ impl Store {
             .map_err(error)?;
         Ok(after < before)
     }
+}
+#[cfg(feature = "test-support")]
+impl Store {
     /// Import once, inside the new database transaction; keep the legacy file intact.
-    pub fn read(&mut self) -> Result<Option<Rows>> {
+    pub fn read(&mut self) -> Result<Option<CatalogFixture>> {
         self.read_versioned().map(|versioned| versioned.state)
     }
     /// Metadata and the analysis outbox commit together. Never takes the analysis lock.
-    pub fn persist(&mut self, state: &Rows) -> Result<()> {
+    pub fn persist(&mut self, state: &CatalogFixture) -> Result<()> {
         self.save(state, false, None).map(|_| ())
     }
     /// Read the journal, its revision, and the catalog rows from one SQLite snapshot.
@@ -219,10 +236,15 @@ impl Store {
             })
             .transpose()
     }
-    pub fn persist_if_current(&mut self, revision: &str, state: &Rows) -> Result<bool> {
+    pub fn persist_if_current(&mut self, revision: &str, state: &CatalogFixture) -> Result<bool> {
         self.save(state, false, Some(revision))
     }
-    fn save(&mut self, state: &Rows, import_only: bool, expected: Option<&str>) -> Result<bool> {
+    fn save(
+        &mut self,
+        state: &CatalogFixture,
+        import_only: bool,
+        expected: Option<&str>,
+    ) -> Result<bool> {
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -247,9 +269,9 @@ impl Store {
                 suwop_core::v6::migrate(serde_json::from_str(journal).map_err(invalid)?)
             })
             .transpose()?
-            .unwrap_or_else(|| Rows {
+            .unwrap_or_else(|| CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-                ..Rows::default()
+                ..CatalogFixture::default()
             });
         if import_only {
             // Historical backup import is not a newly issued provider attempt.
@@ -303,6 +325,7 @@ impl Store {
         Ok(true)
     }
 }
+#[cfg(feature = "test-support")]
 /// The former LiteRT-LM weights, partial download and XNNPACK caches. Their names are
 /// fixed and never recreated, so each open removes only these files; others are kept.
 fn reclaim_litert_files(directory: &Path) {
@@ -326,6 +349,7 @@ fn reclaim_litert_files(directory: &Path) {
 /// Former Lance index files are unreadable derived data. Keep the directory itself:
 /// the native adapter owns its backup exclusion attribute. Returns whether nothing
 /// remains to reclaim.
+#[cfg(feature = "test-support")]
 fn reclaim_lance_files(directory: &Path) -> bool {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -347,6 +371,7 @@ fn reclaim_lance_files(directory: &Path) -> bool {
     }
     complete
 }
+#[cfg(feature = "test-support")]
 fn initialize_catalog(db: &mut Connection) -> Result<i64> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -367,6 +392,7 @@ fn initialize_catalog(db: &mut Connection) -> Result<i64> {
     Ok(CATALOG_VERSION)
 }
 
+#[cfg(feature = "test-support")]
 fn migrate(db: &mut Connection, from: i64, sql: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -383,12 +409,31 @@ fn migrate(db: &mut Connection, from: i64, sql: &str) -> Result<()> {
     tx.commit().map_err(io_error)
 }
 pub(crate) fn asset_id(asset: &StoredAsset) -> Result<String> {
-    Ok(digest(serde_json::to_vec(&asset.key).map_err(invalid)?))
+    Ok(digest(
+        serde_json::to_vec(&asset.key).map_err(|_| "Local catalog data is invalid")?,
+    ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_open_leaves_pre_v6_catalog_untouched() -> Result<()> {
+        let root = tempfile::tempdir().map_err(error)?;
+        let db = Connection::open(root.path().join("catalog.sqlite3")).map_err(error)?;
+        db.pragma_update(None, "user_version", 5).map_err(error)?;
+        assert_eq!(
+            Store::open_existing(root.path()).err().as_deref(),
+            Some(UNSUPPORTED_CATALOG_VERSION)
+        );
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .map_err(error)?,
+            5
+        );
+        Ok(())
+    }
 
     #[test]
     fn catalog_connections_use_fast_secure_delete() -> Result<()> {
@@ -410,13 +455,13 @@ mod tests {
     fn late_legacy_import_does_not_replace_a_committed_catalog() -> Result<()> {
         let root = tempfile::tempdir().map_err(error)?;
         let mut store = Store::open(root.path())?;
-        let current = Rows {
+        let current = CatalogFixture {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "newer".into(),
-            ..Rows::default()
+            ..CatalogFixture::default()
         };
         store.persist(&current)?;
-        let old = Rows {
+        let old = CatalogFixture {
             apple_scope: "legacy".into(),
             ..current
         };
@@ -460,7 +505,7 @@ mod tests {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         };
-        let state = Rows {
+        let state = CatalogFixture {
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
             snapshots: vec![
@@ -469,7 +514,7 @@ mod tests {
             ],
             amazon_connections: vec![connection.clone()],
             amazon_connection: Some(connection),
-            ..Rows::default()
+            ..CatalogFixture::default()
         };
         store.persist(&state)?;
         let providers: Vec<String> = store
@@ -485,12 +530,14 @@ mod tests {
     }
 }
 
+#[cfg(feature = "test-support")]
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionedLibrary {
     pub revision: String,
-    pub state: Option<Rows>,
+    pub state: Option<CatalogFixture>,
 }
+#[cfg(feature = "test-support")]
 fn row_revision(revision: Option<i64>) -> String {
     revision.map_or_else(
         || "absent:v1".into(),
@@ -498,6 +545,7 @@ fn row_revision(revision: Option<i64>) -> String {
     )
 }
 
+#[cfg(feature = "test-support")]
 fn current(db: &Connection) -> Result<Option<(String, i64)>> {
     db.query_row(
         "SELECT journal,revision FROM library_state WHERE id=1",
@@ -508,7 +556,8 @@ fn current(db: &Connection) -> Result<Option<(String, i64)>> {
     .map_err(io_error)
 }
 
-fn write_journal(db: &Connection, state: &Rows) -> Result<()> {
+#[cfg(feature = "test-support")]
+fn write_journal(db: &Connection, state: &CatalogFixture) -> Result<()> {
     db.execute(
         "INSERT INTO library_state(id,journal,revision) VALUES(1,CAST(?1 AS TEXT),1)
          ON CONFLICT(id) DO UPDATE SET journal=excluded.journal, revision=library_state.revision+1",
@@ -518,6 +567,7 @@ fn write_journal(db: &Connection, state: &Rows) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-support")]
 fn upgrade_blob(db: &Connection) -> Result<()> {
     if let Some((raw, _)) = current(db)? {
         let state = suwop_core::v6::migrate(serde_json::from_str(&raw).map_err(invalid)?)?;
@@ -533,6 +583,7 @@ fn upgrade_blob(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-support")]
 fn write_projection(
     db: &Connection,
     mut projection: catalog_assets::Projection<'_>,

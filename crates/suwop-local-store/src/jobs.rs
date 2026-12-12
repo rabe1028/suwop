@@ -13,6 +13,7 @@ pub(crate) fn enqueue_latest(tx: &Transaction<'_>) -> Result<()> {
     reopen_ready_generations(tx)
 }
 
+#[cfg(feature = "test-support")]
 pub(crate) fn enqueue_changed(tx: &Transaction<'_>, changed_ids: &str) -> Result<()> {
     tx.execute(
         "INSERT OR IGNORE INTO jobs(generation,asset,revision,state)
@@ -39,6 +40,7 @@ pub(crate) fn reopen_ready_generations(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-support")]
 pub(crate) fn obsolete_changed(
     tx: &Transaction<'_>,
     changed_ids: &str,

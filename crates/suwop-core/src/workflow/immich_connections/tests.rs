@@ -382,7 +382,7 @@ fn the_first_added_account_becomes_active() -> Result<(), String> {
     assert!(output.error.is_none(), "{:?}", output.error);
     assert_eq!(active_credential(&output), Some("key-a"));
     assert_eq!(output.state.immich_connections.len(), 1);
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -472,7 +472,7 @@ fn activating_a_registered_account_selects_it_and_drops_the_previous_trash() -> 
     );
     assert_eq!(output.session.map(|s| s.scope), Some(b.scope));
     assert!(!fake.effects.iter().any(|e| e.starts_with("remove:")));
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -566,7 +566,7 @@ fn disconnecting_the_active_account_clears_the_selection() -> Result<(), String>
     );
     assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
     assert!(!fake.effects.iter().any(|e| e == "remove:key-b"));
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -606,7 +606,7 @@ fn explicit_replacement_keeps_other_accounts_and_removes_old_key_only_after_save
     assert_eq!(active_credential(&output), Some("key-c"));
     assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
     assert!(!fake.effects.iter().any(|e| e == "remove:key-b"));
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 

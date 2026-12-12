@@ -315,9 +315,10 @@ pub fn validate_apply(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 /// Known preflight constraints only: native properties capability is freshly checked later.
 #[must_use]
-pub fn hide_keys(state: &crate::v6::Rows) -> Vec<AssetKey> {
+pub fn hide_keys(state: &crate::app::CatalogFixture) -> Vec<AssetKey> {
     let access = crate::privacy::ContentAccess::new(state);
     let mut ids = BTreeSet::new();
     if state

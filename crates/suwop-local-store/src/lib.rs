@@ -1,14 +1,17 @@
 //! Local metadata transactions and a separately scheduled, rebuildable vector index.
 mod api;
 mod catalog;
+#[cfg(feature = "test-support")]
 mod catalog_assets;
+#[cfg(feature = "test-support")]
 mod catalog_rows;
 mod engine;
 mod inference;
 mod inference_jobs;
 mod jobs;
+#[cfg(feature = "test-support")]
 mod presence;
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod save_measurement;
 mod worker;
 

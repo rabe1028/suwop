@@ -237,7 +237,7 @@ pub(crate) fn write_availability(model: &Model) -> Option<ImmichVisibilityWriteA
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions_for_public(
     model: &Model,
-    ordinary: &crate::v6::Rows,
+    ordinary: &crate::app::CatalogFixture,
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichVisibilityActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
@@ -380,8 +380,9 @@ pub fn validate_operation(operation: &ImmichVisibilityOperation) -> Result<(), S
     }
     Ok(())
 }
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
-pub fn fences(state: &crate::v6::Rows, key: &AssetKey) -> bool {
+pub fn fences(state: &crate::app::CatalogFixture, key: &AssetKey) -> bool {
     if crate::immich_live_writes::fences(state, key) {
         return true;
     }
@@ -450,6 +451,7 @@ fn linked_parent_parts(
     }
     Some((parent, motion))
 }
+#[cfg(any(test, feature = "test-support"))]
 fn operation_witness(
     asset: &crate::domain::StoredAsset,
     kind: ImmichVisibilityOperationKind,
@@ -479,6 +481,7 @@ fn linked_identity_digest(key: &AssetKey, checksum: &str, child: &str) -> String
         .unwrap_or_default(),
     ))
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn asset_witness(asset: &crate::domain::StoredAsset) -> Option<String> {
     use crate::domain::ResourceRole;
     let originals = asset.originals().collect::<Vec<_>>();
@@ -1169,7 +1172,7 @@ mod media_policy_tests {
         locked.outcome = crate::apple_visibility::VisibilityOutcome::Unknown;
         locked.observation = None;
         let key = fresh.asset.key.clone();
-        let state = crate::v6::Rows {
+        let state = crate::app::CatalogFixture {
             snapshots: vec![crate::domain::LibrarySnapshot {
                 provider: crate::domain::Provider::Immich,
                 scope: "scope".into(),
@@ -1178,7 +1181,7 @@ mod media_policy_tests {
                 assets: vec![fresh.asset],
             }],
             immich_visibility_operations: vec![ordinary, locked],
-            ..crate::v6::Rows::default()
+            ..crate::app::CatalogFixture::default()
         };
         assert!(fences(&state, &key));
         Ok(())
@@ -1282,7 +1285,7 @@ mod selected_parent_tests {
         let fresh = ordinary_facts(&raw(), "scope", "owner")?;
         let operation: ImmichVisibilityOperation = serde_json::from_value(json!({"kind":"ordinaryArchive","id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","scope":"scope","key":fresh.key,"witnessDigest":fresh.witness,"from":"timeline","to":"archive","outcome":"applied","observation":"archive"})).map_err(|e| e.to_string())?;
         let key = fresh.asset.key.clone();
-        let mut state = crate::v6::Rows {
+        let mut state = crate::app::CatalogFixture {
             snapshots: vec![crate::domain::LibrarySnapshot {
                 provider: crate::domain::Provider::Immich,
                 scope: "scope".into(),
@@ -1291,7 +1294,7 @@ mod selected_parent_tests {
                 assets: vec![fresh.asset],
             }],
             immich_visibility_operations: vec![operation.clone()],
-            ..crate::v6::Rows::default()
+            ..crate::app::CatalogFixture::default()
         };
         assert!(!fences(&state, &key));
         state.immich_visibility_operations[0].kind =

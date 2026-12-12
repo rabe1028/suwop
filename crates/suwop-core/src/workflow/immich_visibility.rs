@@ -1,3 +1,4 @@
+#[cfg(any(test, feature = "test-support"))]
 #[path = "immich_visibility/readback.rs"]
 pub(crate) mod readback;
 use super::{

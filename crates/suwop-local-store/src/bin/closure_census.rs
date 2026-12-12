@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf};
 use suwop_core::{
+    app::CatalogFixture,
     display_catalog,
     domain::{Provider, ResourceRole},
     synthetic,
-    v6::Rows,
 };
 use suwop_local_store::Store;
 
@@ -65,7 +65,7 @@ impl Components {
     }
 }
 
-fn census(state: &Rows) -> Value {
+fn census(state: &CatalogFixture) -> Value {
     let photos = display_catalog::photos(&synthetic::eligible(state), &state.receipts);
     let n = photos.iter().map(|p| p.assets.len()).sum::<usize>();
     let mut sets = Components {
@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use suwop_core::domain::ResourceRole;
 
-    fn library(count: usize) -> Rows {
+    fn library(count: usize) -> CatalogFixture {
         let mut state = synthetic::generate(0, 1);
         let assets = &mut state.snapshots[0].assets;
         let mut a = assets[0].clone();

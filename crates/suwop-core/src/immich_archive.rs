@@ -194,7 +194,7 @@ pub fn actions(model: &crate::app::TestLibrary) -> Vec<ImmichArchiveActionHint> 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions_for_public(
     model: &Model,
-    ordinary: &crate::v6::Rows,
+    ordinary: &crate::app::CatalogFixture,
     state: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichArchiveActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);

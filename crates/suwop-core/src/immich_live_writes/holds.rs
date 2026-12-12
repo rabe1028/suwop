@@ -1,5 +1,5 @@
 use super::{Outcome, references};
-use crate::{domain::AssetKey, v6::Rows};
+use crate::{app::CatalogFixture, domain::AssetKey};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub struct LiveHold {
     pub reason: LiveHoldReason,
 }
 #[must_use]
-pub fn holds(state: &Rows) -> Vec<LiveHold> {
+pub fn holds(state: &CatalogFixture) -> Vec<LiveHold> {
     let live = state.into();
     let invalid = super::validate_library(state).is_err();
     state
@@ -54,7 +54,7 @@ pub fn holds(state: &Rows) -> Vec<LiveHold> {
         .collect()
 }
 #[must_use]
-pub fn fences(state: &Rows, key: &AssetKey) -> bool {
+pub fn fences(state: &CatalogFixture, key: &AssetKey) -> bool {
     // No implicit fresh context exists in this schema-only unit. Neither
     // latest observations nor a different successful batch releases this hold.
     state
@@ -62,16 +62,11 @@ pub fn fences(state: &Rows, key: &AssetKey) -> bool {
         .iter()
         .any(|b| b.intent.resources.iter().any(|r| r.initial.key == *key))
 }
-pub(crate) fn held_keys(state: &Rows) -> BTreeSet<AssetKey> {
+pub(crate) fn held_keys(state: &CatalogFixture) -> BTreeSet<AssetKey> {
     state
         .immich_live_operations
         .iter()
         .flat_map(|b| &b.intent.resources)
         .map(|r| r.initial.key.clone())
         .collect()
-}
-#[cfg(test)]
-pub(crate) fn security_differs(before: &Rows, after: &Rows) -> bool {
-    before.immich_live_operations != after.immich_live_operations
-        || before.immich_live_unstarted_closures != after.immich_live_unstarted_closures
 }
