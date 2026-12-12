@@ -258,7 +258,11 @@ fn v3_cursor_contract_requests_all_stack_members_and_sidecar_inventory() -> Resu
         json!(["timeline", "archive"])
     );
     assert_eq!(
-        seen[1].body.as_ref().ok_or("missing cursor")?["cursor"],
+        seen.iter()
+            .filter(|r| r.url.ends_with("search/metadata"))
+            .nth(1)
+            .and_then(|r| r.body.as_ref())
+            .ok_or("missing cursor")?["cursor"],
         "next"
     );
     assert!(seen.iter().any(|r| r.url.contains("asset-files?assetId=")));

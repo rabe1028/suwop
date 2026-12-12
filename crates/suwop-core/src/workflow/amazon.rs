@@ -319,13 +319,50 @@ impl Runtime<'_> {
                 },
             )
             .await?;
-        let ListResult::Complete(listing) = listing else {
+        let ListResult::Amazon(mut pages) = listing else {
             return Err("Amazon Photosの一覧を完了できませんでした。".into());
         };
-        let (mut snapshot, warning) = listing.into_snapshot();
-        self.preserve_original_fingerprints(&mut snapshot.assets);
-        self.replace(&snapshot, now)?;
-        Ok(warning)
+        let scan = self.begin_remote(Provider::Amazon, scope)?;
+        let result = async {
+            while let Some(mut records) = pages.next(&backend, &self.read_io()).await? {
+                self.preserve_original_fingerprints(&mut records);
+                self.check_content_generation(&[])?;
+                let unique = self
+                    .catalog
+                    .write(|tx| {
+                        let mut ids = BTreeSet::new();
+                        for r in &records {
+                            if !ids.insert(&r.key.asset_id)
+                                || tx.scan_seen(scan, &r.key.asset_id)?
+                            {
+                                return Ok(false);
+                            }
+                        }
+                        tx.scan_batch(scan, &records, &[])?;
+                        Ok(true)
+                    })
+                    .map_err(|_| crate::session::STORAGE_ERROR)?
+                    .value;
+                if !unique {
+                    return Err("Amazon Photosのページが重複しました。一覧は未完了です。".into());
+                }
+            }
+            let warning = pages.warning();
+            let access = if warning.is_some() {
+                super::ScanAccess::Limited
+            } else {
+                super::ScanAccess::Full
+            };
+            self.finish_remote(scan, Provider::Amazon, scope, access, now)?;
+            Ok(warning)
+        }
+        .await;
+        if result.is_err() {
+            self.catalog
+                .write(|tx| tx.cancel_scan(scan))
+                .map_err(|_| crate::session::STORAGE_ERROR)?;
+        }
+        result
     }
 
     /// Find the one node a lost POST may have created, by reads only.
