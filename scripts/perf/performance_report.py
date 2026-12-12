@@ -2,18 +2,24 @@
 """Summarize local Suwop traces, with optional user-visible latency gates."""
 
 import argparse
+import itertools
 import json
 import math
 from pathlib import Path
+from statistics import median
 
 
 def summarize(path):
     document = json.loads(Path(path).read_text())
+    return summarize_events(document["traceEvents"], document.get("droppedEvents", 0))
+
+
+def summarize_events(events, dropped=0):
     phases = {}
-    for event in document["traceEvents"]:
+    for event in events:
         if event.get("ph") == "X":
             phases.setdefault(event["name"], []).append(event["dur"] / 1000)
-    result = {"dropped_events": document.get("droppedEvents", 0), "phases": {}}
+    result = {"dropped_events": dropped, "phases": {}}
     for name, values in sorted(phases.items()):
         ordered = sorted(values)
         result["phases"][name] = {
@@ -24,6 +30,135 @@ def summarize(path):
             "over_100ms": sum(value > 100 for value in values),
         }
     return result
+
+
+WINDOWS = {
+    "scan": ("refresh", "settled"),
+    "S1": ("launch", "firstTiles"),
+    "S2": ("scrollStart", "scrollEnd"),
+    "S4": ("favoriteStart", "favoriteEnd"),
+}
+
+
+def byte_metrics(calls, *, allow_empty=False):
+    if (not calls and not allow_empty) or not all(calls.values()):
+        raise ValueError("Missing FFI calls")
+    pairs = [pair for group in calls.values() for pair in group]
+    if any(len(pair) != 2 or any(type(n) is not int or n <= 0 for n in pair) for pair in pairs):
+        raise ValueError("Invalid FFI bytes")
+    return {
+        "ffi_calls": len(pairs),
+        "ffi_request_max_bytes": max((pair[0] for pair in pairs), default=0),
+        "ffi_response_max_bytes": max((pair[1] for pair in pairs), default=0),
+        "ffi_total_bytes": sum(map(sum, pairs)),
+    }
+
+
+def measurement(app, trace):
+    scenario = app["scenario"]
+    marks = app["marks"]
+    start, end = WINDOWS[scenario]
+    required = {
+        "launch",
+        "initialize",
+        "read",
+        "refresh",
+        "fullScan",
+        "persist",
+        "firstTiles",
+        "settled",
+        "end",
+        start,
+        end,
+    }
+    if not required <= marks.keys():
+        raise ValueError(f"Missing marks: {sorted(required - marks.keys())}")
+    times = {key: mark["time"] for key, mark in marks.items()}
+    order = ["launch", "initialize", "read", "refresh", "fullScan", "settled", "end"]
+    if scenario == "S4":
+        order[-1:] = [start, "persist", end, "end"]
+    else:
+        order.insert(5, "persist")
+    if scenario == "S2":
+        order[-1:] = [start, end, "end"]
+    if any(times[a] > times[b] for a, b in itertools.pairwise(order)):
+        raise ValueError("Invalid scenario timeline")
+    if not times["launch"] < times["firstTiles"] <= times["end"]:
+        raise ValueError("Missing first tiles")
+    events = trace["traceEvents"]
+    terminal = [e["ts"] for e in events if e["name"] == "galleryPerformanceEnd"]
+    if (
+        trace["droppedEvents"]
+        or {e["pid"] for e in events} != {app["processID"]}
+        or terminal != [app["finished"] * 1e6]
+        or times["end"] > app["finished"]
+    ):
+        raise ValueError("Incomplete trace")
+    window = [e for e in events if times[start] * 1e6 <= e["ts"] <= times[end] * 1e6]
+    phases = summarize_events(window)["phases"]
+    delay = phases.get("mainActorDelay")
+    if not delay:
+        raise ValueError("Missing main actor delay")
+    components = {
+        name: data["max_ms"]
+        for name, data in phases.items()
+        if name
+        in {
+            "nativeEffect",
+            "snapshotBridge",
+            "snapshotDecode",
+            "snapshotPrepare",
+            "resolve",
+            "publish",
+            "imageAuthority",
+        }
+    }
+    if scenario in ("S2", "S4"):
+        byte_metrics(app["setup"]["calls"])
+    metrics = {
+        "peak_phys_footprint_bytes": app["peakFootprint"],
+        "first_tiles_ms": (times["firstTiles"] - times["launch"]) * 1000,
+        "elapsed_ms": (times[end] - times[start]) * 1000,
+        "cpu_ms": (marks[end]["cpu"] - marks[start]["cpu"]) * 1000,
+        **{f"main_actor_{k}_ms": delay[f"{k}_ms"] for k in ("p50", "p95", "max")},
+        **{f"phys_footprint_{k}_bytes": v["footprint"] for k, v in marks.items()},
+        **byte_metrics(app["counters"]["calls"], allow_empty=scenario == "S2"),
+    }
+    commits = app["counters"]["commitMs"]
+    if scenario != "S2":
+        if not commits or any(not math.isfinite(ms) or ms < 0 for ms in commits):
+            raise ValueError("Missing or invalid FULL commit timing")
+        metrics["full_commit_ms"] = commits[-1]
+    if any(not math.isfinite(n) or n < 0 for n in metrics.values()) or any(
+        not 0 < mark["footprint"] <= app["peakFootprint"]
+        or not math.isfinite(mark["time"])
+        or not math.isfinite(mark["cpu"])
+        for mark in marks.values()
+    ):
+        raise ValueError("Invalid measurement")
+    return {
+        "metrics": metrics,
+        "limiter": max(components, key=components.get, default=None),
+        "phase_max_ms": components,
+        "os": app["operatingSystem"],
+        "pid": app["processID"],
+    }
+
+
+def distribution(rows):
+    keys = rows[0]["metrics"].keys()
+    if any(row["metrics"].keys() != keys for row in rows):
+        raise ValueError("Inconsistent metrics")
+    result = {}
+    for key in keys:
+        values = [row["metrics"][key] for row in rows]
+        result[key] = {
+            "median": median(values),
+            "min": min(values),
+            "max": max(values),
+            "spread": max(values) - min(values),
+        }
+    return {"runs": len(rows), "metrics": result, "limiters": [row["limiter"] for row in rows]}
 
 
 def main():

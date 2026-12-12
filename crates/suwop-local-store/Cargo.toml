@@ -20,6 +20,7 @@ tempfile = "3"
 workspace = true
 
 [features]
+perf = []
 test-support = ["suwop-core/test-support"]
 
 [[bin]]

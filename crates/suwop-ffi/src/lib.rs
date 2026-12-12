@@ -190,11 +190,16 @@ fn with_runtime<T>(
     }
 }
 
+#[cfg(any(feature = "perf", test))]
+static CALL_BYTES: Mutex<BTreeMap<u32, Vec<[usize; 2]>>> = Mutex::new(BTreeMap::new());
+
 /// # Safety
 /// `input` is null or a valid, NUL-terminated UTF-8 C string for the duration of the call.
 /// The returned allocation belongs to the caller and must be freed once with `suwop_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_char) -> *mut c_char {
+    #[cfg(feature = "perf")]
+    let request = std::sync::atomic::AtomicUsize::new(0);
     let result = catch_unwind(|| {
         let text = if input.is_null() {
             ""
@@ -204,6 +209,8 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
                 .to_str()
                 .map_err(|_| "Invalid UTF-8".to_owned())?
         };
+        #[cfg(feature = "perf")]
+        request.store(text.len(), Ordering::Relaxed);
         input_limits::admit_envelope(action, text.len())?;
         respond(handle, action, text)
     });
@@ -220,7 +227,35 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
         }
         Err(_) => json!({"error":BRIDGE_FAILURE}).to_string().into_bytes(),
     };
+    #[cfg(feature = "perf")]
+    if action != u32::MAX
+        && let Ok(mut calls) = CALL_BYTES.lock()
+    {
+        calls
+            .entry(action)
+            .or_default()
+            .push([request.load(Ordering::Relaxed), envelope.len()]);
+    }
     CString::new(envelope).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+#[test]
+fn call_bytes_are_only_recorded_in_perf_builds() -> Result<(), String> {
+    let action = u32::MAX - 1;
+    // SAFETY: the literal is a live C string and the response is freed once.
+    let length = unsafe {
+        let reply = suwop_call(0, action, c"null".as_ptr());
+        assert!(!reply.is_null());
+        let length = CStr::from_ptr(reply).to_bytes().len();
+        suwop_free(reply);
+        length
+    };
+    let calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;
+    assert_eq!(
+        calls.get(&action),
+        cfg!(feature = "perf").then_some(&vec![[4, length]])
+    );
+    Ok(())
 }
 /// Wraps already-serialized JSON without decoding it again. Large library views stay
 /// one serde pass instead of serialize, parse into `Value` and serialize again.
@@ -241,6 +276,15 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
     let value = match action {
         #[cfg(feature = "perf")]
         246 => catalog_perf::run(input)?,
+        #[cfg(feature = "perf")]
+        u32::MAX => {
+            let mut calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;
+            return serde_json::to_vec(&json!({
+                "calls": std::mem::take(&mut *calls),
+                "commitMs": suwop_local_store::Store::take_commit_ms()
+            }))
+            .map_err(|_| BRIDGE_FAILURE.to_owned().into());
+        }
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
         3..=15 | 20..=24 | 26 | 27 => execute(action, input)?,

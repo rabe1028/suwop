@@ -6,12 +6,30 @@ if command -v mise > /dev/null; then PATH="$(mise bin-paths | tr '\n' ':')$PATH"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_TARGET_DIR="$PWD/target"
 
+DEVICE=""
+CATALOG=""
+RUNS=1
+SELF_DRIVEN=0
 SIZES=(10000 100000)
-if [[ $# == 1 && ( "$1" == 10000 || "$1" == 100000 ) ]]; then
-    SIZES=("$1")
-elif [[ $# != 0 ]]; then
-    echo 'Usage: gallery-performance.sh [10000|100000]' >&2
+usage() {
+    echo 'Usage: gallery-performance.sh [--device UDID] [--catalog PATH] [--runs N] [10000|100000]' >&2
     exit 2
+}
+while (( $# )); do
+    case "$1" in
+        --device) DEVICE=${2:?Missing device}; SELF_DRIVEN=1; shift ;;
+        --catalog) CATALOG=${2:?Missing catalog}; SELF_DRIVEN=1; shift ;;
+        --runs) RUNS=${2:?Missing run count}; SELF_DRIVEN=1; shift ;;
+        10000|100000) SIZES=("$1") ;;
+        *) usage ;;
+    esac
+    shift
+done
+[[ "$RUNS" =~ ^[1-9][0-9]*$ ]] || usage
+[[ -z "$CATALOG" || ( -f "$CATALOG" && ${#SIZES[@]} == 1 ) ]] || usage
+if [[ -n "$DEVICE" ]]; then
+    : "${SUWOP_SIGN_IDENTITY:?Set signing identity}" "${SUWOP_SIGN_PROFILE:?Set provisioning profile path}"
+    [[ -f "$SUWOP_SIGN_PROFILE" ]] || usage
 fi
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
     echo 'Gallery performance requires an Apple Silicon Mac.' >&2
@@ -86,26 +104,44 @@ collect_app_evidence() {
 }
 
 xcodebuild -version > "$ARTIFACTS/xcode.txt"
-EXPECTED_XCODE="$(printf 'Xcode %s\nBuild version %s' "$(config xcode)" "$(config xcode_build)")"
-if [[ "$(cat "$ARTIFACTS/xcode.txt")" != "$EXPECTED_XCODE" ]]; then
-    echo 'Select the Xcode pinned in VRT/environment.json with DEVELOPER_DIR.' >&2
-    exit 1
+perf() { uv run --no-project python -m scripts.perf.gallery_performance "$@"; }
+TARGET=aarch64-apple-ios-sim
+SDK=iphonesimulator
+if [[ -n "$DEVICE" ]]; then
+    TARGET=aarch64-apple-ios
+    SDK=iphoneos
+    perf begin-device "$ARTIFACTS"
+else
+    EXPECTED_XCODE="$(printf 'Xcode %s\nBuild version %s' "$(config xcode)" "$(config xcode_build)")"
+    if [[ "$(cat "$ARTIFACTS/xcode.txt")" != "$EXPECTED_XCODE" ]]; then
+        echo 'Select the Xcode pinned in VRT/environment.json with DEVELOPER_DIR.' >&2
+        exit 1
+    fi
+    xcrun simctl list runtimes --json > "$ARTIFACTS/runtimes.json"
+    uv run --no-project python -m scripts.perf.gallery_performance begin "$ARTIFACTS"
 fi
-xcrun simctl list runtimes --json > "$ARTIFACTS/runtimes.json"
-uv run --no-project python -m scripts.perf.gallery_performance begin "$ARTIFACTS"
 if [[ -e "$CORE" || -L "$CORE" ]]; then
     PRIOR_CORE="$ARTIFACTS/prior-rust-core.xcframework"
     mv "$CORE" "$PRIOR_CORE"
 fi
 CORE_BUILD_STARTED=1
-stage rust bash scripts/apple/build-rust-apple.sh --simulator-release
+mkdir -p Generated/RustHeaders/CSuwop
+cp Sources/CSuwop/include/{module.modulemap,suwop.h} Generated/RustHeaders/CSuwop/
+SDKROOT="$(xcrun --sdk "$SDK" --show-sdk-path)"
+stage rust env SDKROOT="$SDKROOT" IPHONEOS_DEPLOYMENT_TARGET=27.0 cargo build -p suwop-ffi \
+    --features perf --target "$TARGET" --locked --release --offline
+stage package xcodebuild -create-xcframework -library "target/$TARGET/release/libsuwop_ffi.a" \
+    -headers Generated/RustHeaders -output "$CORE"
 stage project xcodegen generate
-
-UDID="$(xcrun simctl create "Suwop Gallery Performance $(basename "$ARTIFACTS")" "$(config device)" "$(config runtime)")"
-printf '%s\n' "$UDID" > "$ARTIFACTS/simulator.txt"
+DESTINATION=generic/platform=iOS
+if [[ -z "$DEVICE" ]]; then
+    UDID="$(xcrun simctl create "Suwop Gallery Performance $(basename "$ARTIFACTS")" "$(config device)" "$(config runtime)")"
+    printf '%s\n' "$UDID" > "$ARTIFACTS/simulator.txt"
+    DESTINATION="platform=iOS Simulator,id=$UDID"
+fi
 ARGS=(
     -project Suwop.xcodeproj -scheme SuwopGalleryPerformance -configuration Release
-    -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$ARTIFACTS/build"
+    -destination "$DESTINATION" -derivedDataPath "$ARTIFACTS/build"
     -clonedSourcePackagesDirPath "$ARTIFACTS/build/SourcePackages" -disableAutomaticPackageResolution
     CODE_SIGNING_ALLOWED=NO
 )
@@ -114,6 +150,81 @@ TEST_ARGS=(
     -testLanguage ja -testRegion JP
 )
 xcodebuild "${ARGS[@]}" -showBuildSettings -json > "$ARTIFACTS/build-settings.json"
+if [[ "$SELF_DRIVEN" == 1 ]]; then
+    stage build xcodebuild "${ARGS[@]}" build
+    BUNDLE=jp.rabe1028.suwop.gallery-performance
+    APP="$ARTIFACTS/build/Build/Products/Release-$SDK/SuwopGalleryPerformanceHost.app"
+    if [[ -n "$DEVICE" ]]; then
+        cp "$SUWOP_SIGN_PROFILE" "$APP/embedded.mobileprovision"
+        security cms -D -i "$SUWOP_SIGN_PROFILE" | perf entitlements "$ARTIFACTS/signing.plist" "$BUNDLE"
+        for item in "$APP"/Frameworks/*; do
+            if [[ -e "$item" ]]; then codesign --force --sign "$SUWOP_SIGN_IDENTITY" --timestamp=none "$item"; fi
+        done
+        codesign --force --sign "$SUWOP_SIGN_IDENTITY" --timestamp=none --entitlements "$ARTIFACTS/signing.plist" "$APP"
+        codesign --verify --deep --strict "$APP"
+        stage install xcrun devicectl device install app --device "$DEVICE" "$APP"
+        DOMAIN=(--device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE")
+    else
+        stage boot xcrun simctl bootstatus "$UDID" -b
+        stage install xcrun simctl install "$UDID" "$APP"
+        CONTAINER="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)"
+    fi
+
+    copy_report() {
+        local file=$1
+        if [[ -n "$DEVICE" ]]; then
+            xcrun devicectl device copy from "${DOMAIN[@]}" --source "$REMOTE/$file" --destination "$CASE/$file"
+        else
+            cp "$CONTAINER/$REMOTE/$file" "$CASE/$file"
+        fi
+    }
+
+    for count in "${SIZES[@]}"; do
+        for ((iteration=1; iteration<=RUNS; iteration++)); do
+            RUN="$(uuidgen)"
+            PREFIX="$count/$iteration"
+            mkdir -p "$ARTIFACTS/$PREFIX"
+            echo "$RUN" > "$ARTIFACTS/$PREFIX/run.txt"
+            IMPORT=0
+            SCENARIOS=(scan S1 S2 S4)
+            if [[ -n "$CATALOG" ]]; then
+                IMPORT=1
+                SCENARIOS=(S1 S2 S4)
+                if [[ -n "$DEVICE" ]]; then
+                    stage "$PREFIX/upload" xcrun devicectl device copy to "${DOMAIN[@]}" \
+                        --source "$CATALOG" --destination "Documents/$RUN.sqlite3"
+                else
+                    cp "$CATALOG" "$CONTAINER/Documents/$RUN.sqlite3"
+                fi
+            fi
+            for scenario in "${SCENARIOS[@]}"; do
+                CASE="$ARTIFACTS/$PREFIX/$scenario"
+                REMOTE="Documents/$RUN/$scenario"
+                mkdir "$CASE"
+                if [[ -n "$DEVICE" ]]; then
+                    stage "$PREFIX/$scenario/launch" env DEVICECTL_CHILD_SUWOP_BENCH_PHOTOS="$count" \
+                        DEVICECTL_CHILD_SUWOP_BENCH_SCENARIO="$scenario" DEVICECTL_CHILD_SUWOP_BENCH_RUN="$RUN" \
+                        DEVICECTL_CHILD_SUWOP_BENCH_IMPORT="$IMPORT" xcrun devicectl device process launch \
+                        --device "$DEVICE" --terminate-existing "$BUNDLE"
+                else
+                    stage "$PREFIX/$scenario/launch" env SIMCTL_CHILD_SUWOP_BENCH_PHOTOS="$count" \
+                        SIMCTL_CHILD_SUWOP_BENCH_SCENARIO="$scenario" SIMCTL_CHILD_SUWOP_BENCH_RUN="$RUN" \
+                        SIMCTL_CHILD_SUWOP_BENCH_IMPORT="$IMPORT" xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE"
+                fi
+                IMPORT=0
+                deadline=$((SECONDS + 1800))
+                until copy_report app.json > "$CASE/poll.log" 2>&1 && [[ -s "$CASE/app.json" ]]; do
+                    if (( SECONDS >= deadline )); then echo "Timed out waiting for $scenario" >&2; exit 1; fi
+                    sleep 2
+                done
+                copy_report trace.json > "$CASE/copy.log" 2>&1
+                perf measure "$CASE" "$count" "$RUN"
+            done
+        done
+    done
+    perf aggregate "$ARTIFACTS" "$RUNS" "$CATALOG" "${SIZES[@]}"
+    exit 0
+fi
 stage build xcodebuild "${ARGS[@]}" build-for-testing
 stage boot xcrun simctl bootstatus "$UDID" -b
 RUN_STATUS=0

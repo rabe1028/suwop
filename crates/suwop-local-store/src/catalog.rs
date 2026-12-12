@@ -27,6 +27,9 @@ pub struct Store {
     pub(crate) root: PathBuf,
     pub(crate) db: Connection,
 }
+#[cfg(feature = "perf")]
+static COMMIT_MS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
+
 impl Store {
     #[cfg(feature = "test-support")]
     pub fn read_v6(path: &Path) -> Result<SavedLibrary> {
@@ -41,6 +44,14 @@ impl Store {
         }
         let (journal, _) = current(&tx)?.ok_or("Missing catalog state")?;
         catalog_rows::read(&tx, &journal)
+    }
+
+    #[cfg(feature = "perf")]
+    #[must_use]
+    pub fn take_commit_ms() -> Vec<f64> {
+        COMMIT_MS
+            .lock()
+            .map_or_else(|_| Vec::new(), |mut samples| std::mem::take(&mut *samples))
     }
 
     pub fn open(root: &Path) -> Result<Self> {
@@ -264,7 +275,13 @@ impl Store {
             super::jobs::enqueue_changed(&tx, &changed_ids)?;
         }
         super::jobs::reopen_ready_generations(&tx)?;
+        #[cfg(feature = "perf")]
+        let start = std::time::Instant::now();
         tx.commit().map_err(io_error)?;
+        #[cfg(feature = "perf")]
+        if let Ok(mut samples) = COMMIT_MS.lock() {
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
         Ok(true)
     }
 }

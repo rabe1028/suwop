@@ -171,7 +171,9 @@ struct PhotoTile: View {
                         width: geometry.size.width,
                         height: geometry.size.height
                     ).clipped()
-                    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+                    #if SUWOP_GALLERY_PERFORMANCE
+                        .onAppear { GalleryTiles.appeared(photo.id) }
+                    #elseif SUWOP_VRT
                         .onAppear { thumbnailObservation?(.raster(photo.id, true)) }
                         .onDisappear { thumbnailObservation?(.raster(photo.id, false)) }
                     #endif

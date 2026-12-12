@@ -5,11 +5,13 @@ import json
 import math
 import os
 import platform
+import plistlib
 import shutil
 import sys
 from pathlib import Path
 
 from scripts.lib.verify import capture, fingerprint, write_report
+from scripts.perf.performance_report import WINDOWS, byte_metrics, distribution, measurement
 from scripts.vrt.vrt import CONFIG, ROOT
 
 ATTACHMENTS = {
@@ -57,6 +59,19 @@ def begin(directory):
     )
     if not is_pinned:
         raise ValueError("Pinned iOS Simulator runtime is unavailable")
+    record_environment(
+        directory,
+        {
+            "platform": "simulator",
+            "simulator_runtime": CONFIG["runtime"],
+            "simulator_version": runtime["version"],
+            "simulator_build": runtime["buildversion"],
+            "simulator_device_type": CONFIG["device"],
+        },
+    )
+
+
+def record_environment(directory, destination):
     write_report(
         directory / "environment.json",
         {
@@ -67,10 +82,7 @@ def begin(directory):
             "host_os": capture(["/usr/bin/sw_vers"], ROOT).splitlines(),
             "host_architecture": platform.machine(),
             "host_memory_bytes": int(capture(["/usr/sbin/sysctl", "-n", "hw.memsize"], ROOT)),
-            "simulator_runtime": CONFIG["runtime"],
-            "simulator_version": runtime["version"],
-            "simulator_build": runtime["buildversion"],
-            "simulator_device_type": CONFIG["device"],
+            **destination,
             "xcode": (directory / "xcode.txt").read_text().splitlines(),
             "rustc": capture(["rustc", "-vV"], ROOT).splitlines(),
             "rust_profile_overrides": {
@@ -249,6 +261,10 @@ def scenario(directory):
         "test": test,
         "first_published_photos": app["firstPublishedPhotos"],
         "elapsed_ms": times(app, ui, trace["traceEvents"]),
+        "peak_phys_footprint_bytes": app["peakFootprint"],
+        "first_tiles_ms": (app["marks"]["firstTiles"]["time"] - app["marks"]["launch"]["time"])
+        * 1000,
+        **byte_metrics(app["counters"]["calls"]),
         "app_peak_resident_bytes": app["peakResidentBytes"],
         "main_actor_delay": phases["mainActorDelay"],
         "display_callback_intervals": phases["displayCallbackInterval"],
@@ -289,11 +305,86 @@ def finish(directory, sizes):
     )
 
 
+def entitlements(path, bundle):
+    profile = plistlib.loads(sys.stdin.buffer.read())
+    allowed = profile["Entitlements"]
+    prefix = profile["ApplicationIdentifierPrefix"][0] + "."
+    identifier = prefix + bundle
+    pattern = allowed["application-identifier"]
+    if pattern != identifier and not (
+        pattern.endswith("*") and identifier.startswith(pattern[:-1])
+    ):
+        raise ValueError("Profile does not authorize the gallery host")
+    signed = {
+        "application-identifier": identifier,
+        "com.apple.developer.team-identifier": profile["TeamIdentifier"][0],
+        "get-task-allow": allowed.get("get-task-allow", False),
+    }
+    path.write_bytes(plistlib.dumps(signed))
+
+
+def measure(directory, count, run):
+    app = read(directory / "app.json")
+    if (app["requestedPhotos"], app["scenario"], app["run"]) != (int(count), directory.name, run):
+        raise ValueError("Unexpected host report")
+    result = measurement(app, read(directory / "trace.json"))
+    write_report(directory / "case-report.json", result)
+
+
+def aggregate(directory, runs, catalog, *sizes):
+    environment = read(directory / "environment.json")
+    if environment["source_sha256"] != fingerprint(ROOT):
+        raise ValueError("Source changed during the run")
+    device = environment["platform"] == "device"
+    target = "aarch64-apple-ios" if device else RUST_TARGET
+    settings = next(
+        item["buildSettings"]
+        for item in read(directory / "build-settings.json")
+        if item["target"] == "SuwopGalleryPerformanceHost"
+    )
+    results = {}
+    systems = set()
+    for size in sizes:
+        results[size] = {}
+        for scenario_name in WINDOWS:
+            if catalog and scenario_name == "scan":
+                continue
+            rows = [
+                read(directory / size / str(index) / scenario_name / "case-report.json")
+                for index in range(1, int(runs) + 1)
+            ]
+            systems.update(row["os"] for row in rows)
+            results[size][scenario_name] = distribution(rows)
+    if len(systems) != 1:
+        raise ValueError("Inconsistent app OS")
+    write_report(
+        directory / "report.json",
+        {
+            "environment": environment,
+            "app_os": systems.pop(),
+            "app_executable_sha256": sha256(
+                Path(settings["TARGET_BUILD_DIR"]) / settings["EXECUTABLE_PATH"]
+            ),
+            "rust_archive_sha256": sha256(ROOT / f"target/{target}/release/libsuwop_ffi.a"),
+            "catalog_sha256": sha256(Path(catalog)) if catalog else None,
+            "scenarios": results,
+        },
+    )
+
+
 if __name__ == "__main__":
     try:
         action, path, *arguments = sys.argv[1:]
         if action == "simulator-state" and not arguments:
             simulator_state(path, json.load(sys.stdin))
+        elif action == "entitlements":
+            entitlements(Path(path), *arguments)
+        elif action == "begin-device":
+            record_environment(Path(path), {"platform": "device"})
+        elif action == "measure":
+            measure(Path(path), *arguments)
+        elif action == "aggregate":
+            aggregate(Path(path), *arguments)
         elif action == "begin" and not arguments:
             begin(Path(path))
         elif action == "check" and not arguments:

@@ -21,7 +21,7 @@ md-5.workspace = true
 workspace = true
 
 [features]
-perf = ["suwop-core/test-support", "dep:suwop-catalog"]
+perf = ["suwop-local-store/perf", "suwop-core/test-support", "dep:suwop-catalog"]
 test-support = ["perf"]
 
 [dependencies.suwop-catalog]

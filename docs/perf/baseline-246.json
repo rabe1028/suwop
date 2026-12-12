@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Suwop #246 gallery baseline",
+  "type": "object",
+  "required": ["environment", "app_os", "app_executable_sha256", "rust_archive_sha256", "catalog_sha256", "scenarios"],
+  "properties": {
+    "environment": { "type": "object", "required": ["head", "source_sha256", "platform", "xcode"] },
+    "app_os": { "type": "string" },
+    "app_executable_sha256": { "type": "string" },
+    "rust_archive_sha256": { "type": "string" },
+    "catalog_sha256": { "type": ["string", "null"] },
+    "scenarios": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["10000", "100000"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["S1", "S2", "S4"],
+        "propertyNames": { "enum": ["scan", "S1", "S2", "S4"] },
+        "additionalProperties": { "$ref": "#/$defs/scenario" }
+      }
+    }
+  },
+  "$defs": {
+    "scenario": {
+      "type": "object",
+      "required": ["runs", "limiters", "metrics"],
+      "properties": {
+        "runs": { "type": "integer", "minimum": 5 },
+        "limiters": {
+          "description": "Longest observed component by maximum duration per run, null when unobserved",
+          "type": "array",
+          "items": { "type": ["string", "null"] }
+        },
+        "metrics": {
+          "type": "object",
+          "required": [
+            "peak_phys_footprint_bytes", "phys_footprint_firstTiles_bytes", "first_tiles_ms",
+            "elapsed_ms", "cpu_ms", "main_actor_p50_ms", "main_actor_p95_ms", "main_actor_max_ms",
+            "ffi_calls", "ffi_request_max_bytes", "ffi_response_max_bytes", "ffi_total_bytes"
+          ],
+          "description": "full_commit_ms measures the final catalog save COMMIT in scan, S1 and S4. Raw app.json retains all commit samples and [request, response] byte pairs by FFI action.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["median", "min", "max", "spread"],
+            "description": "Spread is max minus min",
+            "additionalProperties": { "type": "number", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}
