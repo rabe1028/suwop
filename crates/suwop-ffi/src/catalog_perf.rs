@@ -42,6 +42,12 @@ pub fn run(input: &str) -> Result<Value, String> {
 }
 fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
     let mut library = synthetic::generate(246, n);
+    for snapshot in &mut library.snapshots {
+        for (i, a) in snapshot.assets.iter_mut().enumerate() {
+            a.latitude = Some(35. + f64::from(u32::try_from(i % 1000)?) / 100.);
+            a.longitude = Some(139.);
+        }
+    }
     let baseline = footprint()?;
     let (stop, sampler) = std::sync::mpsc::channel::<()>();
     let monitor = std::thread::spawn(move || -> Result<u64, String> {
@@ -123,12 +129,16 @@ fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
     drop(stop);
     let peak = monitor.join().map_err(|_| "FOOTPRINT_UNAVAILABLE")??;
     let (stage, recovery) = stage_metrics(&c, &library)?;
+    let mut result = crate::query::metrics(&c, &library.snapshots[0].assets)?;
     drop(library);
     times.sort_by(f64::total_cmp);
     let (integrity, rebuild) = c.read(|tx| Ok((tx.integrity_check()?, tx.matches_rebuild()?)))?;
-    Ok(
-        json!({"assets":n,"stage_p95_ms":stage,"recover_open_ms":recovery,"ingest_s":ingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild}),
-    )
+    let base = json!({"assets":n,"stage_p95_ms":stage,"recover_open_ms":recovery,"ingest_s":ingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild});
+    result
+        .as_object_mut()
+        .ok_or("Invalid report")?
+        .extend(base.as_object().ok_or("Invalid report")?.clone());
+    Ok(result)
 }
 
 fn stage_metrics(

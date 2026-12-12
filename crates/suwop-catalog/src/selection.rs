@@ -45,3 +45,72 @@ impl WriteTx<'_> {
         Ok(())
     }
 }
+use crate::{
+    ReadTx, StoreError,
+    browse::{Browse, Seek},
+};
+impl ReadTx<'_> {
+    pub fn selection_counts(&self, open: bool) -> Result<(u32, u32)> {
+        Ok(self.db.query_row("SELECT count(DISTINCT a.photo_id),count(*) FROM selection x JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE a.eligible AND a.operate_blocks=0 AND (? OR s.provider<>0)",[open],|r|Ok((r.get(0)?,r.get(1)?)))?)
+    }
+}
+impl WriteTx<'_> {
+    pub fn clear_selection(&mut self) -> Result<()> {
+        if self.db.execute("DELETE FROM selection", [])? != 0 {
+            self.changes.selection_writes += 1;
+        }
+        Ok(())
+    }
+    pub fn select_photos(&mut self, ids: &[i64], selected: bool) -> Result<()> {
+        if ids.len() > 512 {
+            return Err(StoreError::Invalid);
+        }
+        for &id in ids {
+            if selected {
+                self.add_selection(id)?;
+            } else {
+                self.db.execute("DELETE FROM selection WHERE asset_pk IN (SELECT pk FROM asset WHERE photo_id=?)",[id])?;
+            }
+            self.changes.selection_writes += 1;
+        }
+        Ok(())
+    }
+    fn add_selection(&self, id: i64) -> Result<()> {
+        self.db.prepare_cached("INSERT OR IGNORE INTO selection SELECT a.pk FROM asset a WHERE a.photo_id=?1 AND NOT EXISTS(SELECT 1 FROM asset b JOIN scope s ON s.id=b.scope_id WHERE b.photo_id=?1 AND (NOT b.eligible OR b.operate_blocks<>0 OR b.duplicate_in_scan OR (s.provider=0 AND NOT ?2)))")?.execute(rusqlite::params![id,self.apple_ok])?;
+        Ok(())
+    }
+    pub fn select_window(
+        &mut self,
+        make: impl for<'a> FnOnce(&'a ReadTx<'a>) -> Result<Browse<'a>>,
+        range: Option<(&Seek, &Seek)>,
+    ) -> Result<()> {
+        let read = self.read();
+        let view = make(&read)?;
+        let mut error = None;
+        let mut started = false;
+        let mut finished = false;
+
+        view.visit(range.map(|v| v.0), true, |_, seek| {
+            if let Some((from, to)) = range {
+                if !started && (from.id, from.ordinal) != (seek.id, seek.ordinal) {
+                    return false;
+                }
+                started = true;
+                finished = (to.id, to.ordinal) == (seek.id, seek.ordinal);
+            }
+            if let Err(e) = self.add_selection(seek.id) {
+                error = Some(e);
+                return false;
+            }
+            !finished
+        })?;
+        if let Some(e) = error {
+            return Err(e);
+        }
+        if range.is_some() && !finished {
+            return Err(StoreError::Stale);
+        }
+        self.changes.selection_writes += 1;
+        Ok(())
+    }
+}

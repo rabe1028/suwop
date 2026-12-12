@@ -1,0 +1,69 @@
+use super::{
+    GalleryDestinationKey, Provider, ReadTx, Result, ScopeCount, SessionSnapshot, bounded,
+};
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashSummary {}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashCounts {
+    pub scopes: Vec<ScopeCount>,
+    pub pending: u32,
+    pub pending_apple: u32,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashPage {
+    pub scope: GalleryDestinationKey,
+    pub after: Option<i64>,
+    pub limit: u32,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashRow {
+    pub ordinal: i64,
+    pub item: crate::trash::TrashItem,
+}
+impl TrashSummary {
+    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<TrashCounts> {
+        use suwop_catalog::journal::JournalFamily;
+        Ok(TrashCounts {
+            scopes: tx
+                .trash_counts(s.apple_ok)?
+                .into_iter()
+                .map(|(provider, scope, count)| ScopeCount {
+                    key: GalleryDestinationKey { provider, scope },
+                    count,
+                })
+                .collect(),
+            pending: tx.history_count(JournalFamily::Trash)?,
+            pending_apple: if s.apple_ok {
+                tx.history_count(JournalFamily::AppleTrash)?
+            } else {
+                0
+            },
+        })
+    }
+}
+impl TrashPage {
+    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<Vec<TrashRow>> {
+        bounded(self.limit, 200)?;
+        if !s.apple_ok && self.scope.provider == Provider::Apple {
+            return Ok(vec![]);
+        }
+        Ok(tx
+            .trash_rows(
+                self.scope.provider,
+                &self.scope.scope,
+                self.after,
+                self.limit,
+            )?
+            .into_iter()
+            .map(|(ordinal, item)| TrashRow { ordinal, item })
+            .collect())
+    }
+}

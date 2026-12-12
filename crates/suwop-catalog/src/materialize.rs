@@ -297,7 +297,7 @@ impl Inventory {
             .map(|(g, merged)| self.photo(&g.assets, merged, zone))
             .collect()
     }
-    fn photo(&self, group: &[StoredAsset], merged: bool, zone: Tz) -> Photo {
+    pub(crate) fn photo(&self, group: &[StoredAsset], merged: bool, zone: Tz) -> Photo {
         let preview = group
             .iter()
             .min_by_key(|a| {

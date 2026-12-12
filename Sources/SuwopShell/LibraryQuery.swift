@@ -40,14 +40,15 @@ public final class LibraryQuery: WindowReading {
         _ kind: UInt32, _ input: some Encodable & Sendable
     ) async throws -> Value {
         try await submit { handle in
-            let data = try JSONEncoder().encode(input)
+            let data = try Wire.encoder().encode(input)
             var length = 0
             let output = data.withUnsafeBytes { bytes in
                 suwop_query(handle, kind, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &length)
             }
             guard let output else { throw SuwopError("写真一覧を取得できません。") }
             defer { suwop_query_free(output, length) }
-            let reply = try JSONDecoder().decode(Reply<Value>.self, from: Data(bytes: output, count: length))
+            guard length <= 256 * 1024 else { throw SuwopError("写真一覧を取得できません。") }
+            let reply = try Wire.decoder().decode(Reply<Value>.self, from: Data(bytes: output, count: length))
             guard let value = reply.value else { throw SuwopError("写真一覧を取得できません。") }
             return value
         }
@@ -77,13 +78,81 @@ public final class LibraryQuery: WindowReading {
         try await read(6, request)
     }
 
+    public func photoDetail(_ request: PhotoDetail) async throws -> PhotoInfo {
+        try await read(7, request)
+    }
+
+    public func viewerPage(_ request: ViewerPage) async throws -> ViewerItems {
+        try await read(8, request)
+    }
+
+    public func albums(_ request: Albums) async throws -> [AlbumSummary] {
+        try await read(9, request)
+    }
+
+    public func semanticHits(_ request: SemanticHits) async throws -> [SemanticHit] {
+        try await read(10, request)
+    }
+
+    public func selectionSummary() async throws -> SelectionCounts {
+        try await read(11, [String: String]())
+    }
+
+    public func transferTargets() async throws -> [TransferTarget] {
+        try await read(12, [String: String]())
+    }
+
+    public func receipts(_ request: Receipts) async throws -> [ReceiptSummary] {
+        try await read(13, request)
+    }
+
+    public func receiptDetail(_ request: ReceiptDetail) async throws -> ReceiptInfo {
+        try await read(14, request)
+    }
+
+    public func journalPage(_ request: JournalPage) async throws -> [JournalEntry] {
+        try await read(15, request)
+    }
+
+    public func trashSummary() async throws -> TrashCounts {
+        try await read(16, [String: String]())
+    }
+
+    public func trashPage(_ request: TrashPage) async throws -> [TrashRow] {
+        try await read(17, request)
+    }
+
+    public func organizationPlaces(_ request: OrganizationPlaces) async throws -> [RecordGroupSummary] {
+        try await read(18, request)
+    }
+
+    public func organizationDuplicates(_ request: OrganizationDuplicates) async throws -> [RecordGroupSummary] {
+        try await read(19, request)
+    }
+
+    public func organizationRecollections(_ request: OrganizationRecollections) async throws -> [RecordGroupSummary] {
+        try await read(20, request)
+    }
+
+    public func organizationRecords(_ request: OrganizationRecords) async throws -> [RecordEntry] {
+        try await read(21, request)
+    }
+
+    public func librarySummary() async throws -> LibraryInfo {
+        try await read(22, [String: String]())
+    }
+
+    public func assetRecord(_ request: AssetRecord) async throws -> AssetReply {
+        try await read(23, request)
+    }
+
     public func fixtureCommand(_ action: UInt32, input: String) async throws -> Int64 {
         try await submit { handle in
             guard [247, 248].contains(action), let output = input.withCString({ suwop_call(handle, action, $0) }) else {
                 throw SuwopError("測定を開始できません。")
             }
             defer { suwop_free(output) }
-            let reply = try JSONDecoder().decode(Reply<Bool>.self, from: Data(String(cString: output).utf8))
+            let reply = try Wire.decoder().decode(Reply<Bool>.self, from: Data(String(cString: output).utf8))
             guard reply.value == true, let seq = reply.catalogSeq else { throw SuwopError("測定に失敗しました。") }
             return seq
         }

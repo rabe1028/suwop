@@ -52,6 +52,8 @@ impl OriginalMatchFilter {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::query::WindowSource>,
     pub query: String,
     pub filter: PhotoFilter,
     pub sort: PhotoSort,

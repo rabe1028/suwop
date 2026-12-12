@@ -55,18 +55,24 @@ impl<'a> PreviewAccess<'a> {
         library: &'a PublishedLibrary,
         session: Option<&Session>,
     ) -> Self {
+        Self::for_roster(library, session.map(|v| (v.scope.as_str(), &v.version)))
+    }
+    pub(crate) fn for_roster(
+        library: &'a PublishedLibrary,
+        session: Option<(&str, &crate::immich::Version)>,
+    ) -> Self {
         let mut versions: BTreeMap<_, _> = library
             .immich_connections
             .iter()
             .map(|c| (c.scope.clone(), c.version.description()))
             .collect();
         if let Some(session) = session {
-            versions.insert(session.scope.clone(), session.version.description());
+            versions.insert(session.0.to_owned(), session.1.description());
         }
         let usable = |snapshot: &LibrarySnapshot| match snapshot.provider {
             Provider::Apple => snapshot.scope == library.apple_scope,
             Provider::Immich => {
-                session.is_some_and(|s| s.scope == snapshot.scope)
+                session.is_some_and(|s| s.0 == snapshot.scope)
                     || library
                         .immich_connections
                         .iter()

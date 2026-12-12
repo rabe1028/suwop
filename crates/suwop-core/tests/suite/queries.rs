@@ -1,0 +1,608 @@
+use suwop_catalog::{CommitError, Upsert, fixture::CatalogFixture};
+use suwop_core::{
+    albums::{AlbumKey, AlbumPermissions},
+    browser::{BrowserOptions, GalleryDestinationKey, PhotoFilter},
+    domain::{Provider, ScanAccess},
+    query::*,
+    session::SessionSnapshot,
+    synthetic,
+};
+type Test = Result<(), Box<dyn std::error::Error>>;
+fn session() -> SessionSnapshot {
+    SessionSnapshot {
+        current: 7,
+        full: 7,
+        ready: true,
+        apple_ok: true,
+        ..Default::default()
+    }
+}
+fn album_key() -> AlbumKey {
+    AlbumKey {
+        provider: Provider::Apple,
+        scope: "apple".into(),
+        album_id: "a".into(),
+    }
+}
+fn album_spec(picker: bool) -> BrowserOptions {
+    BrowserOptions {
+        source: Some(if picker {
+            WindowSource::AlbumCandidates(album_key())
+        } else {
+            WindowSource::Album(album_key())
+        }),
+        ..Default::default()
+    }
+}
+fn page(c: &Catalog, s: &SessionSnapshot, spec: BrowserOptions) -> Result<TilePage, StoreError> {
+    c.snapshot(|tx, seq| {
+        let grouping = Grouping::All;
+        let layout = GalleryLayout {
+            spec: spec.clone(),
+            grouping,
+        }
+        .read(tx, s, seq.0)?;
+        let sections = DateSections {
+            spec: spec.clone(),
+            grouping,
+            limit: 1,
+            after: None,
+        }
+        .read(tx, s, seq.0)?;
+        let Some(first) = sections.sections.first() else {
+            assert_eq!(layout.total, 0);
+            return Ok(TilePage {
+                seq: seq.0,
+                tiles: vec![],
+            });
+        };
+        let rows = GalleryPage {
+            spec,
+            grouping,
+            anchor: first.start.clone(),
+            section: None,
+            skip: 0,
+            limit: 512,
+        }
+        .read(tx, s, seq.0)?;
+        assert_eq!(rows.tiles.len(), layout.total as usize);
+        Ok(rows)
+    })
+}
+#[test]
+fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
+    let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
+    snapshot.assets.truncate(4);
+    let mut copy = snapshot.assets[0].clone();
+    copy.key = snapshot.assets[2].key.clone();
+    snapshot.assets[2] = copy.clone();
+    let ids: Vec<_> = snapshot
+        .assets
+        .iter()
+        .map(|a| a.key.asset_id.clone())
+        .collect();
+    let c = CatalogFixture::new().snapshot(snapshot).build()?;
+    c.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &Vec::<String>::new())?;
+        let album = tx.put_album(
+            scope,
+            "a",
+            0,
+            "One",
+            &AlbumPermissions {
+                add: true,
+                ..Default::default()
+            },
+        )?;
+        tx.put_members(album, 0, &[ids[1].clone(), ids[0].clone()])?;
+        tx.seed_hits(4)
+    })?;
+    let s = session();
+    let rows = page(&c, &s, album_spec(true))?;
+    assert_eq!(rows.tiles.len(), 2);
+    assert!(
+        rows.tiles
+            .iter()
+            .any(|t| t.candidate.as_ref() == Some(&copy.key))
+    );
+    assert!(
+        page(
+            &c,
+            &SessionSnapshot {
+                full: 0,
+                ..session()
+            },
+            album_spec(true)
+        )?
+        .tiles
+        .is_empty()
+    );
+    let seq = c.seq().0;
+    c.write(|tx| tx.put_members(1, 2, &ids[2..3]))?;
+    assert!(matches!(
+        SelectionWrite::SelectAll {
+            spec: album_spec(true),
+            seq
+        }
+        .apply(&c, &s),
+        Err(CommitError::Rejected(StoreError::Stale))
+    ));
+    let rows = page(&c, &s, album_spec(false))?;
+    assert_eq!(rows.tiles.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(page(&c, &s, album_spec(true))?.tiles.len(), 1);
+    c.read(|tx| {
+        let albums = Albums {
+            after: None,
+            limit: 200,
+        }
+        .read(tx, &s, 0)?;
+        assert_eq!(
+            (albums[0].visible_count, albums[0].title.as_str()),
+            (2, "One")
+        );
+        assert_eq!(
+            albums[0].cover.as_ref().map(|p| &p.key.asset_id),
+            Some(&ids[1])
+        );
+        let info = PhotoDetail { id: 1 }.read(tx, &s, 0)?;
+        assert_eq!(info.albums, [album_key()]);
+        assert_eq!(info.members.len(), 2);
+        let hits = |limit| {
+            SemanticHits {
+                model_key: "fixture".into(),
+                vector: vec![1., 0.],
+                limit,
+            }
+            .read(tx, &s, 0)
+        };
+        assert!(hits(0).is_err() && hits(101).is_err());
+        assert_eq!(hits(1)?.len(), 1);
+        let all = hits(100)?;
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0].tile.id, all[2].tile.id);
+        assert_ne!(all[0].asset, all[2].asset);
+        Ok(())
+    })?;
+    Ok(())
+}
+#[test]
+fn closed_gate_removes_apple_only_fields_and_text() -> Test {
+    let mut data = synthetic::generate(246, 20);
+    let mut apple = data.snapshots.remove(0);
+    let mut remote = data.snapshots.remove(0);
+    apple.assets.truncate(2);
+    remote.assets.truncate(1);
+    apple.assets[0].name = "secret-apple".into();
+    apple.assets[0].is_favorite = true;
+    apple.assets[1].is_favorite = false;
+    remote.assets[0].name = "remote-name".into();
+    remote.assets[0].is_favorite = false;
+    let hidden = apple.assets[0].key.clone();
+    let shown = remote.assets[0].key.clone();
+    let c = CatalogFixture::new()
+        .snapshot(apple)
+        .snapshot(remote)
+        .build()?;
+    c.write(|tx| {
+        tx.set_description(&shown, Some("public note"))?;
+        tx.set_description(&hidden, Some("private note"))?;
+        tx.seed_hits(3)
+    })?;
+    let closed = SessionSnapshot {
+        apple_ok: false,
+        current: 2,
+        full: 2,
+        ..session()
+    };
+    let search = BrowserOptions {
+        query: "secret-APPLE".into(),
+        ..Default::default()
+    };
+    assert_eq!(page(&c, &session(), search.clone())?.tiles.len(), 1);
+    assert!(page(&c, &closed, search)?.tiles.is_empty());
+    let favorites = BrowserOptions {
+        filter: PhotoFilter::Favorites,
+        ..Default::default()
+    };
+    assert!(page(&c, &closed, favorites)?.tiles.is_empty());
+    let tiles = page(&c, &closed, BrowserOptions::default())?.tiles;
+    assert_eq!(tiles.len(), 1);
+    assert_eq!(tiles[0].member_count, 1);
+    assert_eq!(tiles[0].badges & 1, 0);
+    assert_eq!(tiles[0].preview.key, shown);
+    c.read(|tx| {
+        let counts = GalleryLayout {
+            spec: BrowserOptions::default(),
+            grouping: Grouping::All,
+        }
+        .read(tx, &closed, 0)?
+        .counts;
+        assert_eq!((counts.total, counts.favorites), (1, 0));
+        let id = tiles[0].id;
+        let detail = PhotoDetail { id }.read(tx, &closed, 0)?;
+        assert_eq!(detail.members.len(), 1);
+        assert_eq!(detail.description, "public note");
+        let hits = SemanticHits {
+            model_key: "fixture".into(),
+            vector: vec![1., 0.],
+            limit: 3,
+        }
+        .read(tx, &closed, 0)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].asset, shown);
+        assert_eq!(detail.members[0].name, "remote-name");
+        assert!(!serde_json::to_string(&detail)?.contains("secret-apple"));
+        assert_eq!(detail.preview_choices.len(), 1);
+        assert_eq!(detail.metadata_targets.len(), 1);
+        assert_eq!(detail.editing_targets.len(), 1);
+        assert_eq!(PhotoDetail { id }.read(tx, &session(), 0)?.members.len(), 2);
+        assert!(
+            AssetRecord { key: hidden }
+                .read(tx, &closed, 0)?
+                .asset
+                .is_none()
+        );
+        assert_eq!(
+            AssetRecord { key: shown.clone() }
+                .read(tx, &closed, 0)?
+                .asset
+                .map(|a| a.key),
+            Some(shown)
+        );
+        assert_eq!(
+            LibrarySummary {}
+                .read(tx, &closed, 0)?
+                .scopes
+                .iter()
+                .map(|v| v.count)
+                .sum::<u32>(),
+            1
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+#[test]
+fn delayed_selection_uses_only_changes_affecting_the_window() -> Test {
+    let c = Catalog::open_temp()?;
+    let mut batch = synthetic::gallery_batch(0, 5);
+    let scope = c
+        .write(|tx| {
+            tx.set_apple_gate(true)?;
+            let scope = tx.scope(Provider::Apple, "apple")?;
+            tx.upsert_assets(scope, &batch, Upsert::Verified)?;
+            Ok(scope)
+        })?
+        .value;
+    let s = session();
+    let seq = c.seq().0;
+    let rows = page(&c, &s, BrowserOptions::default())?.tiles;
+    let range = SelectionWrite::SelectRange {
+        spec: BrowserOptions::default(),
+        seq,
+        from: rows[1].cursor.clone(),
+        to: rows[3].cursor.clone(),
+    };
+    range.apply(&c, &s)?;
+    let counts = || c.read(|tx| SelectionSummary {}.read(tx, &s, 0));
+    assert_eq!(counts()?.assets, 3);
+    SelectionWrite::ClearSelection.apply(&c, &s)?;
+    batch[0].is_favorite = !batch[0].is_favorite;
+    c.write(|tx| tx.upsert_assets(scope, &batch[..1], Upsert::Verified))?;
+    let all = SelectionWrite::SelectAll {
+        spec: BrowserOptions::default(),
+        seq,
+    };
+    let favorites = SelectionWrite::SelectAll {
+        spec: BrowserOptions {
+            filter: PhotoFilter::Favorites,
+            ..Default::default()
+        },
+        seq,
+    };
+    assert!(matches!(
+        favorites.apply(&c, &s),
+        Err(CommitError::Rejected(StoreError::Stale))
+    ));
+    assert_eq!(counts()?.assets, 0);
+    all.apply(&c, &s)?;
+    assert_eq!(counts()?.photos, 5);
+    assert!(
+        page(&c, &s, BrowserOptions::default())?
+            .tiles
+            .iter()
+            .all(|t| t.selected)
+    );
+    SelectionWrite::Select {
+        ids: vec![1],
+        selected: false,
+    }
+    .apply(&c, &s)?;
+    assert_eq!(counts()?.photos, 4);
+    c.write(|tx| tx.remove_assets(&[batch[2].key.clone()]))?;
+    for write in [&all, &range] {
+        assert!(matches!(
+            write.apply(&c, &s),
+            Err(CommitError::Rejected(StoreError::Stale))
+        ));
+    }
+    assert_eq!(counts()?.assets, 3);
+    let neighbors = c.read(|tx| {
+        ViewerPage {
+            spec: BrowserOptions::default(),
+            cursor: rows[2].cursor.clone(),
+            before: 1,
+            after: 1,
+        }
+        .read(tx, &s, 0)
+    })?;
+    assert_eq!(
+        neighbors.items.iter().map(|v| v.id).collect::<Vec<_>>(),
+        [2, 4]
+    );
+    Ok(())
+}
+
+#[test]
+fn receipt_identity_targets_histories_and_trash_are_library_scoped() -> Test {
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new()
+        .snapshot(data.snapshots[0].clone())
+        .snapshot(data.snapshots[1].clone())
+        .receipt(data.receipts[0].clone())
+        .receipt(data.receipts[1].clone())
+        .build()?;
+    let s = SessionSnapshot {
+        immich: Some((
+            "other".into(),
+            suwop_core::immich::Version {
+                major: 3,
+                minor: 3,
+                patch: 3,
+            },
+        )),
+        ..session()
+    };
+    let trash = &data.pending_trash[0];
+    let item = suwop_core::trash::TrashItem {
+        identity: trash.assets[0].clone(),
+        asset: data.snapshots[1].assets[2].clone(),
+    };
+    c.write(|tx| {
+        let scope = tx.scope(Provider::Immich, &trash.scope)?;
+        tx.put_trash(scope, "one", 3, &item)?;
+        tx.put_trash(scope, "two", 7, &item)?;
+        Ok(())
+    })?;
+    let record = &data.metadata_operations[0];
+    c.persist_stage(record, None)?.authorize(record)?;
+    c.read(|tx| {
+        assert!(
+            JournalPage {
+                family: HistoryFamily::Metadata,
+                after: None,
+                limit: 1
+            }
+            .read(tx, &s, 0)?
+            .is_empty()
+        );
+        Ok(())
+    })?;
+    c.write(|tx| tx.grant_presentation(tx.read().asset_pk(&record.keys[0])?, true))?;
+    c.read(|tx| {
+        let targets = TransferTargets {}.read(tx, &s, 0)?;
+        assert_eq!(targets.len(), 3);
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.provider == Provider::Apple && t.accepts_move)
+        );
+        let first = Receipts {
+            after: None,
+            limit: 1,
+        }
+        .read(tx, &s, 0)?
+        .remove(0);
+        let second = Receipts {
+            after: Some(ReceiptCursor {
+                id: first.id.clone(),
+                created_at: first.created_at,
+            }),
+            limit: 1,
+        }
+        .read(tx, &s, 0)?
+        .remove(0);
+        assert_ne!(first.id, second.id);
+        for r in [first, second] {
+            let info = ReceiptDetail { id: r.id.clone() }.read(tx, &s, 0)?;
+            assert_eq!(info.receipt.map(|x| x.id), Some(r.id));
+            assert_eq!(info.move_blockers, r.move_blockers);
+            assert!(r.move_blockers.iter().any(|m| m.contains("接続先")));
+            assert!(r.names.len() <= 3);
+        }
+        let entries = JournalPage {
+            family: HistoryFamily::Metadata,
+            after: None,
+            limit: 1,
+        }
+        .read(tx, &s, 0)?;
+        assert!(matches!(&entries[0].record,HistoryRecord::Metadata(m) if m.id==record.id));
+        assert_eq!(TrashSummary {}.read(tx, &s, 0)?.scopes[0].count, 2);
+        let rows = TrashPage {
+            scope: GalleryDestinationKey {
+                provider: Provider::Immich,
+                scope: trash.scope.clone(),
+            },
+            after: Some(3),
+            limit: 200,
+        }
+        .read(tx, &s, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].ordinal, 7);
+        Ok(())
+    })?;
+    Ok(())
+}
+#[test]
+fn organization_pages_use_local_anniversaries_and_exact_physical_members() -> Test {
+    let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
+    snapshot.assets.truncate(2);
+    let mut a = snapshot.assets[0].clone();
+    a.captured_at = Some(1_609_430_400.);
+    a.latitude = Some(35.1);
+    a.longitude = Some(139.5);
+    snapshot.assets[0] = a.clone();
+    a.key = snapshot.assets[1].key.clone();
+    snapshot.assets[1] = a;
+    let c = CatalogFixture::new().snapshot(snapshot).build()?;
+    c.read(|tx| {
+        let s = session();
+        let places = OrganizationPlaces { limit: 100 }.read(tx, &s, 0)?;
+        assert_eq!(places[0].latitude, Some(35.1));
+        let duplicates = OrganizationDuplicates {
+            limit: 100,
+            after: None,
+        }
+        .read(tx, &s, 0)?;
+        let recollections = OrganizationRecollections {
+            reference: suwop_core::organization::OrganizationDate {
+                year: 2022,
+                month: 1,
+                day: 1,
+                time_zone: "Asia/Tokyo".into(),
+            },
+        }
+        .read(tx, &s, 0)?;
+        for groups in [places, duplicates, recollections] {
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].count, 2);
+            let mut request = OrganizationRecords {
+                group: groups[0].group.clone(),
+                after: None,
+                limit: 1,
+            };
+            let first = request.read(tx, &s, 0)?.remove(0);
+            request.after = Some(first.ordinal);
+            let second = request.read(tx, &s, 0)?.remove(0);
+            assert_ne!(first.member.key, second.member.key);
+        }
+        assert!(
+            OrganizationPlaces { limit: 100 }
+                .read(
+                    tx,
+                    &SessionSnapshot {
+                        apple_ok: false,
+                        ..session()
+                    },
+                    0
+                )?
+                .is_empty()
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+#[test]
+fn page_limits_reject_zero_and_overflow() -> Test {
+    let c = Catalog::open_temp()?;
+    c.read(|tx| {
+        let s = session();
+        for limit in [0, 101] {
+            assert!(Receipts { limit, after: None }.read(tx, &s, 0).is_err());
+            assert!(
+                JournalPage {
+                    limit,
+                    after: None,
+                    family: HistoryFamily::Metadata
+                }
+                .read(tx, &s, 0)
+                .is_err()
+            );
+            assert!(OrganizationPlaces { limit }.read(tx, &s, 0).is_err());
+            assert!(
+                OrganizationDuplicates { limit, after: None }
+                    .read(tx, &s, 0)
+                    .is_err()
+            );
+            assert!(
+                OrganizationRecords {
+                    limit,
+                    after: None,
+                    group: RecordGroup::Place { cell: 0 }
+                }
+                .read(tx, &s, 0)
+                .is_err()
+            );
+        }
+        for limit in [0, 201] {
+            assert!(Albums { limit, after: None }.read(tx, &s, 0).is_err());
+            assert!(
+                TrashPage {
+                    limit,
+                    after: None,
+                    scope: GalleryDestinationKey {
+                        provider: Provider::Apple,
+                        scope: "apple".into()
+                    }
+                }
+                .read(tx, &s, 0)
+                .is_err()
+            );
+        }
+        for (before, after) in [(9, 0), (0, 9)] {
+            assert!(
+                ViewerPage {
+                    before,
+                    after,
+                    spec: BrowserOptions::default(),
+                    cursor: Cursor {
+                        id: 1,
+                        ordinal: None,
+                        instant: None,
+                        name: None
+                    }
+                }
+                .read(tx, &s, 0)
+                .is_err()
+            );
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+#[test]
+fn only_apple_members_seen_during_the_current_scan_are_revealed() -> Test {
+    let mut assets = synthetic::gallery_batch(0, 2);
+    assets[0].name = "first".into();
+    assets[1].name = "second".into();
+    assets[0].is_favorite = true;
+    let c = Catalog::open_temp()?;
+    c.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.upsert_assets(scope, &assets, Upsert::Verified)?;
+        let scan = tx.begin_scan(scope)?;
+        tx.scan_batch(scan, &assets[..1], &[])?;
+        Ok(())
+    })?;
+    let s = SessionSnapshot::default();
+    let spec = BrowserOptions {
+        query: "first".into(),
+        filter: PhotoFilter::Favorites,
+        provider: Some(Provider::Apple),
+        ..Default::default()
+    };
+    let rows = page(&c, &s, spec.clone())?;
+    assert_eq!(rows.tiles.len(), 1);
+    assert_eq!(rows.tiles[0].preview.key, assets[0].key);
+    let layout = c.read(|tx| {
+        GalleryLayout {
+            spec,
+            grouping: Grouping::All,
+        }
+        .read(tx, &s, 0)
+    })?;
+    assert_eq!((layout.counts.total, layout.counts.favorites), (1, 1));
+    assert_eq!(page(&c, &s, BrowserOptions::default())?.tiles.len(), 1);
+    Ok(())
+}

@@ -12,33 +12,23 @@ impl WindowDelta {
             Changes::Reset(seq) => return Ok(Layout { seq: seq.0 }),
             Changes::Since(seq, sets) => (seq.0, sets),
         };
-        let flags = match self.spec.filter {
-            PhotoFilter::All => 0,
-            PhotoFilter::Favorites => 1,
-            PhotoFilter::Photos | PhotoFilter::Videos => 2,
-            PhotoFilter::Live => 4,
-            PhotoFilter::Raw => 8,
-        };
-        let filtered = self.spec.presence.is_some()
-            || self.spec.original_match.is_some()
-            || !self.spec.query.trim().is_empty();
-        if sets.iter().any(|s| {
-            s.scopes_changed
-                || s.layout
-                || s.overflow
-                || s.flags_changed & flags != 0
-                || filtered && !s.photos.is_empty()
-        }) {
+        if self.touches_layout(&sets) {
             return Ok(Layout { seq });
         }
-        if sets.iter().all(|s| s.photos.is_empty()) {
+        if sets
+            .iter()
+            .all(|s| s.photos.is_empty() && s.selection_writes == 0)
+        {
             return Ok(Unchanged { seq });
         }
         let ids = self
             .visible
             .iter()
             .copied()
-            .filter(|id| sets.iter().any(|s| s.photos.contains(&PhotoId(*id))))
+            .filter(|id| {
+                sets.iter()
+                    .any(|s| s.selection_writes != 0 || s.photos.contains(&PhotoId(*id)))
+            })
             .collect();
         catalog.snapshot(|tx, now| {
             if now.0 != seq {
@@ -56,6 +46,29 @@ impl WindowDelta {
                 tiles,
                 removed,
             })
+        })
+    }
+    pub(super) fn touches_layout(&self, sets: &[suwop_catalog::ChangeSet]) -> bool {
+        let flags = match self.spec.filter {
+            PhotoFilter::All => 0,
+            PhotoFilter::Favorites => 1,
+            PhotoFilter::Photos | PhotoFilter::Videos => 2,
+            PhotoFilter::Live => 4,
+            PhotoFilter::Raw => 8,
+        };
+        let filtered = self.spec.presence.is_some()
+            || self.spec.original_match.is_some()
+            || !self.spec.query.trim().is_empty();
+        sets.iter().any(|s| {
+            (matches!(
+                self.spec.source,
+                Some(super::WindowSource::Album(_) | super::WindowSource::AlbumCandidates(_))
+            ) && (s.album_writes != 0 || !s.photos.is_empty()))
+                || s.scopes_changed
+                || s.layout
+                || s.overflow
+                || s.flags_changed & flags != 0
+                || filtered && !s.photos.is_empty()
         })
     }
 }

@@ -47,3 +47,5 @@ mod workflow;
 mod catalog_fences;
 mod collection_contract;
 mod collections;
+#[cfg(feature = "test-support")]
+mod queries;

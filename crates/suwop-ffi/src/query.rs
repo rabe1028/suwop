@@ -8,8 +8,11 @@ use std::{
 };
 use suwop_core::{
     query::{
-        Catalog, DateSections, GalleryLayout, GalleryPage, PhotoTiles, PositionOf, StoreError,
-        WindowDelta,
+        Albums, AssetRecord, Catalog, DateSections, GalleryLayout, GalleryPage, JournalPage,
+        LibrarySummary, OrganizationDuplicates, OrganizationPlaces, OrganizationRecollections,
+        OrganizationRecords, PhotoDetail, PhotoTiles, PositionOf, ReceiptDetail, Receipts,
+        SelectionSummary, SemanticHits, StoreError, TransferTargets, TrashPage, TrashSummary,
+        ViewerPage, WindowDelta,
     },
     session::SessionSnapshot,
 };
@@ -42,12 +45,30 @@ impl Reader {
                     encode(&serde_json::from_slice::<$t>(input)?.read(tx, &session, seq.0)?)
                 };
             }
+
             match kind {
                 1 => read!(GalleryLayout),
                 2 => read!(DateSections),
                 3 => read!(GalleryPage),
                 4 => read!(PhotoTiles),
                 5 => read!(PositionOf),
+                7 => read!(PhotoDetail),
+                8 => read!(ViewerPage),
+                9 => read!(Albums),
+                10 => read!(SemanticHits),
+                11 => read!(SelectionSummary),
+                12 => read!(TransferTargets),
+                13 => read!(Receipts),
+                14 => read!(ReceiptDetail),
+                15 => read!(JournalPage),
+                16 => read!(TrashSummary),
+                17 => read!(TrashPage),
+                18 => read!(OrganizationPlaces),
+                19 => read!(OrganizationDuplicates),
+                20 => read!(OrganizationRecollections),
+                21 => read!(OrganizationRecords),
+                22 => read!(LibrarySummary),
+                23 => read!(AssetRecord),
                 _ => Err(StoreError::Invalid),
             }
         })
@@ -102,6 +123,10 @@ pub unsafe extern "C" fn suwop_open(root: *const c_char) -> u64 {
     .unwrap_or(0)
 }
 
+fn valid_size(kind: u32, len: usize) -> bool {
+    (1..=input_limits::query_bytes(kind)).contains(&len)
+}
+
 /// # Safety
 /// Input spans len readable bytes. `out_len` points to a writable `size_t`.
 /// Release a non-null result once with `suwop_query_free` and its returned length.
@@ -117,7 +142,7 @@ pub unsafe extern "C" fn suwop_query(
         return std::ptr::null_mut();
     }
     let result = catch_unwind(|| {
-        if input.is_null() || len == 0 || len > input_limits::query_bytes(kind) {
+        if input.is_null() || !valid_size(kind, len) {
             return None;
         }
         let reader = lookup(handle)?;
@@ -134,7 +159,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(6))
+            .entry(1000 + kind.min(23))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -174,8 +199,14 @@ pub fn performance(
         struct Seed {
             count: usize,
             zone: String,
+            #[serde(default)]
+            queries: bool,
         }
-        let Seed { count, zone } = serde_json::from_str(input)?;
+        let Seed {
+            count,
+            zone,
+            queries,
+        } = serde_json::from_str(input)?;
         if !matches!(count, 10_000 | 100_000) {
             return Err(StoreError::Invalid.into());
         }
@@ -188,7 +219,13 @@ pub fn performance(
             })?
             .value;
         for first in (0..count).step_by(256) {
-            let batch = suwop_core::synthetic::gallery_batch(first, 256.min(count - first));
+            let mut batch = suwop_core::synthetic::gallery_batch(first, 256.min(count - first));
+            if queries {
+                for a in &mut batch {
+                    a.latitude = Some(35.);
+                    a.longitude = Some(139.);
+                }
+            }
             c.write(|tx| tx.scan_batch(scan, &batch, &[]))?;
         }
         let end = ScanEnd::Full {
@@ -197,6 +234,29 @@ pub fn performance(
             token: None,
         };
         while !c.write(|tx| tx.finish_scan(scan, &end))?.value.finished {}
+        if queries {
+            let data = suwop_core::synthetic::generate(246, 200);
+            seed_queries(c, &data.snapshots[0].assets)?;
+            c.write(|tx| {
+                for r in &data.receipts {
+                    tx.fixture_receipt(r)?;
+                }
+                let scope = tx.scope(Provider::Immich, "immich")?;
+                let item = suwop_core::trash::TrashItem {
+                    asset: data.snapshots[1].assets[2].clone(),
+                    identity: data.pending_trash[0].assets[0].clone(),
+                };
+                tx.put_trash(scope, &item.asset.key.asset_id, 0, &item)
+            })?;
+            c.persist_stage(&data.metadata_operations[0], None)?
+                .authorize(&data.metadata_operations[0])?;
+            c.write(|tx| {
+                tx.grant_presentation(
+                    tx.read().asset_pk(&data.metadata_operations[0].keys[0])?,
+                    true,
+                )
+            })?;
+        }
         *reader.session.write().map_err(|_| StoreError::Storage)? = Arc::new(SessionSnapshot {
             apple_ok: true,
             current: 1,
@@ -226,6 +286,18 @@ pub fn performance(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_query_rejects_oversize_input_before_decoding() {
+        assert_eq!(crate::input_limits::query_bytes(24), 0);
+        for kind in 1..=23 {
+            let cap = crate::input_limits::query_bytes(kind);
+            assert!(cap > 0 && cap <= 128 * 1024);
+            assert!(super::valid_size(kind, cap));
+            assert!(!super::valid_size(kind, cap + 1));
+            assert!(!super::valid_size(kind, 0));
+        }
+    }
+
     #[test]
     fn envelope_included_in_response_limit() {
         let cap = crate::input_limits::QUERY_RESPONSE;
@@ -590,4 +662,123 @@ mod gallery_tests {
         })?;
         Ok(())
     }
+}
+
+#[cfg(feature = "perf")]
+fn seed_queries(
+    c: &Catalog,
+    assets: &[suwop_catalog::model::StoredAsset],
+) -> Result<(), suwop_catalog::CommitError> {
+    use suwop_catalog::model::{Provider, ScanAccess};
+    c.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &Vec::<String>::new())?;
+        let permissions = suwop_core::albums::AlbumPermissions {
+            add: true,
+            ..Default::default()
+        };
+        for (i, batch) in assets.chunks(50).take(100).enumerate() {
+            let id = tx.put_album(
+                scope,
+                &i.to_string(),
+                i64::try_from(i).map_err(|_| StoreError::Invalid)?,
+                "Fixture",
+                &permissions,
+            )?;
+            tx.put_members(
+                id,
+                0,
+                &batch
+                    .iter()
+                    .map(|a| a.key.asset_id.clone())
+                    .collect::<Vec<_>>(),
+            )?;
+        }
+        tx.seed_hits(100_000)
+    })?;
+    Ok(())
+}
+#[cfg(feature = "perf")]
+pub(crate) fn metrics(
+    c: &Arc<Catalog>,
+    assets: &[suwop_catalog::model::StoredAsset],
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    use serde_json::json;
+    use suwop_catalog::model::Provider;
+    use suwop_core::{browser::BrowserOptions, query::WindowSource};
+    seed_queries(c, assets)?;
+    let session = SessionSnapshot {
+        current: 7,
+        full: 7,
+        apple_ok: true,
+        ready: true,
+        ..Default::default()
+    };
+    let cursor = c.snapshot(|tx, seq| {
+        Ok(PhotoTiles { ids: vec![1] }
+            .read(tx, &session, seq.0)?
+            .tiles
+            .pop()
+            .ok_or(StoreError::Invalid)?
+            .cursor)
+    })?;
+    let reader = Reader {
+        catalog: c.clone(),
+        session: Arc::new(RwLock::new(Arc::new(session))),
+    };
+    let picker = BrowserOptions {
+        source: Some(WindowSource::AlbumCandidates(
+            suwop_core::albums::AlbumKey {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                album_id: "0".into(),
+            },
+        )),
+        ..Default::default()
+    };
+    let text = BrowserOptions {
+        query: "IMG_00".into(),
+        ..Default::default()
+    };
+    let mut result = json!({});
+    for (metric, kind, input) in [
+        ("photo_detail", 7, json!({"id":1})),
+        (
+            "viewer_page",
+            8,
+            json!({"spec":BrowserOptions::default(),"cursor":cursor,"before":8,"after":8}),
+        ),
+        ("albums", 9, json!({"limit":100})),
+        ("picker_layout", 1, json!({"spec":picker,"grouping":"all"})),
+        ("text_layout", 1, json!({"spec":text,"grouping":"all"})),
+        (
+            "semantic_hits",
+            10,
+            json!({"modelKey":"fixture","vector":[1.,0.],"limit":20}),
+        ),
+        ("organization_places", 18, json!({"limit":100})),
+        ("receipts", 13, json!({"limit":100})),
+    ] {
+        let input = serde_json::to_vec(&input)?;
+        let mut times = vec![];
+        for _ in 0..20 {
+            let start = std::time::Instant::now();
+            let bytes = reader.read(kind, &input)?;
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+            let reply: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let value = &reply["value"];
+            let count = match kind {
+                1 => value["total"].as_u64().unwrap_or_default(),
+                7 => value["members"].as_array().map_or(0, Vec::len) as u64,
+                8 => value["items"].as_array().map_or(0, Vec::len) as u64,
+                _ => value.as_array().map_or(0, Vec::len) as u64,
+            };
+            if count == 0 || (kind == 10 && count != 20) {
+                return Err("Invalid query fixture".into());
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        result[format!("{metric}_p95_ms")] = json!(times[18]);
+    }
+    Ok(result)
 }

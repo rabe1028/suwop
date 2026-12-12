@@ -6,7 +6,7 @@ import statistics
 import subprocess
 
 
-def sample(size, device):
+def sample(size, device, *, probe=False):
     if device:
         result = subprocess.check_output(  # noqa: S603
             [  # noqa: S607
@@ -20,12 +20,17 @@ def sample(size, device):
                 "--console",
                 "--terminate-existing",
                 "--environment-variables",
-                json.dumps({"SUWOP_CATALOG_BENCH": str(size)}),
+                json.dumps({"SUWOP_QUERY_PROBE" if probe else "SUWOP_CATALOG_BENCH": str(size)}),
                 "jp.rabe1028.suwop.gallery-performance",
             ],
             text=True,
             timeout=180,
         )
+        if probe:
+            print(result, flush=True)
+            if "SUWOP_QUERIES_OK" not in result:
+                raise SystemExit("Swift query probe failed")
+            return None
         return json.loads(result.split("SUWOP_RESULT=")[1].splitlines()[0])["value"]
     return json.loads(subprocess.check_output(["target/release/catalog_bench", str(size)]))  # noqa: S603, S607
 
@@ -52,6 +57,8 @@ def main():
             check=True,
         )
     for size in (args.size,) if args.size else (10000, 100000):
+        if args.device:
+            sample(size, args.device, probe=True)
         rows = []
         for _ in range(5):
             row = sample(size, args.device)
@@ -66,6 +73,14 @@ def main():
             rows.append(row)
         summary = {}
         for key in (
+            "photo_detail_p95_ms",
+            "viewer_page_p95_ms",
+            "albums_p95_ms",
+            "picker_layout_p95_ms",
+            "text_layout_p95_ms",
+            "semantic_hits_p95_ms",
+            "organization_places_p95_ms",
+            "receipts_p95_ms",
             "stage_p95_ms",
             "recover_open_ms",
             "ingest_s",
@@ -81,7 +96,12 @@ def main():
             args.device
             and size == 100000
             and (
-                summary["stage_p95_ms"][0] > 20
+                summary["photo_detail_p95_ms"][0] > 5
+                or summary["viewer_page_p95_ms"][0] > 5
+                or summary["albums_p95_ms"][0] > 10
+                or summary["organization_places_p95_ms"][0] > 80
+                or summary["text_layout_p95_ms"][0] > 150
+                or summary["stage_p95_ms"][0] > 20
                 or summary["recover_open_ms"][0] > 50
                 or summary["ingest_s"][0] > 10
                 or summary["peak_delta_bytes"][0] > 64 * 1024**2
