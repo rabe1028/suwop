@@ -444,13 +444,42 @@ impl WriteTx<'_> {
                 .query_row([id], |r| r.get(0))?;
             inventory.receipts.push(serde_json::from_str(&body)?);
         }
+        let mut previous = BTreeMap::new();
         for &id in &self.dirty.old {
+            let keys = self
+                .db
+                .prepare_cached(
+                    "SELECT sort_instant,sort_name,scope_mask,ungated_members,flags,ungated_flags
+                 FROM photo WHERE id=?",
+                )?
+                .query_row([id], |r| {
+                    Ok((
+                        r.get::<_, Option<f64>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, isize>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                    ))
+                })?;
+            previous.insert(id, keys);
             self.db
                 .prepare_cached("DELETE FROM photo WHERE id=?")?
                 .execute([id])?;
             self.changes.photos.insert(PhotoId(id));
         }
         for p in inventory.rows(zone(self.db)?) {
+            self.changes.layout |=
+                previous
+                    .remove(&p.id)
+                    .is_none_or(|(date, name, mask, count, flags, ungated)| {
+                        let changed = (flags ^ p.flags) | (ungated ^ p.ungated_flags);
+                        self.changes.flags_changed |= u8::try_from(changed).unwrap_or(u8::MAX);
+                        date != p.sort
+                            || name != p.name
+                            || mask != p.mask
+                            || count != p.ungated.cast_signed()
+                    });
             self.db
                 .prepare_cached("INSERT INTO photo VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")?
                 .execute(params![
@@ -477,6 +506,11 @@ impl WriteTx<'_> {
             }
             self.reconcile(PhotoId(p.id))?;
             self.changes.photos.insert(PhotoId(p.id));
+        }
+        self.changes.layout |= !previous.is_empty();
+        if self.changes.photos.len() > 256 {
+            self.changes.overflow = true;
+            self.changes.photos.clear();
         }
         Ok(ids.len())
     }

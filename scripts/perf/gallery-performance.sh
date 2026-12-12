@@ -10,13 +10,17 @@ DEVICE=""
 CATALOG=""
 RUNS=1
 SELF_DRIVEN=0
+WINDOWED=0
+MAC=0
 SIZES=(10000 100000)
 usage() {
-    echo 'Usage: gallery-performance.sh [--device UDID] [--catalog PATH] [--runs N] [10000|100000]' >&2
+    echo 'Usage: gallery-performance.sh [--windowed|--mac-window] [--device UDID] [--catalog PATH] [--runs N] [10000|100000]' >&2
     exit 2
 }
 while (( $# )); do
     case "$1" in
+        --mac-window) MAC=1; WINDOWED=1 ;;
+        --windowed) WINDOWED=1; SELF_DRIVEN=1 ;;
         --device) DEVICE=${2:?Missing device}; SELF_DRIVEN=1; shift ;;
         --catalog) CATALOG=${2:?Missing catalog}; SELF_DRIVEN=1; shift ;;
         --runs) RUNS=${2:?Missing run count}; SELF_DRIVEN=1; shift ;;
@@ -25,6 +29,8 @@ while (( $# )); do
     esac
     shift
 done
+[[ "$MAC" == 0 || -z "$DEVICE" ]] || usage
+[[ "$WINDOWED" == 0 || -z "$CATALOG" ]] || usage
 [[ "$RUNS" =~ ^[1-9][0-9]*$ ]] || usage
 [[ -z "$CATALOG" || ( -f "$CATALOG" && ${#SIZES[@]} == 1 ) ]] || usage
 if [[ -n "$DEVICE" ]]; then
@@ -107,7 +113,10 @@ xcodebuild -version > "$ARTIFACTS/xcode.txt"
 perf() { uv run --no-project python -m scripts.perf.gallery_performance "$@"; }
 TARGET=aarch64-apple-ios-sim
 SDK=iphonesimulator
-if [[ -n "$DEVICE" ]]; then
+if [[ "$MAC" == 1 ]]; then
+    TARGET=aarch64-apple-darwin
+    SDK=macosx
+elif [[ -n "$DEVICE" ]]; then
     TARGET=aarch64-apple-ios
     SDK=iphoneos
     perf begin-device "$ARTIFACTS"
@@ -133,6 +142,12 @@ stage rust env SDKROOT="$SDKROOT" IPHONEOS_DEPLOYMENT_TARGET=27.0 cargo build -p
 stage package xcodebuild -create-xcframework -library "target/$TARGET/release/libsuwop_ffi.a" \
     -headers Generated/RustHeaders -output "$CORE"
 stage project xcodegen generate
+if [[ "$MAC" == 1 ]]; then
+    stage build xcodebuild -project Suwop.xcodeproj -scheme SuwopWindowMac -configuration Release \
+        -destination 'generic/platform=macOS' -derivedDataPath "$ARTIFACTS/build" CODE_SIGNING_ALLOWED=NO build
+    open "$ARTIFACTS/build/Build/Products/Release/SuwopWindowMac.app"
+    exit 0
+fi
 DESTINATION=generic/platform=iOS
 if [[ -z "$DEVICE" ]]; then
     UDID="$(xcrun simctl create "Suwop Gallery Performance $(basename "$ARTIFACTS")" "$(config device)" "$(config runtime)")"
@@ -187,6 +202,7 @@ if [[ "$SELF_DRIVEN" == 1 ]]; then
             echo "$RUN" > "$ARTIFACTS/$PREFIX/run.txt"
             IMPORT=0
             SCENARIOS=(scan S1 S2 S4)
+            if [[ "$WINDOWED" == 1 ]]; then SCENARIOS=(windowS2); fi
             if [[ -n "$CATALOG" ]]; then
                 IMPORT=1
                 SCENARIOS=(S1 S2 S4)

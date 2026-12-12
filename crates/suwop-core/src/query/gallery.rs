@@ -1,0 +1,159 @@
+use super::{
+    BrowserOptions, Cursor, GalleryPage, Grouping, PhotoTile, PhotoTiles, PlaybackKind, Presence,
+    PreviewRef, Result, StoreError, TilePage,
+};
+use crate::{
+    browser::{OriginalMatchFilter, PhotoFilter, PhotoSort},
+    session::SessionSnapshot,
+};
+use sha2::{Digest, Sha256};
+use suwop_catalog::{
+    ReadTx,
+    browse::{Browse, Criteria, Seek, Tile},
+};
+
+impl From<Seek> for Cursor {
+    fn from(s: Seek) -> Self {
+        Self {
+            id: s.id,
+            name: s.name,
+            instant: s.instant,
+        }
+    }
+}
+impl From<&Cursor> for Seek {
+    fn from(s: &Cursor) -> Self {
+        Self {
+            id: s.id,
+            name: s.name.clone(),
+            instant: s.instant,
+        }
+    }
+}
+impl From<Tile> for PhotoTile {
+    fn from(t: Tile) -> Self {
+        let cache_id = crate::domain::hex(&Sha256::digest(
+            serde_json::json!([t.key, t.revision]).to_string(),
+        ));
+        Self {
+            id: t.cursor.id,
+            cursor: t.cursor.into(),
+            preview: PreviewRef {
+                key: t.key,
+                revision: t.revision,
+                cache_id,
+            },
+            badges: t.badges,
+            selected: t.selected,
+            presence: t.presence,
+            member_count: t.members,
+            playback: match t.playback {
+                1 => Some(PlaybackKind::Video),
+                2 => Some(PlaybackKind::Live),
+                _ => None,
+            },
+        }
+    }
+}
+
+pub(super) fn browse<'a>(
+    tx: &'a ReadTx<'a>,
+    session: &SessionSnapshot,
+    spec: &BrowserOptions,
+    grouping: Grouping,
+) -> Result<Browse<'a>> {
+    use Presence::{Amazon, AppleOnly, Both, ImmichOnly, Multiple, Partial, Unverified};
+    let allowed = (spec.original_match.is_some() || spec.presence.is_some()).then(|| {
+        [
+            Both, Multiple, Amazon, AppleOnly, ImmichOnly, Partial, Unverified,
+        ]
+        .into_iter()
+        .filter(|p| {
+            spec.presence.is_none_or(|v| v == *p)
+                && match spec.original_match {
+                    None => true,
+                    Some(OriginalMatchFilter::MatchingCopies) => matches!(p, Both | Multiple),
+                    Some(OriginalMatchFilter::NoMatch) => matches!(p, AppleOnly | ImmichOnly),
+                    Some(OriginalMatchFilter::NeedsReview) => {
+                        matches!(p, Amazon | Partial | Unverified)
+                    }
+                }
+        })
+        .collect()
+    });
+    let (require, exclude) = match spec.filter {
+        PhotoFilter::All => (0, 0),
+        PhotoFilter::Favorites => (1, 0),
+        PhotoFilter::Photos => (0, 2),
+        PhotoFilter::Videos => (2, 0),
+        PhotoFilter::Live => (4, 0),
+        PhotoFilter::Raw => (8, 0),
+    };
+    let tokens: Vec<_> = spec
+        .query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    if tokens.len() > 64 {
+        return Err(StoreError::Invalid);
+    }
+    let (current, full) = if session.roster.is_empty() {
+        (session.current, session.full)
+    } else {
+        tx.access_masks(&session.roster)?
+    };
+    tx.browse(Criteria {
+        apple_ok: session.apple_ok,
+        current,
+        full,
+        allowed,
+        require,
+        exclude,
+        provider: spec.provider,
+        destination: spec
+            .destination
+            .as_ref()
+            .map(|d| (d.provider, d.scope.clone())),
+        tokens,
+        descending: matches!(spec.sort, PhotoSort::Newest),
+        by_name: matches!(spec.sort, PhotoSort::Name),
+        divisor: grouping.divisor(),
+    })
+}
+impl GalleryPage {
+    pub fn read(&self, tx: &ReadTx<'_>, session: &SessionSnapshot, seq: u64) -> Result<TilePage> {
+        if self.skip >= 4096 || !(1..=512).contains(&self.limit) {
+            return Err(StoreError::Invalid);
+        }
+        let b = browse(tx, session, &self.spec, self.grouping)?;
+        let mut ids = vec![];
+        let mut skip = self.skip;
+        b.visit(Some(&Seek::from(&self.anchor)), true, |day, s| {
+            if self.grouping.key(day) != self.section {
+                return false;
+            }
+            if skip > 0 {
+                skip -= 1;
+            } else {
+                ids.push(s.id);
+            }
+            ids.len() < self.limit as usize
+        })?;
+        Ok(TilePage {
+            seq,
+            tiles: b.tiles(&ids)?.into_iter().map(Into::into).collect(),
+        })
+    }
+}
+impl PhotoTiles {
+    pub fn read(&self, tx: &ReadTx<'_>, session: &SessionSnapshot, seq: u64) -> Result<TilePage> {
+        if self.ids.len() > 512 {
+            return Err(StoreError::Invalid);
+        }
+        let b = browse(tx, session, &BrowserOptions::default(), Grouping::All)?;
+        Ok(TilePage {
+            seq,
+            tiles: b.tiles(&self.ids)?.into_iter().map(Into::into).collect(),
+        })
+    }
+}

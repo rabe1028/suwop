@@ -1025,6 +1025,43 @@ public struct CurrentMovieOutput: Codable, Sendable {
     }
 }
 
+public struct Cursor: Codable, Sendable {
+    public var id: Int64
+    public var instant: Double?
+    public var name: String?
+    public init(id: Int64, instant: Double? = nil, name: String? = nil) {
+        self.id = id
+        self.instant = instant
+        self.name = name
+    }
+}
+
+public struct DateSection: Codable, Sendable {
+    public var anchors: [Cursor]
+    public var count: Int64
+    public var key: Int64?
+    public var start: Cursor
+    public init(anchors: [Cursor] = [], count: Int64, key: Int64? = nil, start: Cursor) {
+        self.anchors = anchors
+        self.count = count
+        self.key = key
+        self.start = start
+    }
+}
+
+public struct DateSections: Codable, Sendable {
+    public var after: Cursor?
+    public var grouping: Grouping
+    public var limit: Int64
+    public var spec: BrowserOptions
+    public init(after: Cursor? = nil, grouping: Grouping, limit: Int64, spec: BrowserOptions) {
+        self.after = after
+        self.grouping = grouping
+        self.limit = limit
+        self.spec = spec
+    }
+}
+
 public struct Dependency: Codable, Sendable {
     public var after: String
     public var before: String
@@ -1262,6 +1299,32 @@ public struct GalleryDestinationKey: Codable, Sendable {
     }
 }
 
+public struct GalleryLayout: Codable, Sendable {
+    public var grouping: Grouping
+    public var spec: BrowserOptions
+    public init(grouping: Grouping, spec: BrowserOptions) {
+        self.grouping = grouping
+        self.spec = spec
+    }
+}
+
+public struct GalleryPage: Codable, Sendable {
+    public var anchor: Cursor
+    public var grouping: Grouping
+    public var limit: Int64
+    public var section: Int64?
+    public var skip: Int64
+    public var spec: BrowserOptions
+    public init(anchor: Cursor, grouping: Grouping, limit: Int64, section: Int64? = nil, skip: Int64, spec: BrowserOptions) {
+        self.anchor = anchor
+        self.grouping = grouping
+        self.limit = limit
+        self.section = section
+        self.skip = skip
+        self.spec = spec
+    }
+}
+
 public struct GallerySelection: Codable, Sendable {
     public var keys: [AssetKey]
     public var photoIDs: [String]
@@ -1269,6 +1332,13 @@ public struct GallerySelection: Codable, Sendable {
         self.keys = keys
         self.photoIDs = photoIDs
     }
+}
+
+public enum Grouping: String, Codable, CaseIterable, Sendable {
+    case `all`
+    case `days`
+    case `months`
+    case `years`
 }
 
 public struct HashResult: Codable, Sendable {
@@ -2364,6 +2434,21 @@ public struct LegacyRef: Codable, Sendable {
         try values.encode(acknowledgedSelected, forKey: .acknowledgedSelected)
         try values.encode(operationId, forKey: .operationId)
         try values.encode(recordDigest, forKey: .recordDigest)
+    }
+}
+
+public struct LibraryCounts: Codable, Sendable {
+    public var favorites: Int64
+    public var live: Int64
+    public var raw: Int64
+    public var total: Int64
+    public var videos: Int64
+    public init(favorites: Int64, live: Int64, raw: Int64, total: Int64, videos: Int64) {
+        self.favorites = favorites
+        self.live = live
+        self.raw = raw
+        self.total = total
+        self.videos = videos
     }
 }
 
@@ -3557,6 +3642,17 @@ public enum PhotoFilter: String, Codable, CaseIterable, Sendable {
     case `raw`
 }
 
+public struct PhotoPosition: Codable, Sendable {
+    public var index: Int64
+    public var section: Int64?
+    public var seq: Int64
+    public init(index: Int64, section: Int64? = nil, seq: Int64) {
+        self.index = index
+        self.section = section
+        self.seq = seq
+    }
+}
+
 public struct PhotoResource: Codable, Sendable {
     public var id: String
     public var name: String
@@ -3576,6 +3672,34 @@ public enum PhotoSort: String, Codable, CaseIterable, Sendable {
     case `newest`
     case `oldest`
     case `name`
+}
+
+public struct PhotoTile: Codable, Sendable {
+    public var badges: Int64
+    public var cursor: Cursor
+    public var id: Int64
+    public var memberCount: Int64
+    public var playback: PlaybackKind?
+    public var presence: Presence
+    public var preview: PreviewRef
+    public var selected: Bool
+    public init(badges: Int64, cursor: Cursor, id: Int64, memberCount: Int64, playback: PlaybackKind? = nil, presence: Presence, preview: PreviewRef, selected: Bool) {
+        self.badges = badges
+        self.cursor = cursor
+        self.id = id
+        self.memberCount = memberCount
+        self.playback = playback
+        self.presence = presence
+        self.preview = preview
+        self.selected = selected
+    }
+}
+
+public struct PhotoTiles: Codable, Sendable {
+    public var ids: [Int64]
+    public init(ids: [Int64] = []) {
+        self.ids = ids
+    }
 }
 
 public struct PixelCrop: Codable, Sendable {
@@ -3635,6 +3759,19 @@ public struct PlaybackPlan: Codable, Sendable {
         self.kind = kind
         self.name = name
         self.sourceKeys = sourceKeys
+    }
+}
+
+public struct PositionOf: Codable, Sendable {
+    public var anchors: [Cursor]
+    public var cursor: Cursor
+    public var grouping: Grouping
+    public var spec: BrowserOptions
+    public init(anchors: [Cursor] = [], cursor: Cursor, grouping: Grouping, spec: BrowserOptions) {
+        self.anchors = anchors
+        self.cursor = cursor
+        self.grouping = grouping
+        self.spec = spec
     }
 }
 
@@ -3708,6 +3845,17 @@ public struct PreviewChoice: Codable, Sendable {
         self.modifiedAt = modifiedAt
         self.name = name
         self.selected = selected
+    }
+}
+
+public struct PreviewRef: Codable, Sendable {
+    public var cacheId: String
+    public var key: AssetKey
+    public var revision: String
+    public init(cacheId: String, key: AssetKey, revision: String) {
+        self.cacheId = cacheId
+        self.key = key
+        self.revision = revision
     }
 }
 
@@ -4061,6 +4209,17 @@ public enum SceneSubsystem: String, Codable, CaseIterable, Sendable {
     case `protected`
     case `immichLocked`
     case `immichArchive`
+}
+
+public struct SectionPage: Codable, Sendable {
+    public var next: Cursor?
+    public var sections: [DateSection]
+    public var seq: Int64
+    public init(next: Cursor? = nil, sections: [DateSection] = [], seq: Int64) {
+        self.next = next
+        self.sections = sections
+        self.seq = seq
+    }
 }
 
 public enum SelectedConfiguration: String, Codable, CaseIterable, Sendable {
@@ -4435,6 +4594,15 @@ public struct TextCanarySpec: Codable, Sendable {
     public init(embedding: [Double] = [], query: String) {
         self.embedding = embedding
         self.query = query
+    }
+}
+
+public struct TilePage: Codable, Sendable {
+    public var seq: Int64
+    public var tiles: [PhotoTile]
+    public init(seq: Int64, tiles: [PhotoTile] = []) {
+        self.seq = seq
+        self.tiles = tiles
     }
 }
 
@@ -4852,5 +5020,114 @@ public struct VisibilityTarget: Codable, Sendable {
         self.key = key
         self.observation = observation
         self.witnessDigest = witnessDigest
+    }
+}
+
+public struct WindowDelta: Codable, Sendable {
+    public var grouping: Grouping
+    public var since: Int64
+    public var spec: BrowserOptions
+    public var visible: [Int64]
+    public init(grouping: Grouping, since: Int64, spec: BrowserOptions, visible: [Int64] = []) {
+        self.grouping = grouping
+        self.since = since
+        self.spec = spec
+        self.visible = visible
+    }
+}
+
+public struct WindowDeltaReplyUnchangedData: Codable, Sendable {
+    public var seq: Int64
+    public init(seq: Int64) {
+        self.seq = seq
+    }
+    private enum CodingKeys: String, CodingKey { case seq }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["seq"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try values.decode(Int64.self, forKey: .seq)
+    }
+}
+
+public struct WindowDeltaReplyRowsData: Codable, Sendable {
+    public var removed: [Int64]
+    public var seq: Int64
+    public var tiles: [PhotoTile]
+    public init(removed: [Int64] = [], seq: Int64, tiles: [PhotoTile] = []) {
+        self.removed = removed
+        self.seq = seq
+        self.tiles = tiles
+    }
+    private enum CodingKeys: String, CodingKey { case removed, seq, tiles }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["removed", "seq", "tiles"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        removed = try values.decode([Int64].self, forKey: .removed)
+        seq = try values.decode(Int64.self, forKey: .seq)
+        tiles = try values.decode([PhotoTile].self, forKey: .tiles)
+    }
+}
+
+public struct WindowDeltaReplyLayoutData: Codable, Sendable {
+    public var seq: Int64
+    public init(seq: Int64) {
+        self.seq = seq
+    }
+    private enum CodingKeys: String, CodingKey { case seq }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["seq"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try values.decode(Int64.self, forKey: .seq)
+    }
+}
+
+public enum WindowDeltaReply: Codable, Sendable {
+    case `unchanged`(WindowDeltaReplyUnchangedData)
+    case `rows`(WindowDeltaReplyRowsData)
+    case `layout`(WindowDeltaReplyLayoutData)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "unchanged":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .unchanged(try values.decode(WindowDeltaReplyUnchangedData.self, forKey: .data))
+        case "rows":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .rows(try values.decode(WindowDeltaReplyRowsData.self, forKey: .data))
+        case "layout":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .layout(try values.decode(WindowDeltaReplyLayoutData.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .unchanged(data):
+            try values.encode("unchanged", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .rows(data):
+            try values.encode("rows", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .layout(data):
+            try values.encode("layout", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public struct WindowLayout: Codable, Sendable {
+    public var counts: LibraryCounts
+    public var sections: Int64
+    public var seq: Int64
+    public var total: Int64
+    public init(counts: LibraryCounts, sections: Int64, seq: Int64, total: Int64) {
+        self.counts = counts
+        self.sections = sections
+        self.seq = seq
+        self.total = total
     }
 }

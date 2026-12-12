@@ -1,6 +1,10 @@
 #ifndef SUWOP_H
 #define SUWOP_H
 #include <stdint.h>
+#include <stddef.h>
+uint64_t suwop_open(const char *root);
+uint8_t *suwop_query(uint64_t handle, uint32_t query, const uint8_t *input, size_t len, size_t *out_len);
+void suwop_query_free(uint8_t *ptr, size_t len);
 uint64_t suwop_new(void);
 void suwop_drop(uint64_t handle);
 char *suwop_call(uint64_t handle, uint32_t action, const char *input);

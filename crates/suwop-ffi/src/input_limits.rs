@@ -7,6 +7,17 @@ use serde::{
 use serde_json::{Value, value::RawValue};
 use std::{collections::BTreeSet, fmt};
 
+pub const QUERY_RESPONSE: usize = 256 * 1024;
+pub fn query_bytes(kind: u32) -> usize {
+    match kind {
+        1 | 2 => 16 * 1024,
+        3 | 6 => 32 * 1024,
+        4 => 12 * 1024,
+        5 => 128 * 1024,
+        _ => 0,
+    }
+}
+
 const ORDINARY: usize = 16 * 1024 * 1024;
 const CATALOG: usize = 256 * 1024 * 1024;
 pub(crate) const ERROR: &str = "写真一覧のデータが受け渡し上限を超えました。処理を中止しました。";

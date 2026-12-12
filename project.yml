@@ -262,6 +262,23 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.vrt.ui
         TEST_TARGET_NAME: SuwopVRTHost
+  SuwopWindowMac:
+    type: application
+    platform: macOS
+    deploymentTarget: '27.0'
+    sources:
+      - App/WindowedPhotoGrid.swift
+      - NativeAcceptance/GalleryPerformanceHost/MacWindowHost.swift
+      - NativeAcceptance/GalleryPerformanceHost/SeededWindow.swift
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.window-mac
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_GALLERY_PERFORMANCE'
+    scheme: {}
   SuwopGalleryPerformanceHost:
     type: application
     platform: iOS

@@ -119,6 +119,25 @@ fn asset(seed: u64, n: usize, snapshot: &LibrarySnapshot) -> StoredAsset {
     }
 }
 
+#[must_use]
+pub fn gallery_batch(first: usize, count: usize) -> Vec<StoredAsset> {
+    let snapshot = LibrarySnapshot {
+        provider: Provider::Apple,
+        scope: "apple".into(),
+        assets: vec![],
+        access: ScanAccess::Full,
+        scanned_at: Some(NOW),
+    };
+    (first..first + count)
+        .map(|i| {
+            let mut a = asset(246, i / 10 * 20 + i % 10, &snapshot);
+            a.captured_at =
+                Some(NOW - f64::from(u32::try_from(i % 6200).unwrap_or_default()) * 86400.);
+            a
+        })
+        .collect()
+}
+
 /// Ten Apple, seven Immich and three Amazon assets per twenty observations.
 #[must_use]
 pub fn generate(seed: u64, assets: usize) -> SavedLibrary {
