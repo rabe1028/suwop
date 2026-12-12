@@ -1,16 +1,15 @@
 use crate::{
     Result, WriteTx,
-    model::{AssetKey, Provider, hex},
+    model::{AssetKey, Provider},
 };
 use rusqlite::params;
-use sha2::{Digest, Sha256};
 impl WriteTx<'_> {
     pub(crate) fn project(&self, pk: i64, key: &AssetKey) -> Result<()> {
         if key.provider == Provider::Amazon {
             return Ok(());
         }
         let json = serde_json::to_string(key)?;
-        let id = hex(&Sha256::digest(json.as_bytes()));
+        let id = format!("{pk:016x}");
         self.db
             .prepare_cached(
                 "UPDATE asset
