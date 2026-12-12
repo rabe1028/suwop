@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 
 fn runtime(ctx: &Context) -> Runtime<'_> {
     Runtime {
+        catalog: crate::session::temporary_catalog(),
+        access: crate::session::SessionAccess::default(),
         refresh_persist_issued: false,
         ordinary_selected: vec![],
         denied_content: std::collections::BTreeSet::default(),

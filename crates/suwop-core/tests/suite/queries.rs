@@ -34,7 +34,11 @@ fn album_spec(picker: bool) -> BrowserOptions {
         ..Default::default()
     }
 }
-fn page(c: &Catalog, s: &SessionSnapshot, spec: BrowserOptions) -> Result<TilePage, StoreError> {
+pub(super) fn page(
+    c: &Catalog,
+    s: &SessionSnapshot,
+    spec: BrowserOptions,
+) -> Result<TilePage, StoreError> {
     c.snapshot(|tx, seq| {
         let grouping = Grouping::All;
         let layout = GalleryLayout {

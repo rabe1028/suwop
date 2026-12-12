@@ -24,17 +24,10 @@ impl SessionSnapshot {
     #[must_use]
     pub fn from_model(model: &crate::app::Model) -> Self {
         use std::sync::atomic::Ordering::SeqCst;
-        let roster: Vec<_> = model
-            .state
-            .snapshots
-            .iter()
-            .map(|s| (s.provider, s.scope.clone(), s.access))
-            .collect();
+        let roster = model.access.roster();
         let apple_ok = model.ready
-            && roster.iter().any(|(provider, name, access)| {
-                *provider == Provider::Apple
-                    && *name == model.state.apple_scope
-                    && *access != ScanAccess::Unavailable
+            && roster.iter().any(|(provider, _, access)| {
+                *provider == Provider::Apple && *access != ScanAccess::Unavailable
             });
         Self {
             apple_ok,
@@ -44,7 +37,7 @@ impl SessionSnapshot {
                 .as_ref()
                 .filter(|t| t.verified)
                 .map(|t| t.scope.clone()),
-            roster: Arc::new(roster),
+            roster,
             immich: model
                 .session
                 .as_ref()
@@ -65,3 +58,60 @@ impl SessionSnapshot {
         }
     }
 }
+
+#[expect(
+    clippy::expect_used,
+    reason = "Only infallible standalone and Default constructors use this. FFI opens fallibly."
+)]
+pub(crate) fn temporary_catalog() -> Arc<suwop_catalog::Catalog> {
+    suwop_catalog::Catalog::open_temp().expect("temporary catalog unavailable")
+}
+
+type Roster = Vec<(Provider, String, ScanAccess)>;
+
+#[derive(Debug, Clone, Default)]
+pub struct SessionAccess(Arc<std::sync::Mutex<Arc<Roster>>>);
+
+impl SessionAccess {
+    fn roster(&self) -> Arc<Roster> {
+        self.0.lock().map_or_default(|v| v.clone())
+    }
+
+    pub(crate) fn grant(&self, snapshot: &crate::domain::LibrarySnapshot) {
+        if let Ok(mut roster) = self.0.lock() {
+            let rows = Arc::make_mut(&mut roster);
+            rows.retain(|(p, name, _)| *p != snapshot.provider || *name != snapshot.scope);
+            rows.push((snapshot.provider, snapshot.scope.clone(), snapshot.access));
+        }
+    }
+
+    pub(crate) fn revoke(
+        &self,
+        catalog: &suwop_catalog::Catalog,
+        provider: Option<Provider>,
+    ) -> Result<(), String> {
+        let mut roster = self.0.lock().map_err(|_| STORAGE_ERROR)?;
+        let old = roster.clone();
+        Arc::make_mut(&mut roster).retain(|(p, _, _)| provider.is_some_and(|v| v != *p));
+        if old.len() == roster.len() {
+            return Ok(());
+        }
+        catalog
+            .write(|tx| {
+                for (p, name, _) in old
+                    .iter()
+                    .filter(|(p, _, _)| provider.is_none_or(|v| v == *p))
+                {
+                    let scope = tx.scope(*p, name)?;
+                    tx.set_full_access(scope, false)?;
+                    if *p == Provider::Apple {
+                        tx.set_apple_gate(false)?;
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|_| STORAGE_ERROR)?;
+        Ok(())
+    }
+}
+pub(crate) const STORAGE_ERROR: &str = "写真の一覧を保存できませんでした。";

@@ -437,7 +437,19 @@ fn core_from_state(state: SavedLibrary) -> Core<Suwop> {
     core_connected_to(state, "immich")
 }
 fn core_connected_to(state: SavedLibrary, scope: &str) -> Core<Suwop> {
-    let session = Session {
+    let session = test_session(scope);
+    Core::new_with(
+        Suwop,
+        Model {
+            state,
+            session: Some(session),
+            ready: true,
+            ..Model::default()
+        },
+    )
+}
+fn test_session(scope: &str) -> Session {
+    Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
         endpoint: "https://test/api".into(),
@@ -449,16 +461,7 @@ fn core_connected_to(state: SavedLibrary, scope: &str) -> Core<Suwop> {
             minor: 2,
             patch: 4,
         },
-    };
-    Core::new_with(
-        Suwop,
-        Model {
-            state,
-            session: Some(session),
-            ready: true,
-            ..Model::default()
-        },
-    )
+    }
 }
 
 #[test]
@@ -2442,4 +2445,96 @@ fn apple_change_after_metadata_intent_persist_prevents_the_put() -> Result<(), S
         suwop_core::immich::UploadPhase::MetadataStarted
     );
     Ok(())
+}
+
+#[cfg(feature = "test-support")]
+mod catalog_refresh {
+    use super::*;
+    use crate::library::TestLibrary;
+    use suwop_core::{domain::Presence, session::SessionSnapshot};
+    type Test = Result<(), Box<dyn std::error::Error>>;
+
+    fn refresh(library: &mut TestLibrary, shell: &mut Shell) -> Result<(), String> {
+        library.refresh(|op| shell.handle(op).map_err(Into::into))
+    }
+
+    #[test]
+    fn apple_gallery_sweeps_unseen_photos_and_closes_on_change() -> Test {
+        let mut library = TestLibrary::new()?;
+        let mut shell = Shell::new();
+        let mut second = shell.source.assets[0].clone();
+        second.key.asset_id = "second".into();
+        second.name = "another.jpg".into();
+        second.resources[0].name.clone_from(&second.name);
+        second.resources[0].sha1 = Some("2".repeat(40));
+        second.captured_at = Some(1000.);
+        shell.source.assets.push(second.clone());
+        refresh(&mut library, &mut shell)?;
+        library.model.state.snapshots.clear();
+        assert_eq!(library.gallery()?.tiles.len(), 2);
+        shell.source.assets.pop();
+        refresh(&mut library, &mut shell)?;
+        assert!(library.catalog.read(|tx| tx.asset(&second.key))?.is_none());
+        let page = library.gallery()?;
+        assert_eq!(page.tiles.len(), 1);
+        assert_eq!(page.tiles[0].preview.key, shell.source.assets[0].key);
+        assert!(
+            Suwop
+                .update(Event::AppleChanged, &mut library.model)
+                .is_done()
+        );
+        assert!(library.gallery()?.tiles.is_empty());
+        assert!(
+            library
+                .catalog
+                .read(|tx| tx.asset(&shell.source.assets[0].key))?
+                .is_some()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn immich_presence_requires_full_apple_coverage() -> Test {
+        let mut library = TestLibrary::new()?;
+        library.model.session = Some(test_session("immich"));
+        let mut shell = Shell::new();
+        shell.source.assets.clear();
+        shell.remote_listing = vec![shell.remote_asset()];
+        refresh(&mut library, &mut shell)?;
+        let page = library.gallery()?;
+        assert_eq!(page.tiles.len(), 1);
+        assert_eq!(page.tiles[0].preview.key.provider, Provider::Immich);
+        assert_eq!(page.tiles[0].presence, Presence::ImmichOnly);
+        shell.apple_scan = Some(Ok(json!(LibrarySnapshot {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            assets: vec![],
+            access: ScanAccess::Limited,
+            scanned_at: Some(11.),
+        })));
+        refresh(&mut library, &mut shell)?;
+        assert!(SessionSnapshot::from_model(&library.model).apple_ok);
+        assert_eq!(library.gallery()?.tiles[0].presence, Presence::Unverified);
+        shell.apple_scan = Some(Ok(Value::Null));
+        shell.remote_listing.clear();
+        refresh(&mut library, &mut shell)?;
+        assert!(!SessionSnapshot::from_model(&library.model).apple_ok);
+        assert!(library.gallery()?.tiles.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_scan_does_not_leave_apple_previews_visible() -> Test {
+        let mut library = TestLibrary::new()?;
+        let mut shell = Shell::new();
+        library.catalog.fail_commit(
+            4,
+            suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+        )?;
+        assert!(refresh(&mut library, &mut shell).is_err());
+        assert!(library.gallery()?.tiles.is_empty());
+        refresh(&mut library, &mut shell)?;
+        assert_eq!(library.gallery()?.tiles.len(), 1);
+        Ok(())
+    }
 }

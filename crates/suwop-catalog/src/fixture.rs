@@ -1,49 +1,13 @@
+#[cfg(test)]
+pub(crate) use crate::pool::Temp;
 use crate::{
     AssetPk, Catalog, ReadTx, Result, StoreError, Upsert, WriteTx, assets,
     materialize::{Inventory, Photo, zone},
     model::{AssetKey, LibrarySnapshot, TransferReceipt},
 };
 use rusqlite::params;
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::sync::Arc;
 
-#[derive(Debug)]
-pub(crate) struct Temp(pub(crate) PathBuf);
-impl Temp {
-    pub(crate) fn new() -> Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        loop {
-            let root = std::env::temp_dir().join(format!(
-                "suwop-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            match std::fs::create_dir(&root) {
-                Ok(()) => return Ok(Self(root)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-impl Catalog {
-    pub fn open_temp() -> Result<Arc<Self>> {
-        let root = Temp::new()?;
-        let mut c = Self::connect(&root.0)?;
-        c.temp = Some(root);
-        Ok(Arc::new(c))
-    }
-}
 #[must_use]
 #[derive(Debug, Default)]
 pub struct CatalogFixture {

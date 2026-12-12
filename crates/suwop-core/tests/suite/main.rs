@@ -48,4 +48,7 @@ mod catalog_fences;
 mod collection_contract;
 mod collections;
 #[cfg(feature = "test-support")]
+#[path = "../common/library.rs"]
+mod library;
+#[cfg(feature = "test-support")]
 mod queries;

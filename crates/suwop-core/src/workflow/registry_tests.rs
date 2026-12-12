@@ -150,6 +150,8 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         scanned_at: Some(1.0),
     });
     Runtime {
+        catalog: crate::session::temporary_catalog(),
+        access: crate::session::SessionAccess::default(),
         refresh_persist_issued: false,
         ordinary_selected: vec![],
         denied_content: std::collections::BTreeSet::new(),

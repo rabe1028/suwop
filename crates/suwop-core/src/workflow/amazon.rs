@@ -317,8 +317,6 @@ impl Runtime<'_> {
         Ok("Amazon Photosの接続を解除しました。転送履歴は保持しています。".into())
     }
 
-    /// Records are only placed in the workflow state; publication belongs to the
-    /// caller's final result (for `Refresh`, after its generation admission).
     /// Each account fails independently; a failure never erases another inventory.
     /// `Ok(Some(_))` reports Limited partial catalogs at the unofficial page cap.
     pub(super) async fn refresh_amazon(&mut self, now: f64) -> Result<Option<String>, String> {
@@ -358,10 +356,7 @@ impl Runtime<'_> {
         };
         let (mut snapshot, warning) = listing.into_snapshot();
         self.preserve_original_fingerprints(&mut snapshot.assets);
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
-        self.state.snapshots.push(snapshot);
+        self.replace(snapshot, now)?;
         Ok(warning)
     }
 

@@ -1358,8 +1358,10 @@ pub struct AppleScanPreview {
     pub(crate) ordinary_generation: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Model {
+    pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    pub access: crate::session::SessionAccess,
     pub ordinary_live_images: crate::immich_live_writes::ordinary_images::State,
     pub ordinary_live: crate::immich_live_writes::ordinary_runtime::State,
     pub live_placement: crate::immich_live_writes::runtime::State,
@@ -1393,7 +1395,49 @@ pub struct Model {
     pub error: Option<String>,
     pub changed_during_work: bool,
 }
+impl Default for Model {
+    fn default() -> Self {
+        Self::with_catalog(crate::session::temporary_catalog())
+    }
+}
 impl Model {
+    #[must_use]
+    pub fn with_catalog(catalog: std::sync::Arc<suwop_catalog::Catalog>) -> Self {
+        Self {
+            catalog,
+            access: crate::session::SessionAccess::default(),
+            ordinary_live_images: crate::immich_live_writes::ordinary_images::State::default(),
+            ordinary_live: crate::immich_live_writes::ordinary_runtime::State::default(),
+            live_placement: crate::immich_live_writes::runtime::State::default(),
+            private_media_capture: crate::private_media_capture::State::default(),
+            immich_live_resources: crate::immich_live_resources::LiveResourcesModel::default(),
+            ordinary_selected: crate::ordinary_selected::OrdinarySelectedModel::default(),
+            immich_archive: crate::immich_archive::ImmichArchiveModel::default(),
+            immich_visibility: crate::immich_visibility::ImmichVisibilityModel::default(),
+            immich_durable: crate::immich_visibility::DurableOperationModel::default(),
+            ordinary_generation: std::sync::Arc::default(),
+            immich_locked: crate::immich_locked::ImmichLockedModel::default(),
+            protection: crate::protection::ProtectionModel::default(),
+            persistence_uncertainties: WriteGate::default(),
+            apple_generation: std::sync::Arc::default(),
+            apple_scan_preview: None,
+            preview_preferences: Vec::new(),
+            album_candidate_key: None,
+            organization_people: crate::organization_people::PeopleState::default(),
+            gallery_selection_keys: std::collections::BTreeSet::default(),
+            organization_reference: None,
+            organization_error: None,
+            browser: crate::browser::BrowserOptions::default(),
+            state: SavedLibrary::default(),
+            session: None,
+            busy: false,
+            ready: false,
+            status: String::new(),
+            fetch_status: None,
+            error: None,
+            changed_during_work: false,
+        }
+    }
     pub(crate) fn write_gate(&self) -> &WriteGate {
         &self.persistence_uncertainties
     }
@@ -1747,6 +1791,9 @@ impl Suwop {
                 model
                     .apple_generation
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
+                    model.error = Some(error);
+                }
                 invalidate_apple(&mut model.state);
                 model.apple_scan_preview = None;
                 model.changed_during_work = model.busy;
@@ -1763,8 +1810,12 @@ impl Suwop {
         model.changed_during_work = false;
         model.status = crate::workflow::initial_status(&event).into();
         let origin = crate::ordinary_selected::RefreshOrigin::capture(model);
-        let state = model.state.clone();
-        let session = model.session.clone();
+        let library = crate::workflow::Library {
+            catalog: model.catalog.clone(),
+            access: model.access.clone(),
+            state: model.state.clone(),
+            session: model.session.clone(),
+        };
         let apple_generation = model.apple_generation.clone();
         let denied_content = model
             .protection
@@ -1787,11 +1838,10 @@ impl Suwop {
             0
         };
         Command::new(move |ctx| async move {
-            let result = crate::workflow::run_guarded(
+            let result = crate::workflow::run_in_library(
                 &ctx,
                 event,
-                state,
-                session,
+                library,
                 apple_generation,
                 denied_content,
                 ordinary_generation,

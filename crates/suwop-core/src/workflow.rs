@@ -40,6 +40,7 @@ mod metadata_extended;
 #[cfg(test)]
 mod registry_tests;
 mod reversion;
+mod scans;
 mod sharing;
 mod status;
 pub(crate) use status::initial_status;
@@ -74,6 +75,8 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 struct Runtime<'a> {
+    catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    access: crate::session::SessionAccess,
     refresh_persist_issued: bool,
     ordinary_selected: Vec<crate::ordinary_selected::VerifiedPresentation>,
     denied_content: BTreeSet<AssetKey>,
@@ -136,6 +139,42 @@ pub async fn run_guarded(
     denied_content: BTreeSet<AssetKey>,
     ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) -> Outcome {
+    run_in_library(
+        ctx,
+        event,
+        Library {
+            catalog: crate::session::temporary_catalog(),
+            access: crate::session::SessionAccess::default(),
+            state,
+            session,
+        },
+        apple_generation,
+        denied_content,
+        ordinary_generation,
+    )
+    .await
+}
+
+pub(crate) struct Library {
+    pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    pub access: crate::session::SessionAccess,
+    pub state: SavedLibrary,
+    pub session: Option<Session>,
+}
+
+pub(crate) async fn run_in_library(
+    ctx: &Context,
+    event: Event,
+    Library {
+        catalog,
+        access,
+        state,
+        session,
+    }: Library,
+    apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    denied_content: BTreeSet<AssetKey>,
+    ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> Outcome {
     let started_generation = apple_generation.load(std::sync::atomic::Ordering::Relaxed);
     let started_ordinary_generation = ordinary_generation.load(std::sync::atomic::Ordering::SeqCst);
     let revision = crate::app::ordinary_revision(
@@ -152,6 +191,8 @@ pub async fn run_guarded(
         );
     }
     let mut runtime = Runtime {
+        catalog,
+        access,
         refresh_persist_issued: false,
         ordinary_selected: Vec::new(),
         ordinary_generation,
@@ -276,6 +317,7 @@ impl<'a> Runtime<'a> {
 
 impl Runtime<'_> {
     async fn initialize(&mut self, scope: String) -> Result<String, String> {
+        self.access.revoke(&self.catalog, None)?;
         let raw: Value = io(self.ctx, ShellOperation::ReadState).await?;
         self.state = if raw.is_null() {
             SavedLibrary {
@@ -812,6 +854,7 @@ impl Runtime<'_> {
     }
     async fn refresh(&mut self, permission: bool, now: f64) -> Result<(), String> {
         self.check_content_generation(&[])?;
+        self.begin_refresh()?;
         let mut errors = Vec::new();
         self.ctx.send_event(Event::FetchProgress {
             status: "Apple Photos の一覧を確認中…".into(),
@@ -852,7 +895,11 @@ impl Runtime<'_> {
                         }
                     }
                 }
-                self.replace(snapshot);
+                if snapshot.provider != Provider::Apple || snapshot.scope != self.state.apple_scope
+                {
+                    return Err(crate::session::STORAGE_ERROR.into());
+                }
+                self.replace(snapshot, now)?;
                 if needs_preview {
                     self.check_content_generation(&[])?;
                     self.progress("Apple Photos の一覧を取得しました。");
@@ -1040,13 +1087,16 @@ impl Runtime<'_> {
                         return Err(error);
                     }
                     self.check_content_generation(&[])?;
-                    self.replace(LibrarySnapshot {
-                        provider: Provider::Immich,
-                        scope: session.scope.clone(),
-                        assets: records,
-                        access: ScanAccess::Full,
-                        scanned_at: Some(now),
-                    });
+                    self.replace(
+                        LibrarySnapshot {
+                            provider: Provider::Immich,
+                            scope: session.scope.clone(),
+                            assets: records,
+                            access: ScanAccess::Full,
+                            scanned_at: Some(now),
+                        },
+                        now,
+                    )?;
                 }
                 Err(e) => {
                     self.invalidate_immich_scope(&session.scope);
@@ -1215,13 +1265,22 @@ impl Runtime<'_> {
         crate::immich::check_status(response.status)?;
         Ok(response.body)
     }
-    fn replace(&mut self, snapshot: LibrarySnapshot) {
+    fn replace(&mut self, snapshot: LibrarySnapshot, now: f64) -> Result<(), String> {
+        self.check_content_generation(&[])?;
+        if snapshot.access != ScanAccess::Unavailable {
+            self.store_listing(&snapshot, now)
+                .map_err(|_| crate::session::STORAGE_ERROR)?;
+            self.access.grant(&snapshot);
+        }
         self.state
             .snapshots
             .retain(|s| s.provider != snapshot.provider || s.scope != snapshot.scope);
         self.state.snapshots.push(snapshot);
+        Ok(())
     }
     fn invalidate(&mut self, provider: Provider) {
+        // Not propagated: revoke clears the session roster before its catalog write, so a failed write still hides the scope.
+        let _ = self.access.revoke(&self.catalog, Some(provider));
         for s in self
             .state
             .snapshots

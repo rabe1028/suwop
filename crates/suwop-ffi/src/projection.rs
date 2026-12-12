@@ -14,6 +14,7 @@ use suwop_core::{
 };
 
 pub enum Selection {
+    Publish,
     Ordinary(Vec<AssetKey>),
     /// Exact private paired raster ticket. Answers only issued/not issued.
     PairImage(Box<PairImageTicket>, PairImagePhase),
@@ -74,11 +75,7 @@ impl App for ProjectionApp {
     type ViewModel = Projection;
     fn update(&self, event: Event, model: &mut Model) -> Command<Self::Effect, Event> {
         if matches!(event, Event::FetchProgress { .. }) {
-            let command = Suwop.update(event, model);
-            if let Some(reader) = &self.reader {
-                reader.publish(model);
-            }
-            return command;
+            return Suwop.update(event, model);
         }
         self.view_version.fetch_add(1, Ordering::SeqCst);
         // Every catalog/authority event invalidates the index. Count-only progress does not.
@@ -86,11 +83,7 @@ impl App for ProjectionApp {
         if let Ok(mut cache) = self.membership.lock() {
             *cache = None;
         }
-        let command = Suwop.update(event, model);
-        if let Some(reader) = &self.reader {
-            reader.publish(model);
-        }
-        command
+        Suwop.update(event, model)
     }
     fn view(&self, model: &Model) -> Projection {
         let Ok(query) = self.query.lock() else {
@@ -98,6 +91,12 @@ impl App for ProjectionApp {
             return Projection::Unavailable;
         };
         match query.as_ref() {
+            Some(Selection::Publish) => {
+                if let Some(reader) = &self.reader {
+                    reader.publish(model);
+                }
+                Projection::Unavailable
+            }
             Some(Selection::Progress) => Projection::Progress {
                 // Async revocation can happen without a model event.
                 version: format!(

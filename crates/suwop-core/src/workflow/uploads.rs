@@ -141,6 +141,8 @@ mod selected_read_resume_tests {
         let observed = completed.clone();
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
             let mut runtime = Runtime {
+                catalog: crate::session::temporary_catalog(),
+                access: crate::session::SessionAccess::default(),
                 refresh_persist_issued: false,
                 ordinary_selected: vec![],
                 denied_content: std::collections::BTreeSet::new(),

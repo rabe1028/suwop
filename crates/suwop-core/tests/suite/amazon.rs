@@ -2200,3 +2200,17 @@ fn amazon_favorites_route_to_the_keys_account_and_reject_another_scope() -> Resu
     );
     Ok(())
 }
+
+#[cfg(feature = "test-support")]
+#[test]
+fn catalog_refresh_includes_amazon_photos() -> Result<(), Box<dyn std::error::Error>> {
+    let mut library = crate::library::TestLibrary::new()?;
+    library.model.state = state("photo.jpg")?;
+    let mut shell = Shell::default();
+    library.refresh(|op| shell.handle(op))?;
+    let page = library.gallery()?;
+    assert_eq!(page.tiles.len(), 1);
+    assert_eq!(page.tiles[0].preview.key, amazon_key()?);
+    assert_eq!(page.tiles[0].presence, Presence::Amazon);
+    Ok(())
+}

@@ -102,7 +102,10 @@ fn cores() -> &'static Mutex<CoreRegistry> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn suwop_new() -> u64 {
-    register_core(suwop_core::app::Model::default()).unwrap_or(0)
+    suwop_core::query::Catalog::open_temp()
+        .ok()
+        .and_then(|catalog| register_core(suwop_core::app::Model::with_catalog(catalog)).ok())
+        .unwrap_or(0)
 }
 
 fn register_core(model: suwop_core::app::Model) -> Result<u64, String> {
@@ -486,6 +489,10 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
     #[cfg(test)]
     assert!(action != 2 || input != PANIC_INPUT, "{PANIC_INPUT}");
     if action == 0 || action == 1 {
+        *runtime.query.lock().map_err(|e| e.to_string())? = Some(projection::Selection::Publish);
+        let published = bridge.view(&mut Vec::new());
+        *runtime.query.lock().map_err(|e| e.to_string())? = None;
+        published.map_err(|e| e.to_string())?;
         let value: Value = serde_json::from_slice(&output).map_err(|e| e.to_string())?;
         input_limits::remember_replies(&mut runtime.bulk_replies, &value);
     }
