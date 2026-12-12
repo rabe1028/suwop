@@ -7,8 +7,8 @@ use std::{
     cell::RefCell,
     time::{Duration, Instant},
 };
+use suwop_catalog::model::{PhotoResource, ResourceRole};
 use suwop_core::analysis::AnalysisBudget;
-use suwop_core::domain::{PhotoResource, ResourceRole};
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 const GROUPS: [&str; 9] = [

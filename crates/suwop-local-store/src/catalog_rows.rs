@@ -3,10 +3,10 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use suwop_catalog::model::{LibrarySnapshot, TransferReceipt};
 use suwop_core::{
     albums::{AlbumSnapshot, StoredAlbum, StoredCollection},
     app::SavedLibrary,
-    domain::{LibrarySnapshot, TransferReceipt},
     trash::TrashSnapshot,
 };
 

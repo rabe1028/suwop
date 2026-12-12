@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+suwop-catalog = { path = "../suwop-catalog", version = "0.1.0" }
 futures = "0.3"
 getrandom = "0.2.17"
 crux_core.workspace = true
@@ -16,7 +17,7 @@ url.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 
-schemars = { version = "1", optional = true }
+schemars = { workspace = true, optional = true }
 
 [lints]
 workspace = true
@@ -27,7 +28,7 @@ ureq = { version = "3", features = ["json"] }
 
 [features]
 typegen = ["crux_core/typegen"]
-swift-schema = ["dep:schemars"]
+swift-schema = ["dep:schemars", "suwop-catalog/swift-schema"]
 
 [[bin]]
 name = "schema"

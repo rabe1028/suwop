@@ -4,7 +4,8 @@ use crate::{
     catalog_rows::{invalid, io_error},
 };
 use rusqlite::{Connection, params};
-use suwop_core::{analysis::AnalysisPresence, app::SavedLibrary, domain::AssetKey};
+use suwop_catalog::model::AssetKey;
+use suwop_core::{analysis::AnalysisPresence, app::SavedLibrary};
 
 pub(crate) fn detach_confirmed_removed(tx: &Connection, state: &SavedLibrary) -> Result<()> {
     let mut query = tx.prepare("SELECT j.asset,j.revision,k.json FROM jobs j JOIN analysis_asset_keys k ON k.id=j.asset WHERE j.state='obsolete' AND j.shard IS NOT NULL GROUP BY j.asset,j.revision").map_err(io_error)?;

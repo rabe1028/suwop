@@ -255,7 +255,7 @@ class ModelVerdictTests(unittest.TestCase):
         self.assertIn("val independentScopesNeverBothSubmitted =", source)
 
     def test_model_phase_domain_matches_the_application(self):
-        domain = (MODEL.ROOT / "crates/suwop-core/src/domain.rs").read_text()
+        domain = (MODEL.ROOT / "crates/suwop-catalog/src/model.rs").read_text()
         variants = re.search(r"pub enum TransferPhase \{([^}]+)\}", domain).group(1)
         actual = set(re.findall(r"^\s*(\w+),", variants, re.MULTILINE))
         phase_set = re.search(
