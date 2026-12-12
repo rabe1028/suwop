@@ -377,17 +377,7 @@ impl FileReader<'_> {
     fn state(&mut self, raw: &RawState) -> Option<State> {
         let identify = self.identify(&raw.identify);
         let expect = self.matchers(&raw.expect);
-        let forbid = raw
-            .forbid
-            .iter()
-            .filter_map(|raw| {
-                let matcher = self.matcher(raw)?;
-                if matcher.hittable().is_some() {
-                    self.report(raw.referenced, Problem::HittableInForbid);
-                }
-                Some(matcher)
-            })
-            .collect();
+        let forbid = self.tree_matchers(&raw.forbid, "forbid");
         let condition = self.condition(&raw.only, &raw.except);
         Some(State {
             title: raw.title.clone(),
@@ -412,6 +402,18 @@ impl FileReader<'_> {
     fn matchers(&mut self, raw: &[Spanned<RawMatcher>]) -> Vec<Matcher> {
         raw.iter()
             .filter_map(|matcher| self.matcher(matcher))
+            .collect()
+    }
+
+    fn tree_matchers(&mut self, raw: &[Spanned<RawMatcher>], key: &'static str) -> Vec<Matcher> {
+        raw.iter()
+            .filter_map(|raw| {
+                let matcher = self.matcher(raw)?;
+                if matcher.hittable().is_some() {
+                    self.report(raw.referenced, Problem::HittableInTreeCheck(key));
+                }
+                Some(matcher)
+            })
             .collect()
     }
 
@@ -504,7 +506,20 @@ impl FileReader<'_> {
         let tap = action.tap.as_ref().map(|target| self.matcher(target));
         let typed = action.type_.as_ref().map(|target| self.matcher(target));
         let on = action.on.as_ref().map(|target| self.matcher(target));
-        let wait = action.wait.as_ref().map(|target| self.matcher(target));
+        let wait = action.wait.as_ref().map(|target| {
+            let matcher = self.matcher(target)?;
+            let has_checks = [action.forbid.as_ref(), action.expect.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|checks| !checks.is_empty());
+            if has_checks && matcher.hittable().is_some() {
+                self.report(
+                    target.referenced,
+                    Problem::HittableInTreeCheck("checked wait target"),
+                );
+            }
+            Some(matcher)
+        });
         if !problems.is_empty() {
             for problem in problems {
                 self.report(
@@ -531,6 +546,10 @@ impl FileReader<'_> {
             (_, _, _, Some(target)) => Action::Wait {
                 target: target?,
                 present: action.present.unwrap_or(true),
+                forbid: self
+                    .tree_matchers(action.forbid.as_deref().unwrap_or_default(), "wait forbid"),
+                expect: self
+                    .tree_matchers(action.expect.as_deref().unwrap_or_default(), "wait expect"),
             },
             (None, None, None, None) => Action::Back,
         })
@@ -769,6 +788,16 @@ struct RawAction {
     back: Option<bool>,
     wait: Option<Spanned<RawMatcher>>,
     present: Option<bool>,
+    #[serde(default, deserialize_with = "present_matchers")]
+    forbid: Option<Vec<Spanned<RawMatcher>>>,
+    #[serde(default, deserialize_with = "present_matchers")]
+    expect: Option<Vec<Spanned<RawMatcher>>>,
+}
+
+fn present_matchers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<Spanned<RawMatcher>>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 impl RawAction {
@@ -778,6 +807,8 @@ impl RawAction {
             ("secure", self.secure.is_some(), "type"),
             ("on", self.on.is_some(), "swipe"),
             ("present", self.present.is_some(), "wait"),
+            ("forbid", self.forbid.is_some(), "wait"),
+            ("expect", self.expect.is_some(), "wait"),
         ]
         .into_iter()
         .filter(|(_, present, owner)| *present && *owner != verb)

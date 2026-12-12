@@ -141,11 +141,32 @@ An action is a map with exactly one of the keys `tap`, `type`, `swipe`, `back`, 
 | `{type: X, text: T}` | `text` is required. `secure` defaults to `false`. | Focus `X` and type `T`. `secure: true` marks `T` as a secret. |
 | `{swipe: D}` | `on` is optional. | Swipe `up`, `down`, `left`, or `right` on the window, or on the element that matches `on`. |
 | `{back: true}` | `back` takes only `true`. | Leave the screen with the navigation back button or a sheet dismissal. |
-| `{wait: X}` | `present` defaults to `true`. | Wait for an existing element that matches all of `X`, or for no element to match when `present` is `false`. |
+| `{wait: X}` | `present` defaults to `true`. `forbid` and `expect` default to `[]`. | Wait for an existing element that matches all of `X`, or for no element to match when `present` is `false`. On the first matching sample, every `expect` matcher must match and every `forbid` matcher must be absent. |
 
-Action targets satisfy every field of their matcher, including an explicit `hittable` value.
+Action targets satisfy every field of their matcher, including an explicit `hittable` value where allowed.
 
-`text` and `secure` belong only to `type`. `on` belongs only to `swipe`. `present` belongs only to `wait`.
+`text` and `secure` belong only to `type`. `on` belongs only to `swipe`. `present`, `forbid`, and `expect` belong only to `wait`. When either check list is nonempty, the target and both lists use tree matchers without `hittable`. Only the wait target determines when the sample is taken. If a snapshot fails, the runner retries until the wait times out or a snapshot satisfies the target and `present` value.
+
+Use wait checks for assertions at a specific point in a transition, such as checking for an enabled Share button and the absence of a stale raster the moment the photo preview appears.
+
+```yaml
+do:
+  - {tap: source-apple}
+  - wait: photoPreview
+    forbid: [immichRaster]
+    expect: [{id: Share, enabled: true}]
+  - {wait: closeViewer}
+```
+
+To wait for a hittable control and then check the tree, put an unchecked wait with `hittable` first, then add a checked wait with a tree matcher for the control.
+
+```yaml
+do:
+  - {wait: {id: Share, hittable: true}}
+  - {wait: {id: Share, enabled: true}, forbid: [immichRaster]}
+```
+
+Use a state's `forbid` for absence from the start of arrival through snapshot capture. Use `identify.none` when disappearance is part of reaching the state. Use the state's `expect` for elements that must be in the captured arrival snapshot.
 
 `secure` changes no behavior today. flowreview never copies an action's `text` into the review page or the caption prompt. What the field actually shows is captured in the screenshot and accessibility tree, and reaches both outputs through screenshots and tree changes. iOS shows the contents of a secure text field as dots. A normal text field can expose the typed value even if its flow action has `secure: true`. The plan carries `T` to the runner, and XCTest's own log records it. The capture's log directory and the CI artifact that keeps it on failure therefore contain `T`. Use only fixture secrets in flow files.
 
@@ -173,7 +194,7 @@ It reports these errors:
 - A context without entries, or an entry without exactly one of `launch` and `via`
 - A transition from another context into an isolated context when the source's launch set contains a list absent from the target's launch set. The check covers all declared transitions, including transitions that every profile drops and sources without isolation. The error gives a missing launch list at the transition's position.
 - An `identify` without matchers, or a matcher without `id`, `role`, and `label`
-- A `forbid` matcher with `hittable`
+- A state's `forbid` matcher or a checked wait's target, `forbid`, or `expect` matcher with `hittable`
 - A `label` in a file without `language`
 - An `only` or `except` value that no profile has
 - An action that breaks [Action](#action)
@@ -293,13 +314,15 @@ An action has a `kind` and the keys of its kind:
 | `type` | `target`, `text`, `secure` |
 | `swipe` | `direction`, and `on` when the flow file sets it |
 | `back` | None |
-| `wait` | `target`, `present` |
+| `wait` | `target`, `present`, and nonempty `forbid` and `expect` lists |
 
 ## Trace JSON
 
 A version 1 trace records the launch arrival and each step's arrival. When an arrival has a snapshot, the snapshot contains the relative paths `shot` and `tree`. It may also contain a boolean `settled`, which defaults to `true` when absent. The runner writes `"settled": false` when no two consecutive screenshots match within 3 seconds and it saves the last screenshot instead.
 
 An arrival can also name a relative `forbidden_tree` path, such as `trees/p01-0-forbidden.json`. It holds the first tree where a `forbid` matcher matched, with an empty `probes` list. Verify and review match the expected state's `forbid` against that tree and the snapshot tree. Either tree can fail the arrival, and a named forbidden tree without a matching element is a trace error. Existing version 1 traces can omit `forbidden_tree`.
+
+A step's optional `wait_trees` object maps exactly the completed checked waits' zero-based action indices to `trees/<path id>-<step number>-wait<action index>.json`. The step number matches the arrival snapshot name. The runner saves the first matching tree as `root` for every completed checked wait, including passing checks. Verify and review confirm the wait and evaluate its checks on that root. An extra key, a missing or invalid tree, or a different filename is a trace error. A wait that times out still fails as an action failure.
 
 Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
 
@@ -325,7 +348,7 @@ FAIL p02 step 2: expected library/menu, not_run, no snapshot
 5 of 6 arrivals failed
 ```
 
-Step 0 is the launch arrival. An arrival passes when its outcome is `arrived`, its tree classifies as the expected state, and the tree meets every `expect` matcher of that state. Otherwise the line names what the tree shows: a state, an unknown screen with its fingerprint as `role:id` pairs, or the states of an ambiguous match, followed by each unmet expectation. `no snapshot` means the runner took no tree, because the step did not run or the app was not running.
+Step 0 is the launch arrival. An arrival passes when its outcome is `arrived`, its snapshot tree classifies as the expected state, and all state and wait checks pass. Each wait check failure names the zero-based action index, matcher, and evidence file. The review viewer shows the same failure on the arrival row. `no snapshot` means the runner took no tree, because the step did not run or the app was not running.
 
 When a snapshot has `"settled": false`, verify appends `, screenshot did not settle` without changing the verdict, unless `--settled` is given, which fails that arrival. The review page shows the same note with the arrival check.
 

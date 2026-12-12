@@ -26,6 +26,87 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn check_rejects_wait_checks_on_other_actions() {
+    for (action, verb) in [
+        ("tap: open", "tap"),
+        ("type: field, text: hello", "type"),
+        ("swipe: up", "swipe"),
+        ("back: true", "back"),
+    ] {
+        for key in ["forbid", "expect"] {
+            let home = HOME.replace("{tap: open}", &format!("{{{action}, {key}: []}}"));
+            let flows = Flows::with(&[("home.yaml", &home)]);
+            let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+            assert_eq!(output.status.code(), Some(1), "{verb} with {key}");
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr.contains(&format!("`{key}` does not belong to a {verb} action")),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn check_rejects_hittable_in_wait_checks() {
+    for key in ["forbid", "expect"] {
+        for flag in ["true", "false"] {
+            let matcher = format!("{{id: share, hittable: {flag}}}");
+            let home = HOME.replace(
+                "{tap: open}",
+                &format!("{{wait: photo, {key}: [{matcher}]}}"),
+            );
+            let flows = Flows::with(&[("home.yaml", &home)]);
+            let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "wait {key} with hittable: {flag}"
+            );
+            let at = locate(&home, &matcher);
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr.contains(&format!(
+                    "home.yaml:{}:{}: wait {key} matchers cannot use hittable",
+                    at.line, at.column
+                )),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn check_rejects_hittable_only_on_checked_wait_targets() {
+    for flag in ["true", "false"] {
+        let matcher = format!("{{id: photo, hittable: {flag}}}");
+        for checks in [
+            ", forbid: [stale]",
+            ", expect: [share]",
+            ", forbid: [], expect: []",
+        ] {
+            let home = HOME.replace("{tap: open}", &format!("{{wait: {matcher}{checks}}}"));
+            let flows = Flows::with(&[("home.yaml", &home)]);
+            let output = flowreview(&["check", flows.dir().to_str().unwrap()]);
+            let stderr = text(&output.stderr);
+            if checks == ", forbid: [], expect: []" {
+                assert!(output.status.success(), "{stderr}");
+            } else {
+                let at = locate(&home, &matcher);
+                assert_eq!(output.status.code(), Some(1), "hittable: {flag}{checks}");
+                assert!(
+                    stderr.contains(&format!(
+                        "home.yaml:{}:{}: checked wait target matchers cannot use hittable",
+                        at.line, at.column
+                    )),
+                    "{stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn check_rejects_hittable_in_forbid_matchers() {
     for flag in ["true", "false"] {
         let matcher = format!("{{id: privateName, hittable: {flag}}}");

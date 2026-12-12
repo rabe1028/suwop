@@ -26,7 +26,7 @@ Spec + base/head trace pairs ──caption (ACP agent)──▶ caption cache �
 | `flowreview check <flows>` | Flow directory | Errors with file, line, and column. Exit code 1 on any error. |
 | `flowreview profiles <flows>` | Flow directory | One profile id per line, in id order |
 | `flowreview plan <flows> [--context <id>] --profile <id>` | Flow directory | `plan.json` on standard output |
-| `flowreview verify <flows> --trace <dir> [--settled]` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival did not reach its state or missed an `expect` matcher, or, with `--settled`, when its screenshot did not settle. |
+| `flowreview verify <flows> --trace <dir> [--settled]` | Flow directory and one trace directory | One line per arrival. Exit code 1 when an arrival fails to reach its state, a state or wait check fails, the trace is invalid, or, with `--settled`, a screenshot fails to settle. |
 | `flowreview review <flows> --base <trace>... --head <trace>... --out <dir> [--base-flows <dir>] [--captions <dir>]` | One base and head trace directory per profile | Offline review directory with index.html and its screenshots |
 | `flowreview caption <flows> --base <trace>... --head <trace>... --cache <dir> [--agent <command>] [--agent-meta <json>]` | One base and head trace directory per profile | One cache for captions across all supplied profiles |
 
@@ -101,6 +101,8 @@ An action says what to do, never how to reach the element:
 
 `X` is a string, which means `{id: X}`, or a matcher map.
 
+A wait action can require elements with `expect` and forbid elements with `forbid`. In a transition with several waits, this attaches each assertion to the first sample at which its own target is present or absent. The check lists default to empty and accept tree matchers without `hittable`.
+
 flowreview never copies the action's `text` into the review page or the caption prompt. What a field displays is captured in its screenshot and accessibility tree. Both outputs can show that content in screenshots and tree changes. iOS displays a secure text field's contents as dots, but setting `secure: true` on an action does not make a normal text field secure. The plan and XCTest's log still hold the typed text.
 
 ### Entries
@@ -145,7 +147,7 @@ When `X` exists but is not hittable, the runner tries each reach tactic in order
 
 `flowreview plan` covers every transition that the profile keeps in every context, or in the one context that `--context` names, including transitions that leave a context. One plan for every context lets one capture and one review show the whole app. For each transition it takes the shortest path from an entry of the transition's context to its `from` state, then the transition. A `via` entry walks the other context's transitions to the `via` state, then takes the transition from that state to the entry. It drops a path that is a prefix of another path, also when the longer path belongs to another context. It orders paths by their first diverging transition, with transitions ordered by context id and then by their order in the file, so output is stable. Path ids are `p01`, `p02`, and so on, in that order. Each path starts from a fresh launch with the entry's arguments followed by the profile's.
 
-The plan carries the `identify` and any `forbid` matchers of each path's entry state and each step's target state, along with the step's actions. It omits empty `forbid` lists, preserving the plan bytes and digest for existing plans. It also carries every distinct `hittable` matcher from the `identify` or `expect` of a state that the profile keeps in any context. These probes record hit-test results, which a tree snapshot lacks. Probes preserve the string operators and selection flag. The plan also carries the profile and the toolchain, so a capture script reads one file.
+The plan carries the `identify` and any `forbid` matchers of each path's entry state and each step's target state, along with the step's actions. It omits empty state `forbid` lists and empty wait check lists, preserving the plan bytes and digest for existing plans. It also carries every distinct `hittable` matcher from the `identify` or `expect` of a state that the profile keeps in any context. These probes record hit-test results, which a tree snapshot lacks. Probes preserve the string operators and selection flag. The plan also carries the profile and the toolchain, so a capture script reads one file.
 
 The plan has no spec digest. The trace records the SHA-256 of the plan file instead, and that digest covers the planned flows, contexts, and capture settings. The plan omits `app_language` and the review-only `tolerance`, so neither changes the plan bytes or digest. The runner's exact settle check is unchanged.
 
@@ -157,13 +159,15 @@ The plan has no spec digest. The trace records the SHA-256 of the plan file inst
 
 `runner/FlowReviewRunner.swift` is one self-contained XCUITest file. Suwop's UI-test target includes it directly from that path. The UI shards leave it in the registered inventory but exclude it from their test selection and required coverage. A flow capture runs `-only-testing:<UITestTarget>/FlowReviewRunner/testPlan`. `xcodebuild` passes `TEST_RUNNER_FLOWREVIEW_PLAN` and `TEST_RUNNER_FLOWREVIEW_OUT` to the runner as `FLOWREVIEW_PLAN` and `FLOWREVIEW_OUT`. The runner reads the plan path and writes the trace directory on the host.
 
-For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. When the target is reached, the runner gives the accessibility tree up to 3 seconds to stop changing. For each snapshot it also looks for two equal screenshots in a row for up to 3 seconds, because the review compares screenshot bytes and a transition can still be animating, such as the status bar after a full-screen cover closes. If no pair matches, the runner saves the last screenshot and writes `"settled": false` in the snapshot. A failed step ends its path and the runner moves to the next path.
+For each path, the runner launches the app, records the arrival at the entry state, and then runs each step. A step runs its actions, waits for the target `identify` with a timeout, and records the arrival. When the target is reached, the runner gives the accessibility tree up to 3 seconds to stop changing. For each snapshot it also looks for two equal screenshots in a row for up to 3 seconds, because the review compares screenshot bytes and a transition can still be animating, such as the status bar after a full-screen cover closes. If no pair matches, the runner saves the last screenshot and writes `"settled": false` in the snapshot. A failed action or arrival timeout ends its path and the runner moves to the next path.
 
 At launch and after a step, the runner checks `forbid` on the tree where `identify` first holds, each tree sampled while settling, the snapshot tree, and any app snapshot a probe takes while the snapshot's probes are recorded. The first match supplies the `forbidden_tree` artifact. The normal snapshot and the rest of the path still run. The tree alone decides each forbidden matcher.
 
+During a step, a wait with checks polls the accessibility tree and saves the first successful snapshot that satisfies the target and `present` value. The target and both check lists use tree matchers. The runner saves the sample for every completed checked wait and continues to the next action. Verify and review evaluate both check lists on that sample, before considering the later arrival snapshot.
+
 - `TEST_RUNNER_FLOWREVIEW_APP_SHA` and `TEST_RUNNER_FLOWREVIEW_RUNNER_SHA` carry the provenance. Without the plan and output variables, `testPlan` is skipped, so the copied file does nothing in an ordinary test run.
 - The runner evaluates `identify` on the app's tree snapshot with the classifier's rules, and evaluates `hittable` with element queries on the device. It waits 60 seconds for the launch arrival and 15 seconds for a step arrival. When the `identify` holds, it waits up to 3 seconds for two equal trees in a row, then takes the snapshot.
-- Action target lookup requires an existing element that matches every specified field, including `hittable`. The runner uses the same device query for actions, waits, and probes. A matcher with only exact text and no `value` becomes one predicate: `==` on the identifier and label, and `== YES` or `== NO` on `enabled` and `isSelected`. For a matcher with `contains`, `prefix` or `value`, the runner takes one snapshot of the app, finds the elements that the tree's comparison matches, and queries the device for the actual identifier, label or value of each, with `==`, on only the fields that the matcher names. The runner never uses `CONTAINS` or `BEGINSWITH`. They treat canonically equivalent text as equal, which both admits and drops elements that the literal comparison decides the other way, and they raise on a numeric value. For taps and typing, the runner waits up to 10 seconds for a match and tries reach tactics when it still needs a hittable target. It does not try to make an explicitly non-hittable target hittable. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
+- Action target lookup requires an existing element that matches every specified field, including `hittable`. Actions and probes share the same device query, including waits without checks. A matcher with only exact text and no `value` becomes one predicate: `==` on the identifier and label, and `== YES` or `== NO` on `enabled` and `isSelected`. For a matcher with `contains`, `prefix` or `value`, the runner takes one snapshot of the app, finds the elements that the tree's comparison matches, and queries the device for the actual identifier, label or value of each, with `==`, on only the fields that the matcher names. The runner never uses `CONTAINS` or `BEGINSWITH`. They treat canonically equivalent text as equal, which both admits and drops elements that the literal comparison decides the other way, and they raise on a numeric value. For taps and typing, the runner waits up to 10 seconds for a match and tries reach tactics when it still needs a hittable target. It does not try to make an explicitly non-hittable target hittable. An XCTest failure inside an action, such as a tap on a missing element, becomes the step's `action_failed` message. The runner test itself fails only when it cannot read the plan or write the trace, so a capture script can tell a broken capture from a failing app.
 - `scroll` drags the nearest scrolling ancestor of the target inside the part of it that its ancestors leave visible above the keyboard and its input bar. `menu_page` drags the frontmost collection view outside the keyboard, starting on an enabled button row, and allows two pans that move nothing. A native menu at a large text size creates a cell only when it scrolls into view, so while the target is not in the tree, `menu_page` pages by half the menu's height, down first and then up, until the target appears. `swipe_up` swipes the window up to four times.
 
 To compare two revisions, run head's runner on both revisions. Suwop's UI tests don't import the app module, so the capture script replaces the base checkout's `VRT/UITests` with head's copy.
@@ -186,11 +190,12 @@ trace/
 	shots/<path>-<step>.png
 	trees/<path>-<step>.json
 	trees/<path>-<step>-forbidden.json
+	trees/<path>-<step>-wait<action index>.json
 ```
 
 Step 0 is the arrival after launch. Step `n` is the arrival after the plan's step `n`.
 
-`trace.json` holds the format version, the SHA-256 of the plan file, the provenance (app SHA, runner SHA, toolchain, profile id), and one record per path. A path record holds the entry, the launch arrival, and one record per planned step: the transition key, the reach tactics with the index of the action that needed each, and the arrival. An arrival has an outcome and, when the runner took one, a snapshot with screenshot and tree file names. A missing `settled` field in a snapshot means `true`, including in old version 1 traces. The outcome is `arrived`, `timed_out`, `action_failed` with the action index and a message, or `not_run`. The runner writes a record for every planned step, so the steps after a failure are `not_run`.
+`trace.json` holds the format version, the SHA-256 of the plan file, the provenance (app SHA, runner SHA, toolchain, profile id), and one record per path. A path record holds the entry, the launch arrival, and one record per planned step: the transition key, the reach tactics with the index of the action that needed each, the optional `wait_trees` object keyed by zero-based action index, and the arrival. An arrival has an outcome and, when the runner took one, a snapshot with screenshot and tree file names. A missing `settled` field in a snapshot means `true`, including in old version 1 traces. The outcome is `arrived`, `timed_out`, `action_failed` with the action index and a message, or `not_run`. The runner writes a record for every planned step, so steps after a failed action or an arrival timeout are `not_run`.
 
 ```json
 {
@@ -204,13 +209,14 @@ Step 0 is the arrival after launch. Step `n` is the arrival after the plan's ste
 		"steps": [{
 			"edge": {"from": "library/gallery", "name": "Open video", "to": "library/viewer"},
 			"reach": [{"action": 0, "tactic": "scroll"}],
-			"arrival": {"outcome": {"kind": "action_failed", "action": 0, "message": "…"}, "snapshot": null}
+			"wait_trees": {"1": "trees/p01-1-wait1.json"},
+			"arrival": {"outcome": {"kind": "action_failed", "action": 2, "message": "…"}, "snapshot": null}
 		}]
 	}]
 }
 ```
 
-A tree file holds `root` and `probes`. `root` is the snapshot of the app: `role`, `id`, `label`, `value`, `enabled`, `selected`, `frame` (`x`, `y`, `width`, `height`), and `children`. In the snapshot tree, `probes` holds one result per plan probe: the matcher, `matched`, the number of elements that match it without `hittable`, and `hittable`, the number of those that are hittable. A probe with `hittable: true` holds when `hittable` is above 0, and a probe with `hittable: false` holds when `matched` is above `hittable`. The optional `forbidden_tree` arrival field names the saved evidence tree, which has an empty `probes` list.
+A tree file holds `root`, the snapshot of the app with `role`, `id`, `label`, `value`, `enabled`, `selected`, `frame` (`x`, `y`, `width`, `height`), and `children`. In the arrival snapshot tree, `probes` holds one result per plan probe: the matcher, `matched`, the number of elements that match it without `hittable`, and `hittable`, the number of those that are hittable. A probe with `hittable: true` holds when `hittable` is above 0, and a probe with `hittable: false` holds when `matched` is above `hittable`. The optional `forbidden_tree` arrival field names a tree with an empty `probes` list. Each checked-wait tree holds only `root`.
 
 ## Classification and fingerprints
 
@@ -222,7 +228,7 @@ The spec loader computes the launch sets once. Each context contributes its own 
 
 In review, both traces use head's spec and the same profile and launch list for each paired path. The viewer and caption selection use the resulting arrival checks.
 
-One matching state identifies the screen. Multiple matches within the scope make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Isolated contexts with distinct launch lists can use identical `identify` matchers. An arrival passes only when the runner reports arrival, the snapshot classifies as its target state, the expectations hold, and `forbid` matches neither saved tree. Verify and review evaluate the matchers themselves and name each match and its file. If a named forbidden tree has no match, the trace is invalid.
+One matching state identifies the screen. Multiple matches within the scope make the arrival ambiguous. Zero matches give an unknown screen with its fingerprint. Isolated contexts with distinct launch lists can use identical `identify` matchers. An arrival passes only when the runner reports arrival, the snapshot classifies as its target state, and all state and wait checks pass. Verify and review evaluate the matchers themselves. A wait check failure names its action index, matcher, and file. A named state forbidden tree must contain a match. A step must name exactly the completed checked waits in `wait_trees`, using the filename `trees/<path id>-<step number>-wait<action index>.json` for each. Each named wait tree must satisfy its target and `present` value. A trace that breaks these requirements is invalid.
 
 `flowreview verify` checks one trace this way, without a base. It uses the expected state's scope for a timed-out or failed snapshot and names the state the app reached if exactly one state's `identify` matches, including an error state with no incoming transition. It reports the matching states for an ambiguous snapshot or the fingerprint for an unknown one. Both verify and the review page note a screenshot that did not settle without changing the arrival verdict. Verify's `--settled` fails such an arrival instead, which the workflow requires of a base before it saves one.
 
@@ -362,7 +368,7 @@ pub enum Action {
 	Type { target: Matcher, text: String, secure: bool },
 	Swipe { direction: Direction, on: Option<Matcher> },
 	Back,
-	Wait { target: Matcher, present: bool },
+	Wait { target: Matcher, present: bool, forbid: Vec<Matcher>, expect: Vec<Matcher> },
 }
 
 pub struct Diagnostic { pub file: PathBuf, pub position: Option<Position>, pub problem: Problem }
@@ -375,7 +381,7 @@ pub struct ClassificationScope(BTreeSet<StateRef>);
 pub struct Trace { pub version: u32, pub plan_digest: String, pub provenance: Provenance, pub paths: Vec<PathTrace> }
 pub struct Provenance { pub app_sha: String, pub runner_sha: String, pub toolchain: Toolchain, pub profile: ProfileId }
 pub struct PathTrace { pub id: String, pub entry: StateRef, pub launch: Arrival, pub steps: Vec<StepTrace> }
-pub struct StepTrace { pub edge: EdgeKey, pub reach: Vec<Reach>, pub arrival: Arrival }
+pub struct StepTrace { pub edge: EdgeKey, pub reach: Vec<Reach>, pub wait_trees: BTreeMap<String, String>, pub arrival: Arrival }
 pub struct Arrival { pub outcome: StepOutcome, pub snapshot: Option<Snapshot>, pub forbidden_tree: Option<String> }
 pub struct Snapshot { pub shot: String, pub tree: String, pub settled: bool }
 pub struct Reach { pub action: usize, pub tactic: ReachTactic }

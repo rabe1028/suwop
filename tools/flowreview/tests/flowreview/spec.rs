@@ -73,11 +73,15 @@ fn reads_every_action_form() {
             Action::Back,
             Action::Wait {
                 target: id("spinner"),
-                present: true
+                present: true,
+                forbid: vec![],
+                expect: vec![],
             },
             Action::Wait {
                 target: id("spinner"),
-                present: false
+                present: false,
+                forbid: vec![],
+                expect: vec![],
             },
         ]
     );

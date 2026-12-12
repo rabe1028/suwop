@@ -1,5 +1,6 @@
 use crate::model::{EdgeKey, Matcher, ProfileId, Role, StateRef, Toolchain};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +34,8 @@ pub struct PathTrace {
 pub struct StepTrace {
     pub edge: EdgeKey,
     pub reach: Vec<Reach>,
+    #[serde(default)]
+    pub wait_trees: BTreeMap<String, String>,
     pub arrival: Arrival,
 }
 

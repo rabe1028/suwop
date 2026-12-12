@@ -139,7 +139,7 @@ pub fn matches(matcher: &Matcher, tree: &Tree) -> bool {
     }
 }
 
-fn contains(element: &Element, matcher: &Matcher) -> bool {
+pub(crate) fn contains(element: &Element, matcher: &Matcher) -> bool {
     describes(matcher, element)
         || element
             .children

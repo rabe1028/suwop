@@ -126,6 +126,268 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
+const CHECKED_WAIT: &str =
+    "{wait: photo, forbid: [{id: {prefix: stale}}], expect: [{id: share, enabled: true}]}";
+
+fn wait_capture(actions: &str, outcome: &str) -> (Flows, Capture) {
+    let home = HOME.replace("{tap: open}", actions);
+    let flows = Flows::with(&[("home.yaml", &home)]);
+    let capture = Capture::of(
+        &flows,
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (outcome, Some(&["detailScreen"])),
+            if outcome == ARRIVED {
+                (ARRIVED, Some(&["startScreen"]))
+            } else {
+                (NOT_RUN, None)
+            },
+        ],
+    );
+    (flows, capture)
+}
+
+fn save_wait_tree(capture: &Capture, action: usize, tree: &str) {
+    let evidence = format!("trees/p01-1-wait{action}.json");
+    record_wait_tree(capture, &action.to_string(), &evidence);
+    fs::write(capture.dir.join(evidence), tree).unwrap();
+}
+
+fn record_wait_tree(capture: &Capture, action: &str, evidence: &str) {
+    let file = capture.dir.join("trace.json");
+    let mut trace: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    trace["paths"][0]["steps"][0]["wait_trees"][action] = evidence.into();
+    fs::write(file, trace.to_string()).unwrap();
+}
+
+#[test]
+fn wait_forbid_fails_even_when_the_arrival_is_clean() {
+    let (flows, capture) = wait_capture(&format!("{{tap: open}}, {CHECKED_WAIT}"), ARRIVED);
+    save_wait_tree(&capture, 1, &tree_with(&["photo", "share", "staleRaster"]));
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(r#"wait action 1: forbidden element {"id":{"prefix":"stale"}} in trees/p01-1-wait1.json"#),
+        "{stdout}"
+    );
+    assert!(stdout.contains("ok p01 step 2: expected home/start"));
+}
+
+#[test]
+fn wait_expect_fails_when_the_expected_element_is_missing() {
+    let (flows, capture) = wait_capture(CHECKED_WAIT, ARRIVED);
+    save_wait_tree(&capture, 0, &tree_with(&["photo"]));
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(r#"wait action 0: unmet expectation {"id":"share","enabled":true} in trees/p01-1-wait0.json"#),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn wait_checks_pass_on_their_own_trees() {
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{wait: photo, present: false, expect: [close]}}"),
+        ARRIVED,
+    );
+    save_wait_tree(&capture, 0, &tree_with(&["photo", "share"]));
+    save_wait_tree(&capture, 1, &tree_with(&["close"]));
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("3 arrivals passed"));
+}
+
+#[test]
+fn wait_with_checks_requires_a_saved_tree() {
+    let (flows, capture) = wait_capture(CHECKED_WAIT, ARRIVED);
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("p01 step 1: wait action 0 has no saved tree"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn wait_tree_must_satisfy_the_wait() {
+    for (wait, ids) in [
+        (CHECKED_WAIT, &["share"][..]),
+        (
+            "{wait: photo, present: false, expect: [share]}",
+            &["photo", "share"][..],
+        ),
+    ] {
+        let (flows, capture) = wait_capture(wait, ARRIVED);
+        save_wait_tree(&capture, 0, &tree_with(ids));
+        let output = capture.verify(&flows);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stdout, b"");
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains("trees/p01-1-wait0.json does not satisfy wait action 0"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn checked_wait_evidence_needs_only_the_tree_root() {
+    let (flows, capture) = wait_capture(CHECKED_WAIT, ARRIVED);
+    let tree: Value = serde_json::from_str(&tree_with(&["photo", "share"])).unwrap();
+    save_wait_tree(&capture, 0, &json!({"root": tree["root"]}).to_string());
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("3 arrivals passed"));
+}
+
+fn assert_wait_trace_error(capture: &Capture, flows: &Flows, problem: &str) {
+    let output = capture.verify(flows);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.stdout, b"");
+    let dir = capture.dir.canonicalize().unwrap();
+    assert!(
+        stderr.contains(&format!("{}: p01 step 1: {problem}", dir.display())),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn wait_tree_filename_must_match_its_path_step_and_action() {
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{tap: open}}, {CHECKED_WAIT}"),
+        ARRIVED,
+    );
+    let clean_tree = tree_with(&["photo", "share"]);
+    save_wait_tree(&capture, 2, &clean_tree);
+    for file in [
+        "trees/p01-1-wait2.json",
+        "trees/p02-1-wait0.json",
+        "trees/p01-2-wait0.json",
+        "trees/./p01-1-wait0.json",
+    ] {
+        record_wait_tree(&capture, "0", file);
+        fs::write(capture.dir.join(file), &clean_tree).unwrap();
+        assert_wait_trace_error(
+            &capture,
+            &flows,
+            &format!("wait action 0 saved tree is {file:?}, expected \"trees/p01-1-wait0.json\""),
+        );
+    }
+}
+
+#[test]
+fn wait_tree_keys_must_be_completed_checked_actions() {
+    for (actions, outcome, key) in [
+        ("{tap: open}", ARRIVED, "0"),
+        ("{wait: photo}", ARRIVED, "0"),
+        (CHECKED_WAIT, ARRIVED, "1"),
+        (CHECKED_WAIT, ARRIVED, "00"),
+        (CHECKED_WAIT, ARRIVED, "unknown"),
+        (
+            CHECKED_WAIT,
+            r#"{"kind":"action_failed","action":0,"message":"photo is still absent"}"#,
+            "0",
+        ),
+        (CHECKED_WAIT, NOT_RUN, "0"),
+    ] {
+        let (flows, capture) = wait_capture(actions, outcome);
+        if actions == CHECKED_WAIT && outcome == ARRIVED {
+            save_wait_tree(&capture, 0, &tree_with(&["photo", "share"]));
+        }
+        record_wait_tree(&capture, key, &format!("trees/p01-1-wait{key}.json"));
+        assert_wait_trace_error(
+            &capture,
+            &flows,
+            &format!("unexpected wait tree for action {key:?}"),
+        );
+    }
+}
+
+#[test]
+fn wait_timeout_keeps_checks_for_completed_actions() {
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{wait: close, expect: [photo]}}"),
+        r#"{"kind":"action_failed","action":1,"message":"close is still absent"}"#,
+    );
+    save_wait_tree(&capture, 0, &tree_with(&["photo", "share", "staleRaster"]));
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(output.stderr, b"");
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("action_failed [1]: close is still absent"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("wait action 0: forbidden element"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn arrival_timeout_reports_failed_checks_from_earlier_waits() {
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{tap: open}}, {CHECKED_WAIT}"),
+        TIMED_OUT,
+    );
+    save_wait_tree(&capture, 0, &tree_with(&["photo", "share", "staleRaster"]));
+    save_wait_tree(&capture, 2, &tree_with(&["photo", "share", "staleBadge"]));
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(output.stderr, b"");
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            r#"FAIL p01 step 1: expected home/detail, timed_out, reached home/detail, wait action 0: forbidden element {"id":{"prefix":"stale"}} in trees/p01-1-wait0.json, wait action 2: forbidden element {"id":{"prefix":"stale"}} in trees/p01-1-wait2.json"#
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn wait_tree_must_not_resolve_through_a_link() {
+    let (flows, capture) = wait_capture(
+        &format!("{CHECKED_WAIT}, {{tap: open}}, {CHECKED_WAIT}"),
+        ARRIVED,
+    );
+    let clean_tree = tree_with(&["photo", "share"]);
+    save_wait_tree(&capture, 2, &clean_tree);
+    record_wait_tree(&capture, "0", "trees/p01-1-wait0.json");
+    let link = capture.dir.join("trees/p01-1-wait0.json");
+    std::os::unix::fs::symlink("p01-1-wait2.json", &link).unwrap();
+    let resolved = capture
+        .dir
+        .join("trees/p01-1-wait2.json")
+        .canonicalize()
+        .unwrap();
+    assert_wait_trace_error(
+        &capture,
+        &flows,
+        &format!(
+            "wait action 0: trees/p01-1-wait0.json resolves to {}",
+            resolved.display()
+        ),
+    );
+
+    let outside = capture.dir.with_extension("outside.json");
+    fs::write(&outside, &clean_tree).unwrap();
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert_wait_trace_error(
+        &capture,
+        &flows,
+        "wait action 0: artifact outside trace: trees/p01-1-wait0.json",
+    );
+    fs::remove_file(outside).unwrap();
+}
+
 fn forbidden_capture(detail: &[&str]) -> (Flows, Capture) {
     let home = HOME
         .replace(

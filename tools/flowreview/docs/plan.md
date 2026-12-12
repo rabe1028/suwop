@@ -207,3 +207,40 @@ Five flow files replace seven XCUITests. Each context is `isolated: true`, so fi
   The other 37 arrivals passed. That run used the previous revision of these flows. The current revision moves later the checkpoints listed above, and adds the disjointness requirements. Every one of the four failure points stays in `identify`, `forbid` or `expect`.
 - [x] `testSlowModelPreparationDoesNotBlockNameSearchOrGallery` stays an XCUITest. Its preparing state shows an indeterminate `ProgressView`, so the screenshot never settles and no base could be saved. `testBackgroundRelocksAnActuallyVisibleProtectedRaster` stays too, because flows cannot send the app to the background.
 - [ ] Hosted: `Flow iphone-default-ja` stays under 15 minutes with the new paths, and the UI lanes no longer run the seven tests.
+
+## PR 14. Checks at waits
+
+A transition can wait for a preview, check that Share is enabled and the stale raster is absent, then wait for Close. The first sample that satisfies each checked wait goes to `trees/<path>-<step>-wait<action index>.json`. The step's `wait_trees` records these samples, including ones that pass. The runner continues the path. Verify and review confirm the wait target and evaluate the checks on the saved tree, so a later clean snapshot can still have a failed arrival.
+
+Plan and trace stay at version 1. Empty wait check lists are omitted from the plan, and older traces can omit `wait_trees`. The base cache key includes head's runner and flows. A cache miss captures the base app using head's plan and runner.
+
+| Contract | Rust test | Local revert |
+| --- | --- | --- |
+| A clean arrival still fails for a stale element on the wait tree. | `wait_forbid_fails_even_when_the_arrival_is_clean` | Skip forbidden matches |
+| A missing expectation fails on the wait tree. | `wait_expect_fails_when_the_expected_element_is_missing` | Skip unmet expectations |
+| Passing checks use each wait's own tree for presence or absence. | `wait_checks_pass_on_their_own_trees` | Reverse check polarity |
+| A completed checked wait requires evidence. | `wait_with_checks_requires_a_saved_tree` | Ignore the missing entry |
+| The evidence must satisfy the wait. | `wait_tree_must_satisfy_the_wait` | Skip the target check |
+| A checked wait accepts evidence with only the tree root. | `checked_wait_evidence_needs_only_the_tree_root` | Read it as an arrival snapshot tree with probes |
+| Each completed checked wait names its own evidence file. | `wait_tree_filename_must_match_its_path_step_and_action` | Skip the filename check |
+| Extra keys invalidate the trace. | `wait_tree_keys_must_be_completed_checked_actions` | Ignore the remaining keys |
+| A wait tree reached through a link, to another wait's tree or outside the trace, invalidates the trace. | `wait_tree_must_not_resolve_through_a_link` | Skip the resolved path check |
+| An action timeout retains evidence from completed waits. | `wait_timeout_keeps_checks_for_completed_actions` | Require evidence from the timed-out action |
+| An arrival timeout still reports failed checks from completed waits, including the step's last action. | `arrival_timeout_reports_failed_checks_from_earlier_waits` | Treat the last action as incomplete when the arrival times out |
+| Other actions reject either key, including empty lists. | `check_rejects_wait_checks_on_other_actions` | Remove each key's ownership check |
+| Both check lists reject `hittable`. | `check_rejects_hittable_in_wait_checks` | Disable each list's diagnostic |
+| Wait targets can use `hittable` when both check lists are empty. | `check_rejects_hittable_only_on_checked_wait_targets` | Remove the checked target diagnostic |
+| Review fails the arrival even when the snapshots compare as the same. | `review_marks_a_wait_check_failure_as_a_failing_arrival` | Ignore the wait failures in the verdict |
+| The plan carries the checks and preserves bytes for an unchecked wait. | `plan_carries_wait_checks_and_omits_empty_lists` | Drop a populated list or serialize an empty one |
+
+The Rust tests use hand-built traces. The simulator results below were recorded on `iphone-default-ja` with the runner at `60ff22f`, which decides a checked wait from one snapshot. The runner at `07c2664` gave the same verdicts.
+
+- [x] With the new runner, every repository flow passed `verify --settled`, 41 of 41 arrivals. None of them uses a wait check yet.
+- [x] A copy of `protected.yaml` makes the locked state wait out the private filename and the raster with `identify.none`. The Close transition then waits for the unlock button, with the raster in the wait's `forbid`. On the unchanged app it passed 7 of 7 arrivals.
+- [x] The app was changed to keep a raster on the relocked screen for 1 second.
+  - The copy failed only the relock arrival, on `wait action 1` and the raster in `trees/p01-3-wait1.json`.
+  - The arrival itself reached the locked state with a clean snapshot, because `identify.none` waited the raster out.
+  - On the same build, the copy without the wait's `forbid` passed 7 of 7.
+
+  Only the wait check sees a leak that has cleared by the time the state is identified.
+- [ ] Hosted: the Flow lanes pass with the new runner, review pairs the base and head captures when the app changes, and each job stays under 15 minutes.
