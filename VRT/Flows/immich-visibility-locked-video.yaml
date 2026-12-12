@@ -31,9 +31,12 @@ states:
     only: {language: en, text_size: L}
     identify:
       all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
         - {role: staticText, id: visibilityFixtureSource, label: source=timeline}
         - {role: staticText, id: visibilityFixtureAttempts, label: attempts=1}
         - {role: staticText, id: visibilityFixtureKind, label: kind=VIDEO}
+      none:
+        - {role: button, id: closeImmichLocked}
 transitions:
   - from: gallery
     to: confirmation

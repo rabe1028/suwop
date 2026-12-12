@@ -59,8 +59,12 @@ states:
     only: {language: en, text_size: L}
     identify:
       all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
         - {role: staticText, id: visibilityFixtureAttempts, label: attempts=2}
         - {role: staticText, id: visibilityFixtureSource, label: source=archive}
+      none:
+        - {role: button, id: closeImmichLocked}
+        - {role: button, label: 写真を閉じる}
   unlocked:
     title: Locked photos after the timeline change
     only: {language: en, text_size: L}
@@ -73,9 +77,14 @@ states:
     only: {language: en, text_size: L}
     identify:
       all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
         - {role: staticText, id: visibilityFixtureLogins, label: logins=1}
         - {role: staticText, id: visibilityFixturePINs, label: pins=1}
         - {role: staticText, id: visibilityFixtureAttempts, label: attempts=2}
+        - {role: staticText, id: visibilityFixtureSource, label: source=timeline}
+      none:
+        - {role: button, id: closeImmichLocked}
+        - {role: button, label: 写真を閉じる}
 transitions:
   - from: gallery
     to: lock-confirmation
@@ -83,11 +92,12 @@ transitions:
     do:
       - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
       - {tap: {role: button, label: 写真を編集}}
-      - {wait: {role: button, id: lockDisplayedImmichPhoto, hittable: true}}
       - wait: {role: button, id: lockDisplayedImmichPhoto}
         expect:
           - {role: button, id: lockDisplayedImmichPhoto, label: Immich の PIN で変更可否を確認, enabled: true}
-          - {label: Immich の PIN で認証して、表示先を変更できるか確認してください。}
+      - {wait: {label: Immich の PIN で認証して、表示先を変更できるか確認してください。}}
+      - {wait: {role: button, id: lockDisplayedImmichPhoto, hittable: true}}
+      - wait: {role: button, id: lockDisplayedImmichPhoto}
         forbid:
           - {role: textField, id: immichLockedEmail}
           - {role: button, id: confirmImmichVisibility}

@@ -19,7 +19,9 @@ states:
       all:
         - {role: button, id: refreshImmichLocked, enabled: true}
         - {role: staticText, label: 現在表示できる写真はありません。}
-    forbid: [{role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}]
+    forbid:
+      - {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+      - {role: staticText, label: VISIBLE-IMMICH.JPG}
   restored:
     title: Locked photos with the row restored by refresh
     only: {language: en, text_size: L}
@@ -33,10 +35,14 @@ states:
     only: {language: en, text_size: L}
     identify:
       all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
         - {role: staticText, id: visibilityFixtureLogins, label: logins=1}
         - {role: staticText, id: visibilityFixturePINs, label: pins=1}
         - {role: staticText, id: visibilityFixtureAttempts, label: attempts=1}
         - {role: staticText, id: visibilityFixtureWrites, label: writes=2}
+      none:
+        - {role: button, id: closeImmichLocked}
+        - {role: button, label: 写真を閉じる}
 transitions:
   - from: gallery
     to: removed

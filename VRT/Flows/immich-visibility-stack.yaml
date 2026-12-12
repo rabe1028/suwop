@@ -22,7 +22,7 @@ states:
     identify:
       all:
         - {role: button, id: lockDisplayedImmichPhoto}
-        - {label: まとめられた写真の表示先変更には対応していません。}
+        - {label: まとめられた写真の表示先変更には対応していません。, hittable: true}
     forbid:
       - {role: textField, id: immichLockedEmail}
       - {role: secureTextField, id: immichLockedPIN}
@@ -36,6 +36,11 @@ transitions:
       - {tap: {role: button, label: 写真を編集}}
       - wait: {role: button, id: lockDisplayedImmichPhoto}
         expect: [{role: button, id: lockDisplayedImmichPhoto, enabled: false}]
+      - wait: {label: まとめられた写真の表示先変更には対応していません。}
+        forbid:
+          - {role: textField, id: immichLockedEmail}
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: button, id: confirmImmichVisibility}
   - from: menu
     to: gallery
     name: Dismiss the menu and close the viewer

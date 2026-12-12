@@ -325,56 +325,62 @@ Five flow files replace seven XCUITests from three classes, and `ImmichVisibilit
 - `immich-visibility-reject.yaml` replaces `testFailedUnwrittenIntentCanRestoreItsRowWithExplicitRefreshAndNoNewPIN`, and `immich-visibility-locked-video.yaml` replaces `testSelectedVideoExplicitTimelineDoesNotChooseAdjacentArchive`.
 - `immich-visibility-stack.yaml` replaces `testOrdinaryStackedPhotoDisablesLockAndExplainsBeforeAnyPINOrConfirmation`, and `immich-visibility-unsupported.yaml` replaces `testUnsupportedWriteServerDisablesOrdinaryLockBeforeAnyPIN`.
 
-- [x] The flows check what the tests checked at the points where they checked it. The new contexts have 13 checked waits in 8 transitions, with 16 `forbid` and 22 `expect` matchers.
-  - The viewer's edit menu. `immich-visibility` wait 3 checks the PIN-check item's label and enablement, its guidance text, and the absence of the sign-in form and both confirm actions. It runs on the first tree where the item is hittable, the point where `revealVerificationEntry` checked them. `immich-visibility-stack` and `immich-visibility-unsupported` check the lock item's disablement on the first tree that has it (wait 2). Their `menu` states forbid the sign-in form, and Stack also the PIN field and Confirm, from the first tree with the item and its reason or guidance, the tests' last wait before those checks.
-  - Sign-in. The sign-in button's enablement is checked on the first tree that has it after the PIN is typed: wait 8 from the viewer, and wait 6 from the records in the archive and locked-video paths.
-  - Confirmation. On the first tree where Confirm is enabled, `confirm` read the title, the album disclosure, the continuing-access lines for a lock or their absence otherwise, and the action label. These are now wait 11 for the lock, wait 10 for the archive, and wait 10 for the locked video's timeline change.
+- [x] The new contexts have 16 checked waits in 8 transitions, with 20 `forbid` and 21 `expect` matchers.
+  - `revealVerificationEntry` revealed the PIN-check item, checked its label and enablement, revealed the guidance, and then revealed the item again before checking for the sign-in form and both confirm actions. In `immich-visibility`, wait 2 checks the label and enablement on the first tree with the item. Wait 3 waits for the exact guidance label. Wait 4 waits for the item to be hittable, and wait 5 checks that the sign-in form and both confirm actions are absent on the next matching tree.
+  - `immich-visibility-stack` and `immich-visibility-unsupported` check the lock item's disablement on the first tree that has it (wait 2). Wait 3 checks for absence of sign-in on the first tree with the exact reason or guidance. Stack also checks for the PIN field and Confirm to be absent there. The `menu` states keep those forbids from the first tree that meets their `identify` through the snapshot.
+  - Sign-in enablement is checked on the first tree with the sign-in button after typing the PIN. This is wait 10 from the viewer and wait 6 from the records in the archive and locked-video paths. The native helper checked enablement after its attempts to reveal the button.
+  - The native `confirm` helper waited for the enabled, hittable action before reading the title, album disclosure, continuing-access lines or their absence, and the action label. The flows sample readiness and disclosure separately. An unchecked wait samples enabled and hittable Confirm, then the checked wait samples those texts on the next tree with enabled Confirm. The checked waits are 13 for lock and 10 for both archive and the locked video's timeline change.
   - Rows. Wait 1 of the timeline change checks the row's Timeline action on the first tree with the raster. On the first tree without the preview, wait 6 there and wait 15 in `immich-visibility-reject` forbid Timeline, Archive, the raster, the sign-in button and the PIN field, as `assertRemoved` did. The reject wait also expects Refresh, which the test read at once. Refresh's wait 1 forbids the PIN field on the first tree that shows the preview again.
-  - Closing polls are the gallery states' `identify`. `gallery-locked` forbids the photo tile from its first tree, where the test read it after its last poll.
+  - The closing gallery states pair the fixture polls with the enabled, hittable `galleryOptions` used by the native return helper. `gallery-archived`, `gallery-timeline` and the two `gallery-end` states use `identify.none` for the sheet's Close and any viewer Close on the path. `gallery-timeline` also requires the fixture's `source=timeline`. `gallery-locked` forbids the photo tile from its first tree, where the test read it after its last poll.
 - [x] Each difference in timing or reach is named. Checked waits and arrivals use the runner's 15-second step timeout. The tests used 5 seconds for the unsupported lock item, its guidance and the Stack reason, and 10 seconds for the tile, the edit button, the sign-in form, Confirm, rows, the raster, the last-observed text and the counters. They read the Stack lock item, the Timeline action beside the raster and Refresh immediately.
-  - The tests reached the menu item or the sign-in button by scrolling, up to five swipes for sign-in. The flows wait for the menu item to be hittable in place and read the sign-in button on the first tree after the PIN, without scrolling. Taps on sign-in use `enabled: true`, so a disabled button is waited out for up to 10 seconds before the tap rather than failing it. The wait 8 or wait 6 check fails it first.
-  - The menus' guidance and reason are matched by label. Their frames stay in native tests, as listed below.
+  - The tests revealed the menu item and sign-in button by scrolling, up to five swipes for sign-in. The flows wait for the menu item to be hittable in place and read sign-in enablement on its first presence after the PIN, without scrolling. Wait 10 or wait 6 catches a disabled button before the enabled tap can wait it out.
+  - The viewer Stack reason and unsupported-server guidance use `hittable` in `menu.identify`. A tap at the element's center must reach it. That is at least as strict as the deleted frame check, which required only a nonempty frame intersecting the app.
   - The dismissal test dragged from the confirmation title's center. The runner's `back` drags from 12% of the screen height to 90% at 750 points per second. The flows also close the stack and unsupported menus with `back`, where the tests tapped at (0.1, 0.2) or tapped the viewer's Close twice.
-  - `returnFromLockedViewerToGallery` retried a viewer Close that the sheet's dismissal absorbed. The flow waits once for Close to be enabled and hittable and taps it once, so an absorbed tap fails the arrival. The Roster tests tapped Close only if it existed; the flows require it.
+  - `RecordsMenuNavigation.swift` revealed each records menu item by scrolling until it was fully visible inside the clipped menu viewport with a 12-point vertical inset, then required it to be enabled and hittable. The flow taps use the runner's reachability rules and can succeed with a partially visible target whose center is hittable.
+  - On the archive path, the flow requires the viewer's Close after the lock sheet dismisses. `returnFromLockedViewerToGallery` accepted a direct return to the gallery and retried an absorbed Close tap. The flow waits once for an enabled, hittable Close and taps it once. The Roster tests tapped Close only if it existed, while the two flows require it.
 - [x] Launch arrivals have no action to carry a first-tree check. The moved tests checked nothing at launch beyond waiting for the tile or the gallery menu, so nothing is lost.
-- [x] States of one context stay disjoint on positive text their screens already show. A pair is apart when the other state's `identify` misses two matchers there, or a fixture counter reads another value. The disjointness entries, beyond the tests' own wait targets, are these:
+- [x] State classification uses text, controls and fixture values from the expected screens. The disjointness entries, beyond the tests' own wait targets, are these:
   - `immich-visibility`: both confirmation titles, `最後に確認した表示先: ロック` in `locked`, `ロック → アーカイブ` and the empty-list message in `archived`, and `ロック → タイムライン` in `unlocked`.
   - `immich-visibility-reject`: `writes=0` in `gallery`, the empty-list message in `removed`, and `VISIBLE-IMMICH.JPG` in `restored`.
   - `immich-visibility-locked-video`: `source=locked` in `gallery`, the title in `confirmation`, and the empty-list message in `observed`.
-  - `removed` and `restored` share Refresh and the reject banner, and nothing else on screen separates them twice. The app keeps them exclusive: the empty-list message renders only when `view.entries` is empty, and the row's preview only inside its `ForEach` (`App/ImmichLockedPhotosView.swift:193–224`). So `removed` forbids the preview and `restored` forbids the message. A stale element of either kind makes the screen ambiguous or fails the forbid, instead of being classified.
+  - The reject app renders the empty-list message and the row in exclusive branches (`App/ImmichLockedPhotosView.swift:193–224`). A tree with enabled Refresh, the empty message, the preview and the filename matches both `identify` clauses and is ambiguous. With enabled Refresh and the empty message, a stale preview alone or filename alone classifies as `removed` and fails its `forbid`. With the preview and filename plus a stale empty message but without enabled Refresh, the tree classifies as `restored` and fails its `forbid`. The clean removed and restored trees pass those checks. The filename forbid enforces the whole-row absence in `removed`. Native `assertRemoved` checked the preview, destination actions, raster, sign-in button and PIN field explicitly.
   - No accessibility identifier was added.
 - [x] Seven tests stay native:
   - `testLostResponseHistoryIsInspectOnlyAndBackgroundHidesVisiblePrivateRaster` and `testBackgroundDuringConfirmationCancelsNativeSheetAndDoesNotCreateIntent` send the app to the background. Through `revealVerificationEntry`, they also keep the PIN-check guidance's nonempty frame inside the app, which the flows match by label only.
-  - `testLiveSourceHasVisibleUnsupportedReasonAndCannotOpenMutation` keeps a visible, nonempty frame for the menu reason. That is the same `Text(reason.explanation)` branch the Stack flow matches by label.
+  - `testLiveSourceHasVisibleUnsupportedReasonAndCannotOpenMutation` keeps a visible, nonempty frame for the Live Photo menu reason.
   - `testLockedStackedPhotoDisablesBothDestinationsWithoutFurtherPINOrConfirmation` keeps the same frame check on the locked row's reason.
   - `testAX3UnsupportedWriteServerKeepsPreviewAndCloseReachableAfterScrolling`, `testAX3SelectedVideoDisclosureCancelLockAndExplicitArchive` and `testAX3LinkedSelectedObservationGuidanceAndActionsRemainReachable` need scrolling to reach their targets and frame comparisons at AX3.
 - [x] `VRT/flow-shards.json` raises `iphone-default-en` to three shards. `make check` accepts 20 planned arrivals for AX3 Japanese, 25, 24 and 24 for default English, and 18, 19 and 18 for default Japanese.
-- [x] Simulator capture, with products built from commit `534a04f5`, one profile at a time. Every repository flow passed `verify --settled`: 73 of 73 arrivals on `iphone-default-en` in 446 s of capture, 55 of 55 on `iphone-default-ja` in 184 s, and 20 of 20 on `iphone-ax3-ja` in 180 s. Each completed checked wait saved its own tree.
-- [x] The flows catch what the tests guarded. One mutated build broke these behaviors together. It was built from commit `534a04f5` plus an asserted edit script. Each transient break lasted about 1 s, so the arrival snapshots stay clean:
+- [ ] TODO(evidence) Refresh `verify --settled` and capture times for all profiles. At `534a04f5`, all arrivals passed: 73 of 73 on `iphone-default-en` in 446 s, 55 of 55 on `iphone-default-ja` in 184 s, and 20 of 20 on `iphone-ax3-ja` in 180 s. Each completed checked wait saved its own tree.
+- [ ] TODO(evidence) Capture the revised mutations and record the verdict and snapshot for each affected arrival. One historical mutated build from `534a04f5` broke the following behaviors together. Its transient breaks lasted about 1 s:
   - The PIN-check menu item showed another label, and the ordinary lock item had the opposite enablement.
   - Sign-in stayed disabled after the six-digit PIN.
   - The disclosure lacked its no-restore sentence after Confirm became ready.
   - The row's Timeline action lost its identifier from the preview tap until after the raster appeared.
   - An emptied list kept an Archive button, and a new row showed a PIN field.
   - For disjointness, these stale elements persisted. The confirmation showed the last-observed text for its destination. The history showed the other way out of Locked beside `タイムライン` or `アーカイブ`, and a preview beside `アーカイブ`. The gallery kept a tile and a preview while the photo was locked, and a Confirm button while the video was back on the timeline.
-  - On `iphone-default-en` the build failed 11 of 73 arrivals, all in these contexts. Each still reached its expected state, and failed only where intended:
-    - `p05`, `p06` and `p07` step 1 at waits 3, 8 and 11.
-    - `p06` step 4 and `p08` step 1 at waits 6 and 10.
-    - `p07` step 3 at waits 1 and 6.
-    - `p09` step 1 at wait 15, and `p09` step 2 at wait 1.
-    - `p10` and `p11` step 1 at wait 2.
-    - `p06` step 3, `gallery-locked`, on its state `forbid` for the stale tile, in `trees/p06-3-forbidden.json` and on the snapshot.
-    - Every one of the 13 checked waits failed. No arrival in another context failed, including `library` and `immich-pin`, which share these screens.
-  - On the same build, a copy of the context without each disjointness entry reached an ambiguous screen. A copy plans one context, so its `p01`, `p02` and `p03` are `p05`, `p06` and `p07` above:
-    - The lock title: `p02` step 4 also matched `lock-confirmation`.
-    - The archive title: `p01`, `p02` and `p03` step 1 also matched `archive-confirmation`.
-    - `最後に確認した表示先: ロック`: `p02` step 5 also matched `locked`.
-    - `ロック → アーカイブ`: `p03` step 3 also matched `archived`.
-    - The empty-list message in `archived`: `p02` step 4 also matched `archived`.
-    - `ロック → タイムライン`: `p02` step 5 also matched `unlocked`.
-    - In `immich-visibility-reject`, `writes=0`, the empty-list message and `VISIBLE-IMMICH.JPG` made step 3 match `gallery`, step 2 `removed`, and step 3 `restored`.
-    - In `immich-visibility-locked-video`, `source=locked`, the title and the empty-list message made step 3 match `gallery`, step 3 `confirmation`, and step 1 `observed`.
+  - TODO(evidence) On `iphone-default-en` the historical build failed 11 of 73 arrivals, all in these contexts. Each reached its expected state:
+    - TODO(evidence) `p05`, `p06` and `p07` step 1 at then-current waits 3, 8 and 11.
+    - TODO(evidence) `p06` step 4 and `p08` step 1 at waits 6 and 10.
+    - TODO(evidence) `p07` step 3 at waits 1 and 6.
+    - TODO(evidence) `p09` step 1 at wait 15, and `p09` step 2 at wait 1.
+    - TODO(evidence) `p10` and `p11` step 1 at wait 2.
+    - TODO(evidence) `p06` step 3, `gallery-locked`, on its state `forbid` for the stale tile, in `trees/p06-3-forbidden.json` and on the snapshot.
+    - TODO(evidence) Every one of the original 13 checked waits failed. No arrival in another context failed, including `library` and `immich-pin`, which share these screens.
+  - TODO(evidence) On the same historical build, a copy of the context without each disjointness entry reached an ambiguous screen. A copy plans one context, so its `p01`, `p02` and `p03` are `p05`, `p06` and `p07` above:
+    - TODO(evidence) The lock title made `p02` step 4 also match `lock-confirmation`.
+    - TODO(evidence) The archive title made `p01`, `p02` and `p03` step 1 also match `archive-confirmation`.
+    - TODO(evidence) `最後に確認した表示先: ロック` made `p02` step 5 also match `locked`.
+    - TODO(evidence) `ロック → アーカイブ` made `p03` step 3 also match `archived`.
+    - TODO(evidence) The empty-list message in `archived` made `p02` step 4 also match `archived`.
+    - TODO(evidence) `ロック → タイムライン` made `p02` step 5 also match `unlocked`.
+    - TODO(evidence) In `immich-visibility-reject`, `writes=0`, the empty-list message and `VISIBLE-IMMICH.JPG` made step 3 match `gallery`, step 2 `removed`, and step 3 `restored`.
+    - TODO(evidence) In `immich-visibility-locked-video`, `source=locked`, the title and the empty-list message made step 3 match `gallery`, step 3 `confirmation`, and step 1 `observed`.
     - Three copy captures stopped before their ambiguous arrival and were captured again from the same products. The lock-title copy lost a tap on the menu item to the 1 s menu change. The restored-name copy's Timeline tap opened the preview, because the stale PIN field vanished above the buttons. The archive-title copy's simulator failed to boot. The lock-title rerun lost `p03` to the same menu change after its ambiguous `p02` step 4.
   - The build was reverted with the same asserted script, and `git status` showed no app change before the commit.
-- [x] The seven kept tests pass on the simulator from the same products as the captures. They ran through `xcodebuild test-without-building` with `-only-testing:SuwopVRTUI/ImmichVisibilityUITests` and `-only-testing:SuwopVRTUI/ImmichVisibilityStackUITests`, 7 of 7 in 239 s, including the three test files `534a04f5` edits.
-- [ ] Hosted: every Flow shard stays under 15 minutes with the new paths, `Flow head merge` and the `VRT gate` pass, and the UI lanes no longer run the seven tests.
+  - TODO(evidence) Capture offscreen menu labels at `p10` and `p11` step 1. Both should fail `menu.identify`. The clean-build spot checks supplied in review reached all 3 of 3 arrivals in each context with the hittable label.
+  - TODO(evidence) Capture transient email fields at `p10` and `p11` step 1 wait 3 and at `p05`–`p07` step 1 wait 5. The checked wait trees should show the field and the arrival snapshots should be clean.
+  - TODO(evidence) Capture the stale filename at `p09` step 1. The tree should classify as `removed` and fail its filename `forbid`.
+  - TODO(evidence) Capture a disabled gallery options button at `p08` step 3. The final counters should match while `gallery-end.identify` fails.
+- [ ] TODO(evidence) Refresh the seven kept native tests on the capture products. At `534a04f5` they passed 7 of 7 in 239 s through `xcodebuild test-without-building` with `-only-testing:SuwopVRTUI/ImmichVisibilityUITests` and `-only-testing:SuwopVRTUI/ImmichVisibilityStackUITests`.
+- [ ] TODO(evidence) Hosted Flow shards each stay under 15 minutes, `Flow head merge` and the `VRT gate` pass, and the UI lanes no longer run the seven tests.
