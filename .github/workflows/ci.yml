@@ -627,6 +627,7 @@ jobs:
     name: Flow base plan
     needs: changes
     # Not while XCUITests move to flows: base only feeds pull request review, and Flow lanes run only on dispatch.
+    # Not `if: false`: actionlint rejects a constant condition, and the predicate below is what returns after the migration.
     if: >-
       false &&
       !cancelled() && github.event_name == 'pull_request' &&
