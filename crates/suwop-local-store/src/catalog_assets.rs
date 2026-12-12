@@ -9,10 +9,8 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
 };
-use suwop_core::{
-    app::SavedLibrary,
-    domain::{AssetKey, StoredAsset},
-};
+use suwop_catalog::model::{AssetKey, StoredAsset};
+use suwop_core::app::SavedLibrary;
 
 type Link = (String, i64);
 type Identity<'a> = (u8, &'a str, &'a str);

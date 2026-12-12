@@ -8,7 +8,8 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use suwop_core::{app::SavedLibrary, domain::StoredAsset};
+use suwop_catalog::model::StoredAsset;
+use suwop_core::app::SavedLibrary;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migration-v1.sql")),
@@ -30,6 +31,21 @@ pub struct Store {
 static COMMIT_MS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
 
 impl Store {
+    #[cfg(feature = "test-support")]
+    pub fn read_v6(path: &Path) -> Result<SavedLibrary> {
+        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(io_error)?;
+        let tx = db.transaction().map_err(io_error)?;
+        let version: i64 = tx
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(io_error)?;
+        if version != 6 {
+            return Err(UNSUPPORTED_CATALOG_VERSION.into());
+        }
+        let (journal, _) = current(&tx)?.ok_or("Missing catalog state")?;
+        catalog_rows::read(&tx, &journal)
+    }
+
     #[cfg(feature = "perf")]
     #[must_use]
     pub fn take_commit_ms() -> Vec<f64> {
@@ -395,7 +411,7 @@ mod tests {
     /// native embedding source for Amazon, its photos must never become rows.
     #[test]
     fn amazon_assets_never_enter_the_analysis_queue() -> Result<()> {
-        use suwop_core::domain::{
+        use suwop_catalog::model::{
             AppleVisibility, AssetKey, LibrarySnapshot, Provider, ScanAccess,
         };
         let root = tempfile::tempdir().map_err(error)?;

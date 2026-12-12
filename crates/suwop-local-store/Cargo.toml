@@ -4,10 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
-[features]
-perf = []
-
 [dependencies]
+suwop-catalog = { path = "../suwop-catalog", version = "0.1.0" }
 suwop-core = { path = "../suwop-core", version = "0.1.0" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -20,3 +18,15 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[features]
+perf = []
+test-support = ["suwop-core/test-support"]
+
+[[bin]]
+name = "v6_fixture"
+required-features = ["test-support"]
+
+[[bin]]
+name = "closure_census"
+required-features = ["test-support"]

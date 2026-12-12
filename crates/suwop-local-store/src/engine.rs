@@ -2,10 +2,8 @@
 use crate::{Result, Store, error, jobs::normalized, worker::STEP_FAILURE};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::fs::File;
-use suwop_core::{
-    analysis::{AnalysisBudget, SimilarityHit},
-    domain::StoredAsset,
-};
+use suwop_catalog::model::StoredAsset;
+use suwop_core::analysis::{AnalysisBudget, SimilarityHit};
 
 #[derive(Debug)]
 struct Chunk {

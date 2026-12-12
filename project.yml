@@ -19,6 +19,25 @@ packages:
   SuwopShell:
     path: .
 targets:
+  PhotoKitChangeSpike:
+    type: application
+    platform: [iOS, macOS]
+    deploymentTarget: '27.0'
+    sources:
+      - path: NativeAcceptance/PhotoKitChangeSpike
+        includes: ["*.swift"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.spike
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Observe library changes and manage temporary test items.
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Create a temporary test image.
+        INFOPLIST_KEY_PHPhotoLibraryPreventAutomaticLimitedAccessAlert: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        MARKETING_VERSION: '1.0'
+        CURRENT_PROJECT_VERSION: '1'
+    scheme: {}
   SuwopiOS:
     type: application
     platform: iOS
