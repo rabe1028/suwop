@@ -1,0 +1,478 @@
+use crate::{
+    PhotoId, ReadTx, Result, StoreError, WriteTx, assets,
+    model::{
+        AssetKey, LibrarySnapshot, Presence, Provider, ResourceRole, ScanAccess, StoredAsset,
+        TransferReceipt, normalize_sha1,
+    },
+    unify,
+};
+use chrono::{DateTime, Datelike, Utc};
+use chrono_tz::Tz;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum PresenceClass {
+    Offline,
+    Merged,
+    MultiScope,
+    MultiScopeConsistent,
+    AmazonOnly,
+    AmazonMixed,
+    AmazonConsistent,
+    Pair,
+    PairConsistent,
+    AppleSolo,
+    AppleComplete,
+    ImmichSolo,
+    ImmichComplete,
+}
+#[derive(Debug, Default)]
+pub struct ScopeFlags {
+    pub current: u64,
+    pub indexed: u64,
+    pub providers: [u64; 3],
+}
+impl ReadTx<'_> {
+    /// Session masks use the persisted bit of each scope.
+    pub fn scope_flags(&self, current: u64, full: u64) -> Result<ScopeFlags> {
+        let mut flags = ScopeFlags::default();
+        let mut stmt = self
+            .db
+            .prepare_cached("SELECT provider,bit,incomplete_assets,scanned_at FROM scope")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let bit = 1u64 << row.get::<_, u32>(1)?;
+            flags.providers[usize::from(row.get::<_, u8>(0)?)] |= bit;
+            if row.get::<_, Option<f64>>(3)?.is_some() {
+                flags.current |= bit & current;
+                if row.get::<_, i64>(2)? == 0 {
+                    flags.indexed |= bit & full & current;
+                }
+            }
+        }
+        Ok(flags)
+    }
+}
+#[must_use]
+pub fn presence(class: PresenceClass, mask: u64, flags: &ScopeFlags) -> Presence {
+    use PresenceClass as C;
+    let [apple, immich, amazon] = flags.providers;
+    let current = |bits| bits != 0 && flags.current & bits == bits;
+    let indexed = |bits| flags.indexed & bits == bits;
+    match class {
+        C::MultiScopeConsistent if current(mask) => Presence::Multiple,
+        C::AmazonOnly if current(amazon) => Presence::Amazon,
+        C::AmazonConsistent if flags.providers.iter().all(|&p| p & mask == 0 || current(p)) => {
+            Presence::Multiple
+        }
+        C::PairConsistent if current(apple) && current(immich) => Presence::Both,
+        C::Pair if current(apple) && current(immich) => Presence::Partial,
+        C::AppleComplete if current(apple) && immich != 0 && indexed(immich | amazon) => {
+            Presence::AppleOnly
+        }
+        C::ImmichComplete if current(immich) && apple != 0 && indexed(apple | amazon) => {
+            Presence::ImmichOnly
+        }
+        _ => Presence::Unverified,
+    }
+}
+pub(crate) fn class(group: &[StoredAsset], merged: bool) -> PresenceClass {
+    use PresenceClass as C;
+    if merged {
+        return C::Merged;
+    }
+    if group.iter().any(|a| a.is_offline) {
+        return C::Offline;
+    }
+    let complete = group.iter().all(StoredAsset::fingerprints_complete);
+    let mut inventories = BTreeMap::new();
+    let mut providers = BTreeSet::new();
+    for a in group {
+        providers.insert(a.key.provider);
+        let counts = inventories
+            .entry((a.key.provider, &a.key.scope))
+            .or_insert_with(BTreeMap::new);
+        for hash in a
+            .originals()
+            .filter_map(|r| normalize_sha1(r.sha1.as_deref()))
+        {
+            *counts.entry(hash).or_insert(0usize) += 1;
+        }
+    }
+    let consistent = complete
+        && inventories
+            .values()
+            .all(|v| Some(v) == inventories.values().next());
+    if inventories.len() > providers.len() {
+        if consistent {
+            C::MultiScopeConsistent
+        } else {
+            C::MultiScope
+        }
+    } else if providers.contains(&Provider::Amazon) {
+        if providers.len() == 1 {
+            C::AmazonOnly
+        } else if consistent {
+            C::AmazonConsistent
+        } else {
+            C::AmazonMixed
+        }
+    } else if providers.len() == 2 {
+        if consistent {
+            C::PairConsistent
+        } else {
+            C::Pair
+        }
+    } else if providers.contains(&Provider::Apple) {
+        if complete {
+            C::AppleComplete
+        } else {
+            C::AppleSolo
+        }
+    } else if complete {
+        C::ImmichComplete
+    } else {
+        C::ImmichSolo
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Dirty {
+    pub(crate) touched: BTreeSet<i64>,
+    candidates: BTreeSet<i64>,
+    old: BTreeSet<i64>,
+    receipts: BTreeSet<String>,
+}
+const NAME_EDGE: &str = "SELECT b.asset_pk
+             FROM asset_resource a
+             JOIN asset_resource b ON b.name_key=a.name_key
+             AND b.instant_bits=a.instant_bits
+             AND b.role=a.role
+             WHERE a.asset_pk=?1
+             AND a.name_key IS NOT NULL";
+impl Dirty {
+    fn expand(&mut self, db: &Connection, pk: i64) -> Result<()> {
+        for query in [
+            "SELECT b.asset_pk
+             FROM asset_resource a
+             JOIN asset_resource b ON b.sha1=a.sha1
+             WHERE a.asset_pk=?1
+             AND a.role<>4
+             AND b.role<>4
+             AND a.sha1 IS NOT NULL",
+            NAME_EDGE,
+            "SELECT b.pk
+             FROM asset a
+             JOIN asset b ON b.scope_id=a.scope_id
+             AND b.stack_id=a.stack_id
+             WHERE a.pk=?1
+             AND a.stack_id IS NOT NULL",
+        ] {
+            for id in db
+                .prepare_cached(query)?
+                .query_map([pk], |r| r.get::<_, i64>(0))?
+            {
+                self.candidates.insert(id?);
+            }
+        }
+        for id in db
+            .prepare_cached(
+                "SELECT m.receipt_id
+             FROM asset a
+             JOIN scope s ON a.scope_id=s.id
+             JOIN receipt_member m ON m.provider=s.provider
+             AND m.scope=s.name
+             AND m.native_id=a.native_id
+             WHERE a.pk=?",
+            )?
+            .query_map([pk], |r| r.get::<_, String>(0))?
+        {
+            let id = id?;
+            if self.receipts.insert(id.clone()) {
+                self.receipt_members(db, &id)?;
+            }
+        }
+        if let Some(id) = db
+            .prepare_cached("SELECT photo_id FROM asset WHERE pk=?")?
+            .query_row([pk], |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten()
+            && self.old.insert(id)
+        {
+            for other in db
+                .prepare_cached("SELECT pk FROM asset WHERE photo_id=?")?
+                .query_map([id], |r| r.get::<_, i64>(0))?
+            {
+                self.candidates.insert(other?);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn receipt_members(&mut self, db: &Connection, id: &str) -> Result<()> {
+        for pk in db
+            .prepare_cached(
+                "SELECT a.pk
+             FROM receipt_member m
+             JOIN scope s ON s.provider=m.provider
+             AND s.name=m.scope
+             JOIN asset a ON a.scope_id=s.id
+             AND a.native_id=m.native_id
+             WHERE m.receipt_id=?",
+            )?
+            .query_map([id], |r| r.get::<_, i64>(0))?
+        {
+            self.candidates.insert(pk?);
+        }
+        Ok(())
+    }
+    fn close(&mut self, db: &Connection) -> Result<BTreeSet<i64>> {
+        let mut seen = std::mem::take(&mut self.touched);
+        for &pk in &seen {
+            self.expand(db, pk)?;
+        }
+        while let Some(pk) = self.candidates.pop_first() {
+            if !seen.contains(&pk)
+                && db
+                    .prepare_cached("SELECT eligible FROM asset WHERE pk=?")?
+                    .query_row([pk], |r| r.get(0))
+                    .optional()?
+                    .unwrap_or(false)
+            {
+                seen.insert(pk);
+                self.expand(db, pk)?;
+            }
+        }
+        Ok(seen)
+    }
+}
+#[derive(Debug, Default)]
+pub(crate) struct Inventory {
+    pub(crate) snapshots: BTreeMap<(Provider, String), LibrarySnapshot>,
+    pub(crate) keys: BTreeMap<AssetKey, (i64, i64, Option<String>)>,
+    pub(crate) receipts: Vec<TransferReceipt>,
+}
+impl Inventory {
+    pub(crate) fn add(&mut self, db: &Connection, pk: i64) -> Result<()> {
+        let Some((bit, description)) = db
+            .prepare_cached(
+                "SELECT s.bit, a.description
+             FROM asset a
+             JOIN scope s ON s.id=a.scope_id
+             WHERE a.pk=?
+             AND a.eligible",
+            )?
+            .query_row([pk], |r| Ok((r.get::<_, u32>(0)?, r.get(1)?)))
+            .optional()?
+        else {
+            return Ok(());
+        };
+        let a = assets::load(db, pk)?;
+        self.keys
+            .insert(a.key.clone(), (pk, 1i64 << bit, description));
+        self.snapshots
+            .entry((a.key.provider, a.key.scope.clone()))
+            .or_insert_with(|| LibrarySnapshot {
+                provider: a.key.provider,
+                scope: a.key.scope.clone(),
+                access: ScanAccess::Full,
+                scanned_at: None,
+                assets: vec![],
+            })
+            .assets
+            .push(a);
+        Ok(())
+    }
+    pub(crate) fn rows(mut self, zone: Tz) -> Vec<Photo> {
+        let snapshots = std::mem::take(&mut self.snapshots)
+            .into_values()
+            .collect::<Vec<_>>();
+        unify::grouped(&snapshots, &self.receipts)
+            .into_iter()
+            .map(|(g, merged)| self.photo(&g.assets, merged, zone))
+            .collect()
+    }
+    fn photo(&self, group: &[StoredAsset], merged: bool, zone: Tz) -> Photo {
+        let preview = group
+            .iter()
+            .min_by_key(|a| {
+                (
+                    std::cmp::Reverse(a.originals().count()),
+                    a.key.provider != Provider::Apple,
+                    a.immich_stack_membership
+                        .as_ref()
+                        .is_some_and(|s| s.primary_asset_id != a.key.asset_id),
+                )
+            })
+            .unwrap_or(&group[0]);
+        let sort = preview.captured_at.filter(|v| v.is_finite());
+        let mut photo = Photo {
+            id: i64::MAX,
+            members: vec![],
+            ungated: 0,
+            mask: 0,
+            class: class(group, merged) as i64,
+            preview: self.keys[&preview.key].0,
+            sort,
+            day: sort.and_then(|s| day(s, zone)),
+            name: group[0].name.to_lowercase(),
+            flags: 0,
+            ungated_flags: 0,
+            playback: 0,
+            text: String::new(),
+            ungated_text: None,
+        };
+        let mut ungated = String::new();
+        for a in group {
+            let (pk, bit, description) = &self.keys[&a.key];
+            photo.id = photo.id.min(*pk);
+            photo.members.push(*pk);
+            photo.mask |= bit;
+            let (flags, playback) = media(a);
+            photo.flags |= flags;
+            photo.playback = photo.playback.max(playback);
+            let mut terms = vec![a.name.clone()];
+            terms.extend(a.resources.iter().map(|r| r.name.clone()));
+            if let Some(d) = description {
+                terms.push(d.clone());
+            }
+            if let Some(date) = a.captured_at.and_then(|s| day(s, zone)) {
+                terms.push(format!(
+                    "{date} {:04}-{:02}-{:02}",
+                    date / 10000,
+                    date / 100 % 100,
+                    date % 100
+                ));
+            }
+            let text = terms.join(" ").to_lowercase() + "\n";
+            photo.text.push_str(&text);
+            if a.key.provider != Provider::Apple {
+                photo.ungated += 1;
+                photo.ungated_flags |= flags;
+                ungated.push_str(&text);
+            }
+        }
+        photo.ungated_text = (ungated != photo.text).then_some(ungated);
+        photo.members.sort_unstable();
+        photo
+    }
+}
+#[allow(clippy::cast_possible_truncation)]
+fn day(s: f64, zone: Tz) -> Option<i64> {
+    let date = DateTime::<Utc>::from_timestamp(s.floor() as i64, 0)?.with_timezone(&zone);
+    Some(i64::from(date.year()) * 10000 + i64::from(date.month() * 100 + date.day()))
+}
+fn media(a: &StoredAsset) -> (i64, i64) {
+    let mut flags = i64::from(a.is_favorite) | (i64::from(!a.deletion_blockers.is_empty()) * 16);
+    let mut counts = [0usize; 5];
+    for r in &a.resources {
+        counts[r.role as usize] += 1;
+        flags |= match r.role {
+            ResourceRole::Video => 2,
+            ResourceRole::LiveVideo => 4,
+            ResourceRole::RawImage => 8,
+            _ => 0,
+        };
+    }
+    let playback = match counts {
+        [1, _, 0, 1, _] => 2,
+        [_, _, 1, 0, _] => 1,
+        _ => 0,
+    };
+    (flags, playback)
+}
+#[derive(Debug, PartialEq)]
+pub(crate) struct Photo {
+    pub(crate) id: i64,
+    pub(crate) members: Vec<i64>,
+    pub(crate) ungated: usize,
+    pub(crate) mask: i64,
+    pub(crate) class: i64,
+    pub(crate) preview: i64,
+    pub(crate) sort: Option<f64>,
+    pub(crate) day: Option<i64>,
+    pub(crate) name: String,
+    pub(crate) flags: i64,
+    pub(crate) ungated_flags: i64,
+    pub(crate) playback: i64,
+    pub(crate) text: String,
+    pub(crate) ungated_text: Option<String>,
+}
+pub(crate) fn zone(db: &Connection) -> Result<Tz> {
+    let name: Option<String> = db
+        .prepare_cached("SELECT json_extract(body,'$') FROM kv WHERE key='timeline.zone'")?
+        .query_row([], |r| r.get(0))
+        .optional()?;
+    name.map_or(Ok(chrono_tz::UTC), |s| {
+        s.parse().map_err(|_| StoreError::Invalid)
+    })
+}
+impl WriteTx<'_> {
+    pub(crate) fn touch_old(&mut self, pk: i64) -> Result<()> {
+        self.dirty.touched.insert(pk);
+        self.dirty.expand(self.db, pk)
+    }
+    pub(crate) fn repair(&mut self) -> Result<usize> {
+        let ids = self.dirty.close(self.db)?;
+        let mut inventory = Inventory::default();
+        for &pk in &ids {
+            inventory.add(self.db, pk)?;
+            self.db
+                .prepare_cached("UPDATE asset SET photo_id=NULL WHERE pk=? AND NOT eligible")?
+                .execute([pk])?;
+            self.db
+                .prepare_cached(
+                    "DELETE FROM selection
+             WHERE asset_pk=?1
+             AND EXISTS(SELECT 1
+             FROM asset
+             WHERE pk=?1
+             AND NOT eligible)",
+                )?
+                .execute([pk])?;
+        }
+        for id in &self.dirty.receipts {
+            let body: String = self
+                .db
+                .prepare_cached("SELECT body FROM receipt WHERE id=?")?
+                .query_row([id], |r| r.get(0))?;
+            inventory.receipts.push(serde_json::from_str(&body)?);
+        }
+        for &id in &self.dirty.old {
+            self.db
+                .prepare_cached("DELETE FROM photo WHERE id=?")?
+                .execute([id])?;
+            self.changes.photos.insert(PhotoId(id));
+        }
+        for p in inventory.rows(zone(self.db)?) {
+            self.db
+                .prepare_cached("INSERT INTO photo VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")?
+                .execute(params![
+                    p.id,
+                    p.members.len().cast_signed(),
+                    p.ungated.cast_signed(),
+                    p.mask,
+                    p.class,
+                    p.preview,
+                    p.sort,
+                    p.day,
+                    p.name,
+                    p.flags,
+                    p.ungated_flags,
+                    p.playback
+                ])?;
+            self.db
+                .prepare_cached("INSERT INTO photo_text VALUES(?,?,?)")?
+                .execute(params![p.id, p.text, p.ungated_text])?;
+            for pk in p.members {
+                self.db
+                    .prepare_cached("UPDATE asset SET photo_id=? WHERE pk=?")?
+                    .execute([p.id, pk])?;
+            }
+            self.reconcile(PhotoId(p.id))?;
+            self.changes.photos.insert(PhotoId(p.id));
+        }
+        Ok(ids.len())
+    }
+}
