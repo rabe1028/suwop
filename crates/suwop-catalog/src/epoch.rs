@@ -1,7 +1,7 @@
 use crate::{Result, StoreError};
 use rusqlite::Connection;
 use std::{fs, path::Path};
-pub const CATALOG_EPOCH: i64 = 8;
+pub const CATALOG_EPOCH: i64 = 9;
 pub(crate) fn open(path: &Path) -> Result<Connection> {
     if path.exists() {
         let db = Connection::open(path)?;
@@ -35,7 +35,10 @@ fn schema_matches_epoch() {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(include_bytes!("schema.sql"));
     assert_eq!(
-        include_str!("../schema.lock"),
-        format!("{CATALOG_EPOCH} {hash:x}\n")
+        include_str!("../schema.lock")
+            .lines()
+            .next_back()
+            .unwrap_or_default(),
+        format!("{CATALOG_EPOCH} {hash:x}")
     );
 }

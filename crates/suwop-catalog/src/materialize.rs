@@ -288,6 +288,20 @@ impl Inventory {
             .push(a);
         Ok(())
     }
+    fn duplicate_signatures(&self) -> BTreeMap<i64, Vec<u8>> {
+        let mut first = BTreeMap::new();
+        let mut duplicates = BTreeMap::new();
+        for a in self.snapshots.values().flat_map(|s| &s.assets) {
+            if let Some(signature) = assets::signature(a) {
+                let pk = self.keys[&a.key].0;
+                if let Some(other) = first.insert(signature.clone(), pk) {
+                    duplicates.insert(other, signature.clone());
+                    duplicates.insert(pk, signature);
+                }
+            }
+        }
+        duplicates
+    }
     pub(crate) fn rows(mut self, zone: Tz) -> Vec<Photo> {
         let snapshots = std::mem::take(&mut self.snapshots)
             .into_values()
@@ -423,7 +437,7 @@ impl WriteTx<'_> {
         for &pk in ids {
             inventory.add(self.db, pk)?;
             self.db
-                .prepare_cached("UPDATE asset SET photo_id=NULL WHERE pk=? AND NOT eligible")?
+                .prepare_cached("UPDATE asset SET photo_id=NULL, content_signature=NULL WHERE pk=? AND NOT eligible")?
                 .execute([pk])?;
             self.db
                 .prepare_cached(
@@ -455,6 +469,7 @@ impl WriteTx<'_> {
             .prepare_cached("SELECT EXISTS(SELECT 1 FROM selection)")?
             .query_row([], |r| r.get(0))?;
         let inventory = self.repair_inventory(&ids)?;
+        let signatures = inventory.duplicate_signatures();
         let mut previous = BTreeMap::new();
         for &id in &self.dirty.old {
             let keys = self
@@ -513,9 +528,10 @@ impl WriteTx<'_> {
             for pk in p.members {
                 self.db
                     .prepare_cached(
-                        "UPDATE asset SET photo_id=? WHERE pk=? AND photo_id IS NOT ?1",
+                        "UPDATE asset SET photo_id=?1, content_signature=?2 WHERE pk=?3
+                         AND (photo_id IS NOT ?1 OR content_signature IS NOT ?2)",
                     )?
-                    .execute([p.id, pk])?;
+                    .execute(params![p.id, signatures.get(&pk), pk])?;
             }
             if selected {
                 self.reconcile(PhotoId(p.id))?;

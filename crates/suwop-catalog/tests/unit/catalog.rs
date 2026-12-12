@@ -330,7 +330,8 @@ fn old_epoch_resets_and_newer_catalog_survives() -> Test {
     let root = fixture::Temp::new()?;
     let path = root.0.join("catalog.sqlite3");
     let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch("CREATE TABLE legacy(id); PRAGMA user_version=7;")?;
+    db.execute_batch("CREATE TABLE legacy(id);")?;
+    db.pragma_update(None, "user_version", CATALOG_EPOCH - 1)?;
     drop(db);
     let c = Catalog::open(&root.0)?;
     c.read(|tx| {
@@ -344,7 +345,8 @@ fn old_epoch_resets_and_newer_catalog_survives() -> Test {
     })?;
     drop(c);
     let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch("CREATE TABLE future(id); PRAGMA user_version=9;")?;
+    db.execute_batch("CREATE TABLE future(id);")?;
+    db.pragma_update(None, "user_version", CATALOG_EPOCH + 1)?;
     drop(db);
     assert!(matches!(
         Catalog::open(&root.0),
@@ -714,5 +716,83 @@ fn opening_forgets_preview_and_selection_but_keeps_albums_trash_and_settings() -
         c.write(|tx| tx.put_kv("setting", &false, None)).err(),
         Some(CommitError::Rejected(StoreError::Stale))
     );
+    Ok(())
+}
+
+#[test]
+fn duplicate_groups_follow_separate_writes_and_fingerprint_changes() -> Test {
+    let mut a = asset(Provider::Immich, 1);
+    let mut b = asset(Provider::Immich, 2);
+    a.resources[0].sha1 = Some("ab".repeat(20));
+    b.resources[0].sha1.clone_from(&a.resources[0].sha1);
+    let c = CatalogFixture::new()
+        .snapshot(snapshot(a.clone()))
+        .build()?;
+    let groups = || c.read(|tx| tx.duplicates(u64::MAX, true, &[], 10));
+    assert_eq!(groups()?, []);
+    c.write(|tx| put(tx, &b))?;
+    let signature = assets::signature(&a).ok_or(StoreError::Invalid)?;
+    assert_eq!(groups()?, [(signature.clone(), 2)]);
+    c.read(|tx| {
+        assert_eq!(tx.duplicates(u64::MAX, true, &signature, 10)?, []);
+        assert_eq!(
+            tx.records(
+                u64::MAX,
+                true,
+                organization::Group::Duplicate(signature),
+                0,
+                10
+            )?
+            .len(),
+            2
+        );
+        Ok(())
+    })?;
+    b.resources[0].bytes = Some(13);
+    c.write(|tx| put(tx, &b))?;
+    assert_eq!(groups()?, []);
+    b.resources[0].bytes = Some(12);
+    c.write(|tx| put(tx, &b))?;
+    assert_eq!(groups()?.len(), 1);
+    c.write(|tx| tx.remove_assets(&[a.key]))?;
+    assert_eq!(groups()?, []);
+    Ok(())
+}
+
+#[test]
+fn retained_analysis_jobs_never_attach_to_a_replacement_asset() -> Test {
+    let a = asset(Provider::Immich, 1);
+    let b = asset(Provider::Immich, 2);
+    let c = CatalogFixture::new()
+        .snapshot(snapshot(a.clone()))
+        .build()?;
+    c.write(|tx| {
+        tx.db.execute_batch(
+            "INSERT INTO models VALUES('m','{}',NULL,1);
+            INSERT INTO generations VALUES(1,'m','{}',1,'ready',NULL);
+            INSERT INTO shards VALUES(1,1,'ready');
+            INSERT INTO jobs SELECT 1,1,analysis_id,revision,'done',1,NULL FROM asset;",
+        )?;
+        tx.remove_assets(&[a.key])?;
+        put(tx, &b)?;
+        let keys = tx
+            .db
+            .query_row("SELECT count(*) FROM analysis_asset_keys", [], |r| {
+                r.get::<_, i64>(0)
+            })?;
+        assert_eq!(keys, 2);
+        let stale = tx
+            .db
+            .query_row("SELECT state FROM jobs WHERE id=1", [], |r| {
+                r.get::<_, String>(0)
+            })?;
+        assert_eq!(stale, "obsolete");
+        tx.db.execute("UPDATE jobs SET shard=NULL WHERE id=1", [])?;
+        let key: String = tx
+            .db
+            .query_row("SELECT json FROM analysis_asset_keys", [], |r| r.get(0))?;
+        assert_eq!(serde_json::from_str::<AssetKey>(&key)?, b.key);
+        Ok(())
+    })?;
     Ok(())
 }

@@ -168,7 +168,7 @@ impl ReadTx<'_> {
             .transpose()
     }
 }
-fn signature(a: &StoredAsset) -> Option<Vec<u8>> {
+pub(crate) fn signature(a: &StoredAsset) -> Option<Vec<u8>> {
     if !a.fingerprints_complete() {
         return None;
     }
@@ -295,9 +295,9 @@ impl WriteTx<'_> {
                  is_favorite, latitude, longitude, inventory_complete, is_offline,
                  deletion_blockers, apple_visibility, immich_visibility,
                  immich_parent_revision, immich_stack, stack_id, stack_primary,
-                 stack_count, scan_hash, fingerprints_complete, content_signature,
+                 stack_count, scan_hash, fingerprints_complete,
                  geo_cell, duplicate_in_scan, eligible)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
              ON CONFLICT(scope_id, native_id) DO UPDATE SET revision=excluded.revision,
                  name=excluded.name, captured_at=excluded.captured_at,
                  modified_at=excluded.modified_at, is_favorite=excluded.is_favorite,
@@ -312,7 +312,6 @@ impl WriteTx<'_> {
                  stack_primary=excluded.stack_primary,
                  stack_count=excluded.stack_count, scan_hash=excluded.scan_hash,
                  fingerprints_complete=excluded.fingerprints_complete,
-                 content_signature=excluded.content_signature,
                  geo_cell=excluded.geo_cell,
                  duplicate_in_scan=excluded.duplicate_in_scan",
             )?
@@ -338,7 +337,6 @@ impl WriteTx<'_> {
                 stack.map(|s| s.asset_count.cast_signed()),
                 hash,
                 a.fingerprints_complete(),
-                signature(a),
                 cell(a),
                 duplicate
             ])?;
