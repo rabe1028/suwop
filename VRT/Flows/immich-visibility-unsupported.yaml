@@ -1,0 +1,38 @@
+context: immich-visibility-unsupported
+title: Immich server that cannot change locked-photo visibility
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-visibility-fixture, --unsupported-write-server]}
+states:
+  gallery:
+    title: Gallery with no sign-in or change attempt
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: visibilityFixtureLogins, label: logins=0}
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=0}
+  menu:
+    title: Edit menu with the unsupported-server guidance
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: lockDisplayedImmichPhoto}
+        - {label: このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。}
+    forbid: [{role: textField, id: immichLockedEmail}]
+transitions:
+  - from: gallery
+    to: menu
+    name: Open the edit menu
+    do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - wait: {role: button, id: lockDisplayedImmichPhoto}
+        expect: [{role: button, id: lockDisplayedImmichPhoto, enabled: false}]
+  - from: menu
+    to: gallery
+    name: Dismiss the menu and close the viewer
+    do:
+      - {back: true}
+      - {tap: {role: button, label: 写真を閉じる}}

@@ -1,0 +1,191 @@
+context: immich-visibility
+title: Immich lock, archive and timeline changes for a displayed photo
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-visibility-fixture]}
+states:
+  gallery:
+    title: Gallery with no visibility change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: visibilityFixtureWrites, label: writes=0}
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=0}
+  lock-confirmation:
+    title: Lock confirmation
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: immichVisibilityConfirmationTitle, label: ロックへ変更しますか？}
+        - {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}
+  locked:
+    title: Locked photos listing the new row
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        - {role: button, id: refreshImmichLocked, enabled: true}
+        - {role: staticText, label: "最後に確認した表示先: ロック"}
+  gallery-locked:
+    title: Gallery after the lock
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: visibilityFixtureWrites, label: writes=2}
+        - {role: staticText, id: visibilityFixtureSource, label: source=locked}
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=1}
+      none: [{role: button, label: 写真を閉じる}]
+    forbid: [{role: button, id: photo-33333333-3333-4333-8333-333333333333}]
+  archive-confirmation:
+    title: Archive confirmation from the locked history
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: immichVisibilityConfirmationTitle, label: アーカイブへ変更しますか？}
+        - {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}
+  archived:
+    title: Locked history after the archive change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, label: "最後に確認した表示先: アーカイブ"}
+        - {role: staticText, label: ロック → アーカイブ}
+        - {role: staticText, label: 現在表示できる写真はありません。}
+  gallery-archived:
+    title: Gallery after the archive change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=2}
+        - {role: staticText, id: visibilityFixtureSource, label: source=archive}
+  unlocked:
+    title: Locked photos after the timeline change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, label: "最後に確認した表示先: タイムライン"}
+        - {role: staticText, label: ロック → タイムライン}
+  gallery-timeline:
+    title: Gallery after the timeline change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: visibilityFixtureLogins, label: logins=1}
+        - {role: staticText, id: visibilityFixturePINs, label: pins=1}
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=2}
+transitions:
+  - from: gallery
+    to: lock-confirmation
+    name: Verify with PIN from the viewer
+    do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - {wait: {role: button, id: lockDisplayedImmichPhoto, hittable: true}}
+      - wait: {role: button, id: lockDisplayedImmichPhoto}
+        expect:
+          - {role: button, id: lockDisplayedImmichPhoto, label: Immich の PIN で変更可否を確認, enabled: true}
+          - {label: Immich の PIN で認証して、表示先を変更できるか確認してください。}
+        forbid:
+          - {role: textField, id: immichLockedEmail}
+          - {role: button, id: confirmImmichVisibility}
+          - {role: button, id: confirmImmichArchive}
+      - {tap: {role: button, id: lockDisplayedImmichPhoto}}
+      - {type: {role: textField, id: immichLockedEmail}, text: fixture@example.invalid}
+      - {type: {role: secureTextField, id: immichLockedPassword}, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
+      - {type: {role: secureTextField, id: immichLockedPIN}, text: "135790", secure: true}
+      - wait: {role: button, id: openImmichLocked}
+        expect: [{role: button, id: openImmichLocked, enabled: true}]
+      - {tap: {role: button, id: openImmichLocked, enabled: true}}
+      - {wait: {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}}
+      - wait: {role: button, id: confirmImmichVisibility, enabled: true}
+        expect:
+          - {role: staticText, id: immichVisibilityConfirmationTitle, label: ロックへ変更しますか？}
+          - {role: staticText, id: immichVisibilityDisclosure, label: {contains: 自動で戻りません}}
+          - {role: staticText, id: immichVisibilityDisclosure, label: {contains: すべてのアルバム}}
+          - {role: staticText, id: immichVisibilityContinuingAccess, label: {contains: 既存の共有リンクからこの原本を表示・ダウンロードできる場合があります}}
+          - {role: staticText, id: immichVisibilityContinuingAccess, label: {contains: 共有リンク以外からもこの原本を閲覧できることがあります}}
+          - {role: staticText, id: immichVisibilityContinuingAccess, label: {contains: 関連項目の表示先は変更しません}}
+          - {role: button, id: confirmImmichVisibility, label: ロックへ変更}
+  - from: lock-confirmation
+    to: gallery
+    name: Drag the confirmation away and close
+    do:
+      - {back: true}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+      - {tap: {role: button, id: closeImmichLocked}}
+      - {wait: {role: button, id: closeImmichLocked}, present: false}
+      - {tap: {role: button, label: 写真を閉じる}}
+  - from: lock-confirmation
+    to: locked
+    name: Confirm the lock
+    do:
+      - {tap: {role: button, id: confirmImmichVisibility}}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+  - from: locked
+    to: gallery-locked
+    name: Close the sheet and the viewer
+    do:
+      - {tap: {role: button, id: closeImmichLocked}}
+      - {wait: {role: button, id: closeImmichLocked}, present: false}
+      - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
+      - {tap: {role: button, label: 写真を閉じる}}
+  - from: gallery-locked
+    to: archive-confirmation
+    name: Sign in from the records and choose Archive
+    do:
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のロック写真}}
+      - {type: {role: textField, id: immichLockedEmail}, text: fixture@example.invalid}
+      - {type: {role: secureTextField, id: immichLockedPassword}, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
+      - {type: {role: secureTextField, id: immichLockedPIN}, text: "135790", secure: true}
+      - wait: {role: button, id: openImmichLocked}
+        expect: [{role: button, id: openImmichLocked, enabled: true}]
+      - {tap: {role: button, id: openImmichLocked, enabled: true}}
+      - {tap: {role: button, id: showImmichArchive-33333333-3333-4333-8333-333333333333}}
+      - {wait: {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}}
+      - wait: {role: button, id: confirmImmichVisibility, enabled: true}
+        expect:
+          - {role: staticText, id: immichVisibilityConfirmationTitle, label: アーカイブへ変更しますか？}
+          - {role: staticText, id: immichVisibilityDisclosure, label: {contains: 自動で戻りません}}
+          - {role: button, id: confirmImmichVisibility, label: アーカイブへ変更}
+        forbid: [{role: staticText, id: immichVisibilityContinuingAccess}]
+  - from: archive-confirmation
+    to: archived
+    name: Confirm the archive change
+    do:
+      - {tap: {role: button, id: confirmImmichVisibility}}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+  - from: archived
+    to: gallery-archived
+    name: Close the archive history
+    do: [{tap: {role: button, id: closeImmichLocked}}]
+  - from: locked
+    to: unlocked
+    name: Show the photo and return it to the timeline
+    do:
+      - {tap: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}}
+      - wait: {role: image, id: immichLockedRaster}
+        expect: [{role: button, id: showImmichTimeline-33333333-3333-4333-8333-333333333333}]
+      - {tap: {role: button, id: showImmichTimeline-33333333-3333-4333-8333-333333333333}}
+      - {wait: {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}}
+      - {tap: {role: button, id: confirmImmichVisibility}}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+      - wait: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        present: false
+        forbid:
+          - {role: button, id: showImmichTimeline-33333333-3333-4333-8333-333333333333}
+          - {role: button, id: showImmichArchive-33333333-3333-4333-8333-333333333333}
+          - {role: image, id: immichLockedRaster}
+          - {role: button, id: openImmichLocked}
+          - {role: secureTextField, id: immichLockedPIN}
+  - from: unlocked
+    to: gallery-timeline
+    name: Close the sheet and the viewer after the timeline change
+    do:
+      - {tap: {role: button, id: closeImmichLocked}}
+      - {wait: {role: button, id: closeImmichLocked}, present: false}
+      - {tap: {role: button, label: 写真を閉じる}}
