@@ -251,7 +251,7 @@ The Rust tests use hand-built traces. The simulator results below were recorded 
 
 The runner hashes the full version 1 plan and takes a separate list of path IDs. Linux downloads each artifact into a directory named for its profile and shard. The merge requires exactly the expected artifact names, the full plan digest, common provenance, and each shard's assigned paths in plan order. It copies the evidence referenced by each trace from that shard's directory. Head merge verifies the merged traces. Review merges newly captured base traces before settled verification, saving and pairing. Whole-profile traces and saved base captures keep their version 1 format.
 
-`make check` caps shards at 25 planned arrivals. The slowest measured lane is a base shard on a cache miss, which also builds Rust and the app from source. On run 48896135970 the AX3 Japanese base shard took 624 s for 15 arrivals, and its head shard captured the same 15 arrivals in 213 s, 14.2 s each. That leaves 411 s outside arrivals, so 25 arrivals project `411 s + 25 × 14.2 s = 766 s`, about 2 minutes 14 seconds under the 15-minute limit. A cap of 30 would project 837 s, too close to absorb runner variance. At that revision the shards had 15 arrivals for AX3 Japanese, 15 for default English, and 22 and 19 for default Japanese.
+`make check` caps shards at 25 planned arrivals. The original basis was the source-building AX3 Japanese base shard on run 48896135970, which took 624 s for 15 arrivals. PR 17 moves the build to a separate job, so the basis is whichever of head and base is slower when capturing from prebuilt products. The cap stays at 25 pending timings from both lanes. TODO(hosted) Record the slowest prebuilt head and base measurements and the resulting headroom.
 
 | Contract | Test | Local revert |
 | --- | --- | --- |
@@ -316,3 +316,15 @@ Thirteen flow files replace twelve XCUITests from nine classes; two of those cla
   - A second build with this commit's flows adds the single-copy delete button beside the two-copy one. `apple-trash/multiple` still classified, and its state `forbid` found the button on the first tree and on the snapshot. 1 of 3 arrivals failed.
   - Each build was reverted with an asserted script, and `git status` showed no app change before the commit.
 - [ ] Hosted: every Flow shard stays under 15 minutes with the new paths, `Flow head merge` and the `VRT gate` pass, and the UI lanes no longer run the twelve tests.
+
+## PR 17. Shared base build
+
+On run 48902992134, the cache-miss AX3 base shard took 738 s for 15 arrivals. Rust took 90 s and the capture phase took 390 s, including the app build. Head captured the same arrivals in 216 s from prebuilt products. Using 14.4 s per additional arrival, the old base lane projected 882 s at the cap, leaving 18 s before the 15-minute timeout.
+
+`Flow base build` runs once when the planner reports missing shards. It builds the base revision with head's runner and UI tests using `make simulator-products` and the existing Rust and compiler caches. Each shard downloads the exact producer artifact and verifies the manifest in the base checkout with the same tests installed. Capture uses the existing prebuilt path. A failed producer skips the base shards when it has no artifact, so review follows its missing-base behavior. Main pushes save settled head traces through `Flow base save`.
+
+At 25 arrivals the prebuilt head measurement projects 558 s. Subtracting the measured Rust phase and the estimated 174 s of app compilation from the slow base run gives 618 s at 25 before accounting for setup savings and artifact transfer. Keep 25 to allow for runner variance and the unmeasured transfer cost. TODO(hosted) Record the base build and transfer times, the slowest head and base captures from products, and the review critical path with queue time.
+
+- [x] Workflow tests cover the missing-shard condition, the optional build and its artifact requirement, the base checkout and cache settings, and download and extraction by producer artifact ID.
+- [x] Capture tests exercise base products prepared from the shared test overlay and reject head products and base products built with an earlier runner.
+- [ ] Hosted: exercise a cache miss, a cache hit and a push to main. Confirm every Flow job finishes under 15 minutes and that review, base save and the VRT gate have the expected results.

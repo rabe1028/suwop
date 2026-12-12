@@ -7,29 +7,9 @@ fi
 head="$(cd "$(dirname "$0")/../.." && pwd)"
 checkout="$(cd "$1" && pwd)"
 flows="$(cd "$2" && pwd)"
-runner_source=tools/flowreview/runner/FlowReviewRunner.swift
-runner_install=VRT/UITests/FlowReviewRunner.swift
-products=""
-if [[ "$checkout" != "$head" ]]; then
-    if awk -v runner="$runner_source" '
-        { sub(/#.*/, ""); count = split($0, words, /[^[:alnum:]_.\/-]+/)
-          for (i = 1; i <= count; i++) if (words[i] == runner) found = 1 }
-        END { exit !found }
-    ' "$checkout/project.yml"; then
-        runner_install="$runner_source"
-    elif [[ -e "$checkout/$runner_install" || -L "$checkout/$runner_install" ]]; then
-        echo "flowreview capture: $checkout/$runner_install already exists; an interrupted capture may have left it." >&2
-        exit 1
-    fi
-    base_status="$(git --no-optional-locks -C "$checkout" status --porcelain --untracked-files=all)"
-    base_status+="$(git --no-optional-locks -C "$checkout" status --porcelain --ignored --untracked-files=all -- VRT/UITests "$runner_install")"
-    if [[ -n "$base_status" ]]; then
-        echo "flowreview capture: base checkout $checkout has uncommitted changes or ignored files in its UI test or runner paths." >&2
-        exit 1
-    fi
-else
-    products="${SUWOP_SIMULATOR_PRODUCTS:-}"
-fi
+source "$head/scripts/vrt/flowreview-base.sh"
+products="${SUWOP_SIMULATOR_PRODUCTS:-}"
+if [[ "$checkout" != "$head" ]]; then check_base; fi
 context=$3
 profile=$4
 mkdir -p "$5"
@@ -39,6 +19,7 @@ if [[ -n "$(ls -A "$out")" ]]; then
     exit 1
 fi
 cd "$head"
+if [[ -n "$products" ]]; then products="$(cd "$products" && pwd)"; fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 if command -v mise > /dev/null; then PATH="$(mise bin-paths | tr '\n' ':')$PATH"; fi
 # Not `mise trust`: it writes the user's trust store, and the capture already runs this checkout's scripts.
@@ -54,29 +35,17 @@ if [[ "$(xcodebuild -version)" != "$EXPECTED_XCODE" ]]; then
     exit 1
 fi
 artifacts="$checkout/DerivedData/FlowReviewArtifacts/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-base_runner=""
 prepared=""
 head_lock=""
 checkout_lock=""
-base_tests=""
 udid=""
 appearance=""
 status_bar_set=0
-changing=0
-deferred_status=0
 cleanup() {
     local status=$?
     trap '' HUP INT TERM
     if [[ -n "$prepared" ]]; then rm -f "$prepared" || status=1; fi
-    if [[ -n "$base_runner" ]]; then
-        mutate mv -f "$base_runner" "$checkout/$runner_install" || status=1
-    fi
-    if [[ -n "$base_tests" ]]; then
-        if ! mutate rm -rf "$checkout/VRT/UITests" ||
-            ! mutate mv "$base_tests" "$checkout/VRT/UITests"; then
-            status=1
-        fi
-    fi
+    restore_base || status=1
     if [[ -n "$appearance" ]]; then xcrun simctl ui "$udid" appearance "$appearance" || status=1; fi
     if [[ "$status_bar_set" == 1 ]]; then xcrun simctl status_bar "$udid" clear || status=1; fi
     if [[ -n "$udid" ]]; then
@@ -86,19 +55,6 @@ cleanup() {
     if [[ -n "$head_lock" ]]; then rmdir "$head_lock" || status=1; fi
     if [[ -d "$artifacts" ]]; then echo "flowreview capture logs: $artifacts"; fi
     exit "$status"
-}
-interrupted() {
-    if [[ "$deferred_status" == 0 ]]; then deferred_status=$1; fi
-    if [[ "$changing" == 0 ]]; then exit "$deferred_status"; fi
-}
-mutate() (
-    trap '' HUP INT TERM
-    exec "$@"
-)
-finish_change() {
-    changing=0
-    if [[ "$deferred_status" != 0 ]]; then exit "$deferred_status"; fi
-    return "${1:-0}"
 }
 take_lock() {
     local lock=$1 owner=$2 status=0
@@ -175,44 +131,7 @@ revision() {
 }
 app_sha="$(revision "$checkout")"
 runner_sha="$(inputs runner "$head")"
-copy_ui_tests() {
-    shopt -s dotglob nullglob
-    local file
-    local -a sources=()
-    for file in "$head/VRT/UITests/"*; do
-        if [[ "${file##*/}" != FlowReviewRunner.swift ]]; then sources+=("$file"); fi
-    done
-    shopt -u dotglob nullglob
-    mutate mkdir "$checkout/VRT/UITests" || return
-    if [[ "${#sources[@]}" != 0 ]]; then
-        mutate cp -R "${sources[@]}" "$checkout/VRT/UITests/"
-    fi
-}
-if [[ "$checkout" != "$head" ]]; then
-    status=0
-    changing=1
-    if mutate mv "$checkout/VRT/UITests" "$artifacts/base-UITests"; then
-        base_tests="$artifacts/base-UITests"
-    else
-        status=$?
-    fi
-    finish_change "$status"
-    changing=1
-    copy_ui_tests || status=$?
-    finish_change "$status"
-    if [[ "$runner_install" == "$runner_source" ]]; then
-        changing=1
-        if mutate mv "$checkout/$runner_install" "$artifacts/base-FlowReviewRunner.swift"; then
-            base_runner="$artifacts/base-FlowReviewRunner.swift"
-        else
-            status=$?
-        fi
-        finish_change "$status"
-    fi
-    changing=1
-    mutate cp "$runner_source" "$checkout/$runner_install" || status=$?
-    finish_change "$status"
-fi
+if [[ "$checkout" != "$head" ]]; then install_base; fi
 udid="$(xcrun simctl list --json | vrt device)"
 if [[ -z "$udid" ]]; then
     udid="$(xcrun simctl create "$(vrt name)" "$(vrt config device)" "$(vrt config runtime)")"
@@ -235,7 +154,7 @@ in_checkout() { (cd "$checkout" && "$@"); }
 prepare_products() {
     local status=0
     changing=1
-    prepared="$(mutate uv run --no-project python -m scripts.apple.simulator_products prepare-flow \
+    prepared="$(in_checkout mutate uv run --no-project python -m scripts.apple.simulator_products prepare-flow \
         "$products" "$artifacts" "$language" "$region")" || status=$?
     finish_change "$status"
 }

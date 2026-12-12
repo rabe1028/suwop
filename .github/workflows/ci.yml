@@ -688,10 +688,61 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  flow-base:
-    name: Flow base ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
+  flow-base-build:
+    name: Flow base build
     needs: flow-base-plan
     if: needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
+    continue-on-error: true
+    runs-on: xcode-27
+    timeout-minutes: 15
+    outputs:
+      simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MISE_AUTO_INSTALL: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # Not after the base checkout: rust-cache would hash base's toolchain file into its key.
+      - uses: ./.github/actions/setup-ci
+        with:
+          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
+          apple-compiler-cache: 'true'
+          mise-tools: uv xcodegen
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.flow-base-plan.outputs.base-sha }}
+          path: base
+          persist-credentials: false
+      # Not rust-cache's workspaces: another target path never matches the entries main saved.
+      - name: Give base the restored Rust target
+        run: if [[ -d target ]]; then mv target base/target; fi
+      - name: Build base simulator tests
+        env:
+          SUWOP_DEFER_PHOTOKIT: '1'
+        run: bash scripts/vrt/flowreview-base.sh base
+      - name: Pack base simulator test products
+        run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C base/DerivedData/SimulatorProducts/current .
+      - name: Retain base simulator test products
+        id: retain-products
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-base-simulator-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simulator-products.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  flow-base:
+    name: Flow base ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
+    needs: [flow-base-plan, flow-base-build]
+    if: >-
+      !cancelled() && needs.flow-base-build.result == 'success' &&
+      needs.flow-base-build.outputs.simulator-artifact-id != '' &&
+      needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
     # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
     continue-on-error: true
     runs-on: xcode-27
@@ -702,9 +753,8 @@ jobs:
         include: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
       MISE_AUTO_INSTALL: 'false'
+      SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
       PROFILE: ${{ matrix.profile }}
       SHARD: ${{ matrix.shard }}
       SHARD_COUNT: ${{ matrix.count }}
@@ -712,21 +762,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      # Not after the base checkout: rust-cache would hash base's toolchain file into its key.
       - uses: ./.github/actions/setup-ci
         with:
-          rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
-          apple-compiler-cache: 'true'
-          mise-tools: uv github:MobAI-App/simslim xcodegen
+          mise-tools: uv github:MobAI-App/simslim
+          save-cache: 'false'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.flow-base-plan.outputs.base-sha }}
           path: base
           persist-credentials: false
-      # Not rust-cache's workspaces: another target path never matches the entries main saved.
-      - name: Give base the restored Rust target
-        run: if [[ -d target ]]; then mv target base/target; fi
-      - name: Capture the base from source
+      - name: Download the producer's base simulator test products
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.flow-base-build.outputs.simulator-artifact-id }}
+          path: ${{ runner.temp }}
+      - name: Unpack base simulator test products
+        run: |
+          mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
+          tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
+      - name: Capture base from the test build
         run: |
           bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" \
             "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
