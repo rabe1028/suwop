@@ -43,5 +43,7 @@ mod trash;
 mod upload_dates;
 mod workflow;
 
+#[cfg(feature = "test-support")]
+mod catalog_fences;
 mod collection_contract;
 mod collections;

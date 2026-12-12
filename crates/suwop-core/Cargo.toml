@@ -27,7 +27,7 @@ sha1.workspace = true
 ureq = { version = "3", features = ["json"] }
 
 [features]
-test-support = []
+test-support = ["suwop-catalog/test-support"]
 typegen = ["crux_core/typegen"]
 swift-schema = ["dep:schemars", "suwop-catalog/swift-schema"]
 

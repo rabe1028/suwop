@@ -54,6 +54,15 @@ impl From<serde_json::Error> for StoreError {
 }
 type Result<T> = std::result::Result<T, StoreError>;
 
+pub mod albums;
+pub mod fences;
+pub mod journal;
+mod outbox;
+pub mod receipts;
+mod recover;
+pub mod settings;
+pub mod stage;
 #[cfg(test)]
 #[path = "../tests/unit/catalog.rs"]
 mod tests;
+pub mod trash;

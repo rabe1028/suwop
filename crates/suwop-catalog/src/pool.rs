@@ -21,6 +21,8 @@ struct Writer {
     history: VecDeque<ChangeSet>,
     #[cfg(any(test, feature = "test-support"))]
     fault: Option<(usize, CommitError)>,
+    #[cfg(any(test, feature = "test-support"))]
+    unknown: Option<crate::fixture::UnknownCommit>,
 }
 #[derive(Debug)]
 pub struct Catalog {
@@ -74,7 +76,7 @@ impl Catalog {
             "PRAGMA journal_mode=WAL;
              CREATE TEMP TABLE active_scan(scope_id INTEGER PRIMARY KEY, generation INTEGER,
                  cursor INTEGER DEFAULT 0);
-             BEGIN IMMEDIATE; DELETE FROM selection; DELETE FROM scan_seen; COMMIT;",
+             CREATE TEMP TABLE full_access(scope_id INTEGER PRIMARY KEY);",
         )?;
         let reader = || {
             configure(
@@ -83,13 +85,15 @@ impl Catalog {
             )
             .map(Mutex::new)
         };
-        Ok(Self {
+        let mut catalog = Self {
             writer: Mutex::new(Writer {
                 db,
                 apple_ok: false,
                 history: VecDeque::new(),
                 #[cfg(any(test, feature = "test-support"))]
                 fault: None,
+                #[cfg(any(test, feature = "test-support"))]
+                unknown: None,
             }),
             readers: [reader()?, reader()?, reader()?],
             free: Mutex::new(vec![0, 1, 2]),
@@ -98,7 +102,16 @@ impl Catalog {
             largest: AtomicUsize::default(),
             #[cfg(any(test, feature = "test-support"))]
             temp: None,
-        })
+        };
+        catalog.recover_open()?;
+        catalog.seq.store(0, Ordering::Release);
+        catalog
+            .writer
+            .get_mut()
+            .map_err(|_| StoreError::Storage)?
+            .history
+            .clear();
+        Ok(catalog)
     }
     pub fn read<T>(&self, f: impl FnOnce(&ReadTx<'_>) -> Result<T>) -> Result<T> {
         let mut free = self.free.lock().map_err(|_| StoreError::Storage)?;
@@ -118,6 +131,11 @@ impl Catalog {
         self.writer.lock().map_err(|_| StoreError::Storage)?.fault = Some((n, error));
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unknown_commit(&self, fault: crate::fixture::UnknownCommit) -> Result<()> {
+        self.writer.lock().map_err(|_| StoreError::Storage)?.unknown = Some(fault);
+        Ok(())
+    }
     pub fn write<T>(
         &self,
         f: impl FnOnce(&mut WriteTx<'_>) -> Result<T>,
@@ -132,8 +150,10 @@ impl Catalog {
             dirty: crate::materialize::Dirty::default(),
             changes: ChangeSet::default(),
             apple_ok: w.apple_ok,
+            live: crate::journal::LiveWrites::default(),
         };
         let value = f(&mut tx)?;
+        tx.live.validate()?;
         let size = tx.repair()?;
         let WriteTx {
             changes, apple_ok, ..
@@ -153,6 +173,20 @@ impl Catalog {
         if let Some(e @ CommitError::Rejected(_)) = fault {
             return Err(e);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        let unknown = w.unknown.take();
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(mode) = unknown {
+            match mode {
+                crate::fixture::UnknownCommit::Missing => {
+                    return Err(CommitError::Unknown(StoreError::Storage));
+                }
+                crate::fixture::UnknownCommit::OtherAttempt => {
+                    sql.execute_batch("UPDATE journal SET attempt_id=randomblob(16); UPDATE receipt SET attempt_id=randomblob(16);").map_err(StoreError::from)?;
+                }
+                crate::fixture::UnknownCommit::Landed => {}
+            }
+        }
         if let Err(e) = sql.commit() {
             if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(CommitError::Rejected(StoreError::Invalid));
@@ -171,6 +205,10 @@ impl Catalog {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(e) = fault {
             return Err(e);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if unknown.is_some() {
+            return Err(CommitError::Unknown(StoreError::Storage));
         }
         Ok(Committed { value, seq })
     }

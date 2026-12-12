@@ -154,6 +154,7 @@ impl WriteTx<'_> {
                         scope
                     ],
                 )?;
+                self.set_full_access(ScopeId(scope), *access == ScanAccess::Full)?;
             }
             ScanEnd::Delta { token } => {
                 if cursor != 0 {
@@ -165,6 +166,7 @@ impl WriteTx<'_> {
                 )?;
             }
         }
+        self.detach_confirmed_removed(scope)?;
         self.db
             .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;
         self.db

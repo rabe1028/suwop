@@ -122,10 +122,41 @@ fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
     }
     drop(stop);
     let peak = monitor.join().map_err(|_| "FOOTPRINT_UNAVAILABLE")??;
+    let (stage, recovery) = stage_metrics(&c, &library)?;
     drop(library);
     times.sort_by(f64::total_cmp);
     let (integrity, rebuild) = c.read(|tx| Ok((tx.integrity_check()?, tx.matches_rebuild()?)))?;
     Ok(
-        json!({"assets":n,"ingest_s":ingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild}),
+        json!({"assets":n,"stage_p95_ms":stage,"recover_open_ms":recovery,"ingest_s":ingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild}),
     )
+}
+
+fn stage_metrics(
+    c: &Catalog,
+    library: &suwop_core::app::SavedLibrary,
+) -> Result<(f64, f64), Box<dyn std::error::Error>> {
+    use suwop_core::metadata::MetadataRecord;
+    c.recover_open()?;
+    let mut samples = vec![];
+    for (i, asset) in library.snapshots[0].assets.iter().take(50).enumerate() {
+        let mut record = library.metadata_operations[0].clone();
+        record.id = format!("abcdef01-0000-4000-8000-{i:012x}");
+        record.keys[0] = asset.key.clone();
+        record.before[0].asset = asset.clone();
+        let start = Instant::now();
+        let stage = c.persist_stage(&record, None)?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.);
+        stage.authorize(&record)?;
+    }
+    if c.read(|tx| Ok(tx.journal_in_flight::<MetadataRecord>()?.len()))? != 50 {
+        return Err("invalid active count".into());
+    }
+    let start = Instant::now();
+    c.recover_open()?;
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    if c.read(|tx| Ok(tx.journal_in_flight::<MetadataRecord>()?.len()))? != 0 {
+        return Err("recovery failed".into());
+    }
+    samples.sort_by(f64::total_cmp);
+    Ok((samples[47], elapsed))
 }

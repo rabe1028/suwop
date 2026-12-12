@@ -59,13 +59,20 @@ pub fn original_continuation_open(state: &SavedLibrary, batch_id: &str) -> bool 
 }
 
 pub(super) fn validate(state: &SavedLibrary, ids: &mut BTreeSet<String>) -> Validation {
+    validate_records(state, state, ids)
+}
+pub(crate) fn validate_records(
+    state: &SavedLibrary,
+    targets: &SavedLibrary,
+    ids: &mut BTreeSet<String>,
+) -> Validation {
     // One historical NotStarted physical step has at most one closure OR successor.
     // Alias references never create extra definitions or additional discharge slots.
     let mut discharged = BTreeSet::new();
     let mut outgoing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for batch in &state.immich_live_operations {
         for reference in &batch.intent.supersedes {
-            let (old, old_step) = resolve(state, reference)?;
+            let (old, old_step) = resolve(targets, reference)?;
             no_unknown(old)?;
             require(
                 old.id != batch.id
@@ -90,11 +97,11 @@ pub(super) fn validate(state: &SavedLibrary, ids: &mut BTreeSet<String>) -> Vali
     acyclic(&outgoing)?;
     for closure in &state.immich_live_unstarted_closures {
         define(ids, &closure.id)?;
-        closure_record(state, closure, &mut discharged)?;
+        closure_record(targets, closure, &mut discharged)?;
     }
     for record in &state.immich_live_legacy_reconciliations {
         define(ids, &record.id)?;
-        reconciliation(state, record)?;
+        reconciliation(targets, record)?;
     }
     Ok(())
 }
