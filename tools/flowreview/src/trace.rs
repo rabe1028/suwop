@@ -41,6 +41,7 @@ pub struct StepTrace {
 pub struct Arrival {
     pub outcome: StepOutcome,
     pub snapshot: Option<Snapshot>,
+    pub forbidden_tree: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]

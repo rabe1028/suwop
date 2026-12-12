@@ -215,10 +215,17 @@ pub struct Check {
     pub classification: Option<Classification>,
     pub fingerprint: Option<Fingerprint>,
     pub failed_expectations: Vec<Matcher>,
+    pub forbidden_elements: Vec<ForbiddenElement>,
     pub passed: bool,
     pub screenshot_settled: bool,
     #[serde(skip)]
     pub(super) capture: Option<Capture>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ForbiddenElement {
+    pub matcher: Matcher,
+    pub tree: String,
 }
 
 #[derive(Debug)]
@@ -391,15 +398,41 @@ fn inspect(
     let tree = capture.as_ref().map(|c| &c.tree);
     let classification =
         tree.map(|tree| classify::classify(spec, scopes.for_arrival(spec, expected), tree));
-    let failed_expectations = spec
-        .state(expected)
+    let state = spec.state(expected);
+    let failed_expectations = state
         .into_iter()
         .flat_map(|s| &s.expect)
         .filter(|m| tree.is_some_and(|t| !classify::matches(m, t)))
         .cloned()
         .collect::<Vec<_>>();
+    let find_forbidden = |file: &str, tree: &Tree| {
+        state
+            .into_iter()
+            .flat_map(|s| &s.forbid)
+            .filter(|matcher| classify::matches(matcher, tree))
+            .map(|matcher| ForbiddenElement {
+                matcher: matcher.clone(),
+                tree: file.to_owned(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut forbidden_elements = Vec::new();
+    if let Some(file) = &arrival.forbidden_tree {
+        let evidence = read_json(&artifact(root, file)?)?;
+        forbidden_elements = find_forbidden(file, &evidence);
+        if forbidden_elements.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{file} contains no forbidden element for {expected}"),
+            ));
+        }
+    }
+    if let (Some(snapshot), Some(tree)) = (&arrival.snapshot, tree) {
+        forbidden_elements.extend(find_forbidden(&snapshot.tree, tree));
+    }
     let passed = arrival.outcome == StepOutcome::Arrived
         && failed_expectations.is_empty()
+        && forbidden_elements.is_empty()
         && matches!(&classification, Some(Classification::Known { state }) if state == expected);
     Ok(Check {
         path: path.to_owned(),
@@ -417,6 +450,7 @@ fn inspect(
         passed,
         screenshot_settled: arrival.snapshot.as_ref().is_none_or(|s| s.settled),
         failed_expectations,
+        forbidden_elements,
         fingerprint: tree.map(Fingerprint::of),
         classification,
         capture,

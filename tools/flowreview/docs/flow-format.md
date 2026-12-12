@@ -80,8 +80,11 @@ Each context's launch set contains the ordered argument lists of its own `launch
 | `title` | String | Yes | Display name |
 | `identify` | Identify | Yes | Says that a screen is this state |
 | `expect` | List of matchers | No | Says what the screen must show |
+| `forbid` | List of matchers | No | Says what must be absent from the first tree that satisfies `identify`, every accessibility settle sample, the snapshot tree, and any tree the snapshot's probes read |
 | `only` | Condition | No | See [Conditions](#conditions) |
 | `except` | Condition | No | See [Conditions](#conditions) |
+
+Use `identify.none` to wait for a control to disappear, such as a dismissed sheet's Close button. Use `forbid` when finding the element on any sampled tree after arrival starts is a failure, such as a private filename that is still present when the unlock button appears. The runner starts checking `forbid` as soon as `identify` holds and continues capturing even when it finds a match. Like `expect`, `forbid` affects the verdict and leaves classification to `identify`. It defaults to `[]` and accepts tree matchers without `hittable`.
 
 ### Identify
 
@@ -170,6 +173,7 @@ It reports these errors:
 - A context without entries, or an entry without exactly one of `launch` and `via`
 - A transition from another context into an isolated context when the source's launch set contains a list absent from the target's launch set. The check covers all declared transitions, including transitions that every profile drops and sources without isolation. The error gives a missing launch list at the transition's position.
 - An `identify` without matchers, or a matcher without `id`, `role`, and `label`
+- A `forbid` matcher with `hittable`
 - A `label` in a file without `language`
 - An `only` or `except` value that no profile has
 - An action that breaks [Action](#action)
@@ -267,6 +271,7 @@ A path:
 | `entry` | String | `context/state` of the launch entry where the path starts |
 | `launch` | List of strings | The entry's `launch` arguments, then the profile's `launch` arguments |
 | `arrive` | Identify | The `identify` of the entry state |
+| `forbid` | List of matchers | The `forbid` of the entry state, omitted when empty |
 | `steps` | List of steps | |
 
 A step:
@@ -276,6 +281,7 @@ A step:
 | `edge` | Object | The transition key: `from`, `name`, and `to`, with `from` and `to` as `context/state` |
 | `actions` | List of actions | The transition's actions |
 | `arrive` | Identify | The `identify` of the `to` state |
+| `forbid` | List of matchers | The `forbid` of the `to` state, omitted when empty |
 
 An identify always has the arrays `all`, `any`, and `none`. A matcher has only the keys that the flow file sets. In arrivals, action targets, and probes, exact text stays a JSON string, `contains` and `prefix` are single-key JSON objects, and `selected` is a JSON boolean when present.
 
@@ -292,6 +298,8 @@ An action has a `kind` and the keys of its kind:
 ## Trace JSON
 
 A version 1 trace records the launch arrival and each step's arrival. When an arrival has a snapshot, the snapshot contains the relative paths `shot` and `tree`. It may also contain a boolean `settled`, which defaults to `true` when absent. The runner writes `"settled": false` when no two consecutive screenshots match within 3 seconds and it saves the last screenshot instead.
+
+An arrival can also name a relative `forbidden_tree` path, such as `trees/p01-0-forbidden.json`. It holds the first tree where a `forbid` matcher matched, with an empty `probes` list. Verify and review match the expected state's `forbid` against that tree and the snapshot tree. Either tree can fail the arrival, and a named forbidden tree without a matching element is a trace error. Existing version 1 traces can omit `forbidden_tree`.
 
 Verify and review accept a trace only when its `plan_digest` is the SHA-256 of the bytes that `flowreview plan` writes for the current flows and the trace's profile, with or without one `--context`. The recorded paths must also match the plan's path IDs, entries, and transition keys in order. Capture again if the trace no longer matches.
 

@@ -131,6 +131,10 @@ impl fmt::Display for Verdict<'_> {
             let matcher = serde_json::to_string(matcher).map_err(|_| fmt::Error)?;
             write!(f, ", unmet expectation {matcher}")?;
         }
+        for element in &check.forbidden_elements {
+            let matcher = serde_json::to_string(&element.matcher).map_err(|_| fmt::Error)?;
+            write!(f, ", forbidden element {matcher} in {}", element.tree)?;
+        }
         if !check.screenshot_settled {
             f.write_str(", screenshot did not settle")?;
         }

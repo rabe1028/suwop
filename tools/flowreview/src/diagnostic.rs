@@ -44,6 +44,7 @@ pub enum Problem {
     },
     EmptyIdentify,
     EmptyMatcher,
+    HittableInForbid,
     LabelWithoutLanguage,
     UnknownTrait {
         key: TraitKey,
@@ -130,6 +131,7 @@ impl fmt::Display for Problem {
                 f.write_str("identify needs at least one matcher in all, any or none")
             }
             Self::EmptyMatcher => EmptyMatcher.fmt(f),
+            Self::HittableInForbid => f.write_str("forbid matchers cannot use hittable"),
             Self::LabelWithoutLanguage => {
                 f.write_str("a file that matches a label declares its language")
             }

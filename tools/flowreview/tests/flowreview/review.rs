@@ -854,6 +854,43 @@ const REVIEW_ARGS: &[&str] = &[
     "review", ".", "--base", "base", "--head", "head", "--out", "out",
 ];
 
+#[test]
+fn review_marks_an_arrival_with_a_forbidden_element_as_failing() {
+    let flow = FLOW.replace(
+        "identify: {all: [photo]}",
+        "identify: {all: [photo]}, forbid: [privateName]",
+    );
+    let f = Flows::with(&[("library.yaml", &flow)]);
+    let mut photo = arrival("photo");
+    trace(
+        &f,
+        &f.file("base"),
+        "Same",
+        &[path(&[step("Open", "photo", &photo)])],
+    );
+    photo["forbidden_tree"] = "photo-forbidden.json".into();
+    trace(
+        &f,
+        &f.file("head"),
+        "Same",
+        &[path(&[step("Open", "photo", &photo)])],
+    );
+    fs::write(
+        f.file("head/photo-forbidden.json"),
+        json!({"root":element("privateName", "Private"),"probes":[]}).to_string(),
+    )
+    .unwrap();
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    assert_eq!(data["base"]["checks"][1]["passed"], true);
+    assert_eq!(data["head"]["checks"][1]["passed"], false);
+    assert_eq!(data["states"][1]["difference"]["status"], "same");
+    assert_eq!(
+        data["head"]["checks"][1]["forbidden_elements"],
+        json!([{"matcher": {"id": "privateName"}, "tree": "photo-forbidden.json"}])
+    );
+}
+
 fn profile_traces() -> Flows {
     let profiles = super::support::PROFILES.replace(
         "language: ja, region: JP, text_size: L",

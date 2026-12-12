@@ -377,11 +377,23 @@ impl FileReader<'_> {
     fn state(&mut self, raw: &RawState) -> Option<State> {
         let identify = self.identify(&raw.identify);
         let expect = self.matchers(&raw.expect);
+        let forbid = raw
+            .forbid
+            .iter()
+            .filter_map(|raw| {
+                let matcher = self.matcher(raw)?;
+                if matcher.hittable().is_some() {
+                    self.report(raw.referenced, Problem::HittableInForbid);
+                }
+                Some(matcher)
+            })
+            .collect();
         let condition = self.condition(&raw.only, &raw.except);
         Some(State {
             title: raw.title.clone(),
             identify: identify?,
             expect,
+            forbid,
             condition,
         })
     }
@@ -711,6 +723,8 @@ struct RawState {
     identify: Spanned<RawIdentify>,
     #[serde(default)]
     expect: Vec<Spanned<RawMatcher>>,
+    #[serde(default)]
+    forbid: Vec<Spanned<RawMatcher>>,
     #[serde(default)]
     only: RawTraits,
     #[serde(default)]

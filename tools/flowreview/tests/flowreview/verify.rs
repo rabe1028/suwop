@@ -126,6 +126,90 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
+fn forbidden_capture(detail: &[&str]) -> (Flows, Capture) {
+    let home = HOME
+        .replace(
+            "id: startScreen}]}",
+            "id: startScreen}]}, forbid: [privateName]",
+        )
+        .replace(
+            "id: detailScreen}]}",
+            "id: detailScreen}]}, forbid: [{id: {prefix: private}, role: other}]",
+        );
+    let flows = Flows::with(&[("home.yaml", &home)]);
+    let capture = Capture::of(
+        &flows,
+        "phone",
+        [
+            (ARRIVED, Some(&["startScreen"])),
+            (ARRIVED, Some(detail)),
+            (ARRIVED, Some(&["startScreen"])),
+        ],
+    );
+    (flows, capture)
+}
+
+fn save_forbidden_launch_tree(capture: &Capture, ids: &[&str]) {
+    let evidence = "trees/p01-0-forbidden.json";
+    let file = capture.dir.join("trace.json");
+    let mut trace: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    trace["paths"][0]["launch"]["forbidden_tree"] = evidence.into();
+    fs::write(file, trace.to_string()).unwrap();
+    fs::write(capture.dir.join(evidence), tree_with(ids)).unwrap();
+}
+
+#[test]
+fn fails_when_only_the_saved_forbidden_tree_contains_a_match() {
+    let (flows, capture) = forbidden_capture(&["detailScreen"]);
+    save_forbidden_launch_tree(&capture, &["startScreen", "privateName"]);
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            r#"FAIL p01 step 0: expected home/start, arrived, reached home/start, forbidden element {"id":"privateName"} in trees/p01-0-forbidden.json"#
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.contains("ok p01 step 2: expected home/start"));
+}
+
+#[test]
+fn fails_when_only_the_snapshot_tree_contains_a_forbidden_match() {
+    let (flows, capture) = forbidden_capture(&["detailScreen", "privateName"]);
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains(
+            r#"FAIL p01 step 1: expected home/detail, arrived, reached home/detail, forbidden element {"id":{"prefix":"private"},"role":"other"} in trees/p01-1.json"#
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn rejects_a_saved_forbidden_tree_without_a_match() {
+    let (flows, capture) = forbidden_capture(&["detailScreen"]);
+    save_forbidden_launch_tree(&capture, &["startScreen", "privateOther"]);
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("trees/p01-0-forbidden.json contains no forbidden element for home/start"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn passes_when_forbidden_matchers_are_absent() {
+    let (flows, capture) = forbidden_capture(&["detailScreen", "almost-privateName"]);
+    let output = capture.verify(&flows);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    assert!(text(&output.stdout).contains("3 arrivals passed"));
+}
+
 #[test]
 fn passes_when_every_arrival_classifies_as_its_state() {
     let flows = Flows::with(&[("home.yaml", HOME)]);

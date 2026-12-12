@@ -52,6 +52,27 @@ fn screenshot_tolerance_does_not_change_the_plan_digest() {
     assert_eq!(flows.plan_digest("phone", None), digest);
 }
 
+#[test]
+fn plan_carries_forbid_for_launch_and_step_targets() {
+    let shop = SHOP
+        .replace("id: home}]}", "id: home}]}, forbid: [privateName]")
+        .replace("id: cart}]}", "id: cart}]}, forbid: [{role: image}]");
+    let flows = Flows::with(&[("shop.yaml", &shop), ("account.yaml", ACCOUNT)]);
+    let plan = plan_for(&flows.load(), "shop", "phone");
+    let json = serde_json::to_value(plan).unwrap();
+    let paths = json["paths"].as_array().unwrap();
+    for path in paths {
+        assert_eq!(path["forbid"], json!([{"id": "privateName"}]));
+    }
+    assert!(paths[0]["steps"][0].get("forbid").is_none());
+    assert_eq!(paths[2]["steps"][0]["forbid"], json!([{"role": "image"}]));
+    assert_eq!(
+        paths[2]["steps"][1]["forbid"],
+        json!([{"id": "privateName"}])
+    );
+    assert_eq!(json["probes"], json!([]));
+}
+
 fn plan_for(spec: &Spec, context_id: &str, profile_id: &str) -> Plan {
     plan(
         spec,
