@@ -38,19 +38,23 @@ import SwiftUI
     private var reportDirectory: URL?
     private let display = DisplayCallbackProbe()
 
+    private func runCatalogBench(size: String) async -> Never {
+        state = "measuring"
+        await Task.detached {
+            guard let result = size.withCString({ suwop_call(0, 246, $0) }) else { exit(1) }
+            let reply = String(cString: result)
+            suwop_free(result)
+            FileHandle.standardOutput.write(Data("SUWOP_RESULT=\(reply)\n".utf8))
+        }.value
+        exit(0)
+    }
+
     func start() async {
         guard model == nil, state == "preparing" else { return }
         do {
             let environment = ProcessInfo.processInfo.environment
             if let size = environment["SUWOP_CATALOG_BENCH"] {
-                state = "measuring"
-                await Task.detached {
-                    guard let result = size.withCString({ suwop_call(0, 246, $0) }) else { exit(1) }
-                    let reply = String(cString: result)
-                    suwop_free(result)
-                    FileHandle.standardOutput.write(Data("SUWOP_RESULT=\(reply)\n".utf8))
-                }.value
-                exit(0)
+                await runCatalogBench(size: size)
             }
             guard let count = Int(environment["SUWOP_BENCH_PHOTOS"] ?? ""), [10000, 100_000].contains(count),
                   let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
