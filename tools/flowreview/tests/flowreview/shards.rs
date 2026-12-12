@@ -282,7 +282,7 @@ fn check_names_the_over_cap_shard_and_passes_after_adding_one() {
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
-        error.contains("Flow phone 1/1 has 32 planned arrivals (cap 30). Add a shard."),
+        error.contains("Flow phone 1/1 has 32 planned arrivals (cap 25). Add a shard."),
         "{error}"
     );
     let output = check(r#"{"mac": 2, "phone": 2}"#, &config);

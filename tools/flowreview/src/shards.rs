@@ -14,7 +14,7 @@ use std::iter;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-const ARRIVAL_CAP: usize = 30;
+const ARRIVAL_CAP: usize = 25;
 
 #[derive(Deserialize)]
 struct PathWeight {

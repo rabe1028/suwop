@@ -251,7 +251,7 @@ The Rust tests use hand-built traces. The simulator results below were recorded 
 
 The runner hashes the full version 1 plan and takes a separate list of path IDs. Linux downloads each artifact into a directory named for its profile and shard. The merge requires exactly the expected artifact names, the full plan digest, common provenance, and each shard's assigned paths in plan order. It copies the evidence referenced by each trace from that shard's directory. Head merge verifies the merged traces. Review merges newly captured base traces before settled verification, saving and pairing. Whole-profile traces and saved base captures keep their version 1 format.
 
-`make check` caps shards at 30 planned arrivals. The slowest rate and fixed cost from run 48873723880 give `30 × 11.9 s + 244 s = 601 s`, leaving 299 seconds before the 15-minute limit. The current shards have 15 arrivals for AX3 Japanese, 15 for default English, and 22 and 19 for default Japanese.
+`make check` caps shards at 25 planned arrivals. The slowest measured lane is a base shard on a cache miss, which also builds Rust and the app from source. On run 48896135970 the AX3 Japanese base shard took 624 s for 15 arrivals, and its head shard captured the same 15 arrivals in 213 s, 14.2 s each. That leaves 411 s outside arrivals, so 25 arrivals project `411 s + 25 × 14.2 s = 766 s`, about 2 minutes 14 seconds under the 15-minute limit. A cap of 30 would project 837 s, too close to absorb runner variance. The current shards have 15 arrivals for AX3 Japanese, 15 for default English, and 22 and 19 for default Japanese.
 
 | Contract | Test | Local revert |
 | --- | --- | --- |
