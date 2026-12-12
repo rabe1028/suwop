@@ -492,10 +492,6 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
             migrated.immich_live_unstarted_closures,
             [] as [crate::immich_live_writes::UnstartedClosure; 0]
         );
-        assert_eq!(
-            migrated.immich_live_legacy_reconciliations,
-            [] as [crate::immich_live_writes::LegacyReconciliation; 0]
-        );
     }
     Ok(())
 }
@@ -503,11 +499,7 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
 #[test]
 fn legacy_version_rejects_nonnull_new_fields_even_empty_before_deserialization() {
     for version in 1..=8 {
-        for field in [
-            "immichLiveOperations",
-            "immichLiveUnstartedClosures",
-            "immichLiveLegacyReconciliations",
-        ] {
+        for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
             let mut input = json!({"schemaVersion":version,"appleScope":"apple","connection":null});
             input[field] = json!([]);
             assert!(crate::workflow::migrate(input.clone()).is_err());
@@ -522,11 +514,7 @@ fn strict_current_schema_and_unknown_future_formats_fail_without_defaulting_to_n
     let state = state(batch(false, 0)?);
     let raw = serde_json::to_value(&state).map_err(|e| e.to_string())?;
     crate::workflow::migrate(raw.clone())?;
-    for field in [
-        "immichLiveOperations",
-        "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
-    ] {
+    for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
         let mut missing = raw.clone();
         missing.as_object_mut().ok_or("state")?.remove(field);
         assert!(crate::workflow::migrate(missing).is_err());
@@ -737,51 +725,6 @@ fn legacy_record(operation_id: u32) -> crate::immich_visibility::ImmichVisibilit
         album_membership_observation: AlbumMembershipObservation::NoAccessibleMemberships,
         selected_observation: None,
     }
-}
-
-#[test]
-fn legacy_reconciliation_history_survives_later_batch_legacy_append_and_inspect_changes()
--> Result<(), String> {
-    let mut library = SavedLibrary {
-        schema_version: super::CURRENT_SCHEMA_VERSION,
-        apple_scope: "apple".into(),
-        ..SavedLibrary::default()
-    };
-    let legacy = legacy_record(501);
-    let reference = super::LegacyRef {
-        operation_id: legacy.id.clone(),
-        record_digest: super::legacy_record_digest(&legacy)?,
-        acknowledged_observation: legacy.observation,
-        acknowledged_albums: legacy.album_membership_observation,
-        acknowledged_selected: legacy.selected_observation.clone(),
-    };
-    let mut reconciliation = super::LegacyReconciliation {
-        format_version: 1,
-        id: id(502),
-        parent: key(1),
-        legacy: vec![reference],
-        confirmed_graph: initial_graph(&batch(false, 0)?),
-        digest: String::new(),
-    };
-    reconciliation.digest = super::reconciliation_digest(&reconciliation)?;
-    library.immich_visibility_operations.push(legacy);
-    library
-        .immich_live_legacy_reconciliations
-        .push(reconciliation.clone());
-    super::validate_library(&library)?;
-    library.immich_live_operations.push(batch(true, 1_000)?);
-    let mut later = legacy_record(503);
-    later.outcome = crate::apple_visibility::VisibilityOutcome::Unknown;
-    later.observation = None;
-    library.immich_visibility_operations.push(later);
-    library.immich_visibility_operations[0].observation =
-        Some(crate::immich_visibility::ImmichVisibility::Archive);
-    let loaded =
-        crate::workflow::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
-    assert_eq!(loaded.immich_live_legacy_reconciliations[0], reconciliation);
-    assert!(crate::immich_visibility::fences(&loaded, &key(1)));
-    assert!(super::fences(&loaded, &key(3)));
-    Ok(())
 }
 
 #[test]
@@ -1144,10 +1087,6 @@ fn schema_eight_migration_preserves_nonempty_legacy_visibility_journal() -> Resu
     assert_eq!(
         migrated.immich_live_unstarted_closures,
         [] as [crate::immich_live_writes::UnstartedClosure; 0]
-    );
-    assert_eq!(
-        migrated.immich_live_legacy_reconciliations,
-        [] as [crate::immich_live_writes::LegacyReconciliation; 0]
     );
     Ok(())
 }

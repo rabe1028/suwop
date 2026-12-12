@@ -98,8 +98,7 @@ impl Runtime<'_> {
             std::slice::from_ref(key),
             result.map(|fresh| vec![fresh]),
             VerifiedWrite::AppleReversion,
-        )
-        .await?;
+        )?;
         self.preferred_preview = Some(key.clone());
         Ok("この保存先の写真を原本へ戻しました。".into())
     }

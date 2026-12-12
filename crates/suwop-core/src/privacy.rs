@@ -364,6 +364,10 @@ fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     } else {
         crate::domain::AppleVisibility::Unknown
     };
+    redact_details(asset);
+}
+
+pub(crate) fn redact_details(asset: &mut StoredAsset) {
     asset.name = "非公開の写真".into();
     asset.revision.clear();
     asset.immich_parent_revision = None;

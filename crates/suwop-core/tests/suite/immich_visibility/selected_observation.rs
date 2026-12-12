@@ -158,7 +158,6 @@ fn schema_seven_and_older_migrate_without_inventing_observation_or_changing_old_
             "externalImports",
             "immichLiveOperations",
             "immichLiveUnstartedClosures",
-            "immichLiveLegacyReconciliations",
         ] {
             raw.as_object_mut().ok_or("object")?.remove(field);
         }
@@ -170,7 +169,6 @@ fn schema_seven_and_older_migrate_without_inventing_observation_or_changing_old_
         expected_state["externalImports"] = json!([]);
         expected_state["immichLiveOperations"] = json!([]);
         expected_state["immichLiveUnstartedClosures"] = json!([]);
-        expected_state["immichLiveLegacyReconciliations"] = json!([]);
         let state = suwop_core::workflow::migrate(raw)?;
         assert_eq!(
             state.schema_version,
@@ -204,7 +202,6 @@ fn selected_observation_requires_schema_eight_provenance() -> Result<(), String>
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         legacy.as_object_mut().ok_or("object")?.remove(field);
     }

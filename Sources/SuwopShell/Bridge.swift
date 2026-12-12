@@ -134,10 +134,13 @@ struct DecodedMeasurement<Value> {
 
 /// Every instance is confined to its actor. Rust additionally serializes calls to its registry.
 public final class CoreBridge {
-    private let handle: UInt64
-    public init() throws {
-        handle = suwop_new()
-        guard handle != 0 else { throw SuwopError("Rust コアを初期化できません。") }
+    public let query: LibraryQuery
+    private var handle: UInt64 {
+        query.handle
+    }
+
+    public init(root: URL) throws {
+        query = try LibraryQuery(root: root, ownsHandle: false)
     }
 
     deinit { suwop_drop(handle) }

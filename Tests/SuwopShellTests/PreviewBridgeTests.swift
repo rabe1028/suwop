@@ -9,7 +9,7 @@ private struct PreviewFixture {
 }
 
 private func previewRuntime() async throws -> PreviewFixture {
-    let runtime = try RustRuntime()
+    let runtime = try RustRuntime(root: testCatalogRoot())
     let first = AssetKey(provider: .apple, scope: "fixture", assetID: "first")
     let second = AssetKey(provider: .apple, scope: "fixture", assetID: "second")
     let assets = [first, second].enumerated().map { index, key in
@@ -27,11 +27,7 @@ private func previewRuntime() async throws -> PreviewFixture {
             isFavorite: false
         )
     }
-    let read = try #require(await runtime.update(.object([
-        "type": .string("initialize"), "scope": .string("fixture"),
-    ])).first)
-    let persist = try #require(await runtime.resolve(id: read.id, value: .null, error: nil).first)
-    #expect(try await runtime.resolve(id: persist.id, value: .null, error: nil).isEmpty)
+    try await runtime.initializeCatalog("fixture")
     let scan = try #require(await runtime.update(.object([
         "type": .string("refresh"), "permission": .bool(false), "now": .number(1),
     ])).first)
@@ -44,8 +40,7 @@ private func previewRuntime() async throws -> PreviewFixture {
         value: .from(snapshot),
         error: nil
     )
-    let saved = try #require(refreshed.first)
-    #expect(try await runtime.resolve(id: saved.id, value: .null, error: nil).isEmpty)
+    #expect(refreshed.isEmpty)
     return PreviewFixture(runtime: runtime, first: first, second: second)
 }
 
@@ -55,27 +50,27 @@ private func previewRuntime() async throws -> PreviewFixture {
     let first = fixture.first
     let second = fixture.second
     let initial = try await runtime.snapshot()
-    let photo = try #require(initial.view.photos.first)
-    #expect(initial.view.photos.count == 1)
-    #expect(initial.view.previewSources[photo.id] == first)
+    let query = try await runtime.query
+    let photo = try query.singleDetail()
+    #expect(photo.previewChoices.first(where: \.selected)?.key == first)
     let selected = try await runtime.choosePreview(anchor: first, key: second)
     #expect(selected.revision > initial.revision)
-    #expect(selected.view.previewSources[photo.id] == second)
-    let selectedChoice = selected.view.previewChoices[photo.id]?.first(where: \.selected)
+    let selectedChoice = try query.singleDetail().previewChoices.first(where: \.selected)
     let choice = try #require(selectedChoice)
     #expect(choice.key == second && choice.disabledReason == nil)
     #expect(choice.capturedAt == Date(timeIntervalSince1970: 2))
-    let initialSelection = initial.view.previewChoices[photo.id]?.first(where: \.selected)
+    let initialSelection = photo.previewChoices.first(where: \.selected)
     let initialChoice = try #require(initialSelection)
     #expect(choice.cacheId != initialChoice.cacheId)
-    #expect(!selected.view.busy && selected.view.state.receipts.isEmpty)
+    #expect(try !selected.view.busy && !query.hasReceipts())
     let invalid = try await runtime.choosePreview(
         anchor: first, key: AssetKey(provider: .apple, scope: "fixture", assetID: "missing")
     )
     #expect(invalid.view.error != nil)
-    #expect(invalid.view.previewSources[photo.id] == second)
+    #expect(try query.singleDetail().previewChoices.first(where: \.selected)?.key == second)
     let recovered = try await runtime.choosePreview(anchor: first, key: first)
-    #expect(recovered.view.error == nil && recovered.view.previewSources[photo.id] == first)
+    #expect(recovered.view.error == nil)
+    #expect(try query.singleDetail().previewChoices.first(where: \.selected)?.key == first)
 }
 
 @Test func actualServerVersionsSelectTheEditedPreviewQueryAcrossABI() throws {

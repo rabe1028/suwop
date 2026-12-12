@@ -1,14 +1,11 @@
 //! Select a fresh, small authority projection without constructing the gallery.
 use crux_core::{App, Command};
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
 };
 use suwop_core::{
-    app::{Event, Model, Suwop, ViewModel},
+    app::{Event, Model, ShellView, Suwop},
     domain::AssetKey,
     immich_live_writes::{PairImagePhase, PairImageTicket, ordinary_live_image_ticket_issued},
 };
@@ -19,21 +16,12 @@ pub enum Selection {
     /// Exact private paired raster ticket. Answers only issued/not issued.
     PairImage(Box<PairImageTicket>, PairImagePhase),
     Progress,
-    /// The full library view, re-encoded with a shared asset table.
-    Compact,
-    CompactPresentation(u64),
 }
 pub type Query = Arc<Mutex<Option<Selection>>>;
 pub struct ProjectionApp {
     reader: Option<crate::query::Reader>,
     query: Query,
-    membership: Mutex<Option<Membership>>,
     view_version: AtomicU64,
-}
-struct Membership {
-    generation: u64,
-    keys: BTreeSet<AssetKey>,
-    revision: String,
 }
 impl ProjectionApp {
     pub fn with_reader(mut self, reader: Option<crate::query::Reader>) -> Self {
@@ -44,7 +32,6 @@ impl ProjectionApp {
         Self {
             query,
             reader: None,
-            membership: Mutex::new(None),
             view_version: AtomicU64::new(0),
         }
     }
@@ -58,8 +45,7 @@ pub enum Projection {
         version: String,
         progress: Option<String>,
     },
-    Library(Box<ViewModel>),
-    Compact(Box<crate::compact::CompactLibrary>),
+    Library(Box<ShellView>),
     Ordinary {
         keys: Vec<AssetKey>,
         revision: String,
@@ -78,11 +64,6 @@ impl App for ProjectionApp {
             return Suwop.update(event, model);
         }
         self.view_version.fetch_add(1, Ordering::SeqCst);
-        // Every catalog/authority event invalidates the index. Count-only progress does not.
-        // A poisoned cache remains unavailable rather than granting stale reads.
-        if let Ok(mut cache) = self.membership.lock() {
-            *cache = None;
-        }
         Suwop.update(event, model)
     }
     fn view(&self, model: &Model) -> Projection {
@@ -111,52 +92,15 @@ impl App for ProjectionApp {
                 progress: model.fetch_status.clone(),
             },
             Some(Selection::Ordinary(keys)) => {
-                let Ok(mut cache) = self.membership.lock() else {
+                let Some((keys, revision)) = Suwop::ordinary_content_membership(model, keys) else {
                     return Projection::Unavailable;
                 };
-                // Async effects can revoke generation without a Crux event. Read
-                // the Rust atomic on every query; never cache a clock-based grant.
-                let generation = model.ordinary_generation.load(Ordering::SeqCst);
-                if cache
-                    .as_ref()
-                    .is_none_or(|entry| entry.generation != generation)
-                {
-                    let (keys, revision) = Suwop::ordinary_content_membership(model);
-                    *cache = Some(Membership {
-                        generation,
-                        keys: keys.into_iter().collect(),
-                        revision,
-                    });
-                }
-                let Some(entry) = cache.as_ref() else {
-                    return Projection::Unavailable;
-                };
-                if model.ordinary_generation.load(Ordering::SeqCst) != entry.generation {
-                    return Projection::Unavailable;
-                }
-                Projection::Ordinary {
-                    keys: keys
-                        .iter()
-                        .filter(|key| entry.keys.contains(*key))
-                        .cloned()
-                        .collect(),
-                    revision: entry.revision.clone(),
-                }
+                Projection::Ordinary { keys, revision }
             }
             Some(Selection::PairImage(ticket, phase)) => Projection::PairImage {
                 issued: ordinary_live_image_ticket_issued(model, ticket, *phase),
             },
-            Some(Selection::Compact) => Projection::Compact(Box::new(
-                crate::compact::CompactLibrary::new(Suwop.view(model)),
-            )),
-            Some(Selection::CompactPresentation(id)) => {
-                let view = Suwop.view(model);
-                if crate::presentation::record(*id, &view).is_err() {
-                    return Projection::Unavailable;
-                }
-                Projection::Compact(Box::new(crate::compact::CompactLibrary::new(view)))
-            }
-            None => Projection::Library(Box::new(Suwop.view(model))),
+            None => Projection::Library(Box::new(Suwop::shell_view(model))),
         }
     }
 }
@@ -200,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_membership_observes_async_revocation_and_every_model_update() -> Result<(), String> {
+    fn membership_observes_async_revocation_and_every_model_update() -> Result<(), String> {
         let key = AssetKey {
             provider: Provider::Apple,
             scope: "apple".into(),
@@ -226,14 +170,25 @@ mod tests {
             deletion_blockers: vec![],
         };
         let mut model = Model::default();
-        model.state.apple_scope = "apple".into();
-        model.state.snapshots = vec![LibrarySnapshot {
+        let mut snapshot = LibrarySnapshot {
             provider: Provider::Apple,
             scope: "apple".into(),
             assets: vec![asset],
             access: ScanAccess::Full,
             scanned_at: None,
-        }];
+        };
+        model.ready = true;
+        model.access.grant(&snapshot);
+        model
+            .catalog
+            .write(|tx| {
+                let scope = tx.scope(Provider::Apple, "apple")?;
+                let scan = tx.begin_scan(scope)?;
+                tx.scan_batch(scan, &snapshot.assets, &[])?;
+                tx.set_apple_gate(true)?;
+                Ok(())
+            })
+            .map_err(|_| "scan")?;
         let app = ProjectionApp::new(Arc::new(Mutex::new(Some(Selection::Ordinary(vec![
             key.clone(),
         ])))));
@@ -257,8 +212,8 @@ mod tests {
             return Err("missing authority".into());
         };
         assert_ne!(revision, revoked);
-        // Even a model update without another generation bump invalidates the index.
-        model.state.snapshots[0].access = ScanAccess::Unavailable;
+        snapshot.access = ScanAccess::Unavailable;
+        model.access.grant(&snapshot);
         let before_update = model.ordinary_generation.load(Ordering::SeqCst);
         let _ = app.update(
             Event::Browse {

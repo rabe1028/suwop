@@ -4,16 +4,16 @@ import Testing
 @Test func atomicBrowseSnapshotsTrackTheirOwnOptionsAndNativeProgress() async throws {
     let runtime = try await browserRuntime()
     let favorites = try await runtime.browse(BrowserOptions(filter: .favorites, query: "SUMMER", sort: .newest))
-    #expect(favorites.view.browser.photoIDs.count == 1)
+    #expect(try await runtime.query.layout(.init(grouping: .all, spec: favorites.view.browser)).total == 1)
     let empty = try await runtime.browse(BrowserOptions(filter: .all, query: "missing", sort: .newest))
     #expect(empty.revision > favorites.revision)
-    #expect(empty.view.browser.photoIDs.isEmpty)
+    #expect(try await runtime.query.layout(.init(grouping: .all, spec: empty.view.browser)).total == 0)
     // A native operation changes busy/state data without resurrecting an older query.
     _ = try await runtime.update(.object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]))
     let progress = try await runtime.snapshot()
     #expect(progress.revision > empty.revision)
     #expect(progress.view.busy)
-    #expect(progress.view.browser.photoIDs.isEmpty)
+    #expect(try await runtime.query.layout(.init(grouping: .all, spec: progress.view.browser)).total == 0)
 }
 
 @Test func cancelledBrowseDoesNotReplaceCurrentBrowserInput() async throws {
@@ -28,11 +28,11 @@ import Testing
     await cancelled.value
     let after = try await runtime.snapshot()
     #expect(after.revision == current.revision)
-    #expect(after.view.browser.photoIDs == current.view.browser.photoIDs)
+    #expect(try Wire.encoder().encode(after.view.browser) == Wire.encoder().encode(current.view.browser))
 }
 
 private func browserRuntime() async throws -> RustRuntime {
-    let runtime = try RustRuntime()
+    let runtime = try RustRuntime(root: testCatalogRoot())
     let key = AssetKey(provider: .apple, scope: "fixture", assetID: "photo")
     let asset = StoredAsset(
         appleVisibility: .visible,
@@ -42,17 +42,8 @@ private func browserRuntime() async throws -> RustRuntime {
         resources: [PhotoResource(id: "original", name: "SUMMER.JPG", role: .image)],
         isFavorite: true
     )
-    let state = SavedLibrary(
-        appleScope: "fixture",
-        schemaVersion: 12,
-        snapshots: [LibrarySnapshot(provider: .apple, scope: "fixture", assets: [asset], access: .full)]
-    )
-    let effects = try await runtime.update(.object(["type": .string("initialize"), "scope": .string("fixture")]))
-    let read = try #require(effects.first)
-    let next = try await runtime.resolve(id: read.id, value: .from(state), error: nil)
-    let persist = try #require(next.first)
-    _ = try await runtime.resolve(id: persist.id, value: .null, error: nil)
-    #expect(try await runtime.view().photos.isEmpty)
+    try await runtime.initializeCatalog("fixture")
+    #expect(try await runtime.query.gallery().isEmpty)
     let scan = try #require(await runtime.update(.object([
         "type": .string("refresh"), "permission": .bool(false), "now": .number(0),
     ])).first)
@@ -60,19 +51,15 @@ private func browserRuntime() async throws -> RustRuntime {
     let fullScan = try #require(await runtime.resolve(
         id: scan.id, value: fixtureAppleScanPreview(snapshot), error: nil
     ).first)
-    let scanned = try #require(await runtime.resolve(
-        id: fullScan.id,
-        value: .from(snapshot),
-        error: nil
-    ).first)
-    _ = try await runtime.resolve(id: scanned.id, value: .null, error: nil)
+    #expect(try await runtime.resolve(id: fullScan.id, value: .from(snapshot), error: nil).isEmpty)
     return runtime
 }
 
 @Test func compactOrdinaryAuthorityMatchesViewAndRejectsStaleReads() async throws {
     let runtime = try await browserRuntime()
     let view = try await runtime.view()
-    let key = try #require(view.ordinaryContentKeys.first)
+    let tiles = try await runtime.query.gallery()
+    let key = try #require(tiles.first?.preview.key)
     let revision = try await runtime.ordinaryContentRevision(
         keys: [key], expectedRevision: nil, requiresPublishedKey: true
     )
@@ -85,7 +72,6 @@ private func browserRuntime() async throws -> RustRuntime {
     await #expect(throws: CancellationError.self) {
         try await runtime.ordinaryContentRevision(keys: [key], expectedRevision: revision, requiresPublishedKey: true)
     }
-    // A compact query must not change the next full view's wire shape.
     let fresh = try await runtime.view()
     #expect(fresh.privateContentRevision != revision)
 }
@@ -101,24 +87,4 @@ private func browserRuntime() async throws -> RustRuntime {
     #expect(snapshot.measuredDuration == end - start)
     let fresh = try await runtime.view()
     #expect(try Wire.encoder().encode(snapshot.view) == Wire.encoder().encode(fresh))
-}
-
-@Test func publicationInvalidatesAgainstTheSnapshotThatWasShown() async throws {
-    let runtime = try await browserRuntime()
-    let shown = try await runtime.presentationSnapshot()
-    _ = try await runtime.update(.object(["type": .string("appleChanged")]))
-    let skipped = try await runtime.presentationSnapshot()
-    let next = try await runtime.presentationSnapshot()
-
-    let shownRevision = try #require(shown.presentationRevision)
-    let skippedRevision = try #require(skipped.presentationRevision)
-    let nextRevision = try #require(next.presentationRevision)
-    let changes = try nextRevision.invalidations(since: shownRevision)
-    #expect(changes.ordinaryContent)
-    #expect(!changes.protectedContent)
-    #expect(changes.thumbnails)
-    #expect(changes.redactError)
-    let duplicate = try nextRevision.invalidations(since: skippedRevision)
-    #expect(!duplicate.thumbnails)
-    #expect(!duplicate.ordinaryContent)
 }

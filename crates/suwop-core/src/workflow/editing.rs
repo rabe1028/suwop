@@ -103,8 +103,7 @@ impl Runtime<'_> {
             std::slice::from_ref(key),
             result.map(|fresh| vec![fresh]),
             VerifiedWrite::AppleEdit,
-        )
-        .await?;
+        )?;
         self.preferred_preview = Some(key.clone());
         Ok("写真の編集を保存しました。原本は残っています。".into())
     }

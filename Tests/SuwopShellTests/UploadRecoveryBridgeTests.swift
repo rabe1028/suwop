@@ -6,38 +6,77 @@ private struct UploadRecoveryABI {
     let bridge: CoreBridge
     let id = "11111111-1111-4111-8111-111111111111"
     let owner = "22222222-2222-4222-8222-222222222222"
-    var state: SavedLibrary
+    let root: URL
     var trace: [String] = []
     var failCreatedJournal = false
     var origin = JSONValue.null
 
-    init(state: SavedLibrary) throws {
-        bridge = try CoreBridge()
-        self.state = state
+    init(root: URL) throws {
+        self.root = root
+        bridge = try CoreBridge(root: root)
     }
 
-    mutating func initializeAndRefresh() throws {
-        try run(["type": .string("initialize"), "scope": .string("library")])
-        try run(["type": .string("refresh"), "permission": .bool(false), "now": .number(20)])
-        #expect(try bridge.call(2).decode(ViewModel.self).photos.count == 1)
+    func pending() async throws -> [PendingUpload] {
+        try await bridge.query.journalPage(.init(family: .pendingUpload, limit: 100)).map {
+            guard case let .pendingUpload(row) = $0.record else { throw SuwopError("Expected pending upload") }
+            return row
+        }
+    }
+
+    func intents() async throws -> [UploadIntent] {
+        try await bridge.query.journalPage(.init(family: .uploadIntent, limit: 100)).map {
+            guard case let .uploadIntent(row) = $0.record else { throw SuwopError("Expected upload intent") }
+            return row
+        }
+    }
+
+    func receipts() async throws -> [ReceiptSummary] {
+        try await bridge.query.receipts(.init(limit: 100))
+    }
+
+    func source() async throws -> AssetReply {
+        try await bridge.query.assetRecord(.init(key: uploadFixture().key))
+    }
+
+    mutating func initializeAndRefresh(restarting: Bool = false) async throws {
+        try await run(["type": .string("initialize"), "scope": .string("library")])
+        if !restarting {
+            try await run([
+                "type": .string("configure"), "address": .string("https://photos.example/api"),
+                "key": .string("fixture"), "allowHTTP": .bool(false),
+                "id": .string("44444444-4444-4444-8444-444444444444"), "now": .number(20),
+            ])
+        }
+        try await run(["type": .string("refresh"), "permission": .bool(false), "now": .number(20)])
+        let record = try await source()
+        #expect(record.asset?.key == uploadFixture().key)
         trace = []
     }
 
-    mutating func run(_ event: [String: JSONValue], failRead: Bool = false) throws {
+    private func journalFailure(_ enabled: Bool) throws {
+        let sql = enabled
+            ? "CREATE TRIGGER fail_created BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT, 'created'); END"
+            : "DROP TRIGGER fail_created"
+        try executeFixtureSQL(root, sql)
+    }
+
+    mutating func run(_ event: [String: JSONValue], failRead: Bool = false) async throws {
         var requests = try bridge.call(0, input: .object(event)).decode([EffectRequest].self)
         while !requests.isEmpty {
             let request = requests.removeFirst()
             let operation = try #require(request.effect["Io"])
             trace.append(operation.type)
             let response: (value: JSONValue, error: JSONValue) = if operation.type == "http" {
-                try httpReply(
+                try await httpReply(
                     operation,
                     failRead: failRead
                 )
-            } else if try shouldFailPersistence(operation) {
-                try (.null, .from(ShellFailure.failed("created journal failed")))
             } else {
                 try (nativeReply(operation), .null)
+            }
+            let reject = failCreatedJournal && trace.last == "POST https://photos.example/api/assets"
+            if reject {
+                try journalFailure(true)
             }
             requests += try bridge.call(1, input: .object([
                 "id": .number(Double(request.id)), "response": .object([
@@ -45,18 +84,22 @@ private struct UploadRecoveryABI {
                     "error": response.error,
                 ]),
             ])).decode([EffectRequest].self)
+            if reject {
+                try journalFailure(false)
+            }
         }
     }
 
     private mutating func nativeReply(_ operation: ShellOperation) throws -> JSONValue {
         switch operation.type {
         case "randomId": return .string("33333333-3333-4333-8333-333333333333")
-        case "readState": return try .from(state)
-        case "persist": state = try #require(operation.data).decode(SavedLibrary.self)
-            return .null
-        case "appleScan": return try .from(LibrarySnapshot(
-                provider: .apple, scope: "library", assets: [uploadFixture()], access: .full
-            ))
+        case "saveCredential": return .null
+        case "appleScan":
+            let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [uploadFixture()], access: .full)
+            if let limit = try (operation.data ?? .null)["previewLimit"].decode(Int?.self) {
+                return try fixtureAppleScanPreview(snapshot, limit: limit)
+            }
+            return try .from(snapshot)
         case "readCredential": return .string("fixture")
         case "workspace": return .string("/tmp/upload-recovery")
         case "appleExport":
@@ -74,11 +117,6 @@ private struct UploadRecoveryABI {
         case "cleanup": return .null
         default: return try confirmationReply(operation)
         }
-    }
-
-    private func shouldFailPersistence(_ operation: ShellOperation) throws -> Bool {
-        guard operation.type == "persist", failCreatedJournal else { return false }
-        return try !#require(operation.data).decode(SavedLibrary.self).pendingUploads.isEmpty
     }
 
     private func confirmationReply(_ operation: ShellOperation) throws -> JSONValue {
@@ -99,7 +137,10 @@ private struct UploadRecoveryABI {
         }
     }
 
-    private mutating func httpReply(_ operation: ShellOperation, failRead: Bool) throws -> (JSONValue, JSONValue) {
+    private mutating func httpReply(
+        _ operation: ShellOperation,
+        failRead: Bool
+    ) async throws -> (JSONValue, JSONValue) {
         let http = try #require(operation.data).decode(HttpRequest.self)
         trace.append(http.method + " " + http.url)
         var body = JSONValue.null
@@ -111,7 +152,8 @@ private struct UploadRecoveryABI {
         } else if http.url.hasSuffix("search/metadata") {
             body = .object(["assets": .object(["items": .array([]), "nextCursor": .null])])
         } else if http.url.hasSuffix("assets/bulk-upload-check") {
-            let token = try #require(state.uploadIntents.first).token
+            let rows = try await intents()
+            let token = try #require(rows.first).token
             let row: [String: JSONValue] = [
                 "id": .string(token), "action": .string("reject"), "reason": .string("duplicate"),
                 "assetId": .string(id), "isTrashed": .bool(false),
@@ -120,6 +162,8 @@ private struct UploadRecoveryABI {
         } else if http.url.contains("metadata/suwop.upload-origin.v1") {
             body = .object(["key": .string("suwop.upload-origin.v1"), "value": origin])
         } else if http.method == "POST" {
+            let rows = try await intents()
+            #expect(rows.count == 1)
             let data = try #require(http.fields["metadata"]).data(using: .utf8)
             let markers = try Wire.decoder().decode([JSONValue].self, from: #require(data))
             origin = try #require(markers.first)["value"]
@@ -134,42 +178,29 @@ private struct UploadRecoveryABI {
     }
 }
 
-@Test func forgettingAnUploadJournalUsesOnlyConfirmationAndLocalPersistenceAcrossABI() throws {
-    var driver = try UploadRecoveryABI(state: SavedLibrary(
-        appleScope: "library",
-        connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        immichConnections: [
-            ImmichConnection(
-                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
-                settings: ConnectionSettings(
-                    address: "https://photos.example/api",
-                    allowHTTP: false,
-                    credentialID: "key"
-                ),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ],
-        schemaVersion: 12
-    ))
-    try driver.initializeAndRefresh()
-    try driver.run([
+@Test func forgettingAnUploadJournalUsesOnlyConfirmationAndLocalPersistenceAcrossABI() async throws {
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var driver = try UploadRecoveryABI(root: root)
+    try await driver.initializeAndRefresh()
+    try await driver.run([
         "type": .string("copy"), "keys": .from([uploadFixture().key]),
         "intent": .string("move"), "id": .string("receipt"), "now": .number(20),
     ], failRead: true)
-    let pending = try #require(driver.state.pendingUploads.first)
+    let pending = try #require(await driver.pending().first)
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    let snapshots = try encoder.encode(driver.state.snapshots)
-    let receipts = try encoder.encode(driver.state.receipts)
+    let snapshots = try await encoder.encode(driver.source())
+    let receipts = try await encoder.encode(driver.receipts())
     driver.trace = []
-    try driver.run([
+    try await driver.run([
         "type": .string("forgetUploadRecord"), "key": .from(pending.key),
     ])
-    #expect(driver.trace == ["confirmForgetUpload", "persist"])
-    #expect(driver.state.pendingUploads.isEmpty)
-    #expect(try encoder.encode(driver.state.snapshots) == snapshots)
-    #expect(try encoder.encode(driver.state.receipts) == receipts)
-    let view = try driver.bridge.call(2).decode(ViewModel.self)
+    #expect(driver.trace == ["confirmForgetUpload"])
+    #expect(try await (driver.pending()).isEmpty)
+    #expect(try await encoder.encode(driver.source()) == snapshots)
+    #expect(try await encoder.encode(driver.receipts()) == receipts)
+    let view = try driver.bridge.call(2).decode(ShellView.self)
     #expect(!view.busy && view.error == nil)
 }
 
@@ -206,23 +237,9 @@ private func uploadNative(id: String, owner: String) -> JSONValue {
     ])
 }
 
-@Test func createdUploadJournalSurvivesABIReadFailureAndRestartCancellation() throws {
-    let state = SavedLibrary(
-        appleScope: "library",
-        connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        immichConnections: [
-            ImmichConnection(
-                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
-                settings: ConnectionSettings(
-                    address: "https://photos.example/api",
-                    allowHTTP: false,
-                    credentialID: "key"
-                ),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ],
-        schemaVersion: 12
-    )
+@Test func createdUploadJournalSurvivesABIReadFailureAndRestartCancellation() async throws {
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
     let copy: [String: JSONValue] = try [
         "type": .string("copy"),
         "keys": .from([uploadFixture().key]),
@@ -230,109 +247,84 @@ private func uploadNative(id: String, owner: String) -> JSONValue {
         "id": .string("receipt"),
         "now": .number(20),
     ]
-    var first = try UploadRecoveryABI(state: state)
-    try first.initializeAndRefresh()
-    try first.run(copy, failRead: true)
-    #expect(first.state.pendingUploads.count == 1)
-    #expect(first.state.pendingUploads.first?.phase == .metadataPending)
-    #expect(first.state.pendingUploads.first?.key.assetID == first.id)
+    var first = try UploadRecoveryABI(root: root)
+    try await first.initializeAndRefresh()
+    try await first.run(copy, failRead: true)
+    #expect(try await (first.pending()).count == 1)
+    #expect(try await (first.pending()).first?.phase == .metadataPending)
+    #expect(try await (first.pending()).first?.key.assetID == first.id)
     #expect(first.trace.filter { $0.hasPrefix("POST ") }.count == 1)
     #expect(!first.trace.contains { $0.hasPrefix("PUT ") })
-    var restarted = try UploadRecoveryABI(state: first.state)
-    try restarted.initializeAndRefresh()
+    var restarted = try UploadRecoveryABI(root: root)
+    try await restarted.initializeAndRefresh(restarting: true)
     // Each explicit user retry uses a fresh receipt ID, as the app does.
     var retry = copy
     retry["id"] = .string("retry")
-    try restarted.run(retry)
+    try await restarted.run(retry)
     #expect(restarted.trace.contains("confirmUploadResume"))
     #expect(!restarted.trace.contains { $0.hasPrefix("POST ") || $0.hasPrefix("PUT ") })
-    #expect(restarted.state.pendingUploads.first?.phase == .metadataPending)
-    let view = try restarted.bridge.call(2).decode(ViewModel.self)
+    #expect(try await (restarted.pending()).first?.phase == .metadataPending)
+    let view = try restarted.bridge.call(2).decode(ShellView.self)
     #expect(!view.busy && view.error != nil)
-    #expect(view.state.receipts.first?.phase == .copying)
+    #expect(try await (restarted.receipts()).first?.phase == .copying)
 }
 
-@Test func preUploadIntentSurvivesFailedCreatedSaveAndReconcilesAcrossABI() throws {
-    var first = try UploadRecoveryABI(state: SavedLibrary(
-        appleScope: "library",
-        connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        immichConnections: [
-            ImmichConnection(
-                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
-                settings: ConnectionSettings(
-                    address: "https://photos.example/api",
-                    allowHTTP: false,
-                    credentialID: "key"
-                ),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ],
-        schemaVersion: 12
-    ))
+@Test func preUploadIntentSurvivesFailedCreatedSaveAndReconcilesAcrossABI() async throws {
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var first = try UploadRecoveryABI(root: root)
     let copy: [String: JSONValue] = try [
         "type": .string("copy"), "keys": .from([uploadFixture().key]),
         "intent": .string("move"), "id": .string("receipt"), "now": .number(20),
     ]
-    try first.initializeAndRefresh()
+    try await first.initializeAndRefresh()
     first.failCreatedJournal = true
-    try first.run(copy)
-    #expect(first.state.uploadIntents.count == 1)
-    #expect(first.state.pendingUploads.isEmpty)
+    try await first.run(copy)
+    #expect(try await (first.intents()).count == 1)
+    #expect(try await (first.pending()).isEmpty)
     #expect(first.trace.filter { $0 == "POST https://photos.example/api/assets" }.count == 1)
     #expect(!first.trace.contains { $0.hasPrefix("PUT ") })
-    var restarted = try UploadRecoveryABI(state: first.state)
+    var restarted = try UploadRecoveryABI(root: root)
     restarted.origin = first.origin
-    try restarted.initializeAndRefresh()
+    try await restarted.initializeAndRefresh(restarting: true)
     // Each explicit user retry uses a fresh receipt ID, as the app does.
     var retry = copy
     retry["id"] = .string("retry")
-    try restarted.run(retry)
+    try await restarted.run(retry)
     #expect(restarted.trace.contains("POST https://photos.example/api/assets/bulk-upload-check"))
     #expect(restarted.trace
         .contains("GET https://photos.example/api/assets/\(first.id)/metadata/suwop.upload-origin.v1"))
     #expect(!restarted.trace.contains("POST https://photos.example/api/assets"))
     #expect(!restarted.trace.contains { $0.hasPrefix("PUT ") })
     #expect(restarted.trace.contains("confirmUploadResume"))
-    #expect(restarted.state.uploadIntents.isEmpty)
-    #expect(restarted.state.pendingUploads.count == 1)
-    let view = try restarted.bridge.call(2).decode(ViewModel.self)
+    #expect(try await (restarted.intents()).isEmpty)
+    #expect(try await (restarted.pending()).count == 1)
+    let view = try restarted.bridge.call(2).decode(ShellView.self)
     #expect(!view.busy && view.error != nil)
 }
 
-@Test func forgettingAnUnknownUploadIntentTouchesOnlyLocalStateAcrossABI() throws {
-    var driver = try UploadRecoveryABI(state: SavedLibrary(
-        appleScope: "library",
-        connection: ConnectionSettings(address: "https://photos.example/api", allowHTTP: false, credentialID: "key"),
-        immichConnections: [
-            ImmichConnection(
-                scope: "https://photos.example/api" + "#22222222-2222-4222-8222-222222222222",
-                settings: ConnectionSettings(
-                    address: "https://photos.example/api",
-                    allowHTTP: false,
-                    credentialID: "key"
-                ),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ],
-        schemaVersion: 12
-    ))
-    try driver.initializeAndRefresh()
+@Test func forgettingAnUnknownUploadIntentTouchesOnlyLocalStateAcrossABI() async throws {
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var driver = try UploadRecoveryABI(root: root)
+    try await driver.initializeAndRefresh()
     driver.failCreatedJournal = true
-    try driver.run([
+    try await driver.run([
         "type": .string("copy"), "keys": .from([uploadFixture().key]),
         "intent": .string("move"), "id": .string("receipt"), "now": .number(20),
     ])
-    let intent = try #require(driver.state.uploadIntents.first)
+    let intent = try #require(await driver.intents().first)
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    let receipts = try encoder.encode(driver.state.receipts)
-    let snapshots = try encoder.encode(driver.state.snapshots)
+    let receipts = try await encoder.encode(driver.receipts())
+    let snapshots = try await encoder.encode(driver.source())
     driver.trace = []
-    try driver.run([
+    try await driver.run([
         "type": .string("forgetUploadIntent"), "scope": .string(intent.scope), "token": .string(intent.token),
     ])
-    #expect(driver.trace == ["confirmForgetUploadIntent", "persist"])
-    #expect(driver.state.uploadIntents.isEmpty && driver.state.pendingUploads.isEmpty)
-    #expect(try encoder.encode(driver.state.receipts) == receipts)
-    #expect(try encoder.encode(driver.state.snapshots) == snapshots)
+    #expect(driver.trace == ["confirmForgetUploadIntent"])
+    #expect(try await (driver.intents()).isEmpty)
+    #expect(try await (driver.pending()).isEmpty)
+    #expect(try await encoder.encode(driver.receipts()) == receipts)
+    #expect(try await encoder.encode(driver.source()) == snapshots)
 }

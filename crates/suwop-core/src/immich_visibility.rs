@@ -218,18 +218,29 @@ pub fn actions(model: &Model) -> Vec<ImmichVisibilityActionHint> {
     actions_for_public(model, &ordinary, &public)
 }
 
+pub(crate) fn write_availability(model: &Model) -> Option<ImmichVisibilityWriteAvailability> {
+    if !durable_state_available(model) {
+        return None;
+    }
+    let v = &model.session.as_ref()?.version;
+    Some(if crate::immich_locked::write_supported(model) {
+        ImmichVisibilityWriteAvailability::Supported
+    } else if (v.major, v.minor, v.patch) == (3, 3, 3)
+        && !crate::immich_locked::write_checked(model)
+    {
+        ImmichVisibilityWriteAvailability::VerificationRequired
+    } else {
+        ImmichVisibilityWriteAvailability::Unsupported
+    })
+}
 pub(crate) fn actions_for_public(
     model: &Model,
     ordinary: &crate::app::SavedLibrary,
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichVisibilityActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
-    let available = durable_state_available(model);
-    let supported = crate::immich_locked::write_supported(model);
+    let available = write_availability(model);
     let session = model.session.as_ref();
-    let verification = session
-        .is_some_and(|s| (s.version.major, s.version.minor, s.version.patch) == (3, 3, 3))
-        && !crate::immich_locked::write_checked(model);
     public
         .snapshots
         .iter()
@@ -240,20 +251,11 @@ pub(crate) fn actions_for_public(
         .map(|asset| {
             let mut action = hint(asset, false);
             let current_scope = session.is_some_and(|s| s.scope == asset.key.scope);
-            if !available || !current_scope {
+            if let Some(availability) = available.filter(|_| current_scope) {
+                gate_write_hint(&mut action, availability);
+            } else {
                 unavailable_write_hint(&mut action);
-                return action;
             }
-            gate_write_hint(
-                &mut action,
-                if supported {
-                    ImmichVisibilityWriteAvailability::Supported
-                } else if verification {
-                    ImmichVisibilityWriteAvailability::VerificationRequired
-                } else {
-                    ImmichVisibilityWriteAvailability::Unsupported
-                },
-            );
             action
         })
         .collect()

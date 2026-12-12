@@ -8,8 +8,13 @@ private final class ArchiveABI {
     let owner = "11111111-1111-4111-8111-111111111111"
     let scene = "22222222-2222-4222-8222-222222222222"
     let id = "33333333-3333-4333-8333-333333333333"
-    var saved: SavedLibrary
-    private var rawState: JSONValue
+    let root: URL
+    private let restarting: Bool
+
+    var records: [ImmichVisibilityOperation] {
+        get throws { try bridge.query.visibilityRecords() }
+    }
+
     var visibility = "timeline"
     var accept = true
     var loseReply = false
@@ -17,7 +22,10 @@ private final class ArchiveABI {
     private var liveJoinAcknowledged = false
     private(set) var liveJoins = 0
     private(set) var writeOrder: [String] = []
-    private(set) var writes = 0
+    var writes: Int {
+        get throws { try records.count }
+    }
+
     private(set) var puts = 0
     private(set) var routes: [String] = []
     private(set) var prompts: [ImmichArchivePrompt] = []
@@ -30,21 +38,10 @@ private final class ArchiveABI {
 
     private var prepareBaseline: PrepareBaseline?
 
-    init(saved: SavedLibrary? = nil, visibility: String = "timeline") throws {
-        bridge = try CoreBridge()
-        self.saved = saved ?? SavedLibrary(
-            appleScope: "archive-library",
-            connection: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-            immichConnections: [
-                ImmichConnection(
-                    scope: endpoint + "#11111111-1111-4111-8111-111111111111",
-                    settings: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-                    version: Version(major: 2, minor: 0, patch: 0)
-                ),
-            ],
-            schemaVersion: 12
-        )
-        rawState = try .from(self.saved)
+    init(root: URL? = nil, visibility: String = "timeline") throws {
+        restarting = root != nil
+        self.root = root ?? testCatalogRoot()
+        bridge = try CoreBridge(root: self.root)
         self.visibility = visibility
     }
 
@@ -54,12 +51,17 @@ private final class ArchiveABI {
 
     func ready() throws {
         try drain(event(["type": .string("initialize"), "scope": .string("archive-library")]))
+        if !restarting {
+            try drain(event([
+                "type": .string("configure"), "address": .string(endpoint), "key": .string("ordinary-archive-api-key"),
+                "allowHTTP": .bool(false), "id": .string("77777777-7777-4777-8777-777777777777"), "now": .number(1),
+            ]))
+        }
         try refresh()
         try drain(event([
             "type": .string("sceneChanged"), "subsystem": .string("immichArchive"), "sceneID": .string(scene),
             "phase": .string("active"),
         ]))
-        writes = 0
         routes = []
     }
 
@@ -70,7 +72,7 @@ private final class ArchiveABI {
     func prepare(_ to: ImmichArchiveDestination, id: String = "55555555-5555-4555-8555-555555555555") throws {
         liveJoinAcknowledged = false
         writeOrder = []
-        prepareBaseline = PrepareBaseline(writes: writes, puts: puts, confirmations: prompts.count)
+        prepareBaseline = try PrepareBaseline(writes: writes, puts: puts, confirmations: prompts.count)
         defer { prepareBaseline = nil }
         try drain(event([
             "type": .string("prepareImmichArchive"), "key": .from(key), "to": .string(to.rawValue),
@@ -88,8 +90,8 @@ private final class ArchiveABI {
         try bridge.call(0, input: .object(body)).decode([EffectRequest].self)
     }
 
-    func view() throws -> ViewModel {
-        try bridge.call(2).decode(ViewModel.self)
+    func view() throws -> ShellView {
+        try bridge.call(2).decode(ShellView.self)
     }
 
     private func capturedMedia(_ type: String, data: JSONValue) throws -> JSONValue {
@@ -102,7 +104,7 @@ private final class ArchiveABI {
             #expect(try data["key"].decode(AssetKey.self) == key)
             let before = try #require(prepareBaseline)
             #expect(puts == before.puts)
-            #expect(writes == before.writes)
+            #expect(try writes == before.writes)
             #expect(prompts.count == before.confirmations)
             writeOrder.append("capture")
             return .null
@@ -135,18 +137,7 @@ private final class ArchiveABI {
     private func reply(_ operation: ShellOperation) throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState": return rawState
-        case "persist":
-            let next = try data.decode(SavedLibrary.self)
-            let existingIDs = Set(saved.immichVisibilityOperations.map(\.id))
-            if next.immichVisibilityOperations.contains(where: { $0.key == key && !existingIDs.contains($0.id) }) {
-                #expect(liveJoinAcknowledged, "Live JOIN must complete before durable ordinary intent")
-                writeOrder.append("intent")
-            }
-            saved = next
-            rawState = data
-            writes += 1
-            return .null
+        case "saveCredential": return .null
         case "readCredential": return .string("ordinary-archive-api-key")
         case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "archive-library", access: .full))
         case "capturePrivateMediaKey", "drainCapturedPrivateMedia":
@@ -167,7 +158,8 @@ private final class ArchiveABI {
         #expect(selected == key)
         #expect(pending == nil)
         let before = try #require(prepareBaseline)
-        #expect(writes == before.writes && puts == before.puts)
+        #expect(try records.count == before.writes)
+        #expect(puts == before.puts)
         #expect(prompts.count == before.confirmations + 1)
         liveJoins += 1
         liveJoinAcknowledged = !failLiveJoin
@@ -213,10 +205,13 @@ private final class ArchiveABI {
         let authorization = try #require(request.immichArchiveAuthorization)
         #expect(authorization.key == key && authorization.to.rawValue == to && authorization.sceneID == scene)
         #expect(authorization.url == request.url)
-        durableBeforePUT = saved.immichVisibilityOperations.contains {
+        durableBeforePUT = try records.contains {
             $0.key == key && $0.kind == .ordinaryArchive && $0.outcome == .unknown && $0.to.rawValue == to
         }
         #expect(durableBeforePUT && liveJoinAcknowledged)
+        if durableBeforePUT {
+            writeOrder.append("intent")
+        }
         writeOrder.append("put")
         puts += 1
         visibility = to
@@ -252,8 +247,8 @@ private final class ArchiveABI {
 @Test func ordinaryArchiveABIUsesOnlyAPIKeyAndPersistsExactIntentBeforeBothDirections() throws {
     let fixture = try ArchiveABI()
     try fixture.ready()
-    #expect(fixture.saved.schemaVersion == 12)
-    #expect(try fixture.view().immichArchiveActions.first?.to == .archive)
+    #expect(try fixture.records.isEmpty)
+    #expect(try fixture.bridge.query.assetReply(fixture.key).archiveAction?.to == .archive)
     try fixture.prepare(.archive)
     let prompt = try #require(fixture.prompts.first)
     #expect(prompt.from == .timeline && prompt.to == .archive && prompt.sceneID == fixture.scene)
@@ -261,8 +256,8 @@ private final class ArchiveABI {
     #expect(!promptText.contains("grantID") && !promptText.contains("Album"))
     #expect(fixture.puts == 1 && fixture.durableBeforePUT && fixture.liveJoins == 1)
     #expect(fixture.writeOrder == ["capture", "confirm", "quiesce-live", "intent", "put"])
-    #expect(fixture.saved.immichVisibilityOperations.first?.kind == .ordinaryArchive)
-    #expect(fixture.saved.immichVisibilityOperations.first?.outcome == .applied)
+    #expect(try fixture.records.first?.kind == .ordinaryArchive)
+    #expect(try fixture.records.first?.outcome == .applied)
     try fixture.refresh()
     try fixture.prepare(.timeline, id: "66666666-6666-4666-8666-666666666666")
     #expect(fixture.puts == 2 && fixture.visibility == "timeline" && fixture.liveJoins == 2)
@@ -276,8 +271,8 @@ private final class ArchiveABI {
     try fixture.ready()
     fixture.accept = false
     try fixture.prepare(.archive)
-    #expect(fixture.prompts.count == 1 && fixture.puts == 0 && fixture.writes == 0)
-    #expect(fixture.saved.immichVisibilityOperations.isEmpty && fixture.visibility == "timeline")
+    #expect(try fixture.prompts.count == 1 && fixture.puts == 0 && fixture.writes == 0)
+    #expect(try fixture.records.isEmpty && fixture.visibility == "timeline")
     #expect(fixture.liveJoins == 0)
 }
 
@@ -286,19 +281,19 @@ private final class ArchiveABI {
     try fixture.ready()
     fixture.loseReply = true
     try fixture.prepare(.archive)
-    let record = try #require(fixture.saved.immichVisibilityOperations.first)
+    let record = try #require(fixture.records.first)
     #expect(record.kind == .ordinaryArchive && record.outcome == .unknown && fixture.puts == 1)
-    let restarted = try ArchiveABI(saved: fixture.saved, visibility: "archive")
+    let restarted = try ArchiveABI(root: fixture.root, visibility: "archive")
     try restarted.ready()
     try restarted.prepare(.timeline)
     #expect(restarted.puts == 0 && restarted.prompts.isEmpty)
     try restarted.inspect(record.id)
     #expect(restarted.puts == 0)
-    let observed = try #require(restarted.saved.immichVisibilityOperations.first)
+    let observed = try #require(restarted.records.first)
     #expect(observed.id == record.id && observed.observation == .archive && observed.outcome == .unknown)
     restarted.visibility = "locked"
     try restarted.inspect(record.id)
-    #expect(restarted.puts == 0 && restarted.saved.immichVisibilityOperations.first?.outcome == .unknown)
+    #expect(try restarted.puts == 0 && restarted.records.first?.outcome == .unknown)
 }
 
 @Test func ordinaryArchiveABIFailedLiveJoinStartsNoIntentOrPUT() throws {
@@ -307,7 +302,7 @@ private final class ArchiveABI {
     fixture.failLiveJoin = true
     try fixture.prepare(.archive)
     #expect(fixture.liveJoins == 1 && fixture.prompts.count == 1)
-    #expect(fixture.writes == 0 && fixture.puts == 0 && fixture.visibility == "timeline")
-    #expect(fixture.saved.immichVisibilityOperations.isEmpty)
+    #expect(try fixture.writes == 0 && fixture.puts == 0 && fixture.visibility == "timeline")
+    #expect(try fixture.records.isEmpty)
     #expect(fixture.writeOrder == ["capture", "confirm", "quiesce-live"])
 }

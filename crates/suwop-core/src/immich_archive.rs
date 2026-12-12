@@ -204,26 +204,7 @@ pub(crate) fn actions_for_public(
         .flat_map(|s| &s.assets)
         .filter(|a| allowed(model, &a.key))
         .filter(|a| access.can_operate(&a.key))
-        .map(|a| {
-            let mut reason = crate::immich_visibility::ordinary_archive_reason(a);
-            let to = match a.immich_visibility {
-                Some(ImmichVisibility::Timeline) => Some(ImmichArchiveDestination::Archive),
-                Some(ImmichVisibility::Archive) => Some(ImmichArchiveDestination::Timeline),
-                _ => None,
-            };
-            if !available {
-                reason =
-                    Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unavailable);
-            }
-            if to.is_none() && reason.is_none() {
-                reason = Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unknown);
-            }
-            ImmichArchiveActionHint {
-                key: a.key.clone(),
-                to: if reason.is_none() { to } else { None },
-                reason,
-            }
-        })
+        .map(|a| archive_hint(a, available))
         .collect()
 }
 #[derive(Debug, Clone)]
@@ -914,5 +895,28 @@ mod authority_races {
             assert!(capability.valid().is_err());
         }
         Ok(())
+    }
+}
+
+pub(crate) fn archive_hint(
+    a: &crate::domain::StoredAsset,
+    available: bool,
+) -> ImmichArchiveActionHint {
+    let mut reason = crate::immich_visibility::ordinary_archive_reason(a);
+    let to = match a.immich_visibility {
+        Some(ImmichVisibility::Timeline) => Some(ImmichArchiveDestination::Archive),
+        Some(ImmichVisibility::Archive) => Some(ImmichArchiveDestination::Timeline),
+        _ => None,
+    };
+    if !available {
+        reason = Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unavailable);
+    }
+    if to.is_none() && reason.is_none() {
+        reason = Some(crate::immich_visibility::ImmichVisibilityUnsupportedReason::Unknown);
+    }
+    ImmichArchiveActionHint {
+        key: a.key.clone(),
+        to: if reason.is_none() { to } else { None },
+        reason,
     }
 }

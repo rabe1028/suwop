@@ -182,18 +182,6 @@ impl Shell {
             Ok(Value::Null)
         }
     }
-    fn persist_response(&mut self, state: &SavedLibrary) -> Result<Value, String> {
-        self.persist_calls += 1;
-        let raw = serde_json::to_value(state).map_err(|_| "encode")?;
-        if self.fail_persist == Some(self.persist_calls) {
-            if self.persist_after_failure {
-                self.disk = Some(raw);
-            }
-            return Err("persistence unavailable".into());
-        }
-        self.disk = Some(raw);
-        Ok(Value::Null)
-    }
     fn respond(&mut self, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::CapturePrivateMediaKey { key, .. } => {
@@ -226,14 +214,6 @@ impl Shell {
                 assert!([GRANT, NEXT].contains(&prompt.grant_id.as_str()));
                 assert_eq!(prompt.scene_id, SCENE);
                 Ok(json!(self.confirmed))
-            }
-            ShellOperation::Persist(state) => self.persist_response(state),
-            ShellOperation::ReadState => {
-                if self.read_fail {
-                    Err("unavailable".into())
-                } else {
-                    self.disk.clone().ok_or_else(|| "missing".into())
-                }
             }
             ShellOperation::InspectImmichLockedMediaStorage {
                 inspection:
@@ -1107,7 +1087,6 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }

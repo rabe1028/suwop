@@ -1,6 +1,6 @@
 use super::common;
 use super::common::TestCore;
-use serde_json::{Value, json};
+use serde_json::json;
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
     apple_visibility::{
@@ -139,15 +139,6 @@ impl Shell {
                 ShellOperation::ConfirmAppleVisibility { prompt } => {
                     valid_operation_id(&prompt.id)?;
                     Ok(json!(!self.cancel))
-                }
-                ShellOperation::Persist(s) => {
-                    self.persists += 1;
-                    if self.persists == self.fail_persist {
-                        Err("persist failure".into())
-                    } else {
-                        self.saved = Some(s.clone());
-                        Ok(Value::Null)
-                    }
                 }
                 ShellOperation::AppleVisibilityApply { request } => {
                     core.require_stage::<suwop_core::apple_visibility::AppleVisibilityOperation>(
@@ -335,7 +326,6 @@ fn schema_three_migrates_without_swallowing_journal_and_summary_hides_inventory(
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }

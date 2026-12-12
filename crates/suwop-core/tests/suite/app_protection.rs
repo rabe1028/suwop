@@ -203,21 +203,6 @@ impl Shell {
                 })
                 .map_err(|e| e.to_string())
             }
-            ShellOperation::Persist(state) => {
-                self.effects.push("persist");
-                if !matches!(self.persistence_fault, Some(PersistenceFault::BeforeWrite)) {
-                    self.durable = Some(state.clone());
-                }
-                if self.persistence_fault.is_some() {
-                    Err("persistence response unavailable".into())
-                } else {
-                    Ok(Value::Null)
-                }
-            }
-            ShellOperation::ReadState => {
-                self.effects.push("read-state");
-                Err("durable readback unavailable".into())
-            }
             other => Err(format!("Unexpected protected test effect: {other:?}")),
         }
     }

@@ -1,6 +1,5 @@
 use super::{
-    Batch, Fact, LegacyReconciliation, Outcome, Step, StepRef, UnstartedClosure, Validation,
-    define, digest, require, validate,
+    Batch, Outcome, Step, StepRef, UnstartedClosure, Validation, define, digest, require, validate,
 };
 use crate::app::SavedLibrary;
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,10 +98,6 @@ pub(crate) fn validate_records(
         define(ids, &closure.id)?;
         closure_record(targets, closure, &mut discharged)?;
     }
-    for record in &state.immich_live_legacy_reconciliations {
-        define(ids, &record.id)?;
-        reconciliation(targets, record)?;
-    }
     Ok(())
 }
 pub(super) fn acyclic(outgoing: &BTreeMap<&str, BTreeSet<&str>>) -> Validation {
@@ -165,72 +160,6 @@ fn closure_record(
     // or same-key Unknown records cannot retroactively invalidate this closure.
     // A future private creation gate must snapshot/check ALL then-current holds;
     // current access always evaluates the new records independently.
-    Ok(())
-}
-
-fn reconciliation(state: &SavedLibrary, record: &LegacyReconciliation) -> Validation {
-    require(
-        record.format_version == 1
-            && !record.legacy.is_empty()
-            && record.digest == digest::reconciliation_digest(record)?,
-    )?;
-    let parent = record
-        .confirmed_graph
-        .iter()
-        .find(|v| v.fact.key == record.parent)
-        .ok_or(super::INVALID)?;
-    let super::Forward::Linked(motion_key) = &parent.fact.forward else {
-        return Err(super::INVALID.into());
-    };
-    require(parent.fact.media == super::Media::Image && record.confirmed_graph.len() == 2)?;
-    let motion = record
-        .confirmed_graph
-        .iter()
-        .find(|v| &v.fact.key == motion_key)
-        .ok_or(super::INVALID)?;
-    require(motion.fact.media == super::Media::Video)?;
-    for value in &record.confirmed_graph {
-        validate::fact(&value.fact, &parent.fact.owner_id, &parent.fact.key.scope)?;
-        validate::albums(&value.albums)?;
-    }
-    legacy_refs(state, record, &parent.fact)?;
-    // This first schema unit stores/validates the immutable acknowledgment;
-    // no fresh Ordinary/C1 contextual permission is issued from it.
-    Ok(())
-}
-fn legacy_refs(state: &SavedLibrary, record: &LegacyReconciliation, parent: &Fact) -> Validation {
-    let relevant: Vec<_> = state
-        .immich_visibility_operations
-        .iter()
-        .filter(|o| o.key == record.parent)
-        .collect();
-    require(!relevant.is_empty())?;
-    let mut seen = BTreeSet::new();
-    for reference in &record.legacy {
-        let op = relevant
-            .iter()
-            .find(|o| o.id == reference.operation_id)
-            .ok_or(super::INVALID)?;
-        let mut acknowledged = (**op).clone();
-        acknowledged.observation = reference.acknowledged_observation;
-        acknowledged.album_membership_observation = reference.acknowledged_albums;
-        acknowledged
-            .selected_observation
-            .clone_from(&reference.acknowledged_selected);
-        crate::immich_visibility::validate_operation(&acknowledged)?;
-        require(
-            seen.insert(&reference.operation_id)
-                && op.kind
-                    == crate::immich_visibility::ImmichVisibilityOperationKind::LockedTransition
-                && op.outcome == crate::apple_visibility::VisibilityOutcome::Applied
-                && reference.record_digest == digest::legacy_record_digest(&acknowledged)?
-                && op.witness_digest
-                    == crate::immich_visibility::original_image_identity_digest(
-                        &parent.key,
-                        &parent.checksum,
-                    ),
-        )?;
-    }
     Ok(())
 }
 

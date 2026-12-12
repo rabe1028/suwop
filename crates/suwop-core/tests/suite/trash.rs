@@ -137,7 +137,6 @@ impl Shell {
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
             let result = match &request.operation {
-                ShellOperation::Persist(_) => Ok(Value::Null),
                 ShellOperation::ConfirmTrash { prompt } => {
                     assert!(prompt.names.iter().any(|name| name == "edited.jpg"));
                     assert_eq!(prompt.address, "https://photos.example/api");
@@ -145,11 +144,6 @@ impl Shell {
                         self.photo["updatedAt"] = json!("changed");
                     }
                     Ok(json!(!self.faults.contains(&Fault::Cancel)))
-                }
-                ShellOperation::ReadState => {
-                    self.journal.as_ref().map_or(Ok(Value::Null), |state| {
-                        serde_json::to_value(state).map_err(|error| error.to_string())
-                    })
                 }
                 ShellOperation::Http(http) => {
                     if http.url.ends_with("/assets") || http.url.ends_with("/trash/restore/assets")

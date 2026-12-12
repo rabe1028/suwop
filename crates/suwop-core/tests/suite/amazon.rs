@@ -203,7 +203,7 @@ struct Shell {
     /// Bump the access generation (a connection event) while a search is in flight.
     interrupt_search: bool,
     /// Whether the published view already held Amazon assets at each persist.
-    amazon_visible_at_persist: Vec<bool>,
+    amazon_visible_during_search: Vec<bool>,
     /// Export a second, independent asset with identical bytes and name.
     twins: bool,
     node_reads: usize,
@@ -245,22 +245,6 @@ impl Shell {
 
     fn handle(&mut self, operation: ShellOperation) -> Result<Value, String> {
         match operation {
-            ShellOperation::Persist(state) => {
-                let fail = match self.fault {
-                    Fault::Journal => !state.amazon_uploads.is_empty(),
-                    Fault::ReleaseJournal => self.posts > 0 && state.amazon_uploads.is_empty(),
-                    Fault::Persist => true,
-                    _ => false,
-                };
-                if fail {
-                    return Err("journal unavailable".into());
-                }
-                self.saved = Some(state);
-                if self.fault == Fault::PersistReplyLost {
-                    return Err("reply lost".into());
-                }
-                Ok(Value::Null)
-            }
             ShellOperation::Workspace { .. } => Ok(json!("/test/work")),
             ShellOperation::Cleanup { .. } => Ok(Value::Null),
             ShellOperation::RemoveAmazonCredential { account } => {
@@ -418,6 +402,11 @@ impl Shell {
                 return Err("effect loop".into());
             }
             let Effect::Io(mut request) = effects.remove(0);
+            if matches!(&request.operation, ShellOperation::AmazonHttp { request } if request.http.url.contains("/drive/v1/search"))
+            {
+                self.amazon_visible_during_search
+                    .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty()));
+            }
             match &request.operation {
                 ShellOperation::AmazonUpload { .. } => {
                     core.require_stage::<UploadRecord>(|r| {
@@ -433,9 +422,6 @@ impl Shell {
                         TransferPhase::Copying
                     );
                 }
-                ShellOperation::Persist(_) => self
-                    .amazon_visible_at_persist
-                    .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty())),
                 ShellOperation::AmazonHttp { request }
                     if self.interrupt_search && request.http.url.contains("/drive/v1/search") =>
                 {
@@ -1056,9 +1042,7 @@ fn refresh_publishes_the_amazon_catalog_only_with_its_final_result() -> Result<(
     };
     shell.run(&core, refresh_event())?;
     assert_eq!(shell.searches, 1);
-    // The refresh's own durable save happens before admission; no Amazon page
-    // was published as working state ahead of it.
-    assert_eq!(shell.amazon_visible_at_persist.first(), Some(&false));
+    assert_eq!(shell.amazon_visible_during_search.first(), Some(&false));
     let snapshot = amazon_snapshot(&core).ok_or("missing admitted Amazon catalog")?;
     assert_eq!(snapshot.access, ScanAccess::Full);
     assert_eq!(snapshot.assets.len(), 1);
@@ -1079,7 +1063,7 @@ fn access_change_during_an_amazon_page_publishes_no_refresh_state() -> Result<()
     // The stale page is neither saved nor published.
     assert!(
         shell
-            .amazon_visible_at_persist
+            .amazon_visible_during_search
             .iter()
             .all(|visible| !visible)
     );
@@ -1391,7 +1375,6 @@ fn amazon_v9_from(library: &SavedLibrary) -> Result<Value, String> {
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         object.remove(field).ok_or("live field")?;
     }
@@ -1439,10 +1422,6 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
         migrated.immich_live_unstarted_closures,
         [] as [suwop_core::immich_live_writes::UnstartedClosure; 0]
     );
-    assert_eq!(
-        migrated.immich_live_legacy_reconciliations,
-        [] as [suwop_core::immich_live_writes::LegacyReconciliation; 0]
-    );
     Ok(())
 }
 
@@ -1454,7 +1433,6 @@ fn schema_nine_with_live_fields_and_malformed_schema_ten_are_rejected() -> Resul
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         // Schema 9 is the Amazon catalog: any Live record there is not ours to interpret.
         let mut raw = amazon_v9_catalog()?;
@@ -1473,7 +1451,8 @@ fn schema_nine_with_live_fields_and_malformed_schema_ten_are_rejected() -> Resul
 }
 
 #[test]
-fn configuring_amazon_persists_schema_ten_and_keeps_the_live_journal() -> Result<(), String> {
+fn configuring_amazon_persists_the_active_account_and_keeps_the_live_journal() -> Result<(), String>
+{
     let mut library = state("photo.jpg")?;
     library.amazon_connection = None;
     library.immich_live_operations = live_library()?.immich_live_operations;
@@ -1482,10 +1461,6 @@ fn configuring_amazon_persists_schema_ten_and_keeps_the_live_journal() -> Result
     shell.run(&core, configure_event("credential"))?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     let saved = shell.saved.ok_or("missing saved state")?;
-    assert_eq!(
-        saved.schema_version,
-        suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
-    );
     assert!(saved.amazon_connection.is_some());
     assert_eq!(
         core.catalog
@@ -1664,7 +1639,7 @@ fn amazon_roster_refresh_isolates_failed_account() -> Result<(), String> {
     let mut shell = roster_shell();
     shell.failed_accounts.insert("credential".into());
     shell.run(&core, refresh_event())?;
-    let saved = shell.saved.ok_or("missing saved roster")?;
+    let saved = core.view().state;
     assert!(
         saved
             .snapshots

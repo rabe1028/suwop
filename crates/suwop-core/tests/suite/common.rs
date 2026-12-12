@@ -157,6 +157,23 @@ impl TestCore {
             .lock()
             .map_or_default(|mut s| std::mem::take(&mut *s))
     }
+    pub fn asset(
+        &self,
+        key: &suwop_core::domain::AssetKey,
+    ) -> Result<suwop_core::domain::StoredAsset, String> {
+        self.catalog
+            .read(|tx| tx.asset(key))
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "missing asset".into())
+    }
+    pub fn reject_next_commit(&self) -> Result<(), String> {
+        self.catalog
+            .fail_commit(
+                1,
+                suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+            )
+            .map_err(|e| e.to_string())
+    }
     pub fn reject(&self, f: suwop_catalog::journal::JournalFamily, n: usize) {
         suwop_catalog::fixture::fail_journal(
             &self.catalog,
@@ -206,7 +223,7 @@ pub(super) fn read_journals(
 }
 
 #[expect(clippy::expect_used, reason = "fixture setup")]
-pub(super) fn seeded_core(app: Suwop, model: Model) -> crux_core::Core<Suwop> {
+pub(super) fn seeded_test_core(app: Suwop, model: Model) -> TestCore {
     let s = &model.state;
     grant_unique(&model);
     model
@@ -235,7 +252,10 @@ pub(super) fn seeded_core(app: Suwop, model: Model) -> crux_core::Core<Suwop> {
             Ok(())
         })
         .expect("seed workflow records");
-    crux_core::Core::new_with(app, model)
+    TestCore::resume(app, model)
+}
+pub(super) fn seeded_core(app: Suwop, model: Model) -> crux_core::Core<Suwop> {
+    seeded_test_core(app, model).core
 }
 
 fn grant_unique(model: &Model) {

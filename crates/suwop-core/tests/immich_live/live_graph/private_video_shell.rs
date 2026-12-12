@@ -96,15 +96,6 @@ impl<'a> Shell<'a> {
         operation: &ShellOperation,
     ) -> Result<Value, String> {
         match operation {
-            ShellOperation::ReadState => Ok(self.raw.clone()),
-            ShellOperation::Persist(raw) => {
-                assert!(
-                    self.phase == Phase::Initialize,
-                    "private video must not persist"
-                );
-                self.raw = serde_json::to_value(raw).map_err(|_| "video persist encode")?;
-                Ok(Value::Null)
-            }
             ShellOperation::Http(request) => self.http(request),
             ShellOperation::InspectImmichLockedMediaStorage {
                 inspection:

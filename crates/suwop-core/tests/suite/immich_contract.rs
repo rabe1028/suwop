@@ -141,7 +141,6 @@ fn scan_with_peak(
                 scanned_at: Some(10.0),
             })
             .map_err(|e| e.to_string())?,
-            ShellOperation::Persist(_) => Value::Null,
             ShellOperation::Http(http) => {
                 let body = if http.url.ends_with("search/metadata") {
                     pages.pop_front().ok_or("missing response fixture")?

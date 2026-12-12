@@ -68,7 +68,7 @@ enum CatalogAccess {
 
 #[derive(Debug, Clone)]
 pub struct Outcome {
-    pub(crate) refresh_persist_issued: bool,
+    pub(crate) refresh_committed: bool,
     pub(crate) ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
     pub preview_to_select: Option<AssetKey>,
     pub state: SavedLibrary,
@@ -81,7 +81,7 @@ struct Runtime<'a> {
     revisions: crate::journal_store::Revisions,
     catalog: std::sync::Arc<suwop_catalog::Catalog>,
     access: crate::session::SessionAccess,
-    refresh_persist_issued: bool,
+    refresh_committed: bool,
     records: Box<crate::journal_store::OperationRows>,
     owned_metadata: Option<String>,
     ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
@@ -201,7 +201,7 @@ pub(crate) async fn run_in_library(
         revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
-        refresh_persist_issued: false,
+        refresh_committed: false,
         records: Box::default(),
         owned_metadata: None,
         ordinary_selected: std::sync::Arc::default(),
@@ -259,7 +259,7 @@ fn workflow_outcome(
 ) -> Outcome {
     match result {
         Ok(status) => Outcome {
-            refresh_persist_issued: runtime.refresh_persist_issued,
+            refresh_committed: runtime.refresh_committed,
             ordinary_selected: runtime.ordinary_selected,
             preview_to_select: runtime.preferred_preview,
             state: runtime.state,
@@ -268,7 +268,7 @@ fn workflow_outcome(
             error: None,
         },
         Err(error) => Outcome {
-            refresh_persist_issued: runtime.refresh_persist_issued,
+            refresh_committed: runtime.refresh_committed,
             ordinary_selected: std::sync::Arc::default(),
             preview_to_select: runtime.preferred_preview,
             state: runtime.state,
@@ -351,18 +351,7 @@ impl Runtime<'_> {
 
     async fn initialize(&mut self, scope: String) -> Result<String, String> {
         self.access.revoke(&self.catalog, None)?;
-        let raw: Value = io(self.ctx, ShellOperation::ReadState).await?;
-        let mut initial = if raw.is_null() {
-            SavedLibrary {
-                schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
-                apple_scope: scope.clone(),
-                ..SavedLibrary::default()
-            }
-        } else {
-            migrate(raw)?
-        };
-        let retired = std::mem::take(&mut initial.retired_credentials);
-        self.state = initial;
+        self.state = SavedLibrary::default();
         self.catalog
             .write(|tx| {
                 if tx.read().kv::<String>("apple.scope")?.is_none() {
@@ -372,19 +361,10 @@ impl Runtime<'_> {
             })
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         self.load_roster()?;
-        self.state.albums.clear();
-        self.state.trash = None;
-        crate::journal_store::strip(&mut self.state);
-        for s in &mut self.state.snapshots {
-            s.access = ScanAccess::Unavailable;
-        }
         self.invalidate_amazon();
         self.recover_imports().await?;
         self.records.external_imports.clear();
-        for account in retired {
-            self.remove_unused_immich_credential(account).await;
-        }
-        self.persist().await?;
+        self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
         Ok("写真ライブラリを接続してください。".into())
     }
 
@@ -692,7 +672,7 @@ impl Runtime<'_> {
             }
         }
     }
-    async fn finish_verified_write(
+    fn finish_verified_write(
         &mut self,
         keys: &[AssetKey],
         result: Result<Vec<StoredAsset>, String>,
@@ -719,16 +699,11 @@ impl Runtime<'_> {
                 {
                     invalidate(self);
                 }
-                if let Err(error) = self.persist().await {
-                    invalidate(self);
-                    return Err(error);
-                }
                 Ok(())
             }
             Err(error) => {
                 // A lost response may follow a committed write, so do not retry.
                 invalidate(self);
-                self.persist().await?;
                 Err(error)
             }
         }
@@ -784,33 +759,19 @@ impl Runtime<'_> {
                         self.replace_records(bundle.assets);
                     }
                     Err(error @ ShellFailure::Cancelled) => {
-                        self.persist_with_progress(true).await?;
+                        self.publish_progress("記録を保存しました。", true);
                         return Err(error.into());
                     }
                     Err(_) => failures += 1,
                 }
                 if n % 20 == 0 {
-                    self.persist_with_progress(true).await?;
+                    self.publish_progress("記録を保存しました。", true);
                 }
                 n += 1;
             }
         }
-        self.persist_with_progress(true).await?;
+        self.publish_progress("記録を保存しました。", true);
         Ok(format!("原本の照合が完了しました（失敗 {failures} 件）。"))
-    }
-    fn shell_state(&self) -> SavedLibrary {
-        let mut s = self.state.clone();
-        crate::journal_store::strip(&mut s);
-        s.apple_scope.clear();
-        s.edit_clipboard = None;
-        s.albums.clear();
-        s.trash = None;
-        s.connection = None;
-        s.immich_connections.clear();
-        s.amazon_connection = None;
-        s.amazon_connections.clear();
-        s.connection_names.clear();
-        s
     }
     fn save_row<R: suwop_catalog::journal::JournalRecord>(
         &mut self,
@@ -821,14 +782,6 @@ impl Runtime<'_> {
         self.revisions
             .save(&self.catalog, r, native, assets)
             .map_err(|e| crate::journal_store::failure(&self.access, e))
-    }
-    async fn persist(&self) -> Result<(), String> {
-        self.persist_with_progress(false).await
-    }
-    async fn persist_with_progress(&self, clear_count_progress: bool) -> Result<(), String> {
-        let _: Value = io(self.ctx, ShellOperation::Persist(self.shell_state())).await?;
-        self.publish_progress("記録を保存しました。", clear_count_progress);
-        Ok(())
     }
     fn progress(&self, status: &str) {
         self.publish_progress(status, false);
@@ -1018,8 +971,7 @@ impl Runtime<'_> {
         self.ctx.send_event(Event::FetchProgress {
             status: "取得したカタログを保存中…".into(),
         });
-        self.refresh_persist_issued = true;
-        let _: Value = io(self.ctx, ShellOperation::Persist(self.shell_state())).await?;
+        self.refresh_committed = true;
         self.check_content_generation(&[])?;
         self.progress("記録を保存しました。");
         if errors.is_empty() {
@@ -2091,11 +2043,7 @@ pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
     } else if !raw.get("externalImports").is_some_and(Value::is_array) {
         return Err("取り込み記録の構成が不正です。既存ファイルは変更しません。".into());
     }
-    let live_fields = [
-        "immichLiveOperations",
-        "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
-    ];
+    let live_fields = ["immichLiveOperations", "immichLiveUnstartedClosures"];
     let live_since = u64::from(crate::immich_live_writes::LIVE_JOURNAL_SCHEMA_VERSION);
     if version < live_since
         && live_fields
@@ -2172,13 +2120,6 @@ pub fn migrate(mut raw: Value) -> Result<SavedLibrary, String> {
 /// The old Immich settings carry no account identity, so the user reconnects.
 /// Catalogs stay; unregistered scopes are forgotten on the next refresh.
 fn migrate_connection_roster(raw: &mut Value) {
-    let retired: Vec<&str> = raw
-        .get("connection")
-        .and_then(|connection| connection.get("credentialID"))
-        .and_then(Value::as_str)
-        .into_iter()
-        .collect();
-    raw["retiredCredentials"] = serde_json::json!(retired);
     raw["connection"] = Value::Null;
     raw["immichConnections"] = serde_json::json!([]);
     raw["connectionNames"] = serde_json::json!([]);

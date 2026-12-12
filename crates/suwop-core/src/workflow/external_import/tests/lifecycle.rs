@@ -1,5 +1,5 @@
 use super::{item, runtime};
-use crate::app::{Effect, Event, SavedLibrary, ShellResponse};
+use crate::app::{Effect, Event, ShellResponse};
 use crate::domain::Provider;
 use crate::external_import::{ImportJournal, ImportPhase, ImportPurpose};
 use crate::workflow::ShellOperation;
@@ -40,7 +40,6 @@ struct Driver {
     submitted: usize,
     released: usize,
     cancel_after_prepared: Option<Arc<AtomicU64>>,
-    startup: Option<SavedLibrary>,
 }
 impl Driver {
     fn finish(&mut self, command: &mut crux_core::Command<Effect, Event>) -> Result<(), String> {
@@ -68,16 +67,9 @@ impl Driver {
             error: None,
         };
         match operation {
-            ShellOperation::ReadState => {
-                response.value = Some(
-                    serde_json::to_value(self.startup.as_ref().ok_or("missing startup state")?)
-                        .map_err(|e| e.to_string())?,
-                );
-            }
             ShellOperation::ResolveImportResource { .. } => {
                 response.value = Some(json!("/fixture"));
             }
-            ShellOperation::Persist(_) => {}
             ShellOperation::AppleImportStaged { .. } => {
                 self.submitted += 1;
                 assert_eq!(self.durable[0].phase, ImportPhase::Submitting);
@@ -210,12 +202,6 @@ fn startup_after_interrupted_batch_cancels_prepared_without_resending_uncertain(
         let mut driver = Driver {
             durable: persisted.clone(),
             fail_save,
-            startup: Some(SavedLibrary {
-                schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
-                apple_scope: "apple".into(),
-                external_imports: persisted.clone(),
-                ..SavedLibrary::default()
-            }),
             ..Driver::default()
         };
         let observed: Observed = Arc::default();

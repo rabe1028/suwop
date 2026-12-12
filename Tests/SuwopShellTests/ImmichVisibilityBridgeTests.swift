@@ -2,8 +2,6 @@ import Foundation
 import SuwopShell
 import Testing
 
-/// Reuses the real C ABI auth driver; only server visibility and confirmation
-/// replies differ. The persisted value is always SavedLibrary, never ViewModel.
 private final class VisibilityABI {
     enum DetailFault { case none, unavailable, mismatched }
     let driver: LockedSessionABI
@@ -21,14 +19,11 @@ private final class VisibilityABI {
     private var liveJoinAcknowledged = false
     var failLiveJoin = false
 
-    init(saved: SavedLibrary? = nil, visibility: String = "timeline") throws {
-        driver = try LockedSessionABI()
+    init(root: URL? = nil, visibility: String = "timeline") throws {
+        driver = try LockedSessionABI(root: root)
         driver.serverVersion = .object([
             "major": .number(3), "minor": .number(3), "patch": .number(3), "prerelease": .null,
         ])
-        if let saved {
-            driver.saved = saved
-        }
         self.visibility = visibility
         driver.effectReply = { [weak self] operation in
             guard let self else { return nil }
@@ -49,19 +44,6 @@ private final class VisibilityABI {
                 return .bool(accept)
             case "quiesceImmichLockedMedia":
                 return try acknowledgeQuiescence(operation)
-            case "persist":
-                let saved = try data.decode(SavedLibrary.self)
-                let existingIDs = Set(driver.saved.immichVisibilityOperations.map(\.id))
-                if saved.immichVisibilityOperations.contains(where: {
-                    $0.key == key && $0.outcome == .unknown && !existingIDs.contains($0.id)
-                }) {
-                    #expect(
-                        videoJoinAcknowledged && liveJoinAcknowledged,
-                        "Both exact JOIN ACKs must precede durable intent"
-                    )
-                    writeOrder.append("intent")
-                }
-                return nil // The shared driver still performs the actual durable-state replacement.
             default: return nil
             }
         }
@@ -75,7 +57,7 @@ private final class VisibilityABI {
     }
 
     private func acknowledgeQuiescence(_ operation: ShellOperation) throws -> JSONValue {
-        #expect(!driver.saved.immichVisibilityOperations.contains { $0.key == key && $0.outcome == .unknown })
+        #expect(try !driver.records.contains { $0.key == key && $0.outcome == .unknown })
         #expect(puts == 0)
         switch try operation.lockedMediaEffect() {
         case let .video(.quiesce(selected, pending)):
@@ -114,11 +96,14 @@ private final class VisibilityABI {
             #expect(request.headers["x-api-key"] == nil)
             #expect(try request.body["ids"].decode([String].self) == [driver.id])
             let destination = try #require(request.body["visibility"].string)
-            durableBeforePUT = driver.saved.immichVisibilityOperations.contains {
+            durableBeforePUT = try driver.records.contains {
                 $0.key == key && $0.to.rawValue == destination && $0.outcome == .unknown && !$0.witnessDigest.isEmpty
             }
             #expect(durableBeforePUT)
             #expect(videoJoinAcknowledged && liveJoinAcknowledged)
+            if durableBeforePUT {
+                writeOrder.append("intent")
+            }
             writeOrder.append("put")
             puts += 1
             visibility = destination
@@ -176,8 +161,8 @@ private final class VisibilityABI {
     let fixture = try VisibilityABI()
     let driver = fixture.driver
     try driver.ready()
-    #expect(driver.saved.schemaVersion == 12 && driver.saved.immichVisibilityOperations.isEmpty)
-    #expect(try driver.view().ordinaryContentKeys.contains(fixture.key))
+    #expect(try driver.records.isEmpty)
+    #expect(try driver.bridge.query.ordinaryAsset(fixture.key) != nil)
     try driver.open()
     try fixture.prepare(.locked)
     let prompt = try #require(fixture.confirmations.first)
@@ -186,8 +171,8 @@ private final class VisibilityABI {
     #expect(prompt.grantID == driver.grant && prompt.sceneID == driver.scene)
     #expect(fixture.puts == 1 && fixture.durableBeforePUT)
     #expect(fixture.writeOrder == ["capture", "confirm", "quiesce-video", "quiesce-live", "intent", "put"])
-    #expect(driver.saved.immichVisibilityOperations.first?.outcome == .applied)
-    #expect(try !driver.view().ordinaryContentKeys.contains(fixture.key))
+    #expect(try driver.records.first?.outcome == .applied)
+    #expect(try driver.bridge.query.ordinaryAsset(fixture.key) == nil)
     try driver.drain(driver.event(["type": .string("closeImmichLocked")]))
     let closed = try driver.view()
     #expect(closed.immichVisibilityView.history == nil)
@@ -201,9 +186,9 @@ private final class VisibilityABI {
     try fixture.driver.open()
     fixture.loseReply = true
     try fixture.prepare(.locked)
-    let record = try #require(fixture.driver.saved.immichVisibilityOperations.first)
+    let record = try #require(fixture.driver.records.first)
     #expect(record.outcome == .unknown && record.observation == nil && fixture.puts == 1)
-    let restarted = try VisibilityABI(saved: fixture.driver.saved, visibility: "locked")
+    let restarted = try VisibilityABI(root: fixture.driver.root, visibility: "locked")
     try restarted.driver.ready()
     try restarted.driver.open()
     try restarted.prepare(.timeline, id: "66666666-6666-4666-8666-666666666666")
@@ -212,7 +197,7 @@ private final class VisibilityABI {
         "type": .string("inspectImmichVisibility"), "recordID": .string(record.id),
         "grantID": .string(restarted.driver.grant), "sceneID": .string(restarted.driver.scene),
     ]))
-    let inspected = try #require(restarted.driver.saved.immichVisibilityOperations.first)
+    let inspected = try #require(restarted.driver.records.first)
     #expect(inspected.id == record.id && inspected.witnessDigest == record.witnessDigest)
     #expect(inspected.outcome == .unknown && inspected.observation == .locked && restarted.puts == 0)
 }
@@ -224,7 +209,7 @@ private final class VisibilityABI {
     fixture.accept = false
     try fixture.prepare(.locked)
     #expect(fixture.confirmations.count == 1 && fixture.puts == 0)
-    #expect(fixture.driver.writes == 0 && fixture.driver.saved.immichVisibilityOperations.isEmpty)
+    #expect(try fixture.driver.writes == 0 && fixture.driver.records.isEmpty)
     #expect(fixture.visibility == "timeline")
 }
 
@@ -242,11 +227,11 @@ private final class VisibilityABI {
                 #expect(fixture.detailReads > 0, "Search omits stack; exact metadata must supply it")
             }
             if !locked {
-                let hint = try #require(driver.view().immichVisibilityActions.first { $0.key == fixture.key })
+                let hint = try #require(driver.bridge.query.assetReply(fixture.key).visibilityAction)
                 #expect(!hint.canLock && !hint.canShowTimeline && !hint.canShowArchive)
                 #expect(hint.reason == (missing ? .unknown : .stack))
                 #expect(driver.routes.isEmpty, "Reading a disabled ordinary hint must not initiate PIN authentication")
-                let record = try #require(driver.saved.snapshots.flatMap(\.assets).first { $0.key == fixture.key })
+                let record = try #require(try driver.bridge.query.ordinaryAsset(fixture.key))
                 #expect(record.immichStack == (missing ? .unknown : .stacked))
             }
             try driver.open()
@@ -260,7 +245,7 @@ private final class VisibilityABI {
             let logins = driver.routes.filter { $0 == "POST auth/login" }.count
             try fixture.prepare(locked ? .timeline : .locked)
             #expect(fixture.confirmations.isEmpty && fixture.puts == 0)
-            #expect(driver.writes == 0 && driver.saved.immichVisibilityOperations.isEmpty)
+            #expect(try driver.writes == 0 && driver.records.isEmpty)
             #expect(driver.routes.filter { $0 == "POST auth/login" }.count == logins)
         }
     }
@@ -279,13 +264,12 @@ private final class VisibilityABI {
                 #expect(entry.asset.key == fixture.key && entry.asset.immichStack == .unknown)
                 hint = entry.visibilityAction
             } else {
-                let view = try fixture.driver.view()
-                #expect(view.photos.flatMap(\.assets).contains { $0.key == fixture.key })
-                hint = try #require(view.immichVisibilityActions.first { $0.key == fixture.key })
+                #expect(try fixture.driver.bridge.query.ordinaryAsset(fixture.key) != nil)
+                hint = try #require(fixture.driver.bridge.query.assetReply(fixture.key).visibilityAction)
             }
             #expect(fixture.detailReads > 0)
             #expect(!hint.canLock && !hint.canShowTimeline && !hint.canShowArchive && hint.reason == .unknown)
-            #expect(fixture.confirmations.isEmpty && fixture.puts == 0 && fixture.driver.writes == 0)
+            #expect(try fixture.confirmations.isEmpty && fixture.puts == 0 && fixture.driver.writes == 0)
         }
     }
 }
@@ -297,7 +281,7 @@ private final class VisibilityABI {
     fixture.failLiveJoin = true
     try fixture.prepare(.locked)
     #expect(fixture.confirmations.count == 1 && fixture.puts == 0)
-    #expect(fixture.driver.writes == 0 && fixture.driver.saved.immichVisibilityOperations.isEmpty)
+    #expect(try fixture.driver.writes == 0 && fixture.driver.records.isEmpty)
     #expect(fixture.visibility == "timeline")
     #expect(fixture.writeOrder == ["capture", "confirm", "quiesce-video", "quiesce-live"])
 }

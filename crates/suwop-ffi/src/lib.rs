@@ -48,11 +48,9 @@ use suwop_core::workflow::HashResult;
 
 #[cfg(feature = "perf")]
 pub mod catalog_perf;
-mod compact;
 mod input_limits;
 #[cfg(test)]
 mod live_journal_tests;
-mod presentation;
 mod projection;
 mod query;
 #[cfg(test)]
@@ -100,14 +98,7 @@ fn cores() -> &'static Mutex<CoreRegistry> {
     CORES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn suwop_new() -> u64 {
-    suwop_core::query::Catalog::open_temp()
-        .ok()
-        .and_then(|catalog| register_core(suwop_core::app::Model::with_catalog(catalog)).ok())
-        .unwrap_or(0)
-}
-
+#[cfg(test)]
 fn register_core(model: suwop_core::app::Model) -> Result<u64, String> {
     register(model, None)
 }
@@ -306,7 +297,7 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
         }
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
-        3..=15 | 20..=24 | 26 | 27 => execute(action, input)?,
+        3..=15 | 20..=24 => execute(action, input)?,
         _ => return execute_core(handle, action, input),
     };
     serde_json::to_vec(&value).map_err(|e| e.to_string().into())
@@ -403,14 +394,11 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             return color_plan(input);
         }
         15 => {
-            input_limits::admit_catalog_input(input)?;
             return suwop_local_store::dispatch(
                 suwop_local_store::Request::decode(input)
                     .map_err(|_| "カタログへの要求が不正です。")?,
             );
         }
-        26 => return presentation::compare_input(input),
-        27 => return presentation::import_fixture(input),
         _ => {}
     }
     Err("Unknown bridge action".into())
@@ -447,18 +435,9 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
             runtime.bulk_replies.remove(&response.id);
         }
         2 => bridge.view(&mut output).map_err(|e| e.to_string())?,
-        17 | 18 | 25 => {
-            *runtime.query.lock().map_err(|e| e.to_string())? = Some(match action {
-                17 => projection::Selection::Progress,
-                25 => {
-                    let id: &str =
-                        serde_json::from_str(input).map_err(|_| "写真の表示を更新できません。")?;
-                    projection::Selection::CompactPresentation(
-                        id.parse().map_err(|_| "写真の表示を更新できません。")?,
-                    )
-                }
-                _ => projection::Selection::Compact,
-            });
+        17 => {
+            *runtime.query.lock().map_err(|e| e.to_string())? =
+                Some(projection::Selection::Progress);
             let result = bridge.view(&mut output);
             *runtime.query.lock().map_err(|e| e.to_string())? = None;
             result.map_err(|e| e.to_string())?;

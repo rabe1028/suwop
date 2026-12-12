@@ -435,9 +435,7 @@ fn live_outcomes_need_an_open_cursor_and_their_own_commit() -> Test {
     let s = synthetic::generate(246, 20);
     let batch = &s.immich_live_operations[0];
     let closure = &s.immich_live_unstarted_closures[0];
-    let legacy = &s.immich_live_legacy_reconciliations[0];
     rejected(c.write(|tx| tx.put_journal(closure, None)));
-    rejected(c.write(|tx| tx.put_journal(legacy, None)));
     c.write(|tx| tx.put_journal(&s.immich_visibility_operations[0], None))?;
     c.write(|tx| tx.put_journal(batch, None))?;
     let next = accepted(batch.clone());
@@ -451,10 +449,6 @@ fn live_outcomes_need_an_open_cursor_and_their_own_commit() -> Test {
     rejected(c.write(|tx| {
         tx.put_journal(&next, Some(1))?;
         tx.put_journal(&other, None)
-    }));
-    rejected(c.write(|tx| {
-        tx.put_journal(legacy, None)?;
-        tx.put_journal(&next, Some(1))
     }));
     rejected(c.write(|tx| {
         tx.put_journal(closure, None)?;
@@ -474,8 +468,6 @@ fn live_outcomes_need_an_open_cursor_and_their_own_commit() -> Test {
     duplicate.digest = live::closure_digest(&duplicate)?;
     rejected(c.write(|tx| tx.put_journal(&duplicate, None)));
     rejected(c.write(|tx| tx.put_journal(closure, Some(1))));
-    c.write(|tx| tx.put_journal(legacy, None))?;
-    rejected(c.write(|tx| tx.put_journal(legacy, Some(1))));
     Ok(())
 }
 

@@ -62,8 +62,6 @@ extension ShellOperation {
         case `inspectImageEncoding`
         case `inspectImmichLockedMediaStorage`
         case `ordinaryLivePairReadHttp`
-        case `persist`
-        case `persistIfCurrent`
         case `playMedia`
         case `playOrdinaryLivePairRead`
         case `prepareCurrentLive`
@@ -80,8 +78,6 @@ extension ShellOperation {
         case `readImmichLockedVideo`
         case `readOrdinaryLivePairImage`
         case `readStagedImage`
-        case `readState`
-        case `readStateVersioned`
         case `releaseAllStagedImages`
         case `releaseImmichLockedLive`
         case `releaseImmichLockedMediaGeneration`
@@ -116,9 +112,6 @@ extension ShellOperation {
         "drainCapturedPrivateMedia",
         "drainCapturedPrivateMediaBatch",
         "endOrdinaryLivePairRead",
-        "persist",
-        "persistIfCurrent",
-        "readStateVersioned",
         "releaseAllStagedImages",
         "releaseImmichLockedLive",
         "releaseImmichLockedMediaGeneration",
@@ -206,15 +199,6 @@ public enum AlbumAction: String, Codable, CaseIterable, Sendable {
     case `add`
     case `remove`
     case `delete`
-}
-
-public struct AlbumCandidate: Codable, Sendable {
-    public var key: AssetKey
-    public var photoID: String
-    public init(key: AssetKey, photoID: String) {
-        self.key = key
-        self.photoID = photoID
-    }
 }
 
 public struct AlbumCursor: Codable, Sendable {
@@ -328,19 +312,6 @@ public struct AlbumSummary: Codable, Sendable {
         self.permissions = permissions
         self.title = title
         self.visibleCount = visibleCount
-    }
-}
-
-public struct AlbumView: Codable, Sendable {
-    public var access: ScanAccess
-    public var album: StoredAlbum
-    public var candidates: [AlbumCandidate]
-    public var photoIDs: [String]
-    public init(access: ScanAccess, album: StoredAlbum, candidates: [AlbumCandidate] = [], photoIDs: [String] = []) {
-        self.access = access
-        self.album = album
-        self.candidates = candidates
-        self.photoIDs = photoIDs
     }
 }
 
@@ -791,27 +762,6 @@ public struct AppleVisibilityResult: Codable, Sendable {
     }
 }
 
-public struct AppleVisibilitySummary: Codable, Sendable {
-    public var action: VisibilityAction
-    public var canInspect: Bool
-    public var canUnhide: Bool
-    public var count: Int64
-    public var id: String
-    public var observations: [VisibilityObservation?]
-    public var outcome: VisibilityOutcome
-    public var photosHandoff: Bool
-    public init(action: VisibilityAction, canInspect: Bool, canUnhide: Bool, count: Int64, id: String, observations: [VisibilityObservation?] = [], outcome: VisibilityOutcome, photosHandoff: Bool) {
-        self.action = action
-        self.canInspect = canInspect
-        self.canUnhide = canUnhide
-        self.count = count
-        self.id = id
-        self.observations = observations
-        self.outcome = outcome
-        self.photosHandoff = photosHandoff
-    }
-}
-
 public struct AssetKey: Codable, Sendable {
     public var provider: Provider
     public var scope: String
@@ -831,9 +781,13 @@ public struct AssetRecord: Codable, Sendable {
 }
 
 public struct AssetReply: Codable, Sendable {
+    public var archiveAction: ImmichArchiveActionHint?
     public var asset: StoredAsset?
-    public init(asset: StoredAsset? = nil) {
+    public var visibilityAction: ImmichVisibilityActionHint?
+    public init(archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
+        self.archiveAction = archiveAction
         self.asset = asset
+        self.visibilityAction = visibilityAction
     }
 }
 
@@ -882,23 +836,6 @@ public struct BrowserOptions: Codable, Sendable {
         self.sort = sort
         self.source = source
         self.timeZone = timeZone
-    }
-}
-
-public struct BrowserView: Codable, Sendable {
-    public var favorites: Int64
-    public var live: Int64
-    public var photoIDs: [String]
-    public var raw: Int64
-    public var total: Int64
-    public var videos: Int64
-    public init(favorites: Int64, live: Int64, photoIDs: [String] = [], raw: Int64, total: Int64, videos: Int64) {
-        self.favorites = favorites
-        self.live = live
-        self.photoIDs = photoIDs
-        self.raw = raw
-        self.total = total
-        self.videos = videos
     }
 }
 
@@ -1230,15 +1167,6 @@ public enum Direction: String, Codable, CaseIterable, Sendable {
     case `reposition`
 }
 
-public struct DuplicateGroup: Codable, Sendable {
-    public var id: String
-    public var members: [OrganizationMember]
-    public init(id: String, members: [OrganizationMember] = []) {
-        self.id = id
-        self.members = members
-    }
-}
-
 public struct Edge: Codable, Sendable {
     public var id: String
     public var motionResource: String
@@ -1487,15 +1415,6 @@ public struct GalleryPage: Codable, Sendable {
     }
 }
 
-public struct GallerySelection: Codable, Sendable {
-    public var keys: [AssetKey]
-    public var photoIDs: [String]
-    public init(keys: [AssetKey] = [], photoIDs: [String] = []) {
-        self.keys = keys
-        self.photoIDs = photoIDs
-    }
-}
-
 public enum Grouping: String, Codable, CaseIterable, Sendable {
     case `all`
     case `days`
@@ -1517,7 +1436,6 @@ public enum HistoryFamily: String, Codable, CaseIterable, Sendable {
     case `metadata`
     case `live`
     case `closure`
-    case `reconciliation`
     case `amazon`
     case `immichVisibility`
     case `appleVisibility`
@@ -1533,7 +1451,6 @@ public enum HistoryRecord: Codable, Sendable {
     case `metadata`(MetadataRecord)
     case `live`(Batch)
     case `closure`(UnstartedClosure)
-    case `reconciliation`(LegacyReconciliation)
     case `amazon`(AmazonUploadRecord)
     case `immichVisibility`(ImmichVisibilityOperation)
     case `appleVisibility`(AppleVisibilityOperation)
@@ -1558,9 +1475,6 @@ public enum HistoryRecord: Codable, Sendable {
         case "closure":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .closure(try values.decode(UnstartedClosure.self, forKey: .data))
-        case "reconciliation":
-            try requireSchemaKeys(decoder, allowed: ["type", "data"])
-            self = .reconciliation(try values.decode(LegacyReconciliation.self, forKey: .data))
         case "amazon":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .amazon(try values.decode(AmazonUploadRecord.self, forKey: .data))
@@ -1604,9 +1518,6 @@ public enum HistoryRecord: Codable, Sendable {
             try values.encode(data, forKey: .data)
         case let .closure(data):
             try values.encode("closure", forKey: .type)
-            try values.encode(data, forKey: .data)
-        case let .reconciliation(data):
-            try values.encode("reconciliation", forKey: .type)
             try values.encode(data, forKey: .data)
         case let .amazon(data):
             try values.encode("amazon", forKey: .type)
@@ -2746,9 +2657,11 @@ public struct Intent: Codable, Sendable {
 
 public struct JournalEntry: Codable, Sendable {
     public var ordinal: Int64
+    public var photosHandoff: Bool?
     public var record: HistoryRecord
-    public init(ordinal: Int64, record: HistoryRecord) {
+    public init(ordinal: Int64, photosHandoff: Bool? = nil, record: HistoryRecord) {
         self.ordinal = ordinal
+        self.photosHandoff = photosHandoff
         self.record = record
     }
 }
@@ -2761,67 +2674,6 @@ public struct JournalPage: Codable, Sendable {
         self.after = after
         self.family = family
         self.limit = limit
-    }
-}
-
-public struct LegacyReconciliation: Codable, Sendable {
-    public var confirmedGraph: [ResourceObservation]
-    public var digest: String
-    public var formatVersion: Int64
-    public var id: String
-    public var legacy: [LegacyRef]
-    public var parent: AssetKey
-    public init(confirmedGraph: [ResourceObservation] = [], digest: String, formatVersion: Int64, id: String, legacy: [LegacyRef] = [], parent: AssetKey) {
-        self.confirmedGraph = confirmedGraph
-        self.digest = digest
-        self.formatVersion = formatVersion
-        self.id = id
-        self.legacy = legacy
-        self.parent = parent
-    }
-    private enum CodingKeys: String, CodingKey { case confirmedGraph, digest, formatVersion, id, legacy, parent }
-    public init(from decoder: any Decoder) throws {
-        try requireSchemaKeys(decoder, allowed: ["confirmedGraph", "digest", "formatVersion", "id", "legacy", "parent"])
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        confirmedGraph = try values.decode([ResourceObservation].self, forKey: .confirmedGraph)
-        digest = try values.decode(String.self, forKey: .digest)
-        formatVersion = try values.decode(Int64.self, forKey: .formatVersion)
-        id = try values.decode(String.self, forKey: .id)
-        legacy = try values.decode([LegacyRef].self, forKey: .legacy)
-        parent = try values.decode(AssetKey.self, forKey: .parent)
-    }
-}
-
-public struct LegacyRef: Codable, Sendable {
-    public var acknowledgedAlbums: AlbumMembershipObservation
-    public var acknowledgedObservation: ImmichVisibility?
-    public var acknowledgedSelected: SelectedVisibilityObservation?
-    public var operationId: String
-    public var recordDigest: String
-    public init(acknowledgedAlbums: AlbumMembershipObservation, acknowledgedObservation: ImmichVisibility? = nil, acknowledgedSelected: SelectedVisibilityObservation? = nil, operationId: String, recordDigest: String) {
-        self.acknowledgedAlbums = acknowledgedAlbums
-        self.acknowledgedObservation = acknowledgedObservation
-        self.acknowledgedSelected = acknowledgedSelected
-        self.operationId = operationId
-        self.recordDigest = recordDigest
-    }
-    private enum CodingKeys: String, CodingKey { case acknowledgedAlbums, acknowledgedObservation, acknowledgedSelected, operationId, recordDigest }
-    public init(from decoder: any Decoder) throws {
-        try requireSchemaKeys(decoder, allowed: ["acknowledgedAlbums", "acknowledgedObservation", "acknowledgedSelected", "operationId", "recordDigest"])
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        acknowledgedAlbums = try values.decode(AlbumMembershipObservation.self, forKey: .acknowledgedAlbums)
-        acknowledgedObservation = try values.decodeIfPresent(ImmichVisibility.self, forKey: .acknowledgedObservation)
-        acknowledgedSelected = try values.decodeIfPresent(SelectedVisibilityObservation.self, forKey: .acknowledgedSelected)
-        operationId = try values.decode(String.self, forKey: .operationId)
-        recordDigest = try values.decode(String.self, forKey: .recordDigest)
-    }
-    public func encode(to encoder: any Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(acknowledgedAlbums, forKey: .acknowledgedAlbums)
-        try values.encode(acknowledgedObservation, forKey: .acknowledgedObservation)
-        try values.encode(acknowledgedSelected, forKey: .acknowledgedSelected)
-        try values.encode(operationId, forKey: .operationId)
-        try values.encode(recordDigest, forKey: .recordDigest)
     }
 }
 
@@ -2969,53 +2821,6 @@ public enum LivePlacementDestination: String, Codable, CaseIterable, Sendable {
     case `locked`
     case `timeline`
     case `archive`
-}
-
-public struct LivePlacementHistory: Codable, Sendable {
-    public var batches: [LivePlacementHistoryBatch]
-    public init(batches: [LivePlacementHistoryBatch] = []) {
-        self.batches = batches
-    }
-}
-
-public struct LivePlacementHistoryBatch: Codable, Sendable {
-    public var batchID: String
-    public var canInspect: Bool
-    public var canNewIntent: Bool
-    public var parentKeys: [AssetKey]
-    public var resources: [LivePlacementHistoryResource]
-    public var retired: Bool
-    public var supersedesStepIDs: [String]
-    public init(batchID: String, canInspect: Bool, canNewIntent: Bool, parentKeys: [AssetKey] = [], resources: [LivePlacementHistoryResource] = [], retired: Bool, supersedesStepIDs: [String] = []) {
-        self.batchID = batchID
-        self.canInspect = canInspect
-        self.canNewIntent = canNewIntent
-        self.parentKeys = parentKeys
-        self.resources = resources
-        self.retired = retired
-        self.supersedesStepIDs = supersedesStepIDs
-    }
-}
-
-public struct LivePlacementHistoryResource: Codable, Sendable {
-    public var allowedDestinations: [Placement]
-    public var canKeep: Bool
-    public var currentObservation: String
-    public var historicalOutcome: String
-    public var key: AssetKey
-    public var name: String
-    public var proposedDestination: Placement
-    public var stepID: String?
-    public init(allowedDestinations: [Placement] = [], canKeep: Bool, currentObservation: String, historicalOutcome: String, key: AssetKey, name: String, proposedDestination: Placement, stepID: String? = nil) {
-        self.allowedDestinations = allowedDestinations
-        self.canKeep = canKeep
-        self.currentObservation = currentObservation
-        self.historicalOutcome = historicalOutcome
-        self.key = key
-        self.name = name
-        self.proposedDestination = proposedDestination
-        self.stepID = stepID
-    }
 }
 
 public struct LivePlacementPrompt: Codable, Sendable {
@@ -3459,17 +3264,6 @@ public struct MetadataRecord: Codable, Sendable {
     }
 }
 
-public struct MetadataRestoreAvailability: Codable, Sendable {
-    public var id: String
-    public var originalReason: String?
-    public var undoReason: String?
-    public init(id: String, originalReason: String? = nil, undoReason: String? = nil) {
-        self.id = id
-        self.originalReason = originalReason
-        self.undoReason = undoReason
-    }
-}
-
 public struct MetadataTarget: Codable, Sendable {
     public var canRemoveLocation: Bool
     public var capturedAt: Date?
@@ -3625,19 +3419,6 @@ public enum OrdinaryContentPurpose: String, Codable, CaseIterable, Sendable {
     case `selectedPresentationMetadata`
 }
 
-public struct OrdinaryLivePairAction: Codable, Sendable {
-    public var canPlay: Bool
-    public var canRefresh: Bool
-    public var cleanupRequestID: String?
-    public var parentKey: AssetKey
-    public init(canPlay: Bool, canRefresh: Bool, cleanupRequestID: String? = nil, parentKey: AssetKey) {
-        self.canPlay = canPlay
-        self.canRefresh = canRefresh
-        self.cleanupRequestID = cleanupRequestID
-        self.parentKey = parentKey
-    }
-}
-
 public struct OrdinaryLiveReadProgress: Codable, Sendable {
     public var canCancel: Bool
     public var phase: String
@@ -3646,25 +3427,6 @@ public struct OrdinaryLiveReadProgress: Codable, Sendable {
         self.canCancel = canCancel
         self.phase = phase
         self.requestID = requestID
-    }
-}
-
-public struct OrdinarySelectedImageAccess: Codable, Sendable {
-    public var generation: Int64
-    public var key: AssetKey
-    public var kind: OrdinarySelectedImageKind
-    public var proofID: String
-    public var requestID: String
-    public var sceneID: String
-    public var stagedID: String
-    public init(generation: Int64, key: AssetKey, kind: OrdinarySelectedImageKind, proofID: String, requestID: String, sceneID: String, stagedID: String) {
-        self.generation = generation
-        self.key = key
-        self.kind = kind
-        self.proofID = proofID
-        self.requestID = requestID
-        self.sceneID = sceneID
-        self.stagedID = stagedID
     }
 }
 
@@ -3690,41 +3452,6 @@ public struct OrdinarySelectedImageAuthority: Codable, Sendable {
 public enum OrdinarySelectedImageKind: String, Codable, CaseIterable, Sendable {
     case `thumbnail`
     case `preview`
-}
-
-public struct OrdinarySelectedImageRequest: Codable, Sendable {
-    public var generation: Int64
-    public var key: AssetKey
-    public var kind: OrdinarySelectedImageKind
-    public var proofID: String
-    public var requestID: String
-    public var sceneID: String
-    public init(generation: Int64, key: AssetKey, kind: OrdinarySelectedImageKind, proofID: String, requestID: String, sceneID: String) {
-        self.generation = generation
-        self.key = key
-        self.kind = kind
-        self.proofID = proofID
-        self.requestID = requestID
-        self.sceneID = sceneID
-    }
-}
-
-public struct OrdinarySelectedPresentation: Codable, Sendable {
-    public var currentVisibility: OrdinarySelectedVisibility
-    public var generation: Int64
-    public var key: AssetKey
-    public var proofID: String
-    public init(currentVisibility: OrdinarySelectedVisibility, generation: Int64, key: AssetKey, proofID: String) {
-        self.currentVisibility = currentVisibility
-        self.generation = generation
-        self.key = key
-        self.proofID = proofID
-    }
-}
-
-public enum OrdinarySelectedVisibility: String, Codable, CaseIterable, Sendable {
-    case `timeline`
-    case `archive`
 }
 
 public struct OrganizationDate: Codable, Sendable {
@@ -3760,38 +3487,6 @@ public struct OrganizationMember: Codable, Sendable {
     }
 }
 
-public struct OrganizationPeopleView: Codable, Sendable {
-    public var error: String?
-    public var groups: [OrganizationPersonGroup]
-    public var loaded: Bool
-    public var loading: Bool
-    public var partialCoverage: Bool
-    public var truncated: Bool
-    public init(error: String? = nil, groups: [OrganizationPersonGroup] = [], loaded: Bool, loading: Bool, partialCoverage: Bool, truncated: Bool) {
-        self.error = error
-        self.groups = groups
-        self.loaded = loaded
-        self.loading = loading
-        self.partialCoverage = partialCoverage
-        self.truncated = truncated
-    }
-}
-
-public struct OrganizationPersonGroup: Codable, Sendable {
-    public var id: String
-    public var members: [OrganizationMember]
-    public var name: String
-    public var personID: String
-    public var scope: String
-    public init(id: String, members: [OrganizationMember] = [], name: String, personID: String, scope: String) {
-        self.id = id
-        self.members = members
-        self.name = name
-        self.personID = personID
-        self.scope = scope
-    }
-}
-
 public struct OrganizationPlaces: Codable, Sendable {
     public var limit: Int64
     public init(limit: Int64) {
@@ -3814,25 +3509,6 @@ public struct OrganizationRecords: Codable, Sendable {
         self.after = after
         self.group = group
         self.limit = limit
-    }
-}
-
-public struct OrganizationView: Codable, Sendable {
-    public var duplicates: [DuplicateGroup]
-    public var error: String?
-    public var people: OrganizationPeopleView
-    public var places: [PlaceGroup]
-    public var recollections: [RecollectionGroup]
-    public var referenceDate: OrganizationDate?
-    public var truncated: Bool
-    public init(duplicates: [DuplicateGroup] = [], error: String? = nil, people: OrganizationPeopleView, places: [PlaceGroup] = [], recollections: [RecollectionGroup] = [], referenceDate: OrganizationDate? = nil, truncated: Bool) {
-        self.duplicates = duplicates
-        self.error = error
-        self.people = people
-        self.places = places
-        self.recollections = recollections
-        self.referenceDate = referenceDate
-        self.truncated = truncated
     }
 }
 
@@ -3939,38 +3615,6 @@ public enum Outcome: Codable, Sendable {
             try values.encode("notApplied", forKey: .type)
             try values.encode(data, forKey: .data)
         }
-    }
-}
-
-public struct PairImageAccess: Codable, Sendable {
-    public var kind: OrdinarySelectedImageKind
-    public var ownerID: String
-    public var presentation: PairPresentation
-    public var requestID: String
-    public var sceneID: String
-    public var stagedID: String
-    public init(kind: OrdinarySelectedImageKind, ownerID: String, presentation: PairPresentation, requestID: String, sceneID: String, stagedID: String) {
-        self.kind = kind
-        self.ownerID = ownerID
-        self.presentation = presentation
-        self.requestID = requestID
-        self.sceneID = sceneID
-        self.stagedID = stagedID
-    }
-}
-
-public struct PairImagePending: Codable, Sendable {
-    public var kind: OrdinarySelectedImageKind
-    public var ownerID: String
-    public var presentation: PairPresentation
-    public var requestID: String
-    public var sceneID: String
-    public init(kind: OrdinarySelectedImageKind, ownerID: String, presentation: PairPresentation, requestID: String, sceneID: String) {
-        self.kind = kind
-        self.ownerID = ownerID
-        self.presentation = presentation
-        self.requestID = requestID
-        self.sceneID = sceneID
     }
 }
 
@@ -4082,15 +3726,6 @@ public struct PendingUpload: Codable, Sendable {
         resource = try values.decode(PhotoResource.self, forKey: .resource)
         signature = try values.decode(FileSignature.self, forKey: .signature)
         source = try values.decode(StoredAsset.self, forKey: .source)
-    }
-}
-
-public struct PersistentProtectedEntry: Codable, Sendable {
-    public var id: String
-    public var key: AssetKey
-    public init(id: String, key: AssetKey) {
-        self.id = id
-        self.key = key
     }
 }
 
@@ -4237,19 +3872,6 @@ public struct PixelSize: Codable, Sendable {
     }
 }
 
-public struct PlaceGroup: Codable, Sendable {
-    public var id: String
-    public var latitude: Double
-    public var longitude: Double
-    public var members: [OrganizationMember]
-    public init(id: String, latitude: Double, longitude: Double, members: [OrganizationMember] = []) {
-        self.id = id
-        self.latitude = latitude
-        self.longitude = longitude
-        self.members = members
-    }
-}
-
 public enum Placement: String, Codable, CaseIterable, Sendable {
     case `timeline`
     case `archive`
@@ -4329,19 +3951,6 @@ public enum Presence: String, Codable, CaseIterable, Sendable {
     case `unverified`
 }
 
-public struct PresentationInvalidations: Codable, Sendable {
-    public var ordinaryContent: Bool
-    public var protectedContent: Bool
-    public var redactError: Bool
-    public var thumbnails: Bool
-    public init(ordinaryContent: Bool, protectedContent: Bool, redactError: Bool, thumbnails: Bool) {
-        self.ordinaryContent = ordinaryContent
-        self.protectedContent = protectedContent
-        self.redactError = redactError
-        self.thumbnails = thumbnails
-    }
-}
-
 public struct PreviewChoice: Codable, Sendable {
     public var cacheId: String
     public var capturedAt: Date?
@@ -4369,23 +3978,6 @@ public struct PreviewRef: Codable, Sendable {
         self.cacheId = cacheId
         self.key = key
         self.revision = revision
-    }
-}
-
-public enum PrivateMediaCleanupState: String, Codable, CaseIterable, Sendable {
-    case `joining`
-    case `needsAttention`
-    case `quarantined`
-}
-
-public struct PrivateMediaCleanupView: Codable, Sendable {
-    public var expectedAttempt: Int64
-    public var recoveryID: String?
-    public var state: PrivateMediaCleanupState
-    public init(expectedAttempt: Int64, recoveryID: String? = nil, state: PrivateMediaCleanupState) {
-        self.expectedAttempt = expectedAttempt
-        self.recoveryID = recoveryID
-        self.state = state
     }
 }
 
@@ -4527,49 +4119,6 @@ public enum Provider: String, Codable, CaseIterable, Sendable {
     case `amazon`
 }
 
-public struct PublishedLibrary: Codable, Sendable {
-    public var albums: [AlbumSnapshot]
-    public var amazonConnection: AmazonConnection?
-    public var amazonConnections: [AmazonConnection]
-    public var amazonUploads: [AmazonUploadRecord]
-    public var appleScope: String
-    public var appleVisibilityOperations: [AppleVisibilitySummary]
-    public var connection: ConnectionSettings?
-    public var connectionNames: [ConnectionName]
-    public var editClipboard: EditClipboard?
-    public var immichConnections: [ImmichConnection]
-    public var pendingAppleTrash: [AppleTrashOperation]
-    public var pendingEditPastes: [PendingEditPaste]
-    public var pendingTrash: [TrashOperation]
-    public var pendingUploads: [PendingUpload]
-    public var receipts: [TransferReceipt]
-    public var schemaVersion: Int64
-    public var snapshots: [LibrarySnapshot]
-    public var trash: TrashSnapshot?
-    public var uploadIntents: [UploadIntent]
-    public init(albums: [AlbumSnapshot] = [], amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], amazonUploads: [AmazonUploadRecord] = [], appleScope: String, appleVisibilityOperations: [AppleVisibilitySummary] = [], connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], editClipboard: EditClipboard? = nil, immichConnections: [ImmichConnection] = [], pendingAppleTrash: [AppleTrashOperation] = [], pendingEditPastes: [PendingEditPaste] = [], pendingTrash: [TrashOperation] = [], pendingUploads: [PendingUpload] = [], receipts: [TransferReceipt] = [], schemaVersion: Int64, snapshots: [LibrarySnapshot] = [], trash: TrashSnapshot? = nil, uploadIntents: [UploadIntent] = []) {
-        self.albums = albums
-        self.amazonConnection = amazonConnection
-        self.amazonConnections = amazonConnections
-        self.amazonUploads = amazonUploads
-        self.appleScope = appleScope
-        self.appleVisibilityOperations = appleVisibilityOperations
-        self.connection = connection
-        self.connectionNames = connectionNames
-        self.editClipboard = editClipboard
-        self.immichConnections = immichConnections
-        self.pendingAppleTrash = pendingAppleTrash
-        self.pendingEditPastes = pendingEditPastes
-        self.pendingTrash = pendingTrash
-        self.pendingUploads = pendingUploads
-        self.receipts = receipts
-        self.schemaVersion = schemaVersion
-        self.snapshots = snapshots
-        self.trash = trash
-        self.uploadIntents = uploadIntents
-    }
-}
-
 public struct ReceiptCursor: Codable, Sendable {
     public var createdAt: Date
     public var id: String
@@ -4622,15 +4171,6 @@ public struct Receipts: Codable, Sendable {
     public init(after: ReceiptCursor? = nil, limit: Int64) {
         self.after = after
         self.limit = limit
-    }
-}
-
-public struct RecollectionGroup: Codable, Sendable {
-    public var members: [OrganizationMember]
-    public var year: Int64
-    public init(members: [OrganizationMember] = [], year: Int64) {
-        self.members = members
-        self.year = year
     }
 }
 
@@ -4796,63 +4336,6 @@ public enum Role: String, Codable, CaseIterable, Sendable {
     case `motion`
 }
 
-public struct SavedLibrary: Codable, Sendable {
-    public var albums: [AlbumSnapshot]
-    public var amazonConnection: AmazonConnection?
-    public var amazonConnections: [AmazonConnection]
-    public var amazonUploads: [AmazonUploadRecord]
-    public var appleScope: String
-    public var appleVisibilityOperations: [AppleVisibilityOperation]
-    public var connection: ConnectionSettings?
-    public var connectionNames: [ConnectionName]
-    public var editClipboard: EditClipboard?
-    public var externalImports: [ImportJournal]
-    public var immichConnections: [ImmichConnection]
-    public var immichLiveLegacyReconciliations: [LegacyReconciliation]
-    public var immichLiveOperations: [Batch]
-    public var immichLiveUnstartedClosures: [UnstartedClosure]
-    public var immichVisibilityOperations: [ImmichVisibilityOperation]
-    public var metadataOperations: [MetadataRecord]
-    public var pendingAppleTrash: [AppleTrashOperation]
-    public var pendingEditPastes: [PendingEditPaste]
-    public var pendingTrash: [TrashOperation]
-    public var pendingUploads: [PendingUpload]
-    public var protectedEntries: [PersistentProtectedEntry]
-    public var receipts: [TransferReceipt]
-    public var schemaVersion: Int64
-    public var snapshots: [LibrarySnapshot]
-    public var trash: TrashSnapshot?
-    public var uploadIntents: [UploadIntent]
-    public init(albums: [AlbumSnapshot] = [], amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], amazonUploads: [AmazonUploadRecord] = [], appleScope: String, appleVisibilityOperations: [AppleVisibilityOperation] = [], connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], editClipboard: EditClipboard? = nil, externalImports: [ImportJournal] = [], immichConnections: [ImmichConnection] = [], immichLiveLegacyReconciliations: [LegacyReconciliation] = [], immichLiveOperations: [Batch] = [], immichLiveUnstartedClosures: [UnstartedClosure] = [], immichVisibilityOperations: [ImmichVisibilityOperation] = [], metadataOperations: [MetadataRecord] = [], pendingAppleTrash: [AppleTrashOperation] = [], pendingEditPastes: [PendingEditPaste] = [], pendingTrash: [TrashOperation] = [], pendingUploads: [PendingUpload] = [], protectedEntries: [PersistentProtectedEntry] = [], receipts: [TransferReceipt] = [], schemaVersion: Int64, snapshots: [LibrarySnapshot] = [], trash: TrashSnapshot? = nil, uploadIntents: [UploadIntent] = []) {
-        self.albums = albums
-        self.amazonConnection = amazonConnection
-        self.amazonConnections = amazonConnections
-        self.amazonUploads = amazonUploads
-        self.appleScope = appleScope
-        self.appleVisibilityOperations = appleVisibilityOperations
-        self.connection = connection
-        self.connectionNames = connectionNames
-        self.editClipboard = editClipboard
-        self.externalImports = externalImports
-        self.immichConnections = immichConnections
-        self.immichLiveLegacyReconciliations = immichLiveLegacyReconciliations
-        self.immichLiveOperations = immichLiveOperations
-        self.immichLiveUnstartedClosures = immichLiveUnstartedClosures
-        self.immichVisibilityOperations = immichVisibilityOperations
-        self.metadataOperations = metadataOperations
-        self.pendingAppleTrash = pendingAppleTrash
-        self.pendingEditPastes = pendingEditPastes
-        self.pendingTrash = pendingTrash
-        self.pendingUploads = pendingUploads
-        self.protectedEntries = protectedEntries
-        self.receipts = receipts
-        self.schemaVersion = schemaVersion
-        self.snapshots = snapshots
-        self.trash = trash
-        self.uploadIntents = uploadIntents
-    }
-}
-
 public enum ScanAccess: String, Codable, CaseIterable, Sendable {
     case `full`
     case `limited`
@@ -5014,6 +4497,69 @@ public enum ShellFailure: Codable, Sendable {
             try values.encode("failed", forKey: .type)
             try values.encode(data, forKey: .data)
         }
+    }
+}
+
+public struct ShellView: Codable, Sendable {
+    public var amazonConnection: AmazonConnection?
+    public var amazonConnections: [AmazonConnection]
+    public var appleScanPreview: Bool
+    public var appleScope: String
+    public var browser: BrowserOptions
+    public var busy: Bool
+    public var canTransfer: Bool
+    public var connection: ConnectionSettings?
+    public var connectionNames: [ConnectionName]
+    public var contentChangeIndependentProviders: [Provider]
+    public var editClipboard: EditClipboard?
+    public var error: String?
+    public var immichArchiveView: ImmichArchiveView
+    public var immichConnections: [ImmichConnection]
+    public var immichLiveResources: ImmichLiveResourcesView?
+    public var immichLockedView: ImmichLockedView
+    public var immichVisibilityView: ImmichVisibilityView
+    public var importNotices: [ImportNotice]
+    public var libraryReadiness: LibraryReadiness
+    public var liveKeepPrompt: LiveKeepPrompt?
+    public var livePlacementCleanup: LivePlacementCleanup?
+    public var livePlacementPrompt: LivePlacementPrompt?
+    public var ordinaryLiveProgress: OrdinaryLiveReadProgress?
+    public var privateContentRevision: String
+    public var protectedView: ProtectedView
+    public var remoteVersion: Version?
+    public var schemaVersion: Int64
+    public var serverVersion: String?
+    public var status: String
+    public init(amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], appleScanPreview: Bool, appleScope: String, browser: BrowserOptions, busy: Bool, canTransfer: Bool, connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], contentChangeIndependentProviders: [Provider] = [], editClipboard: EditClipboard? = nil, error: String? = nil, immichArchiveView: ImmichArchiveView, immichConnections: [ImmichConnection] = [], immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementPrompt: LivePlacementPrompt? = nil, ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, privateContentRevision: String, protectedView: ProtectedView, remoteVersion: Version? = nil, schemaVersion: Int64, serverVersion: String? = nil, status: String) {
+        self.amazonConnection = amazonConnection
+        self.amazonConnections = amazonConnections
+        self.appleScanPreview = appleScanPreview
+        self.appleScope = appleScope
+        self.browser = browser
+        self.busy = busy
+        self.canTransfer = canTransfer
+        self.connection = connection
+        self.connectionNames = connectionNames
+        self.contentChangeIndependentProviders = contentChangeIndependentProviders
+        self.editClipboard = editClipboard
+        self.error = error
+        self.immichArchiveView = immichArchiveView
+        self.immichConnections = immichConnections
+        self.immichLiveResources = immichLiveResources
+        self.immichLockedView = immichLockedView
+        self.immichVisibilityView = immichVisibilityView
+        self.importNotices = importNotices
+        self.libraryReadiness = libraryReadiness
+        self.liveKeepPrompt = liveKeepPrompt
+        self.livePlacementCleanup = livePlacementCleanup
+        self.livePlacementPrompt = livePlacementPrompt
+        self.ordinaryLiveProgress = ordinaryLiveProgress
+        self.privateContentRevision = privateContentRevision
+        self.protectedView = protectedView
+        self.remoteVersion = remoteVersion
+        self.schemaVersion = schemaVersion
+        self.serverVersion = serverVersion
+        self.status = status
     }
 }
 
@@ -5507,17 +5053,6 @@ public struct TrashRow: Codable, Sendable {
     }
 }
 
-public struct TrashSnapshot: Codable, Sendable {
-    public var items: [TrashItem]
-    public var scope: String
-    public var verified: Bool
-    public init(items: [TrashItem] = [], scope: String, verified: Bool) {
-        self.items = items
-        self.scope = scope
-        self.verified = verified
-    }
-}
-
 public struct UnifiedPhoto: Codable, Sendable {
     public var assets: [StoredAsset]
     public var presence: Presence
@@ -5635,119 +5170,6 @@ public struct Version: Codable, Sendable {
         self.major = major
         self.minor = minor
         self.patch = patch
-    }
-}
-
-public struct ViewModel: Codable, Sendable {
-    public var albums: [AlbumView]
-    public var appleScanPreview: Bool
-    public var appleVisibilityHideKeys: [AssetKey]
-    public var browser: BrowserView
-    public var busy: Bool
-    public var canTransfer: Bool
-    public var contentChangeIndependentProviders: [Provider]
-    public var editingTargets: [String: [EditingTarget]]
-    public var error: String?
-    public var externalImports: [ImportJournal]
-    public var galleryDestinations: [GalleryDestination]
-    public var gallerySelection: GallerySelection
-    public var immichArchiveActions: [ImmichArchiveActionHint]
-    public var immichArchiveView: ImmichArchiveView
-    public var immichLiveResources: ImmichLiveResourcesView?
-    public var immichLockedView: ImmichLockedView
-    public var immichVisibilityActions: [ImmichVisibilityActionHint]
-    public var immichVisibilityView: ImmichVisibilityView
-    public var importNotices: [ImportNotice]
-    public var libraryReadiness: LibraryReadiness
-    public var liveKeepPrompt: LiveKeepPrompt?
-    public var livePlacementCandidates: [AssetKey]
-    public var livePlacementCleanup: LivePlacementCleanup?
-    public var livePlacementHistory: LivePlacementHistory
-    public var livePlacementPrompt: LivePlacementPrompt?
-    public var media: [String: PlaybackKind]
-    public var metadataOperations: [MetadataRecord]
-    public var metadataRestoreAvailability: [MetadataRestoreAvailability]
-    public var metadataTargets: [String: [MetadataTarget]]
-    public var moveBlockers: [String: [String]]
-    public var moveSources: [String: [GalleryDestinationKey]]
-    public var ordinaryContentKeys: [AssetKey]
-    public var ordinaryLiveActions: [OrdinaryLivePairAction]
-    public var ordinaryLiveImagePending: [PairImagePending]
-    public var ordinaryLiveImages: [PairImageAccess]
-    public var ordinaryLivePairs: [PairPresentation]
-    public var ordinaryLiveProgress: OrdinaryLiveReadProgress?
-    public var ordinarySelectedGeneration: Int64
-    public var ordinarySelectedImages: [OrdinarySelectedImageAccess]
-    public var ordinarySelectedPending: [OrdinarySelectedImageRequest]
-    public var ordinarySelectedPresentation: [OrdinarySelectedPresentation]
-    public var organization: OrganizationView
-    public var pendingAppleCount: Int64
-    public var photos: [UnifiedPhoto]
-    public var previewChoices: [String: [PreviewChoice]]
-    public var previewSources: [String: AssetKey]
-    public var privateContentRevision: String
-    public var privateMediaCleanup: [PrivateMediaCleanupView]
-    public var protectedView: ProtectedView
-    public var remoteVersion: Version?
-    public var serverVersion: String?
-    public var state: PublishedLibrary
-    public var status: String
-    public var transferTargets: [TransferTarget]
-    public init(albums: [AlbumView] = [], appleScanPreview: Bool, appleVisibilityHideKeys: [AssetKey] = [], browser: BrowserView, busy: Bool, canTransfer: Bool, contentChangeIndependentProviders: [Provider] = [], editingTargets: [String: [EditingTarget]] = [:], error: String? = nil, externalImports: [ImportJournal] = [], galleryDestinations: [GalleryDestination] = [], gallerySelection: GallerySelection, immichArchiveActions: [ImmichArchiveActionHint] = [], immichArchiveView: ImmichArchiveView, immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityActions: [ImmichVisibilityActionHint] = [], immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCandidates: [AssetKey] = [], livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, media: [String: PlaybackKind] = [:], metadataOperations: [MetadataRecord] = [], metadataRestoreAvailability: [MetadataRestoreAvailability] = [], metadataTargets: [String: [MetadataTarget]] = [:], moveBlockers: [String: [String]] = [:], moveSources: [String: [GalleryDestinationKey]] = [:], ordinaryContentKeys: [AssetKey] = [], ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organization: OrganizationView, pendingAppleCount: Int64, photos: [UnifiedPhoto] = [], previewChoices: [String: [PreviewChoice]] = [:], previewSources: [String: AssetKey] = [:], privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, state: PublishedLibrary, status: String, transferTargets: [TransferTarget] = []) {
-        self.albums = albums
-        self.appleScanPreview = appleScanPreview
-        self.appleVisibilityHideKeys = appleVisibilityHideKeys
-        self.browser = browser
-        self.busy = busy
-        self.canTransfer = canTransfer
-        self.contentChangeIndependentProviders = contentChangeIndependentProviders
-        self.editingTargets = editingTargets
-        self.error = error
-        self.externalImports = externalImports
-        self.galleryDestinations = galleryDestinations
-        self.gallerySelection = gallerySelection
-        self.immichArchiveActions = immichArchiveActions
-        self.immichArchiveView = immichArchiveView
-        self.immichLiveResources = immichLiveResources
-        self.immichLockedView = immichLockedView
-        self.immichVisibilityActions = immichVisibilityActions
-        self.immichVisibilityView = immichVisibilityView
-        self.importNotices = importNotices
-        self.libraryReadiness = libraryReadiness
-        self.liveKeepPrompt = liveKeepPrompt
-        self.livePlacementCandidates = livePlacementCandidates
-        self.livePlacementCleanup = livePlacementCleanup
-        self.livePlacementHistory = livePlacementHistory
-        self.livePlacementPrompt = livePlacementPrompt
-        self.media = media
-        self.metadataOperations = metadataOperations
-        self.metadataRestoreAvailability = metadataRestoreAvailability
-        self.metadataTargets = metadataTargets
-        self.moveBlockers = moveBlockers
-        self.moveSources = moveSources
-        self.ordinaryContentKeys = ordinaryContentKeys
-        self.ordinaryLiveActions = ordinaryLiveActions
-        self.ordinaryLiveImagePending = ordinaryLiveImagePending
-        self.ordinaryLiveImages = ordinaryLiveImages
-        self.ordinaryLivePairs = ordinaryLivePairs
-        self.ordinaryLiveProgress = ordinaryLiveProgress
-        self.ordinarySelectedGeneration = ordinarySelectedGeneration
-        self.ordinarySelectedImages = ordinarySelectedImages
-        self.ordinarySelectedPending = ordinarySelectedPending
-        self.ordinarySelectedPresentation = ordinarySelectedPresentation
-        self.organization = organization
-        self.pendingAppleCount = pendingAppleCount
-        self.photos = photos
-        self.previewChoices = previewChoices
-        self.previewSources = previewSources
-        self.privateContentRevision = privateContentRevision
-        self.privateMediaCleanup = privateMediaCleanup
-        self.protectedView = protectedView
-        self.remoteVersion = remoteVersion
-        self.serverVersion = serverVersion
-        self.state = state
-        self.status = status
-        self.transferTargets = transferTargets
     }
 }
 

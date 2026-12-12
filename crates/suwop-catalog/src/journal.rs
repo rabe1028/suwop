@@ -9,8 +9,7 @@ pub enum JournalFamily {
     Metadata,
     Live,
     Closure,
-    Reconciliation,
-    Amazon,
+    Amazon = 5,
     ImmichVisibility,
     Protection,
     AppleVisibility,
@@ -24,8 +23,7 @@ pub enum JournalFamily {
 pub enum RefKind {
     Discharge,
     Retire,
-    Legacy,
-    Restore,
+    Restore = 3,
 }
 #[derive(Debug)]
 pub struct Versioned<T> {
@@ -214,11 +212,8 @@ impl WriteTx<'_> {
             (JournalFamily::Live, Some(p)) => {
                 self.live.outcomes += usize::from(r.changes_outcome(p));
             }
-            (
-                JournalFamily::Live | JournalFamily::Closure | JournalFamily::Reconciliation,
-                None,
-            ) => self.live.added = true,
-            (JournalFamily::Closure | JournalFamily::Reconciliation, Some(_)) => {
+            (JournalFamily::Live | JournalFamily::Closure, None) => self.live.added = true,
+            (JournalFamily::Closure, Some(_)) => {
                 return Err(StoreError::Invalid);
             }
             _ => {}

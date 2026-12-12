@@ -31,6 +31,8 @@ pub struct AssetRecord {
 #[serde(rename_all = "camelCase")]
 pub struct AssetReply {
     pub asset: Option<StoredAsset>,
+    pub visibility_action: Option<crate::immich_visibility::ImmichVisibilityActionHint>,
+    pub archive_action: Option<crate::immich_archive::ImmichArchiveActionHint>,
 }
 use crate::{
     domain::{LibrarySnapshot, ScanAccess},
@@ -110,12 +112,40 @@ impl LibrarySummary {
 }
 impl AssetRecord {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<AssetReply> {
-        Ok(AssetReply {
-            asset: if tx.visible_id(&self.key, s.apple_ok)?.is_some() {
-                tx.asset(&self.key)?
+        use crate::immich_visibility;
+        let asset = if tx.visible_id(&self.key, s.apple_ok)?.is_some() {
+            tx.asset(&self.key)?
+        } else {
+            None
+        };
+        let current = s
+            .immich
+            .as_ref()
+            .filter(|(scope, _)| scope == &self.key.scope);
+        let remote = asset.as_ref().filter(|a| {
+            a.key.provider == Provider::Immich
+                && s.roster.iter().any(|(p, scope, access)| {
+                    *p == Provider::Immich
+                        && scope == &a.key.scope
+                        && *access != ScanAccess::Unavailable
+                })
+        });
+        let visibility_action = remote.map(|a| {
+            let mut hint = immich_visibility::hint(a, false);
+            if let Some(availability) = s.gate.visibility.filter(|_| current.is_some()) {
+                immich_visibility::gate_write_hint(&mut hint, availability);
             } else {
-                None
-            },
+                immich_visibility::unavailable_write_hint(&mut hint);
+            }
+            hint
+        });
+        let archive_action = remote
+            .filter(|_| current.is_some())
+            .map(|a| crate::immich_archive::archive_hint(a, s.gate.archive_available));
+        Ok(AssetReply {
+            asset,
+            visibility_action,
+            archive_action,
         })
     }
 }

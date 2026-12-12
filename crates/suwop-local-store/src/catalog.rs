@@ -26,6 +26,7 @@ pub(crate) const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog 
 pub struct Store {
     pub(crate) root: PathBuf,
     pub(crate) db: Connection,
+    pub(crate) catalog: Option<std::sync::Arc<suwop_catalog::Catalog>>,
 }
 #[cfg(feature = "perf")]
 static COMMIT_MS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
@@ -54,6 +55,15 @@ impl Store {
             .map_or_else(|_| Vec::new(), |mut samples| std::mem::take(&mut *samples))
     }
 
+    pub(crate) fn open_analysis(root: &Path) -> Result<Self> {
+        let catalog = suwop_catalog::Catalog::open(root).map_err(|e| match e {
+            suwop_catalog::StoreError::UnsupportedCatalogVersion => UNSUPPORTED_CATALOG_VERSION,
+            _ => "Local catalog could not be opened",
+        })?;
+        let mut store = Self::open_existing(root)?;
+        store.catalog = Some(catalog);
+        Ok(store)
+    }
     pub fn open(root: &Path) -> Result<Self> {
         Self::open_impl(root, true)
     }
@@ -90,6 +100,15 @@ impl Store {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(error)?;
+        if version == suwop_catalog::CATALOG_EPOCH {
+            db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; PRAGMA secure_delete=FAST;
+            CREATE TEMP VIEW assets AS SELECT analysis_id AS id, revision FROM asset WHERE analysis_id IS NOT NULL;").map_err(error)?;
+            return Ok(Self {
+                root,
+                db,
+                catalog: None,
+            });
+        }
         if version > CATALOG_VERSION {
             return Err(UNSUPPORTED_CATALOG_VERSION.into());
         }
@@ -124,7 +143,11 @@ impl Store {
             db.execute("DELETE FROM pending_cleanup WHERE name='lance-files'", [])
                 .map_err(error)?;
         }
-        Ok(Self { root, db })
+        Ok(Self {
+            root,
+            db,
+            catalog: None,
+        })
     }
     /// Reclaim at most 256 free pages between analysis checkpoints, without a full rebuild.
     pub(crate) fn compact(&self) -> Result<bool> {

@@ -506,7 +506,7 @@ fn rejected_issued_refresh_reconciles_private_video_lease_on_early_return() -> R
         .map_err(|e| e.to_string())?;
     model.ordinary_generation.fetch_add(1, Ordering::SeqCst);
     let result = crate::workflow::Outcome {
-        refresh_persist_issued: true,
+        refresh_committed: true,
         ordinary_selected: std::sync::Arc::default(),
         preview_to_select: None,
         state: old,

@@ -172,11 +172,6 @@ async fn drive(
                 }
                 suwop_core::app::io::<Value>(ctx, ShellOperation::Http(http.clone())).await
             }
-            ShellOperation::Persist(state) => {
-                suwop_core::immich_live_writes::validate_transition(journal, state)?;
-                *journal = state.clone();
-                Ok(Value::Null)
-            }
             ShellOperation::Wait { milliseconds } => {
                 suwop_core::app::io::<Value>(
                     ctx,

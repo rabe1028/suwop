@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use std::io::Write;
 use suwop_core::{
-    app::{Event, SavedLibrary, ShellFailure, ShellOperation, ViewModel},
+    app::{Event, ShellFailure, ShellOperation, ShellView},
     domain::{AppleFacts, AppleImportPlan, TransferBundle},
     immich::{HttpRequest, HttpResponse},
     workflow::HashResult,
@@ -120,9 +120,10 @@ struct Protocol {
     apple_visibility_apply: suwop_core::apple_visibility::AppleVisibilityApply,
     apple_visibility_prompt: suwop_core::apple_visibility::AppleVisibilityPrompt,
     apple_visibility_result: suwop_core::apple_visibility::AppleVisibilityResult,
-    state: SavedLibrary,
-    view: ViewModel,
-    presentation_invalidations: suwop_core::presentation::PresentationInvalidations,
+    view: ShellView,
+    snapshot: suwop_core::domain::LibrarySnapshot,
+    photo: suwop_core::domain::UnifiedPhoto,
+    transfer_target: suwop_core::query::TransferTarget,
     apple: AppleFacts,
     import: AppleImportPlan,
     bundle: TransferBundle,

@@ -5,10 +5,7 @@ import Testing
 @MainActor private final class ProtectedBridgeEffects {
     static let scene = "11111111-1111-4111-8111-111111111111"
     static let challenge = "22222222-2222-4222-8222-222222222222"
-    static let entry = "44444444-4444-4444-8444-444444444444"
     var outcome: ProtectedAuthOutcome = .success
-    var writes = 0
-    var journal: SavedLibrary
     let asset = StoredAsset(
         appleVisibility: .visible,
         key: AssetKey(provider: .apple, scope: "protected-abi", assetID: "PRIVATE-physical-id"),
@@ -19,15 +16,6 @@ import Testing
         longitude: 139.12345
     )
 
-    init(protected: Bool, schema: Int64 = 11) {
-        journal = SavedLibrary(
-            appleScope: "protected-abi",
-            protectedEntries: protected ? [PersistentProtectedEntry(id: Self.entry, key: asset.key)] : [],
-            schemaVersion: schema,
-            snapshots: [LibrarySnapshot(provider: .apple, scope: "protected-abi", assets: [asset], access: .full)]
-        )
-    }
-
     func run(_ runtime: RustRuntime, _ event: [String: JSONValue]) async throws {
         var requests = try await runtime.update(.object(event))
         while !requests.isEmpty {
@@ -35,14 +23,13 @@ import Testing
             let operation = try #require(request.effect["Io"])
             let value: JSONValue
             switch operation.type {
-            case "readState": value = try .from(journal)
-            case "persist":
-                journal = try #require(operation.data).decode(SavedLibrary.self)
-                writes += 1
-                value = .null
-            case "appleScan": value = try .from(LibrarySnapshot(
-                    provider: .apple, scope: asset.key.scope, assets: [asset], access: .full
-                ))
+            case "appleScan":
+                let snapshot = LibrarySnapshot(provider: .apple, scope: asset.key.scope, assets: [asset], access: .full)
+                if let limit = try (operation.data ?? .null)["previewLimit"].decode(Int?.self) {
+                    value = try fixtureAppleScanPreview(snapshot, limit: limit)
+                } else {
+                    value = try .from(snapshot)
+                }
             case "releaseAllStagedImages", "releaseStagedImage": value = .null
             case "authenticateProtected":
                 let challenge = try #require(operation.data?["challenge"]).decode(ProtectedChallenge.self)
@@ -62,11 +49,57 @@ import Testing
     func ready(_ runtime: RustRuntime) async throws {
         try await run(runtime, ["type": .string("initialize"), "scope": .string(asset.key.scope)])
         try await run(runtime, ["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
-        writes = 0
         try await run(runtime, [
             "type": .string("sceneChanged"), "subsystem": .string("protected"), "sceneID": .string(Self.scene),
             "phase": .string("active"),
         ])
+    }
+
+    func protect(_ root: URL) async throws -> PhotoTile {
+        let runtime = try RustRuntime(root: root)
+        try await ready(runtime)
+        let query = try await runtime.query
+        let spec = BrowserOptions(filter: .all, query: "PRIVATE", sort: .newest)
+        let sections = try await query.sections(.init(grouping: .all, limit: 1, spec: spec))
+        let cursor = try #require(sections.sections.first?.start)
+        let page = try await query.page(.init(anchor: cursor, grouping: .all, limit: 10, skip: 0, spec: spec))
+        let tile = try #require(page.tiles.first)
+        let detail = try await query.photoDetail(.init(id: tile.id))
+        #expect(detail.members.first?.key == asset.key)
+        try executeFixtureSQL(root, #"""
+        INSERT INTO models VALUES('fixture','{"dimensions":2}',1,1);
+        INSERT INTO generations VALUES(1,'fixture','{}',100,'ready',NULL);
+        INSERT INTO shards VALUES(1,1,'ready');
+        INSERT INTO jobs SELECT pk,1,analysis_id,revision,'done',1,NULL FROM asset WHERE analysis_id IS NOT NULL;
+        INSERT INTO index_vectors SELECT id,1,1.0,X'0100' FROM jobs WHERE generation=1;
+        """#)
+        let hits = try await query.semanticHits(.init(limit: 10, modelKey: "fixture", vector: [1, 0]))
+        #expect(hits.map(\.asset) == [asset.key])
+        try await authenticate(runtime, purpose: .protect)
+        try await run(runtime, [
+            "type": .string("protectPhotos"), "keys": .from([asset.key]),
+            "operationID": .string("33333333-3333-4333-8333-333333333333"),
+            "grantID": .string(Self.challenge),
+        ])
+        try await expectHidden(query, tile)
+        return tile
+    }
+
+    func expectHidden(_ query: LibraryQuery, _ tile: PhotoTile) async throws {
+        for text in ["", "PRIVATE"] {
+            let spec = BrowserOptions(filter: .all, query: text, sort: .newest)
+            let page = try await query.page(.init(anchor: tile.cursor, grouping: .all, limit: 10, skip: 0, spec: spec))
+            #expect(page.tiles.isEmpty)
+        }
+        let tiles = try await query.tiles(.init(ids: [tile.id]))
+        #expect(tiles.tiles.isEmpty)
+        let hits = try await query.semanticHits(.init(limit: 10, modelKey: "fixture", vector: [1, 0]))
+        #expect(hits.isEmpty)
+        let record = try await query.assetRecord(.init(key: asset.key))
+        #expect(record.asset == nil)
+        await #expect(throws: SuwopError.self) {
+            try await query.photoDetail(.init(id: tile.id))
+        }
     }
 
     func authenticate(_ runtime: RustRuntime, purpose: ProtectedPurpose) async throws {
@@ -78,19 +111,23 @@ import Testing
 }
 
 @Test @MainActor func protectedMembershipAndGrantRemainSeparatedAcrossActualRustABI() async throws {
-    let runtime = try RustRuntime()
-    let effects = ProtectedBridgeEffects(protected: true)
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let effects = ProtectedBridgeEffects()
+    let tile = try await effects.protect(root)
+    let runtime = try RustRuntime(root: root)
     try await effects.ready(runtime)
+    let query = try await runtime.query
+    try await effects.expectHidden(query, tile)
     let locked = try await runtime.view()
     let serialized = try JSONEncoder().encode(locked)
     #expect(!(String(data: serialized, encoding: .utf8) ?? "").contains("PRIVATE"))
     #expect(locked.protectedView.state == .locked && locked.protectedView.entries == nil)
-    #expect(locked.photos.isEmpty && locked.previewSources.isEmpty)
     try await effects.authenticate(runtime, purpose: .view)
     let open = try await runtime.view()
     #expect(open.protectedView.state == .open && open.protectedView.sceneID == ProtectedBridgeEffects.scene)
     #expect(open.protectedView.entries?.first?.asset?.name == effects.asset.name)
-    #expect(open.photos.isEmpty && open.previewSources.isEmpty)
+    try await effects.expectHidden(query, tile)
     let ordinary = try await runtime.update(.object([
         "type": .string("share"), "keys": .from([effects.asset.key]), "id": .string("ordinary"),
     ]))
@@ -98,17 +135,15 @@ import Testing
     try await effects.run(runtime, ["type": .string("lockProtectedAccess")])
     let closed = try await runtime.view()
     #expect(closed.protectedView.entries == nil && closed.protectedView.image == nil)
-    #expect(effects.writes == 0)
-    #expect(effects.journal.protectedEntries.count == 1)
+    try await effects.expectHidden(query, tile)
 }
 
 @Test @MainActor func failedOSAuthenticationCannotCreateProtectedMembershipAcrossABI() async throws {
     for outcome in [ProtectedAuthOutcome.cancelled, .unavailable, .failed] {
-        let runtime = try RustRuntime()
-        let effects = ProtectedBridgeEffects(protected: false, schema: 11)
+        let runtime = try RustRuntime(root: testCatalogRoot())
+        let effects = ProtectedBridgeEffects()
         effects.outcome = outcome
         try await effects.ready(runtime)
-        #expect(effects.journal.schemaVersion == 12)
         try await effects.authenticate(runtime, purpose: .protect)
         try await effects.run(runtime, [
             "type": .string("protectPhotos"), "keys": .from([effects.asset.key]),
@@ -116,7 +151,7 @@ import Testing
             "grantID": .string(ProtectedBridgeEffects.challenge),
         ])
         let view = try await runtime.view()
-        #expect(effects.writes == 0 && effects.journal.protectedEntries.isEmpty)
-        #expect(view.photos.count == 1 && view.protectedView.state == .locked)
+        let record = try await runtime.query.assetRecord(.init(key: effects.asset.key))
+        #expect(record.asset?.name == effects.asset.name && view.protectedView.state == .locked)
     }
 }

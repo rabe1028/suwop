@@ -102,8 +102,6 @@ impl<'a> Shell<'a> {
     ) -> Result<Value, String> {
         match operation {
             ShellOperation::Http(request) => self.http(request),
-            ShellOperation::ReadState => { self.trace.push("readState".into()); self.raw() }
-            ShellOperation::Persist(raw) => { self.trace.push("persist".into()); self.save(&serde_json::to_value(raw).map_err(|_| "persist encode")?)?; Ok(Value::Null) }
             ShellOperation::ReadStagedImage { ticket: ticket @ StagedImageTicket { authority: StagedImageAuthority::OrdinarySelected(_), .. } } => self.read(core, ticket),
             ShellOperation::PublishStagedImage { ticket: ticket @ StagedImageTicket { authority: StagedImageAuthority::OrdinarySelected(_), .. }, staged_id } => self.publish(core,ticket,staged_id),
             ShellOperation::ReleaseStagedImage { authority: StagedImageAuthorityKind::OrdinarySelected, staged_id } => {

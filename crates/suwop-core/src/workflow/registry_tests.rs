@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::Runtime;
 use crate::{
@@ -157,7 +157,7 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
-        refresh_persist_issued: false,
+        refresh_committed: false,
         records: Box::default(),
         owned_metadata: None,
         ordinary_selected: std::sync::Arc::default(),
@@ -226,7 +226,6 @@ fn copy(registry: Registry, intent: TransferIntent) -> Result<(Observed, usize),
             effects_seen += 1;
             let value = match &effect.operation {
                 ShellOperation::Workspace { .. } => json!("/fake"),
-                ShellOperation::Persist(_) => Value::Null,
                 _ => return Err("only journal and workspace effects are expected".into()),
             };
             effect

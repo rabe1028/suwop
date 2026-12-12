@@ -105,15 +105,6 @@ impl<'a> RecoveryShell<'a> {
     fn respond(&mut self, operation: &ShellOperation) -> Result<Value, String> {
         match operation {
             ShellOperation::Http(request) => self.http(request),
-            ShellOperation::ReadState => {
-                self.trace.push("readState".into());
-                self.raw()
-            }
-            ShellOperation::Persist(raw) => {
-                self.trace.push("persist".into());
-                self.save(&serde_json::to_value(raw).map_err(|_| "persist encode")?)?;
-                Ok(Value::Null)
-            }
             ShellOperation::ReleaseStagedImage {
                 authority: StagedImageAuthorityKind::ImmichLocked,
                 ..

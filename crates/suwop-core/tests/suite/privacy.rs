@@ -12,19 +12,6 @@ use suwop_core::{
     workflow::migrate,
 };
 
-fn ordinary_content_projection(model: &Model, requested: &[AssetKey]) -> (Vec<AssetKey>, String) {
-    let (keys, revision) = Suwop::ordinary_content_membership(model);
-    let keys: std::collections::BTreeSet<_> = keys.into_iter().collect();
-    (
-        requested
-            .iter()
-            .filter(|key| keys.contains(*key))
-            .cloned()
-            .collect(),
-        revision,
-    )
-}
-
 fn asset(provider: Provider, visibility: AppleVisibility) -> StoredAsset {
     StoredAsset {
         apple_visibility: visibility,
@@ -450,7 +437,6 @@ fn schema_migration_keeps_evidence_and_marks_missing_visibility_unknown()
             "externalImports",
             "immichLiveOperations",
             "immichLiveUnstartedClosures",
-            "immichLiveLegacyReconciliations",
         ] {
             old.as_object_mut().ok_or("object")?.remove(field);
         }
@@ -520,7 +506,6 @@ fn old_upload_intent_evidence_matches_fresh_visible_source_but_not_modified_orig
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
@@ -674,7 +659,8 @@ fn visibility_journal_fence_redacts_nested_state_without_hiding_counterpart()
 }
 
 #[test]
-fn compact_content_authority_matches_gallery_and_reads_fresh_generation() {
+fn compact_content_authority_matches_gallery_and_reads_fresh_generation()
+-> Result<(), Box<dyn std::error::Error>> {
     for visibility in [
         AppleVisibility::Visible,
         AppleVisibility::Hidden,
@@ -682,10 +668,23 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation() {
     ] {
         let mut model = model(state(visibility));
         let key = asset(Provider::Apple, visibility).key;
+        model.catalog.write(|tx| {
+            let scope = tx.scope(Provider::Apple, "apple")?;
+            tx.upsert_assets(
+                scope,
+                &model.state.snapshots[0].assets,
+                suwop_catalog::Upsert::Verified,
+            )?;
+            tx.set_apple_gate(true)?;
+            Ok(())
+        })?;
         for access in [ScanAccess::Full, ScanAccess::Unavailable] {
             model.state.snapshots[0].access = access;
+            model.access.grant(&model.state.snapshots[0]);
             let full = Suwop.view(&model);
-            let (keys, revision) = ordinary_content_projection(&model, std::slice::from_ref(&key));
+            let (keys, revision) =
+                Suwop::ordinary_content_membership(&model, std::slice::from_ref(&key))
+                    .ok_or("membership")?;
             assert_eq!(
                 keys.contains(&key),
                 full.ordinary_content_keys.contains(&key)
@@ -696,11 +695,14 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation() {
                 .ordinary_generation
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             assert_ne!(
-                ordinary_content_projection(&model, std::slice::from_ref(&key)).1,
+                Suwop::ordinary_content_membership(&model, std::slice::from_ref(&key))
+                    .ok_or("membership")?
+                    .1,
                 revision
             );
         }
     }
+    Ok(())
 }
 
 #[test]

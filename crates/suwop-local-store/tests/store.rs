@@ -536,7 +536,8 @@ fn background_open_failure_is_visible_in_status() -> Result {
     let mut store = Store::open(root.path())?;
     store.register(&model(), &AnalysisBudget::default())?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("ALTER TABLE pending_cleanup RENAME TO withheld_cleanup;")?;
+    let epoch: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    db.pragma_update(None, "user_version", 999)?;
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
@@ -549,9 +550,9 @@ fn background_open_failure_is_visible_in_status() -> Result {
         })
         .err()
         .as_deref(),
-        Some("Local catalog could not be opened")
+        Some("Unsupported local catalog version")
     );
-    db.execute_batch("ALTER TABLE withheld_cleanup RENAME TO pending_cleanup;")?;
+    db.pragma_update(None, "user_version", epoch)?;
     wake(root.path())?;
     wait_for_worker(&store, |status| {
         status.state == "ready" && status.error.is_none()
@@ -1497,7 +1498,6 @@ fn old_sqlite_row_migrates_once_then_versioned_read_cas_and_restart_preserve_sta
     for field in [
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
         "metadataOperations",
         "externalImports",
     ] {
@@ -1782,7 +1782,6 @@ fn amazon_v9_row(
     for field in [
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
         "metadataOperations",
         "externalImports",
     ] {

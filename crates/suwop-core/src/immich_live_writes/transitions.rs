@@ -20,10 +20,7 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
         after.immich_live_operations.len() >= before.immich_live_operations.len()
             && after
                 .immich_live_unstarted_closures
-                .starts_with(&before.immich_live_unstarted_closures)
-            && after
-                .immich_live_legacy_reconciliations
-                .starts_with(&before.immich_live_legacy_reconciliations),
+                .starts_with(&before.immich_live_unstarted_closures),
     )?;
     let mut outcome_changes = 0;
     for (old, new) in before
@@ -43,9 +40,7 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
         require(
             before.immich_live_operations.len() == after.immich_live_operations.len()
                 && before.immich_live_unstarted_closures.len()
-                    == after.immich_live_unstarted_closures.len()
-                && before.immich_live_legacy_reconciliations.len()
-                    == after.immich_live_legacy_reconciliations.len(),
+                    == after.immich_live_unstarted_closures.len(),
         )?;
     }
     for new in &after.immich_live_operations[before.immich_live_operations.len()..] {

@@ -15,8 +15,17 @@ final class LockedSessionABI {
     let token = "PRIVATE-ABI-SESSION-TOKEN"
     var serverVersion: JSONValue = .object(["major": .number(3), "minor": .number(2), "patch": .number(4)])
     var fault = Fault.none
-    var saved: SavedLibrary
-    var writes = 0
+    let root: URL
+    private let restarting: Bool
+
+    var records: [ImmichVisibilityOperation] {
+        get throws { try bridge.query.visibilityRecords() }
+    }
+
+    var writes: Int {
+        get throws { try records.count }
+    }
+
     var elevated = false
     var nativeReads = 0
     var routes: [String] = []
@@ -24,20 +33,10 @@ final class LockedSessionABI {
     var effectError: ((ShellOperation) -> String?)?
     var httpReply: ((HttpRequest) throws -> HttpResponse?)?
 
-    init() throws {
-        bridge = try CoreBridge()
-        saved = SavedLibrary(
-            appleScope: "library",
-            connection: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-            immichConnections: [
-                ImmichConnection(
-                    scope: endpoint + "#11111111-1111-4111-8111-111111111111",
-                    settings: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-                    version: Version(major: 2, minor: 0, patch: 0)
-                ),
-            ],
-            schemaVersion: 12
-        )
+    init(root: URL? = nil) throws {
+        restarting = root != nil
+        self.root = root ?? testCatalogRoot()
+        bridge = try CoreBridge(root: self.root)
     }
 
     func event(_ body: [String: JSONValue]) throws -> [EffectRequest] {
@@ -64,9 +63,14 @@ final class LockedSessionABI {
 
     func ready() throws {
         try drain(event(["type": .string("initialize"), "scope": .string("library")]))
+        if !restarting {
+            try drain(event([
+                "type": .string("configure"), "address": .string(endpoint), "key": .string("ordinary-api-key"),
+                "allowHTTP": .bool(false), "id": .string("77777777-7777-4777-8777-777777777777"), "now": .number(1),
+            ]))
+        }
         try drain(event(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]))
         #expect(try view().canTransfer)
-        writes = 0
         routes = []
         try drain(event([
             "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(scene),
@@ -81,8 +85,8 @@ final class LockedSessionABI {
         ]))
     }
 
-    func view() throws -> ViewModel {
-        try bridge.call(2).decode(ViewModel.self)
+    func view() throws -> ShellView {
+        try bridge.call(2).decode(ShellView.self)
     }
 
     private func reply(_ operation: ShellOperation) throws -> JSONValue {
@@ -91,10 +95,7 @@ final class LockedSessionABI {
         }
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState": return try .from(saved)
-        case "persist": saved = try data.decode(SavedLibrary.self)
-            writes += 1
-            return .null
+        case "saveCredential": return .null
         case "readCredential": return .string("ordinary-api-key")
         case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "library", access: .full))
         case "http": return try .from(http(data.decode(HttpRequest.self)))
@@ -203,17 +204,22 @@ final class LockedSessionABI {
     let opened = try driver.view()
     #expect(opened.immichLockedView.state == .open && opened.immichLockedView.grantID == driver.grant)
     #expect(opened.immichLockedView.entries?.first?.asset.name == "PRIVATE-LOCKED-ABI.JPG")
-    #expect(opened.photos.isEmpty && opened.previewSources.isEmpty)
+    let key = AssetKey(provider: .immich, scope: driver.endpoint + "#" + driver.owner, assetID: driver.id)
+    #expect(try driver.bridge.query.ordinaryAsset(key) == nil)
     try driver.drain(driver.event([
         "type": .string("requestImmichLockedImage"), "entryID": .string(driver.id), "grantID": .string(driver.grant),
         "requestID": .string("55555555-5555-4555-8555-555555555555"),
     ]))
     #expect(try driver.view().immichLockedView.image?.stagedID == "held-locked-raster")
-    #expect(driver.nativeReads == 1 && driver.writes == 0)
-    let encoded = try JSONEncoder().encode(driver.saved)
-    let text = try #require(String(data: encoded, encoding: .utf8))
-    for secret in [driver.password, driver.pin, driver.token, "PRIVATE-LOCKED-ABI", driver.id] {
-        #expect(!text.contains(secret))
+    #expect(try driver.nativeReads == 1 && driver.writes == 0)
+    let files = try FileManager.default.contentsOfDirectory(at: driver.root, includingPropertiesForKeys: nil)
+    let catalogFiles = files.filter { $0.lastPathComponent.hasPrefix("catalog.sqlite3") }
+    #expect(!catalogFiles.isEmpty)
+    for file in catalogFiles {
+        let bytes = try Data(contentsOf: file)
+        for secret in [driver.password, driver.pin, driver.token, "PRIVATE-LOCKED-ABI", driver.id] {
+            #expect(bytes.range(of: Data(secret.utf8)) == nil)
+        }
     }
     try driver.drain(driver.event(["type": .string("closeImmichLocked")]))
     let closed = try driver.view()
@@ -231,7 +237,9 @@ final class LockedSessionABI {
         let view = try driver.view()
         #expect(view.immichLockedView.state == .locked)
         #expect(view.immichLockedView.entries == nil && view.immichLockedView.image == nil)
-        #expect(view.photos.isEmpty && driver.nativeReads == 0 && driver.writes == 0)
+        let key = AssetKey(provider: .immich, scope: driver.endpoint + "#" + driver.owner, assetID: driver.id)
+        #expect(try driver.bridge.query.ordinaryAsset(key) == nil)
+        #expect(try driver.nativeReads == 0 && driver.writes == 0)
         #expect(!driver.routes.contains("POST search/metadata"))
         let serialized = try JSONEncoder().encode(view)
         let text = try #require(String(data: serialized, encoding: .utf8))

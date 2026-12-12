@@ -34,7 +34,7 @@ impl Reader {
             *snapshot = Arc::new(SessionSnapshot::from_model(model));
         }
     }
-    fn read(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, StoreError> {
+    pub(crate) fn read(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, StoreError> {
         let session = self
             .session
             .read()

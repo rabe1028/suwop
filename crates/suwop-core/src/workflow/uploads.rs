@@ -154,7 +154,7 @@ mod selected_read_resume_tests {
                 revisions: crate::journal_store::Revisions::default(),
                 catalog,
                 access,
-                refresh_persist_issued: false,
+                refresh_committed: false,
                 records: Box::default(),
                 owned_metadata: None,
                 ordinary_selected: std::sync::Arc::default(),

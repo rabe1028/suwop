@@ -189,7 +189,6 @@ impl<'a> Shell<'a> {
     fn respond(&mut self, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::Http(r) => self.http(r),
-            ShellOperation::ReadState => Ok(self.journal.clone()),
             ShellOperation::ReadCredential { .. } => Err("unexpected pair credential read".into()),
             ShellOperation::InspectImmichLockedMediaStorage {
                 inspection:

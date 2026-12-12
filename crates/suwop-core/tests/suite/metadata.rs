@@ -243,22 +243,6 @@ impl Native {
                 .map_err(|e| e.to_string())
             }
             ShellOperation::Wait { .. } => Ok(Value::Null),
-            ShellOperation::ReadStateVersioned => {
-                Ok(json!({"revision":"fixture-only","state":self.saved}))
-            }
-            ShellOperation::Persist(state) => {
-                self.persists += 1;
-                if matches!(self.fault, Fault::Persist)
-                    && state.metadata_operations.last().is_some_and(|op| {
-                        op.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
-                    })
-                {
-                    Err("journal failed".into())
-                } else {
-                    self.saved = Some(state.clone());
-                    Ok(Value::Null)
-                }
-            }
             ShellOperation::Http(request) => {
                 assert_eq!(
                     request.headers.get("x-api-key").map(String::as_str),
@@ -852,40 +836,6 @@ impl DurableMetadataNative {
                 }
 
                 serde_json::to_value(vec![self.current.clone()]).map_err(|error| error.to_string())
-            }
-            ShellOperation::Persist(state) => {
-                if self.preflight == Some(PreflightFault::ClosureSaveFailure)
-                    && state.metadata_operations.last().is_some_and(|record| {
-                        record.outcome == suwop_core::metadata::MetadataOutcome::NotApplied
-                    })
-                {
-                    return Err("cannot prove durable no-submission".into());
-                }
-                if self.fail_final_save
-                    && state.metadata_operations.last().is_some_and(|record| {
-                        record.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
-                    })
-                {
-                    return Err("disk failure".into());
-                }
-                if let Some(previous) = &self.disk {
-                    suwop_core::metadata::validate_record_transition(
-                        &previous.metadata_operations,
-                        &state.metadata_operations,
-                    )?;
-                }
-                self.disk = Some(state.clone());
-                if self.lose_final_ack
-                    && state.metadata_operations.last().is_some_and(|record| {
-                        record.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
-                    })
-                {
-                    return Err("lost persistence acknowledgement".into());
-                }
-                Ok(Value::Null)
-            }
-            ShellOperation::ReadStateVersioned => {
-                Ok(json!({"revision":"fixture-only","state":self.disk}))
             }
             _ => Err("unexpected metadata I/O".into()),
         }
@@ -1529,7 +1479,6 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
                     assert!(core.process_event(Event::AppleChanged).is_empty());
                     serde_json::to_value(&records).map_err(|e| e.to_string())?
                 }
-                ShellOperation::Persist(state) => { disk = Some(state.clone()); Value::Null }
                 _ => return Err("observer must not trigger a stale-context post-write observation or extra write".into()),
             };
             requests.extend(

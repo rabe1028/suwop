@@ -124,7 +124,6 @@ pub(super) fn legacy(key: &AssetKey, session: &Session, outcome: &str) -> Result
     for field in [
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
         "metadataOperations",
         "externalImports",
     ] {

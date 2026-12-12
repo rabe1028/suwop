@@ -791,17 +791,6 @@ impl ArchiveShell<'_> {
                 );
                 Ok(json!(true))
             }
-            ShellOperation::Persist(state) => {
-                let path = self.directory.join("state.tmp");
-                std::fs::write(&path, serde_json::to_vec(state).map_err(|_| "persist")?)
-                    .map_err(|e| e.to_string())?;
-                std::fs::rename(path, self.directory.join("state.json"))
-                    .map_err(|e| e.to_string())?;
-                Ok(Value::Null)
-            }
-            ShellOperation::ReadState => {
-                serde_json::to_value(read_state(self.directory)?).map_err(|_| "read state".into())
-            }
             ShellOperation::AppleScan { scope, .. } => {
                 serde_json::to_value(full_snapshot(Provider::Apple, scope.clone(), now()?))
                     .map_err(|_| "scan".into())

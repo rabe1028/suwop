@@ -3,7 +3,7 @@ import SuwopShell
 import Testing
 
 @Test func currentImageSharingVerifiesTheRenderedCopyAndWaitsForNativeCompletionAcrossABI() throws {
-    let bridge = try CoreBridge()
+    let bridge = try CoreBridge(root: testCatalogRoot())
     let asset = StoredAsset(
         appleVisibility: .visible,
         key: AssetKey(provider: .apple, scope: "library", assetID: "photo"),
@@ -11,7 +11,6 @@ import Testing
         revision: "original-revision",
         resources: [PhotoResource(id: "0", name: "original.jpg", role: .image)]
     )
-    let saved = SavedLibrary(appleScope: "library", schemaVersion: 12)
     let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [asset], access: .limited)
     func update(_ event: [String: JSONValue]) throws -> [EffectRequest] {
         try bridge.call(0, input: .object(event)).decode([EffectRequest].self)
@@ -21,12 +20,9 @@ import Testing
             "id": .number(Double(request.id)), "response": .object(["value": value, "error": .null]),
         ])).decode([EffectRequest].self)
     }
-    let read = try #require(update(["type": .string("initialize"), "scope": .string("library")]).first)
-    let persist = try #require(resolve(read, value: .from(saved)).first)
-    _ = try resolve(persist, value: .null)
+    try bridge.initializeCatalog()
     let scan = try #require(update(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)]).first)
-    let scanned = try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
-    _ = try resolve(scanned, value: .null)
+    try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
     let workspace = try #require(update([
         "type": .string("shareCurrentImage"), "key": .from(asset.key),
         "id": .string("11111111-1111-4111-8111-111111111111"),
@@ -54,13 +50,13 @@ import Testing
     #expect(presentation.sourceKeys == [asset.key])
     let files = presentation.files
     #expect(files.first?.name == "original-current.png")
-    #expect(try bridge.call(2).decode(ViewModel.self).busy)
+    #expect(try bridge.call(2).decode(ShellView.self).busy)
     let cleanup = try #require(resolve(share, value: .bool(false)).first)
     #expect(cleanup.effect["Io"]?.type == "cleanup")
     _ = try resolve(cleanup, value: .null)
-    let view = try bridge.call(2).decode(ViewModel.self)
+    let view = try bridge.call(2).decode(ShellView.self)
     #expect(!view.busy && view.error == nil)
-    #expect(view.state.receipts.isEmpty && view.photos.count == 1)
+    #expect(try !bridge.query.hasReceipts() && bridge.query.singleDetail().members.count == 1)
 }
 
 #if canImport(ImageIO)

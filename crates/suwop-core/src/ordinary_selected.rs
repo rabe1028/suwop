@@ -277,7 +277,12 @@ pub(crate) fn finish_refresh(
     use crate::app::{Gate, PersistenceUncertainty};
 
     let owns = model.ordinary_selected.active_refresh == Some(refresh_id);
+    let security_changed = model
+        .catalog
+        .read(crate::journal_store::live_revision)
+        .map_or(true, |revision| Some(revision) != origin.revision);
     let admitted = owns
+        && !security_changed
         && model
             .ordinary_generation
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -285,12 +290,7 @@ pub(crate) fn finish_refresh(
         && origin.accepts(model, &result)
         && !model.write_gate().blocks(Gate::OrdinarySelected);
     if !admitted {
-        if result.refresh_persist_issued
-            && model
-                .catalog
-                .read(crate::journal_store::live_revision)
-                .map_or(true, |r| Some(r) != origin.revision)
-        {
+        if result.refresh_committed && security_changed {
             model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, true);
         }
         if owns {

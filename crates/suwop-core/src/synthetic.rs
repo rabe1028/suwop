@@ -439,23 +439,7 @@ fn live_history(state: &mut SavedLibrary) -> Result<(), String> {
             albums: vec![],
         },
     ];
-    let mut record = live::LegacyReconciliation {
-        format_version: 1,
-        id: id(23),
-        parent: a.key.clone(),
-        legacy: vec![live::LegacyRef {
-            operation_id: legacy.id.clone(),
-            record_digest: live::legacy_record_digest(&legacy)?,
-            acknowledged_observation: legacy.observation,
-            acknowledged_albums: legacy.album_membership_observation,
-            acknowledged_selected: None,
-        }],
-        confirmed_graph: graph.clone(),
-        digest: String::new(),
-    };
-    record.digest = live::reconciliation_digest(&record)?;
     state.immich_visibility_operations.push(legacy);
-    state.immich_live_legacy_reconciliations.push(record);
     live_batch(state, parent, child, graph)
 }
 

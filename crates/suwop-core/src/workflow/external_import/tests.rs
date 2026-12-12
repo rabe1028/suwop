@@ -11,7 +11,7 @@ fn runtime(ctx: &Context) -> Runtime<'_> {
         revisions: crate::journal_store::Revisions::default(),
         catalog: crate::session::temporary_catalog(),
         access: crate::session::SessionAccess::default(),
-        refresh_persist_issued: false,
+        refresh_committed: false,
         records: Box::default(),
         owned_metadata: None,
         ordinary_selected: std::sync::Arc::default(),

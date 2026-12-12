@@ -7,6 +7,28 @@ use crate::{
 /// An account-bound opaque status for a result whose destination has not yet
 /// entered the ordinary catalog. Never exposes resource names, hashes or IDs.
 pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice> {
+    notices_for(model, |key| ordinary.contains(key))
+}
+
+pub(crate) fn current_notices(model: &Model) -> Vec<ImportNotice> {
+    let session = crate::session::SessionSnapshot::from_model(model);
+    notices_for(model, |key| {
+        session.ready
+            && session.roster.iter().any(|(provider, scope, access)| {
+                *provider == key.provider
+                    && scope == &key.scope
+                    && *access != crate::domain::ScanAccess::Unavailable
+            })
+            && model
+                .catalog
+                .read(|tx| {
+                    Ok(tx.visible_id(key, session.apple_ok)?.is_some()
+                        && tx.asset(key)?.is_some_and(|a| a.content_visible()))
+                })
+                .unwrap_or(false)
+    })
+}
+fn notices_for(model: &Model, visible: impl Fn(&AssetKey) -> bool) -> Vec<ImportNotice> {
     let scope = model.roster().apple_scope;
     let can_inspect = !model.write_gate().blocks(Gate::LibraryWorkflow);
     crate::journal_store::imports(model)
@@ -21,14 +43,15 @@ pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice>
                 Provider::Amazon => false,
             };
             current
-                && record.source_keys.iter().all(|k| ordinary.contains(k))
-                && !record.destination_keys.iter().all(|k| ordinary.contains(k))
+                && record.source_keys.iter().all(&visible)
+                && !record.destination_keys.iter().all(&visible)
                 && record.destination_keys.iter().all(|key| {
+                    let present = visible(key);
                     model
                         .catalog
                         .read(|tx| {
                             Ok(tx.fences(std::slice::from_ref(key))?.is_empty()
-                                && (tx.asset(key)?.is_none() || ordinary.contains(key)))
+                                && (tx.asset(key)?.is_none() || present))
                         })
                         .unwrap_or(false)
                 })

@@ -136,6 +136,20 @@ impl Store {
             return Err("Embedding request limit must be 1..32".into());
         }
         let model = self.model(key)?;
+        if let Some(catalog) = &self.catalog {
+            return Ok(catalog
+                .read(|tx| tx.pending_embeddings(key, limit))
+                .map_err(error)?
+                .into_iter()
+                .map(|(id, generation, asset)| EmbeddingJob {
+                    id: id.to_string(),
+                    model_key: key.into(),
+                    generation,
+                    model: model.clone(),
+                    asset,
+                })
+                .collect());
+        }
         let rows: u32 = self.db.query_row("SELECT g.batch_rows FROM models m JOIN generations g ON g.id=m.latest WHERE m.id=?1",[key],|r|r.get(0)).map_err(error)?;
         let limit = limit.min(rows);
         let mut query = self.db.prepare("SELECT j.id,j.generation,a.json FROM jobs j JOIN assets a ON a.id=j.asset AND a.revision=j.revision JOIN models m ON m.latest=j.generation JOIN generations g ON g.id=j.generation WHERE m.id=?1 AND j.state='awaiting' AND g.state='building' ORDER BY j.id LIMIT ?2").map_err(error)?;

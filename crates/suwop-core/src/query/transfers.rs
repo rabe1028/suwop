@@ -2,6 +2,7 @@ use super::{
     AssetKey, Provider, ReadTx, Result, SessionSnapshot, StoreError, TransferIntent, TransferPhase,
     TransferReceipt, bounded, library,
 };
+pub use crate::transfer_presentation::TransferTarget;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +61,7 @@ pub struct JournalPage {
 pub struct JournalEntry {
     pub ordinal: i64,
     pub record: HistoryRecord,
+    pub photos_handoff: Option<bool>,
 }
 impl TransferTargets {
     pub fn read(
@@ -176,7 +178,7 @@ use crate::{
     editing::PendingEditPaste,
     external_import::ImportJournal,
     immich::{PendingUpload, UploadIntent},
-    immich_live_writes::{Batch, LegacyReconciliation, UnstartedClosure},
+    immich_live_writes::{Batch, UnstartedClosure},
     immich_visibility::ImmichVisibilityOperation,
     metadata::MetadataRecord,
     trash::{AppleTrashOperation, TrashOperation},
@@ -200,9 +202,13 @@ macro_rules! histories {
                 match self.family {
                     $(HistoryFamily::$name => {
                         for (ordinal, value) in tx.history::<$record>(self.after, self.limit)? {
-                            let record = HistoryRecord::$name(Box::new(value));
-                            if record.visible(tx, s)? {
-                                out.push(JournalEntry { ordinal, record });
+                            let mut record = HistoryRecord::$name(Box::new(value));
+                            if record.present(tx, s)? {
+                                let photos_handoff = match &record {
+                                HistoryRecord::AppleVisibility(row) => Some(row.summary().photos_handoff),
+                                _ => None,
+                            };
+                            out.push(JournalEntry { ordinal, record, photos_handoff });
                             }
                         }
                     }),+
@@ -217,7 +223,6 @@ histories!(
     Metadata(MetadataRecord),
     Live(Batch),
     Closure(UnstartedClosure),
-    Reconciliation(LegacyReconciliation),
     Amazon(UploadRecord),
     ImmichVisibility(ImmichVisibilityOperation),
     AppleVisibility(AppleVisibilityOperation),
@@ -227,11 +232,36 @@ histories!(
     Trash(TrashOperation),
     AppleTrash(AppleTrashOperation)
 );
+fn protected(tx: &ReadTx<'_>, key: &AssetKey) -> Result<bool> {
+    Ok(tx
+        .fences(std::slice::from_ref(key))?
+        .iter()
+        .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::AppProtected))
+}
 impl HistoryRecord {
-    fn visible(&self, tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<bool> {
+    fn present(&mut self, tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<bool> {
         let visible = |key: &AssetKey| tx.visible_id(key, s.apple_ok).map(|id| id.is_some());
         match self {
-            Self::AppleTrash(_) | Self::AppleVisibility(_) => Ok(s.apple_ok),
+            Self::AppleTrash(row) => {
+                for asset in &mut row.assets {
+                    if protected(tx, &asset.key)? {
+                        return Ok(false);
+                    }
+                    if !s.apple_ok || !visible(&asset.key)? {
+                        asset.apple_visibility = crate::domain::AppleVisibility::Unknown;
+                        crate::privacy::redact_details(asset);
+                    }
+                }
+                Ok(true)
+            }
+            Self::AppleVisibility(row) => {
+                for target in &row.targets {
+                    if protected(tx, &target.key)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             Self::Metadata(m) => {
                 for key in &m.keys {
                     if !visible(key)? {

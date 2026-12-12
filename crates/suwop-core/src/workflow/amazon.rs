@@ -198,7 +198,6 @@ impl Runtime<'_> {
         if warning.is_err() {
             self.invalidate_amazon_scope(&scope);
         }
-        self.persist().await?;
         if let Some(warning) = warning? {
             return Err(warning);
         }

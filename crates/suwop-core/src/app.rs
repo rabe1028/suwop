@@ -47,8 +47,6 @@ pub struct SavedLibrary {
     #[serde(default)]
     pub immich_live_unstarted_closures: Vec<crate::immich_live_writes::UnstartedClosure>,
     #[serde(default)]
-    pub immich_live_legacy_reconciliations: Vec<crate::immich_live_writes::LegacyReconciliation>,
-    #[serde(default)]
     pub amazon_connection: Option<crate::amazon::Connection>,
     #[serde(default)]
     pub amazon_connections: Vec<crate::amazon::Connection>,
@@ -56,11 +54,6 @@ pub struct SavedLibrary {
     pub immich_connections: Vec<crate::connections::ImmichConnection>,
     #[serde(default)]
     pub connection_names: Vec<crate::connections::ConnectionName>,
-    /// Credential references that migration detached from the saved state and
-    /// that initialize removes once, best effort.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "swift-schema", schemars(skip))]
-    pub retired_credentials: Vec<String>,
     #[serde(default)]
     pub amazon_uploads: Vec<crate::amazon::UploadRecord>,
     #[serde(default)]
@@ -351,17 +344,8 @@ pub enum ShellOperation {
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleEditInspect { asset: crate::domain::StoredAsset },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    ReadState,
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    ReadStateVersioned,
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ConfirmImmichLivePlacement {
         prompt: crate::immich_live_writes::LivePlacementPrompt,
-    },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    PersistIfCurrent {
-        revision: String,
-        state: Box<SavedLibrary>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     RandomId,
@@ -394,8 +378,6 @@ pub enum ShellOperation {
     ConfirmForgetUploadIntent {
         prompt: crate::immich::UploadIntentForgetPrompt,
     },
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
-    Persist(SavedLibrary),
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     ReadCredential { account: String },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
@@ -1527,6 +1509,108 @@ pub struct ViewModel {
     pub pending_apple_count: usize,
     pub move_blockers: std::collections::BTreeMap<String, Vec<String>>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ShellView {
+    pub browser: crate::browser::BrowserOptions,
+    pub library_readiness: LibraryReadiness,
+    pub content_change_independent_providers: Vec<crate::domain::Provider>,
+    pub import_notices: Vec<crate::external_import::ImportNotice>,
+    pub live_placement_cleanup: Option<crate::immich_live_writes::LivePlacementCleanup>,
+    pub ordinary_live_progress:
+        Option<crate::immich_live_writes::ordinary_runtime::OrdinaryLiveReadProgress>,
+    pub live_keep_prompt: Option<crate::immich_live_writes::LiveKeepPrompt>,
+    pub live_placement_prompt: Option<crate::immich_live_writes::LivePlacementPrompt>,
+    pub immich_live_resources: Option<crate::immich_live_resources::ImmichLiveResourcesView>,
+    pub immich_archive_view: crate::immich_archive::ImmichArchiveView,
+    pub private_content_revision: String,
+    pub immich_visibility_view: crate::immich_visibility::ImmichVisibilityView,
+    pub immich_locked_view: crate::immich_locked::ImmichLockedView,
+    pub protected_view: crate::protection::ProtectedView,
+    pub remote_version: Option<crate::immich::Version>,
+    pub apple_scan_preview: bool,
+    pub busy: bool,
+    pub status: String,
+    pub error: Option<String>,
+    pub server_version: Option<String>,
+    pub can_transfer: bool,
+    pub schema_version: u32,
+    pub apple_scope: String,
+    pub connection: Option<ConnectionSettings>,
+    pub immich_connections: Vec<crate::connections::ImmichConnection>,
+    pub amazon_connection: Option<crate::amazon::Connection>,
+    pub amazon_connections: Vec<crate::amazon::Connection>,
+    pub connection_names: Vec<crate::connections::ConnectionName>,
+    pub edit_clipboard: Option<crate::editing::EditClipboard>,
+}
+
+impl Suwop {
+    #[must_use]
+    pub fn shell_view(model: &Model) -> ShellView {
+        let roster = model.roster();
+        let (status, error) = public_messages(model);
+        let edit_clipboard = model
+            .catalog
+            .read(|tx| {
+                Ok(tx
+                    .kv::<crate::editing::EditClipboard>("edit.clipboard")?
+                    .map(|r| r.value))
+            })
+            .ok()
+            .flatten()
+            .and_then(|mut clipboard| {
+                if let Some(key) = &clipboard.source_key
+                    && (model.protected(key) || model.protection.denied.contains(key))
+                {
+                    return None;
+                }
+                if clipboard.source_key.as_ref().is_none_or(|key| {
+                    Self::ordinary_content_membership(model, std::slice::from_ref(key))
+                        .is_none_or(|(keys, _)| keys.is_empty())
+                }) {
+                    clipboard.source_name = "非公開の写真".into();
+                }
+                Some(clipboard)
+            });
+        ShellView {
+            browser: model.browser.clone(),
+            schema_version: model.state.schema_version,
+            edit_clipboard,
+            private_content_revision: ordinary_revision(
+                model.session.as_ref().map(|s| s.scope.as_str()),
+                model
+                    .ordinary_generation
+                    .load(std::sync::atomic::Ordering::SeqCst),
+            ),
+            status,
+            error,
+            can_transfer: can_transfer(model),
+            import_notices: crate::external_import::history::current_notices(model),
+            apple_scope: roster.apple_scope,
+            connection: roster.connection,
+            immich_connections: roster.immich_connections,
+            amazon_connection: roster.amazon_connection,
+            amazon_connections: roster.amazon_connections,
+            connection_names: roster.connection_names,
+            library_readiness: library_readiness(model),
+            content_change_independent_providers: vec![crate::domain::Provider::Immich],
+            live_placement_cleanup: crate::immich_live_writes::runtime::cleanup(model),
+            ordinary_live_progress: crate::immich_live_writes::ordinary_runtime::progress(model),
+            live_keep_prompt: crate::immich_live_writes::runtime::recovery::prompt(model),
+            live_placement_prompt: crate::immich_live_writes::runtime::prompt(model),
+            immich_live_resources: crate::immich_live_resources::view(model),
+            immich_archive_view: crate::immich_archive::view(model),
+            immich_visibility_view: crate::immich_visibility::view(model),
+            immich_locked_view: crate::immich_locked::view(model),
+            protected_view: crate::protection::view(model),
+            remote_version: model.session.as_ref().map(|s| s.version.clone()),
+            apple_scan_preview: model.current_apple_scan_preview().is_some(),
+            busy: model.busy,
+            server_version: model.session.as_ref().map(|s| s.version.description()),
+        }
+    }
+}
 #[derive(Debug, Default)]
 pub struct Suwop;
 impl crux_core::App for Suwop {
@@ -1594,11 +1678,39 @@ impl Suwop {
     /// Ordinary membership has no clock-dependent grants. Native callers still
     /// validate their presentation context before and after every read.
     #[must_use]
-    pub fn ordinary_content_membership(model: &Model) -> (Vec<crate::domain::AssetKey>, String) {
-        let public = crate::privacy::PublishedLibrary::from_canonical(
-            &crate::protection::ordinary_state_view(model),
-        );
-        ordinary_projection(model, &public)
+    pub fn ordinary_content_membership(
+        model: &Model,
+        requested: &[crate::domain::AssetKey],
+    ) -> Option<(Vec<crate::domain::AssetKey>, String)> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let generation = model.ordinary_generation.load(SeqCst);
+        let session = crate::session::SessionSnapshot::from_model(model);
+        let keys = model
+            .catalog
+            .read(|tx| {
+                let mut allowed = Vec::new();
+                for key in requested {
+                    if session.ready
+                        && session.roster.iter().any(|(provider, scope, access)| {
+                            *provider == key.provider
+                                && *scope == key.scope
+                                && *access != ScanAccess::Unavailable
+                        })
+                        && tx.visible_id(key, session.apple_ok)?.is_some()
+                        && tx.asset(key)?.is_some_and(|asset| asset.content_visible())
+                    {
+                        allowed.push(key.clone());
+                    }
+                }
+                Ok(allowed)
+            })
+            .ok()?;
+        (model.ordinary_generation.load(SeqCst) == generation).then(|| {
+            (
+                keys,
+                ordinary_revision(model.session.as_ref().map(|s| s.scope.as_str()), generation),
+            )
+        })
     }
 
     fn update_after_capture(event: Event, model: &mut Model) -> Command<Effect, Event> {

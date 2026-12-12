@@ -229,26 +229,6 @@ impl Shell {
                 }
                 Ok(json!(self.confirm))
             }
-            ShellOperation::Persist(state) => {
-                self.persists += 1;
-                let value = serde_json::to_value(state).map_err(|e| e.to_string())?;
-                if self.fail_persist == Some(self.persists) {
-                    if self.faults.after_write {
-                        self.disk = Some(value);
-                    }
-                    Err("persist unavailable".into())
-                } else {
-                    self.disk = Some(value);
-                    Ok(Value::Null)
-                }
-            }
-            ShellOperation::ReadState => {
-                if self.faults.read_fail {
-                    Err("read unavailable".into())
-                } else {
-                    self.disk.clone().ok_or("missing".into())
-                }
-            }
             ShellOperation::AppleScan { scope, .. } => Ok(
                 json!({"provider":"apple","scope":scope,"access":"full","assets":[],"scannedAt":1}),
             ),
@@ -510,7 +490,6 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
@@ -535,7 +514,6 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
@@ -780,7 +758,7 @@ fn indeterminate_intent_disables_hint_until_exact_state_recovery() -> Result<(),
         .find(|h| h.key == key())
         .ok_or("recovered hint")?;
     assert_eq!(hint.to, Some(ImmichArchiveDestination::Archive));
-    assert_eq!(s.persists, 2);
+    assert_eq!(s.persists, 1);
     assert_eq!(s.writes, 0);
     Ok(())
 }

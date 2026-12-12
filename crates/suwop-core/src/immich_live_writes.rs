@@ -34,10 +34,7 @@ mod tests;
 pub(crate) mod transitions;
 pub(crate) mod validate;
 
-pub use digest::{
-    closure_digest, intent_digest, legacy_record_digest, post_digest, reconciliation_digest,
-    retired_outcomes_digest,
-};
+pub use digest::{closure_digest, intent_digest, post_digest, retired_outcomes_digest};
 pub(crate) use holds::held_keys;
 #[cfg(test)]
 pub(crate) use holds::security_differs;
@@ -319,32 +316,6 @@ pub struct UnstartedClosure {
     pub current_graph: Vec<ResourceObservation>,
     pub digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LegacyRef {
-    pub operation_id: String,
-    /// Binds the entire legacy record as it was acknowledged. Mutable later
-    /// Inspect results do not retroactively corrupt this historical evidence.
-    pub record_digest: String,
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
-    pub acknowledged_observation: Option<crate::immich_visibility::ImmichVisibility>,
-    pub acknowledged_albums: crate::immich_visibility::AlbumMembershipObservation,
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
-    pub acknowledged_selected: Option<crate::immich_visibility::SelectedVisibilityObservation>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LegacyReconciliation {
-    pub format_version: u32,
-    pub id: String,
-    pub parent: AssetKey,
-    pub legacy: Vec<LegacyRef>,
-    pub confirmed_graph: Vec<ResourceObservation>,
-    pub digest: String,
-}
-
 fn require(condition: bool) -> Validation {
     if condition {
         Ok(())

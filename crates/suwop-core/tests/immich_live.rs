@@ -62,7 +62,6 @@ fn real_immich_upload_gps_list_download_stack_sidecar_and_trash() -> Result<(), 
                     std::thread::sleep(Duration::from_millis(u64::from(milliseconds)));
                     Ok(Value::Null)
                 }
-                ShellOperation::Persist(_) => Ok(Value::Null),
                 ShellOperation::ConfirmTrash { .. } => Ok(json!(true)),
                 _ => Err("unexpected non-HTTP effect".into()),
             };

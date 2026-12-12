@@ -73,5 +73,4 @@ pub(crate) fn held_keys(state: &SavedLibrary) -> BTreeSet<AssetKey> {
 pub(crate) fn security_differs(before: &SavedLibrary, after: &SavedLibrary) -> bool {
     before.immich_live_operations != after.immich_live_operations
         || before.immich_live_unstarted_closures != after.immich_live_unstarted_closures
-        || before.immich_live_legacy_reconciliations != after.immich_live_legacy_reconciliations
 }

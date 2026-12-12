@@ -5,9 +5,8 @@ use serde_json::{Value, json};
 use std::{
     hint::black_box,
     mem::size_of_val,
-    path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse},
@@ -16,16 +15,8 @@ use suwop_core::{
     },
     immich_live_writes::CURRENT_SCHEMA_VERSION,
 };
-use suwop_local_store::Store;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn reply(request: &mut Request<ShellOperation>, value: Value) -> Result<()> {
     request.resolve(ShellResponse {
@@ -74,42 +65,25 @@ fn export_value(asset: &StoredAsset, i: usize) -> Result<Value> {
     })?)
 }
 
-fn persist_effect(
-    request: &Request<ShellOperation>,
-    store: &mut Store,
-    i: usize,
-) -> Result<[Duration; 2]> {
-    let ShellOperation::Persist(state) = &request.operation else {
-        return Err("expected persist request".into());
-    };
-    assert!(state.snapshots[0].assets[i].fingerprints_complete());
-    let start = Instant::now();
-    drop(black_box(serde_json::to_vec(&request.operation)?));
-    let encode = start.elapsed();
-    let start = Instant::now();
-    store.persist(state)?;
-    Ok([encode, start.elapsed()])
-}
-
 fn views(
     app: &ProjectionApp,
     query: &Query,
     model: &Model,
-    assets: usize,
+    _assets: usize,
 ) -> Result<[Duration; 2]> {
     let start = Instant::now();
     let library = black_box(app.view(model));
     let library_time = start.elapsed();
-    assert!(matches!(library, Projection::Library(ref view) if view.photos.len() == assets));
+    assert!(matches!(library, Projection::Library(_)));
     drop(library);
 
-    *query.lock().map_err(|_| "query lock")? = Some(Selection::Compact);
+    *query.lock().map_err(|_| "query lock")? = Some(Selection::Progress);
     let start = Instant::now();
-    let compact = black_box(app.view(model));
-    let compact_time = start.elapsed();
-    assert!(matches!(compact, Projection::Compact(ref view) if view.assets.len() == assets));
+    let progress = black_box(app.view(model));
+    let progress_time = start.elapsed();
+    assert!(matches!(progress, Projection::Progress { .. }));
     *query.lock().map_err(|_| "query lock")? = None;
-    Ok([library_time, compact_time])
+    Ok([library_time, progress_time])
 }
 
 fn fixture(assets: u32, indexed: usize) -> Model {
@@ -135,7 +109,7 @@ fn print_medians(
     indexed: usize,
     bytes: usize,
     first_export: Duration,
-    samples: &[[Duration; 8]],
+    samples: &[[Duration; 6]],
 ) {
     print!(
         "{assets},{indexed},{bytes},{:.4}",
@@ -149,7 +123,7 @@ fn print_medians(
     println!();
 }
 
-fn measure(assets: u32, indexed: u32, store: &mut Store) -> Result<()> {
+fn measure(assets: u32, indexed: u32) -> Result<()> {
     const SAMPLES: u32 = 5;
     const STRIDE: u32 = 20;
     let indexed = usize::try_from(indexed)?;
@@ -157,7 +131,6 @@ fn measure(assets: u32, indexed: u32, store: &mut Store) -> Result<()> {
     let assets = usize::try_from(assets)?;
     let query = Arc::new(Mutex::new(None));
     let app = ProjectionApp::new(Arc::clone(&query));
-    store.persist(&model.state)?;
 
     let mut command = app.update(Event::Index { id: "cost".into() }, &mut model);
     let Some(Effect::Io(mut workspace)) = command.effects().next() else {
@@ -204,13 +177,6 @@ fn measure(assets: u32, indexed: u32, store: &mut Store) -> Result<()> {
             between += start.elapsed();
             continue;
         }
-        let Some(Effect::Io(mut persist)) = command.effects().next() else {
-            return Err("missing persist request".into());
-        };
-        let prepare = start.elapsed();
-        let [encode, sqlite] = persist_effect(&persist, store, i)?;
-        let start = Instant::now();
-        reply(&mut persist, Value::Null)?;
         let progress = command.events().next().ok_or("missing full progress")?;
         let publish = start.elapsed();
         let Event::Progress {
@@ -230,7 +196,7 @@ fn measure(assets: u32, indexed: u32, store: &mut Store) -> Result<()> {
         drop(black_box(checkpoint_command));
         assert!(model.fetch_status.is_none());
         assert!(model.state.snapshots[0].assets[i].fingerprints_complete());
-        let [library_time, compact_time] = views(&app, &query, &model, assets)?;
+        let [library_time, progress_time] = views(&app, &query, &model, assets)?;
         count = command
             .events()
             .next()
@@ -241,11 +207,9 @@ fn measure(assets: u32, indexed: u32, store: &mut Store) -> Result<()> {
                 std::mem::take(&mut count_time) / STRIDE,
                 std::mem::take(&mut between) / (STRIDE - 1),
                 reducer_time,
-                prepare + publish,
-                encode,
-                sqlite,
+                publish,
                 library_time,
-                compact_time,
+                progress_time,
             ]);
         } else {
             count_time = Duration::ZERO;
@@ -262,7 +226,7 @@ fn measure(assets: u32, indexed: u32, store: &mut Store) -> Result<()> {
 fn index_checkpoint_cost() -> Result<()> {
     assert!(!black_box(cfg!(debug_assertions)), "run with --release");
     println!(
-        "assets,preindexed,heap_bytes_per_clone,first_export_ms,count_ms,between_saves_ms,reducer_ms,checkpoint_bookends_ms,persist_encode_ms,sqlite_ms,library_ms,compact_ms"
+        "assets,preindexed,heap_bytes_per_clone,first_export_ms,count_ms,between_saves_ms,reducer_ms,checkpoint_bookends_ms,library_ms,progress_ms"
     );
     let filter = std::env::var("SUWOP_INDEX_COST_ASSETS")
         .ok()
@@ -284,14 +248,7 @@ fn index_checkpoint_cost() -> Result<()> {
         {
             continue;
         }
-        let path = std::env::temp_dir().join(format!(
-            "suwop-index-cost-{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        ));
-        std::fs::create_dir(&path)?;
-        let scratch = Scratch(path);
-        measure(assets, indexed, &mut Store::open(&scratch.0)?)?;
+        measure(assets, indexed)?;
     }
     Ok(())
 }

@@ -139,6 +139,29 @@ pub(crate) fn load(db: &Connection, pk: i64) -> Result<StoredAsset> {
     Ok(a)
 }
 impl ReadTx<'_> {
+    pub fn pending_embeddings(
+        &self,
+        model: &str,
+        limit: u32,
+    ) -> Result<Vec<(i64, i64, StoredAsset)>> {
+        if !(1..=32).contains(&limit) {
+            return Err(StoreError::Invalid);
+        }
+        let mut query=self.db.prepare("SELECT j.id,j.generation,a.pk FROM jobs j
+            JOIN asset a ON a.analysis_id=j.asset AND a.revision=j.revision
+            JOIN models m ON m.latest=j.generation JOIN generations g ON g.id=j.generation
+            WHERE m.id=?1 AND j.state='awaiting' AND g.state='building'
+            ORDER BY j.id LIMIT MIN(?2,(SELECT g.batch_rows FROM models m JOIN generations g ON g.id=m.latest WHERE m.id=?1))")?;
+        query
+            .query_map(params![model, limit], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .map(|row| {
+                let (id, generation, pk) = row?;
+                Ok((id, generation, load(self.db, pk)?))
+            })
+            .collect()
+    }
     pub fn asset(&self, key: &AssetKey) -> Result<Option<StoredAsset>> {
         lookup(self.db, key)?
             .map(|pk| load(self.db, pk))

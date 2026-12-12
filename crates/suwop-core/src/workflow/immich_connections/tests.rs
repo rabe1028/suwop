@@ -131,8 +131,6 @@ struct Fake {
     apple_assets: Vec<crate::domain::StoredAsset>,
     favorites: BTreeSet<String>,
     listed_owner: Option<&'static str>,
-    persisted: Vec<SavedLibrary>,
-    stored: Option<Value>,
     generation: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
@@ -151,16 +149,6 @@ impl Fake {
                 self.effects.push(format!("remove:{account}"));
                 if self.faults.contains(&Fault::RemoveFails) {
                     Err("keychain unavailable".into())
-                } else {
-                    Ok(Value::Null)
-                }
-            }
-            ShellOperation::ReadState => Ok(self.stored.clone().unwrap_or(Value::Null)),
-            ShellOperation::Persist(state) => {
-                self.persisted.push(state.clone());
-                self.effects.push("persist".into());
-                if self.faults.contains(&Fault::Save) {
-                    Err("save failed".into())
                 } else {
                     Ok(Value::Null)
                 }
@@ -1180,8 +1168,7 @@ fn a_newly_added_account_is_unavailable_until_its_listing_succeeds() -> Result<(
         faults: BTreeSet::from([Fault::ListingB]),
         ..Fake::default()
     };
-    run(state(), add(b.settings, "key-b"), &mut fake)?;
-    let first = fake.persisted.first().ok_or("no save")?;
+    let first = run(state(), add(b.settings, "key-b"), &mut fake)?.state;
     let snapshot = first
         .snapshots
         .iter()
@@ -1189,79 +1176,5 @@ fn a_newly_added_account_is_unavailable_until_its_listing_succeeds() -> Result<(
         .ok_or("placeholder")?;
     assert_eq!(snapshot.access, ScanAccess::Unavailable);
     assert_eq!(snapshot.assets.len(), 0);
-    Ok(())
-}
-
-fn v11_with_immich_connection() -> Result<Value, String> {
-    let mut raw = serde_json::to_value(state()).map_err(|e| e.to_string())?;
-    raw["schemaVersion"] = json!(11);
-    let object = raw.as_object_mut().ok_or("object")?;
-    for field in ["immichConnections", "amazonConnections", "connectionNames"] {
-        object.remove(field);
-    }
-    Ok(raw)
-}
-
-#[test]
-fn initializing_a_v11_catalog_removes_the_detached_immich_credential_once() -> Result<(), String> {
-    let mut fake = Fake {
-        stored: Some(v11_with_immich_connection()?),
-        ..Fake::default()
-    };
-    let output = run(
-        SavedLibrary::default(),
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-        &mut fake,
-    )?;
-    assert!(output.error.is_none(), "{:?}", output.error);
-    assert_eq!(
-        fake.effects.iter().filter(|e| *e == "remove:key-a").count(),
-        1
-    );
-    assert!(output.state.connection.is_none());
-    assert_eq!(output.state.retired_credentials, Vec::<String>::new());
-    let saved = fake.persisted.last().ok_or("no save")?;
-    assert_eq!(saved.retired_credentials, Vec::<String>::new());
-    Ok(())
-}
-
-#[test]
-fn a_failed_credential_removal_never_blocks_initialize() -> Result<(), String> {
-    let mut fake = Fake {
-        stored: Some(v11_with_immich_connection()?),
-        faults: BTreeSet::from([Fault::RemoveFails]),
-        ..Fake::default()
-    };
-    let output = run(
-        SavedLibrary::default(),
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-        &mut fake,
-    )?;
-    assert!(output.error.is_none(), "{:?}", output.error);
-    assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
-    assert_eq!(output.state.retired_credentials, Vec::<String>::new());
-    Ok(())
-}
-
-#[test]
-fn a_retired_credential_that_is_registered_again_is_kept() -> Result<(), String> {
-    let mut raw = serde_json::to_value(state()).map_err(|e| e.to_string())?;
-    raw["retiredCredentials"] = json!(["key-a"]);
-    let mut fake = Fake {
-        stored: Some(raw),
-        ..Fake::default()
-    };
-    run(
-        state(),
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-        &mut fake,
-    )?;
-    assert!(!fake.effects.iter().any(|e| e.starts_with("remove:")));
     Ok(())
 }

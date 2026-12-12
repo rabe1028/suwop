@@ -288,24 +288,6 @@ pub(crate) fn published(model: &crate::app::Model) -> std::borrow::Cow<'_, Saved
     }
     ordinary
 }
-pub(crate) fn strip(s: &mut SavedLibrary) {
-    s.external_imports.clear();
-    s.metadata_operations.clear();
-    s.metadata_intent_holds.clear();
-    s.immich_live_operations.clear();
-    s.immich_live_unstarted_closures.clear();
-    s.immich_live_legacy_reconciliations.clear();
-    s.amazon_uploads.clear();
-    s.immich_visibility_operations.clear();
-    s.protected_entries.clear();
-    s.apple_visibility_operations.clear();
-    s.pending_edit_pastes.clear();
-    s.pending_trash.clear();
-    s.pending_apple_trash.clear();
-    s.pending_uploads.clear();
-    s.upload_intents.clear();
-}
-
 use crate::domain::AssetKey;
 use std::{collections::BTreeSet, sync::Arc};
 use suwop_catalog::fences::FenceKind;

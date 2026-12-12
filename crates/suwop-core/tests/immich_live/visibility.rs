@@ -392,21 +392,6 @@ impl LiveVisibilityShell<'_> {
                 self.confirmations += 1;
                 Ok(json!(true))
             }
-            ShellOperation::Persist(state) => {
-                self.persists += 1;
-                let path = self.directory.join("journal.tmp");
-                std::fs::write(
-                    &path,
-                    serde_json::to_vec(state).map_err(|_| "journal encode")?,
-                )
-                .map_err(|e| e.to_string())?;
-                std::fs::rename(path, self.directory.join("journal.json"))
-                    .map_err(|e| e.to_string())?;
-                Ok(Value::Null)
-            }
-            ShellOperation::ReadState => {
-                serde_json::to_value(journal(self.directory)?).map_err(|_| "journal encode".into())
-            }
             ShellOperation::AppleScan { scope, .. } => {
                 serde_json::to_value(full_snapshot(Provider::Apple, scope.clone(), scan_now()?))
                     .map_err(|_| "scan encode".into())

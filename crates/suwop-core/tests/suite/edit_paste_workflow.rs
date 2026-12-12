@@ -213,18 +213,6 @@ impl Native {
                 })
                 .map_err(|e| e.to_string())
             }
-            ShellOperation::Persist(state) => {
-                self.operations.push("persist");
-                if matches!(self.fault, Fault::Journal) && !state.pending_edit_pastes.is_empty()
-                    || matches!(self.fault, Fault::CompletionPersist)
-                        && !self.writes.is_empty()
-                        && state.pending_edit_pastes.is_empty()
-                {
-                    return Err("disk response lost".into());
-                }
-                self.persisted.push(state);
-                Ok(Value::Null)
-            }
             _ => Err("unexpected paste effect".into()),
         }
     }

@@ -2,7 +2,7 @@ import SuwopShell
 import Testing
 
 @Test func sharingWaitsForNativeCompletionAcrossTheRealABI() throws {
-    let bridge = try CoreBridge()
+    let bridge = try CoreBridge(root: testCatalogRoot())
     let resource = PhotoResource(
         id: "0",
         name: "original.jpg",
@@ -18,7 +18,6 @@ import Testing
         resources: [resource]
     )
     let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [asset], access: .limited)
-    let state = SavedLibrary(appleScope: "library", schemaVersion: 12)
     func update(_ event: [String: JSONValue]) throws -> [EffectRequest] {
         try bridge.call(0, input: .object(event)).decode([EffectRequest].self)
     }
@@ -28,13 +27,10 @@ import Testing
             "response": .object(["value": value, "error": .null]),
         ])).decode([EffectRequest].self)
     }
-    let read = try #require(update(["type": .string("initialize"), "scope": .string("library")]).first)
-    let saved = try #require(resolve(read, value: .from(state)).first)
-    _ = try resolve(saved, value: .null)
+    try bridge.initializeCatalog()
     let scan = try #require(update(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)]).first)
     #expect(scan.effect["Io"]?.type == "appleScan")
-    let scanned = try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
-    _ = try resolve(scanned, value: .null)
+    try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
     let workspace = try #require(update([
         "type": .string("share"), "keys": .from([asset.key]), "id": .string("11111111-1111-4111-8111-111111111111"),
     ]).first)
@@ -62,15 +58,15 @@ import Testing
     let files = presentation.files
     #expect(files.count == 1)
     #expect(files.first?.path.hasSuffix("/original.jpg") == true)
-    #expect(try bridge.call(2).decode(ViewModel.self).busy)
+    #expect(try bridge.call(2).decode(ShellView.self).busy)
     let cleanup = try #require(resolve(share, value: .bool(false)).first)
     #expect(cleanup.effect["Io"]?.type == "cleanup")
     _ = try resolve(cleanup, value: .null)
-    let view = try bridge.call(2).decode(ViewModel.self)
+    let view = try bridge.call(2).decode(ShellView.self)
     #expect(!view.busy)
     #expect(view.error == nil)
-    #expect(view.photos.count == 1)
-    #expect(view.state.receipts.isEmpty)
+    #expect(try bridge.query.singleDetail().members.count == 1)
+    #expect(try !bridge.query.hasReceipts())
 }
 
 @Test func legacySharingPresentationDefaultsToUnknownPhysicalSources() throws {

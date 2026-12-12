@@ -494,19 +494,6 @@ impl Host<'_> {
                 Ok(json!({"sha1":format!("{:x}",sha1::Sha1::digest(&bytes)),
                     "signature":{"sha256":format!("{:x}",Sha256::digest(&bytes)),"bytes":bytes.len()}}))
             }
-            ShellOperation::Persist(state) => {
-                suwop_core::external_import::validate_transition(
-                    &self.state.external_imports,
-                    &state.external_imports,
-                )?;
-                self.state = state.clone();
-                std::fs::write(
-                    self.root.join("journal.json"),
-                    serde_json::to_vec(state).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| e.to_string())?;
-                Ok(Value::Null)
-            }
             ShellOperation::Cleanup { .. } | ShellOperation::ReleaseImportStaging { .. } => {
                 Ok(Value::Null)
             }

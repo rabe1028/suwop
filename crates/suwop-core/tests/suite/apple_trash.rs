@@ -162,9 +162,6 @@ impl Native {
         while !requests.is_empty() {
             let Effect::Io(mut r) = requests.remove(0);
             let value: Result<_, ShellFailure> = match &r.operation {
-                ShellOperation::ReadState => {
-                    serde_json::to_value(&self.saved).map_err(|e| e.to_string().into())
-                }
                 ShellOperation::AppleTrashInspect { scope, keys } => {
                     self.effects.push("inspect".into());
                     self.inspections += 1;

@@ -102,22 +102,6 @@ impl BatchShell {
                 }
                 Ok(json!({"captureID":capture_id,"cancelledBeforeCapture":false}))
             }
-            ShellOperation::ReadStateVersioned => {
-                Ok(json!({"revision":self.revision.to_string(),"state":self.base.disk}))
-            }
-            ShellOperation::PersistIfCurrent { revision, state } => {
-                if self.deny_persist {
-                    return Err("synthetic storage unavailable".into());
-                }
-                if revision != &self.revision.to_string() {
-                    return Ok(json!(false));
-                }
-                let before = suwop_core::workflow::migrate(self.base.disk.clone().ok_or("disk")?)?;
-                suwop_core::immich_live_writes::validate_transition(&before, state)?;
-                self.base.disk = Some(serde_json::to_value(state).map_err(|e| e.to_string())?);
-                self.revision += 1;
-                Ok(json!(true))
-            }
             ShellOperation::Http(request) => self.http(request),
             _ => self.base.respond(op),
         }

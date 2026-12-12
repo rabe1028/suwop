@@ -51,7 +51,7 @@ fn creation_notification_completes_exact_item_but_cancels_unsubmitted_remainder(
                 let value = match &effect.operation {
                     ShellOperation::ResolveImportResource { .. } => json!("/fixture"),
                     ShellOperation::Workspace { .. } => json!("/fixture-workspace"),
-                    ShellOperation::Persist(_) | ShellOperation::ReleaseImportStaging { .. } => {
+                    ShellOperation::ReleaseImportStaging { .. } => {
                         json!(null)
                     }
                     ShellOperation::AppleImportStaged { .. } => {

@@ -110,7 +110,6 @@ fn mixed_library() -> SavedLibrary {
         items: vec![trashed.clone(), trashed],
         verified: true,
     });
-    library.retired_credentials = vec!["credential".into()];
     library
 }
 

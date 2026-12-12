@@ -17,7 +17,6 @@ pub(super) struct PairShell<'a> {
     pub confirmations: usize,
     captured: std::collections::BTreeMap<String, (Vec<suwop_core::domain::AssetKey>, String)>,
     joined_capture: Option<String>,
-    revision: u64,
     read_scopes: std::collections::BTreeMap<String, ReadScope>,
     pub read_workspaces: Vec<std::path::PathBuf>,
     pub originals: Vec<Value>,
@@ -41,7 +40,6 @@ impl<'a> PairShell<'a> {
             confirmations: 0,
             captured: std::collections::BTreeMap::new(),
             joined_capture: None,
-            revision: 0,
             read_scopes: std::collections::BTreeMap::new(),
             read_workspaces: vec![],
             originals: vec![],
@@ -106,25 +104,6 @@ impl<'a> PairShell<'a> {
                 scope_id,
                 retry_cleanup,
             } => self.end(scope_id, *retry_cleanup),
-            ShellOperation::ReadState => {
-                serde_json::to_value(self.raw()?).map_err(|_| "pair read state".into())
-            }
-            ShellOperation::Persist(state) => {
-                self.save(state)?;
-                Ok(Value::Null)
-            }
-            ShellOperation::ReadStateVersioned => {
-                Ok(json!({"revision":self.revision.to_string(),"state":self.raw()?}))
-            }
-            ShellOperation::PersistIfCurrent { revision, state } => {
-                if revision != &self.revision.to_string() {
-                    return Ok(json!(false));
-                }
-                suwop_core::immich_live_writes::validate_transition(&self.raw()?, state)?;
-                self.save(state)?;
-                self.revision += 1;
-                Ok(json!(true))
-            }
             ShellOperation::ConfirmImmichLivePlacement { prompt } => {
                 self.confirmations += 1;
                 let current = core

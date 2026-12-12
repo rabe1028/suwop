@@ -153,7 +153,6 @@ impl Shell {
                     .map_err(|e| e.to_string().into())
                 })
             }
-            ShellOperation::Persist(state) => self.persist(state).map_err(Into::into),
             ShellOperation::Wait { .. } => {
                 if matches!(self.upload_fault, UploadFault::Wait) {
                     Err(ShellFailure::Cancelled)
@@ -208,14 +207,6 @@ impl Shell {
             }
             _ => Err("unexpected effect".into()),
         }
-    }
-    fn persist(&mut self, mut state: SavedLibrary) -> Result<Value, String> {
-        if let Some(c) = &self.catalog {
-            super::common::read_journals(c, &mut state).map_err(|e| e.to_string())?;
-        }
-        self.order.push("persist");
-        self.journal = Some(state);
-        Ok(Value::Null)
     }
     fn upload_response(
         &mut self,
@@ -527,7 +518,7 @@ fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), 
         } else {
             ShellFailure::Failed("cancelled".into())
         };
-        let mut effects = core
+        let effects = core
             .resolve(
                 export,
                 ShellResponse {
@@ -536,19 +527,7 @@ fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), 
                 },
             )
             .map_err(|error| error.to_string())?;
-        let [Effect::Io(save)] = effects.as_mut_slice() else {
-            return Err("missing progress save".into());
-        };
-        assert!(matches!(save.operation, ShellOperation::Persist(_)));
-        let mut next = core
-            .resolve(
-                save,
-                ShellResponse {
-                    value: None,
-                    error: None,
-                },
-            )
-            .map_err(|error| error.to_string())?;
+        let mut next = effects;
         if cancelled {
             assert!(
                 matches!(next.as_slice(), [Effect::Io(request)] if matches!(request.operation, ShellOperation::Cleanup { .. }))
@@ -665,7 +644,26 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
     for _ in 0..ITEMS + 10 {
         for event in command.events() {
             match &event {
-                Event::Progress { state, .. } => publications.push(indexed(state)),
+                Event::Progress { state, .. } => {
+                    publications.push(indexed(state));
+                    saves.push(
+                        model
+                            .catalog
+                            .read(|tx| {
+                                let mut count = 0usize;
+                                for asset in &state.snapshots[0].assets {
+                                    if tx
+                                        .asset(&asset.key)?
+                                        .is_some_and(|a| a.fingerprints_complete())
+                                    {
+                                        count += 1;
+                                    }
+                                }
+                                Ok(count)
+                            })
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
                 Event::FetchProgress { status } => counts.push(status.clone()),
                 Event::Finished { .. } => finished += 1,
                 _ => return Err("unexpected Index event".into()),
@@ -685,10 +683,6 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
                     let mut export = source.clone();
                     export.assets[0].key = keys[0].clone();
                     serde_json::to_value(&export).map_err(|e| e.to_string())?
-                }
-                ShellOperation::Persist(state) => {
-                    saves.push(indexed(state));
-                    Value::Null
                 }
                 ShellOperation::Cleanup { .. } => {
                     cleanup_status = Some(Suwop.view(&model).status);
@@ -982,11 +976,10 @@ fn failed_intent_save_never_issues_post_or_leaks_into_an_unrelated_save() -> Res
         },
     )?;
     assert!(
-        shell
-            .journal
-            .as_ref()
-            .ok_or("no journal")?
-            .upload_intents
+        first
+            .catalog
+            .read(|tx| tx.journal_page::<suwop_core::immich::UploadIntent>(None, 1))
+            .map_err(|e| e.to_string())?
             .is_empty()
     );
     Ok(())
@@ -1201,7 +1194,11 @@ fn favorite_updates_the_native_library_and_persists_without_deleting() -> Result
     assert!(shell.source.assets[0].is_favorite);
     assert!(core.view().photos[0].assets[0].is_favorite);
     assert_eq!(core.view().browser.favorites, 1);
-    assert_eq!(shell.order.last(), Some(&"persist"));
+    let saved = core
+        .catalog
+        .read(|tx| tx.asset(&shell.source.assets[0].key))
+        .map_err(|e| e.to_string())?;
+    assert!(saved.is_some_and(|a| a.is_favorite));
     assert_eq!(shell.deleted, 0);
     Ok(())
 }
@@ -1220,13 +1217,21 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
     )?;
     let view = core.view();
     assert_eq!(view.error, None);
-    let saved = shell.journal.as_ref().ok_or("missing saved state")?;
-    let apple = saved
+    let apple = view
+        .state
         .snapshots
         .iter()
         .find(|s| s.provider == Provider::Apple)
         .ok_or("missing Apple snapshot")?;
-    assert_eq!(apple.assets, shell.source.assets);
+    for asset in &shell.source.assets {
+        assert_eq!(
+            core.catalog
+                .read(|tx| tx.asset(&asset.key))
+                .map_err(|e| e.to_string())?
+                .as_ref(),
+            Some(asset)
+        );
+    }
     assert_eq!(apple.access, ScanAccess::Unavailable);
     assert!(
         !view
@@ -1350,22 +1355,22 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
             assert!(!core.view().ordinary_content_keys.contains(&saved.key));
         }
         shell.drain(&core, next)?;
-        let persisted = shell
-            .journal
-            .as_ref()
-            .ok_or("missing saved state")?
+        let current = core.view();
+        let persisted = current
+            .state
             .snapshots
             .iter()
             .find(|s| s.provider == Provider::Apple)
             .ok_or("missing Apple snapshot")?;
+        let asset = core.asset(&saved.key)?;
         if !changed && failure.is_none() {
             assert!(core.view().can_transfer);
             assert_eq!(persisted.access, ScanAccess::Full);
-            assert_eq!(persisted.assets[0].revision, "complete");
+            assert_eq!(asset.revision, "complete");
         } else {
             assert!(!core.view().ordinary_content_keys.contains(&saved.key));
             assert_eq!(
-                (persisted.access, &persisted.assets[0]),
+                (persisted.access, &asset),
                 (ScanAccess::Unavailable, &saved)
             );
         }
@@ -2157,7 +2162,6 @@ fn schema2_upload_journals_resume_after_fresh_visible_scan_without_new_post() ->
             "externalImports",
             "immichLiveOperations",
             "immichLiveUnstartedClosures",
-            "immichLiveLegacyReconciliations",
         ] {
             old.as_object_mut().ok_or("object")?.remove(field);
         }
@@ -2369,7 +2373,19 @@ fn a_lost_immich_delete_response_is_never_retried_after_reload() -> Result<(), S
         TransferPhase::DeletionUncertain
     );
     shell.uncertain_delete = false;
-    let restarted = restored_upload(&shell)?;
+    core.catalog.recover_open().map_err(|e| e.to_string())?;
+    let restarted = TestCore::resume(
+        Suwop,
+        Model {
+            ready: true,
+            session: Some(test_session("immich")),
+            ..Model::with_catalog(core.catalog.clone())
+        },
+    );
+    assert_eq!(
+        restarted.receipt("receipt")?.phase,
+        TransferPhase::DeletionUncertain
+    );
     shell.run(&restarted, move_event())?;
     assert!(restarted.view().error.is_some());
     assert_eq!(shell.deleted, 1);
@@ -2535,7 +2551,6 @@ fn migrated_legacy_receipts_never_authorize_deletion() -> Result<(), String> {
             "externalImports",
             "immichLiveOperations",
             "immichLiveUnstartedClosures",
-            "immichLiveLegacyReconciliations",
         ] {
             raw.as_object_mut().ok_or("library")?.remove(field);
         }

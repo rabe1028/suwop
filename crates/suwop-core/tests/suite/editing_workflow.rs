@@ -1,5 +1,5 @@
 use super::common;
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
@@ -99,8 +99,8 @@ fn fixture_state(access: ScanAccess, scope: &str) -> SavedLibrary {
         ..SavedLibrary::default()
     }
 }
-fn core(access: ScanAccess, scope: &str) -> Core<Suwop> {
-    super::common::seeded_core(
+fn core(access: ScanAccess, scope: &str) -> TestCore {
+    super::common::seeded_test_core(
         Suwop,
         Model {
             ready: true,
@@ -234,13 +234,6 @@ impl Native {
                 }
                 Ok(Value::Null)
             }
-            ShellOperation::Persist(_) => {
-                self.operations.push("persist");
-                if matches!(self.fault, Fault::Persist) {
-                    return Err("journal failed".into());
-                }
-                Ok(Value::Null)
-            }
             _ => Err("unexpected editing effect".into()),
         }
     }
@@ -255,7 +248,7 @@ impl Native {
         }
         serde_json::to_value(result).map_err(|e| e.to_string())
     }
-    fn run(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore) -> Result<(), String> {
         let mut requests = core.process_event(Event::EditImage {
             key: asset().key,
             id: ID.into(),
@@ -313,7 +306,6 @@ fn verified_edit_keeps_unified_originals_metadata_and_fresh_revision() -> Result
             "editor",
             "save",
             "export",
-            "persist",
             "close",
             "cleanup"
         ]
@@ -327,7 +319,7 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
     let mut other = asset();
     other.key.asset_id = "other-copy".into();
     state.snapshots[0].assets.push(other.clone());
-    let core = super::common::seeded_core(
+    let core = super::common::seeded_test_core(
         Suwop,
         Model {
             ready: true,
@@ -353,6 +345,9 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
 fn cancellation_and_invalid_drafts_never_write_and_close_before_cleanup() -> Result<(), String> {
     for fault in [Fault::Cancel, Fault::BadDraft, Fault::BadInput] {
         let core = core(ScanAccess::Full, "apple");
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert_eq!(native.writes, 0);
@@ -395,6 +390,9 @@ fn unknown_or_failed_edits_disable_writes_and_never_retry() -> Result<(), String
         Fault::Persist,
     ] {
         let core = core(ScanAccess::Full, "apple");
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert!(core.view().error.is_some());
@@ -419,6 +417,9 @@ fn unknown_or_failed_edits_disable_writes_and_never_retry() -> Result<(), String
 fn editor_release_or_cleanup_failure_remains_visible() -> Result<(), String> {
     for fault in [Fault::Close, Fault::Cleanup] {
         let core = core(ScanAccess::Full, "apple");
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert!(core.view().error.is_some());

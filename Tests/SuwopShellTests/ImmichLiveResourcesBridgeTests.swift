@@ -14,7 +14,6 @@ import Testing
     let request = "55555555-5555-4555-8555-555555555555"
     let endpoint = "https://live-abi.example/api"
     let token = "SYNTHETIC-LIVE-ABI-TOKEN"
-    var saved: SavedLibrary
     var elevated = false
     var inspecting = false
     enum InventoryForward { case linked, unlinked, missing, malformed }
@@ -27,19 +26,7 @@ import Testing
     var effects: [String] = []
 
     init() throws {
-        runtime = try RustRuntime()
-        saved = SavedLibrary(
-            appleScope: "library",
-            connection: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-            immichConnections: [
-                ImmichConnection(
-                    scope: endpoint + "#11111111-1111-4111-8111-111111111111",
-                    settings: ConnectionSettings(address: endpoint, allowHTTP: false, credentialID: "ordinary"),
-                    version: Version(major: 2, minor: 0, patch: 0)
-                ),
-            ],
-            schemaVersion: 12
-        )
+        runtime = try RustRuntime(root: testCatalogRoot())
     }
 
     func send(_ event: [String: JSONValue]) async throws -> [EffectRequest] {
@@ -59,6 +46,10 @@ import Testing
 
     func ready() async throws {
         try await drain(send(["type": .string("initialize"), "scope": .string("library")]))
+        try await drain(send([
+            "type": .string("configure"), "address": .string(endpoint), "key": .string("ordinary-api-key"),
+            "allowHTTP": .bool(false), "id": .string("77777777-7777-4777-8777-777777777777"), "now": .number(1),
+        ]))
         try await drain(send(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]))
         try await drain(send([
             "type": .string("sceneChanged"), "subsystem": .string("immichLocked"), "sceneID": .string(scene),
@@ -93,6 +84,20 @@ import Testing
         ])
     }
 
+    func catalogEvidence() async throws -> [Data] {
+        let query = try await runtime.query
+        let encoder = Wire.encoder()
+        encoder.outputFormatting = .sortedKeys
+        var result = try await [
+            encoder.encode(query.librarySummary()),
+            encoder.encode(query.receipts(.init(limit: 100))),
+        ]
+        for family in HistoryFamily.allCases {
+            try await result.append(encoder.encode(query.journalPage(.init(family: family, limit: 100))))
+        }
+        return result
+    }
+
     func assertReadOnly() {
         #expect(writes == 0)
         #expect(!effects.contains("persist"))
@@ -104,11 +109,7 @@ import Testing
 
     private func reply(_ operation: ShellOperation) throws -> JSONValue {
         switch operation.type {
-        case "readState": return try .from(saved)
-        case "persist":
-            writes += 1
-            saved = try (operation.data ?? .null).decode(SavedLibrary.self)
-            return .null
+        case "saveCredential": return .null
         case "readCredential": return .string("ordinary-api-key")
         case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "library", access: .full))
         case "http": return try .from(http((operation.data ?? .null).decode(HttpRequest.self)))
@@ -197,7 +198,7 @@ import Testing
 @Test @MainActor func liveMetadataPlanTraversesRuntimeABIAndKeepsReverseGraphInformational() async throws {
     let driver = try LiveResourcesABI()
     try await driver.ready()
-    let saved = try Wire.encoder().encode(driver.saved)
+    let saved = try await driver.catalogEvidence()
     try await driver.drain(driver.inspect())
     let view = try await driver.runtime.view()
     let observation = try #require(view.immichLiveResources)
@@ -215,8 +216,8 @@ import Testing
     let additional = try #require(plan.additionalParents.parents.first)
     #expect(additional.key.assetID == driver.other)
     #expect(additional.hasStack == true && additional.isOffline == true && additional.visibility == .locked)
-    #expect(view.photos.isEmpty && view.ordinaryContentKeys.isEmpty)
-    #expect(try Wire.encoder().encode(driver.saved) == saved)
+    #expect(try await driver.runtime.query.gallery().isEmpty)
+    #expect(try await driver.catalogEvidence() == saved)
     driver.assertReadOnly()
 }
 

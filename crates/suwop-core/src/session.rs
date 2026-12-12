@@ -19,6 +19,8 @@ pub struct SessionSnapshot {
 #[derive(Debug, Default)]
 pub struct WriteGateFlags {
     pub library_blocked: bool,
+    pub visibility: Option<crate::immich_visibility::ImmichVisibilityWriteAvailability>,
+    pub archive_available: bool,
 }
 impl SessionSnapshot {
     #[must_use]
@@ -40,6 +42,9 @@ impl SessionSnapshot {
             busy: model.busy,
             ready: model.ready,
             gate: WriteGateFlags {
+                visibility: crate::immich_visibility::write_availability(model),
+                archive_available: model.ready
+                    && !model.write_gate().blocks(crate::app::Gate::ArchiveMutation),
                 library_blocked: model.write_gate().blocks(crate::app::Gate::LibraryWorkflow),
             },
             generations: [

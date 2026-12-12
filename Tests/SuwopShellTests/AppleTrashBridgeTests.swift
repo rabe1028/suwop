@@ -68,7 +68,6 @@ import Testing
 }
 
 @MainActor private final class AppleTrashBridgeShell {
-    var journal: SavedLibrary?
     var deletes = 0
     var loseResponse = true
     var absent = false
@@ -97,17 +96,17 @@ import Testing
             let data = operation.data ?? .null
             let value: JSONValue?
             let error: ShellFailure?
-            do { value = try respond(operation.type, data: data)
+            do { value = try await respond(runtime, operation.type, data: data)
                 error = nil
             } catch let failure { value = nil
-                error = .failed(failure.localizedDescription)
+                error = .failed(failure.userFacingMessage)
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: error)
         }
     }
 
-    private func delete() throws -> JSONValue {
-        #expect(journal?.pendingAppleTrash.first?.outcome == .unknown)
+    private func delete(_ runtime: RustRuntime) async throws -> JSONValue {
+        #expect(try await runtime.query.appleTrash().first?.outcome == .unknown)
         deletes += 1
         absent = true
         if loseResponse {
@@ -116,15 +115,12 @@ import Testing
         return try .from(AppleTrashResult(applied: true))
     }
 
-    private func respond(_ type: String, data: JSONValue) throws -> JSONValue {
+    private func respond(_ runtime: RustRuntime, _ type: String, data: JSONValue) async throws -> JSONValue {
         switch type {
-        case "readState": return try .from(journal)
-        case "persist": journal = try data.decode(SavedLibrary.self)
-            return .null
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: "apple",
-                assets: [asset],
+                assets: absent ? [] : [asset],
                 access: .full
             ))
         case "appleTrashInspect": return try .from(AppleTrashInspection(
@@ -153,7 +149,7 @@ import Testing
                     signature: FileSignature(bytes: 12, sha256: String(repeating: "2", count: 64))
                 ),
             ]))
-        case "appleTrashApply": return try delete()
+        case "appleTrashApply": return try await delete(runtime)
         default: throw SuwopError("Unexpected trash effect: \(type)")
         }
     }
@@ -161,7 +157,9 @@ import Testing
 
 @Test @MainActor func ordinaryAppleDeletionJournalSurvivesRestartThroughRealRustABI() async throws {
     let shell = AppleTrashBridgeShell()
-    let runtime = try RustRuntime()
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var runtime = try RustRuntime(root: root)
     try await shell.handle(runtime, runtime.update(.object(["type": .string("initialize"), "scope": .string("apple")])))
     try await shell.handle(
         runtime,
@@ -171,29 +169,36 @@ import Testing
     try await shell.handle(runtime, runtime.update(.object([
         "type": .string("trashApple"), "keys": .from([shell.asset.key]), "id": .string(operationID),
     ])))
-    let pending = try #require(shell.journal?.pendingAppleTrash.first)
+    let pending = try #require(await runtime.query.appleTrash().first)
     #expect(pending.outcome == .unknown)
     #expect(pending.assets.map(\.key) == [shell.asset.key])
-    #expect(shell.journal?.receipts.isEmpty == true)
-    let restarted = try RustRuntime()
+    #expect(try await runtime.query.receipts(.init(limit: 1)).isEmpty)
+    runtime = try RustRuntime(root: root)
     try await shell.handle(
-        restarted,
-        restarted.update(.object(["type": .string("initialize"), "scope": .string("apple")]))
+        runtime,
+        runtime.update(.object(["type": .string("initialize"), "scope": .string("apple")]))
     )
     try await shell.handle(
-        restarted,
-        restarted.update(.object(["type": .string("resolveAppleTrash"), "id": .string(operationID)]))
+        runtime,
+        runtime.update(.object(["type": .string("resolveAppleTrash"), "id": .string(operationID)]))
     )
-    let view = try await restarted.view()
-    #expect(view.state.pendingAppleTrash.first?.visibility == .absent)
-    #expect(view.state.pendingAppleTrash.first?.outcome == .unknown)
-    let journal = try #require(shell.journal)
-    #expect(journal.pendingAppleTrash.first?.assets.first?.name == shell.asset.name)
-    #expect(journal.pendingAppleTrash.first?.assets.first?.revision == shell.asset.revision)
-    #expect(journal.pendingAppleTrash.first?.assets.first?.resources.first?.name == shell.asset.resources.first?.name)
-    #expect(view.photos.isEmpty)
-    #expect(view.state.pendingAppleTrash.first?.assets.first?.name == "非公開の写真")
-    #expect(view.state.pendingAppleTrash.first?.assets.first?.revision.isEmpty == true)
-    #expect(view.state.pendingAppleTrash.first?.assets.first?.resources.isEmpty == true)
+    let view = try await runtime.view()
+    let json = try #require(String(bytes: Wire.encoder().encode(view), encoding: .utf8))
+    #expect(!json.contains(shell.asset.name))
+    let hidden = try #require(await runtime.query.appleTrash().first)
+    #expect(hidden.visibility == .absent && hidden.outcome == .unknown)
+    #expect(hidden.assets.first?.name == "非公開の写真")
+    #expect(hidden.assets.first?.revision.isEmpty == true)
+    #expect(hidden.assets.first?.resources.isEmpty == true)
+    shell.absent = false
+    #expect(try await runtime.query.gallery().isEmpty)
+    try await shell.handle(runtime, runtime.update(.object([
+        "type": .string("refresh"), "permission": .bool(false), "now": .number(2),
+    ])))
+    let record = try #require(await runtime.query.appleTrash().first)
+    #expect(record.visibility == .absent && record.outcome == .unknown)
+    #expect(record.assets.first?.name == shell.asset.name)
+    #expect(record.assets.first?.revision == shell.asset.revision)
+    #expect(record.assets.first?.resources.first?.name == shell.asset.resources.first?.name)
     #expect(shell.deletes == 1)
 }

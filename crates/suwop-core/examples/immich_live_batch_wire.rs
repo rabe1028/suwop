@@ -1,20 +1,15 @@
 //! Deterministic serialization fixture only: no provider, session, native JOIN, or write authority.
 //! Default stdout is Rust canonical JSON; --verify checks a Swift re-encoding from stdin.
 use serde::{Deserialize, Serialize};
-use sha2::Digest;
 use std::io::{Read, Write};
 use suwop_core::{
     app::SavedLibrary,
     domain::{AssetKey, Provider},
     immich_live_writes::{
         self as live, Accepted204, Alias, Batch, Dependency, Direction, Edge, Fact, Forward,
-        Intent, LegacyReconciliation, LegacyRef, Media, MemberObservation, NoSubmissionRecord,
-        ObservationFailure, ObservedState, Outcome, Placement, PostFacts, Resource,
-        ResourceObservation, Role, Selection, Step, StepRef, UnstartedClosure,
-    },
-    immich_visibility::{
-        AlbumMembershipObservation, ImmichVisibility, SelectedConfiguration,
-        SelectedVisibilityObservation,
+        Intent, Media, MemberObservation, NoSubmissionRecord, ObservationFailure, ObservedState,
+        Outcome, Placement, PostFacts, Resource, ResourceObservation, Role, Selection, Step,
+        StepRef, UnstartedClosure,
     },
 };
 
@@ -29,8 +24,6 @@ struct Case {
 struct Corpus {
     format_version: u32,
     valid_states: Vec<Case>,
-    /// Serde-only samples, NOT valid reconciliation records or issued legacy witnesses.
-    scalar_legacy_refs: Vec<LegacyRef>,
 }
 fn id(n: u32) -> String {
     format!("{n:08x}-0000-4000-8000-000000000000")
@@ -196,7 +189,7 @@ fn case(name: &str, batch: Batch) -> Case {
         },
     }
 }
-fn closed_and_reconciled() -> Result<Case, String> {
+fn closed_unknown() -> Result<Case, String> {
     let batch = pair(false)?;
     let motion = batch.steps.get(1).ok_or("NotStarted motion")?;
     let graph: Vec<_> = batch
@@ -217,55 +210,12 @@ fn closed_and_reconciled() -> Result<Case, String> {
             intent_digest: batch.intent.digest.clone(),
             retired_outcomes_digest: live::retired_outcomes_digest(&batch)?,
         }],
-        current_graph: graph.clone(),
+        current_graph: graph,
         digest: String::new(),
     };
     closure.digest = live::closure_digest(&closure)?;
-    let legacy = suwop_core::immich_visibility::ImmichVisibilityOperation {
-        kind: suwop_core::immich_visibility::ImmichVisibilityOperationKind::LockedTransition,
-        id: id(501),
-        scope: key(1).scope,
-        key: key(1),
-        // Frozen schema-7 IMAGE witness codec, independently revalidated by validate_library.
-        witness_digest: format!(
-            "{:x}",
-            sha2::Sha256::digest(
-                serde_json::to_vec(&(key(1), "IMAGE", "a".repeat(40), "unlinked", "unstacked"))
-                    .map_err(|_| "legacy identity encode")?
-            )
-        ),
-        from: ImmichVisibility::Timeline,
-        to: ImmichVisibility::Locked,
-        outcome: suwop_core::apple_visibility::VisibilityOutcome::Applied,
-        observation: Some(ImmichVisibility::Locked),
-        album_membership_observation: AlbumMembershipObservation::NoAccessibleMemberships,
-        selected_observation: None,
-    };
-    let mut reconciliation = LegacyReconciliation {
-        format_version: 1,
-        id: id(502),
-        parent: key(1),
-        legacy: vec![LegacyRef {
-            operation_id: legacy.id.clone(),
-            record_digest: live::legacy_record_digest(&legacy)?,
-            acknowledged_observation: legacy.observation,
-            acknowledged_albums: legacy.album_membership_observation,
-            acknowledged_selected: legacy.selected_observation.clone(),
-        }],
-        confirmed_graph: graph,
-        digest: String::new(),
-    };
-    reconciliation.digest = live::reconciliation_digest(&reconciliation)?;
-    let mut value = case(
-        "closed-not-started-with-unknown-and-legacy-reconciliation",
-        batch,
-    );
+    let mut value = case("closed-not-started-with-unknown", batch);
     value.library.immich_live_unstarted_closures.push(closure);
-    value.library.immich_visibility_operations.push(legacy);
-    value
-        .library
-        .immich_live_legacy_reconciliations
-        .push(reconciliation);
     live::validate_library(&value.library)?;
     Ok(value)
 }
@@ -336,28 +286,7 @@ fn corpus() -> Result<Corpus, String> {
             case("not-applied", not_applied),
             case("applied-prefix", applied),
             case("unchanged-parent-null-step", pair(true)?),
-            closed_and_reconciled()?,
-        ],
-        scalar_legacy_refs: vec![
-            LegacyRef {
-                operation_id: id(501),
-                record_digest: "b".repeat(64),
-                acknowledged_observation: None,
-                acknowledged_albums: AlbumMembershipObservation::NotChecked,
-                acknowledged_selected: None,
-            },
-            LegacyRef {
-                operation_id: id(502),
-                record_digest: "c".repeat(64),
-                acknowledged_observation: Some(ImmichVisibility::Locked),
-                acknowledged_albums: AlbumMembershipObservation::NoAccessibleMemberships,
-                acknowledged_selected: Some(SelectedVisibilityObservation {
-                    selected_identity_digest: "d".repeat(64),
-                    visibility: ImmichVisibility::Locked,
-                    configuration: SelectedConfiguration::Linked,
-                    configuration_digest: Some("e".repeat(64)),
-                }),
-            },
+            closed_unknown()?,
         ],
     })
 }
@@ -378,10 +307,7 @@ fn main() -> Result<(), String> {
     } else {
         (corpus()?, None)
     };
-    if value.format_version != 1
-        || value.valid_states.len() != 6
-        || value.scalar_legacy_refs.len() != 2
-    {
+    if value.format_version != 1 || value.valid_states.len() != 6 {
         return Err("unexpected wire corpus".into());
     }
     for case in &value.valid_states {
@@ -399,18 +325,11 @@ fn main() -> Result<(), String> {
             .as_array()
             .ok_or("normalized states")?;
         for (before, after) in originals.iter().zip(normalized) {
-            for field in [
-                "immichLiveOperations",
-                "immichLiveUnstartedClosures",
-                "immichLiveLegacyReconciliations",
-            ] {
+            for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
                 if before["library"].get(field) != after["library"].get(field) {
                     return Err("Swift wire omitted or changed canonical batch fields".into());
                 }
             }
-        }
-        if original["scalarLegacyRefs"] != canonical["scalarLegacyRefs"] {
-            return Err("Swift wire omitted or changed serde-only nullable legacy fields".into());
         }
     } else {
         std::io::stdout()
