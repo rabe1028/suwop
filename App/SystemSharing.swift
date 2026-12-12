@@ -233,7 +233,6 @@ import SuwopShell
             }
         }
 
-        /// The older SDK declares this synchronous delegate lookup nonisolated.
         /// Returning this actor-bound delegate does not access its mutable state.
         nonisolated func sharingServicePicker(
             _ sharingServicePicker: NSSharingServicePicker,

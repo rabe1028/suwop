@@ -5,8 +5,8 @@ APPLE_RUST_BUILD_ARGS ?=
 APPLE_PACKAGE_CACHE := $(CURDIR)/DerivedData/SourcePackages
 APPLE_IOS_BUILD = xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopiOS -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOS CODE_SIGNING_ALLOWED=NO build
 export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
-export MACOSX_DEPLOYMENT_TARGET ?= 14.0
-export IPHONEOS_DEPLOYMENT_TARGET ?= 17.0
+export MACOSX_DEPLOYMENT_TARGET ?= 27.0
+export IPHONEOS_DEPLOYMENT_TARGET ?= 27.0
 ifeq ($(shell uname -s),Darwin)
 export SDKROOT := $(shell DEVELOPER_DIR="$(DEVELOPER_DIR)" xcrun --sdk macosx --show-sdk-path)
 endif
@@ -80,6 +80,7 @@ flowreview-lint:
 	env cargo fmt $(FLOWREVIEW_MANIFEST) --check
 	env cargo clippy --locked $(FLOWREVIEW_MANIFEST) --all-targets -- -D warnings
 	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check VRT/Flows
+	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check-shards VRT/Flows VRT/flow-shards.json
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean $(FLOWREVIEW_MANIFEST); fi
 
 flowreview-test:

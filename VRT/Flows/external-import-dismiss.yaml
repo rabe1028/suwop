@@ -1,0 +1,30 @@
+context: external-import-dismiss
+title: Dismissing the import sheet before submission
+language: ja
+isolated: true
+entries:
+  staging: {launch: [--external-import-fixture]}
+states:
+  staging:
+    title: Import sheet with staged items
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: ファイルを取り込む}
+        - {role: button, label: 閉じる}
+      none: [{role: staticText, id: importFixtureOutcome}]
+  dismissed:
+    title: Unsubmitted staging discarded
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: importFixtureOutcome, label: not-submitted}
+        - {role: staticText, id: importFixtureStaging, label: discarded}
+transitions:
+  - from: staging
+    to: dismissed
+    name: Close the import sheet
+    do:
+      - {tap: {role: button, label: 閉じる}}
+      - wait: {role: staticText, id: importFixtureOutcome}
+        expect: [{role: staticText, id: importFixtureOutcome, label: not-submitted}]

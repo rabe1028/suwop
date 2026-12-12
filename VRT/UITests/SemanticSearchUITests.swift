@@ -1,25 +1,6 @@
 import XCTest
 
 final class SemanticSearchUITests: XCTestCase {
-    @MainActor func testSearchTabSwitchesDimensionWithoutResumingPausedAnalysis() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--semantic-fixture"])
-        XCTAssertTrue(app.tabBars.buttons["検索"].waitUntilPresent(timeout: 10))
-        app.tabBars.buttons["検索"].tap()
-        app.segmentedControls.buttons["写真の内容"].tap()
-        XCTAssertTrue(app.textFields["semanticQuery"].waitUntilPresent(timeout: 10))
-        XCTAssertTrue(app.buttons["解析を開始・再開"].waitUntilPresent(timeout: 5))
-        XCTAssertFalse(app.buttons["pauseInference"].exists)
-        app.buttons["semanticDimensions"].tap()
-        app.buttons["512次元・情報量を優先"].tap()
-        XCTAssertTrue(app.buttons["解析を開始"].waitUntilPresent(timeout: 5))
-        XCTAssertFalse(app.buttons["semanticSearch"].isEnabled)
-        app.buttons["semanticDimensions"].tap()
-        app.buttons["256次元・容量を節約"].tap()
-        XCTAssertTrue(app.buttons["解析を開始・再開"].waitUntilPresent(timeout: 5))
-        XCTAssertFalse(app.buttons["pauseInference"].exists)
-    }
-
     @MainActor func testSlowModelPreparationDoesNotBlockNameSearchOrGallery() {
         let app = XCUIApplication()
         app.launch(fixture: ["--semantic-fixture", "--semantic-warmup"])
@@ -45,23 +26,5 @@ final class SemanticSearchUITests: XCTestCase {
         nameSearch.tap()
         nameSearch.typeText("one")
         XCTAssertEqual(nameSearch.value as? String, "one")
-    }
-
-    @MainActor func testUnreadablePhotoCanBeExcludedAndAnalysisContinues() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--semantic-fixture", "--semantic-failure"])
-        XCTAssertTrue(app.tabBars.buttons["検索"].waitUntilPresent(timeout: 10))
-        app.tabBars.buttons["検索"].tap()
-        app.segmentedControls.buttons["写真の内容"].tap()
-        let exclude = app.buttons["excludeFailedInference"]
-        XCTAssertTrue(exclude.waitUntilPresent(timeout: 10))
-        if !exclude.isHittable {
-            app.swipeUp()
-        }
-        exclude.tap()
-        XCTAssertTrue(app.staticTexts["skippedInferenceCount"].waitUntilPresent(timeout: 10))
-        XCTAssertFalse(exclude.exists)
-        XCTAssertTrue(app.buttons["解析を開始・再開"].waitUntilPresent(timeout: 10))
-        XCTAssertFalse(app.buttons["pauseInference"].exists)
     }
 }

@@ -1,0 +1,19 @@
+context: ordinary-selected-rejected
+title: Rejected selected raster shows guidance
+language: ja
+isolated: true
+entries:
+  rejected: {launch: [--ordinary-selected-fixture, --reject-selected-admission]}
+states:
+  rejected:
+    title: Guidance instead of indefinite loading
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, label: 写真を表示できませんでした。現在の状態を確認してから、もう一度写真を選んでください。}
+    forbid: [{role: image, id: ordinarySelectedPreview}]
+transitions:
+  - from: rejected
+    to: rejected
+    name: Keep showing the guidance
+    do: []

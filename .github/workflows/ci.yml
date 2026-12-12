@@ -196,12 +196,16 @@ jobs:
     name: Apple verify
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 165
     permissions:
       actions: read
       contents: read
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MISE_AUTO_INSTALL: 'false'
       SUWOP_MACOS_DERIVED_DATA: DerivedData/macOS
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -214,9 +218,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+          sw_vers
           xcode_version="$(xcodebuild -version)"
           test -n "$xcode_version"
+          printf '%s\n' "$xcode_version"
           toolchain=("$xcode_version")
           for sdk in macosx iphoneos iphonesimulator; do
             sdk_build="$(xcrun --sdk "$sdk" --show-sdk-build-version)"
@@ -229,6 +234,7 @@ jobs:
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
           apple-compiler-cache: 'true'
+          mise-tools: uv xcodegen
       - name: Build release slices
         id: release-slices
         timeout-minutes: 105
@@ -263,8 +269,32 @@ jobs:
           path: Generated/RustSlices/
           if-no-files-found: error
           retention-days: 1
+      - name: Configure Swift cache
+        id: swift-cache
+        shell: bash
+        run: |
+          compiler="${{ steps.apple-sdk.outputs.identity }}"
+          prefix="swift-cas-v1-native-$RUNNER_OS-$RUNNER_ARCH-$compiler-"
+          printf 'key=%s%s\n' "$prefix" "$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            printf 'fallback=%s\n' "$prefix" >> "$GITHUB_OUTPUT"
+          fi
+          cat > "$RUNNER_TEMP/swift-cache.xcconfig" <<EOF
+          COMPILATION_CACHE_ENABLE_CACHING = YES
+          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+          COMPILATION_CACHE_REMOTE_SERVICE_PATH =
+          COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/swift-cache
+          EOF
+      - name: Restore Swift cache
+        id: restore-swift
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
+          restore-keys: ${{ steps.swift-cache.outputs.fallback }}
       - name: Build apps and test Swift
         env:
+          XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
           PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
           SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
         run: |
@@ -274,14 +304,17 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             echo 'CACHE_ON_FAILURE=true' >> "$GITHUB_ENV"
           fi
+      - name: Save Swift cache
+        if: github.ref == 'refs/heads/main' && steps.restore-swift.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
       - name: Test protected Live Photos
         timeout-minutes: 60
         run: make private-live-mac-test
       - name: Test Simulator-free host logic
         timeout-minutes: 30
-        env:
-          # Not the job's default Xcode 16.4: the shared VRT test sources need Xcode 26 or later. macos-15 has no Xcode 27.
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: make host-logic-test
       - name: Preserve protected Live macOS playback evidence
         if: always()
@@ -310,6 +343,7 @@ jobs:
       contents: read
     outputs:
       simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
+      flow-shards: ${{ steps.flow-matrix.outputs.shards }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
@@ -326,6 +360,9 @@ jobs:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
           apple-compiler-cache: 'true'
           mise-tools: uv xcodegen
+      - name: Expand the Flow shard matrix
+        id: flow-matrix
+        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci matrix
       - name: Configure Swift cache
         id: swift-cache
         shell: bash
@@ -473,24 +510,24 @@ jobs:
           name: simulator-${{ matrix.suite }}
 
   flow-head:
-    name: Flow ${{ matrix.profile }}
+    name: Flow ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
     needs: ios-test-build
-    if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
+    # Not on pull requests or main while XCUITests move to flows: the extra macOS jobs exhaust the runners.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        profile:
-          - iphone-ax3-ja
-          - iphone-default-en
-          - iphone-default-ja
+        include: ${{ fromJSON(needs.ios-test-build.outputs.flow-shards) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       PROFILE: ${{ matrix.profile }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ matrix.count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -515,33 +552,70 @@ jobs:
           mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
           tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
       - name: Capture head from the test build
-        run: bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
+        run: |
+          bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$PROFILE" \
+            "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-head-${{ matrix.profile }}
-          path: ${{ env.FLOW_TRACES }}
+          name: flow-shard-head-${{ matrix.profile }}-${{ matrix.shard }}
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}/${{ matrix.shard }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
           retention-days: 14
-      - name: Verify head's arrivals
-        run: |
-          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE"
       - name: Preserve capture logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-logs-head-${{ matrix.profile }}
+          name: flow-logs-head-${{ matrix.profile }}-${{ matrix.shard }}
           path: DerivedData/FlowReviewArtifacts/
           if-no-files-found: warn
           overwrite: true
           retention-days: 7
 
+  flow-head-merge:
+    name: Flow head merge
+    needs: flow-head
+    if: ${{ !cancelled() && needs.flow-head.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      MISE_AUTO_INSTALL: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
+      # Not download-artifact: it drops the artifact directory when only one shard matches.
+      - name: Download head shards by artifact name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'flow-shard-head-*' \
+            --dir "$RUNNER_TEMP/flow-head-shards"
+      - name: Merge shards and verify head's arrivals
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci merge \
+            "$RUNNER_TEMP/flow-head-shards" "$FLOW_TRACES" --artifact-prefix flow-shard-head --verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: flow-head
+          path: ${{ env.FLOW_TRACES }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
   flow-base-save:
     name: Flow base save
-    needs: flow-head
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success'
+    needs: [flow-head, flow-head-merge]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success' && needs.flow-head-merge.result == 'success'
     # Not a failure of the run: a missing base set only makes pull requests capture base.
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -557,14 +631,12 @@ jobs:
           mise-tools: uv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: flow-head-*
-          merge-multiple: true
+          name: flow-head
           path: ${{ env.FLOW_TRACES }}
       - name: Verify the complete trace set settled
         id: settled
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled \
-            .github/workflows/ci.yml "$FLOW_TRACES"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled "$FLOW_TRACES"
       - name: Name the base trace set
         id: base
         if: steps.settled.outputs.settled == 'true'
@@ -587,7 +659,10 @@ jobs:
   flow-base-plan:
     name: Flow base plan
     needs: changes
+    # Not while XCUITests move to flows: base only feeds pull request review, and Flow lanes run only on dispatch.
+    # Not `if: false`: actionlint rejects a constant condition, and the predicate below is what returns after the migration.
     if: >-
+      false &&
       !cancelled() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
@@ -635,8 +710,7 @@ jobs:
           APP_CHANGED: ${{ steps.inputs.outputs.app-changed }}
           CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci plan \
-            .github/workflows/ci.yml "$FLOW_TRACES"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci plan "$FLOW_TRACES"
       - name: Note an unchanged app
         if: steps.inputs.outputs.app-changed == 'false'
         run: echo 'The app inputs are unchanged. No base trace is needed.' >> "$GITHUB_STEP_SUMMARY"
@@ -652,7 +726,7 @@ jobs:
           retention-days: 14
 
   flow-base:
-    name: Flow base ${{ matrix.profile }}
+    name: Flow base ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
     needs: flow-base-plan
     if: needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
     # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
@@ -662,13 +736,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
+        include: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       MISE_AUTO_INSTALL: 'false'
       PROFILE: ${{ matrix.profile }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ matrix.count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -688,11 +764,13 @@ jobs:
       - name: Give base the restored Rust target
         run: if [[ -d target ]]; then mv target base/target; fi
       - name: Capture the base from source
-        run: bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
+        run: |
+          bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" \
+            "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-base-capture-${{ matrix.profile }}
-          path: ${{ env.FLOW_TRACES }}
+          name: flow-base-capture-${{ matrix.profile }}-${{ matrix.shard }}
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}/${{ matrix.shard }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -701,7 +779,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-logs-base-${{ matrix.profile }}
+          name: flow-logs-base-${{ matrix.profile }}-${{ matrix.shard }}
           path: |
             DerivedData/FlowReviewArtifacts/
             base/DerivedData/FlowReviewArtifacts/
@@ -711,11 +789,14 @@ jobs:
 
   flow-review:
     name: Flow review
-    needs: [flow-head, flow-base-plan, flow-base]
+    needs: [flow-head-merge, flow-base-plan, flow-base]
     if: ${{ !cancelled() && needs.flow-base-plan.result == 'success' }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     env:
       MISE_AUTO_INSTALL: 'false'
     steps:
@@ -728,13 +809,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
-          pattern: flow-head-*
-          merge-multiple: true
+          name: flow-head
           path: ${{ runner.temp }}/flowreview/head
       - name: Report missing head traces
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci report-head \
-            .github/workflows/ci.yml "$RUNNER_TEMP/flowreview/head"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci report-head "$RUNNER_TEMP/flowreview/head"
       - name: Note an unchanged app
         if: needs.flow-base-plan.outputs.app-changed == 'false'
         run: echo 'The app inputs are unchanged. The flow-review artifact contains head traces only.' >> "$GITHUB_STEP_SUMMARY"
@@ -753,18 +832,23 @@ jobs:
           path: ${{ runner.temp }}/flowreview/base
       - name: Download newly captured base traces
         if: needs.flow-base-plan.outputs.missing != '[]'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: flow-base-capture-*
-          merge-multiple: true
-          path: ${{ env.FLOW_TRACES }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'flow-base-capture-*' \
+            --dir "$RUNNER_TEMP/flow-base-shards"
+      - name: Merge captured base shards
+        if: needs.flow-base-plan.outputs.missing != '[]'
+        continue-on-error: true
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci merge \
+            "$RUNNER_TEMP/flow-base-shards" "$FLOW_TRACES" --artifact-prefix flow-base-capture
       - name: Verify the captured base trace set settled
         id: settled
         if: needs.flow-base-plan.outputs.missing != '[]'
         continue-on-error: true
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled \
-            .github/workflows/ci.yml "$FLOW_TRACES"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled "$FLOW_TRACES"
       - name: Save the settled base trace set for this pull request
         if: steps.settled.outputs.settled == 'true'
         continue-on-error: true
@@ -790,7 +874,7 @@ jobs:
   # Report a final result even when an upstream suite skips, cancels or fails.
   ios-vrt-gate:
     name: VRT gate
-    needs: [changes, ios-test-build, ios-test-lanes, flow-head]
+    needs: [changes, ios-test-build, ios-test-lanes, flow-head, flow-head-merge]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -802,6 +886,7 @@ jobs:
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       SIMULATOR_RESULT: ${{ needs.ios-test-lanes.result }}
       FLOW_HEAD_RESULT: ${{ needs.flow-head.result }}
+      FLOW_MERGE_RESULT: ${{ needs.flow-head-merge.result }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-ci
@@ -810,15 +895,20 @@ jobs:
       - name: Require passing Simulator lanes
         run: test "$SIMULATOR_RESULT" = success
       - name: Require passing Flow head lanes
+        if: github.event_name == 'workflow_dispatch'
         run: test "$FLOW_HEAD_RESULT" = success
+      - name: Require verified whole-profile Flow traces
+        if: github.event_name == 'workflow_dispatch'
+        run: test "$FLOW_MERGE_RESULT" = success
       - name: Verify every Flow head job succeeded
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           verify_flow_jobs() {
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/flow-jobs.json" &&
               uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-head \
-                .github/workflows/ci.yml "$RUNNER_TEMP/flow-jobs.json"
+                "$RUNNER_TEMP/flow-jobs.json"
           }
           # Not a single read: a finished job can take a moment to show its conclusion in the API.
           verify_flow_jobs || { sleep 20; verify_flow_jobs; }

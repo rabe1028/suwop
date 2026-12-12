@@ -1,0 +1,47 @@
+context: live-new-intent
+title: A new placement draft covers every physical resource
+language: ja
+isolated: true
+entries:
+  history: {launch: [--live-placement-history-fixture, --new-intent]}
+states:
+  history:
+    title: Retired batch offering a new intent
+    only: {language: ja, text_size: AX3}
+    identify:
+      all: [{role: staticText, id: liveHistorySyntheticAction, label: READY}]
+      none: [{role: button, id: confirmLivePlacementDraft}]
+    expect: [{role: button, id: newLivePlacementIntent-synthetic-history, enabled: true}]
+  draft:
+    title: Draft editor with the first and last resource
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {id: liveDraftDestination-0}
+        - {id: liveDraftDestination-2}
+        - {role: button, id: confirmLivePlacementDraft}
+      none: [{role: staticText, id: liveHistorySyntheticAction}]
+  submitted:
+    title: The dismissed draft reached the preparation callback
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {role: staticText, id: liveHistorySyntheticAction, label: "DRAFT parent=timeline,motion=hidden,other=archive"}
+    forbid: [{role: button, id: confirmLivePlacementDraft}]
+transitions:
+  - from: history
+    to: draft
+    name: Prepare a new intent
+    do:
+      - {tap: {role: button, id: newLivePlacementIntent-synthetic-history, enabled: true}}
+      - {wait: {id: liveDraftDestination-0, hittable: true}}
+      - {wait: {id: liveDraftDestination-2, hittable: true}}
+  - from: draft
+    to: submitted
+    name: Confirm the draft
+    do:
+      - {tap: {role: button, id: confirmLivePlacementDraft}}
+      - wait: {role: staticText, id: liveHistorySyntheticAction}
+        forbid: [{role: button, id: confirmLivePlacementDraft}]
+        expect:
+          - {role: staticText, id: liveHistorySyntheticAction, label: "DRAFT parent=timeline,motion=hidden,other=archive"}

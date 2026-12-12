@@ -3,6 +3,7 @@
 Local `make vrt` remains the complete host and UI run. Recording is local and
 requires explicit reviewed approval; CI never records baselines.
 
+Apple verify runs Simulator-free host tests on the `xcode-27` runner with Xcode 27.2.
 CI runs `make vrt-ci-host` (all host tests and 54 comparisons) and
 `make vrt-ci-ui-1` … `make vrt-ci-ui-3` (UI test shards). Lanes never build.
 The **iOS test build** job runs `make simulator-products` once: the Rust
@@ -72,7 +73,7 @@ checks.
 
 ## Validation boundary
 
-The xcresult parser uses real completed Xcode 26.4.1 JSON fixtures. Unfiltered
+The xcresult parser uses JSON fixtures from completed test runs. Unfiltered
 flat enumeration was captured after a matching Rust simulator build and normal
 build-for-testing and contains 168 host and 61 UI method IDs. The adapter rejects
 disabled, unknown, duplicate and malformed registrations. The host lane enumerates

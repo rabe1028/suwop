@@ -18,6 +18,7 @@ FLOWREVIEW = (
     "--",
 )
 FLOWS = "VRT/Flows"
+SHARD_COUNTS = Path("VRT/flow-shards.json")
 
 
 def key_outputs(head, base):
@@ -27,54 +28,60 @@ def key_outputs(head, base):
     return {"key": f"flowreview-base-v2-{app}-{runner}", "app-changed": json.dumps(app != head_app)}
 
 
-def plan_base(app_changed, cache_hit, workflow, traces):
+def plan_base(app_changed, cache_hit, counts, traces):
     if not app_changed:
         return []
 
-    profiles = head_matrix_profiles(workflow)
+    matrix = shard_matrix(counts)
     if not cache_hit:
-        return profiles
+        return matrix
 
     revision = None
-    for profile in profiles:
+    for profile in counts:
         try:
             trace = json.loads((traces / profile / "trace.json").read_text())
             app_sha = trace["provenance"]["app_sha"]
         except (OSError, ValueError, TypeError, KeyError):
-            return profiles
+            return matrix
         if not isinstance(app_sha, str) or not app_sha.strip():
-            return profiles
+            return matrix
         if revision is not None and app_sha != revision:
-            return profiles
+            return matrix
         revision = app_sha
 
     return []
 
 
-def head_matrix_profiles(workflow):
-    _, _, rest = workflow.read_text().partition("\n  flow-head:\n")
-    job = re.split(r"(?m)^  \S", rest, maxsplit=1)[0]
-    job = re.sub(r"(?m)^[ \t]*(?:#[^\n]*)?\n|[ \t]*#[^\n]*$", "", job)
-    matrix = re.search(r"(?m)^      matrix:\n        profile:\n((?: {10}[^\n]*\n)+)", job)
-    if matrix is None:
-        raise ValueError("flow-head must declare a profile matrix")
-    profiles = re.findall(r"(?m)^          - ([a-z0-9-]+)$", matrix[1])
-    if len(profiles) != len(matrix[1].splitlines()) or len(profiles) != len(set(profiles)):
-        raise ValueError("flow-head must declare a list of distinct profile IDs")
-    return profiles
+def shard_counts(path):
+    counts = json.loads(path.read_text())
+    if not isinstance(counts, dict) or not counts:
+        raise ValueError(f"{path} must contain Flow profile shard counts")
+    for profile, count in counts.items():
+        if not re.fullmatch(r"[a-z0-9-]+", profile) or type(count) is not int or count < 1:
+            raise ValueError(f"{path}: invalid shard count for profile {profile}")
+    return counts
 
 
-def verify_head(workflow, jobs):
+def shard_matrix(counts):
+    return [
+        {"profile": profile, "shard": shard, "count": count}
+        for profile, count in counts.items()
+        for shard in range(1, count + 1)
+    ]
+
+
+def verify_head(counts, jobs):
     conclusions = {
         job["name"]: job["conclusion"]
         for page in json.loads(jobs.read_text())
         for job in page["jobs"]
     }
     problems = []
-    for profile in head_matrix_profiles(workflow):
-        conclusion = conclusions.get(f"Flow {profile}", "missing")
+    for lane in shard_matrix(counts):
+        name = "Flow {profile} {shard}/{count}".format(**lane)
+        conclusion = conclusions.get(name, "missing")
         if conclusion != "success":
-            problems.append(f"{profile}: {conclusion or 'incomplete'}")
+            problems.append(f"{name}: {conclusion or 'incomplete'}")
     if problems:
         raise ValueError(", ".join(problems))
 
@@ -88,17 +95,52 @@ def add_summary(message):
         print(message, file=summary)
 
 
-def report_head(workflow, traces):
-    if missing := missing_traces(head_matrix_profiles(workflow), traces):
+def report_head(counts, traces):
+    if missing := missing_traces(counts, traces):
         add_summary(f"Missing head traces: {', '.join(missing)}.")
 
 
-def verify_settled(workflow, traces):
-    profiles = head_matrix_profiles(workflow)
-    if missing := missing_traces(profiles, traces):
+def merge_traces(counts, shards, traces, artifact_prefix, verify):
+    sources = {
+        profile: [shards / f"{artifact_prefix}-{profile}-{shard}" for shard in range(1, count + 1)]
+        for profile, count in counts.items()
+    }
+    expected = {source for profile_sources in sources.values() for source in profile_sources}
+    try:
+        downloaded = set(shards.iterdir())
+    except FileNotFoundError:
+        downloaded = set()
+    missing = sorted(
+        source.name for source in expected if not source.is_dir() or source.is_symlink()
+    )
+    extra = sorted(source.name for source in downloaded - expected)
+    if missing or extra:
+        raise SystemExit(f"Flow shard artifacts: missing {missing}, unexpected {extra}")
+
+    failures = []
+    for profile, profile_sources in sources.items():
+        destination = str(traces / profile)
+        merged = subprocess.run(  # noqa: S603
+            [*FLOWREVIEW, "merge", FLOWS, profile, destination, *map(str, profile_sources)],
+            check=False,
+        )
+        if merged.returncode != 0:
+            failures.append(f"{profile} (merge)")
+        elif verify:
+            verified = subprocess.run(  # noqa: S603
+                [*FLOWREVIEW, "verify", FLOWS, "--trace", destination], check=False
+            )
+            if verified.returncode != 0:
+                failures.append(f"{profile} (verify)")
+    if failures:
+        raise SystemExit(f"Flow traces failed: {', '.join(failures)}")
+
+
+def verify_settled(counts, traces):
+    if missing := missing_traces(counts, traces):
         raise SystemExit(f"Missing base traces: {', '.join(missing)}")
     unsettled = []
-    for profile in profiles:
+    for profile in counts:
         result = subprocess.run(  # noqa: S603
             [*FLOWREVIEW, "verify", FLOWS, "--trace", str(traces / profile), "--settled"],
             check=False,
@@ -161,43 +203,55 @@ def main():
     key.add_argument("head", type=Path)
     key.add_argument("base", type=Path, nargs="?")
     plan = subparsers.add_parser("plan")
-    plan.add_argument("workflow", type=Path)
     plan.add_argument("traces", type=Path)
+    subparsers.add_parser("matrix")
+    merge = subparsers.add_parser("merge")
+    merge.add_argument("shards", type=Path)
+    merge.add_argument("traces", type=Path)
+    merge.add_argument("--artifact-prefix", required=True)
+    merge.add_argument("--verify", action="store_true")
     review = subparsers.add_parser("review")
     review.add_argument("artifact", type=Path)
     review.add_argument("captured", type=Path)
     verified = subparsers.add_parser("verify-head")
-    verified.add_argument("workflow", type=Path)
     verified.add_argument("jobs", type=Path)
     for command in ("report-head", "verify-settled"):
         traces = subparsers.add_parser(command)
-        traces.add_argument("workflow", type=Path)
         traces.add_argument("traces", type=Path)
     args = parser.parse_args()
-
-    if args.command == "verify-head":
-        try:
-            verify_head(args.workflow, args.jobs)
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            raise SystemExit(f"Flow head jobs: {error}") from error
-        return
-
-    if args.command == "report-head":
-        report_head(args.workflow, args.traces)
-        return
 
     if args.command == "review":
         review_traces(args.artifact, args.captured)
         return
 
+    if args.command != "key":
+        counts = shard_counts(SHARD_COUNTS)
+
+    if args.command == "verify-head":
+        try:
+            verify_head(counts, args.jobs)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise SystemExit(f"Flow head jobs: {error}") from error
+        return
+
+    if args.command == "report-head":
+        report_head(counts, args.traces)
+        return
+
+    if args.command == "merge":
+        merge_traces(counts, args.shards, args.traces, args.artifact_prefix, args.verify)
+        return
+
     if args.command == "key":
         outputs = key_outputs(args.head, args.base)
+    elif args.command == "matrix":
+        outputs = {"shards": json.dumps(shard_matrix(counts))}
     elif args.command == "verify-settled":
-        outputs = {"settled": json.dumps(verify_settled(args.workflow, args.traces))}
+        outputs = {"settled": json.dumps(verify_settled(counts, args.traces))}
     else:
         app_changed = os.environ["APP_CHANGED"] == "true"
         cache_hit = os.environ["CACHE_HIT"] == "true"
-        missing = plan_base(app_changed, cache_hit, args.workflow, args.traces)
+        missing = plan_base(app_changed, cache_hit, counts, args.traces)
         outputs = {"missing": json.dumps(missing)}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         for key, value in outputs.items():

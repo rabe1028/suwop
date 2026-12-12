@@ -28,6 +28,7 @@ from transformers import AutoModel
 
 REPOSITORY = "google/embeddinggemma-2"
 REVISION = "914f7f89142e33e77833254d9c9b90c3cef7303b"
+MODEL_SPECIFICATION_VERSION = 8
 LENGTH = 128  # Text tokens; also covers 70 image soft tokens plus four markers.
 SOFT_TOKENS = 70
 MASKED = -3.0e4  # Additive attention mask that stays finite in fp16.
@@ -146,7 +147,7 @@ def convert(module, examples, inputs, output, precision, path, quantize):
         traced,
         inputs=inputs,
         outputs=[ct.TensorType(name=output, dtype=np.float32)],
-        minimum_deployment_target=ct.target.iOS17,
+        minimum_deployment_target=ct.target(MODEL_SPECIFICATION_VERSION),
         compute_precision=precision,
         convert_to="mlprogram",
     )

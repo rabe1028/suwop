@@ -73,6 +73,32 @@ fn plan_carries_forbid_for_launch_and_step_targets() {
     assert_eq!(json["probes"], json!([]));
 }
 
+#[test]
+fn plan_carries_wait_checks_and_omits_empty_lists() {
+    let render = |actions| {
+        let shop = SHOP.replace("{tap: browse}", actions);
+        let flows = Flows::with(&[("shop.yaml", &shop), ("account.yaml", ACCOUNT)]);
+        flowreview::plan::render(&plan_for(&flows.load(), "shop", "phone")).unwrap()
+    };
+    let plain = render("{wait: list}");
+    assert_eq!(render("{wait: list, forbid: [], expect: []}"), plain);
+    let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert_eq!(
+        plain["paths"][0]["steps"][0]["actions"][0],
+        json!({"kind": "wait", "target": {"id": "list"}, "present": true})
+    );
+    let checked = render("{wait: list, forbid: [stale], expect: [{id: share, enabled: true}]}");
+    let checked: serde_json::Value = serde_json::from_slice(&checked).unwrap();
+    assert_eq!(checked["version"], 1);
+    assert_eq!(
+        checked["paths"][0]["steps"][0]["actions"][0],
+        json!({
+            "kind": "wait", "target": {"id": "list"}, "present": true,
+            "forbid": [{"id": "stale"}], "expect": [{"id": "share", "enabled": true}]
+        })
+    );
+}
+
 fn plan_for(spec: &Spec, context_id: &str, profile_id: &str) -> Plan {
     plan(
         spec,

@@ -1,0 +1,41 @@
+context: ordinary-selected-read-failure
+title: A failed raster read revokes the selected proof
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--ordinary-selected-fixture, --reject-selected-raster]}
+states:
+  gallery:
+    title: Gallery before the viewer opens
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: button, id: {prefix: photo-}}]
+      none: [{role: button, label: 写真を閉じる}]
+  viewer:
+    title: Viewer falls back to the independent Apple copy
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: image, id: photoPreview}
+        - {role: button, id: previewSource, label: {prefix: "表示元: Apple Photos・"}}
+    forbid:
+      - {role: image, id: ordinarySelectedPreview}
+      - {role: staticText, id: ordinarySelectedReadOnly}
+      - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
+    expect:
+      - {role: button, label: 原本ファイルを共有, enabled: true}
+      - {role: button, id: previewSource, label: {contains: Apple Photos}}
+transitions:
+  - from: gallery
+    to: viewer
+    name: Open the photo
+    do:
+      - {tap: {role: button, id: {prefix: photo-}}}
+      - wait: {role: image, id: photoPreview}
+        forbid:
+          - {role: image, id: ordinarySelectedPreview}
+          - {role: staticText, id: ordinarySelectedReadOnly}
+          - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
+        expect:
+          - {role: button, label: 原本ファイルを共有, enabled: true}
+          - {role: button, id: previewSource, label: {contains: Apple Photos}}

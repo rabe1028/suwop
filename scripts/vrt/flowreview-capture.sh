@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $# != 5 || -z "$4" || -z "$5" ]]; then
-    echo 'Usage: flowreview-capture.sh <checkout> <flows> <context, or empty for every context> <profile> <out>' >&2
+if [[ ( $# != 5 && $# != 7 ) || -z "$4" || -z "$5" || ( $# == 7 && ( -z "$6" || -z "$7" ) ) ]]; then
+    echo 'Usage: flowreview-capture.sh <checkout> <flows> <context, or empty for every context> <profile> <out> [<shard> <count>]' >&2
     exit 2
 fi
 head="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -134,9 +134,16 @@ stage() {
     fi
 }
 plan="$artifacts/plan.json"
+shard=${6:-}
+count=${7:-}
+paths=""
 make_plan() {
     cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-        plan "$flows" ${context:+--context "$context"} --profile "$profile" > "$plan"
+        plan "$flows" ${context:+--context "$context"} --profile "$profile" > "$plan" || return
+    if [[ -n "$shard" ]]; then
+        paths="$(cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
+            shard "$plan" "$shard" "$count")"
+    fi
 }
 stage plan make_plan
 planned() { plutil -extract "$1" raw -o - "$plan"; }
@@ -250,6 +257,7 @@ else
     action="test"
 fi
 run_plan() {
+    if [[ -n "$paths" ]]; then export TEST_RUNNER_FLOWREVIEW_PATHS="$paths"; fi
     TEST_RUNNER_FLOWREVIEW_PLAN="$plan" TEST_RUNNER_FLOWREVIEW_OUT="$out" \
         TEST_RUNNER_FLOWREVIEW_APP_SHA="$app_sha" TEST_RUNNER_FLOWREVIEW_RUNNER_SHA="$runner_sha" \
         xcodebuild "${args[@]}" -destination "platform=iOS Simulator,id=$udid" \

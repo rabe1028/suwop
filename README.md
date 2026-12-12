@@ -16,7 +16,7 @@ Apple の静止画には切り抜き、90度回転、上下・左右の反転、
 
 ## 起動と開発
 
-必要: macOS、Xcode、[mise](https://mise.jdx.dev/)、rustup。Docker 統合テストには Docker が必要です。
+対応 OS は iOS 27.0、iPadOS 27.0、macOS 27.0 以降です。開発には macOS 27 以降、Xcode 27、[mise](https://mise.jdx.dev/)、rustup が必要です。Docker 統合テストには Docker が必要です。
 
 ```sh
 make setup             # mise.lock の固定ツールと Git hooks

@@ -1,0 +1,26 @@
+context: editor-cancel
+title: Cancelling the photo editor
+language: ja
+isolated: true
+entries:
+  editing: {launch: [--editor-fixture]}
+states:
+  editing:
+    title: Editor open
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: button, id: cancelPhotoEdit}]
+      none: [{role: staticText, id: editorTestResult}]
+  cancelled:
+    title: Closed without a draft
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: staticText, id: editorTestResult, label: cancelled}]
+transitions:
+  - from: editing
+    to: cancelled
+    name: Cancel the edit
+    do:
+      - {tap: {role: button, id: cancelPhotoEdit}}
+      - wait: {role: staticText, id: editorTestResult}
+        expect: [{role: staticText, id: editorTestResult, label: cancelled}]

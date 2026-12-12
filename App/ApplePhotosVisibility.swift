@@ -44,7 +44,7 @@ extension ApplePhotosStore {
         let resources = PHAssetResource.assetResources(for: asset).enumerated().map { index, resource in
             VisibilityResource(
                 id: "\(index):\(resource.type.rawValue)",
-                originalFilename: resource.originalFilename,
+                originalFilename: resource.filename ?? "",
                 role: role(resource)
             )
         }

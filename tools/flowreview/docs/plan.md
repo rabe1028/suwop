@@ -168,3 +168,151 @@ The Rust tests build their traces by hand, so the simulator proves the runner si
 - [x] The app was changed to keep a `protectedRaster` image on the relocked screen for 2 seconds. `verify` failed only the relock arrival, naming the raster in `trees/p01-3-forbidden.json` and in the snapshot tree. On the same build, the flow with those absences in `identify.none` instead of `forbid` passed 7 of 7, because the runner waited the 2 seconds out.
 - [x] With the probe trees also checked, the same change with a 1 second linger failed only the relock arrival the same way. The runner saved `trees/p01-3-forbidden.json`, which only its observer writes, and the other 6 arrivals passed. Settling and the screenshot pair finish within that second, so the snapshot tree still showed the raster too. A clean snapshot with a forbidden first tree is covered by `fails_when_only_the_saved_forbidden_tree_contains_a_match`.
 - [ ] Hosted: the Flow lanes pass with the new runner and stay under 15 minutes. This PR leaves the app unchanged, so CI uploads a head-only artifact and the two-sided comparison is first seen on the next app change.
+
+## PR 13. Semantic search and protected photo tests as flows
+
+Five flow files replace seven XCUITests. Each context is `isolated: true`, so fixtures that show the same screens do not compete, and each state has `only: {language: ja, text_size: L}`, the size the tests ran at, so only `iphone-default-ja` captures them.
+
+- `semantic.yaml` and `semantic-failure.yaml` replace `testSearchTabSwitchesDimensionWithoutResumingPausedAnalysis` and `testUnreadablePhotoCanBeExcludedAndAnalysisContinues`.
+- `protected.yaml` replaces `testLockedSurfaceDisclosesNoNamesOrRasterAndCloseRelocks`, `testDisplayButtonDoesNotUnprotectOrWriteMembership` and `testUnprotectButtonDoesNotReadOrDisplayImage`.
+- `protected-product.yaml` replaces `testGalleryViewerProtectionPersistsOnlyTheDisplayedPhysicalCopy`, and `protected-product-cancel.yaml` replaces `testGalleryViewerFailedAuthenticationDoesNotPersistProtection`.
+
+- [x] Each assertion is a matcher of the state the test checked it in, with the element type the test queried.
+  - An absence a test checked right after a wait is in `forbid`, so a lingering element fails instead of delaying arrival.
+  - An absence a test waited for, such as the filename after Unprotect, stays in `identify.none`.
+  - Sheet states require `closeProtectedPhotos`, and the gallery and viewer states exclude it.
+  - The name search state requires the `photoSearch` field.
+- [x] A state is one checkpoint, so a test that waits for A, checks an absence, then waits for B became one state that waits for A and B and forbids the absence from there. Where that moved a check later than the test made it, PR 16 moved it back onto a `wait` action in the transition:
+  - After Exclude, the transition waits for the skipped count and forbids Exclude on that tree, the point the test checked it. The state still waits for Resume as well, because analysis legitimately shows Pause until Resume appears, and forbids Exclude and Pause from its own arrival.
+  - Both arrivals at 256 dimensions wait for Resume and forbid Pause from there. The query field moved to `expect`, because the test waited for it only on the first entry.
+  - After a cancelled authentication, the transition waits for the error and checks Protect's absence and Retry's presence on that tree, the point the test checked both. The state repeats them from its own arrival.
+  - After protecting, the state waits for the counters and a closed viewer and forbids the original tile from there. The surviving tile is an `expect`. The test allowed it 10 s, so a slow grid fails the flow rather than passing it.
+- [x] Three assertions changed form:
+  - The tests found the Search tab inside the tab bar. Matchers have no container, so a same-labelled toolbar button would also satisfy `library`. The next state's name search field proves that the tab opened.
+  - The test waited for the viewer's Close button after protecting. The flow's tap waits for that button.
+  - The test's wait for `protectExactSource` to disappear is a `wait` action inside the transition.
+- [x] On the simulator, on `iphone-default-ja`, every repository flow passed `verify --settled`, 41 of 41 arrivals in 134 s of capture. That run predates the two wait actions above; PR 16 recaptures every flow.
+- [x] The flows catch the behavior the tests guarded. One build combined four app changes:
+  - `excludeFailed()` does nothing
+  - `semanticSearch` loses its `disabled` modifier
+  - the protected sheet's Close no longer closes the session
+  - Unprotect also requests the image
+
+  `verify` failed exactly four arrivals:
+  - The exclusion step timed out at `semantic-failure/failed`, with `excludeFailedInference` forbidden.
+  - `semantic/content-512` showed `semanticSearch` enabled, in both the first tree and the snapshot.
+  - The close step timed out at `protected/previewing`, with the filename and raster forbidden.
+  - `protected/unprotected` missed `reads=0`.
+
+  The other 37 arrivals passed. That run used the previous revision of these flows. The current revision adds the disjointness requirements, and PR 16 moves two checkpoints onto wait actions. Every one of the four failure points stays in `identify`, `forbid`, `expect` or a wait check, and PR 16's first mutation build fires both wait checks.
+- [x] `testSlowModelPreparationDoesNotBlockNameSearchOrGallery` stays an XCUITest. Its preparing state shows an indeterminate `ProgressView`, so the screenshot never settles and no base could be saved. `testBackgroundRelocksAnActuallyVisibleProtectedRaster` stays too, because flows cannot send the app to the background.
+- [ ] Hosted: `Flow iphone-default-ja` stays under 15 minutes with the new paths, and the UI lanes no longer run the seven tests.
+
+## PR 14. Checks at waits
+
+A transition can wait for a preview, check that Share is enabled and the stale raster is absent, then wait for Close. The first sample that satisfies each checked wait goes to `trees/<path>-<step>-wait<action index>.json`. The step's `wait_trees` records these samples, including ones that pass. The runner continues the path. Verify and review confirm the wait target and evaluate the checks on the saved tree, so a later clean snapshot can still have a failed arrival.
+
+Plan and trace stay at version 1. Empty wait check lists are omitted from the plan, and older traces can omit `wait_trees`. The base cache key includes head's runner and flows. A cache miss captures the base app using head's plan and runner.
+
+| Contract | Rust test | Local revert |
+| --- | --- | --- |
+| A clean arrival still fails for a stale element on the wait tree. | `wait_forbid_fails_even_when_the_arrival_is_clean` | Skip forbidden matches |
+| A missing expectation fails on the wait tree. | `wait_expect_fails_when_the_expected_element_is_missing` | Skip unmet expectations |
+| Passing checks use each wait's own tree for presence or absence. | `wait_checks_pass_on_their_own_trees` | Reverse check polarity |
+| A completed checked wait requires evidence. | `wait_with_checks_requires_a_saved_tree` | Ignore the missing entry |
+| The evidence must satisfy the wait. | `wait_tree_must_satisfy_the_wait` | Skip the target check |
+| A checked wait accepts evidence with only the tree root. | `checked_wait_evidence_needs_only_the_tree_root` | Read it as an arrival snapshot tree with probes |
+| Each completed checked wait names its own evidence file. | `wait_tree_filename_must_match_its_path_step_and_action` | Skip the filename check |
+| Extra keys invalidate the trace. | `wait_tree_keys_must_be_completed_checked_actions` | Ignore the remaining keys |
+| A wait tree reached through a link, to another wait's tree or outside the trace, invalidates the trace. | `wait_tree_must_not_resolve_through_a_link` | Skip the resolved path check |
+| An action timeout retains evidence from completed waits. | `wait_timeout_keeps_checks_for_completed_actions` | Require evidence from the timed-out action |
+| An arrival timeout still reports failed checks from completed waits, including the step's last action. | `arrival_timeout_reports_failed_checks_from_earlier_waits` | Treat the last action as incomplete when the arrival times out |
+| Other actions reject either key, including empty lists. | `check_rejects_wait_checks_on_other_actions` | Remove each key's ownership check |
+| Both check lists reject `hittable`. | `check_rejects_hittable_in_wait_checks` | Disable each list's diagnostic |
+| Wait targets can use `hittable` when both check lists are empty. | `check_rejects_hittable_only_on_checked_wait_targets` | Remove the checked target diagnostic |
+| Review fails the arrival even when the snapshots compare as the same. | `review_marks_a_wait_check_failure_as_a_failing_arrival` | Ignore the wait failures in the verdict |
+| The plan carries the checks and preserves bytes for an unchecked wait. | `plan_carries_wait_checks_and_omits_empty_lists` | Drop a populated list or serialize an empty one |
+
+The Rust tests use hand-built traces. The simulator results below were recorded on `iphone-default-ja` with the runner at `60ff22f`, which decides a checked wait from one snapshot. The runner at `07c2664` gave the same verdicts.
+
+- [x] With the new runner, every repository flow passed `verify --settled`, 41 of 41 arrivals. None of them uses a wait check yet.
+- [x] A copy of `protected.yaml` makes the locked state wait out the private filename and the raster with `identify.none`. The Close transition then waits for the unlock button, with the raster in the wait's `forbid`. On the unchanged app it passed 7 of 7 arrivals.
+- [x] The app was changed to keep a raster on the relocked screen for 1 second.
+  - The copy failed only the relock arrival, on `wait action 1` and the raster in `trees/p01-3-wait1.json`.
+  - The arrival itself reached the locked state with a clean snapshot, because `identify.none` waited the raster out.
+  - On the same build, the copy without the wait's `forbid` passed 7 of 7.
+
+  Only the wait check sees a leak that has cleared by the time the state is identified.
+- [ ] Hosted: the Flow lanes pass with the new runner, review pairs the base and head captures when the app changes, and each job stays under 15 minutes.
+
+## PR 15. Sharded Flow lanes
+
+`VRT/flow-shards.json` supplies the head and cache-miss base matrices, the VRT gate's expected names, and the cap check. AX3 Japanese and default English run in one shard each, and default Japanese in two. A migration that adds arrivals raises its profile's count in the same change. Each shard takes whole paths, assigning the longest first to the shard with the fewest planned arrivals. A path weighs one launch plus its steps. Equal weights keep plan order and equal shard loads favor the lower number.
+
+The runner hashes the full version 1 plan and takes a separate list of path IDs. Linux downloads each artifact into a directory named for its profile and shard. The merge requires exactly the expected artifact names, the full plan digest, common provenance, and each shard's assigned paths in plan order. It copies the evidence referenced by each trace from that shard's directory. Head merge verifies the merged traces. Review merges newly captured base traces before settled verification, saving and pairing. Whole-profile traces and saved base captures keep their version 1 format.
+
+`make check` caps shards at 25 planned arrivals. The slowest measured lane is a base shard on a cache miss, which also builds Rust and the app from source. On run 48896135970 the AX3 Japanese base shard took 624 s for 15 arrivals, and its head shard captured the same 15 arrivals in 213 s, 14.2 s each. That leaves 411 s outside arrivals, so 25 arrivals project `411 s + 25 × 14.2 s = 766 s`, about 2 minutes 14 seconds under the 15-minute limit. A cap of 30 would project 837 s, too close to absorb runner variance. At that revision the shards had 15 arrivals for AX3 Japanese, 15 for default English, and 22 and 19 for default Japanese.
+
+| Contract | Test | Local revert |
+| --- | --- | --- |
+| Whole paths balance by arrivals and retain plan order. | `splits_whole_paths_by_arrivals_in_stable_plan_order` | Skip longest-first sorting or always assign to the first shard |
+| Merge preserves the original path order and copies only referenced evidence from its shard. | `merges_version_one_traces_and_evidence_in_plan_order` | Reverse the merged path order, skip copying evidence, or pool both shards' files |
+| Merge rejects different plan digests. | `rejects_a_shard_with_another_plan_digest` | Skip the digest comparison |
+| Merge rejects overlapping paths. | `rejects_a_path_in_two_shards` | Let a shard accept a path assigned to another shard |
+| Merge rejects a missing path. | `rejects_a_missing_path` | Let a shard omit assigned paths |
+| A whole-profile trace and an empty shard fail even with complete overall coverage. | `rejects_a_full_trace_followed_by_an_empty_shard` | Restore whole-profile path checks in place of per-shard checks |
+| Each shard records its paths in plan order. | `rejects_shard_paths_out_of_plan_order` | Restore whole-profile path checks in place of per-shard checks |
+| A wait tree or screenshot found only in the other shard cannot satisfy a reference. | `rejects_a_wait_tree_present_only_in_another_shard`, `rejects_a_screenshot_present_only_in_another_shard` | Restore copying all files from pooled shard directories |
+| Merge rejects mixed app revisions. | `rejects_shards_from_different_app_revisions` | Skip comparing shard provenance |
+| The cap names the over-budget shard and passes when another shard is added. | `check_names_the_over_cap_shard_and_passes_after_adding_one` | Disable the cap check |
+| CI emits all shard rows and rejects zero counts. | `test_matrix_output_names_every_shard_once`, `test_invalid_shard_count_cannot_create_an_empty_matrix` | Emit one row per profile or allow zero |
+| CI rejects missing and unexpected shard artifacts before merging. | `test_merge_rejects_a_missing_shard_artifact`, `test_merge_rejects_an_extra_shard_artifact` | Disable the artifact inventory check |
+| A base cache miss schedules the full matrix. | `FlowReviewBaseTest` cache-miss and invalid-restore tests | Return unsharded profile IDs |
+| The gate requires each named head shard to succeed. | `FlowReviewVerifiedTest` | Use unsharded names, accept missing jobs, or accept unsuccessful conclusions |
+| Head verifies only merged traces and propagates verification failures. | `test_head_verification_uses_only_successfully_merged_traces`, `test_head_merge_fails_if_whole_profile_verification_fails` | Verify a failed merge or ignore a verification failure |
+| Base leaves settled verification to the cache step. | `test_base_merge_leaves_settled_verification_to_the_cache_step` | Run head verification during base merge |
+| Capture passes the selected IDs separately from the full plan. | `test_shard_selection_uses_the_full_plan_and_reaches_the_runner` | Drop the runner's selection environment variable |
+
+- [x] Local simulator run for the original sharding change. `iphone-default-ja` captured as shard 1 of 2 with paths `p01`, `p03`, `p04`, `p05` and `p07` in 95 s, and as shard 2 of 2 with `p02`, `p06`, `p08` and `p09` in 87 s. `flowreview merge` joined them, and the merged trace passed `verify --settled` with 41 of 41 arrivals.
+- [ ] Hosted: all head shards and cache-miss base shards finish under 15 minutes. `Flow head merge` and `VRT gate` pass, `Flow review` pairs whole-profile traces, and a settled set saves and restores through the existing base cache. On a main push, `Flow base save` saves the whole verified set.
+## PR 16. Selected originals, Live Photo records and gallery selection as flows
+
+Thirteen flow files replace twelve XCUITests from nine classes; two of those classes lose their last test. Each context is `isolated: true`. The two AX3 contexts keep `only: {language: ja, text_size: AX3}`, whose profile already supplies `--large-text`, and `gallery-selection.yaml` keeps `{language: ja, text_size: L}`. The other ten L-size contexts pin `{language: en, text_size: L}`, which is `iphone-default-en`. That pin balances capture time across the Flow lanes and is not about language: the profile sets an en-US device locale but keeps `app_language: ja`, so every label these flows match is the same Japanese string the tests asserted.
+
+- `ordinary-selected.yaml` replaces `testActualSourceSwitchKeepsAppleOperationsSeparateFromReadOnlyImmich`, `ordinary-selected-rejected.yaml` replaces `testRejectedRasterShowsGuidanceInsteadOfIndefiniteLoading`, and `ordinary-selected-read-failure.yaml` replaces `testReadFailureRevokesTheSelectedProofAndKeepsIndependentAppleAvailable`.
+- `live-outside-pin.yaml` and `live-new-intent.yaml` replace `testOutsidePINShowsOnlyGenericDiscoveryThenFreshProof` and `testAX3NewIntentDraftIncludesEveryPhysicalResourceAfterDismissal`, and `live-placement-cleanup.yaml` replaces `testAX3RetryForwardsOnlyRetainedCaptureAndNeverPromisesWriteResume`. `live-stop-read.yaml` covers the screens of `testOutsidePINCanExplicitlyStopRead`, which stays an XCUITest for one frame predicate.
+- `apple-trash.yaml` replaces `testAppleOnlyPhotoInfoExposesDestinationSpecificDeletionAndDisablesWhenBusy`, `editor-cancel.yaml` replaces `testCancelClosesWithoutReturningADraft`, and `external-import-dismiss.yaml` replaces `testDismissBeforeSubmissionDiscardsOnlyUnsubmittedStaging`.
+- `apple-visibility-hidden.yaml` replaces `testOpenInfoRemovesNamesLocationAndResourcesAfterHiddenRefresh`, `gallery-selection.yaml` replaces `testActualGallerySelectionAcrossCatalogTransitions`, and `organization-revocation.yaml` replaces `testActualOpenReviewRevocationRejectsOldRaster`.
+
+- [x] The flows preserve the assertion checkpoints described here, with the launch and reachability gaps below. Checked waits use the runner's 15-second step timeout. The deleted tests used 5 seconds for source choices and the AX3 draft receipt, 10 seconds for the source rasters and the editor and import receipts, and 15 seconds for the Organization warning. The cleanup and playback tests read their receipts immediately after tapping. The new contexts have 13 checked waits in 11 transitions, with 14 `forbid` and 19 `expect` matchers.
+  - Switching the source checks the read-only badge's absence and both enabled Apple operations on the first tree that carries the Apple raster, and switching back checks the badge and the two disabled operations on the Immich raster. Each menu choice is also checked for being enabled before it is tapped, as the test did.
+  - Organization checks for the absence of the old raster on the first tree with the revocation warning. Cleanup and no-PIN playback check the first tree where the pre-tap receipt is gone, including the forwarded capture ID, disabled Retry and cleanup status, or the playback receipt and absence of history and locked or cross-account controls.
+  - After the gallery's `名前順` sort, the flow polls the count and both tiles' selection. It checks `fixtureFavoriteWrites` reading `1` before opening the second favorite menu, so the arrival's `2` proves that tap wrote once.
+  - `editor-cancel` and `external-import-dismiss` check the fixture receipt's value on the tree that first carries it, so a transient `pending` or `submitted` fails instead of being waited out.
+  - The two Batch 1 checkpoints the earlier review left late moved the same way: `semantic-failure` checks Exclude's absence on the tree that first shows the skipped count, and `protected-product-cancel` checks Protect's absence and Retry's presence on the tree that first shows the error.
+- [x] Arrival classifiers encode readiness, with closing assertions in state `forbid` and `expect` lists. This batch has 37 `forbid` matchers over 16 of 43 states, 18 `expect` over 10 states, and 17 `identify.none` entries.
+- [x] Launch arrivals have no action to carry a first-tree check. These gaps concern fixture or info loading time. The flows check the guarded product behavior at its own checkpoints.
+  - `gallery-selection/library` and `organization-revocation/browser` can pass if `fixtureNativeContentSize` is absent on the first tree with the first tile or the Organization navigation bar, respectively, and appears as `large` by the snapshot. Both flows still forbid `pending` and `AX3` from the start of arrival.
+  - `live-outside-pin/discovery` and `live-placement-cleanup/retryable` identify on the test's own wait target plus the synthetic receipt that renders with it. If that receipt arrives after the target, a locked Play or Stop Read control that appears and clears in between is not seen, because their seven and one forbidden elements are checked from the first tree that has both. `live-placement-cleanup/retryable` also checks the no-resume notice and Retry's enablement on the snapshot, where they can recover after the test's point. Hittability moved to the tap that follows, which is what the test used it for.
+  - `apple-visibility-hidden/info` can pass if the coordinate appears after the private filename. The test required the coordinate when the filename first appeared. The hidden arrival checks that both are gone after the hide.
+- [x] States of one context stay disjoint on positive facts the screen already carries, so a stale element cannot satisfy two of them. `ordinary-selected` separates its two viewers by `previewSource`'s own label prefix rather than by the read-only badge's absence; `live-new-intent` separates history from draft by the synthetic action label and the draft's Confirm button; `live-placement-cleanup` separates its two states by the callback label; `organization-revocation` separates members from revoked by the viewer's Close button and the revocation text together. Only `apple-trash`, `apple-visibility-hidden` and `organization-revocation/members` needed a `none` entry, each for an element no positive fact distinguishes. No app identifier was added: the `見つける` navigation bar was already unique to the browser, and the deleted queries' element roles carried over, including the Organization collection view and the draft's deliberate `.any` lookup.
+- [x] `apple-trash/single` and `apple-trash/busy` keep the two-copy delete button in `identify.none`, so a two-copy button and an Immich Trash action that appear beside the single-copy button and clear again are waited out instead of failing. The deleted test checked Immich Trash's absence as soon as the single-copy button had its expected enablement. An independent fixture marker for the copy count would let both states forbid the wrong actions from arrival.
+- [x] `apple-trash/multiple` forbids the single-copy delete button. `PhotoInfo` builds one Apple delete button per Apple section and chooses its title from the number of Apple assets. With two copies, only the two-copy title can appear.
+- [x] `LivePlacementHistoryUITests.testOutsidePINCanExplicitlyStopRead` keeps the discovery button stable across two polls, inside the collection's viewport and above the fixture footer at L size, and `testAX3HistoryAndOrdinaryActionsRemainReachable` keeps the same predicate at AX3. `OrdinarySelectedUITests.testReadOnlyOriginalRendersWithoutGrantingOperations` keeps the standard-size viewer's Close frame nonempty and inside the window, and `testLargeTextReadOnlyOriginalKeepsPreviewAndCloseReachable` keeps the AX3 frame comparison. The AX3 draft flow waits for the first and last destinations to be hittable in place. The deleted test scrolled to reach them, so a taller row that moves a destination offscreen makes the flow fail even when scrolling would reach it. The retained Organization tests through Collections still check the 24-by-24-point visible area for the group and member taps.
+- [x] `AppleVisibilityActionsUITests.testHideConfirmationCancellationKeepsPhotoAndCreatesNoHistory` stays an XCUITest. Its confirmation exists only while the library prepares the change, so the gallery's progress spinner animates behind the alert; the arrival classified as the state but failed `verify --settled`, and no base could be saved. Without that state a flow would drop the test's check that the confirmation never names `PRIVATE-PRODUCT.JPG`.
+- [x] These flows outgrow one English shard and two Japanese shards under the 25-arrival cap, so `VRT/flow-shards.json` raises `iphone-default-en` to two and `iphone-default-ja` to three. `make check` accepts 20 planned arrivals for AX3 Japanese, 22 and 22 for default English, and 18, 19 and 18 for default Japanese.
+- [x] On the simulator, with this commit's flows and app, freshly built on top of the shard merge `e0503507`, every repository flow passed `verify --settled` on each profile it is captured on: 44 of 44 arrivals on `iphone-default-en` in 168 s of capture, 55 of 55 on `iphone-default-ja` in 164 s, and 20 of 20 on `iphone-ax3-ja` in 145 s. Each completed checked wait saved its own tree. The ten English-pinned flows match their Japanese labels unchanged there, including the `37.12345` coordinate that a device locale could have reformatted.
+- [x] The flows catch what the tests guarded.
+  - Three earlier builds ran against the flows at `69000550`, which this commit only adds checks to. They broke these behaviors:
+    - Nine changes together: Share enabled on a read-only Immich original, the read-only badge on every presentation, the editor's and the import's receipts held for 1 s, the cleanup's retry state and the draft receipt delayed 1 s, every gallery row marked selected while anything was, Exclude surviving the skipped count, and Protect beside the authentication error. They failed 7 of 44 arrivals on `iphone-default-en`, 9 of 55 on `iphone-default-ja` and 2 of 20 on `iphone-ax3-ja`. Six of those 18 were later gallery steps that did not run after a timeout. Eleven checked waits named their own tree, four of them on arrivals whose snapshot was clean.
+    - Four changes together: a stale `このコピーを表示できません` in the member list, a stale `PRIVATE-` name and `37.123450` coordinate under the hidden-source fixture, a single-copy delete button beside the two-copy one, and every source choice disabled for the first 2 s a menu is open. They failed 2 of 44 arrivals on `iphone-default-en`. Copies of the three affected flows without their disjointness entries failed 3 of 8 arrivals on ambiguous screens: `multiple` with `single`, `hidden` with `info`, and `members` with `revoked`.
+    - One change, the Immich choice never selectable again, failed its enablement check on `trees/p01-3-wait1.json`.
+  - One build with this commit's flows broke four checkpoints the review found late. Each arrival still reached its expected state, and only its checked wait failed:
+    - The revoked viewer shows the old raster beside the warning for 1 s before Close appears. `organization-revocation/revoked` on `iphone-default-en` failed wait 1, which forbids `photoPreview`, in `trees/p14-2-wait1.json`.
+    - The first playback response is `PLAY locked-parent` with the locked play button for 1 s. `live-outside-pin/played` on `iphone-default-en` failed wait 1, on both the forbidden button and the expected response, in `trees/p08-2-wait1.json`.
+    - The write count reads `0` after the name sort until the second favorite. `gallery-selection/name-sorted` on `iphone-default-ja` failed wait 8 in `trees/p01-7-wait8.json`, while its arrival read `2`.
+    - The cleanup forwards a wrong capture ID for 1 s. `live-placement-cleanup/retried` on `iphone-ax3-ja` failed wait 1 in `trees/p05-1-wait1.json`.
+    - No other arrival failed: 2 of 44, 1 of 55 and 1 of 20.
+  - A second build with this commit's flows adds the single-copy delete button beside the two-copy one. `apple-trash/multiple` still classified, and its state `forbid` found the button on the first tree and on the snapshot. 1 of 3 arrivals failed.
+  - Each build was reverted with an asserted script, and `git status` showed no app change before the commit.
+- [ ] Hosted: every Flow shard stays under 15 minutes with the new paths, `Flow head merge` and the `VRT gate` pass, and the UI lanes no longer run the twelve tests.

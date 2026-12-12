@@ -317,35 +317,27 @@ final class NativePresentationVisibilityTests: XCTestCase {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64,
         ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64,
-        ])
         guard writer.canAdd(input) else { throw SuwopError("Generated movie input is unsupported") }
-        writer.add(input)
-        guard writer.startWriting() else {
-            throw SuwopError(writer.error?.localizedDescription ?? "Generated movie encoding could not start")
-        }
+        let attributes = CVPixelBufferCreationAttributes(
+            pixelFormatType: .init(rawValue: kCVPixelFormatType_32ARGB),
+            size: .init(width: 64, height: 64)
+        )
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
+        try writer.start()
         writer.startSession(atSourceTime: .zero)
-        var buffer: CVPixelBuffer?
-        let status = CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32ARGB, nil, &buffer)
-        XCTAssertEqual(status, kCVReturnSuccess)
-        let pixels = try XCTUnwrap(buffer)
-        CVPixelBufferLockBaseAddress(pixels, [])
-        if let address = CVPixelBufferGetBaseAddress(pixels) {
-            memset(address, 120, CVPixelBufferGetDataSize(pixels))
-        }
-        CVPixelBufferUnlockBaseAddress(pixels, [])
-        for index in 0 ..< 6 {
-            try await waitUntil { input.isReadyForMoreMediaData }
-            guard adaptor.append(pixels, withPresentationTime: CMTime(value: Int64(index), timescale: 30)) else {
-                writer.cancelWriting()
-                throw SuwopError(writer.error?.localizedDescription ?? "Generated movie frame could not be encoded")
+        var buffer = try CVMutablePixelBuffer(attributes)
+        buffer.accessUnsafeMutableRawPlaneBytes { planes in
+            for plane in planes {
+                plane.bytes.initializeMemory(as: UInt8.self, repeating: 120)
             }
         }
-        input.markAsFinished()
+        let pixels = CVReadOnlyPixelBuffer(buffer)
+        for index in 0 ..< 6 {
+            try await receiver.append(pixels, with: CMTime(value: Int64(index), timescale: 30))
+        }
+        receiver.finish()
         await writer.finishWriting()
-        XCTAssertEqual(writer.status, .completed, writer.error?.localizedDescription ?? "Movie encoding failed")
+        XCTAssertEqual(writer.status, .completed, "Movie encoding failed")
         return url
     }
 }

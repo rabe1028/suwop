@@ -6,7 +6,7 @@
 
 | 操作 | 現在の証拠 | 完了を証明する確認 |
 | --- | --- | --- |
-| ライブラリ、日付別閲覧、並べ替え、表示密度 | 実装済み。iPhone 17 Pro / iOS 26.4 で標準写真6枚のグリッド・月別表示を操作確認、Rust 並べ替えテスト | iPad / Mac の操作、日付不明・大量写真、表示密度と各並べ替えの native 操作 |
+| ライブラリ、日付別閲覧、並べ替え、表示密度 | 実装済み。当時の iPhone 17 Pro で標準写真6枚のグリッド・月別表示を操作確認、Rust 並べ替えテスト | iPad / Mac の操作、日付不明・大量写真、表示密度と各並べ替えの native 操作 |
 | 検索、保存先・メディア・お気に入りで絞る | Rust に実装・組み合わせと空結果・日付境界 / 夏時間のテスト。Simulator でお気に入りコレクション1件→解除後0件を確認 | 検索欄の native 操作、同一写真の操作後の再照合 |
 | 複数選択、全選択、選択解除、一括操作 | native asset key を選択の基準として実装。操作確認は未完了 | 検索・並べ替え・ライブラリ更新をまたいだ選択、一括保存 |
 | 全画面、前後移動、ズーム、動画、Live Photo | 静止画プレビュー・前後移動・ズーム、動画 / Live の原本再生を実装。Simulator で静止画、動画の再生・一時停止・巻き戻し、自作 Live Photo の復元・再生を確認 | 実機撮影 / Immich の Live、編集後の再生、音声、iPad / Mac、回転、取得停止、エラー・iCloud |
@@ -39,7 +39,7 @@
 | 明るさ・色・フィルターと編集のコピー／貼り付け | Apple静止画の露出・明るさ・コントラスト・彩度、3フィルターをRustの履歴・保存モデルに追加。[色編集](color-editing.md)。調整値・フィルター・幾何編集を選ぶ[コピー／貼り付け](edit-copy-paste.md)と、部分成功・結果不明の記録と読取りを実装。16MP上限、HDR・透過・24/48MP、Immichの書込みは残る | Native画素・色空間・保存・取り消し・元へ戻すの検証。専用Simulatorの生成JPEGで実PhotoKit保存・再起動・読取と復元を確認。実機・iCloudと最終HEAD CI |
 | 動画／Live編集、説明、アルバムの並びとフォルダー、人物／場所／分類 | 未実装または表の継続項目。原本再生、日時／座標の編集、通常アルバムをこれらの代用にしない | 対応する各操作の現在API、原本・関連ファイル・所属の保持、実データ操作と再起動、アクセシビリティ・端末別確認 |
 
-操作差分は検証環境と同じiOS 26の公式ガイドで再確認した。[編集と複数写真への編集のコピー](https://support.apple.com/guide/iphone/edit-photos-and-videos-iphb08064d57/26/ios/26)、[削除・非表示・復元](https://support.apple.com/guide/iphone/delete-or-hide-photos-and-videos-iphb4defbde9/26/ios/26)、[アルバムの並びとフォルダー](https://support.apple.com/guide/iphone/create-and-work-with-photo-albums-iphc0fc668ab/26/ios/26)を到達条件に含める。日常操作の残りと、実機／iCloud／音声／性能／VoiceOver／署名・配布の検証を、現在のテスト通過で完了に置き換えない。
+操作差分は検証時の公式ガイドで再確認した。[編集と複数写真への編集のコピー](https://support.apple.com/guide/iphone/edit-photos-and-videos-iphb08064d57/26/ios/26)、[削除・非表示・復元](https://support.apple.com/guide/iphone/delete-or-hide-photos-and-videos-iphb4defbde9/26/ios/26)、[アルバムの並びとフォルダー](https://support.apple.com/guide/iphone/create-and-work-with-photo-albums-iphc0fc668ab/26/ios/26)を到達条件に含める。日常操作の残りと、実機／iCloud／音声／性能／VoiceOver／署名・配布の検証を、現在のテスト通過で完了に置き換えない。
 
 
 ## 閲覧・お気に入りの検証（2026-10-12）
@@ -60,7 +60,7 @@
 - PhotoKit の native adapter は変更キュー内でフルアクセス、collection の `canPerform`、全写真 ID の完全一致を確認する。アルバム削除と写真の削除には別の native API / Immich route を使う。
 - `make check` は Rust 52 tests / Swift 15 tests を通過。Swift の新しいテストは実 FFI を通してアルバムの削除・再取得・保存を確認し、写真と転送履歴が残ることを確認する。
 - Immich へ再接続できない場合も Apple のアルバム一覧を更新し、ローカルの作成・名前変更を実行できる回帰テストを通過。Immich の操作だけ再接続を要求する。
-- `make apple-build` は Apple の Rust 5 target と iOS Simulator / macOS app builds を通過。iPhone 17 Pro / iOS 26.4 の標準写真6枚で、通常アルバム作成・名前変更・写真追加・再起動後の native 再取得・選択による所属解除（アルバム1枚→0枚、ライブラリ6枚を保持）を確認。アルバム削除の実 PhotoKit 操作、実機 / iCloud / iPad / Mac の操作は未確認。
+- `make apple-build` は Apple の Rust 5 target と iOS Simulator / macOS app builds を通過。当時の iPhone 17 Pro の標準写真6枚で、通常アルバム作成・名前変更・写真追加・再起動後の native 再取得・選択による所属解除（アルバム1枚→0枚、ライブラリ6枚を保持）を確認。アルバム削除の実 PhotoKit 操作、実機 / iCloud / iPad / Mac の操作は未確認。
 - Immich v3.2.4 の実 API にアルバム作成・名前変更・所属追加・解除・削除後の写真保持を検証するケースを追加。[最初の album CI](https://github.com/rabe1028/suwop/actions/runs/38162729624) の integration job は通過。Linux gate は Rustup の Clippy インストール競合で停止。専用ディレクトリへの分離だけでは再発したため、新しい一時ディレクトリで明示的にインストールしてから検査する。バージョン検査も全出力を読み、producer を途中で終了させない shell 回帰テストを追加して local `make check` を通過。最終 HEAD CI は別に確認する。
 - Apple の全画面プレビューは `.aspectFit` で全体を取得し、グリッドは `.aspectFill` で取得する。
 - Simulator で横長写真を縦横比を保って表示し、アルバム内の閲覧が「1 / 1」になることを確認。拡大中の移動範囲を実際に収まった画像の寸法から求め、縮小時も補正する。パンの限界と回転・大文字の操作確認は継続する。
@@ -75,7 +75,7 @@
 - `make check`: Rust 58 tests / Swift 17 tests を通過。新しい実 FFI test はシステム共有の応答前に cleanup が発行されないことを確認する。Rust tests は成功・キャンセル、取得中断、作業領域外のパス、コピー後の内容変更、片付け失敗、Immich 原本の GET のみの取得も検証する。
 - Simulator の初回原本取得で、PhotoKit の data callback が MainActor を継承して停止する問題を再現・crash log で確認。`FileDownloadGate` が Sendable callback を提供する構成に修正し、別 executor から呼び出す回帰テストと、直接の resource trailing callback を拒否する lint を追加した。
 - `make apple-build`: Apple の Rust 5 target と iOS Simulator / macOS app builds を通過。
-- iPhone 17 Pro / iOS 26.4 の標準写真で、単独 HEIC と HEIC + JPEG の複数選択から system share sheet の表示を確認。共有待ち中は元の名前・形式・全バイトを持つファイルが残り、原本との SHA-256 一致も別に確認。キャンセル後に今回の作業フォルダーが消え、写真6枚と選択を保持して操作が再開できることを確認した。写真を選択する読み上げアクションも native 操作で確認。
+- 当時の iPhone 17 Pro の標準写真で、単独 HEIC と HEIC + JPEG の複数選択から system share sheet の表示を確認。共有待ち中は元の名前・形式・全バイトを持つファイルが残り、原本との SHA-256 一致も別に確認。キャンセル後に今回の作業フォルダーが消え、写真6枚と選択を保持して操作が再開できることを確認した。写真を選択する読み上げアクションも native 操作で確認。
 - 画面証拠は `target/acceptance/sharing-20261012/` に保存。受信先へは送信しておらず、受信先での保存、iPad の popover、macOS のサービス、実機 / iCloud / 動画 / Live / RAW と強制終了後の回収は別途確認する。初回 crash で残った空の一時ファイルもあり、強制終了後の回収は未完了。編集後の書き出し、位置情報の除去、Photos 固有の All Photos Data / iCloud Link とはまだ差がある。
 - [共有の最終 HEAD CI](https://github.com/rabe1028/suwop/actions/runs/38166897018) は core / apple / immich-integration の全 job が通過。macOS picker の delegate は Swift 6.0 でも使える非isolated入口から MainActor へ渡し、local / hosted の両 compiler でビルドを確認した。マージ後 main は別に確認する。
 - [共有のマージ後 main CI](https://github.com/rabe1028/suwop/actions/runs/38167458713) も全 job が通過。マージした main の tree は検証済み HEAD と一致する。
@@ -88,12 +88,12 @@
 - プレーヤーの停止・画面終了まで Rust effect を完了せず、終了後に作業ファイルを片付ける。取得失敗、内容の変化、native 再生のエラー・キャンセル、片付け失敗も回帰テストの対象。強制終了後の回収は共有と同じ継続課題。
 - `make apple-build`: Apple の Rust 5 target、iOS Simulator / macOS app builds を通過。Rust / Swift の実 FFI で再生終了前に cleanup が発行されず、終了後にライブラリと履歴が残ることを確認。
 - `make check`: Rust 67 tests / Swift 18 tests、strict lint / format / architecture / generated DTO / hooks を通過。追加のテストは利用可能な保存先の選択、限定権限、原本の欠落・重複、内容変化・パスの逸脱、native 終了待ち、キャンセル・片付け失敗、Immich の認証された GET のみの原本取得を確認する。
-- iPhone 17 Pro / iOS 26.4 に自作の8秒動画を追加し、原本再生、5秒付近での一時停止、先頭への巻き戻しを確認。再生中のファイルは原本との SHA-256 一致を別に確認し、終了後に今回の作業フォルダーが消え、操作を再開できることを確認した。
+- 当時の iPhone 17 Pro に自作の8秒動画を追加し、原本再生、5秒付近での一時停止、先頭への巻き戻しを確認。再生中のファイルは原本との SHA-256 一致を別に確認し、終了後に今回の作業フォルダーが消え、操作を再開できることを確認した。
 - 自作の JPEG / MOV に同じ content identifier と still-image-time を書いたペアを、Simulator に Live Photo 1件として追加。PhotoKit で原本を取得し、PhotosUI の復元・再生・再生ボタンを確認。静止画 25,098 bytes / 動画 610,446 bytes は再生待ち中に原本との SHA-256 一致を別に確認し、終了後の今回の作業フォルダー削除・操作再開も確認した。実機で撮影した Live Photo の証拠には含めない。
 - ローカルの画面証拠は `target/acceptance/playback-20261012/native-video.png` と `native-live.png`。自作 fixture の生成 source も同じディレクトリに保存。標準写真6枚・自作動画1件・Live Photo 1件を保持する。VRT / golden 比較、実機 / iCloud / Immich Live Photo / 音声 / 長い動画 / iPad / macOS の native 操作は未確認。編集後の再生と転送を待たないストリーミングも継続課題。
 - 最初の Apple CI はテスト開始前の Clippy インストール競合で停止。Linux job と同じく、ジョブごとの空の Rustup 領域へ固定 toolchain / components を明示的にインストールしてから Apple checks を実行する。最終 HEAD の hosted checks は別に確認する。
 - 古い PhotoKit SDK に `PHLivePhoto` の Sendable 適合がないため、callback から secure coding の `Data` を渡し、MainActor 上で復元する構成へ修正。Swift concurrency の検査を弱めずに local checks と Apple の5 target / 両 app builds を通過。修正版を同じ Simulator で再生・再生ボタン・終了まで操作し、両原本の内容一致、今回の作業フォルダー削除、操作再開を再確認。画面証拠は `target/acceptance/playback-20261012/native-live-secure-archive.png`。hosted の古い SDK は最終 HEAD CI で別に確認する。
-- [再生の最終 HEAD CI](https://github.com/rabe1028/suwop/actions/runs/38171000690) と [マージ後 main CI](https://github.com/rabe1028/suwop/actions/runs/38171605408) は別々に core / apple / immich-integration の全 job が通過。最終 HEAD とマージ後 main の tree は一致する。hosted の Swift 6.0 / Xcode 16.4 でも secure coding の境界を含めて通過した。
+- [再生の最終 HEAD CI](https://github.com/rabe1028/suwop/actions/runs/38171000690) と [マージ後 main CI](https://github.com/rabe1028/suwop/actions/runs/38171605408) は別々に core / apple / immich-integration の全 job が通過。最終 HEAD とマージ後 main の tree は一致する。hosted CI でも secure coding の境界を含めて通過した。
 
 ## 保存先ごとの日時・位置情報
 
@@ -124,7 +124,7 @@
 - PhotoKit の編集入力を取得し、認識できる原本ベースの Suwop 調整データだけを再構成する。既存の他アプリの編集や描画済みベースの調整は cannot-handle 経路で現在の見た目を入力とする。未知の調整を原本から再現できると偽って置き換えない。調整 ID・version・内容は Rust が定義する。
 - Swift は Core Image の描画と PhotoKit の入出力を実行する。元の色空間を使い、PhotoKit が許可する JPEG / HEIC で出力する。HDR・透過・色空間不明・1,600万画素を超える入力は拒否する。画像のプロパティだけを取得した段階で Rust の同じ画素数制限を適用し、制限外の画像をデコードしない。小さく切り抜いても元画像の制限は解除しない。プレビューは1280px以内に縮小し、最新のプレビューを作れない状態で保存を有効にしない。24MP / 48MP・大型パノラマは、全体のRGBA bitmapを作らない描画方式と実機のメモリ検証を待つ。
 - 保存直前の PhotoKit 変更キューで権限・対象・revision・content 編集可否を再確認する。保存後は実際の調整データ、描画後の寸法、再取得した全原本の SHA-256 / 長さ / 名前 / 役割と日時・お気に入り・GPS を確認する。Auxiliary の置換を許し、原本の欠落や変化は拒否する。結果不明や記録の保存失敗は一覧更新まで Apple の書込みを無効にし、自動再試行しない。新しい Move receipt は作らない。
-- 編集画面は描画処理の停止を待ってから閉じる。ネイティブ入力の保持を解除してから作業領域を片付ける。解除に失敗した場合は使用中の可能性がある作業領域を保持し、エラーを表示する。旧SDKの非Sendableな入力と出力には、読取専用・構築後に不変・利用executorと寿命を限定した private capsule の例外を記載する。編集入力callbackにも明示的な Sendable を要求する strict lint を追加する。
+- 編集画面は描画処理の停止を待ってから閉じる。ネイティブ入力の保持を解除してから作業領域を片付ける。解除に失敗した場合は使用中の可能性がある作業領域を保持し、エラーを表示する。非Sendableな入力と出力には、読取専用・構築後に不変・利用executorと寿命を限定した private capsule の例外を記載する。編集入力callbackにも明示的な Sendable を要求する strict lint を追加する。
 - ローカル `make check`: Rust 104 tests / Swift 27 tests。幾何・既存編集・改ざん・古い scope / 権限 / revision・キャンセル・保存結果不一致・原本変化・永続化失敗・解放 / 片付け失敗、実FFIでの履歴と保存 / 解放順を確認。Core Imageの8通りの幾何とEXIFの8方向、切り抜きの画素位置、JPEG / HEIC の Display P3と向き・寸法、入力バイト保持を確認した。追加lintも正しいcallback2種の通過とactorを引き継ぐcallbackの拒否を実SwiftLintで確認。最終HEAD CIは別途記録する。
 - `make apple-build`: Rust の Apple 5 target と iOS Simulator / macOS app builds を通過。Swift 6 strict concurrency / コンパイラ警告のエラー化を維持して、明示的なSendable callbackとネイティブ入力 / 出力の保持をコンパイルした。これをPhotoKit保存・操作の証拠には数えない。
 - 最新版を既存Simulatorにインストール・起動し、保存された一覧のAppleフルアクセス・8枚・転送履歴0件を再読込した。ローカル `make integration` はDocker daemonのsocketが存在せず、テスト開始前に停止。実Immichはhosted CIで別に確認し、純粋な編集系列parserの契約テストを実Immich編集の証拠に数えない。
