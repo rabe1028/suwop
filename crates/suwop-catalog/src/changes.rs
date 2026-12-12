@@ -1,0 +1,15 @@
+use std::collections::BTreeSet;
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ChangeSeq(pub u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PhotoId(pub i64);
+#[derive(Debug, Default, Clone)]
+pub struct ChangeSet {
+    pub photos: BTreeSet<PhotoId>,
+    pub scopes_changed: bool,
+}
+#[derive(Debug, Clone)]
+pub enum Changes {
+    Reset(ChangeSeq),
+    Since(ChangeSeq, Vec<ChangeSet>),
+}

@@ -1,4 +1,5 @@
 import Combine
+import CSuwop
 import Darwin
 import QuartzCore
 import SuwopShell
@@ -41,6 +42,16 @@ import SwiftUI
         guard model == nil, state == "preparing" else { return }
         do {
             let environment = ProcessInfo.processInfo.environment
+            if let size = environment["SUWOP_CATALOG_BENCH"] {
+                state = "measuring"
+                await Task.detached {
+                    guard let result = size.withCString({ suwop_call(0, 246, $0) }) else { exit(1) }
+                    let reply = String(cString: result)
+                    suwop_free(result)
+                    FileHandle.standardOutput.write(Data("SUWOP_RESULT=\(reply)\n".utf8))
+                }.value
+                exit(0)
+            }
             guard let count = Int(environment["SUWOP_BENCH_PHOTOS"] ?? ""), [10000, 100_000].contains(count),
                   let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             else { throw SuwopError("Expected a 10,000- or 100,000-photo benchmark") }
