@@ -64,3 +64,99 @@ class PerformanceReportTests(unittest.TestCase):
         events.append({"name": "snapshotRuntime", "ph": "X", "dur": 2_000_000})
         self.assertTrue(self.report(events, "--max-snapshot-runtime-p95-ms", "1000")[0])
         self.assertFalse(self.report(events, "--max-snapshot-runtime-p95-ms", "3000")[0])
+
+
+class GalleryMeasurementTests(unittest.TestCase):
+    def setUp(self):
+        names = [
+            "launch",
+            "initialize",
+            "read",
+            "refresh",
+            "fullScan",
+            "firstTiles",
+            "persist",
+            "settled",
+            "end",
+        ]
+        self.app = {
+            "scenario": "S1",
+            "operatingSystem": "test",
+            "processID": 7,
+            "finished": 10,
+            "marks": {
+                name: {"time": i, "cpu": i / 10, "footprint": 100 + i}
+                for i, name in enumerate(names)
+            },
+            "peakFootprint": 200,
+            "counters": {"calls": {"1": [[15, 12], [8, 34]], "15": [[20, 8]]}, "commitMs": [1.5]},
+        }
+        self.trace = {
+            "droppedEvents": 0,
+            "traceEvents": [
+                {"name": name, "ph": "X", "pid": 7, "ts": time * 1e6, "dur": duration}
+                for name, time, duration in [
+                    ("mainActorDelay", 1, 2000),
+                    ("mainActorDelay", 2, 5000),
+                    ("snapshotDecode", 3, 7000),
+                    ("mainActorDelay", 4, 3000),
+                    ("mainActorDelay", 6, 90000),
+                    ("galleryPerformanceEnd", 10, 0),
+                ]
+            ],
+        }
+
+    def test_only_delays_before_first_tiles_count_for_startup(self):
+        row = performance_report.measurement(self.app, self.trace)
+        self.assertEqual(row["limiter"], "snapshotDecode")
+        metrics = row["metrics"]
+        self.assertEqual(metrics["main_actor_p50_ms"], 3)
+        self.assertEqual(metrics["main_actor_p95_ms"], 5)
+        self.assertEqual(metrics["main_actor_max_ms"], 5)
+        self.assertEqual(metrics["ffi_request_max_bytes"], 20)
+        self.assertEqual(metrics["ffi_response_max_bytes"], 34)
+        self.assertEqual(metrics["first_tiles_ms"], 5000)
+
+    def test_missing_metric_fails_the_run(self):
+        for key in ("peakFootprint", "counters"):
+            with self.subTest(key=key), self.assertRaises(KeyError):
+                performance_report.measurement(
+                    {k: v for k, v in self.app.items() if k != key}, self.trace
+                )
+        del self.app["marks"]["firstTiles"]
+        with self.assertRaisesRegex(ValueError, "firstTiles"):
+            performance_report.measurement(self.app, self.trace)
+
+    def test_favorite_requires_a_commit_after_setup(self):
+        self.app.update(scenario="S4", setup=self.app["counters"])
+        for name, time in (("favoriteStart", 7.1), ("persist", 7.4), ("favoriteEnd", 7.6)):
+            self.app["marks"][name] = {"time": time, "cpu": time / 10, "footprint": 104}
+        self.trace["traceEvents"].append(
+            {"name": "mainActorDelay", "ts": 7.2e6, "dur": 500, "pid": 7, "ph": "X"}
+        )
+        row = performance_report.measurement(self.app, self.trace)
+        self.assertEqual(row["metrics"]["full_commit_ms"], 1.5)
+        self.app["counters"] = {**self.app["counters"], "commitMs": []}
+        with self.assertRaisesRegex(ValueError, "commit"):
+            performance_report.measurement(self.app, self.trace)
+
+    def test_missing_tick_or_truncated_trace_fails_the_run(self):
+        self.trace["droppedEvents"] = 1
+        with self.assertRaisesRegex(ValueError, "Incomplete trace"):
+            performance_report.measurement(self.app, self.trace)
+        self.trace["droppedEvents"] = 0
+        self.trace["traceEvents"] = self.trace["traceEvents"][-2:]
+        with self.assertRaisesRegex(ValueError, "delay"):
+            performance_report.measurement(self.app, self.trace)
+
+    def test_five_runs_report_median_and_full_range(self):
+        rows = []
+        for peak in (200, 250, 220, 210, 240):
+            self.app["peakFootprint"] = peak
+            rows.append(performance_report.measurement(self.app, self.trace))
+        summary = performance_report.distribution(rows)
+        self.assertEqual(summary["runs"], 5)
+        self.assertEqual(
+            summary["metrics"]["peak_phys_footprint_bytes"],
+            {"min": 200, "median": 220, "max": 250, "spread": 50},
+        )

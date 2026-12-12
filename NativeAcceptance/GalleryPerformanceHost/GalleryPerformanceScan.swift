@@ -7,6 +7,18 @@ struct GalleryPerformanceScan: Sendable {
     let preview: JSONValue
     let full: JSONValue
 
+    nonisolated init(saved: JSONValue, count: Int) throws {
+        guard case let .array(snapshots) = saved["snapshots"],
+              let apple = snapshots.first(where: { $0["provider"].string == "apple" }),
+              case var .object(snapshot) = apple, case let .array(assets) = apple["assets"],
+              assets.count == count else { throw SuwopError("Expected a matching Apple catalog") }
+        snapshot["access"] = .string("full")
+        full = .object(snapshot)
+        snapshot["assets"] = .array(Array(assets.prefix(32)))
+        snapshot["access"] = .string("limited")
+        preview = .object(["preview": .object(snapshot)])
+    }
+
     nonisolated init(count: Int) throws {
         let assets = (0 ..< count).reversed().map { index in
             let id = String(index)

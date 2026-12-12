@@ -7,6 +7,9 @@ rust-version.workspace = true
 [lib]
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+perf = ["suwop-local-store/perf"]
+
 [dependencies]
 suwop-local-store = { path = "../suwop-local-store", version = "0.1.0" }
 suwop-core = { path = "../suwop-core", version = "0.1.0" }
