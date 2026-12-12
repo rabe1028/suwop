@@ -478,6 +478,72 @@ fn scan_sweeps_are_bounded_and_only_the_last_batch_advances_the_token() -> Test 
 }
 
 #[test]
+fn unchanged_full_scan_commits_no_photo_changes() -> Test {
+    for provider in [Provider::Apple, Provider::Immich] {
+        let c = Catalog::open_temp()?;
+        let assets = [asset(provider, 1), asset(provider, 2)];
+        let scope = c
+            .write(|tx| tx.scope(provider, &assets[0].key.scope))?
+            .value;
+        let scan = |at| -> Test {
+            let id = c.write(|tx| tx.begin_scan(scope))?.value;
+            for a in &assets {
+                let batch = c.write(|tx| tx.scan_batch(id, std::slice::from_ref(a), &[]))?;
+                if at == 2 {
+                    assert_eq!(batch.value.changed, 0);
+                }
+            }
+            let end = ScanEnd::Full {
+                access: ScanAccess::Full,
+                scanned_at: f64::from(at),
+                token: None,
+            };
+            let result = c.write(|tx| tx.finish_scan(id, &end))?;
+            assert!(result.value.finished);
+            assert_eq!(result.value.removed, 0);
+            Ok(())
+        };
+        scan(1)?;
+        if provider == Provider::Immich {
+            let key = &assets[0].key;
+            let pk = c.read(|tx| tx.asset_pk(key))?;
+            c.write(|tx| {
+                tx.set_fences(
+                    "visibility",
+                    fences::FenceKind::ImmichVisibility,
+                    std::slice::from_ref(key),
+                )?;
+                tx.grant_presentation(pk, true)
+            })?;
+        }
+        c.write(|tx| {
+            for op in ["INSERT", "UPDATE", "DELETE"] {
+                tx.db.execute_batch(&format!(
+                    "CREATE TEMP TRIGGER unchanged_{op} BEFORE {op} ON photo
+                     BEGIN SELECT RAISE(ABORT, 'unexpected photo change'); END;"
+                ))?;
+            }
+            Ok(())
+        })?;
+        let before = c.seq();
+        scan(2)?;
+        let Changes::Since(_, changes) = c.changes_since(before) else {
+            return Err(StoreError::Invalid.into());
+        };
+        assert!(
+            changes
+                .iter()
+                .all(|change| change.photos.is_empty() && !change.overflow && !change.layout)
+        );
+        c.read(|tx| {
+            assert!(tx.matches_rebuild()?);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn scan_preserves_verified_originals_and_fences_duplicate_apple_keys() -> Test {
     let c = Catalog::open_temp()?;
     let mut a = asset(Provider::Apple, 1);

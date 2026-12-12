@@ -280,12 +280,16 @@ impl WriteTx<'_> {
         self.project(pk, k)
     }
     pub fn set_full_access(&mut self, scope: ScopeId, full: bool) -> Result<()> {
-        if full {
-            self.db
-                .execute("INSERT OR IGNORE INTO full_access VALUES(?)", [scope.0])?;
-        } else {
-            self.db
-                .execute("DELETE FROM full_access WHERE scope_id=?", [scope.0])?;
+        let changed = self.db.execute(
+            if full {
+                "INSERT OR IGNORE INTO full_access VALUES(?)"
+            } else {
+                "DELETE FROM full_access WHERE scope_id=?"
+            },
+            [scope.0],
+        )?;
+        if changed == 0 {
+            return Ok(());
         }
         let name = self
             .db

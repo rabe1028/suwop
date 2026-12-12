@@ -38,7 +38,7 @@ def sample(size, device, *, probe=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", help="UDID of a device with the perf host installed")
-    parser.add_argument("--size", type=int, choices=(10000, 100000))
+    parser.add_argument("--size", type=int, choices=(10000, 25000, 50000, 100000))
     args = parser.parse_args()
     if not args.device:
         subprocess.run(
@@ -83,7 +83,9 @@ def main():
             "receipts_p95_ms",
             "stage_p95_ms",
             "recover_open_ms",
+            "generation_s",
             "ingest_s",
+            "reingest_s",
             "peak_delta_bytes",
             "favorite_p50_ms",
             "favorite_p95_ms",

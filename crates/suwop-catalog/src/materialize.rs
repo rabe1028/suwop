@@ -418,10 +418,9 @@ impl WriteTx<'_> {
         self.dirty.touched.insert(pk);
         self.dirty.expand(self.db, pk)
     }
-    pub(crate) fn repair(&mut self) -> Result<usize> {
-        let ids = self.dirty.close(self.db)?;
+    fn repair_inventory(&self, ids: &BTreeSet<i64>) -> Result<Inventory> {
         let mut inventory = Inventory::default();
-        for &pk in &ids {
+        for &pk in ids {
             inventory.add(self.db, pk)?;
             self.db
                 .prepare_cached("UPDATE asset SET photo_id=NULL WHERE pk=? AND NOT eligible")?
@@ -444,6 +443,18 @@ impl WriteTx<'_> {
                 .query_row([id], |r| r.get(0))?;
             inventory.receipts.push(serde_json::from_str(&body)?);
         }
+        Ok(inventory)
+    }
+    pub(crate) fn repair(&mut self) -> Result<usize> {
+        let ids = self.dirty.close(self.db)?;
+        if ids.is_empty() && self.dirty.old.is_empty() {
+            return Ok(0);
+        }
+        let selected: bool = self
+            .db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM selection)")?
+            .query_row([], |r| r.get(0))?;
+        let inventory = self.repair_inventory(&ids)?;
         let mut previous = BTreeMap::new();
         for &id in &self.dirty.old {
             let keys = self
@@ -501,10 +512,14 @@ impl WriteTx<'_> {
                 .execute(params![p.id, p.text, p.ungated_text])?;
             for pk in p.members {
                 self.db
-                    .prepare_cached("UPDATE asset SET photo_id=? WHERE pk=?")?
+                    .prepare_cached(
+                        "UPDATE asset SET photo_id=? WHERE pk=? AND photo_id IS NOT ?1",
+                    )?
                     .execute([p.id, pk])?;
             }
-            self.reconcile(PhotoId(p.id))?;
+            if selected {
+                self.reconcile(PhotoId(p.id))?;
+            }
             self.changes.photos.insert(PhotoId(p.id));
         }
         self.changes.layout |= !previous.is_empty();

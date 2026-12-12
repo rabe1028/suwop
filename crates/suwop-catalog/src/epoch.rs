@@ -23,6 +23,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection> {
         }
     }
     let mut db = Connection::open(path)?;
+    db.pragma_update(None, "page_size", 2048)?;
     let tx = db.transaction()?;
     tx.execute_batch(include_str!("schema.sql"))?;
     tx.pragma_update(None, "user_version", CATALOG_EPOCH)?;
