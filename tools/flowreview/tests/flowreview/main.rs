@@ -4,6 +4,7 @@ mod classify;
 mod cli;
 mod plan;
 mod review;
+mod shards;
 mod spec;
 mod support;
 mod trace;

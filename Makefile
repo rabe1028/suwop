@@ -80,6 +80,7 @@ flowreview-lint:
 	env cargo fmt $(FLOWREVIEW_MANIFEST) --check
 	env cargo clippy --locked $(FLOWREVIEW_MANIFEST) --all-targets -- -D warnings
 	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check VRT/Flows
+	env cargo run --locked --quiet $(FLOWREVIEW_MANIFEST) -- check-shards VRT/Flows VRT/flow-shards.json
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean $(FLOWREVIEW_MANIFEST); fi
 
 flowreview-test:

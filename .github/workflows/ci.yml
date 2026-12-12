@@ -310,6 +310,7 @@ jobs:
       contents: read
     outputs:
       simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
+      flow-shards: ${{ steps.flow-matrix.outputs.shards }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
@@ -326,6 +327,9 @@ jobs:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
           apple-compiler-cache: 'true'
           mise-tools: uv xcodegen
+      - name: Expand the Flow shard matrix
+        id: flow-matrix
+        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci matrix
       - name: Configure Swift cache
         id: swift-cache
         shell: bash
@@ -473,7 +477,7 @@ jobs:
           name: simulator-${{ matrix.suite }}
 
   flow-head:
-    name: Flow ${{ matrix.profile }}
+    name: Flow ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
     needs: ios-test-build
     if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
@@ -481,16 +485,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile:
-          - iphone-ax3-ja
-          - iphone-default-en
-          - iphone-default-ja
+        include: ${{ fromJSON(needs.ios-test-build.outputs.flow-shards) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       PROFILE: ${{ matrix.profile }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ matrix.count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -515,33 +518,70 @@ jobs:
           mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
           tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
       - name: Capture head from the test build
-        run: bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
+        run: |
+          bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$PROFILE" \
+            "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-head-${{ matrix.profile }}
-          path: ${{ env.FLOW_TRACES }}
+          name: flow-shard-head-${{ matrix.profile }}-${{ matrix.shard }}
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}/${{ matrix.shard }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
           retention-days: 14
-      - name: Verify head's arrivals
-        run: |
-          cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
-            verify VRT/Flows --trace "$FLOW_TRACES/$PROFILE"
       - name: Preserve capture logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-logs-head-${{ matrix.profile }}
+          name: flow-logs-head-${{ matrix.profile }}-${{ matrix.shard }}
           path: DerivedData/FlowReviewArtifacts/
           if-no-files-found: warn
           overwrite: true
           retention-days: 7
 
+  flow-head-merge:
+    name: Flow head merge
+    needs: flow-head
+    if: ${{ !cancelled() && needs.flow-head.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      MISE_AUTO_INSTALL: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv
+      # Not download-artifact: it drops the artifact directory when only one shard matches.
+      - name: Download head shards by artifact name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'flow-shard-head-*' \
+            --dir "$RUNNER_TEMP/flow-head-shards"
+      - name: Merge shards and verify head's arrivals
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci merge \
+            "$RUNNER_TEMP/flow-head-shards" "$FLOW_TRACES" --artifact-prefix flow-shard-head --verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: flow-head
+          path: ${{ env.FLOW_TRACES }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
   flow-base-save:
     name: Flow base save
-    needs: flow-head
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success'
+    needs: [flow-head, flow-head-merge]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success' && needs.flow-head-merge.result == 'success'
     # Not a failure of the run: a missing base set only makes pull requests capture base.
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -557,14 +597,12 @@ jobs:
           mise-tools: uv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: flow-head-*
-          merge-multiple: true
+          name: flow-head
           path: ${{ env.FLOW_TRACES }}
       - name: Verify the complete trace set settled
         id: settled
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled \
-            .github/workflows/ci.yml "$FLOW_TRACES"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled "$FLOW_TRACES"
       - name: Name the base trace set
         id: base
         if: steps.settled.outputs.settled == 'true'
@@ -635,8 +673,7 @@ jobs:
           APP_CHANGED: ${{ steps.inputs.outputs.app-changed }}
           CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci plan \
-            .github/workflows/ci.yml "$FLOW_TRACES"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci plan "$FLOW_TRACES"
       - name: Note an unchanged app
         if: steps.inputs.outputs.app-changed == 'false'
         run: echo 'The app inputs are unchanged. No base trace is needed.' >> "$GITHUB_STEP_SUMMARY"
@@ -652,7 +689,7 @@ jobs:
           retention-days: 14
 
   flow-base:
-    name: Flow base ${{ matrix.profile }}
+    name: Flow base ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
     needs: flow-base-plan
     if: needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
     # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
@@ -662,13 +699,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
+        include: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       MISE_AUTO_INSTALL: 'false'
       PROFILE: ${{ matrix.profile }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ matrix.count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -688,11 +727,13 @@ jobs:
       - name: Give base the restored Rust target
         run: if [[ -d target ]]; then mv target base/target; fi
       - name: Capture the base from source
-        run: bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" "$FLOW_TRACES/$PROFILE"
+        run: |
+          bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" \
+            "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-base-capture-${{ matrix.profile }}
-          path: ${{ env.FLOW_TRACES }}
+          name: flow-base-capture-${{ matrix.profile }}-${{ matrix.shard }}
+          path: ${{ env.FLOW_TRACES }}/${{ matrix.profile }}/${{ matrix.shard }}
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -701,7 +742,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-logs-base-${{ matrix.profile }}
+          name: flow-logs-base-${{ matrix.profile }}-${{ matrix.shard }}
           path: |
             DerivedData/FlowReviewArtifacts/
             base/DerivedData/FlowReviewArtifacts/
@@ -711,11 +752,14 @@ jobs:
 
   flow-review:
     name: Flow review
-    needs: [flow-head, flow-base-plan, flow-base]
+    needs: [flow-head-merge, flow-base-plan, flow-base]
     if: ${{ !cancelled() && needs.flow-base-plan.result == 'success' }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     env:
       MISE_AUTO_INSTALL: 'false'
     steps:
@@ -728,13 +772,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
-          pattern: flow-head-*
-          merge-multiple: true
+          name: flow-head
           path: ${{ runner.temp }}/flowreview/head
       - name: Report missing head traces
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci report-head \
-            .github/workflows/ci.yml "$RUNNER_TEMP/flowreview/head"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci report-head "$RUNNER_TEMP/flowreview/head"
       - name: Note an unchanged app
         if: needs.flow-base-plan.outputs.app-changed == 'false'
         run: echo 'The app inputs are unchanged. The flow-review artifact contains head traces only.' >> "$GITHUB_STEP_SUMMARY"
@@ -753,18 +795,23 @@ jobs:
           path: ${{ runner.temp }}/flowreview/base
       - name: Download newly captured base traces
         if: needs.flow-base-plan.outputs.missing != '[]'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: flow-base-capture-*
-          merge-multiple: true
-          path: ${{ env.FLOW_TRACES }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'flow-base-capture-*' \
+            --dir "$RUNNER_TEMP/flow-base-shards"
+      - name: Merge captured base shards
+        if: needs.flow-base-plan.outputs.missing != '[]'
+        continue-on-error: true
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci merge \
+            "$RUNNER_TEMP/flow-base-shards" "$FLOW_TRACES" --artifact-prefix flow-base-capture
       - name: Verify the captured base trace set settled
         id: settled
         if: needs.flow-base-plan.outputs.missing != '[]'
         continue-on-error: true
         run: |
-          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled \
-            .github/workflows/ci.yml "$FLOW_TRACES"
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-settled "$FLOW_TRACES"
       - name: Save the settled base trace set for this pull request
         if: steps.settled.outputs.settled == 'true'
         continue-on-error: true
@@ -790,7 +837,7 @@ jobs:
   # Report a final result even when an upstream suite skips, cancels or fails.
   ios-vrt-gate:
     name: VRT gate
-    needs: [changes, ios-test-build, ios-test-lanes, flow-head]
+    needs: [changes, ios-test-build, ios-test-lanes, flow-head, flow-head-merge]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -802,6 +849,7 @@ jobs:
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       SIMULATOR_RESULT: ${{ needs.ios-test-lanes.result }}
       FLOW_HEAD_RESULT: ${{ needs.flow-head.result }}
+      FLOW_MERGE_RESULT: ${{ needs.flow-head-merge.result }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-ci
@@ -811,6 +859,8 @@ jobs:
         run: test "$SIMULATOR_RESULT" = success
       - name: Require passing Flow head lanes
         run: test "$FLOW_HEAD_RESULT" = success
+      - name: Require verified whole-profile Flow traces
+        run: test "$FLOW_MERGE_RESULT" = success
       - name: Verify every Flow head job succeeded
         env:
           GH_TOKEN: ${{ github.token }}
@@ -818,7 +868,7 @@ jobs:
           verify_flow_jobs() {
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/flow-jobs.json" &&
               uv run --no-project python -B -m scripts.vrt.flowreview_ci verify-head \
-                .github/workflows/ci.yml "$RUNNER_TEMP/flow-jobs.json"
+                "$RUNNER_TEMP/flow-jobs.json"
           }
           # Not a single read: a finished job can take a moment to show its conclusion in the API.
           verify_flow_jobs || { sleep 20; verify_flow_jobs; }

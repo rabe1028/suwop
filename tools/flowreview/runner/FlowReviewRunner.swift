@@ -30,9 +30,12 @@ final class FlowReviewRunner: XCTestCase {
         guard plan.version == 1 else {
             throw RunnerFailure(description: "\(planFile) has plan version \(plan.version); this runner reads 1")
         }
+        let selected = try environment["FLOWREVIEW_PATHS"].map {
+            try Set(JSONDecoder().decode([String].self, from: Data($0.utf8)))
+        }
         let output = try Output(directory: URL(fileURLWithPath: outDirectory, isDirectory: true))
         var paths: [PathTrace] = []
-        for path in plan.paths {
+        for path in plan.paths where selected?.contains(path.id) ?? true {
             try paths.append(walk(path, probes: plan.probes, mask: plan.profile.mask, output: output))
         }
         let trace = Trace(
