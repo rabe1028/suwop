@@ -78,7 +78,7 @@ final class Footprint: Sendable {
         return nil
     }
 
-    static func scroll(to id: String) async throws {
+    static func scroll(to id: String?) async throws {
         lastID = id
         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let scroll = grid(in: window) else { throw SuwopError("Grid unavailable") }
@@ -88,7 +88,11 @@ final class Footprint: Sendable {
             scroll.setContentOffset(CGPoint(x: 0, y: top + (end - top) * CGFloat(step) / 320), animated: false)
             try await Task.sleep(for: .milliseconds(16))
         }
+        let stopped = ContinuousClock.now
         while !reachedEnd {
+            if stopped.duration(to: .now) > .seconds(10) {
+                throw SuwopError("Grid did not settle")
+            }
             let end = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
             scroll.setContentOffset(CGPoint(x: 0, y: end), animated: false)
             try await Task.sleep(for: .milliseconds(16))

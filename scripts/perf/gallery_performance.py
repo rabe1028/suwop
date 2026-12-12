@@ -346,7 +346,8 @@ def aggregate(directory, runs, catalog, *sizes):
     systems = set()
     for size in sizes:
         results[size] = {}
-        for scenario_name in WINDOWS:
+        windowed = (directory / size / "1" / "windowS2").is_dir()
+        for scenario_name in ["windowS2"] if windowed else WINDOWS:
             if catalog and scenario_name == "scan":
                 continue
             rows = [
@@ -355,6 +356,11 @@ def aggregate(directory, runs, catalog, *sizes):
             ]
             systems.update(row["os"] for row in rows)
             results[size][scenario_name] = distribution(rows)
+    window_metrics = {}
+    if all("windowS2" in results.get(size, {}) for size in ("10000", "100000")):
+        small, large = (results[size]["windowS2"]["metrics"] for size in ("10000", "100000"))
+        metric = "peak_phys_footprint_bytes"
+        window_metrics["footprint_delta_bytes"] = large[metric]["median"] - small[metric]["median"]
     if len(systems) != 1:
         raise ValueError("Inconsistent app OS")
     write_report(
@@ -368,6 +374,7 @@ def aggregate(directory, runs, catalog, *sizes):
             "rust_archive_sha256": sha256(ROOT / f"target/{target}/release/libsuwop_ffi.a"),
             "catalog_sha256": sha256(Path(catalog)) if catalog else None,
             "scenarios": results,
+            **window_metrics,
         },
     )
 

@@ -54,6 +54,7 @@ mod input_limits;
 mod live_journal_tests;
 mod presentation;
 mod projection;
+mod query;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
@@ -105,18 +106,24 @@ pub extern "C" fn suwop_new() -> u64 {
 }
 
 fn register_core(model: suwop_core::app::Model) -> Result<u64, String> {
-    let slot = Arc::new(Mutex::new(Some(Runtime::new(model))));
+    register(model, None)
+}
+fn register(model: suwop_core::app::Model, reader: Option<query::Reader>) -> Result<u64, String> {
+    let slot = Arc::new(Mutex::new(Some(Runtime::new(model, reader.as_ref()))));
     let mut registry = cores().lock().map_err(|_| "Rust bridge lock failed")?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if let Some(reader) = reader {
+        query::register(id, reader)?;
+    }
     registry.insert(id, slot);
     Ok(id)
 }
 impl Runtime {
-    fn new(model: suwop_core::app::Model) -> Self {
+    fn new(model: suwop_core::app::Model, reader: Option<&query::Reader>) -> Self {
         let query = Arc::default();
         Self {
             bridge: Bridge::new(Core::new_with(
-                projection::ProjectionApp::new(Arc::clone(&query)),
+                projection::ProjectionApp::new(Arc::clone(&query)).with_reader(reader.cloned()),
                 model,
             )),
             query,
@@ -126,6 +133,7 @@ impl Runtime {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn suwop_drop(handle: u64) {
+    query::remove(handle);
     let slot = cores()
         .lock()
         .ok()
@@ -214,7 +222,7 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
         input_limits::admit_envelope(action, text.len())?;
         respond(handle, action, text)
     });
-    let envelope = match result {
+    let mut envelope = match result {
         Ok(Ok(value)) => value_envelope(&value),
         Ok(Err(CallFailure::Shell(failure @ ShellFailure::Cancelled))) => {
             json!({"failure": failure}).to_string().into_bytes()
@@ -227,6 +235,11 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
         }
         Err(_) => json!({"error":BRIDGE_FAILURE}).to_string().into_bytes(),
     };
+    if let Some(reader) = query::lookup(handle) {
+        envelope.pop();
+        envelope
+            .extend_from_slice(format!(",\"catalogSeq\":{}}}", reader.catalog.seq().0).as_bytes());
+    }
     #[cfg(feature = "perf")]
     if action != u32::MAX
         && let Ok(mut calls) = CALL_BYTES.lock()
@@ -276,6 +289,9 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
     let value = match action {
         #[cfg(feature = "perf")]
         246 => catalog_perf::run(input)?,
+        #[cfg(feature = "perf")]
+        247 | 248 => query::performance(handle, action, input)
+            .map_err(|_| "Gallery fixture failed".to_owned())?,
         #[cfg(feature = "perf")]
         u32::MAX => {
             let mut calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;

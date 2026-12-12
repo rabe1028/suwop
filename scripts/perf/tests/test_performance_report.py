@@ -106,6 +106,25 @@ class GalleryMeasurementTests(unittest.TestCase):
             ],
         }
 
+    def test_window_scroll_requires_page_samples_and_a_rows_patch(self):
+        marks = self.app["marks"]
+        marks.update(
+            layoutStart=marks["initialize"],
+            sections=marks["read"],
+            scrollStart=marks["firstTiles"],
+            scrollEnd=marks["settled"],
+        )
+        self.app.update(
+            scenario="windowS2", scrollPageMs=[2] * 19 + [18], rowsApplied=1, frameProbeCapped=False
+        )
+        metrics = performance_report.measurement(self.app, self.trace)["metrics"]
+        self.assertEqual(metrics["gallery_page_p95_ms"], 2)
+        self.assertEqual(metrics["layout_sections_ms"], 1000)
+        self.assertEqual(metrics["main_actor_max_ms"], 90)
+        for change in ({"rowsApplied": 0}, {"scrollPageMs": []}, {"frameProbeCapped": True}):
+            with self.assertRaises(ValueError):
+                performance_report.measurement(self.app | change, self.trace)
+
     def test_only_delays_before_first_tiles_count_for_startup(self):
         row = performance_report.measurement(self.app, self.trace)
         self.assertEqual(row["limiter"], "snapshotDecode")

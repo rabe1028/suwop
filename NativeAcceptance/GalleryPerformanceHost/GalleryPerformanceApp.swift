@@ -16,7 +16,14 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 0) {
-                if let model = fixture.model {
+                if let window = fixture.window {
+                    WindowedPhotoGrid(
+                        window: window,
+                        thumbnail: fixture.thumbnail,
+                        favorite: fixture.favorite,
+                        displayed: fixture.displayed
+                    )
+                } else if let model = fixture.model {
                     GalleryView(model: model)
                 } else {
                     ProgressView()
@@ -37,6 +44,10 @@ import SwiftUI
 @MainActor private final class GalleryPerformanceFixture: ObservableObject {
     @Published private(set) var model: LibraryModel?
     @Published private(set) var state = "preparing"
+    @Published private(set) var window: PhotoWindow?
+    private var reader: LibraryQuery?
+    private let registry = WindowRegistry()
+    private var cache: [String: UIImage] = [:]
     private var scan: GalleryPerformanceScan?
     private var publication: AnyCancellable?
     private var report = AppMeasurement()
@@ -96,42 +107,126 @@ import SwiftUI
 
             report.requestedPhotos = count
             report.fixtureStart = ProcessInfo.processInfo.systemUptime
-            let rasters = GalleryPerformanceRasters()
-            if scenario == "ui" || scenario == "scan" {
-                scan = try await Task.detached {
-                    try autoreleasepool { try GalleryPerformanceScan(count: count) }
-                }.value
+            if scenario == "windowS2" {
+                try await windowScenario(directory, count: count)
+                return
             }
-            report.fixtureEnd = ProcessInfo.processInfo.systemUptime
-            report.scenarioStart = ProcessInfo.processInfo.systemUptime
-            PerformanceTrace.startMonitoring()
-            display.start()
-
-            let library = try makeLibrary(store, rasters)
-            library.configureImageCaches()
-            publication = library.$view.sink { [weak self] in self?.observePublication($0) }
-            state = "refreshing"
-            model = library
-            report.marks["initialize"] = try GalleryMark()
-            library.send(["type": .string("initialize"), "scope": .string(GalleryPerformanceScan.scope)])
-            await library.untilSettled()
-            guard library.errorMessage == nil else { throw SuwopError("Initialization failed") }
-            report.marks["refresh"] = try GalleryMark()
-            library.refresh()
-            await library.untilSettled()
-            guard library.errorMessage == nil, library.visiblePhotos.count == count, scan == nil else {
-                throw SuwopError("Catalog did not settle")
-            }
-            report.catalogSettled = ProcessInfo.processInfo.systemUptime
-            report.marks["settled"] = try GalleryMark()
-            if scenario != "ui" {
-                try await drive(library)
-                state = "ready"
-                await finish()
-            } else {
-                state = "ready"
-            }
+            try await legacyScenario(store, count: count, scenario: scenario)
         } catch { fail(error) }
+    }
+
+    private func legacyScenario(_ store: URL, count: Int, scenario: String) async throws {
+        let rasters = GalleryPerformanceRasters()
+        if scenario == "ui" || scenario == "scan" {
+            scan = try await Task.detached {
+                try autoreleasepool { try GalleryPerformanceScan(count: count) }
+            }.value
+        }
+        report.fixtureEnd = ProcessInfo.processInfo.systemUptime
+        report.scenarioStart = ProcessInfo.processInfo.systemUptime
+        PerformanceTrace.startMonitoring()
+        display.start()
+
+        let library = try makeLibrary(store, rasters)
+        library.configureImageCaches()
+        publication = library.$view.sink { [weak self] in self?.observePublication($0) }
+        state = "refreshing"
+        model = library
+        report.marks["initialize"] = try GalleryMark()
+        library.send(["type": .string("initialize"), "scope": .string(GalleryPerformanceScan.scope)])
+        await library.untilSettled()
+        guard library.errorMessage == nil else { throw SuwopError("Initialization failed") }
+        report.marks["refresh"] = try GalleryMark()
+        library.refresh()
+        await library.untilSettled()
+        guard library.errorMessage == nil, library.visiblePhotos.count == count, scan == nil else {
+            throw SuwopError("Catalog did not settle")
+        }
+        report.catalogSettled = ProcessInfo.processInfo.systemUptime
+        report.marks["settled"] = try GalleryMark()
+        if scenario != "ui" {
+            try await drive(library)
+            state = "ready"
+            await finish()
+        } else {
+            state = "ready"
+        }
+    }
+
+    func thumbnail(_ preview: PreviewRef) -> Image? {
+        cache[preview.cacheId].map { Image(uiImage: $0) }
+    }
+
+    func displayed(_ id: Int64, _ last: Bool) {
+        GalleryTiles.appeared(String(id))
+        if last {
+            GalleryTiles.reachedEnd = true
+        }
+    }
+
+    func favorite() {
+        Task {
+            do { try await flipFavorite() } catch { fail(error) }
+        }
+    }
+
+    private func flipFavorite() async throws {
+        guard let reader, let window, let tile = window.visibleTile else { throw SuwopError("Missing visible tile") }
+        let before = window.rowsApplied
+        try await registry.changed(reader.fixtureCommand(248, input: String(tile.id)))
+        for _ in 0 ..< 300 {
+            if window.rowsApplied > before, let updated = window.visibleTile {
+                if updated.id == tile.id, updated.badges != tile.badges {
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw SuwopError("Favorite update missing")
+    }
+
+    private func windowScenario(_ directory: URL, count: Int) async throws {
+        state = "seeding"
+        let zone = TimeZone.current.identifier
+        let query = try await LibraryQuery.seeded(directory, count: count)
+        reader = query
+        let image = GalleryPerformanceRasters().thumbnail
+        let grid = PhotoWindow(
+            query: query,
+            request: GalleryLayout(grouping: .years, spec: BrowserOptions(
+                filter: .all, query: "", sort: .newest, timeZone: zone
+            )),
+            precache: { [weak self] refs, add in
+                for ref in refs {
+                    self?.cache[ref.cacheId] = add ? image : nil
+                }
+            },
+            measured: { [weak self] ms in self?.report.pageMs.append(ms) }
+        )
+        registry.register(grid)
+        report.fixtureEnd = ProcessInfo.processInfo.systemUptime
+        PerformanceTrace.startMonitoring()
+        display.start()
+        report.marks["layoutStart"] = try GalleryMark()
+        await grid.reload()
+        report.marks["sections"] = try GalleryMark()
+        guard grid.layout?.total == Int64(count) else { throw SuwopError("Incorrect gallery size") }
+        window = grid
+        for _ in 0 ..< 500 where GalleryTiles.first == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard GalleryTiles.first != nil else { throw SuwopError("Missing first tile") }
+        report.setup = try CoreBridge().callDecoded(UInt32.max, as: GalleryCounters.self)
+        report.pageMs = []
+        state = "scrolling"
+        report.marks["scrollStart"] = try GalleryMark()
+        try await GalleryTiles.scroll(to: nil)
+        report.marks["scrollEnd"] = try GalleryMark()
+        report.scrollPageMs = report.pageMs
+        try await flipFavorite()
+        report.rowsApplied = grid.rowsApplied
+        state = "ready"
+        await finish()
     }
 
     private func makeLibrary(_ store: URL, _ rasters: GalleryPerformanceRasters) throws -> LibraryModel {
@@ -294,6 +389,9 @@ private struct AppMeasurement: Encodable {
     var catalogSettled: TimeInterval?
     var finished: TimeInterval?
     var peakResidentBytes: Int?
+    var pageMs: [Double] = []
+    var scrollPageMs: [Double] = []
+    var rowsApplied = 0
     var frameProbeCapped = false
 }
 

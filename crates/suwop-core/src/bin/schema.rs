@@ -9,6 +9,18 @@ use suwop_core::{
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct Protocol {
+    gallery_layout: suwop_core::query::GalleryLayout,
+    date_sections: suwop_core::query::DateSections,
+    gallery_page: suwop_core::query::GalleryPage,
+    photo_tiles: suwop_core::query::PhotoTiles,
+    position_of: suwop_core::query::PositionOf,
+    window_delta: suwop_core::query::WindowDelta,
+    window_layout: suwop_core::query::WindowLayout,
+    section_page: suwop_core::query::SectionPage,
+    tile_page: suwop_core::query::TilePage,
+    photo_position: suwop_core::query::PhotoPosition,
+    window_delta_reply: suwop_core::query::WindowDeltaReply,
+
     shell_failure: ShellFailure,
     organization_date: suwop_core::organization::OrganizationDate,
     current_movie_output: suwop_core::sharing::CurrentMovieOutput,

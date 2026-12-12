@@ -2,7 +2,7 @@ use crate::{
     ChangeSeq, ChangeSet, Changes, CommitError, Committed, ReadTx, Result, StoreError, WriteTx,
     epoch,
 };
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
@@ -18,7 +18,6 @@ static ROOTS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
 struct Writer {
     db: Connection,
     apple_ok: bool,
-    history: VecDeque<ChangeSet>,
     #[cfg(any(test, feature = "test-support"))]
     fault: Option<(usize, CommitError)>,
 }
@@ -28,6 +27,7 @@ pub struct Catalog {
     readers: [Mutex<Connection>; 3],
     free: Mutex<Vec<usize>>,
     ready: Condvar,
+    publication: Mutex<VecDeque<ChangeSet>>,
     seq: AtomicU64,
     largest: AtomicUsize,
     #[cfg(any(test, feature = "test-support"))]
@@ -87,17 +87,28 @@ impl Catalog {
             writer: Mutex::new(Writer {
                 db,
                 apple_ok: false,
-                history: VecDeque::new(),
                 #[cfg(any(test, feature = "test-support"))]
                 fault: None,
             }),
             readers: [reader()?, reader()?, reader()?],
             free: Mutex::new(vec![0, 1, 2]),
             ready: Condvar::new(),
+            publication: Mutex::default(),
             seq: AtomicU64::default(),
             largest: AtomicUsize::default(),
             #[cfg(any(test, feature = "test-support"))]
             temp: None,
+        })
+    }
+    pub fn snapshot<T>(&self, f: impl FnOnce(&ReadTx<'_>, ChangeSeq) -> Result<T>) -> Result<T> {
+        self.read(|tx| {
+            let guard = self.publication.lock().map_err(|_| StoreError::Storage)?;
+            tx.db
+                .query_row("SELECT id FROM photo LIMIT 1", [], |_| Ok(()))
+                .optional()?;
+            let seq = self.seq();
+            drop(guard);
+            f(tx, seq)
         })
     }
     pub fn read<T>(&self, f: impl FnOnce(&ReadTx<'_>) -> Result<T>) -> Result<T> {
@@ -153,20 +164,21 @@ impl Catalog {
         if let Some(e @ CommitError::Rejected(_)) = fault {
             return Err(e);
         }
+        let mut history = self.publication.lock().map_err(|_| StoreError::Storage)?;
         if let Err(e) = sql.commit() {
             if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(CommitError::Rejected(StoreError::Invalid));
             }
-            w.history.clear();
+            history.clear();
             self.seq.fetch_add(1, Ordering::Release);
             return Err(CommitError::Unknown(StoreError::Storage));
         }
         w.apple_ok = apple_ok;
         self.largest.fetch_max(size, Ordering::Relaxed);
-        if w.history.len() == 64 {
-            w.history.pop_front();
+        if history.len() == 64 {
+            history.pop_front();
         }
-        w.history.push_back(changes);
+        history.push_back(changes);
         let seq = ChangeSeq(self.seq.fetch_add(1, Ordering::Release) + 1);
         #[cfg(any(test, feature = "test-support"))]
         if let Some(e) = fault {
@@ -184,22 +196,18 @@ impl Catalog {
     }
     #[must_use]
     pub fn changes_since(&self, seq: ChangeSeq) -> Changes {
-        let w = self
-            .writer
+        let history = self
+            .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = self.seq();
         let n = usize::try_from(now.0.wrapping_sub(seq.0)).unwrap_or(usize::MAX);
-        if n > w.history.len() {
+        if n > history.len() {
             Changes::Reset(now)
         } else {
             Changes::Since(
                 now,
-                w.history
-                    .iter()
-                    .skip(w.history.len() - n)
-                    .cloned()
-                    .collect(),
+                history.iter().skip(history.len() - n).cloned().collect(),
             )
         }
     }

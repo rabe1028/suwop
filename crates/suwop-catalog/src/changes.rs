@@ -6,6 +6,9 @@ pub struct PhotoId(pub i64);
 #[derive(Debug, Default, Clone)]
 pub struct ChangeSet {
     pub photos: BTreeSet<PhotoId>,
+    pub layout: bool,
+    pub flags_changed: u8,
+    pub overflow: bool,
     pub scopes_changed: bool,
 }
 #[derive(Debug, Clone)]

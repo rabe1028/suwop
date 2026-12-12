@@ -57,7 +57,8 @@ def byte_metrics(calls, *, allow_empty=False):
 def measurement(app, trace):
     scenario = app["scenario"]
     marks = app["marks"]
-    start, end = WINDOWS[scenario]
+    windowed = scenario == "windowS2"
+    start, end = WINDOWS["S2" if windowed else scenario]
     required = {
         "launch",
         "initialize",
@@ -71,6 +72,10 @@ def measurement(app, trace):
         start,
         end,
     }
+    if windowed:
+        required = {"launch", "layoutStart", "sections", "firstTiles", start, end, "end"}
+        if app["rowsApplied"] < 1 or not app["scrollPageMs"] or app["frameProbeCapped"]:
+            raise ValueError("Incomplete window measurement")
     if not required <= marks.keys():
         raise ValueError(f"Missing marks: {sorted(required - marks.keys())}")
     times = {key: mark["time"] for key, mark in marks.items()}
@@ -81,6 +86,8 @@ def measurement(app, trace):
         order.insert(5, "persist")
     if scenario == "S2":
         order[-1:] = [start, end, "end"]
+    if windowed:
+        order = ["launch", "layoutStart", "sections", "firstTiles", start, end, "end"]
     if any(times[a] > times[b] for a, b in itertools.pairwise(order)):
         raise ValueError("Invalid scenario timeline")
     if not times["launch"] < times["firstTiles"] <= times["end"]:
@@ -125,7 +132,12 @@ def measurement(app, trace):
         **byte_metrics(app["counters"]["calls"], allow_empty=scenario == "S2"),
     }
     commits = app["counters"]["commitMs"]
-    if scenario != "S2":
+    if windowed:
+        pages = sorted(app["scrollPageMs"])
+        metrics["gallery_page_p95_ms"] = pages[math.ceil(0.95 * len(pages)) - 1]
+        metrics["layout_sections_ms"] = (times["sections"] - times["layoutStart"]) * 1000
+        components["galleryPage"] = max(pages)
+    elif scenario != "S2":
         if not commits or any(not math.isfinite(ms) or ms < 0 for ms in commits):
             raise ValueError("Missing or invalid FULL commit timing")
         metrics["full_commit_ms"] = commits[-1]

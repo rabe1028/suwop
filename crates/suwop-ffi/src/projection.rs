@@ -24,6 +24,7 @@ pub enum Selection {
 }
 pub type Query = Arc<Mutex<Option<Selection>>>;
 pub struct ProjectionApp {
+    reader: Option<crate::query::Reader>,
     query: Query,
     membership: Mutex<Option<Membership>>,
     view_version: AtomicU64,
@@ -34,9 +35,14 @@ struct Membership {
     revision: String,
 }
 impl ProjectionApp {
+    pub fn with_reader(mut self, reader: Option<crate::query::Reader>) -> Self {
+        self.reader = reader;
+        self
+    }
     pub fn new(query: Query) -> Self {
         Self {
             query,
+            reader: None,
             membership: Mutex::new(None),
             view_version: AtomicU64::new(0),
         }
@@ -68,7 +74,11 @@ impl App for ProjectionApp {
     type ViewModel = Projection;
     fn update(&self, event: Event, model: &mut Model) -> Command<Self::Effect, Event> {
         if matches!(event, Event::FetchProgress { .. }) {
-            return Suwop.update(event, model);
+            let command = Suwop.update(event, model);
+            if let Some(reader) = &self.reader {
+                reader.publish(model);
+            }
+            return command;
         }
         self.view_version.fetch_add(1, Ordering::SeqCst);
         // Every catalog/authority event invalidates the index. Count-only progress does not.
@@ -76,7 +86,11 @@ impl App for ProjectionApp {
         if let Ok(mut cache) = self.membership.lock() {
             *cache = None;
         }
-        Suwop.update(event, model)
+        let command = Suwop.update(event, model);
+        if let Some(reader) = &self.reader {
+            reader.publish(model);
+        }
+        command
     }
     fn view(&self, model: &Model) -> Projection {
         let Ok(query) = self.query.lock() else {
