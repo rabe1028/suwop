@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 # All native dependencies must inherit the application's minimum OS from their first build.
-export IPHONEOS_DEPLOYMENT_TARGET=17.0
-export MACOSX_DEPLOYMENT_TARGET=14.0
+export IPHONEOS_DEPLOYMENT_TARGET=27.0
+export MACOSX_DEPLOYMENT_TARGET=27.0
 mkdir -p Generated/RustHeaders/CSuwop
 # Namespace the module map: LiteRT also installs headers into Products/include.
 cp Sources/CSuwop/include/module.modulemap Sources/CSuwop/include/suwop.h Generated/RustHeaders/CSuwop/

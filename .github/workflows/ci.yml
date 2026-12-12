@@ -196,12 +196,16 @@ jobs:
     name: Apple verify
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 165
     permissions:
       actions: read
       contents: read
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      MISE_AUTO_INSTALL: 'false'
       SUWOP_MACOS_DERIVED_DATA: DerivedData/macOS
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -214,9 +218,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+          sw_vers
           xcode_version="$(xcodebuild -version)"
           test -n "$xcode_version"
+          printf '%s\n' "$xcode_version"
           toolchain=("$xcode_version")
           for sdk in macosx iphoneos iphonesimulator; do
             sdk_build="$(xcrun --sdk "$sdk" --show-sdk-build-version)"
@@ -229,6 +234,7 @@ jobs:
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-apple-native-${{ steps.apple-sdk.outputs.identity }}
           apple-compiler-cache: 'true'
+          mise-tools: uv xcodegen
       - name: Build release slices
         id: release-slices
         timeout-minutes: 105
@@ -263,8 +269,32 @@ jobs:
           path: Generated/RustSlices/
           if-no-files-found: error
           retention-days: 1
+      - name: Configure Swift cache
+        id: swift-cache
+        shell: bash
+        run: |
+          compiler="${{ steps.apple-sdk.outputs.identity }}"
+          prefix="swift-cas-v1-native-$RUNNER_OS-$RUNNER_ARCH-$compiler-"
+          printf 'key=%s%s\n' "$prefix" "$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            printf 'fallback=%s\n' "$prefix" >> "$GITHUB_OUTPUT"
+          fi
+          cat > "$RUNNER_TEMP/swift-cache.xcconfig" <<EOF
+          COMPILATION_CACHE_ENABLE_CACHING = YES
+          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+          COMPILATION_CACHE_REMOTE_SERVICE_PATH =
+          COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/swift-cache
+          EOF
+      - name: Restore Swift cache
+        id: restore-swift
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
+          restore-keys: ${{ steps.swift-cache.outputs.fallback }}
       - name: Build apps and test Swift
         env:
+          XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
           PACKAGE_ARGS: ${{ steps.release-slices.outputs.package-args }}
           SUWOP_APPLE_SDK_IDENTITY: ${{ steps.apple-sdk.outputs.identity }}
         run: |
@@ -274,14 +304,17 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             echo 'CACHE_ON_FAILURE=true' >> "$GITHUB_ENV"
           fi
+      - name: Save Swift cache
+        if: github.ref == 'refs/heads/main' && steps.restore-swift.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/swift-cache
+          key: ${{ steps.swift-cache.outputs.key }}
       - name: Test protected Live Photos
         timeout-minutes: 60
         run: make private-live-mac-test
       - name: Test Simulator-free host logic
         timeout-minutes: 30
-        env:
-          # Not the job's default Xcode 16.4: the shared VRT test sources need Xcode 26 or later. macos-15 has no Xcode 27.
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: make host-logic-test
       - name: Preserve protected Live macOS playback evidence
         if: always()

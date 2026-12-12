@@ -5,8 +5,8 @@ APPLE_RUST_BUILD_ARGS ?=
 APPLE_PACKAGE_CACHE := $(CURDIR)/DerivedData/SourcePackages
 APPLE_IOS_BUILD = xcodebuild -clonedSourcePackagesDirPath "$(APPLE_PACKAGE_CACHE)" -project Suwop.xcodeproj -scheme SuwopiOS -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOS CODE_SIGNING_ALLOWED=NO build
 export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
-export MACOSX_DEPLOYMENT_TARGET ?= 14.0
-export IPHONEOS_DEPLOYMENT_TARGET ?= 17.0
+export MACOSX_DEPLOYMENT_TARGET ?= 27.0
+export IPHONEOS_DEPLOYMENT_TARGET ?= 27.0
 ifeq ($(shell uname -s),Darwin)
 export SDKROOT := $(shell DEVELOPER_DIR="$(DEVELOPER_DIR)" xcrun --sdk macosx --show-sdk-path)
 endif

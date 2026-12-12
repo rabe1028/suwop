@@ -21,16 +21,9 @@
                 source, 0, [kCGImageSourceShouldCache: false] as CFDictionary
             ) else { throw SuwopError("静止画の編集データを読み込めません。") }
             let alpha = image.alphaInfo
-            var hdr = image.bitsPerComponent > 8 || image.bitmapInfo.contains(.floatComponents)
+            let hdr = image.bitsPerComponent > 8 || image.bitmapInfo.contains(.floatComponents)
                 || CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
-            if #available(iOS 18, macOS 15, *) {
-                hdr = hdr || CGImageSourceCopyAuxiliaryDataInfoAtIndex(
-                    source,
-                    0,
-                    kCGImageAuxiliaryDataTypeISOGainMap
-                ) !=
-                    nil
-            }
+                || CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
             return ImageEncodingFacts(
                 hasAlpha: [.first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly].contains(alpha),
                 hasColorSpace: image.colorSpace != nil,

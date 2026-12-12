@@ -127,7 +127,7 @@ PP-02A-1 の P2 重複指紋・move理由匿名化と metadata UI の有限時�
 
 - Rust/Cruxが操作・検証・永続化とImmich APIを所有し、SwiftはUIとnative I/Oを実行する。
   assetの同一性はprovider / scope / physical ID。checksumグループの別コピーから可視性や編集を借りない。
-- Appleの`PHAssetChangeRequest.isHidden`は公開SDKで書込み可能。ただしiOS 16以降は、
+- Appleの`PHAssetChangeRequest.isHidden`は公開SDKで書込み可能。iOS 27では、
   非表示アルバムの認証設定が有効（既定）の場合、`includeHiddenAssets = true`でも
   非表示assetを取得できない。[AppleのisHidden契約](https://developer.apple.com/documentation/photos/phasset/ishidden?changes=l_4&language=objc)を参照。
   取得できるassetだけを直接再表示し、取得できない場合はPhotosでの認証・再表示と更新を案内する。
@@ -230,7 +230,7 @@ Live複数資源処理とPP-03以降の範囲は変更しない。
 
 以下は検索基盤を取り込む前の取得期限更新ブランチの検証履歴である。PR #35の最新状態は上の統合後記録を参照する。
 
-初回再生のPR #35はHEAD `4653774`で提出済み。最初のCIのXcode 16.4でAVAssetTrackの
+初回再生のPR #35はHEAD `4653774`で提出済み。最初のCIでAVAssetTrackの
 Swift 6 isolationエラーが発生し、同じassetのcallback内でtrackを判定してBoolだけを返す
 修正を加えた。修正後のlocal check、全Apple build、Mac 9件、iOS host28／UI2件が成功。
 更新後CI 38835197338はcore／Apple／PhotoKit／実Immich成功、UI 55件中1件失敗で終了。

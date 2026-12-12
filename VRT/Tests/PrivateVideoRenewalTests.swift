@@ -53,9 +53,9 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
                 try await fixture
                     .settle { player.currentItem?.status == .readyToPlay && player.currentTime().seconds > 0.1 }
                 let item = try XCTUnwrap(player.currentItem)
-                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                ])
+                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: CVPixelBufferAttributes(
+                    pixelFormatTypes: [.init(rawValue: kCVPixelFormatType_32BGRA)]
+                ))
                 item.add(output)
                 var firstFrame: String?
                 try await fixture.settle { firstFrame = fingerprint(output, time: player.currentTime())
@@ -149,18 +149,20 @@ final class PrivateVideoRenewalTests: IsolatedHostFixtureTestCase {
     #if os(iOS)
         @MainActor private func fingerprint(_ output: AVPlayerItemVideoOutput, time: CMTime) -> String? {
             guard output.hasNewPixelBuffer(forItemTime: time),
-                  let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
-                  CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
-            CVPixelBufferLockBaseAddress(buffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-            guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
-            let visibleBytes = CVPixelBufferGetWidth(buffer) * 4
-            let stride = CVPixelBufferGetBytesPerRow(buffer)
-            var hash = SHA256()
-            for row in 0 ..< CVPixelBufferGetHeight(buffer) {
-                hash.update(data: Data(bytes: base.advanced(by: row * stride), count: visibleBytes))
+                  let frame = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer else { return nil }
+            return frame.withUnsafeBuffer { buffer in
+                guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
+                CVPixelBufferLockBaseAddress(buffer, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+                let visibleBytes = CVPixelBufferGetWidth(buffer) * 4
+                let stride = CVPixelBufferGetBytesPerRow(buffer)
+                var hash = SHA256()
+                for row in 0 ..< CVPixelBufferGetHeight(buffer) {
+                    hash.update(data: Data(bytes: base.advanced(by: row * stride), count: visibleBytes))
+                }
+                return hash.finalize().map { String(format: "%02x", $0) }.joined()
             }
-            return hash.finalize().map { String(format: "%02x", $0) }.joined()
         }
 
     #endif

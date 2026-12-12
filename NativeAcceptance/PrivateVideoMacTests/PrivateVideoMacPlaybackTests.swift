@@ -30,9 +30,9 @@ final class PrivateVideoMacPlaybackTests: XCTestCase {
             XCTAssertFalse(player.isMuted)
             XCTAssertGreaterThan(player.volume, 0, "Player audio state only; no physical speaker claim")
             let item = try XCTUnwrap(player.currentItem)
-            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            ])
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: CVPixelBufferAttributes(
+                pixelFormatTypes: [.init(rawValue: kCVPixelFormatType_32BGRA)]
+            ))
             item.add(output)
             var first: String?
             try await fixture.settle { first = fingerprint(output, time: player.currentTime())
@@ -360,20 +360,22 @@ final class PrivateVideoMacPlaybackTests: XCTestCase {
     }
 
     @MainActor private func fingerprint(_ output: AVPlayerItemVideoOutput, time: CMTime) -> String? {
-        guard let pixel = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
-              CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
-        defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(pixel),
-              CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA
-        else { return nil }
-        var hash = SHA256()
-        for row in 0 ..< CVPixelBufferGetHeight(pixel) {
-            hash.update(data: Data(
-                bytes: base.advanced(by: row * CVPixelBufferGetBytesPerRow(pixel)),
-                count: CVPixelBufferGetWidth(pixel) * 4
-            ))
+        guard let frame = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer else { return nil }
+        return frame.withUnsafeBuffer { pixel in
+            guard CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else { return nil }
+            defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddress(pixel),
+                  CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA
+            else { return nil }
+            var hash = SHA256()
+            for row in 0 ..< CVPixelBufferGetHeight(pixel) {
+                hash.update(data: Data(
+                    bytes: base.advanced(by: row * CVPixelBufferGetBytesPerRow(pixel)),
+                    count: CVPixelBufferGetWidth(pixel) * 4
+                ))
+            }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
         }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     @MainActor private func attachVisibleFrame(_ view: NSView, name: String) {

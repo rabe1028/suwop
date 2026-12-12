@@ -1,11 +1,4 @@
-#if compiler(>=6.2)
-    import AVFoundation
-#else
-    // SDK 18's async loaders predate isolation-aware overlays. These immutable
-    // native facts are consumed serially by this adapter; no object is sent to
-    // another Swift actor. Remove this import bridge when SDK 18 support ends.
-    @preconcurrency import AVFoundation
-#endif
+import AVFoundation
 import Foundation
 import ImageIO
 import SuwopShell
@@ -120,12 +113,11 @@ import SuwopShell
             guard relevant else { continue }
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            let adaptor = AVAssetReaderOutputMetadataAdaptor(assetReaderTrackOutput: output)
             guard reader.canAdd(output) else { continue }
-            reader.add(output)
-            guard reader.startReading() else { continue }
+            let provider = reader.outputMetadataProvider(for: output)
+            try reader.start()
             defer { reader.cancelReading() }
-            while let group = adaptor.nextTimedMetadataGroup() {
+            while let group = try await provider.next() {
                 try Task.checkCancellation()
                 for item in group.items {
                     guard item.identifier?.rawValue == "mdta/com.apple.quicktime.still-image-time",
