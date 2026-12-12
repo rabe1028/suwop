@@ -364,9 +364,20 @@ impl Shell {
         Ok(json!({"status":200,"body":body,"path":request.http.download_path}))
     }
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        match self.fault {
+            Fault::Journal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 1),
+            Fault::ReleaseJournal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 2),
+            _ => {}
+        }
         let mut effects = core.process_event(event);
         let mut count = 0;
-        while !effects.is_empty() {
+        loop {
+            for snapshot in core.commits() {
+                self.saved = Some(snapshot);
+            }
+            if effects.is_empty() {
+                break;
+            }
             count += 1;
             if count > 100 {
                 return Err("effect loop".into());
@@ -374,6 +385,9 @@ impl Shell {
             let Effect::Io(mut request) = effects.remove(0);
             match &request.operation {
                 ShellOperation::AmazonUpload { .. } => {
+                    core.require_stage::<UploadRecord>(|r| {
+                        r.phase() == UploadRecordPhase::Submitting
+                    });
                     let record = self
                         .saved
                         .as_ref()
@@ -751,11 +765,7 @@ fn unsaved_release_of_a_rejected_upload_keeps_the_fence() -> Result<(), String> 
     };
     shell.run(&core, copy_event()?)?;
     assert_eq!(shell.posts, 1);
-    assert!(
-        core.view()
-            .error
-            .is_some_and(|e| e.contains("journal unavailable"))
-    );
+    assert!(core.view().error.is_some_and(|e| e.contains("操作記録")));
     // Memory matches the durable journal, which still holds the pre-POST record.
     assert_eq!(core.view().state.amazon_uploads.len(), 1);
     assert!(
@@ -1442,7 +1452,15 @@ fn configuring_amazon_persists_schema_ten_and_keeps_the_live_journal() -> Result
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
     );
     assert!(saved.amazon_connection.is_some());
-    assert_eq!(saved.immich_live_operations, library.immich_live_operations);
+    assert_eq!(
+        core.catalog
+            .read(|tx| tx.journal_page::<suwop_core::immich_live_writes::Batch>(None, 100))
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|(_, r)| r.value)
+            .collect::<Vec<_>>(),
+        library.immich_live_operations
+    );
     Ok(())
 }
 
@@ -1745,7 +1763,15 @@ fn disconnecting_secondary_amazon_preserves_primary_and_transfer_fences() -> Res
         saved.amazon_connection.ok_or("missing active")?.scope,
         connection()?.scope
     );
-    assert_eq!(saved.amazon_uploads, original_journal);
+    assert_eq!(
+        core.catalog
+            .read(|tx| tx.journal_page::<UploadRecord>(None, 100))
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|(_, r)| r.value)
+            .collect::<Vec<_>>(),
+        original_journal
+    );
     assert!(
         saved
             .snapshots

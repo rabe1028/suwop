@@ -39,8 +39,9 @@ pub(super) fn begin(
     let mut blocked: std::collections::BTreeSet<AssetKey> = model
         .protection
         .denied
+        .keys()
         .iter()
-        .chain(model.immich_visibility.denied.iter())
+        .chain(model.immich_visibility.denied.keys().iter())
         .cloned()
         .chain(model.state.protected_entries.iter().map(|e| e.key.clone()))
         .collect();

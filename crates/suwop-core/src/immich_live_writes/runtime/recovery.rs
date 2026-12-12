@@ -1,7 +1,7 @@
 //! Read-only inspection and explicit retirement of never-submitted steps.
 use super::{
-    Arc, Authority, BTreeSet, Command, Context, ERROR, Effect, Event, Model, Ordering,
-    SavedLibrary, ShellOperation, durable, io, prepare,
+    Arc, Authority, Command, Context, ERROR, Effect, Event, Model, Ordering, SavedLibrary,
+    ShellOperation, durable, io, prepare,
 };
 use crate::{
     app::{Gate, PersistenceUncertainty},
@@ -13,6 +13,7 @@ use crate::{
         retired_outcomes_digest, validate, validate_library, validate_transition,
     },
 };
+use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub(super) struct Work {
@@ -86,14 +87,22 @@ fn begin(
     grant: &str,
     scene: &str,
 ) -> Command<Effect, Event> {
-    if !available(model)
-        || crate::immich::valid_id(id).is_err()
-        || validate_library(&model.state).is_err()
-    {
+    if !available(model) || crate::immich::valid_id(id).is_err() {
         return Command::done();
     }
-    let Some(batch) = model
-        .state
+    let Ok(journal) =
+        crate::immich_live_writes::runtime::durable::Journal::open(model.catalog.clone())
+    else {
+        model.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    };
+    let Ok(history) = journal.read() else {
+        return Command::done();
+    };
+    if validate_library(&history).is_err() {
+        return Command::done();
+    }
+    let Some(batch) = history
         .immich_live_operations
         .iter()
         .find(|b| b.id == batch_id)
@@ -114,7 +123,7 @@ fn begin(
                 !batch.steps.iter().any(|s| {
                     s.id == *id
                         && matches!(s.outcome, Outcome::NotStarted)
-                        && !super::super::references::closed(&model.state, batch, s)
+                        && !super::super::references::closed(&history, batch, s)
                 })
             })
         {
@@ -127,7 +136,7 @@ fn begin(
     let authority = Authority {
         owner: owner.clone(),
         session,
-        baseline: Arc::new(model.state.clone()),
+        journal,
         epoch,
         expected,
         ordinary: model.ordinary_generation.clone(),
@@ -188,9 +197,15 @@ fn completed(model: &mut Model, completion: Completion) -> Command<Effect, Event
     let authority = work.authority.clone();
     let batch_id = work.batch_id.clone();
     let closure = work.closure.clone();
+    let Ok(before) = authority.journal.read() else {
+        model.busy = false;
+        model.live_placement.recovery = None;
+        model.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    };
     match completion.stage {
         Stage::Diagnostic(observations) => {
-            let mut desired = authority.baseline.as_ref().clone();
+            let mut desired = before.clone();
             let Some(batch) = desired
                 .immich_live_operations
                 .iter_mut()
@@ -201,8 +216,9 @@ fn completed(model: &mut Model, completion: Completion) -> Command<Effect, Event
             batch.latest_observations = observations;
             let owner = completion.owner;
             Command::new(move |ctx| async move {
-                let result = durable::save(&ctx, &authority.baseline, &desired)
-                    .await
+                let result = authority
+                    .journal
+                    .save(&before, &desired)
                     .map_err(|failure| RecoveryFailure {
                         durable: Some(failure),
                         message: "観測記録の保存を確認できません。".into(),
@@ -225,8 +241,7 @@ fn completed(model: &mut Model, completion: Completion) -> Command<Effect, Event
                     return Command::done();
                 }
             };
-            let Some(batch) = authority
-                .baseline
+            let Some(batch) = before
                 .immich_live_operations
                 .iter()
                 .find(|b| b.id == batch_id)
@@ -284,7 +299,8 @@ async fn save_observation(
     if graph != current {
         return Err(failure());
     }
-    let mut desired = authority.baseline.as_ref().clone();
+    let before = authority.journal.read().map_err(|_| failure())?;
+    let mut desired = before.clone();
     let target = desired
         .immich_live_operations
         .iter_mut()
@@ -319,10 +335,11 @@ async fn save_observation(
         record.digest = closure_digest(&record).map_err(|_| failure())?;
         desired.immich_live_unstarted_closures.push(record);
     }
-    validate_transition(&authority.baseline, &desired).map_err(|_| failure())?;
+    validate_transition(&before, &desired).map_err(|_| failure())?;
     authority.valid().map_err(|_| failure())?;
-    durable::save(ctx, &authority.baseline, &desired)
-        .await
+    authority
+        .journal
+        .save(&before, &desired)
         .map_err(|failure| RecoveryFailure {
             durable: Some(failure),
             message: "観測記録の保存を確認できません。元の処理は再送しません。".into(),
@@ -457,15 +474,8 @@ fn finish_saved(
     if uncertain {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
     }
-    if let Some(state) = state {
-        if validate_transition(&model.state, &state).is_ok() {
-            model.state.immich_live_operations = state.immich_live_operations;
-            model.state.immich_live_unstarted_closures = state.immich_live_unstarted_closures;
-            model.state.immich_live_legacy_reconciliations =
-                state.immich_live_legacy_reconciliations;
-        } else {
-            model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
-        }
+    if state.is_some() && super::refresh_live(model).is_err() {
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
     }
     let uncertain = model
         .write_gate()

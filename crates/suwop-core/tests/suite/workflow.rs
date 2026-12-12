@@ -209,46 +209,11 @@ impl Shell {
             _ => Err("unexpected effect".into()),
         }
     }
-    fn persist(&mut self, state: SavedLibrary) -> Result<Value, String> {
+    fn persist(&mut self, mut state: SavedLibrary) -> Result<Value, String> {
+        if let Some(c) = &self.catalog {
+            super::common::read_journals(c, &mut state).map_err(|e| e.to_string())?;
+        }
         self.order.push("persist");
-        if matches!(self.upload_fault, UploadFault::IntentForgetJournal)
-            && state.upload_intents.is_empty()
-            && self
-                .journal
-                .as_ref()
-                .is_some_and(|s| !s.upload_intents.is_empty())
-        {
-            return Err("intent retirement failed".into());
-        }
-        if matches!(self.upload_fault, UploadFault::IntentJournal)
-            && !state.upload_intents.is_empty()
-        {
-            return Err("intent journal failed".into());
-        }
-        if matches!(self.upload_fault, UploadFault::ForgetJournal)
-            && state.pending_uploads.is_empty()
-            && self
-                .journal
-                .as_ref()
-                .is_some_and(|s| !s.pending_uploads.is_empty())
-        {
-            return Err("forget journal failed".into());
-        }
-        if state
-            .pending_uploads
-            .iter()
-            .any(|p| match self.upload_fault {
-                UploadFault::CreatedJournal => {
-                    p.phase == suwop_core::immich::UploadPhase::MetadataPending
-                }
-                UploadFault::StartedJournal => {
-                    p.phase == suwop_core::immich::UploadPhase::MetadataStarted
-                }
-                _ => false,
-            })
-        {
-            return Err("upload journal failed".into());
-        }
         self.journal = Some(state);
         Ok(Value::Null)
     }
@@ -359,6 +324,39 @@ impl Shell {
     }
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         self.catalog = Some(core.catalog.clone());
+        match self.upload_fault {
+            UploadFault::IntentJournal | UploadFault::IntentForgetJournal => {
+                core.reject(suwop_catalog::journal::JournalFamily::UploadIntent, 1);
+            }
+            UploadFault::CreatedJournal | UploadFault::ForgetJournal => {
+                core.reject(suwop_catalog::journal::JournalFamily::PendingUpload, 1);
+            }
+            UploadFault::StartedJournal => {
+                core.reject(suwop_catalog::journal::JournalFamily::PendingUpload, 2);
+            }
+            _ => {}
+        }
+        if let Some(which @ (ObserveWrite::Post | ObserveWrite::Put)) = self.observe_write {
+            self.observe_write = None;
+            let generation = core.apple_generation.clone();
+            let sink = core.commits.clone();
+            suwop_catalog::fixture::on_journal_commit(move |c, family, phase| {
+                use suwop_catalog::journal::JournalFamily;
+                let mut snapshot = SavedLibrary::default();
+                assert!(super::common::read_journals(c, &mut snapshot).is_ok());
+                if let Ok(mut rows) = sink.lock() {
+                    rows.push(snapshot);
+                }
+                if matches!(which, ObserveWrite::Post)
+                    && family == JournalFamily::UploadIntent as i64
+                    || matches!(which, ObserveWrite::Put)
+                        && family == JournalFamily::PendingUpload as i64
+                        && phase == suwop_core::immich::UploadPhase::MetadataStarted as i64
+                {
+                    generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        }
         if matches!(self.observe_write, Some(ObserveWrite::Deletion)) {
             self.observe_write = None;
             let generation = core.apple_generation.clone();
@@ -372,7 +370,14 @@ impl Shell {
     }
     fn drain(&mut self, core: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
         let mut n = 0;
-        while !effects.is_empty() {
+        loop {
+            for snapshot in core.commits() {
+                self.order.push("persist");
+                self.journal = Some(snapshot);
+            }
+            if effects.is_empty() {
+                break;
+            }
             n += 1;
             if n > 500 {
                 return Err("effect loop did not terminate".into());
@@ -388,6 +393,21 @@ impl Shell {
                     "native deletion requires a committed stage"
                 );
             }
+            if let ShellOperation::Http(r) = &request.operation {
+                if r.method == "POST" && r.url.ends_with("/assets") {
+                    let metadata: Value =
+                        serde_json::from_str(r.fields.get("metadata").ok_or("metadata")?)
+                            .map_err(|e| e.to_string())?;
+                    core.require_stage::<suwop_core::immich::UploadIntent>(|i| {
+                        metadata[0]["value"]["token"] == i.token
+                    });
+                } else if r.method == "PUT" {
+                    core.require_stage::<suwop_core::immich::PendingUpload>(|p| {
+                        p.phase == suwop_core::immich::UploadPhase::MetadataStarted
+                            && r.url.ends_with(&p.key.asset_id)
+                    });
+                }
+            }
             let response = match self.handle(request.operation.clone()) {
                 Ok(value) => ShellResponse {
                     value: Some(value),
@@ -398,20 +418,6 @@ impl Shell {
                     error: Some(e),
                 },
             };
-            let observed = match (&request.operation, self.observe_write) {
-                (ShellOperation::Persist(saved), Some(ObserveWrite::Post)) => {
-                    !saved.upload_intents.is_empty()
-                }
-                (ShellOperation::Persist(saved), Some(ObserveWrite::Put)) => saved
-                    .pending_uploads
-                    .iter()
-                    .any(|p| p.phase == suwop_core::immich::UploadPhase::MetadataStarted),
-                _ => false,
-            };
-            if observed {
-                self.observe_write = None;
-                assert!(core.process_event(Event::AppleChanged).is_empty());
-            }
             effects.extend(
                 core.resolve(&mut request, response)
                     .map_err(|e| e.to_string())?,
@@ -614,6 +620,10 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
         ready: true,
         ..Model::default()
     };
+    model
+        .catalog
+        .write(|tx| tx.fixture_journal(&model.state.protected_entries[0]))
+        .map_err(|e| e.to_string())?;
     let indexed = |state: &SavedLibrary| {
         state.snapshots[0]
             .assets
@@ -1643,12 +1653,16 @@ fn duplicate_pending_ids_cannot_authorize_resume() -> Result<(), String> {
     let mut shell = Shell::new();
     shell.upload_fault = UploadFault::Read;
     shell.run(&core(), copy_event(&shell, TransferIntent::Move))?;
-    let mut state = shell.journal.clone().ok_or("no journal")?;
-    state.pending_uploads.push(state.pending_uploads[0].clone());
-    let restored = core_from_state(state);
-    shell.upload_fault = UploadFault::None;
-    shell.run(&restored, retry_copy_event(&shell))?;
-    assert!(restored.view().error.is_some());
+    let state = shell.journal.clone().ok_or("no journal")?;
+    let duplicate = state.pending_uploads[0].clone();
+    assert!(
+        shell
+            .catalog
+            .as_ref()
+            .ok_or("catalog")?
+            .persist_result(&duplicate, None)
+            .is_err()
+    );
     assert_eq!(
         (shell.writes, shell.metadata_writes, shell.deleted),
         (1, 0, 0)
@@ -1922,7 +1936,7 @@ fn forgetting_duplicate_local_ids_does_not_clear_other_scopes() -> Result<(), St
     let mut state = shell.journal.clone().ok_or("no journal")?;
     let mut foreign = state.pending_uploads[0].clone();
     foreign.key.scope = "another-account".into();
-    state.pending_uploads.push(state.pending_uploads[0].clone());
+
     state.pending_uploads.push(foreign);
     let first = core_from_state(state);
     let requests = shell.http_requests;
@@ -2015,7 +2029,18 @@ fn ambiguous_or_mismatched_intents_never_authorize_a_metadata_write() -> Result<
         shell.run(&core(), copy_event(&shell, TransferIntent::Move))?;
         let mut state = shell.journal.clone().ok_or("no state")?;
         match variant {
-            0 => state.upload_intents.push(state.upload_intents[0].clone()),
+            0 => {
+                assert!(
+                    shell
+                        .catalog
+                        .as_ref()
+                        .ok_or("db")?
+                        .persist_stage(&state.upload_intents[0], None)
+                        .is_err()
+                );
+                assert_eq!(shell.metadata_writes, 0);
+                continue;
+            }
             1 => state.upload_intents[0].token = "malformed".into(),
             2 => state.upload_intents[0].scope = "another-server#another-owner".into(),
             3 => shell.source.assets[0].revision = "new-source-revision".into(),

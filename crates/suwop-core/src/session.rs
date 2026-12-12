@@ -86,7 +86,7 @@ impl SessionAccess {
         self.0.lock().map_or_default(|v| v.clone())
     }
 
-    pub(crate) fn grant(&self, snapshot: &crate::domain::LibrarySnapshot) {
+    pub fn grant(&self, snapshot: &crate::domain::LibrarySnapshot) {
         if let Ok(mut roster) = self.0.lock() {
             let rows = Arc::make_mut(&mut roster);
             rows.retain(|(p, name, _)| *p != snapshot.provider || *name != snapshot.scope);

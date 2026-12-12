@@ -156,21 +156,29 @@ impl Runtime<'_> {
         let request = self.visibility_request(&targets, id, action, &fresh)?;
         validate_apply(&request, &fresh)?;
         self.check_identity_keys(&keys)?;
-        let before = self.state.clone();
-        self.state
-            .apple_visibility_operations
-            .push(AppleVisibilityOperation {
-                id: id.into(),
-                scope: self.state.apple_scope.clone(),
-                action,
-                outcome: VisibilityOutcome::Unknown,
-                targets,
-            });
+        let scope = &self.state.apple_scope;
+        self.catalog
+            .write(|tx| {
+                match tx.read().kv::<String>("apple.scope")? {
+                    None => {
+                        tx.put_kv("apple.scope", scope, None)?;
+                    }
+                    Some(r) if r.value != *scope => return Err(suwop_catalog::StoreError::Invalid),
+                    _ => {}
+                }
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        let row = AppleVisibilityOperation {
+            id: id.into(),
+            scope: self.state.apple_scope.clone(),
+            action,
+            outcome: VisibilityOutcome::Unknown,
+            targets,
+        };
+        self.save_row(&row, true, &[])?;
+        self.state.apple_visibility_operations.push(row);
         self.invalidate(Provider::Apple);
-        if let Err(e) = self.persist().await {
-            self.state = before;
-            return Err(e);
-        }
         // The durable Unknown intent precedes native submission. No path replays it.
         let result: AppleVisibilityResult =
             io(self.ctx, ShellOperation::AppleVisibilityApply { request })
@@ -178,17 +186,19 @@ impl Runtime<'_> {
                 .map_err(|_| {
                     "非表示変更の応答を確認できません。記録を保持し変更は再送しません。".to_owned()
                 })?;
-        let unknown = self.state.clone();
-        self.state
+        let row = self
+            .state
             .apple_visibility_operations
-            .iter_mut()
-            .find(|o| o.id == id)
-            .ok_or("操作記録がありません。")?
-            .outcome = result.outcome;
-        if let Err(e) = self.persist().await {
-            self.state = unknown;
-            return Err(e);
-        }
+            .last_mut()
+            .ok_or(crate::journal_store::ERROR)?;
+        let mut next = row.clone();
+        next.outcome = result.outcome;
+        self.save_row(&next, false, &[])?;
+        *self
+            .state
+            .apple_visibility_operations
+            .last_mut()
+            .ok_or(crate::journal_store::ERROR)? = next;
         Ok(match (result.outcome, action) {
             (VisibilityOutcome::Applied, VisibilityAction::Hide) => "非表示にしました。一覧を更新してください。",
             (VisibilityOutcome::Applied, VisibilityAction::Unhide) => "再表示しました。一覧を更新してください。",
@@ -274,9 +284,20 @@ impl Runtime<'_> {
         }
         // Observations settle individual fences; they never rewrite native outcome.
         self.invalidate(Provider::Apple);
-        if let Err(e) = self.persist().await {
-            self.state = before;
-            return Err(e);
+        for (old, row) in before
+            .apple_visibility_operations
+            .iter()
+            .zip(self.state.apple_visibility_operations.clone())
+        {
+            if serde_json::to_value(old).ok() != serde_json::to_value(&row).ok()
+                && let Err(e) = self.save_row(&row, false, &[])
+            {
+                self.state.apple_visibility_operations = self
+                    .catalog
+                    .read(|tx| self.revisions.rows(tx))
+                    .map_err(|_| crate::journal_store::ERROR)?;
+                return Err(e);
+            }
         }
         Ok("取得できた写真の現在の可視性を記録しました。取得できない写真は Apple Photos で確認してください。一覧の表示には更新が必要です。".into())
     }

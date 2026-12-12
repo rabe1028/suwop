@@ -299,19 +299,25 @@ impl PairedShell {
         self.motion_visibility = "archive";
         Ok(json!({"status":200,"body":{"id":MOTION,"visibility":"archive"}}))
     }
-    fn resolve(&mut self, c: &Core<Suwop>, effect: Effect) -> Result<Vec<Effect>, String> {
+    fn resolve(&mut self, c: &TestCore, effect: Effect) -> Result<Vec<Effect>, String> {
         let Effect::Io(mut r) = effect;
         let answer = self.respond(&r.operation);
-        c.resolve(
-            &mut r,
-            ShellResponse {
-                value: answer.as_ref().ok().cloned(),
-                error: answer.err().map(Into::into),
-            },
-        )
-        .map_err(|_| "resolve paired".into())
+        let result = c
+            .resolve(
+                &mut r,
+                ShellResponse {
+                    value: answer.as_ref().ok().cloned(),
+                    error: answer.err().map(Into::into),
+                },
+            )
+            .map_err(|_| "resolve paired".to_string())?;
+        for row in c.commits() {
+            self.base.persist_calls += 1;
+            self.base.disk = Some(serde_json::to_value(row).map_err(|e| e.to_string())?);
+        }
+        Ok(result)
     }
-    fn drain(&mut self, c: &Core<Suwop>, effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &TestCore, effects: Vec<Effect>) -> Result<(), String> {
         let mut queue: std::collections::VecDeque<_> = effects.into();
         while let Some(e) = queue.pop_front() {
             queue.extend(self.resolve(c, e)?);
@@ -320,7 +326,7 @@ impl PairedShell {
     }
     fn hold(
         &mut self,
-        c: &Core<Suwop>,
+        c: &TestCore,
         effects: Vec<Effect>,
         predicate: impl Fn(&ShellOperation) -> bool,
     ) -> Result<(Effect, Vec<Effect>), String> {
@@ -336,7 +342,7 @@ impl PairedShell {
     }
     fn hold_barrier(
         &mut self,
-        c: &Core<Suwop>,
+        c: &TestCore,
         effects: Vec<Effect>,
     ) -> Result<(Effect, Vec<Effect>, Vec<Effect>), String> {
         let mut queue: std::collections::VecDeque<_> = effects.into();
@@ -368,10 +374,10 @@ impl PairedShell {
         );
     }
 }
-fn setup() -> Result<(Core<Suwop>, PairedShell, String), String> {
+fn setup() -> Result<(TestCore, PairedShell, String), String> {
     setup_placement("hidden")
 }
-fn setup_placement(placement: &'static str) -> Result<(Core<Suwop>, PairedShell, String), String> {
+fn setup_placement(placement: &'static str) -> Result<(TestCore, PairedShell, String), String> {
     let (c, base) = opened(false)?;
     let mut s = PairedShell::new(base);
     s.motion_visibility = placement;
@@ -661,7 +667,7 @@ fn delayed_original_from_retired_a_cannot_replace_or_release_new_b_access() -> R
     Ok(())
 }
 
-fn ordinary_motion_setup() -> Result<(Core<Suwop>, PairedShell, String), String> {
+fn ordinary_motion_setup() -> Result<(TestCore, PairedShell, String), String> {
     let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
     let mut raw = asset();
     raw["id"] = json!(MOTION);
@@ -679,7 +685,7 @@ fn ordinary_motion_setup() -> Result<(Core<Suwop>, PairedShell, String), String>
             scanned_at: Some(1.0),
             assets: vec![parsed.record(&key().scope, None, None)],
         });
-    let c = Core::new_with(Suwop, model);
+    let c = TestCore::new_with(Suwop, model);
     let mut base = Shell {
         confirmed: true,
         ..Shell::default()
@@ -728,7 +734,7 @@ enum PairConsumerState {
     None,
 }
 fn prepare_consumer_state(
-    c: &Core<Suwop>,
+    c: &TestCore,
     s: &mut PairedShell,
     plan: String,
     state: PairConsumerState,

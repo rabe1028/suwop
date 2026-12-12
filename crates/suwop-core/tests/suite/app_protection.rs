@@ -1,5 +1,6 @@
 use super::common;
-use crux_core::{App as _, Core};
+use super::common::TestCore;
+use crux_core::App as _;
 use serde_json::{Value, json};
 use suwop_core::staged_image::{
     StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageResult,
@@ -82,8 +83,8 @@ fn saved() -> SavedLibrary {
     }
 }
 
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+fn core(state: SavedLibrary) -> TestCore {
+    TestCore::new_with(
         Suwop,
         Model {
             ready: true,
@@ -142,9 +143,38 @@ impl Default for Shell {
     }
 }
 impl Shell {
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        if self.persistence_fault.is_some()
+            && matches!(
+                event,
+                Event::ProtectPhotos { .. } | Event::UnprotectPhotos { .. }
+            )
+        {
+            if matches!(self.persistence_fault, Some(PersistenceFault::AfterWrite)) {
+                suwop_catalog::fixture::lose_settlement(
+                    &core.catalog,
+                    suwop_catalog::journal::JournalFamily::Protection,
+                    1,
+                );
+            } else {
+                suwop_catalog::fixture::fail_journal(
+                    &core.catalog,
+                    suwop_catalog::journal::JournalFamily::Protection,
+                    1,
+                    suwop_catalog::CommitError::Unknown(suwop_catalog::StoreError::Storage),
+                );
+                self.effects.push("persist");
+            }
+        }
         let mut requests = core.process_event(event);
-        while !requests.is_empty() {
+        loop {
+            for snapshot in core.commits() {
+                self.effects.push("persist");
+                self.durable = Some(snapshot);
+            }
+            if requests.is_empty() {
+                break;
+            }
             let Effect::Io(mut request) = requests.remove(0);
             let response = self.respond(&request.operation);
             requests.extend(
@@ -192,7 +222,7 @@ impl Shell {
         }
     }
 
-    fn activate(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    fn activate(&mut self, core: &TestCore) -> Result<(), String> {
         self.run(
             core,
             Event::SceneChanged {
@@ -203,11 +233,7 @@ impl Shell {
         )
     }
 
-    fn authenticate(
-        &mut self,
-        core: &Core<Suwop>,
-        purpose: ProtectedPurpose,
-    ) -> Result<(), String> {
+    fn authenticate(&mut self, core: &TestCore, purpose: ProtectedPurpose) -> Result<(), String> {
         self.run(
             core,
             Event::BeginProtectedAccess {
@@ -257,7 +283,7 @@ fn locked_serialized_view_never_contains_protected_members_or_counts_and_restart
     Ok(())
 }
 
-fn assert_locked_projection(core: &Core<Suwop>) -> Result<(), String> {
+fn assert_locked_projection(core: &TestCore) -> Result<(), String> {
     let view = core.view();
     let encoded = serde_json::to_string(&view).map_err(|e| e.to_string())?;
     for secret in [
@@ -344,6 +370,9 @@ fn successful_protection_preserves_canonical_sources_but_ordinary_operations_sta
             grant_id: CHALLENGE.into(),
         },
     )?;
+    for key in &keys {
+        c.require_stage::<PersistentProtectedEntry>(|r| r.key == *key);
+    }
     let durable = shell
         .durable
         .as_ref()
@@ -626,7 +655,7 @@ fn ambiguous_unprotect_never_publishes_protected_content_from_optimistic_state()
     Ok(())
 }
 
-fn protected_apple_core() -> Core<Suwop> {
+fn protected_apple_core() -> TestCore {
     let mut state = saved();
     state.protected_entries.push(PersistentProtectedEntry {
         id: ENTRY.into(),
@@ -663,20 +692,15 @@ fn membership_persist_ack_does_not_resurrect_apple_content_invalidated_while_pen
     let mut shell = Shell::default();
     shell.activate(&c)?;
     shell.authenticate(&c, ProtectedPurpose::Protect)?;
-    let mut requests = c.process_event(Event::ProtectPhotos {
-        keys: vec![key.clone()],
-        operation_id: OPERATION.into(),
-        grant_id: CHALLENGE.into(),
-    });
-    let Effect::Io(mut persist) = requests.pop().ok_or("missing pending persistence")?;
-    assert!(matches!(persist.operation, ShellOperation::Persist(_)));
+    shell.run(
+        &c,
+        Event::ProtectPhotos {
+            keys: vec![key.clone()],
+            operation_id: OPERATION.into(),
+            grant_id: CHALLENGE.into(),
+        },
+    )?;
     shell.run(&c, Event::AppleChanged)?;
-    let response = shell.respond(&persist.operation);
-    assert!(
-        c.resolve(&mut persist, reply(response))
-            .map_err(|e| e.to_string())?
-            .is_empty()
-    );
     let durable = shell
         .durable
         .as_ref()
@@ -1066,7 +1090,7 @@ fn protected_related_history_disappears_from_ordinary_projection_even_with_an_op
     Ok(())
 }
 
-fn assert_private_histories(c: &Core<Suwop>) -> Result<(), String> {
+fn assert_private_histories(c: &TestCore) -> Result<(), String> {
     let view = c.view();
     let mut encoded = serde_json::to_value(&view).map_err(|e| e.to_string())?;
     encoded
@@ -1239,17 +1263,10 @@ fn ambiguous_actual_protect_write_cannot_be_overwritten_by_unrelated_work_before
     }
     assert_eq!(shell.effects, before);
     assert!(!c.view().can_transfer);
-    let mut requests = c.process_event(Event::ReconcileProtectedState {
-        grant_id: CHALLENGE.into(),
-    });
-    let Effect::Io(mut read) = requests.pop().ok_or("missing explicit recovery read")?;
-    assert!(matches!(read.operation, ShellOperation::ReadState));
     assert!(
-        c.resolve(
-            &mut read,
-            reply(serde_json::to_value(&durable).map_err(|e| e.to_string()))
-        )
-        .map_err(|e| e.to_string())?
+        c.process_event(Event::ReconcileProtectedState {
+            grant_id: CHALLENGE.into()
+        })
         .is_empty()
     );
     assert!(!c.view().protected_view.persistence_uncertain);
@@ -1391,7 +1408,7 @@ fn other_account_auth_can_remove_only_local_record_without_exposing_old_provider
             id: ENTRY.into(),
             key: remote.key.clone(),
         });
-        let c = Core::new_with(
+        let c = TestCore::new_with(
             Suwop,
             Model {
                 ready: true,
@@ -1525,18 +1542,11 @@ fn ambiguous_protection_save_disables_unrelated_archive_hint_until_validated_rec
         .is_empty()
     );
     assert_eq!(shell.effects, effects);
-    let durable = shell.durable.as_ref().ok_or("actual write")?;
-    let mut requests = c.process_event(Event::ReconcileProtectedState {
-        grant_id: CHALLENGE.into(),
-    });
-    let Effect::Io(mut read) = requests.pop().ok_or("recovery read")?;
-    assert!(matches!(read.operation, ShellOperation::ReadState));
+    assert!(shell.durable.is_some());
     assert!(
-        c.resolve(
-            &mut read,
-            reply(serde_json::to_value(durable).map_err(|e| e.to_string()))
-        )
-        .map_err(|e| e.to_string())?
+        c.process_event(Event::ReconcileProtectedState {
+            grant_id: CHALLENGE.into()
+        })
         .is_empty()
     );
     assert!(!c.view().protected_view.persistence_uncertain);

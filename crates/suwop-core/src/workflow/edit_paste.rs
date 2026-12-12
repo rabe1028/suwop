@@ -210,12 +210,9 @@ impl Runtime<'_> {
         {
             if let Err(error) = self.save_paste(prepared, &clipboard, index).await {
                 self.invalidate(Provider::Apple);
-                let persisted = self.persist().await;
-                let suffix = persisted
-                    .err()
-                    .map_or(String::new(), |e| format!(" 記録の保存: {e}"));
+                self.access.revoke(&self.catalog, Some(Provider::Apple))?;
                 return Err(format!(
-                    "{completed}枚の保存を確認しました。残りは停止しました。{error}{suffix}"
+                    "{completed}枚の保存を確認しました。残りは停止しました。{error}"
                 ));
             }
             completed += 1;
@@ -244,16 +241,15 @@ impl Runtime<'_> {
         for file in &mut before.files {
             file.path.clear();
         }
-        self.state.pending_edit_pastes.push(PendingEditPaste {
+        let row = PendingEditPaste {
             key: source.key.clone(),
             name: source.name.clone(),
             before,
             initial_adjustment: input.adjustment.clone(),
             plan: plan.clone(),
-        });
-        // Persistence failure authorizes no native save, but retain the journal
-        // in memory since the disk response itself can also be uncertain.
-        self.persist().await?;
+        };
+        self.save_row(&row, true, &[])?;
+        self.state.pending_edit_pastes.push(row);
         let saved: AppleEditResult = io(
             self.ctx,
             ShellOperation::AppleEditSave {
@@ -271,21 +267,22 @@ impl Runtime<'_> {
         let fresh = single_asset(&after, &source.key)?;
         verify_edit_source(&saved.asset, fresh)?;
         self.paste_close().await?;
-        self.finish_paste(fresh.clone()).await?;
+        self.finish_paste(fresh.clone())?;
         self.preferred_preview = Some(source.key.clone());
         Ok(())
     }
 
-    async fn finish_paste(&mut self, fresh: StoredAsset) -> Result<(), String> {
-        let old = self.state.pending_edit_pastes.clone();
-        self.state
-            .pending_edit_pastes
-            .retain(|p| p.key != fresh.key);
+    fn finish_paste(&mut self, fresh: StoredAsset) -> Result<(), String> {
+        let rows = &mut self.state.pending_edit_pastes;
+        let i = rows
+            .iter()
+            .position(|p| p.key == fresh.key)
+            .ok_or(crate::journal_store::ERROR)?;
+        self.revisions
+            .remove(&self.catalog, &rows[i], std::slice::from_ref(&fresh))
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        rows.remove(i);
         self.replace_records(vec![fresh]);
-        if let Err(error) = self.persist().await {
-            self.state.pending_edit_pastes = old;
-            return Err(error);
-        }
         Ok(())
     }
 
@@ -348,7 +345,7 @@ impl Runtime<'_> {
             }
         }
         self.paste_close().await?;
-        self.finish_paste(fresh.clone()).await?;
+        self.finish_paste(fresh.clone())?;
         Ok(if applied {
             "編集の貼り付け済みを確認しました。再送していません。"
         } else {

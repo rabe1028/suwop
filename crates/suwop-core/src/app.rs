@@ -1403,7 +1403,9 @@ impl Default for Model {
 impl Model {
     #[must_use]
     pub fn with_catalog(catalog: std::sync::Arc<suwop_catalog::Catalog>) -> Self {
-        Self {
+        use crate::journal_store::SessionFences;
+        use suwop_catalog::fences::FenceKind;
+        let mut model = Self {
             catalog,
             access: crate::session::SessionAccess::default(),
             ordinary_live_images: crate::immich_live_writes::ordinary_images::State::default(),
@@ -1436,7 +1438,12 @@ impl Model {
             fetch_status: None,
             error: None,
             changed_during_work: false,
-        }
+        };
+        let fences = |kind| SessionFences::new(&model.catalog, kind, &model.access);
+        model.protection.denied = fences(FenceKind::AppProtected);
+        model.immich_visibility.denied = fences(FenceKind::ImmichVisibility);
+        model.live_placement.held = fences(FenceKind::LiveHeld);
+        model
     }
     pub(crate) fn write_gate(&self) -> &WriteGate {
         &self.persistence_uncertainties
@@ -1542,6 +1549,9 @@ impl crux_core::App for Suwop {
         let count_only = matches!(event, Event::FetchProgress { .. });
         let command = Self::reduce(event, model)
             .and(crate::immich_live_writes::ordinary_images::reconcile(model));
+        model.state.amazon_uploads.clear();
+        model.state.pending_uploads.clear();
+        model.state.upload_intents.clear();
         crate::organization_people::reconcile(model);
         if !count_only {
             crate::gallery_selection::reconcile_model(model);
@@ -1824,9 +1834,17 @@ impl Suwop {
         let denied_content = model
             .protection
             .denied
-            .union(&model.immich_visibility.denied)
+            .keys()
+            .union(&model.immich_visibility.denied.keys())
             .cloned()
-            .chain(model.state.metadata_intent_holds.iter().cloned())
+            .chain(
+                model
+                    .catalog
+                    .read(|tx| {
+                        tx.session_keys(suwop_catalog::fences::FenceKind::MetadataIntentHold)
+                    })
+                    .unwrap_or_default(),
+            )
             .collect();
         let ordinary_generation = model.ordinary_generation.clone();
         let expected_generation = ordinary_generation.load(std::sync::atomic::Ordering::SeqCst);
@@ -1888,6 +1906,30 @@ impl Suwop {
                 Ok((
                     receipts
                         .into_iter()
+                        .filter(|r| {
+                            tx.receipt(&r.id).is_ok_and(|row| {
+                                row.is_some_and(|row| {
+                                    let keys = row
+                                        .value
+                                        .source
+                                        .iter()
+                                        .chain(&row.value.destination)
+                                        .map(|a| a.key.clone())
+                                        .collect::<Vec<_>>();
+                                    tx.fences(&keys).is_ok_and(|f| {
+                                        !f.iter().any(|(_, kind)| {
+                                            use suwop_catalog::fences::FenceKind;
+                                            matches!(
+                                                kind,
+                                                FenceKind::AppProtected
+                                                    | FenceKind::LiveHeld
+                                                    | FenceKind::ImmichVisibility
+                                            )
+                                        })
+                                    })
+                                })
+                            })
+                        })
                         .map(|r| (r.id, r.move_blockers))
                         .collect(),
                     targets,
@@ -1897,7 +1939,7 @@ impl Suwop {
     }
     fn library_view(model: &Model) -> ViewModel {
         let can_transfer = can_transfer(model);
-        let ordinary = crate::protection::ordinary_state_view(model);
+        let ordinary = crate::journal_store::published(model);
         let (move_blockers, transfer_targets) = Self::transfer_queries(model);
         let operation_public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
         let public = paired_public_library(model, &ordinary, &operation_public);
@@ -2358,6 +2400,7 @@ fn public_descriptions(
     photos: &[UnifiedPhoto],
     ordinary_content_keys: &[crate::domain::AssetKey],
 ) -> std::collections::BTreeMap<String, String> {
+    let records = crate::journal_store::metadata(model);
     let ordinary_content_keys: std::collections::BTreeSet<_> =
         ordinary_content_keys.iter().collect();
     photos
@@ -2367,9 +2410,7 @@ fn public_descriptions(
                 .assets
                 .iter()
                 .filter(|asset| ordinary_content_keys.contains(&asset.key))
-                .filter_map(|asset| {
-                    crate::metadata::description_for(&asset.key, &model.state.metadata_operations)
-                })
+                .filter_map(|asset| crate::metadata::description_for(&asset.key, &records))
                 .collect::<Vec<_>>()
                 .join(" ");
             (crate::browser::photo_id(photo), text)
@@ -2381,9 +2422,7 @@ fn public_imports(
     model: &Model,
     ordinary_content_keys: &[crate::domain::AssetKey],
 ) -> Vec<crate::external_import::ImportJournal> {
-    model
-        .state
-        .external_imports
+    crate::journal_store::imports(model)
         .iter()
         .filter(|record| {
             let scope_valid = match record.destination {
@@ -2409,9 +2448,7 @@ fn public_metadata(
     model: &Model,
     ordinary_content_keys: &[crate::domain::AssetKey],
 ) -> Vec<crate::metadata::MetadataRecord> {
-    model
-        .state
-        .metadata_operations
+    crate::journal_store::metadata(model)
         .iter()
         .filter(|record| {
             !record.keys.is_empty()

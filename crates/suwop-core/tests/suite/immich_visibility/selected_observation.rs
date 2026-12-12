@@ -1,7 +1,7 @@
 use super::*;
 use suwop_core::immich_visibility::{ImmichVisibility, SelectedConfiguration};
 const CHILD: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-fn locked() -> Result<(Core<Suwop>, Shell), String> {
+fn locked() -> Result<(TestCore, Shell), String> {
     let (core, mut shell) = opened(false)?;
     shell.run(&core, prepare(OP, ImmichVisibility::Locked))?;
     Ok((core, shell))
@@ -15,7 +15,7 @@ fn legacy_fields(mut operation: Value) -> Value {
         .map(|v| v.remove("selectedObservation"));
     operation
 }
-fn preview(core: &Core<Suwop>, shell: &mut Shell) -> Result<(), String> {
+fn preview(core: &TestCore, shell: &mut Shell) -> Result<(), String> {
     shell.run(
         core,
         Event::RequestImmichLockedImage {
@@ -362,7 +362,7 @@ fn selected_observation_installs_a_fence_even_for_an_old_not_applied_record() ->
     Ok(())
 }
 
-fn unknown_lock() -> Result<(Core<Suwop>, Shell), String> {
+fn unknown_lock() -> Result<(TestCore, Shell), String> {
     let (core, mut shell) = opened(false)?;
     shell.write_fault = WriteFault::LostApplied;
     shell.run(&core, prepare(OP, ImmichVisibility::Locked))?;

@@ -130,211 +130,111 @@ mod fixture {
     }
 }
 use super::*;
-use crate::app::{Effect, Event, ShellResponse};
-use crux_core::Command;
-use serde_json::json;
-use std::sync::{Arc, Mutex};
-
-fn pair() -> Result<(SavedLibrary, SavedLibrary), String> {
-    let before = SavedLibrary {
-        schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
-        ..SavedLibrary::default()
-    };
-    let mut desired = before.clone();
-    desired
-        .immich_live_operations
-        .push(fixture::batch(false, 0)?);
-    Ok((before, desired))
-}
-fn drive(
-    before: SavedLibrary,
-    desired: SavedLibrary,
-    mut respond: impl FnMut(&ShellOperation) -> Result<ShellResponse, String>,
-) -> Result<Result<SavedLibrary, SaveFailure>, String> {
-    let result = Arc::new(Mutex::new(None));
-    let output = result.clone();
-    let mut command: Command<Effect, Event> = Command::new(move |ctx| async move {
-        let value = save(&ctx, &before, &desired).await;
-        if let Ok(mut result) = output.lock() {
-            *result = Some(value);
-        }
-    });
-    for _ in 0..16 {
-        let effects: Vec<_> = command.effects().collect();
-        if effects.is_empty() {
-            break;
-        }
-        for Effect::Io(mut request) in effects {
-            let response = respond(&request.operation)?;
-            request.resolve(response).map_err(|_| "resolve")?;
-        }
-    }
-    result
-        .lock()
-        .map_err(|_| "mutex")?
-        .take()
-        .ok_or_else(|| "save did not complete".into())
-}
-fn reply(value: Value) -> ShellResponse {
-    ShellResponse {
-        value: Some(value),
-        error: None,
-    }
-}
-fn disk(state: &SavedLibrary, revision: usize) -> ShellResponse {
-    reply(json!({"revision": revision.to_string(), "state": state}))
-}
 #[test]
-fn cas_retry_preserves_latest_unrelated_metadata() -> Result<(), String> {
-    let (before, desired) = pair()?;
-    let mut current = before.clone();
-    current.apple_scope = "initial unrelated scope".into();
-    let mut writes = 0;
-    let result = drive(before, desired, |op| match op {
-        ShellOperation::ReadStateVersioned => Ok(disk(&current, writes)),
-        ShellOperation::PersistIfCurrent { revision, state } => {
-            writes += 1;
-            if writes == 1 {
-                current.apple_scope = "concurrent native scope".into();
-                Ok(reply(json!(false)))
-            } else {
-                assert_eq!(revision, "1");
-                assert_eq!(state.apple_scope, "concurrent native scope");
-                current = *state.clone();
-                Ok(reply(json!(true)))
-            }
-        }
-        other => Err(format!("unexpected effect: {other:?}")),
-    })?
-    .map_err(|_| "save failed")?;
-    assert_eq!(writes, 2);
-    assert_eq!(result.apple_scope, "concurrent native scope");
-    assert_eq!(result.immich_live_operations.len(), 1);
-    Ok(())
-}
-#[test]
-fn lost_ack_reads_actual_disk_and_classifies_before_desired_or_unknown() -> Result<(), String> {
-    for mode in 0..4 {
-        let (before, desired) = pair()?;
-        let mut current = before.clone();
-        let mut wrote = false;
-        let result = drive(before, desired, |op| match op {
-            ShellOperation::ReadStateVersioned if wrote && mode == 3 => {
-                Ok(reply(json!({"revision":"2", "state":null})))
-            }
-            ShellOperation::ReadStateVersioned => Ok(disk(&current, usize::from(wrote))),
-            ShellOperation::PersistIfCurrent { state, .. } => {
-                wrote = true;
-                if mode == 0 {
-                    current = *state.clone();
-                    current.apple_scope = "after commit".into();
-                }
-                if mode == 2 {
-                    current = *state.clone();
-                    current.immich_live_operations[0].steps[0].outcome =
-                        crate::immich_live_writes::Outcome::Unknown {
-                            attempt_id: "00000999-0000-4000-8000-000000000000".into(),
-                            accepted: None,
-                        };
-                }
-                Ok(ShellResponse {
-                    value: None,
-                    error: Some("ack lost".into()),
-                })
-            }
-            other => Err(format!("unexpected effect: {other:?}")),
-        })?;
-        if mode == 0 {
-            assert_eq!(
-                result.map_err(|_| "readback failed")?.apple_scope,
-                "after commit"
-            );
-        } else {
-            let failure = result.err().ok_or("must stop")?;
-            assert_eq!(failure.uncertain, mode != 1);
-            assert_eq!(failure.state.is_some(), mode != 3);
-        }
-    }
-    Ok(())
-}
-#[test]
-fn perpetual_cas_mismatch_is_bounded_and_readback_is_not_speculative() -> Result<(), String> {
-    let (before, desired) = pair()?;
-    let mut current = before.clone();
-    let mut writes = 0;
-    let result = drive(before, desired, |op| match op {
-        ShellOperation::ReadStateVersioned => Ok(disk(&current, writes)),
-        ShellOperation::PersistIfCurrent { .. } => {
-            writes += 1;
-            current.apple_scope = format!("writer-{writes}");
-            Ok(reply(json!(false)))
-        }
-        other => Err(format!("unexpected effect: {other:?}")),
-    })?
-    .err()
-    .ok_or("bounded stop")?;
-    assert_eq!(writes, 3);
-    assert!(!result.uncertain);
-    let state = result.state.ok_or("missing confirmed state")?;
-    assert_eq!(state.apple_scope, "writer-3");
+fn live_attempt_is_durable_and_stale_writers_stop() -> Result<(), Box<dyn std::error::Error>> {
+    let c = Catalog::open_temp()?;
+    let writer = Journal::open(c.clone())?;
+    let stale = Journal::open(c.clone())?;
+    let before = writer.read()?;
+    let mut next = before.clone();
+    let batch = fixture::batch(false, 0)?;
+    next.immich_live_operations.push(batch.clone());
+    assert!(writer.save(&before, &next).is_ok());
     assert_eq!(
-        state.immich_live_operations,
-        [] as [crate::immich_live_writes::Batch; 0]
+        c.read(|tx| tx.journal::<Batch>(&batch.id))?
+            .map(|r| r.value),
+        Some(batch)
+    );
+    assert!(stale.read().is_err());
+    assert!(stale.save(&before, &next).is_err());
+    c.recover_open()?;
+    assert!(writer.read().is_err());
+    assert_eq!(
+        Journal::open(c)?.read()?.immich_live_operations,
+        next.immich_live_operations
     );
     Ok(())
 }
-#[test]
-fn third_history_conflict_never_emits_a_write() -> Result<(), String> {
-    let (before, desired) = pair()?;
-    let mut third = before.clone();
-    third
-        .immich_live_operations
-        .push(fixture::batch(false, 1000)?);
-    let failure = drive(before, desired, |op| match op {
-        ShellOperation::ReadStateVersioned => Ok(disk(&third, 0)),
-        other => Err(format!("unexpected effect: {other:?}")),
-    })?
-    .err()
-    .ok_or("conflicting history")?;
-    assert!(failure.uncertain);
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+fn attempt(fault: suwop_catalog::fixture::UnknownCommit, authorized: bool, landed: bool) -> Test {
+    let c = Catalog::open_temp()?;
+    let writer = Journal::open(c.clone())?;
+    let before = writer.read()?;
+    let mut next = before.clone();
+    let batch = fixture::batch(false, 0)?;
+    next.immich_live_operations.push(batch.clone());
+    c.unknown_commit(fault)?;
+    assert_eq!(writer.save(&before, &next).is_ok(), authorized);
     assert_eq!(
-        failure.state.ok_or("state")?.immich_live_operations[0].id,
-        third.immich_live_operations[0].id
+        c.read(|tx| tx.journal::<Batch>(&batch.id))?.is_some(),
+        landed
     );
     Ok(())
 }
 
 #[test]
-fn idempotent_desired_readback_keeps_latest_metadata_without_cas() -> Result<(), String> {
-    let (before, desired) = pair()?;
-    let mut disk_state = desired.clone();
-    disk_state.apple_scope = "new unrelated metadata".into();
-    let result = drive(before, desired, |op| match op {
-        ShellOperation::ReadStateVersioned => Ok(disk(&disk_state, 8)),
-        other => Err(format!("unexpected effect: {other:?}")),
-    })?
-    .map_err(|_| "idempotent save failed")?;
-    assert_eq!(result.apple_scope, "new unrelated metadata");
+fn live_missing_commit_does_not_authorize_a_provider_call() -> Test {
+    attempt(suwop_catalog::fixture::UnknownCommit::Missing, false, false)
+}
+
+#[test]
+fn live_same_phase_and_revision_from_another_attempt_cannot_authorize() -> Test {
+    attempt(
+        suwop_catalog::fixture::UnknownCommit::OtherAttempt,
+        false,
+        true,
+    )
+}
+
+#[test]
+fn live_lost_ack_only_authorizes_the_exact_landed_attempt() -> Test {
+    attempt(suwop_catalog::fixture::UnknownCommit::Landed, true, true)
+}
+
+#[test]
+fn live_unreadable_commit_keeps_the_original_unknown_without_replay() -> Test {
+    use suwop_catalog::{fixture::lose_settlement, journal::JournalFamily};
+    let c = Catalog::open_temp()?;
+    let writer = Journal::open(c.clone())?;
+    let before = writer.read()?;
+    let mut next = before.clone();
+    next.immich_live_operations.push(fixture::batch(true, 0)?);
+    lose_settlement(&c, JournalFamily::Live, 1);
+    assert!(
+        writer
+            .save(&before, &next)
+            .is_err_and(|failure| failure.uncertain)
+    );
+    assert!(writer.read().is_err());
+    c.recover_open()?;
+    assert_eq!(
+        Journal::open(c)?.read()?.immich_live_operations,
+        next.immich_live_operations
+    );
     Ok(())
 }
 
 #[test]
-fn malformed_journal_read_is_never_confirmed_durable_state() -> Result<(), String> {
-    let (before, desired) = pair()?;
-    let mut malformed = serde_json::to_value(before.clone()).map_err(|e| e.to_string())?;
-    malformed["immichLiveOperations"] = Value::Null;
-    let mut reads = 0;
-    let failure = drive(before, desired, |op| match op {
-        ShellOperation::ReadStateVersioned => {
-            reads += 1;
-            Ok(reply(json!({"revision":"1", "state":malformed})))
-        }
-        other => Err(format!("unexpected effect: {other:?}")),
-    })?
-    .err()
-    .ok_or("malformed read must stop")?;
-    assert_eq!(reads, 2);
-    assert!(failure.uncertain);
-    assert!(failure.state.is_none());
+#[cfg(feature = "test-support")]
+fn live_write_preserves_an_intervening_metadata_intent() -> Test {
+    let c = Catalog::open_temp()?;
+    let writer = Journal::open(c.clone())?;
+    let before = writer.read()?;
+    let mut next = before.clone();
+    next.immich_live_operations.push(fixture::batch(false, 0)?);
+    let record = crate::synthetic::generate(246, 20)
+        .metadata_operations
+        .remove(0);
+    c.persist_stage(&record, None)?.authorize(&record)?;
+    assert!(writer.save(&before, &next).is_ok());
+    let saved = c
+        .read(|tx| tx.journal::<crate::metadata::MetadataRecord>(&record.id))?
+        .ok_or("metadata missing")?;
+    assert_eq!(
+        serde_json::to_value(saved.value)?,
+        serde_json::to_value(record)?
+    );
     Ok(())
 }

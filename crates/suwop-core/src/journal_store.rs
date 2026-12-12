@@ -1,0 +1,302 @@
+use crate::{app::SavedLibrary, domain::StoredAsset, session::SessionAccess};
+use std::collections::BTreeMap;
+use suwop_catalog::{
+    Catalog, CommitError, ReadTx, StoreError, journal::JournalRecord, stage::RowRev,
+};
+
+pub(crate) const ERROR: &str = "操作記録を保存できませんでした。処理を停止しました。";
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Revisions(BTreeMap<(i64, String), RowRev>);
+
+impl Revisions {
+    pub fn rows<R: JournalRecord>(&mut self, tx: &ReadTx<'_>) -> Result<Vec<R>, StoreError> {
+        self.select(tx, |_| true)
+    }
+    fn select<R: JournalRecord>(
+        &mut self,
+        tx: &ReadTx<'_>,
+        mut include: impl FnMut(&R) -> bool,
+    ) -> Result<Vec<R>, StoreError> {
+        let mut after = None;
+        let mut rows = Vec::new();
+        loop {
+            let page = tx.journal_page::<R>(after, 512)?;
+            let more = page.len() == 512;
+            for (ordinal, row) in page {
+                after = Some(ordinal);
+                if !include(&row.value) {
+                    continue;
+                }
+                self.record(&row.value, row.rev);
+                rows.push(row.value);
+            }
+            if !more {
+                return Ok(rows);
+            }
+        }
+    }
+    pub fn load(&mut self, c: &Catalog, s: &mut SavedLibrary) -> Result<(), StoreError> {
+        c.read(|tx| {
+            s.external_imports.clear();
+            s.metadata_operations.clear();
+            s.immich_live_operations = self.rows(tx)?;
+            s.immich_live_unstarted_closures = self.rows(tx)?;
+            s.amazon_uploads.clear();
+            s.immich_visibility_operations = self.rows(tx)?;
+            s.protected_entries = self.rows(tx)?;
+            s.apple_visibility_operations = self.rows(tx)?;
+            s.pending_edit_pastes = self.rows(tx)?;
+            s.pending_uploads.clear();
+            s.upload_intents.clear();
+            Ok(())
+        })
+    }
+    fn uploads(&mut self, c: &Catalog, s: &mut SavedLibrary) -> Result<(), StoreError> {
+        c.read(|tx| {
+            s.pending_uploads = self.rows(tx)?;
+            s.upload_intents = self.rows(tx)?;
+            s.amazon_uploads = self.rows(tx)?;
+            Ok(())
+        })
+    }
+    pub fn load_event(
+        &mut self,
+        c: &Catalog,
+        s: &mut SavedLibrary,
+        event: &crate::app::Event,
+    ) -> Result<(), StoreError> {
+        use crate::{app::Event, external_import::ImportJournal, metadata::MetadataRecord};
+        if matches!(event, Event::Initialize { .. }) {
+            return Ok(());
+        }
+        self.load(c, s)?;
+        match event {
+            Event::Copy { .. }
+            | Event::CopyTo { .. }
+            | Event::CopyToConnection { .. }
+            | Event::ResolveAmazonUploads { .. }
+            | Event::ForgetUploadRecord { .. }
+            | Event::ForgetUploadIntent { .. } => self.uploads(c, s)?,
+            Event::ImportStaged { id, .. }
+            | Event::Duplicate { id, .. }
+            | Event::InspectImport { id } => {
+                s.external_imports = c.read(|tx| {
+                    let target = if matches!(event, Event::InspectImport { .. }) {
+                        tx.journal::<ImportJournal>(id)?
+                            .ok_or(StoreError::Invalid)?
+                            .value
+                            .staging_operation
+                    } else {
+                        id.clone()
+                    };
+                    self.select(tx, |r: &ImportJournal| r.staging_operation == target)
+                })?;
+            }
+            Event::EditMetadata { .. }
+            | Event::InspectMetadata { .. }
+            | Event::RestoreMetadata { .. } => {
+                s.metadata_operations = c.read(|tx| {
+                    let keys = match event {
+                        Event::EditMetadata { keys, .. } => keys.clone(),
+                        Event::InspectMetadata { operation_id }
+                        | Event::RestoreMetadata { operation_id, .. } => {
+                            tx.journal::<MetadataRecord>(operation_id)?
+                                .ok_or(StoreError::Invalid)?
+                                .value
+                                .keys
+                        }
+                        _ => return Err(StoreError::Invalid),
+                    };
+                    self.select(tx, |r: &MetadataRecord| {
+                        r.keys.iter().any(|k| keys.contains(k))
+                    })
+                })?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub fn get<R: JournalRecord>(&self, r: &R) -> Option<RowRev> {
+        self.0
+            .get(&(R::FAMILY as i64, r.id().into_owned()))
+            .copied()
+    }
+    pub fn record<R: JournalRecord>(&mut self, r: &R, rev: RowRev) {
+        self.0.insert((R::FAMILY as i64, r.id().into_owned()), rev);
+    }
+    pub fn save<R: JournalRecord>(
+        &mut self,
+        c: &Catalog,
+        r: &R,
+        native: bool,
+        assets: &[StoredAsset],
+    ) -> Result<(), CommitError> {
+        let expected = self.get(r);
+        let rev = if native {
+            let stage = c.persist_stage(r, expected)?;
+            let rev = stage.revision();
+            stage.authorize(r)?;
+            rev
+        } else if assets.is_empty() {
+            c.persist_result(r, expected)?
+        } else {
+            c.persist_result_with_assets(r, expected, assets)?
+        };
+        self.record(r, rev);
+        Ok(())
+    }
+    pub fn remove<R: JournalRecord>(
+        &mut self,
+        c: &Catalog,
+        r: &R,
+        assets: &[StoredAsset],
+    ) -> Result<(), CommitError> {
+        let rev = self.get(r).ok_or(StoreError::Stale)?;
+        if assets.is_empty() {
+            c.persist_removal::<R>(&r.id(), rev)?;
+        } else {
+            c.persist_removal_with_assets::<R>(&r.id(), rev, assets)?;
+        }
+        self.0.remove(&(R::FAMILY as i64, r.id().into_owned()));
+        Ok(())
+    }
+    pub fn promote(
+        &mut self,
+        c: &Catalog,
+        i: &crate::immich::UploadIntent,
+        p: &crate::immich::PendingUpload,
+    ) -> Result<(), CommitError> {
+        let rev = c.persist_promotion(i, self.get(i).ok_or(StoreError::Stale)?, p)?;
+        self.record(p, rev);
+        self.0.remove(&(
+            crate::immich::UploadIntent::FAMILY as i64,
+            i.id().into_owned(),
+        ));
+        Ok(())
+    }
+}
+pub(crate) fn failure(a: &SessionAccess, e: CommitError) -> String {
+    if matches!(e, CommitError::Unknown(_)) {
+        a.mark_uncertain();
+    }
+    ERROR.into()
+}
+pub(crate) fn published(model: &crate::app::Model) -> std::borrow::Cow<'_, SavedLibrary> {
+    let mut ordinary = crate::protection::ordinary_state_view(model);
+    let mut rows = Revisions::default();
+    let mut pending = SavedLibrary::default();
+    if rows.uploads(&model.catalog, &mut pending).is_err() {
+        model.access.mark_uncertain();
+    }
+    if !pending.amazon_uploads.is_empty()
+        || !pending.upload_intents.is_empty()
+        || !pending.pending_uploads.is_empty()
+    {
+        let s = ordinary.to_mut();
+        s.amazon_uploads = pending.amazon_uploads;
+        s.pending_uploads = pending.pending_uploads;
+        s.upload_intents = pending.upload_intents;
+    }
+    ordinary
+}
+pub(crate) fn strip(s: &mut SavedLibrary) {
+    s.external_imports.clear();
+    s.metadata_operations.clear();
+    s.metadata_intent_holds.clear();
+    s.immich_live_operations.clear();
+    s.immich_live_unstarted_closures.clear();
+    s.immich_live_legacy_reconciliations.clear();
+    s.amazon_uploads.clear();
+    s.immich_visibility_operations.clear();
+    s.protected_entries.clear();
+    s.apple_visibility_operations.clear();
+    s.pending_edit_pastes.clear();
+    s.pending_uploads.clear();
+    s.upload_intents.clear();
+}
+
+use crate::domain::AssetKey;
+use std::{collections::BTreeSet, sync::Arc};
+use suwop_catalog::fences::FenceKind;
+#[derive(Debug, Default)]
+pub struct SessionFences(Option<(Arc<Catalog>, FenceKind, SessionAccess)>);
+impl SessionFences {
+    pub(crate) fn new(c: &Arc<Catalog>, kind: FenceKind, a: &SessionAccess) -> Self {
+        Self(Some((c.clone(), kind, a.clone())))
+    }
+    pub fn keys(&self) -> BTreeSet<AssetKey> {
+        let Some((c, k, a)) = &self.0 else {
+            return BTreeSet::new();
+        };
+        c.read(|tx| tx.session_keys(*k)).unwrap_or_else(|_| {
+            a.mark_uncertain();
+            BTreeSet::new()
+        })
+    }
+    pub fn contains(&self, key: &AssetKey) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|(c, k, _)| c.read(|tx| tx.session_held(*k, key)).unwrap_or(true))
+    }
+    pub fn is_empty(&self) -> bool {
+        self.keys().is_empty()
+    }
+    fn set(&self, keys: &[AssetKey]) -> bool {
+        let Some((c, k, a)) = &self.0 else {
+            return false;
+        };
+        if c.write(|tx| tx.set_fences("session", *k, keys)).is_err() {
+            a.mark_uncertain();
+            return false;
+        }
+        true
+    }
+    pub fn extend(&self, keys: impl IntoIterator<Item = AssetKey>) -> bool {
+        let mut all = self.keys();
+        all.extend(keys);
+        self.set(&all.into_iter().collect::<Vec<_>>())
+    }
+    pub fn insert(&self, key: AssetKey) -> bool {
+        self.extend([key])
+    }
+    pub fn remove(&self, key: &AssetKey) {
+        let mut all = self.keys();
+        all.remove(key);
+        self.set(&all.into_iter().collect::<Vec<_>>());
+    }
+    pub fn clear(&self) {
+        self.set(&[]);
+    }
+}
+
+macro_rules! history {
+    ($fn:ident,$kind:ident,$ty:ty) => {
+        pub(crate) fn $fn(model: &crate::app::Model) -> Vec<$ty> {
+            use crate::query::{HistoryFamily, HistoryRecord, JournalPage};
+            let session = crate::session::SessionSnapshot::from_model(model);
+            model
+                .catalog
+                .read(|tx| {
+                    let page = JournalPage {
+                        family: HistoryFamily::$kind,
+                        limit: 100,
+                        after: None,
+                    };
+                    Ok(page
+                        .read(tx, &session, 0)?
+                        .into_iter()
+                        .rev()
+                        .filter_map(|entry| match entry.record {
+                            HistoryRecord::$kind(row) => Some(*row),
+                            _ => None,
+                        })
+                        .collect())
+                })
+                .unwrap_or_default()
+        }
+    };
+}
+history!(imports, Import, crate::external_import::ImportJournal);
+history!(metadata, Metadata, crate::metadata::MetadataRecord);
+history!(live, Live, crate::immich_live_writes::Batch);

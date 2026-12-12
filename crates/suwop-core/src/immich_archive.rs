@@ -712,10 +712,17 @@ fn inspect(model: &mut Model, id: &str, scene: &str) -> Command<crate::app::Effe
     };
     model.immich_archive.working = true;
     model.busy = true;
-    let before = model.state.clone();
+    let Ok((journal, before)) = crate::immich_visibility::workflow::Journal::open(model) else {
+        model.busy = false;
+        model.immich_archive.working = false;
+        return Command::done();
+    };
+
     Command::new(move |ctx| async move {
-        let result =
-            crate::immich_visibility::workflow::inspect(&ctx, before, capability, operation).await;
+        let result = crate::immich_visibility::workflow::inspect(
+            journal, &ctx, before, capability, operation,
+        )
+        .await;
         ctx.send_event(Event::ImmichVisibilityFinished { result });
     })
 }
@@ -744,32 +751,54 @@ pub(crate) fn recovery_readback(model: &mut Model, scene: &str) -> Option<Recove
 #[derive(Debug, Clone)]
 pub(crate) struct RecoveryProof {
     pub scope: String,
-    pub before: crate::app::SavedLibrary,
-    pub desired: crate::app::SavedLibrary,
+    pub id: String,
+    pub revision: Option<i64>,
+    pub desired: crate::immich_visibility::ImmichVisibilityOperation,
 }
 impl RecoveryProof {
-    pub(crate) fn match_readback(
-        &self,
-        raw: &serde_json::Value,
-        current: &crate::app::SavedLibrary,
-    ) -> Option<crate::app::SavedLibrary> {
-        if !durable::same_library_binding(current, &self.before) {
-            return None;
-        }
-        [&self.before, &self.desired]
-            .into_iter()
-            .find(|candidate| {
-                serde_json::to_value(candidate).is_ok_and(|expected| {
-                    crate::immich_visibility::workflow::readback::matches(&expected, raw)
-                })
+    pub(crate) fn matches(&self, c: &suwop_catalog::Catalog) -> bool {
+        c.read(|tx| tx.journal::<crate::immich_visibility::ImmichVisibilityOperation>(&self.id))
+            .is_ok_and(|row| match row {
+                None => self.revision.is_none(),
+                Some(row) => {
+                    Some(row.rev) == self.revision
+                        || (Some(row.rev) == self.revision.unwrap_or_default().checked_add(1)
+                            && serde_json::to_value(row.value).ok()
+                                == serde_json::to_value(&self.desired).ok())
+                }
             })
-            .cloned()
     }
 }
 
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn archive_recovery_refuses_an_unrelated_successor_or_a_later_revision()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let catalog = suwop_catalog::Catalog::open_temp()?;
+        let row = crate::synthetic::generate(246, 200)
+            .immich_visibility_operations
+            .remove(0);
+        let mut proof = RecoveryProof {
+            scope: row.scope.clone(),
+            id: row.id.clone(),
+            revision: None,
+            desired: row.clone(),
+        };
+        assert!(proof.matches(&catalog));
+        let rev = catalog.persist_result(&row, None)?;
+        assert!(proof.matches(&catalog));
+        proof.desired.witness_digest.clear();
+        assert!(!proof.matches(&catalog));
+        proof.revision = Some(rev);
+        assert!(proof.matches(&catalog));
+        catalog.persist_result(&row, Some(rev))?;
+        assert!(!proof.matches(&catalog));
+        Ok(())
+    }
 
     #[test]
     fn archive_connection_requires_an_ordinary_session_not_saved_settings() {
@@ -798,54 +827,6 @@ mod recovery_tests {
         assert!(archive.scene_id.is_none());
         model.session = None;
         assert!(!view(&model).connected);
-    }
-    #[test]
-    fn recovery_accepts_only_exact_transaction_candidates() -> Result<(), serde_json::Error> {
-        let before = crate::app::SavedLibrary::default();
-        let mut desired = before.clone();
-        desired.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
-        assert_ne!(
-            serde_json::to_value(&before)?,
-            serde_json::to_value(&desired)?
-        );
-        let proof = RecoveryProof {
-            scope: "current".into(),
-            before: before.clone(),
-            desired: desired.clone(),
-        };
-        for state in [&before, &desired] {
-            assert!(
-                proof
-                    .match_readback(&serde_json::to_value(state)?, &before)
-                    .is_some()
-            );
-        }
-        let raw = serde_json::to_value(&desired)?;
-        for field in [
-            "protectedEntries",
-            "receipts",
-            "pendingAppleTrash",
-            "pendingTrash",
-            "pendingUploads",
-            "uploadIntents",
-            "pendingEditPastes",
-            "appleVisibilityOperations",
-            "immichVisibilityOperations",
-        ] {
-            let mut altered = raw.clone();
-            altered[field] = serde_json::json!([{"unexpected":true}]);
-            assert!(proof.match_readback(&altered, &before).is_none(), "{field}");
-            let mut missing = raw.clone();
-            if let Some(object) = missing.as_object_mut() {
-                object.remove(field);
-            }
-            assert!(
-                proof.match_readback(&missing, &before).is_none(),
-                "missing {field}"
-            );
-        }
-        assert!(proof.match_readback(&raw, &before).is_some());
-        Ok(())
     }
 }
 

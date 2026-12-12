@@ -4,7 +4,7 @@ use crate::{
     domain::AssetKey,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+
 pub(crate) mod durable;
 mod selected_observation;
 pub use durable::DurableOperationModel;
@@ -164,7 +164,7 @@ pub struct ImmichVisibilityAuthorization {
 }
 #[derive(Debug, Default)]
 pub struct ImmichVisibilityModel {
-    pub denied: BTreeSet<AssetKey>,
+    pub denied: crate::journal_store::SessionFences,
 }
 #[must_use]
 pub fn view(model: &Model) -> ImmichVisibilityView {
@@ -741,9 +741,13 @@ pub(crate) fn update(
             crate::immich_locked::clear_visibility_key_image(model, &operation.key);
             let cleanup = crate::immich_locked::video::stop_for_key(model, &operation.key);
             model.busy = true;
-            let before = model.state.clone();
+            let Ok((journal, before)) = workflow::Journal::open(model) else {
+                model.busy = false;
+                return Some(cleanup);
+            };
+
             Some(cleanup.and(Command::new(move |ctx| async move {
-                let result = inspect(&ctx, before, capability.into(), operation).await;
+                let result = inspect(journal, &ctx, before, capability.into(), operation).await;
                 ctx.send_event(Event::ImmichVisibilityFinished { result });
             })))
         }
@@ -784,10 +788,18 @@ fn prepared(
         abandon_prepared(model);
         return Command::done();
     }
-    model
+    let Ok((journal, before)) = workflow::Journal::open(model) else {
+        abandon_prepared(model);
+        return Command::done();
+    };
+    if !model
         .immich_visibility
         .denied
-        .insert(prepared.operation.key.clone());
+        .insert(prepared.operation.key.clone())
+    {
+        abandon_prepared(model);
+        return Command::done();
+    }
     crate::immich_locked::remove_visibility_entry(model, &prepared.operation.key);
     let (pending, video_cleanup) =
         if prepared.operation.kind == ImmichVisibilityOperationKind::LockedTransition {
@@ -799,11 +811,12 @@ fn prepared(
     // Ordinary and PIN writes both require this exact physical-key JOIN.
     let (live_pending, live_cleanup) =
         crate::immich_locked::live::quiesce_visibility(model, &prepared.operation.key);
-    let before = model.state.clone();
+
     video_cleanup
         .and(live_cleanup)
         .and(Command::new(move |ctx| async move {
-            let result = apply_quiesced(&ctx, before, prepared, pending, live_pending).await;
+            let result =
+                apply_quiesced(journal, &ctx, before, prepared, pending, live_pending).await;
             ctx.send_event(Event::ImmichVisibilityFinished { result });
         }))
 }

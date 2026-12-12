@@ -198,3 +198,90 @@ pub(crate) fn receipt_committed(phase: i64) {
         }
     });
 }
+
+type JournalHook = Box<dyn Fn(&Catalog, i64, i64)>;
+type JournalFault = (std::sync::Weak<Catalog>, i64, usize, crate::CommitError);
+thread_local! {
+    static JOURNAL_HOOK:std::cell::RefCell<Option<JournalHook>>=const{std::cell::RefCell::new(None)};
+    static JOURNAL_FAULT:std::cell::RefCell<Option<JournalFault>>=const{std::cell::RefCell::new(None)};
+}
+pub fn on_journal_commit(hook: impl Fn(&Catalog, i64, i64) + 'static) {
+    JOURNAL_HOOK.set(Some(Box::new(hook)));
+}
+pub fn fail_journal(
+    c: &Arc<Catalog>,
+    family: crate::journal::JournalFamily,
+    n: usize,
+    error: crate::CommitError,
+) {
+    JOURNAL_FAULT.set(Some((Arc::downgrade(c), family as i64, n, error)));
+}
+pub(crate) fn journal_attempt(
+    c: &Catalog,
+    f: i64,
+    _phase: i64,
+) -> std::result::Result<(), crate::CommitError> {
+    JOURNAL_FAULT.with_borrow_mut(|fault| {
+        if let Some((target, family, n, e)) = fault
+            && std::ptr::eq(target.as_ptr(), c)
+            && f == *family
+        {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                let e = *e;
+                *fault = None;
+                return Err(e);
+            }
+        }
+        Ok(())
+    })
+}
+pub(crate) fn journal_committed(c: &Catalog, f: i64, phase: i64) {
+    JOURNAL_HOOK.with_borrow(|hook| {
+        if let Some(h) = hook {
+            h(c, f, phase);
+        }
+    });
+}
+
+impl WriteTx<'_> {
+    pub fn fixture_journal<R: crate::journal::JournalRecord>(&mut self, row: &R) -> Result<()> {
+        let f = R::FAMILY as i64;
+        let id = row.id();
+        self.db.execute("INSERT INTO journal(family,id,ordinal,phase,rev,attempt_id,body) VALUES(?1,?2,(SELECT coalesce(max(ordinal),0)+1 FROM journal WHERE family=?1),?3,1,randomblob(16),?4)",params![f,id,row.phase(),serde_json::to_string(row)?])?;
+        for name in row.names() {
+            self.db.execute(
+                "INSERT INTO journal_name VALUES(?,?,?)",
+                params![name.to_ascii_lowercase(), f, id],
+            )?;
+        }
+        for (kind, target) in row.refs() {
+            self.db.execute(
+                "INSERT INTO journal_ref VALUES(?,?,?,?)",
+                params![f, id, kind as i64, target],
+            )?;
+        }
+        self.replace_fences(&format!("j{f}:{id}"), &row.fences())
+    }
+}
+thread_local! {
+    static UNSETTLED:std::cell::RefCell<Option<(std::sync::Weak<Catalog>,i64,usize)>>=const{std::cell::RefCell::new(None)};
+}
+pub fn lose_settlement(c: &Arc<Catalog>, f: crate::journal::JournalFamily, n: usize) {
+    UNSETTLED.set(Some((Arc::downgrade(c), f as i64, n)));
+}
+pub(crate) fn unsettled(c: &Catalog, f: i64) -> bool {
+    UNSETTLED.with_borrow_mut(|slot| {
+        if let Some((target, family, n)) = slot
+            && std::ptr::eq(target.as_ptr(), c)
+            && *family == f
+        {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                *slot = None;
+                return true;
+            }
+        }
+        false
+    })
+}

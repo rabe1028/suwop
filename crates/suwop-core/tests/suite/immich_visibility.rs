@@ -1,4 +1,4 @@
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::staged_image::{
     StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
@@ -20,21 +20,21 @@ const OWNER: &str = "44444444-4444-4444-8444-444444444444";
 fn asset() -> Value {
     json!({"id":ASSET,"ownerId":OWNER,"type":"IMAGE","originalFileName":"PRIVATE-LOCKED.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"revision1","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"timeline","isExternal":false,"livePhotoVideoId":null,"stack":null})
 }
-fn core(protected: bool) -> Core<Suwop> {
+fn core(protected: bool) -> TestCore {
     core_operations(protected, vec![])
 }
 fn core_operations(
     protected: bool,
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
-) -> Core<Suwop> {
+) -> TestCore {
     core_denials(protected, operations, std::collections::BTreeSet::new())
 }
 fn core_denials(
     protected: bool,
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
     denied: std::collections::BTreeSet<AssetKey>,
-) -> Core<Suwop> {
-    Core::new_with(Suwop, model_denials(protected, operations, denied))
+) -> TestCore {
+    TestCore::new_with(Suwop, model_denials(protected, operations, denied))
 }
 fn model_denials(
     protected: bool,
@@ -86,13 +86,13 @@ fn model_denials(
         },
         ..SavedLibrary::default()
     };
-    let mut model = Model {
+    let model = Model {
         state,
         session: Some(session),
         ready: true,
         ..Model::default()
     };
-    model.protection.denied = denied;
+    model.protection.denied.extend(denied);
     model
 }
 fn open(id: &str) -> Event {
@@ -501,7 +501,28 @@ impl Shell {
         }
         Ok(a)
     }
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, c: &TestCore, event: Event) -> Result<(), String> {
+        if let Some(n) = self.fail_persist.filter(|n| *n > self.persist_calls) {
+            if self.read_fail && self.persist_after_failure {
+                suwop_catalog::fixture::lose_settlement(
+                    &c.catalog,
+                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    n - self.persist_calls,
+                );
+            } else if !self.persist_after_failure {
+                let e = suwop_catalog::StoreError::Storage;
+                suwop_catalog::fixture::fail_journal(
+                    &c.catalog,
+                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    n - self.persist_calls,
+                    if self.read_fail {
+                        suwop_catalog::CommitError::Unknown(e)
+                    } else {
+                        suwop_catalog::CommitError::Rejected(e)
+                    },
+                );
+            }
+        }
         if matches!(event, Event::OpenImmichLocked { .. }) {
             self.drain(
                 c,
@@ -512,11 +533,30 @@ impl Shell {
                 }),
             )?;
         }
-        self.drain(c, c.process_event(event))
+        self.drain(c, c.process_event(event))?;
+        if self.fail_persist == Some(self.persist_calls + 1) && self.read_fail {
+            self.persist_calls += 1;
+        }
+        Ok(())
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
-        while !effects.is_empty() {
+    fn drain(&mut self, c: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
+        loop {
+            for snapshot in c.commits() {
+                self.persist_calls += 1;
+                self.disk = Some(serde_json::to_value(snapshot).map_err(|e| e.to_string())?);
+            }
+            if effects.is_empty() {
+                break;
+            }
             let Effect::Io(mut request) = effects.remove(0);
+            if let ShellOperation::Http(http) = &request.operation
+                && http.method == "PUT"
+                && http.url.ends_with("/assets")
+            {
+                c.require_stage::<suwop_core::immich_visibility::ImmichVisibilityOperation>(|r| {
+                    r.outcome == suwop_core::apple_visibility::VisibilityOutcome::Unknown
+                });
+            }
             let response = match self.respond(&request.operation) {
                 Ok(value) => ShellResponse {
                     value: Some(value),
@@ -560,7 +600,7 @@ fn inspect() -> Event {
         scene_id: SCENE.into(),
     }
 }
-fn opened(protected: bool) -> Result<(Core<Suwop>, Shell), String> {
+fn opened(protected: bool) -> Result<(TestCore, Shell), String> {
     let c = core(protected);
     let mut shell = Shell {
         confirmed: true,
@@ -587,7 +627,7 @@ fn archive_and_pin_visibility_offers_survive_busy_but_dispatch_is_refused() -> R
         access: ScanAccess::Full,
         scanned_at: None,
     }];
-    let c = Core::new_with(Suwop, model);
+    let c = TestCore::new_with(Suwop, model);
     let mut shell = Shell::default();
     shell.run(&c, open(GRANT))?;
     activate_archive(&mut shell, &c)?;
@@ -664,7 +704,7 @@ fn pin_lock_offer_matches_prepare_under_each_uncertainty() -> Result<(), String>
             scanned_at: None,
         }];
         model.set_persistence_uncertain(reason, true);
-        let c = Core::new_with(Suwop, model);
+        let c = TestCore::new_with(Suwop, model);
         let hint = &c.view().immich_visibility_actions[0];
         assert_eq!(
             hint.write_availability,
@@ -708,7 +748,7 @@ fn pin_restore_offers_match_prepare_under_each_uncertainty() -> Result<(), Strin
         for destination in [ImmichVisibility::Timeline, ImmichVisibility::Archive] {
             let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
             model.set_persistence_uncertain(reason, true);
-            let c = Core::new_with(Suwop, model);
+            let c = TestCore::new_with(Suwop, model);
             Shell {
                 visibility: Some("locked".into()),
                 pages: Some([locked_page()].into()),
@@ -760,7 +800,7 @@ fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() 
         if let Some(other) = other {
             model.set_persistence_uncertain(other, true);
         }
-        let c = Core::new_with(Suwop, model);
+        let c = TestCore::new_with(Suwop, model);
         Shell::default().run(&c, open(GRANT))?;
         let view = c.view().immich_visibility_view;
         assert!(view.persistence_uncertain);
@@ -769,7 +809,12 @@ fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() 
             grant_id: GRANT.into(),
             scene_id: SCENE.into(),
         });
-        assert_eq!(effects.is_empty(), denied, "{other:?}");
+        assert!(effects.is_empty());
+        assert_eq!(
+            c.view().immich_visibility_view.persistence_uncertain,
+            denied,
+            "{other:?}"
+        );
     }
     Ok(())
 }
@@ -943,7 +988,7 @@ fn explicit_unlocked_observation_requires_matching_fresh_full_scan() -> Result<(
             permissions: suwop_core::albums::AlbumPermissions::default(),
         }],
     }];
-    let projection = Core::new_with(
+    let projection = TestCore::new_with(
         Suwop,
         Model {
             state: state.clone(),
@@ -1181,7 +1226,7 @@ fn private_receipts_and_exact_remote_content_disappear_but_same_hash_apple_remai
     independent.id = "public-receipt".into();
     independent.source = vec![apple];
     state.receipts = vec![mixed, independent];
-    let c = Core::new_with(
+    let c = TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -1466,7 +1511,7 @@ fn public_content_revision_has_no_same_key_set_aba() {
         atomic::{AtomicU64, Ordering},
     };
     let generation = Arc::new(AtomicU64::new(0));
-    let c = Core::new_with(
+    let c = TestCore::new_with(
         Suwop,
         Model {
             ordinary_generation: generation.clone(),
@@ -1496,6 +1541,9 @@ fn submitted_put_close_and_late_success_preserve_unknown_without_replay() -> Res
     let mut submitted = None;
     while !effects.is_empty() {
         let Effect::Io(mut request) = effects.remove(0);
+        for row in c.commits() {
+            shell.disk = Some(serde_json::to_value(row).map_err(|e| e.to_string())?);
+        }
         let value = shell.respond(&request.operation)?;
         if matches!(&request.operation,ShellOperation::Http(http) if http.method=="PUT" && http.url.ends_with("/assets"))
         {
@@ -2010,7 +2058,7 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
     Ok(())
 }
 
-fn activate_archive(shell: &mut Shell, core: &Core<Suwop>) -> Result<(), String> {
+fn activate_archive(shell: &mut Shell, core: &TestCore) -> Result<(), String> {
     shell.run(
         core,
         Event::SceneChanged {
@@ -2028,7 +2076,7 @@ fn activate_archive(shell: &mut Shell, core: &Core<Suwop>) -> Result<(), String>
 }
 
 fn drain_until(
-    core: &Core<Suwop>,
+    core: &TestCore,
     shell: &mut Shell,
     mut effects: Vec<Effect>,
     stop: fn(&ShellOperation) -> bool,
@@ -2065,7 +2113,7 @@ fn locked_raster_read(op: &ShellOperation) -> bool {
     )
 }
 fn assert_pending_read_still_publishes(
-    c: &Core<Suwop>,
+    c: &TestCore,
     shell: &mut Shell,
     held: Effect,
 ) -> Result<(), String> {
@@ -2148,7 +2196,7 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
             operation_id: OP.into(),
             scene_id: SCENE.into(),
         }),
-        |op| matches!(op, ShellOperation::Persist(_)),
+        |op| matches!(op,ShellOperation::Http(r) if r.method=="PUT"),
     )?;
     let view = c.view();
     assert!(view.busy);

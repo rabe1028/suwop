@@ -5,13 +5,18 @@ use crate::{
 
 pub(super) fn blocked(
     event: &Event,
-    state: &SavedLibrary,
+    _state: &SavedLibrary,
     catalog: &suwop_catalog::Catalog,
 ) -> bool {
     let blocked_keys = |keys: &[AssetKey]| {
-        keys.iter()
-            .any(|key| state.metadata_intent_holds.contains(key))
-            || crate::metadata::blocked(keys, &state.metadata_operations)
+        catalog
+            .read(|tx| {
+                Ok(tx
+                    .fences(keys)?
+                    .iter()
+                    .any(|(_, k)| *k == suwop_catalog::fences::FenceKind::MetadataIntentHold))
+            })
+            .unwrap_or(true)
     };
     let blocked_key = |key: &AssetKey| blocked_keys(std::slice::from_ref(key));
     match event.policy().metadata_write_targets {
@@ -31,11 +36,9 @@ pub(super) fn blocked(
                 })
             })
         }
-        MetadataWriteTargets::RestoreRecord(operation_id) => state
-            .metadata_operations
-            .iter()
-            .filter(|record| record.id == operation_id)
-            .any(|record| blocked_keys(&record.keys)),
+        MetadataWriteTargets::RestoreRecord(operation_id) => catalog
+            .read(|tx| tx.journal::<crate::metadata::MetadataRecord>(operation_id))
+            .map_or(true, |r| r.is_some_and(|r| blocked_keys(&r.value.keys))),
     }
 }
 
@@ -73,14 +76,16 @@ mod tests {
         let catalog = crate::session::temporary_catalog();
         assert!(!blocked(&event, &SavedLibrary::default(), &catalog));
         for held in [parent, motion] {
-            assert!(blocked(
-                &event,
-                &SavedLibrary {
-                    metadata_intent_holds: vec![held],
-                    ..SavedLibrary::default()
-                },
-                &catalog,
-            ));
+            assert!(
+                catalog
+                    .write(|tx| tx.set_fences(
+                        "intent",
+                        suwop_catalog::fences::FenceKind::MetadataIntentHold,
+                        &[held]
+                    ))
+                    .is_ok()
+            );
+            assert!(blocked(&event, &SavedLibrary::default(), &catalog,));
         }
     }
 }

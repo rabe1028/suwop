@@ -1,6 +1,4 @@
-use super::{
-    Authority, Context, ERROR, Prepared, SavedLibrary, durable, fresh_graph, issued_id, prepare,
-};
+use super::{Authority, Context, ERROR, Prepared, SavedLibrary, fresh_graph, issued_id, prepare};
 use crate::{
     immich::HttpResponse,
     immich_live_writes::{
@@ -59,15 +57,16 @@ fn finish(state: Option<SavedLibrary>, uncertain: bool, status: &str) -> Finishe
         status: status.into(),
     }
 }
-async fn saved(
+fn saved(
     ctx: &Context,
     authority: &Authority,
     before: &SavedLibrary,
     desired: &SavedLibrary,
 ) -> Result<SavedLibrary, Finished> {
-    durable::save(ctx, before, desired)
-        .await
-        .inspect(|state| super::publish_durable(ctx, authority, state))
+    authority
+        .journal
+        .save(before, desired)
+        .inspect(|_| super::publish_durable(ctx, authority))
         .map_err(|failure| Finished {
             state: failure.state,
             uncertain: failure.uncertain,
@@ -82,9 +81,12 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
     {
         return finish(None, false, ERROR);
     }
-    let mut desired = authority.baseline.as_ref().clone();
+    let Ok(before) = authority.journal.read() else {
+        return finish(None, true, ERROR);
+    };
+    let mut desired = before.clone();
     desired.immich_live_operations.push(prepared.batch.clone());
-    let mut durable = match saved(ctx, authority, &authority.baseline, &desired).await {
+    let mut durable = match saved(ctx, authority, &before, &desired) {
         Ok(state) => state,
         Err(result) => return result,
     };
@@ -129,7 +131,7 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
         // Nothing that follows this preflight can implicitly replay the call.
         let response = submit(ctx, authority, batch, &resource, &step_id).await;
         if matches!(response, SubmissionResult::NotSubmitted) {
-            return not_submitted(ctx, &prepared, durable, batch_index, index).await;
+            return not_submitted(ctx, &prepared, durable, batch_index, index);
         }
 
         let accepted = matches!(response,SubmissionResult::Response(Ok(ref response)) if response.status==204 && response.body.is_null() && response.path.is_none());
@@ -152,7 +154,7 @@ pub(super) async fn execute(ctx: &Context, prepared: Prepared) -> Finished {
             attempt_id: attempt_id.clone(),
             accepted: Some(receipt.clone()),
         };
-        durable = match saved(ctx, authority, &durable, &acknowledged).await {
+        durable = match saved(ctx, authority, &durable, &acknowledged) {
             Ok(state) => state,
             Err(result) => return result,
         };
@@ -195,10 +197,10 @@ async fn next_intent(
         attempt_id: issued_id(&prepared.batch.id, &format!("attempt:{}", step.id)),
         accepted: None,
     };
-    saved(ctx, authority, &durable, &next).await
+    saved(ctx, authority, &durable, &next)
 }
 
-async fn not_submitted(
+fn not_submitted(
     ctx: &Context,
     prepared: &Prepared,
     durable: SavedLibrary,
@@ -238,7 +240,7 @@ async fn not_submitted(
             intent_digest: prepared.batch.intent.digest.clone(),
         },
     };
-    match saved(ctx, authority, &durable, &next).await {
+    match saved(ctx, authority, &durable, &next) {
         Ok(state) => finish(
             Some(state),
             false,
@@ -312,7 +314,7 @@ async fn verified_post(
             "関連原本の状態が変わりました。以降の変更は開始しません。",
         ));
     }
-    saved(ctx, authority, &durable, &verified).await
+    saved(ctx, authority, &durable, &verified)
 }
 
 async fn submit(

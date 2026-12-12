@@ -56,9 +56,7 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
     let can_recover = super::recovery::available(model);
     let can_prepare = super::prepare_available(model) && model.live_placement.held.is_empty();
     LivePlacementHistory {
-        batches: model
-            .state
-            .immich_live_operations
+        batches: crate::journal_store::live(model)
             .iter()
             .filter(|batch| {
                 batch.intent.scope == session.scope() && batch.intent.owner_id == session.owner()

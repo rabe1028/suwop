@@ -618,7 +618,7 @@ fn local_journal_disposition_confirmation_does_not_reveal_a_private_apple_source
             token: "intent".into(),
         },
     ] {
-        let core = Core::new_with(Suwop, model(canonical.clone()));
+        let core = super::common::TestCore::new_with(Suwop, model(canonical.clone()));
         let mut effects = core.process_event(event);
         assert_eq!(effects.len(), 1);
         let suwop_core::app::Effect::Io(request) = effects.remove(0);

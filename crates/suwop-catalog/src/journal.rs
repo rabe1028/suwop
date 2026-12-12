@@ -132,6 +132,19 @@ impl ReadTx<'_> {
             .map(|r| decode(r?))
             .collect()
     }
+    pub fn live_revision(&self) -> Result<RowRev> {
+        use JournalFamily::{Closure, ImmichVisibility, Live, Protection};
+        Ok(self.db.query_row(
+            "SELECT coalesce(sum(rev),0) FROM journal WHERE family IN (?,?,?,?)",
+            params![
+                Live as i64,
+                Closure as i64,
+                ImmichVisibility as i64,
+                Protection as i64
+            ],
+            |r| r.get(0),
+        )?)
+    }
     pub fn referenced(&self, kind: RefKind, id: &str) -> Result<bool> {
         Ok(self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM journal_ref WHERE target=? AND kind=?)",
@@ -144,6 +157,18 @@ impl WriteTx<'_> {
     #[must_use]
     pub fn read(&self) -> ReadTx<'_> {
         ReadTx { db: self.db }
+    }
+    pub fn release_metadata_hold(&mut self, id: &str, rev: RowRev) -> Result<()> {
+        let family = JournalFamily::Metadata as i64;
+        let current: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM journal WHERE family=? AND id=? AND rev=? AND phase>=0)",
+            params![family, id, rev],
+            |r| r.get(0),
+        )?;
+        if !current {
+            return Err(StoreError::Stale);
+        }
+        self.replace_fences(&format!("j{family}:{id}"), &[])
     }
     pub fn put_journal<R: JournalRecord>(
         &mut self,

@@ -1,4 +1,4 @@
-//! Actual C ABI resolution and local CAS for oversized, core-issued catalog I/O.
+//! C ABI Live journal writes and input limits.
 use super::{NEXT, input_limits, register_core, suwop_call, suwop_drop, suwop_free, suwop_new};
 use serde_json::{Value, json};
 use std::{
@@ -31,7 +31,7 @@ fn fixture() -> Result<SavedLibrary, String> {
     .map_err(|e| e.to_string())?;
     serde_json::from_value(corpus["validStates"][0]["library"].clone()).map_err(|e| e.to_string())
 }
-fn install(state: SavedLibrary) -> Result<Handle, String> {
+fn install(model: Model, state: SavedLibrary) -> Result<Handle, String> {
     let batch = state
         .immich_live_operations
         .first()
@@ -65,7 +65,7 @@ fn install(state: SavedLibrary) -> Result<Handle, String> {
         state,
         session: Some(session),
         ready: true,
-        ..Model::default()
+        ..model
     })
     .map(Handle)
 }
@@ -238,13 +238,37 @@ fn open(handle: u64, owner: &str) -> Result<(), String> {
     Ok(())
 }
 #[test]
-fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Result<(), String> {
+fn live_inspection_updates_the_catalog_without_a_whole_library_effect() -> Result<(), String> {
     let state = fixture()?;
     let batch = state.immich_live_operations.first().ok_or("batch")?;
     let batch_id = batch.id.clone();
+    let resources = batch.intent.resources.len();
     let owner = batch.intent.owner_id.clone();
-    let handle = install(state.clone())?;
-    let large = large(&state);
+    let model = Model::default();
+    let catalog = model.catalog.clone();
+    catalog
+        .persist_stage(batch, None)
+        .map_err(|e| e.to_string())?
+        .authorize(batch)
+        .map_err(|e| e.to_string())?;
+    let handle = install(model, state)?;
+    open(handle.0, &owner)?;
+    let effects = event(
+        handle.0,
+        &json!({"type":"inspectImmichLivePlacement","batchID":batch_id,"requestID":"33333333-3333-4333-8333-333333333333","grantID":GRANT,"sceneID":SCENE}),
+    )?;
+    drain(handle.0, effects, &owner, "")?;
+    let row = catalog
+        .read(|tx| tx.journal::<suwop_core::immich_live_writes::Batch>(&batch_id))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing batch")?;
+    assert_eq!(row.rev, 2);
+    assert_eq!(row.value.latest_observations.len(), resources);
+    Ok(())
+}
+#[test]
+fn oversized_local_cas_preserves_large_assets_and_rejects_stale_revisions() -> Result<(), String> {
+    let large = large(&fixture()?);
     let root = std::env::temp_dir().join(format!(
         "suwop-ffi-live-journal-{}-{}",
         std::process::id(),
@@ -253,27 +277,7 @@ fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Resu
     let root = root.to_str().ok_or("UTF8 temporary root")?;
     local(root, &json!({"type":"persist","state":large}))?;
     let versioned = local(root, &json!({"type":"readVersioned"}))?;
-    open(handle.0, &owner)?;
-    let effects = event(
-        handle.0,
-        &json!({"type":"inspectImmichLivePlacement","batchID":batch_id,"requestID":"33333333-3333-4333-8333-333333333333","grantID":GRANT,"sceneID":SCENE}),
-    )?;
-    let read = drain(handle.0, effects, &owner, "readStateVersioned")?
-        .ok_or("core did not issue versioned read")?;
-    let read_id = effect_id(&read)?;
-    let text = reply_text(read_id, &versioned);
-    assert!(text.len() > ORDINARY);
-    let effects = effect_list(value(call(handle.0, 1, &text)?)?)?;
-    assert_eq!(
-        call(handle.0, 1, &text)?["error"],
-        input_limits::ERROR,
-        "consumed read ID cannot retain bulk authority"
-    );
-    let cas = effects
-        .iter()
-        .find(|e| io(e)["type"] == "persistIfCurrent")
-        .ok_or("large versioned reply did not emit CAS")?;
-    let command = json!({"type":"persistIfCurrent","revision":io(cas)["data"]["revision"],"state":io(cas)["data"]["state"]});
+    let command = json!({"type":"persistIfCurrent","revision":versioned["revision"],"state":versioned["state"]});
     assert!(command.to_string().len() > ORDINARY);
     assert_eq!(
         command["state"]["snapshots"][0]["assets"][0]["name"]
@@ -283,12 +287,6 @@ fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Resu
     );
     let accepted = local(root, &command)?;
     assert_eq!(accepted, true);
-    drain(
-        handle.0,
-        resolve(handle.0, effect_id(cas)?, &accepted)?,
-        &owner,
-        "",
-    )?;
     assert_eq!(
         local(root, &command)?,
         false,
@@ -301,12 +299,7 @@ fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Resu
             .map(str::len),
         Some(18 * 1024 * 1024)
     );
-    assert_ne!(
-        saved["immichLiveOperations"][0]["latestObservations"]
-            .as_array()
-            .ok_or("observations")?,
-        &Vec::<serde_json::Value>::new()
-    );
+    std::fs::remove_dir_all(root).map_err(|e| e.to_string())?;
     Ok(())
 }
 #[test]

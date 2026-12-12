@@ -178,17 +178,15 @@ impl Runtime<'_> {
             }
             records.push(record);
         }
-        let previous = self.state.external_imports.clone();
-        self.state.external_imports.extend(records.clone());
-        if let Err(error) = self.persist().await {
-            self.state.external_imports = previous;
-            return Err(error);
+        for row in &records {
+            self.save_row(row, false, &[])?;
+            self.state.external_imports.push(row.clone());
         }
         for record in records {
             if let Err(error) = self.submit_import_record(&record).await {
                 // Only Prepared proves that native submission was never authorized.
                 // Preserve uncertain attempts and their staged bytes unchanged.
-                self.cancel_prepared_imports(id).await?;
+                self.cancel_prepared_imports(id)?;
                 self.release_terminal_import_staging(id).await?;
                 return Err(error);
             }
@@ -211,33 +209,33 @@ impl Runtime<'_> {
         }
         self.check_content_generation(&authority_keys)?;
         let submitting = record.prepare_submission()?;
-        self.save_import(submitting.clone()).await?;
+        self.save_import(submitting.clone())?;
         let permit = record.submission_after_save(&submitting)?;
         let result = self.submit_import(&submitting).await;
         match result {
             Ok((keys, hashes, created, assets)) => match permit.verified(keys, hashes, created) {
                 Ok(finished) => {
                     if finished.destination == Provider::Apple {
-                        self.save_completed_apple_import(finished, &assets).await?;
+                        self.save_completed_apple_import(finished, &assets)?;
                     } else {
-                        self.save_verified_import(finished, &assets).await?;
+                        self.save_verified_import(finished, &assets)?;
                     }
                 }
                 Err(error) => {
-                    self.mark_import_uncertain(&record.id).await?;
+                    self.mark_import_uncertain(&record.id)?;
                     return Err(error);
                 }
             },
             Err(error) => {
                 drop(permit);
-                self.mark_import_uncertain(&record.id).await?;
+                self.mark_import_uncertain(&record.id)?;
                 return Err(error);
             }
         }
         Ok(())
     }
 
-    async fn mark_import_uncertain(&mut self, id: &str) -> Result<(), String> {
+    fn mark_import_uncertain(&mut self, id: &str) -> Result<(), String> {
         let latest = self
             .state
             .external_imports
@@ -245,32 +243,31 @@ impl Runtime<'_> {
             .find(|entry| entry.id == id)
             .ok_or("取り込み記録がありません。")?
             .recover();
-        self.save_import(latest).await
+        self.save_import(latest)
     }
 
-    async fn save_import(&mut self, record: ImportJournal) -> Result<(), String> {
-        let slot = self
+    fn save_import(&mut self, record: ImportJournal) -> Result<(), String> {
+        self.save_import_assets(record, &[])
+    }
+    fn save_import_assets(
+        &mut self,
+        record: ImportJournal,
+        assets: &[crate::domain::StoredAsset],
+    ) -> Result<(), String> {
+        let i = self
             .state
             .external_imports
-            .iter_mut()
-            .find(|entry| entry.id == record.id)
-            .ok_or("取り込み記録がありません。")?;
-        let previous = std::mem::replace(slot, record.clone());
-        if let Err(error) = self.persist().await {
-            if let Some(slot) = self
-                .state
-                .external_imports
-                .iter_mut()
-                .find(|entry| entry.id == record.id)
-            {
-                *slot = previous;
-            }
-            return Err(error);
-        }
+            .iter()
+            .position(|r| r.id == record.id)
+            .ok_or(crate::journal_store::ERROR)?;
+        let native = record.phase == ImportPhase::Submitting
+            && self.state.external_imports[i].phase == ImportPhase::Prepared;
+        self.save_row(&record, native, assets)?;
+        self.state.external_imports[i] = record;
         Ok(())
     }
 
-    async fn save_verified_import(
+    fn save_verified_import(
         &mut self,
         record: ImportJournal,
         assets: &[crate::domain::StoredAsset],
@@ -286,7 +283,7 @@ impl Runtime<'_> {
             assets,
             record.created_at,
         );
-        if let Err(error) = self.save_import(record).await {
+        if let Err(error) = self.save_import_assets(record, assets) {
             self.state.snapshots = previous_snapshots;
             return Err(error);
         }
@@ -323,7 +320,7 @@ impl Runtime<'_> {
                 let mut partial = record.clone();
                 partial.destination_keys = keys.clone();
                 partial.created = Some(true);
-                self.save_import(partial.clone()).await?;
+                self.save_import(partial.clone())?;
                 if self.workspace.is_none() {
                     self.workspace(&record.staging_operation).await?;
                 }
@@ -478,7 +475,7 @@ impl Runtime<'_> {
                 .map(|file| file.signature.sha256)
                 .collect(),
         )?;
-        self.save_verified_import(finished, &bundle.assets).await?;
+        self.save_verified_import(finished, &bundle.assets)?;
         if self
             .state
             .external_imports

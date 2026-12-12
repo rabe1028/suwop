@@ -46,10 +46,11 @@ pub(super) fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapsho
 
 use std::sync::Arc;
 use suwop_catalog::Catalog;
-use suwop_core::app::{Model, Suwop};
+use suwop_core::app::{Model, SavedLibrary, Suwop};
 
 pub(super) struct TestCore {
     core: crux_core::Core<Suwop>,
+    pub commits: std::sync::Arc<std::sync::Mutex<Vec<SavedLibrary>>>,
     pub catalog: Arc<Catalog>,
     pub apple_generation: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -61,7 +62,10 @@ impl std::ops::Deref for TestCore {
 }
 impl TestCore {
     #[expect(clippy::expect_used, reason = "fixture setup")]
-    pub fn new_with(app: Suwop, mut model: Model) -> Self {
+    pub fn new_with(app: Suwop, model: Model) -> Self {
+        for snapshot in &model.state.snapshots {
+            model.access.grant(snapshot);
+        }
         model
             .catalog
             .write(|tx| {
@@ -72,20 +76,64 @@ impl TestCore {
                         tx.set_apple_gate(snapshot.access != ScanAccess::Unavailable)?;
                     }
                 }
-                for receipt in std::mem::take(&mut model.state.receipts) {
-                    tx.fixture_receipt(&receipt)?;
+                if !model.state.apple_scope.is_empty() && tx.read().kv::<String>("apple.scope")?.is_none(){tx.put_kv("apple.scope",&model.state.apple_scope,None)?;}
+                macro_rules! seed {($($field:ident),*)=>{$(for row in &model.state.$field{tx.fixture_journal(row)?;})*}}
+                seed!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports);
+                for receipt in &model.state.receipts {
+                    tx.fixture_receipt(receipt)?;
                 }
                 Ok(())
             })
             .expect("seed catalog");
         Self::resume(app, model)
     }
+    #[expect(clippy::expect_used, reason = "fixture snapshot")]
     pub fn resume(app: Suwop, model: Model) -> Self {
+        let state = model.state.clone();
+        let commits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = commits.clone();
+        let weak = Arc::downgrade(&model.catalog);
+        suwop_catalog::fixture::on_journal_commit(move |c, _, _| {
+            if std::ptr::eq(c, weak.as_ptr()) {
+                let mut snapshot = state.clone();
+                read_journals(c, &mut snapshot).expect("read committed journals");
+                sink.lock().expect("journal snapshots").push(snapshot);
+            }
+        });
         Self {
+            commits,
             catalog: model.catalog.clone(),
             apple_generation: model.apple_generation.clone(),
             core: crux_core::Core::new_with(app, model),
         }
+    }
+    pub fn commits(&self) -> Vec<SavedLibrary> {
+        self.commits
+            .lock()
+            .map_or_default(|mut s| std::mem::take(&mut *s))
+    }
+    pub fn reject(&self, f: suwop_catalog::journal::JournalFamily, n: usize) {
+        suwop_catalog::fixture::fail_journal(
+            &self.catalog,
+            f,
+            n,
+            suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+        );
+    }
+    pub fn require_stage<R: suwop_catalog::journal::JournalRecord>(
+        &self,
+        matches: impl Fn(&R) -> bool,
+    ) {
+        assert!(
+            self.catalog
+                .read(|tx| Ok(tx
+                    .journal_in_flight::<R>()?
+                    .iter()
+                    .any(|r| matches(&r.value))))
+                .unwrap_or(false),
+            "missing committed {:?} stage",
+            R::FAMILY
+        );
     }
     pub fn receipt(&self, id: &str) -> Result<suwop_core::domain::TransferReceipt, String> {
         self.catalog
@@ -94,4 +142,20 @@ impl TestCore {
             .map(|r| r.value)
             .ok_or_else(|| format!("missing receipt {id}"))
     }
+}
+
+pub(super) fn read_journals(
+    c: &Catalog,
+    s: &mut SavedLibrary,
+) -> Result<(), suwop_catalog::StoreError> {
+    c.read(|tx|{
+        for snapshot in &mut s.snapshots{
+            for a in &mut snapshot.assets{
+                if let Some(current)=tx.asset(&a.key)?{*a=current;}
+            }
+        }
+        macro_rules! read{($($field:ident),*)=>{$(s.$field=tx.journal_page(None,512)?.into_iter().map(|(_,row)|row.value).collect();)*}}
+        read!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports);
+        Ok(())
+    })
 }

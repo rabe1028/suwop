@@ -32,8 +32,7 @@ impl Runtime<'_> {
         self.persist_stage(JournalChange::ImmichIntentRemoved {
             scope: scope.into(),
             token: token.into(),
-        })
-        .await?;
+        })?;
         Ok("アップロード開始記録を解除しました。写真と転送履歴は変更していません。".into())
     }
 }

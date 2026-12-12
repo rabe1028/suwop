@@ -20,8 +20,7 @@ impl Runtime<'_> {
         if !confirmed {
             return Ok("再開記録の解除をキャンセルしました。".into());
         }
-        self.persist_stage(JournalChange::ImmichPendingRemoved(key.clone()))
-            .await?;
+        self.persist_stage(JournalChange::ImmichPendingRemoved(key.clone()))?;
         Ok("このコピーの再開記録を解除しました。写真と転送履歴は変更していません。元の写真からコピーを選ぶと新しく確認します。".into())
     }
 }
@@ -141,6 +140,7 @@ mod selected_read_resume_tests {
         let observed = completed.clone();
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
             let mut runtime = Runtime {
+                revisions: crate::journal_store::Revisions::default(),
                 catalog: crate::session::temporary_catalog(),
                 access: crate::session::SessionAccess::default(),
                 refresh_persist_issued: false,

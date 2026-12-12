@@ -3,7 +3,7 @@ use super::*;
 use suwop_core::immich_visibility::ImmichVisibility;
 
 fn resolve_capture(
-    c: &Core<Suwop>,
+    c: &TestCore,
     effects: Vec<Effect>,
     response: ShellResponse,
 ) -> Result<Vec<Effect>, String> {
@@ -20,7 +20,7 @@ fn resolve_capture(
     c.resolve(&mut request, response)
         .map_err(|_| "capture resolve".into())
 }
-fn setup() -> Result<(Core<Suwop>, Shell), String> {
+fn setup() -> Result<(TestCore, Shell), String> {
     let c = core(false);
     let mut s = Shell {
         confirmed: true,
@@ -238,7 +238,7 @@ fn held_native_drain_prevents_preflight_confirmation_and_intent() -> Result<(), 
 }
 
 fn assert_explicit_cleanup_retry(
-    c: &Core<Suwop>,
+    c: &TestCore,
     s: &mut Shell,
     original_capture: &str,
     locator: &str,

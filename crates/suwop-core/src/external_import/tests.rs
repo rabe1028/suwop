@@ -203,6 +203,10 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
         },
         ..Model::default()
     };
+    model
+        .catalog
+        .write(|tx| tx.fixture_journal(&model.state.external_imports[0]))
+        .map_err(|e| e.to_string())?;
     let view = Suwop.view(&model);
     assert_eq!(
         view.external_imports,
@@ -240,6 +244,15 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
     model.state.apple_scope = "library".into();
     model.state.external_imports[0].purpose = ImportPurpose::DuplicateOriginal;
     model.state.external_imports[0].source_keys = vec![key("not-ordinary-source")];
+    let catalog = crate::session::temporary_catalog();
+    catalog
+        .write(|tx| tx.fixture_journal(&model.state.external_imports[0]))
+        .map_err(|e| e.to_string())?;
+    let model = Model {
+        state: model.state,
+        ready: true,
+        ..Model::with_catalog(catalog)
+    };
     assert!(Suwop.view(&model).import_notices.is_empty());
     Ok(())
 }

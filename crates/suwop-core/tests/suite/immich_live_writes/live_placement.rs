@@ -66,7 +66,7 @@ impl BatchShell {
             deny_persist: false,
         })
     }
-    fn response(&mut self, core: &Core<Suwop>, op: &ShellOperation) -> Result<Value, String> {
+    fn response(&mut self, core: &TestCore, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::ConfirmImmichLiveKeep { prompt } => {
                 let current = core.view().live_keep_prompt.ok_or("keep prompt")?;
@@ -179,18 +179,35 @@ impl BatchShell {
             _ => self.base.respond(&ShellOperation::Http(request.clone())),
         }
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        if self.deny_persist {
+            core.reject(suwop_catalog::journal::JournalFamily::Live, 1);
+        }
         self.drain(core, core.process_event(event))
     }
-    fn drain(&mut self, core: &Core<Suwop>, effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, core: &TestCore, effects: Vec<Effect>) -> Result<(), String> {
         let mut pending = std::collections::VecDeque::from(effects);
         let mut count = 0;
-        while let Some(effect) = pending.pop_front() {
+        loop {
+            for state in core.commits() {
+                self.revision += 1;
+                self.base.disk = Some(serde_json::to_value(state).map_err(|e| e.to_string())?);
+            }
+            let Some(effect) = pending.pop_front() else {
+                break;
+            };
             count += 1;
             if count > 1000 {
                 return Err("effect budget".into());
             }
             let Effect::Io(mut request) = effect;
+            if matches!(&request.operation,ShellOperation::Http(r) if r.method=="PUT") {
+                core.require_stage::<suwop_core::immich_live_writes::Batch>(|b| {
+                    b.steps
+                        .iter()
+                        .any(|s| matches!(s.outcome, Outcome::Unknown { accepted: None, .. }))
+                });
+            }
             let response = self.response(core, &request.operation);
             if self.cancel_after_put
                 && matches!(&request.operation,ShellOperation::Http(r) if r.method=="PUT")
@@ -377,6 +394,13 @@ fn inspect_then_keep_unstarted_never_upgrades_unknown_or_retries_provider() -> R
     shell.run(&core, keep_batch(outcomes[1].id.clone()))?;
     let after = suwop_core::workflow::migrate(shell.base.disk.clone().ok_or("disk")?)?;
     assert_eq!(after.immich_live_operations[0].steps, outcomes);
+    assert_eq!(
+        core.catalog
+            .read(|tx| tx.history_count(suwop_catalog::journal::JournalFamily::Closure))
+            .map_err(|e| e.to_string())?,
+        1,
+        "missing committed Closure stage"
+    );
     assert_eq!(after.immich_live_unstarted_closures.len(), 1);
     assert!(!suwop_core::immich_live_writes::original_continuation_open(
         &after, OP
@@ -560,7 +584,7 @@ fn explicit_new_intent_retires_unstarted_cursor_without_rewriting_old_result() -
     let original = state.immich_live_operations[0].clone();
     let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
     model.state = state.clone();
-    let core = Core::new_with(Suwop, model);
+    let core = TestCore::new_with(Suwop, model);
     let mut base = Shell {
         confirmed: true,
         disk: Some(serde_json::to_value(&state).map_err(|e| e.to_string())?),
@@ -592,7 +616,7 @@ fn explicit_new_intent_retires_unstarted_cursor_without_rewriting_old_result() -
 
 const SECOND_PARENT: &str = "99999999-9999-4999-8999-999999999999";
 type PausedBatch = (
-    Core<Suwop>,
+    TestCore,
     BatchShell,
     Vec<suwop_core::immich_live_writes::Step>,
 );
@@ -643,7 +667,7 @@ fn paused_shared_with_uncertainty(
     if let Some(reason) = reason {
         model.set_persistence_uncertain(reason, true);
     }
-    let core = Core::new_with(Suwop, model);
+    let core = TestCore::new_with(Suwop, model);
     let mut base = Shell {
         confirmed: true,
         disk: Some(serde_json::to_value(&state).map_err(|e| e.to_string())?),
@@ -747,7 +771,7 @@ fn live_placement_candidate_matches_prepare_under_each_uncertainty() -> Result<(
             "{reason:?}, busy"
         );
         model.busy = false;
-        let c = Core::new_with(Suwop, model);
+        let c = TestCore::new_with(Suwop, model);
         assert_eq!(
             c.view().live_placement_candidates.contains(&key()),
             !denied,

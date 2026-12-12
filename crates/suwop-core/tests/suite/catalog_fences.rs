@@ -762,3 +762,49 @@ fn reopening_after_each_copy_and_move_commit_never_renews_deletion_authority() -
     }
     Ok(())
 }
+
+#[test]
+fn every_journal_stage_is_recovered_after_reopen() -> Test {
+    fn recovered<R: JournalRecord>(c: &Catalog, expected: &R) -> Test {
+        let row = c
+            .read(|tx| tx.journal::<R>(&expected.id()))?
+            .ok_or("missing stage")?;
+        assert_eq!(
+            serde_json::to_value(row.value)?,
+            serde_json::to_value(expected)?
+        );
+        assert!(c.read(|tx| Ok(tx.journal_in_flight::<R>()?.is_empty()))?);
+        Ok(())
+    }
+    let root = std::env::temp_dir().join(format!("suwop-journals-{}", std::process::id()));
+    std::fs::create_dir(&root)?;
+    let s = synthetic::generate(246, 20);
+    {
+        let c = Catalog::open(&root)?;
+        load(&c, &s)?;
+        stages(&c, &s, true)?;
+        c.persist_result(&s.immich_live_unstarted_closures[0], None)?;
+    }
+    let c = Catalog::open(&root)?;
+    recovered(&c, &s.external_imports[0].prepare_submission()?.recover())?;
+    recovered(&c, &s.metadata_operations[0])?;
+    recovered(&c, &s.amazon_uploads[0])?;
+    recovered(&c, &s.immich_live_operations[0])?;
+    recovered(&c, &s.immich_live_unstarted_closures[0])?;
+    recovered(&c, &s.protected_entries[0])?;
+    recovered(&c, &s.apple_visibility_operations[0])?;
+    recovered(&c, &s.pending_edit_pastes[0])?;
+    let mut visibility = s.immich_visibility_operations[0].clone();
+    visibility.outcome = VisibilityOutcome::Unknown;
+    visibility.observation = None;
+    recovered(&c, &visibility)?;
+    let mut intent = s.upload_intents[0].clone();
+    let mut pending = intent.pending(s.pending_uploads[0].key.asset_id.clone());
+    pending.phase = UploadPhase::MetadataStarted;
+    recovered(&c, &pending)?;
+    intent.token = "unsettled".into();
+    recovered(&c, &intent)?;
+    drop(c);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

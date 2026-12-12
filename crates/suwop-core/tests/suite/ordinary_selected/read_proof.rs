@@ -15,7 +15,7 @@ fn seed() -> Result<SavedLibrary, String> {
     shell.run(&c, inspect())?;
     suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)
 }
-fn ordinary(state: SavedLibrary) -> Core<Suwop> {
+fn ordinary(state: SavedLibrary) -> TestCore {
     ordinary_version(
         state,
         Version {
@@ -25,8 +25,8 @@ fn ordinary(state: SavedLibrary) -> Core<Suwop> {
         },
     )
 }
-fn ordinary_version(state: SavedLibrary, version: Version) -> Core<Suwop> {
-    Core::new_with(
+fn ordinary_version(state: SavedLibrary, version: Version) -> TestCore {
+    TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -94,7 +94,7 @@ impl Default for ReadShell {
 impl ReadShell {
     fn http(
         &mut self,
-        c: &Core<Suwop>,
+        c: &TestCore,
         request: &suwop_core::immich::HttpRequest,
     ) -> Result<Value, String> {
         if request.headers.contains_key("Authorization")
@@ -150,7 +150,7 @@ impl ReadShell {
         };
         Ok(json!({"status":200,"body":body}))
     }
-    fn respond(&mut self, c: &Core<Suwop>, op: &ShellOperation) -> Result<Value, String> {
+    fn respond(&mut self, c: &TestCore, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::ReadState => Ok(self.disk.clone().unwrap_or(Value::Null)),
             ShellOperation::ReadCredential { .. } => Ok(json!("ordinary-secret")),
@@ -170,7 +170,10 @@ impl ReadShell {
             ),
             ShellOperation::Persist(state) => {
                 self.persists += 1;
-                self.disk = Some(serde_json::to_value(state).map_err(|_| "encode")?);
+                let mut current = state.clone();
+                crate::common::read_journals(&c.catalog, &mut current)
+                    .map_err(|e| e.to_string())?;
+                self.disk = Some(serde_json::to_value(current).map_err(|_| "encode")?);
                 Ok(Value::Null)
             }
             ShellOperation::Http(request) => self.http(c, request),
@@ -237,7 +240,7 @@ impl ReadShell {
         }
     }
     fn pending(
-        c: &Core<Suwop>,
+        c: &TestCore,
         ticket: &StagedImageTicket,
         authority: &OrdinarySelectedImageAuthority,
     ) {
@@ -253,7 +256,7 @@ impl ReadShell {
                     && p.generation == ticket.generation)
         );
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
             let response = match self.respond(c, &request.operation) {
@@ -270,10 +273,10 @@ impl ReadShell {
         }
         Ok(())
     }
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, c: &TestCore, event: Event) -> Result<(), String> {
         self.drain(c, c.process_event(event))
     }
-    fn refresh(&mut self, c: &Core<Suwop>) -> Result<(), String> {
+    fn refresh(&mut self, c: &TestCore) -> Result<(), String> {
         self.run(
             c,
             Event::Refresh {
@@ -376,7 +379,7 @@ fn gallery_browse_keeps_the_selected_image_but_refresh_releases_it() -> Result<(
 }
 #[test]
 fn first_refresh_keeps_its_authorization_revision_until_finished() -> Result<(), String> {
-    let c = Core::new_with(
+    let c = TestCore::new_with(
         Suwop,
         Model {
             state: seed()?,
@@ -466,7 +469,7 @@ fn forged_operation_events_remain_denied_while_photo_is_present() -> Result<(), 
     Ok(())
 }
 fn hold_read(
-    c: &Core<Suwop>,
+    c: &TestCore,
     shell: &mut ReadShell,
     event: Event,
 ) -> Result<crux_core::Request<ShellOperation>, String> {
@@ -1108,7 +1111,7 @@ fn prohibited_events() -> Vec<Event> {
         },
     ]
 }
-fn readonly_with_write_state(mode: u8) -> Result<(Core<Suwop>, ReadShell), String> {
+fn readonly_with_write_state(mode: u8) -> Result<(TestCore, ReadShell), String> {
     let c = ordinary_version(
         seed()?,
         Version {
@@ -1296,7 +1299,7 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
     verify_b_record(&c, &mut shell)?;
     Ok(())
 }
-fn verify_b_record(c: &Core<Suwop>, shell: &mut ReadShell) -> Result<(), String> {
+fn verify_b_record(c: &TestCore, shell: &mut ReadShell) -> Result<(), String> {
     shell.run(
         c,
         Event::SceneChanged {
@@ -1406,7 +1409,17 @@ fn initialized_saved_connection_bootstraps_ordinary_refresh_without_pin() -> Res
             patch: 4,
         },
     }];
-    let c = Core::new();
+    let model = Model::default();
+    model
+        .catalog
+        .write(|tx| {
+            for row in &state.immich_visibility_operations {
+                tx.fixture_journal(row)?;
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    let c = TestCore::new_with(Suwop, model);
     let mut shell = ReadShell {
         disk: Some(serde_json::to_value(state).map_err(|_| "encode")?),
         ..ReadShell::default()

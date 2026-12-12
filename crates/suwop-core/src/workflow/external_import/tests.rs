@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 fn runtime(ctx: &Context) -> Runtime<'_> {
     Runtime {
+        revisions: crate::journal_store::Revisions::default(),
         catalog: crate::session::temporary_catalog(),
         access: crate::session::SessionAccess::default(),
         refresh_persist_issued: false,
@@ -57,6 +58,15 @@ fn failed_prepared_or_submitting_save_never_calls_provider_and_restores_memory()
         let sink = observed.clone();
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
             let mut runtime = runtime(&ctx);
+            assert!(
+                runtime
+                    .catalog
+                    .fail_commit(
+                        fail_at,
+                        suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage)
+                    )
+                    .is_ok()
+            );
             let result = runtime
                 .import_staged("operation", Provider::Apple, vec![item()], 1.0)
                 .await;
@@ -64,7 +74,7 @@ fn failed_prepared_or_submitting_save_never_calls_provider_and_restores_memory()
                 *sink = Some((result, runtime.state.external_imports));
             }
         });
-        let mut saves = 0;
+
         let mut submissions = 0;
         for _ in 0..30 {
             let effects: Vec<_> = command.effects().collect();
@@ -79,13 +89,6 @@ fn failed_prepared_or_submitting_save_never_calls_provider_and_restores_memory()
                 match &effect.operation {
                     ShellOperation::ResolveImportResource { .. } => {
                         response.value = Some(json!("/fixture"));
-                    }
-                    ShellOperation::Persist(_) => {
-                        saves += 1;
-                        if saves == fail_at {
-                            response.value = None;
-                            response.error = Some("disk unavailable".into());
-                        }
                     }
                     ShellOperation::ReleaseImportStaging { .. } => {
                         assert_eq!(fail_at, 2);
@@ -118,8 +121,11 @@ fn lost_native_response_leaves_durable_uncertainty_without_a_second_creation() -
 {
     let observed = Arc::new(Mutex::new(None));
     let sink = observed.clone();
+    let catalog = crate::session::temporary_catalog();
+    let db = catalog.clone();
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
         let mut runtime = runtime(&ctx);
+        runtime.catalog = db;
         let result = runtime
             .import_staged("operation", Provider::Apple, vec![item()], 1.0)
             .await;
@@ -128,7 +134,11 @@ fn lost_native_response_leaves_durable_uncertainty_without_a_second_creation() -
         }
     });
     let mut submissions = 0;
-    let mut durable = vec![];
+    let durable = || {
+        catalog
+            .read(|tx| crate::journal_store::Revisions::default().rows::<ImportJournal>(tx))
+            .map_err(|e| e.to_string())
+    };
     for _ in 0..30 {
         let effects: Vec<_> = command.effects().collect();
         if effects.is_empty() {
@@ -143,9 +153,14 @@ fn lost_native_response_leaves_durable_uncertainty_without_a_second_creation() -
                 ShellOperation::ResolveImportResource { .. } => {
                     response.value = Some(json!("/fixture"));
                 }
-                ShellOperation::Persist(state) => durable.clone_from(&state.external_imports),
+
                 ShellOperation::AppleImportStaged { .. } => {
-                    assert_eq!(durable[0].phase, ImportPhase::Submitting);
+                    assert!(
+                        durable()?
+                            .first()
+                            .is_some_and(|r| r.phase == ImportPhase::Submitting),
+                        "missing committed Import stage"
+                    );
                     submissions += 1;
                     response.value = None;
                     response.error = Some("response lost".into());
@@ -163,7 +178,7 @@ fn lost_native_response_leaves_durable_uncertainty_without_a_second_creation() -
     assert!(result.is_err());
     assert_eq!(submissions, 1);
     assert_eq!(records[0].phase, ImportPhase::Uncertain);
-    assert_eq!(durable, records);
+    assert_eq!(durable()?, records);
     assert!(records[0].retains_staged_bytes());
     assert!(records[0].prepare_submission().is_err());
     Ok(())
@@ -251,33 +266,34 @@ fn verified_import_publishes_fresh_destination_with_its_journal_and_rolls_back_b
                 destination_keys: vec![key],
                 created: Some(true),
             };
+            let mut prepared = record.clone();
+            prepared.phase = ImportPhase::Prepared;
+            prepared.destination_keys.clear();
+            prepared.created = None;
+            assert!(runtime.save_row(&prepared, false, &[]).is_ok());
+            assert!(runtime.save_row(&record, true, &[]).is_ok());
+            if fail {
+                assert!(
+                    runtime
+                        .catalog
+                        .fail_commit(
+                            1,
+                            suwop_catalog::CommitError::Rejected(
+                                suwop_catalog::StoreError::Storage
+                            )
+                        )
+                        .is_ok()
+                );
+            }
             runtime.state.external_imports.push(record.clone());
             record.phase = ImportPhase::Verified;
-            let result = runtime.save_verified_import(record, &[asset]).await;
+            let result = runtime.save_verified_import(record, &[asset]);
             if let Ok(mut sink) = sink.lock() {
-                *sink = Some((result, runtime.state));
+                *sink = Some((result, runtime.state, runtime.catalog));
             }
         });
-        for _ in 0..3 {
-            let effects = command.effects().collect::<Vec<_>>();
-            if effects.is_empty() {
-                break;
-            }
-            for Effect::Io(mut request) in effects {
-                let ShellOperation::Persist(state) = &request.operation else {
-                    return Err("unexpected effect".into());
-                };
-                assert_eq!(state.external_imports[0].phase, ImportPhase::Verified);
-                assert_eq!(state.snapshots[0].assets[0].key.asset_id, "fresh");
-                request
-                    .resolve(ShellResponse {
-                        value: (!fail).then_some(serde_json::Value::Null),
-                        error: fail.then(|| "disk failed".into()),
-                    })
-                    .map_err(|_| "resolve")?;
-            }
-        }
-        let (result, state) = observed
+        assert_eq!(command.effects().count(), 0);
+        let (result, state, catalog) = observed
             .lock()
             .map_err(|_| "lock")?
             .take()
@@ -291,7 +307,7 @@ fn verified_import_publishes_fresh_destination_with_its_journal_and_rolls_back_b
             let view = crate::app::Suwop.view(&crate::app::Model {
                 state,
                 ready: true,
-                ..crate::app::Model::default()
+                ..crate::app::Model::with_catalog(catalog)
             });
             assert_eq!(view.external_imports.len(), 1);
             assert!(view.import_notices.is_empty());

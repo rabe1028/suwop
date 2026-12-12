@@ -240,11 +240,26 @@ fn run(
     let sink = output.clone();
     let generation = fake.generation.clone().unwrap_or_default();
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
-        let outcome = super::super::run_guarded(
+        let catalog = crate::session::temporary_catalog();
+        assert!(
+            catalog
+                .write(|tx| {
+                    for r in &state.protected_entries {
+                        tx.put_journal(r, None)?;
+                    }
+                    Ok(())
+                })
+                .is_ok()
+        );
+        let outcome = super::super::run_in_library(
             &ctx,
             event,
-            state,
-            None,
+            super::super::Library {
+                state,
+                catalog,
+                session: None,
+                access: crate::session::SessionAccess::default(),
+            },
             Arc::default(),
             BTreeSet::new(),
             generation,

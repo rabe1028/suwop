@@ -1,106 +1,101 @@
-//! Versioned persistence of only the Live journal; runtime authority is checked by callers.
-use crate::app::{Context, SavedLibrary, ShellOperation, io};
-use serde::Deserialize;
-use serde_json::Value;
-
+use crate::{
+    app::SavedLibrary,
+    immich_live_writes::{Batch, UnstartedClosure},
+    journal_store::Revisions,
+};
+use std::sync::{Arc, Mutex};
+use suwop_catalog::{Catalog, CommitError, StoreError, journal::JournalRecord};
 #[derive(Debug, Clone)]
 pub(super) struct SaveFailure {
     pub(super) state: Option<Box<SavedLibrary>>,
     pub(super) uncertain: bool,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Versioned {
-    revision: String,
-    state: Option<Value>,
+#[derive(Debug, Clone)]
+pub(super) struct Journal {
+    catalog: Arc<Catalog>,
+    revision: Arc<Mutex<suwop_catalog::stage::RowRev>>,
 }
-fn same_journal(a: &SavedLibrary, b: &SavedLibrary) -> bool {
-    a.immich_live_operations == b.immich_live_operations
-        && a.immich_live_unstarted_closures == b.immich_live_unstarted_closures
-        && a.immich_live_legacy_reconciliations == b.immich_live_legacy_reconciliations
-}
-async fn read(ctx: &Context) -> Result<(String, SavedLibrary), ()> {
-    let versioned: Versioned = io(ctx, ShellOperation::ReadStateVersioned)
-        .await
-        .map_err(|_| ())?;
-    let raw = versioned.state.ok_or(())?;
-    if raw["schemaVersion"].as_u64() != Some(u64::from(super::super::CURRENT_SCHEMA_VERSION)) {
-        return Err(());
+impl Journal {
+    pub(super) fn open(catalog: Arc<Catalog>) -> Result<Self, StoreError> {
+        let revision = catalog.read(|tx| Ok(Arc::new(Mutex::new(tx.live_revision()?))))?;
+        Ok(Self { catalog, revision })
     }
-    let state = crate::workflow::migrate(raw).map_err(|_| ())?;
-    Ok((versioned.revision, state))
-}
-async fn recover(
-    ctx: &Context,
-    before: &SavedLibrary,
-    desired: &SavedLibrary,
-) -> Result<SavedLibrary, SaveFailure> {
-    match read(ctx).await {
-        Ok((_, state)) if same_journal(&state, desired) => Ok(state),
-        Ok((_, state)) => {
-            let uncertain = !same_journal(&state, before);
-            Err(SaveFailure {
-                state: Some(Box::new(state)),
-                uncertain,
+    pub(super) fn read(&self) -> Result<SavedLibrary, StoreError> {
+        let expected = self.revision.lock().map_err(|_| StoreError::Storage)?;
+        self.catalog.read(|tx| {
+            if tx.live_revision()? != *expected {
+                return Err(StoreError::Stale);
+            }
+            let mut rev = Revisions::default();
+            let protected_entries = rev.rows(tx)?;
+            let immich_visibility_operations = rev.rows(tx)?;
+            let batches = rev.rows::<Batch>(tx)?;
+            let closures = rev.rows::<UnstartedClosure>(tx)?;
+            Ok(SavedLibrary {
+                protected_entries,
+                immich_visibility_operations,
+                schema_version: super::super::CURRENT_SCHEMA_VERSION,
+                immich_live_operations: batches,
+                immich_live_unstarted_closures: closures,
+                ..SavedLibrary::default()
             })
-        }
-        Err(()) => Err(SaveFailure {
+        })
+    }
+    pub(super) fn save(
+        &self,
+        before: &SavedLibrary,
+        desired: &SavedLibrary,
+    ) -> Result<SavedLibrary, SaveFailure> {
+        self.commit(before, desired).map_err(|e| SaveFailure {
             state: None,
-            uncertain: true,
-        }),
+            uncertain: matches!(
+                e,
+                CommitError::Unknown(_) | CommitError::Rejected(StoreError::Stale)
+            ),
+        })?;
+        Ok(desired.clone())
+    }
+    fn commit(&self, before: &SavedLibrary, desired: &SavedLibrary) -> Result<(), CommitError> {
+        let mut expected = self.revision.lock().map_err(|_| StoreError::Storage)?;
+        let mut revisions = Revisions::default();
+        for batch in &desired.immich_live_operations {
+            let old = before
+                .immich_live_operations
+                .iter()
+                .find(|r| r.id == batch.id);
+            if old != Some(batch) {
+                self.catalog.read(|tx| {
+                    if tx.live_revision()? != *expected {
+                        return Err(StoreError::Stale);
+                    }
+                    if let Some(row) = tx.journal::<Batch>(&batch.id)? {
+                        if old != Some(&row.value) {
+                            return Err(StoreError::Stale);
+                        }
+                        revisions.record(batch, row.rev);
+                    } else if old.is_some() {
+                        return Err(StoreError::Stale);
+                    }
+                    Ok(())
+                })?;
+                revisions.save(&self.catalog, batch, batch.starts_attempt(old), &[])?;
+                *expected += 1;
+            }
+        }
+        for row in &desired.immich_live_unstarted_closures {
+            if !before.immich_live_unstarted_closures.contains(row) {
+                if self
+                    .catalog
+                    .read(|tx| Ok(tx.live_revision()? != *expected))?
+                {
+                    return Err(StoreError::Stale.into());
+                }
+                revisions.save(&self.catalog, row, false, &[])?;
+                *expected += 1;
+            }
+        }
+        Ok(())
     }
 }
-pub(super) async fn save(
-    ctx: &Context,
-    before: &SavedLibrary,
-    desired: &SavedLibrary,
-) -> Result<SavedLibrary, SaveFailure> {
-    // Initial attempt plus two retries for a competing, unrelated state writer.
-    for attempt in 0..3 {
-        let Ok((revision, current)) = read(ctx).await else {
-            return recover(ctx, before, desired).await;
-        };
-        if same_journal(&current, desired) {
-            return Ok(current);
-        }
-        if !same_journal(&current, before) {
-            return Err(SaveFailure {
-                state: Some(Box::new(current)),
-                uncertain: true,
-            });
-        }
-        let mut composed = current.clone();
-        composed
-            .immich_live_operations
-            .clone_from(&desired.immich_live_operations);
-        composed
-            .immich_live_unstarted_closures
-            .clone_from(&desired.immich_live_unstarted_closures);
-        composed
-            .immich_live_legacy_reconciliations
-            .clone_from(&desired.immich_live_legacy_reconciliations);
-        if super::super::validate_transition(&current, &composed).is_err() {
-            return Err(SaveFailure {
-                state: Some(Box::new(current)),
-                uncertain: false,
-            });
-        }
-        match io::<bool>(
-            ctx,
-            ShellOperation::PersistIfCurrent {
-                revision,
-                state: Box::new(composed.clone()),
-            },
-        )
-        .await
-        {
-            Ok(true) => return Ok(composed),
-            Ok(false) if attempt < 2 => {}
-            Ok(false) | Err(_) => return recover(ctx, before, desired).await,
-        }
-    }
-    unreachable!("bounded persistence loop returns on its final attempt")
-}
-
 #[cfg(test)]
 mod tests;

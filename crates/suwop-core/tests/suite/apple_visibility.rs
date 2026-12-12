@@ -1,5 +1,5 @@
 use super::common;
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
     app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
@@ -62,8 +62,8 @@ fn state() -> SavedLibrary {
         ..SavedLibrary::default()
     }
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
+fn core(state: SavedLibrary) -> TestCore {
+    TestCore::new_with(
         Suwop,
         Model {
             state,
@@ -91,9 +91,22 @@ struct Shell {
     saved: Option<SavedLibrary>,
 }
 impl Shell {
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        if self.fail_persist > self.persists {
+            core.reject(
+                suwop_catalog::journal::JournalFamily::AppleVisibility,
+                self.fail_persist - self.persists,
+            );
+        }
         let mut requests = core.process_event(event);
-        while !requests.is_empty() {
+        loop {
+            for snapshot in core.commits() {
+                self.persists += 1;
+                self.saved = Some(snapshot);
+            }
+            if requests.is_empty() {
+                break;
+            }
             let Effect::Io(mut r) = requests.remove(0);
             let value = match &r.operation {
                 ShellOperation::AppleVisibilityInspect { scope, keys } => {
@@ -137,6 +150,9 @@ impl Shell {
                     }
                 }
                 ShellOperation::AppleVisibilityApply { request } => {
+                    core.require_stage::<suwop_core::apple_visibility::AppleVisibilityOperation>(
+                        |r| r.outcome == VisibilityOutcome::Unknown,
+                    );
                     assert!(self.saved.as_ref().is_some_and(|s| {
                         s.apple_visibility_operations
                             .last()

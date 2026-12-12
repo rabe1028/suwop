@@ -113,8 +113,9 @@ pub(super) async fn prepare(
         pairs,
     } = discover(ctx, &authority, &parents).await?;
     let (direction, resources) = resources_for(&facts, explicit.as_ref(), destination, &batch_id)?;
-    let supersedes = supersedes(&authority.baseline, explicit.as_ref())?;
-    check_history(&authority.baseline, &resources, &supersedes)?;
+    let before = authority.journal.read().map_err(|_| ERROR)?;
+    let supersedes = supersedes(&before, explicit.as_ref())?;
+    check_history(&before, &resources, &supersedes)?;
     let Relations {
         selections,
         edges,
@@ -177,7 +178,7 @@ pub(super) async fn prepare(
         steps,
         latest_observations: Vec::new(),
     };
-    let mut check = authority.baseline.as_ref().clone();
+    let mut check = before;
     check.immich_live_operations.push(batch.clone());
     validate_library(&check)?;
     let prompt = confirmation_prompt(&authority, &batch, &names, pairs);

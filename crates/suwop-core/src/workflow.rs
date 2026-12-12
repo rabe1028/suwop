@@ -80,6 +80,7 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 struct Runtime<'a> {
+    revisions: crate::journal_store::Revisions,
     catalog: std::sync::Arc<suwop_catalog::Catalog>,
     access: crate::session::SessionAccess,
     refresh_persist_issued: bool,
@@ -174,7 +175,7 @@ pub(crate) async fn run_in_library(
         catalog,
         access,
         state,
-        session,
+        mut session,
     }: Library,
     apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     denied_content: BTreeSet<AssetKey>,
@@ -186,7 +187,6 @@ pub(crate) async fn run_in_library(
         session.as_ref().map(|s| s.scope.as_str()),
         started_ordinary_generation,
     );
-    let mut session = session;
     if let Some(session) = &mut session {
         bind_ordinary_context(
             session,
@@ -196,6 +196,7 @@ pub(crate) async fn run_in_library(
         );
     }
     let mut runtime = Runtime {
+        revisions: crate::journal_store::Revisions::default(),
         catalog,
         access,
         refresh_persist_issued: false,
@@ -218,7 +219,7 @@ pub(crate) async fn run_in_library(
         injected_registry: None,
     };
     let kind = event.policy().workflow;
-    let mut result = runtime.execute(event).await;
+    let mut result = runtime.execute_loaded(event).await;
     if let Some(token) = runtime.editing_token.take() {
         let close: Result<Value, _> = io(ctx, ShellOperation::AppleEditClose { token }).await;
         if let Err(error) = close {
@@ -322,6 +323,16 @@ impl<'a> Runtime<'a> {
 }
 
 impl Runtime<'_> {
+    async fn execute_loaded(&mut self, event: Event) -> Result<String, String> {
+        self.revisions
+            .load_event(&self.catalog, &mut self.state, &event)
+            .map_err(|_| crate::journal_store::ERROR)?;
+        let result = self.execute(event).await;
+        self.state.metadata_operations.clear();
+        self.state.external_imports.clear();
+        result
+    }
+
     async fn initialize(&mut self, scope: String) -> Result<String, String> {
         self.access.revoke(&self.catalog, None)?;
         let raw: Value = io(self.ctx, ShellOperation::ReadState).await?;
@@ -334,6 +345,9 @@ impl Runtime<'_> {
         } else {
             migrate(raw)?
         };
+        self.revisions
+            .load(&self.catalog, &mut self.state)
+            .map_err(|_| crate::journal_store::ERROR)?;
         for s in &mut self.state.snapshots {
             s.access = ScanAccess::Unavailable;
         }
@@ -344,7 +358,12 @@ impl Runtime<'_> {
         if let Some(trash) = &mut self.state.trash {
             trash.verified = false;
         }
+        self.state.external_imports = self
+            .catalog
+            .read(|tx| self.revisions.rows(tx))
+            .map_err(|_| crate::journal_store::ERROR)?;
         self.recover_imports().await?;
+        self.state.external_imports.clear();
         for account in std::mem::take(&mut self.state.retired_credentials) {
             self.remove_unused_immich_credential(account).await;
         }
@@ -738,11 +757,26 @@ impl Runtime<'_> {
         self.persist_with_progress(true).await?;
         Ok(format!("原本の照合が完了しました（失敗 {failures} 件）。"))
     }
+    fn shell_state(&self) -> SavedLibrary {
+        let mut s = self.state.clone();
+        crate::journal_store::strip(&mut s);
+        s
+    }
+    fn save_row<R: suwop_catalog::journal::JournalRecord>(
+        &mut self,
+        r: &R,
+        native: bool,
+        assets: &[StoredAsset],
+    ) -> Result<(), String> {
+        self.revisions
+            .save(&self.catalog, r, native, assets)
+            .map_err(|e| crate::journal_store::failure(&self.access, e))
+    }
     async fn persist(&self) -> Result<(), String> {
         self.persist_with_progress(false).await
     }
     async fn persist_with_progress(&self, clear_count_progress: bool) -> Result<(), String> {
-        let _: Value = io(self.ctx, ShellOperation::Persist(self.state.clone())).await?;
+        let _: Value = io(self.ctx, ShellOperation::Persist(self.shell_state())).await?;
         self.publish_progress("記録を保存しました。", clear_count_progress);
         Ok(())
     }
@@ -750,8 +784,11 @@ impl Runtime<'_> {
         self.publish_progress(status, false);
     }
     fn publish_progress(&self, status: &str, clear_count_progress: bool) {
+        let mut state = self.state.clone();
+        state.external_imports.clear();
+        state.metadata_operations.clear();
         self.ctx.send_event(Event::Progress {
-            state: self.state.clone(),
+            state,
             session: None,
             status: status.into(),
             clear_count_progress,
@@ -938,7 +975,7 @@ impl Runtime<'_> {
             status: "取得したカタログを保存中…".into(),
         });
         self.refresh_persist_issued = true;
-        let _: Value = io(self.ctx, ShellOperation::Persist(self.state.clone())).await?;
+        let _: Value = io(self.ctx, ShellOperation::Persist(self.shell_state())).await?;
         self.check_content_generation(&[])?;
         self.progress("記録を保存しました。");
         if errors.is_empty() {
@@ -1361,7 +1398,6 @@ impl Runtime<'_> {
         self.check_ordinary_generation()?;
         if keys.iter().any(|key| {
             self.denied_content.contains(key)
-                || self.state.metadata_intent_holds.contains(key)
                 || crate::immich_visibility::fences(&self.state, key)
                 || self
                     .state

@@ -109,6 +109,24 @@ fn witness(asset: &StoredAsset) -> Option<String> {
     Some(hex(&Sha256::digest(bytes)))
 }
 impl ReadTx<'_> {
+    pub fn session_held(&self, kind: FenceKind, k: &AssetKey) -> Result<bool> {
+        Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind=? AND session=1)")?.query_row(params![k.provider as i64,k.scope,k.asset_id,kind as i64],|row|row.get(0))?)
+    }
+    pub fn session_keys(&self, kind: FenceKind) -> Result<BTreeSet<AssetKey>> {
+        self.db
+            .prepare_cached(
+                "SELECT provider,scope,native_id FROM fence WHERE session=1 AND kind=?",
+            )?
+            .query_map([kind as i64], |r| {
+                Ok(AssetKey {
+                    provider: assets::provider(r.get(0)?)?,
+                    scope: r.get(1)?,
+                    asset_id: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(Into::into)
+    }
     pub fn fences(&self, keys: &[AssetKey]) -> Result<Vec<(AssetKey, FenceKind)>> {
         let mut hits = vec![];
         let mut stmt = self.db.prepare_cached(

@@ -430,8 +430,7 @@ impl Runtime<'_> {
                 self.persist_stage(JournalChange::AmazonCreated {
                     record: saved.clone(),
                     node_id: node_id.clone(),
-                })
-                .await?;
+                })?;
                 node_id
             };
             let created = UploadRecord {
@@ -460,8 +459,7 @@ impl Runtime<'_> {
                 );
             }
             self.check_keys(keys)?;
-            self.persist_stage(JournalChange::AmazonVerified(created))
-                .await?;
+            self.persist_stage(JournalChange::AmazonVerified(created))?;
         }
         Ok(
             "Amazon Photosのアップロード結果を再取得して照合しました。書込みの再送はしていません。"

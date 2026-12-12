@@ -404,7 +404,12 @@ fn play_event(id: &str) -> Event {
     }
 }
 fn ready() -> Result<(Core<Suwop>, Shell), String> {
-    let core = Core::new_with(Suwop, model(false)?);
+    let model = model(false)?;
+    model
+        .catalog
+        .write(|tx| tx.fixture_journal(&model.state.immich_live_operations[0]))
+        .map_err(|e| e.to_string())?;
+    let core = Core::new_with(Suwop, model);
     let mut shell = Shell::default();
     shell.run(&core, refresh_event("refresh-1"))?;
     assert_eq!(shell.metadata, 4);

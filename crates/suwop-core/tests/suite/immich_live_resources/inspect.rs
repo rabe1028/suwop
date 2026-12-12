@@ -57,7 +57,7 @@ impl LiveShell {
         }
         self.base.respond(op)
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
         while !effects.is_empty() {
             let Effect::Io(mut r) = effects.remove(0);
             let value = self.respond(&r.operation)?;

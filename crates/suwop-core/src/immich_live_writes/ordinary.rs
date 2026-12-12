@@ -119,6 +119,7 @@ impl Source {
             denied: model
                 .protection
                 .denied
+                .keys()
                 .iter()
                 .cloned()
                 .chain(model.state.protected_entries.iter().map(|e| e.key.clone()))

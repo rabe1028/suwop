@@ -166,7 +166,7 @@ pub struct ProtectionModel {
     grant: Elevation,
     pub image: Option<ProtectedImageAccess>,
     pub pending_image: Option<StagedImageTicket>,
-    pub denied: BTreeSet<AssetKey>,
+    pub denied: crate::journal_store::SessionFences,
     pub used_ids: BTreeSet<String>,
     pub error: Option<String>,
 }
@@ -276,9 +276,16 @@ pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLi
     for key in model
         .protection
         .denied
+        .keys()
         .iter()
-        .chain(&model.immich_visibility.denied)
-        .chain(&model.live_placement.held)
+        .chain(&model.immich_visibility.denied.keys())
+        .chain(&model.live_placement.held.keys())
+        .chain(
+            &model
+                .catalog
+                .read(|tx| tx.session_keys(suwop_catalog::fences::FenceKind::MetadataIntentHold))
+                .unwrap_or_default(),
+        )
     {
         if !state.protected_entries.iter().any(|e| e.key == *key) {
             state
@@ -484,7 +491,14 @@ fn mutate(
         model.protection.error = Some("保護の変更には現在の認証が必要です。".into());
         return Command::done();
     }
-    let before = model.state.clone();
+    let catalog = model.catalog.clone();
+    let mut revisions = crate::journal_store::Revisions::default();
+    let Ok(entries) = catalog.read(|tx| revisions.rows::<PersistentProtectedEntry>(tx)) else {
+        model.protection.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    };
+    let mut before = model.state.clone();
+    before.protected_entries = entries;
     let mut changed = before.clone();
     let affected = if let Some(ids) = ids {
         if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
@@ -493,7 +507,7 @@ fn mutate(
         }
         let selected = ids
             .iter()
-            .filter_map(|id| model.state.protected_entries.iter().find(|e| e.id == *id))
+            .filter_map(|id| before.protected_entries.iter().find(|e| e.id == *id))
             .collect::<Vec<_>>();
         if selected.len() != ids.len() {
             model.protection.error = Some("保護する写真を確認できません。".into());
@@ -526,7 +540,10 @@ fn mutate(
     }
     model.status = "保護の変更を保存しています。".into();
     model.error = None;
-    model.protection.denied.extend(affected.iter().cloned());
+    if !model.protection.denied.extend(affected.iter().cloned()) {
+        model.protection.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    }
     model.protection.image = None;
     model.busy = true;
     model.changed_during_work = false;
@@ -543,29 +560,7 @@ fn mutate(
             });
             return;
         }
-        let written: Result<serde_json::Value, _> =
-            io(&ctx, ShellOperation::Persist(changed.clone())).await;
-        let outcome = if written.is_ok() {
-            ProtectedPersistOutcome::Applied
-        } else {
-            let read: Result<serde_json::Value, _> = io(&ctx, ShellOperation::ReadState).await;
-            match read
-                .ok()
-                .and_then(|value| crate::workflow::migrate(value).ok())
-            {
-                Some(saved)
-                    if serde_json::to_value(&saved).ok() == serde_json::to_value(&changed).ok() =>
-                {
-                    ProtectedPersistOutcome::Applied
-                }
-                Some(saved)
-                    if serde_json::to_value(&saved).ok() == serde_json::to_value(&before).ok() =>
-                {
-                    ProtectedPersistOutcome::NotApplied
-                }
-                _ => ProtectedPersistOutcome::Unknown,
-            }
-        };
+        let outcome = commit_membership(&catalog, revisions, &before, &changed);
         ctx.send_event(Event::ProtectedPersisted {
             state: changed,
             keys: affected,
@@ -899,17 +894,13 @@ fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::E
         return Command::done();
     }
     model.busy = true;
-    let expected_connections = connection_identity(&model.state);
+    let catalog = model.catalog.clone();
+    let mut current = model.state.clone();
     Command::new(move |ctx| async move {
-        let read: Result<serde_json::Value, _> = io(&ctx, ShellOperation::ReadState).await;
-        let state = read
+        let state = crate::journal_store::Revisions::default()
+            .load(&catalog, &mut current)
             .ok()
-            .filter(|value| {
-                value["schemaVersion"].as_u64()
-                    == Some(u64::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION))
-            })
-            .and_then(|value| crate::workflow::migrate(value).ok())
-            .filter(|state| connection_identity(state) == expected_connections);
+            .map(|()| current);
         ctx.send_event(Event::ProtectedReconciled { state });
     })
 }
@@ -1068,4 +1059,40 @@ mod connection_revocation_tests {
         assert_eq!(view(&model).state, ProtectedViewState::Open);
         Ok(())
     }
+}
+fn commit_membership(
+    catalog: &suwop_catalog::Catalog,
+    mut revisions: crate::journal_store::Revisions,
+    before: &crate::app::SavedLibrary,
+    changed: &crate::app::SavedLibrary,
+) -> ProtectedPersistOutcome {
+    let mut outcome = ProtectedPersistOutcome::Applied;
+    let mut committed = false;
+    for row in before
+        .protected_entries
+        .iter()
+        .filter(|r| !changed.protected_entries.iter().any(|x| x.id == r.id))
+        .chain(
+            changed
+                .protected_entries
+                .iter()
+                .filter(|r| !before.protected_entries.iter().any(|x| x.id == r.id)),
+        )
+    {
+        let result = if changed.protected_entries.iter().any(|r| r.id == row.id) {
+            revisions.save(catalog, row, true, &[])
+        } else {
+            revisions.remove(catalog, row, &[])
+        };
+        if let Err(e) = result {
+            outcome = if committed || matches!(e, suwop_catalog::CommitError::Unknown(_)) {
+                ProtectedPersistOutcome::Unknown
+            } else {
+                ProtectedPersistOutcome::NotApplied
+            };
+            break;
+        }
+        committed = true;
+    }
+    outcome
 }

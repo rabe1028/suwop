@@ -7,8 +7,7 @@ use crate::{
 
 #[path = "metadata_apple.rs"]
 mod apple;
-#[path = "metadata_intent.rs"]
-mod intent;
+
 #[path = "metadata_settle.rs"]
 mod settle;
 
@@ -79,29 +78,45 @@ impl Runtime<'_> {
             restores,
             current: Vec::new(),
         };
-        self.state.metadata_operations.push(record.clone());
-        if let Err(error) = self.persist().await {
-            self.metadata_failed_intent_save(&record).await;
-            return Err(format!(
-                "写真の変更要求は送信していません。操作記録の保存を確認できませんでした。アプリを再起動して保存状態を確認してください: {error}"
-            ));
+        if let Err(e) = self.save_row(&record, true, &[]) {
+            if self.access.uncertain() {
+                let _ = self.catalog.write(|tx| {
+                    tx.set_fences(
+                        id,
+                        suwop_catalog::fences::FenceKind::MetadataIntentHold,
+                        keys,
+                    )
+                });
+            }
+            return Err(e);
         }
+        self.state.metadata_operations.push(record.clone());
         // Only this private cursor can attest no provider submission occurred.
         let mut submitted = false;
         let applied = self
             .metadata_apply_after_intent(keys, &member_edits, provider, &before, &mut submitted)
             .await;
-        let expected = match applied {
-            Ok(expected) => expected,
+        let result = match applied {
+            Ok(expected) => {
+                self.finish_metadata(keys, &member_edits, provider, record.clone(), expected)
+                    .await
+            }
             Err(error) => {
                 if !submitted {
-                    self.metadata_not_applied(id).await;
+                    self.metadata_not_applied(id);
                 }
-                return Err(error);
+                Err(error)
             }
         };
-        self.finish_metadata(keys, &member_edits, provider, record, expected)
-            .await
+        if result.is_err()
+            && !self.access.uncertain()
+            && let Some(rev) = self.revisions.get(&record)
+        {
+            self.catalog
+                .write(|tx| tx.release_metadata_hold(id, rev))
+                .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        }
+        result
     }
     async fn metadata_apply_after_intent(
         &mut self,
@@ -117,7 +132,7 @@ impl Runtime<'_> {
         self.apply_metadata_members(keys, members, provider, current, submitted)
             .await
     }
-    pub(super) async fn metadata_not_applied(&mut self, id: &str) {
+    pub(super) fn metadata_not_applied(&mut self, id: &str) {
         let Some(index) = self
             .state
             .metadata_operations
@@ -127,7 +142,10 @@ impl Runtime<'_> {
             return;
         };
         self.state.metadata_operations[index].outcome = MetadataOutcome::NotApplied;
-        if self.persist().await.is_err() && !self.metadata_commit_readback(index).await {
+        if self
+            .save_row(&self.state.metadata_operations[index].clone(), false, &[])
+            .is_err()
+        {
             self.state.metadata_operations[index].outcome = MetadataOutcome::SubmittedUnknown;
         }
     }
@@ -179,7 +197,7 @@ impl Runtime<'_> {
                 );
             }
         }
-        record.after = after.clone();
+        record.after.clone_from(&after);
         record.outcome = MetadataOutcome::VerifiedApplied;
         let index = self
             .state
@@ -187,15 +205,11 @@ impl Runtime<'_> {
             .iter()
             .position(|item| item.id == id)
             .ok_or("変更記録がありません。")?;
+        let mut assets: Vec<_> = after.into_iter().map(|w| w.asset).collect();
+        self.preserve_original_fingerprints(&mut assets);
+        self.save_row(&record, false, &assets)?;
         self.state.metadata_operations[index] = record;
-        self.replace_property_records(after.into_iter().map(|w| w.asset).collect());
-        if let Err(error) = self.persist().await
-            && !self.metadata_commit_readback(index).await
-        {
-            self.state.metadata_operations[index].outcome = MetadataOutcome::SubmittedUnknown;
-            self.state.metadata_operations[index].after.clear();
-            return Err(error);
-        }
+        self.replace_records(assets);
         Ok(
             if provider == Provider::Apple && matches!(edit, MetadataEdit::Description { .. }) {
                 "アプリ内の説明を保存しました。Photosのキャプションには同期しません。"
@@ -204,40 +218,6 @@ impl Runtime<'_> {
             }
             .into(),
         )
-    }
-    async fn metadata_commit_readback(&mut self, index: usize) -> bool {
-        let read: Result<serde_json::Value, String> =
-            io(self.ctx, ShellOperation::ReadStateVersioned).await;
-        let Ok(read) = read else {
-            return false;
-        };
-        let Some(raw) = read.get("state").filter(|value| !value.is_null()) else {
-            return false;
-        };
-        let Ok(state) = super::migrate(raw.clone()) else {
-            return false;
-        };
-        let desired = &self.state.metadata_operations[index];
-        let Some(durable) = state
-            .metadata_operations
-            .iter()
-            .find(|record| record.id == desired.id)
-        else {
-            return false;
-        };
-        let mut expected = desired.clone();
-        expected.current.clone_from(&durable.current);
-        let (Ok(expected), Ok(actual)) = (
-            serde_json::to_value(expected),
-            serde_json::to_value(durable),
-        ) else {
-            return false;
-        };
-        if expected != actual {
-            return false;
-        }
-        self.state.metadata_operations = state.metadata_operations;
-        true
     }
     fn admit_metadata(
         &self,
@@ -408,7 +388,7 @@ impl Runtime<'_> {
             });
         }
         self.state.metadata_operations[index].current = observations;
-        self.persist().await?;
+        self.save_row(&self.state.metadata_operations[index].clone(), false, &[])?;
         Ok(
             "現在のメタデータを記録しました。過去の結果不明は変更せず、書込みも再送しません。"
                 .into(),

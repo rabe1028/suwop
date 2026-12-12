@@ -72,6 +72,13 @@ impl Catalog {
         if key.table == Table::Receipt {
             crate::fixture::receipt_committed(key.phase);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Table::Journal(f) = key.table {
+            crate::fixture::journal_committed(self, f, key.phase);
+            if crate::fixture::unsettled(self, f) {
+                return Err(CommitError::Unknown(StoreError::Storage));
+            }
+        }
         Ok(DurableStage { key, body })
     }
 }
@@ -151,6 +158,10 @@ impl Catalog {
         body: String,
         apply: impl FnOnce(&mut WriteTx<'_>, Attempt) -> Result<RowRev>,
     ) -> std::result::Result<DurableStage, CommitError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Table::Journal(f) = table {
+            crate::fixture::journal_attempt(self, f, phase)?;
+        }
         let mut key = None;
         let result = self
             .write(|tx| {
@@ -191,12 +202,27 @@ impl Catalog {
         record: &R,
         expected: Option<RowRev>,
     ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_result_with_assets::<R>(record, expected, &[])
+    }
+    pub fn persist_result_with_assets<R: JournalRecord>(
+        &self,
+        record: &R,
+        expected: Option<RowRev>,
+        assets: &[crate::model::StoredAsset],
+    ) -> std::result::Result<RowRev, CommitError> {
         self.persist(
             Table::Journal(R::FAMILY as i64),
             record.id().into_owned(),
             record.phase(),
             String::new(),
-            |tx, attempt| tx.save_journal(record, expected, attempt, false),
+            |tx, attempt| {
+                let rev = tx.save_journal(record, expected, attempt, false)?;
+                if let Some(first) = assets.first() {
+                    let scope = tx.scope(first.key.provider, &first.key.scope)?;
+                    tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
+                }
+                Ok(rev)
+            },
         )
         .map(|stage| stage.revision())
     }
@@ -205,12 +231,27 @@ impl Catalog {
         id: &str,
         expected: RowRev,
     ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_removal_with_assets::<R>(id, expected, &[])
+    }
+    pub fn persist_removal_with_assets<R: JournalRecord>(
+        &self,
+        id: &str,
+        expected: RowRev,
+        assets: &[crate::model::StoredAsset],
+    ) -> std::result::Result<RowRev, CommitError> {
         self.persist(
             Table::Journal(R::FAMILY as i64),
             id.into(),
             crate::journal::REMOVED,
             String::new(),
-            |tx, attempt| tx.remove_journal::<R>(id, expected, attempt),
+            |tx, attempt| {
+                let rev = tx.remove_journal::<R>(id, expected, attempt)?;
+                if let Some(first) = assets.first() {
+                    let scope = tx.scope(first.key.provider, &first.key.scope)?;
+                    tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
+                }
+                Ok(rev)
+            },
         )
         .map(|stage| stage.revision())
     }

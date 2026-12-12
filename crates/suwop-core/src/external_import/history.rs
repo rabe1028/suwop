@@ -9,9 +9,7 @@ use crate::{
 pub(crate) fn notices(model: &Model, ordinary: &[AssetKey]) -> Vec<ImportNotice> {
     let access = crate::privacy::ContentAccess::new(&model.state);
     let can_inspect = !model.write_gate().blocks(Gate::LibraryWorkflow);
-    model
-        .state
-        .external_imports
+    crate::journal_store::imports(model)
         .iter()
         .filter(|record| {
             let current = match record.destination {

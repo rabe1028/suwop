@@ -131,7 +131,7 @@ fn version_transport_failures_keep_read_grant_and_classify_submission() -> Resul
     Ok(())
 }
 fn held_version(
-    c: &Core<Suwop>,
+    c: &TestCore,
     shell: &mut Shell,
     mut effects: Vec<Effect>,
 ) -> Result<crux_core::Request<ShellOperation>, String> {

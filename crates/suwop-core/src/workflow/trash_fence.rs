@@ -136,6 +136,7 @@ mod tests {
         let mut command = crux_core::Command::<crate::app::Effect, crate::app::Event>::new(
             move |ctx| async move {
                 let runtime = Runtime {
+                    revisions: crate::journal_store::Revisions::default(),
                     catalog: crate::session::temporary_catalog(),
                     access: crate::session::SessionAccess::default(),
                     refresh_persist_issued: false,

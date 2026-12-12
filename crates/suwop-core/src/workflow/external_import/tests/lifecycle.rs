@@ -35,7 +35,7 @@ fn records() -> Vec<ImportJournal> {
 #[derive(Default)]
 struct Driver {
     durable: Vec<ImportJournal>,
-    saves: usize,
+    db: Option<Arc<suwop_catalog::Catalog>>,
     fail_save: Option<usize>,
     submitted: usize,
     released: usize,
@@ -46,6 +46,12 @@ impl Driver {
     fn finish(&mut self, command: &mut crux_core::Command<Effect, Event>) -> Result<(), String> {
         for _ in 0..60 {
             let effects: Vec<_> = command.effects().collect();
+            self.durable = self
+                .db
+                .as_ref()
+                .ok_or("db")?
+                .read(|tx| crate::journal_store::Revisions::default().rows(tx))
+                .map_err(|e| e.to_string())?;
             if effects.is_empty() {
                 return Ok(());
             }
@@ -71,22 +77,7 @@ impl Driver {
             ShellOperation::ResolveImportResource { .. } => {
                 response.value = Some(json!("/fixture"));
             }
-            ShellOperation::Persist(state) => {
-                self.saves += 1;
-                if self.fail_save == Some(self.saves) {
-                    response.value = None;
-                    response.error = Some("disk unavailable".into());
-                } else {
-                    crate::external_import::validate_transition(
-                        &self.durable,
-                        &state.external_imports,
-                    )?;
-                    self.durable.clone_from(&state.external_imports);
-                    if let Some(generation) = self.cancel_after_prepared.take() {
-                        generation.store(1, Ordering::SeqCst);
-                    }
-                }
-            }
+            ShellOperation::Persist(_) => {}
             ShellOperation::AppleImportStaged { .. } => {
                 self.submitted += 1;
                 assert_eq!(self.durable[0].phase, ImportPhase::Submitting);
@@ -109,8 +100,25 @@ fn batch(driver: &mut Driver) -> Result<(Result<(), String>, Vec<ImportJournal>)
     let observed: Observed = Arc::default();
     let sink = observed.clone();
     let generation = driver.cancel_after_prepared.clone().unwrap_or_default();
+    let db = crate::session::temporary_catalog();
+    driver.db = Some(db.clone());
+    if driver.fail_save.is_some() {
+        db.fail_commit(
+            4,
+            suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if let Some(cancel) = driver.cancel_after_prepared.clone() {
+        suwop_catalog::fixture::on_journal_commit(move |_, _, phase| {
+            if phase == ImportPhase::Prepared as i64 {
+                cancel.store(1, Ordering::SeqCst);
+            }
+        });
+    }
     let mut command = crux_core::Command::new(move |ctx| async move {
         let mut runtime = runtime(&ctx);
+        runtime.catalog = db;
         runtime.ordinary_generation = generation;
         let result = runtime
             .import_staged(
@@ -212,11 +220,38 @@ fn startup_after_interrupted_batch_cancels_prepared_without_resending_uncertain(
         };
         let observed: Observed = Arc::default();
         let sink = observed.clone();
+        let db = crate::session::temporary_catalog();
+        for (prepared, r) in records().iter().zip(&persisted) {
+            let rev = db
+                .persist_result(prepared, None)
+                .map_err(|e| e.to_string())?;
+            if submitted && r.phase == ImportPhase::Submitting {
+                db.persist_stage(r, Some(rev))
+                    .map_err(|e| e.to_string())?
+                    .authorize(r)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if fail_save.is_some() {
+            suwop_catalog::fixture::fail_journal(
+                &db,
+                suwop_catalog::journal::JournalFamily::Import,
+                1,
+                suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+            );
+        } else {
+            db.recover_open().map_err(|e| e.to_string())?;
+        }
+        driver.db = Some(db.clone());
         let mut command = crux_core::Command::new(move |ctx| async move {
             let mut runtime = runtime(&ctx);
+            runtime.catalog = db;
             let result = runtime.initialize("apple".into()).await.map(|_| ());
-            if let Ok(mut sink) = sink.lock() {
-                *sink = Some((result, runtime.state.external_imports));
+            let records = runtime
+                .catalog
+                .read(|tx| crate::journal_store::Revisions::default().rows::<ImportJournal>(tx));
+            if let (Ok(mut sink), Ok(rows)) = (sink.lock(), records) {
+                *sink = Some((result, rows));
             }
         });
         driver.finish(&mut command)?;

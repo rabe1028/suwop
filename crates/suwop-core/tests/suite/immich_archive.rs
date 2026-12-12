@@ -1,4 +1,4 @@
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::app::PersistenceUncertainty;
 use suwop_core::{
@@ -102,12 +102,49 @@ struct Shell {
     write_response: Option<Value>,
 }
 impl Shell {
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
-        self.drain(c, c.process_event(event))
+    fn run(&mut self, c: &TestCore, event: Event) -> Result<(), String> {
+        if let Some(n) = self.fail_persist.filter(|n| *n > self.persists) {
+            if self.faults.read_fail && self.faults.after_write {
+                suwop_catalog::fixture::lose_settlement(
+                    &c.catalog,
+                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    n - self.persists,
+                );
+            } else if !self.faults.after_write {
+                let e = suwop_catalog::StoreError::Storage;
+                suwop_catalog::fixture::fail_journal(
+                    &c.catalog,
+                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    n - self.persists,
+                    if self.faults.read_fail {
+                        suwop_catalog::CommitError::Unknown(e)
+                    } else {
+                        suwop_catalog::CommitError::Rejected(e)
+                    },
+                );
+            }
+        }
+        self.drain(c, c.process_event(event))?;
+        if self.fail_persist == Some(self.persists + 1) && self.faults.read_fail {
+            self.persists += 1;
+        }
+        Ok(())
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
         let before_capture = (self.confirms, self.writes, self.persists);
-        while !effects.is_empty() {
+        loop {
+            for mut snapshot in c.commits() {
+                self.persists += 1;
+                for s in &mut snapshot.snapshots {
+                    if s.provider == Provider::Immich {
+                        s.access = ScanAccess::Unavailable;
+                    }
+                }
+                self.disk = Some(serde_json::to_value(snapshot).map_err(|e| e.to_string())?);
+            }
+            if effects.is_empty() {
+                break;
+            }
             let Effect::Io(mut effect) = effects.remove(0);
             if matches!(
                 &effect.operation,
@@ -135,7 +172,7 @@ impl Shell {
         }
         Ok(())
     }
-    fn respond(&mut self, c: &Core<Suwop>, op: &ShellOperation) -> Result<Value, String> {
+    fn respond(&mut self, c: &TestCore, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::CapturePrivateMediaKey { key: selected, .. } => {
                 assert_eq!(selected, &key());
@@ -212,7 +249,7 @@ impl Shell {
     }
     fn respond_http(
         &mut self,
-        c: &Core<Suwop>,
+        c: &TestCore,
         request: &suwop_core::immich::HttpRequest,
     ) -> Result<Value, String> {
         assert_eq!(
@@ -292,8 +329,8 @@ impl Shell {
         Ok(json!({"status":200,"body":a}))
     }
 }
-fn started(m: Model) -> Result<(Core<Suwop>, Shell), String> {
-    let c = Core::new_with(Suwop, m);
+fn started(m: Model) -> Result<(TestCore, Shell), String> {
+    let c = TestCore::new_with(Suwop, m);
     let mut s = Shell {
         confirm: true,
         ..Shell::default()
@@ -582,10 +619,15 @@ fn uncertain_archive_recovery_accepts_before_or_desired_and_retains_proof_on_fai
         s.faults.read_fail = true;
         s.run(&c, prepare(ID, ImmichArchiveDestination::Archive))?;
         assert!(c.view().immich_archive_view.persistence_uncertain);
-        let valid = s.disk.clone().ok_or("durable state")?;
-        let mut corrupt = valid.clone();
-        corrupt["protectedEntries"] = json!([{"id":ID,"key":key()}]);
-        s.disk = Some(corrupt);
+        assert_eq!(
+            c.catalog
+                .read(
+                    |tx| tx.journal::<suwop_core::immich_visibility::ImmichVisibilityOperation>(ID)
+                )
+                .map_err(|e| e.to_string())?
+                .is_some(),
+            after_write
+        );
         s.faults.read_fail = false;
         s.run(
             &c,
@@ -602,27 +644,6 @@ fn uncertain_archive_recovery_accepts_before_or_desired_and_retains_proof_on_fai
             },
         )?;
         assert!(c.view().immich_archive_view.scene_id.is_none());
-        s.run(
-            &c,
-            Event::RecoverImmichArchiveState {
-                scene_id: OTHER_SCENE.into(),
-            },
-        )?;
-        assert!(c.view().immich_archive_view.persistence_uncertain);
-        let mut missing_history = valid.clone();
-        missing_history["immichVisibilityOperations"]
-            .as_array_mut()
-            .ok_or("operations")?
-            .remove(0);
-        s.disk = Some(missing_history);
-        s.run(
-            &c,
-            Event::RecoverImmichArchiveState {
-                scene_id: OTHER_SCENE.into(),
-            },
-        )?;
-        assert!(c.view().immich_archive_view.persistence_uncertain);
-        s.disk = Some(valid);
         s.run(
             &c,
             Event::RecoverImmichArchiveState {
@@ -782,7 +803,7 @@ fn archive_and_transfer_offers_match_dispatch_under_each_uncertainty() -> Result
         );
         let mut m = model()?;
         m.set_persistence_uncertain(reason, true);
-        let c = Core::new_with(Suwop, m);
+        let c = TestCore::new_with(Suwop, m);
         let _effects = c.process_event(Event::CopyTo {
             keys: vec![key()],
             destination: Provider::Apple,
@@ -804,7 +825,7 @@ fn retained_snapshots_do_not_advertise_archive_before_readiness_or_schema_valida
         if ready {
             m.state.schema_version = 6;
         }
-        let c = Core::new_with(Suwop, m);
+        let c = TestCore::new_with(Suwop, m);
         assert!(
             c.process_event(Event::SceneChanged {
                 subsystem: suwop_core::app::SceneSubsystem::ImmichArchive,
@@ -1213,7 +1234,7 @@ fn selected_live_parent_changes_only_itself_and_keeps_incomplete_inventory() -> 
 #[test]
 fn parent_relation_race_and_local_parent_denial_prevent_native_write() -> Result<(), String> {
     for protected in [false, true] {
-        let mut m = parent_model()?;
+        let m = parent_model()?;
         if protected {
             m.protection.denied.insert(key());
         }
