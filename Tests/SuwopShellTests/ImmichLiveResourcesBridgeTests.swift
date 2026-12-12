@@ -111,7 +111,7 @@ import Testing
         switch operation.type {
         case "saveCredential": return .null
         case "readCredential": return .string("ordinary-api-key")
-        case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "library", access: .full))
+        case "appleScanOpen": return try .from(LibrarySnapshot(provider: .apple, scope: "library", access: .full))
         case "http": return try .from(http((operation.data ?? .null).decode(HttpRequest.self)))
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck", "releaseAllStagedImages",
              "releaseStagedImage": return .null

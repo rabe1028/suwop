@@ -314,7 +314,6 @@ impl Runtime<'_> {
                 self.read_io(),
                 ListRequest {
                     permission: false,
-                    preview_limit: None,
                     now,
                 },
             )

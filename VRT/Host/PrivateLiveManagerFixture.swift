@@ -169,7 +169,7 @@ import SuwopShell
             do {
                 switch op.type {
                 case "readCredential": result = .string(ImmichLockedFixtureData.ordinaryAPIKey)
-                case "appleScan": result = try .from(LibrarySnapshot(
+                case "appleScanOpen": result = try .from(LibrarySnapshot(
                         provider: .apple, scope: ImmichVisibilityFixtureData.appleScope, assets: [], access: .full
                     ))
                 default:

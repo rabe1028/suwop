@@ -45,8 +45,8 @@ import XCTest
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "appleScan":
-            guard case .null = data["previewLimit"] else { throw SuwopError("Fixture only supplies complete scans.") }
+        case "appleScanOpen":
+            XCTAssertEqual(try data["limit"].decode(Int.self), 256)
             scans += 1
             return try .from(LibrarySnapshot(
                 provider: .apple,

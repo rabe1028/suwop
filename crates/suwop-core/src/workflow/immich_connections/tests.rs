@@ -153,7 +153,7 @@ impl Fake {
                     Ok(Value::Null)
                 }
             }
-            ShellOperation::AppleScan { scope, .. } => Ok(json!(LibrarySnapshot {
+            ShellOperation::AppleScanOpen { scope, .. } => Ok(json!(LibrarySnapshot {
                 provider: Provider::Apple,
                 scope: scope.clone(),
                 assets: self.apple_assets.clone(),

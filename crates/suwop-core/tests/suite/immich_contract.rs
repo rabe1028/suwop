@@ -135,7 +135,7 @@ fn scan_with_peak(
         peak = peak.max(effects.len());
         let Effect::Io(mut request) = effects.remove(0);
         let value = match &request.operation {
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
+            ShellOperation::AppleScanOpen { scope, .. } => serde_json::to_value(LibrarySnapshot {
                 provider: Provider::Apple,
                 scope: scope.clone(),
                 assets: vec![],

@@ -141,7 +141,7 @@ import SuwopShell
                 submittedImageEntryIDs.append(authority.entryID)
             }
             return try await shell.execute(operation, context: context)
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: asset.key.scope, assets: hidden ? [] : assets, access: .full
             ))
         default: return try await shell.execute(operation, context: context)

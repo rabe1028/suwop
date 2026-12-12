@@ -117,7 +117,7 @@ import Testing
 
     private func respond(_ runtime: RustRuntime, _ type: String, data: JSONValue) async throws -> JSONValue {
         switch type {
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: "apple",
                 assets: absent ? [] : [asset],

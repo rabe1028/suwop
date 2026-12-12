@@ -153,7 +153,7 @@ impl ReadShell {
     fn respond(&mut self, c: &TestCore, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::ReadCredential { .. } => Ok(json!("ordinary-secret")),
-            ShellOperation::AppleScan { .. } if self.fail_apple => {
+            ShellOperation::AppleScanOpen { .. } if self.fail_apple => {
                 Err("fixture scan failure".into())
             }
             ShellOperation::AuthenticateProtected { challenge } => Ok(
@@ -164,7 +164,7 @@ impl ReadShell {
                     StagedImageReleaseScope::Protected { .. }
                     | StagedImageReleaseScope::OrdinarySelected { .. },
             } => Ok(Value::Null),
-            ShellOperation::AppleScan { scope, .. } => Ok(
+            ShellOperation::AppleScanOpen { scope, .. } => Ok(
                 json!({"provider":"apple","scope":scope,"access":"full","assets":self.apple_assets,"scannedAt":1}),
             ),
             ShellOperation::Http(request) => self.http(c, request),

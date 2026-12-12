@@ -35,7 +35,7 @@ import Testing
     var fresh = original
     fresh.appleVisibility = .visible
     let scan = try update(["type": .string("refresh"), "permission": .bool(false), "now": .number(20)])
-    #expect(scan.effect["Io"]?.type == "appleScan")
+    #expect(scan.effect["Io"]?.type == "appleScanOpen")
     let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [fresh], access: .limited)
     try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
     let visible = try #require(try bridge.query.ordinaryAsset(fresh.key))

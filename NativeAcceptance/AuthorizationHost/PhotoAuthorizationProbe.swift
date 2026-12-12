@@ -37,9 +37,15 @@ import SuwopShell
     }
 
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
-        guard operation.type == "appleScan" else { return try await shell.execute(operation, context: context) }
+        if operation.type == "appleScanNext" {
+            let reply = try await shell.execute(operation, context: context)
+            if case .bool(true) = reply["done"] {
+                completedUnboundedScans += 1
+            }
+            return reply
+        }
+        guard operation.type == "appleScanOpen" else { return try await shell.execute(operation, context: context) }
         let permission = try operation.data?["permission"].decode(Bool.self) ?? false
-        let previewLimit = try operation.data?["previewLimit"].decode(Int?.self)
         if permission {
             permissionRequests += 1
         }
@@ -47,7 +53,7 @@ import SuwopShell
         do {
             reply = try await shell.execute(operation, context: context)
         } catch {
-            if previewLimit == nil, error is CancellationError {
+            if error is CancellationError {
                 // ApplePhotosStore awaits the worker before shell.execute throws.
                 cancelledUnboundedScans += 1
             }
@@ -56,15 +62,21 @@ import SuwopShell
             }
             throw error
         }
-        if previewLimit == nil, case .object = reply {
+        return try await capture(reply, permission: permission)
+    }
+
+    private func capture(_ reply: JSONValue, permission: Bool) async throws -> JSONValue {
+        if case .object = reply, case .null = reply["scan"] {
             completedUnboundedScans += 1
         }
         if case .null = reply, !permission {
             automaticDeferredScans += 1
         } else if holdScanReplies {
             if heldSnapshot == nil {
-                heldPreview = previewLimit != nil
-                heldSnapshot = try (heldPreview ? reply["preview"] : reply).decode(LibrarySnapshot.self)
+                if case .string = reply["scan"] {
+                    heldPreview = true
+                }
+                heldSnapshot = try reply.decode(LibrarySnapshot.self)
             }
             while holdScanReplies {
                 try await Task.sleep(for: .milliseconds(25))

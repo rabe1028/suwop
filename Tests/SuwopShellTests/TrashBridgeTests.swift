@@ -33,7 +33,7 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
             let value: JSONValue
             switch operation.type {
             case "saveCredential", "removeCredential": value = .null
-            case "appleScan":
+            case "appleScanOpen":
                 let scope = try data["scope"].decode(String.self)
                 value = try .from(LibrarySnapshot(provider: .apple, scope: scope, access: .full))
             case "confirmTrash":

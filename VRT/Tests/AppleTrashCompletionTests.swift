@@ -34,7 +34,7 @@ import XCTest
     }
 
     private func scan(_ data: JSONValue) throws -> JSONValue {
-        guard case .null = data["previewLimit"] else { throw SuwopError("Fixture only supplies complete scans.") }
+        XCTAssertEqual(try data["limit"].decode(Int.self), 256)
         scans += 1
         if writes > 0 {
             order.append("refresh")
@@ -75,7 +75,7 @@ import XCTest
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "appleScan": return try scan(data)
+        case "appleScanOpen": return try scan(data)
         case "appleTrashInspect": return try .from(AppleTrashInspection(
                 assets: [
                     AppleFacts(

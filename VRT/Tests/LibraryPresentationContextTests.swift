@@ -41,7 +41,7 @@ import XCTest
         }
         switch operation.type {
         case "copyFile": return .null
-        case "appleScan": return try scan(operation.data ?? .null)
+        case "appleScanOpen": return try scan(operation.data ?? .null)
         case "workspace": return .string("/tmp/generated-workflow-context")
         case "sharingWorkspace": sharingWorkspaces += 1
             return .string("/tmp/generated-workflow-context")
@@ -61,7 +61,7 @@ import XCTest
     }
 
     private func scan(_ data: JSONValue) throws -> JSONValue {
-        guard case .null = data["previewLimit"] else { throw SuwopError("Fixture only supplies complete scans.") }
+        XCTAssertEqual(try data["limit"].decode(Int.self), 256)
         scans += 1
         return try .from(LibrarySnapshot(provider: .apple, scope: asset.key.scope, assets: [asset], access: .full))
     }

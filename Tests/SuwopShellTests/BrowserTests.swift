@@ -111,7 +111,9 @@ import Testing
         "type": .string("refresh"), "permission": .bool(false), "now": .number(1),
     ]))
     let scan = try #require(requests.first)
-    let next = try await runtime.resolve(scan, value: fixtureAppleScanPreview(listing), error: nil)
+    guard case var .object(fields) = try JSONValue.from(listing) else { throw CancellationError() }
+    fields["scan"] = .string("cursor")
+    let next = try await runtime.resolve(scan, value: .object(fields), error: nil)
     let full = try #require(next.first)
     let query = try await runtime.query
     #expect(try await query.gallery().map(\.preview.key) == [key])
@@ -121,6 +123,13 @@ import Testing
     await #expect(throws: CancellationError.self) {
         _ = try await runtime.ordinaryContentRevision(keys: [key], expectedRevision: nil, requiresPublishedKey: true)
     }
-    _ = try await runtime.resolve(full, value: .from(listing), error: nil)
+    let closed = try await runtime.resolve(
+        full,
+        value: .object(["assets": .array([]), "done": .bool(true)]),
+        error: nil
+    )
+    let close = try #require(closed.first)
+    #expect(close.effect["Io"]?.type == "appleScanClose")
+    _ = try await runtime.resolve(close, value: .null, error: nil)
     #expect(try await query.gallery().isEmpty)
 }

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    domain::{LibrarySnapshot, Provider, ScanAccess, TransferIntent},
+    domain::{Provider, ScanAccess, TransferIntent},
     immich::Session,
     transport::HttpRequest,
 };
@@ -385,16 +385,25 @@ pub enum ShellOperation {
         expected: crate::albums::AlbumSnapshot,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
-    AppleScan {
+    AppleChanges {
+        scope: String,
+        since: String,
+        max_changes: u32,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleScanOpen {
         scope: String,
         permission: bool,
-        #[serde(
-            rename = "previewLimit",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
-        preview_limit: Option<u32>,
+        limit: u32,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleScanNext {
+        scope: String,
+        scan: String,
+        limit: u32,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    AppleScanClose { scope: String, scan: String },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleExport {
         keys: Vec<crate::domain::AssetKey>,
@@ -1268,8 +1277,8 @@ pub enum Event {
         status: String,
     },
     #[serde(skip)]
-    AppleScanPreview {
-        preview: Option<AppleScanPreview>,
+    AppleScanProgress {
+        generations: Option<(u64, u64)>,
     },
     #[serde(skip)]
     Progress {
@@ -1286,13 +1295,6 @@ pub enum Event {
         preview_to_select: Option<crate::domain::AssetKey>,
     },
 }
-#[derive(Debug, Clone)]
-pub struct AppleScanPreview {
-    pub(crate) snapshot: LibrarySnapshot,
-    pub(crate) apple_generation: u64,
-    pub(crate) ordinary_generation: u64,
-}
-
 #[derive(Debug)]
 pub struct Model {
     pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
@@ -1315,7 +1317,7 @@ pub struct Model {
     /// Observation-only token shared with in-flight workflows; never persisted.
     pub apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A provisional native scan is only used by read projections.
-    pub apple_scan_preview: Option<AppleScanPreview>,
+    pub apple_scan_generations: Option<(u64, u64)>,
     pub album_candidate_key: Option<crate::albums::AlbumKey>,
     pub organization_people: crate::organization_people::PeopleState,
     pub history_after: [Option<i64>; 3],
@@ -1372,7 +1374,7 @@ impl Model {
             protection: crate::protection::ProtectionModel::default(),
             persistence_uncertainties: WriteGate::default(),
             apple_generation: std::sync::Arc::default(),
-            apple_scan_preview: None,
+            apple_scan_generations: None,
             album_candidate_key: None,
             organization_people: crate::organization_people::PeopleState::default(),
             history_after: [None; 3],
@@ -1401,14 +1403,15 @@ impl Model {
         self.persistence_uncertainties.set(reason, uncertain);
     }
 
-    pub(crate) fn current_apple_scan_preview(&self) -> Option<&LibrarySnapshot> {
+    pub(crate) fn apple_scan_active(&self) -> bool {
         use std::sync::atomic::Ordering;
-        let preview = self.apple_scan_preview.as_ref()?;
-        (self.busy
-            && !self.write_gate().blocks(Gate::AppleScanPreview)
-            && preview.apple_generation == self.apple_generation.load(Ordering::Relaxed)
-            && preview.ordinary_generation == self.ordinary_generation.load(Ordering::SeqCst))
-        .then_some(&preview.snapshot)
+        self.busy
+            && !self.write_gate().blocks(Gate::AppleScanProgress)
+            && self.apple_scan_generations
+                == Some((
+                    self.apple_generation.load(Ordering::Relaxed),
+                    self.ordinary_generation.load(Ordering::SeqCst),
+                ))
     }
 }
 
@@ -1454,7 +1457,7 @@ pub struct ShellView {
     pub immich_locked_view: crate::immich_locked::ImmichLockedView,
     pub protected_view: crate::protection::ProtectedView,
     pub remote_version: Option<crate::immich::Version>,
-    pub apple_scan_preview: bool,
+    pub apple_scan_active: bool,
     pub busy: bool,
     pub status: String,
     pub error: Option<String>,
@@ -1546,7 +1549,7 @@ impl Suwop {
             immich_locked_view: crate::immich_locked::view(model),
             protected_view: crate::protection::view(model),
             remote_version: model.session.as_ref().map(|s| s.version.clone()),
-            apple_scan_preview: model.current_apple_scan_preview().is_some(),
+            apple_scan_active: model.apple_scan_active(),
             busy: model.busy,
             server_version: model.session.as_ref().map(|s| s.version.description()),
         }
@@ -1639,9 +1642,7 @@ impl Suwop {
                 let mut allowed = Vec::new();
                 for key in requested {
                     if session.ready
-                        && (model
-                            .current_apple_scan_preview()
-                            .is_some_and(|p| p.assets.iter().any(|a| &a.key == key))
+                        && ((key.provider == Provider::Apple && model.apple_scan_active())
                             || session.roster.iter().any(|(provider, scope, access)| {
                                 *provider == key.provider
                                     && *scope == key.scope
@@ -1818,8 +1819,8 @@ impl Suwop {
                 model.fetch_status = Some(status);
                 Command::done()
             }
-            Event::AppleScanPreview { preview } => {
-                model.apple_scan_preview = preview.filter(|p| p.snapshot.assets.len() <= 32);
+            Event::AppleScanProgress { generations } => {
+                model.apple_scan_generations = generations;
                 Command::done()
             }
             Event::Progress {
@@ -1847,7 +1848,7 @@ impl Suwop {
                 model.status = status;
                 model.error = error;
                 model.busy = false;
-                model.apple_scan_preview = None;
+                model.apple_scan_generations = None;
                 model.fetch_status = None;
 
                 update_preview_preferences(model, preview_to_select);
@@ -1866,7 +1867,7 @@ impl Suwop {
         if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
             model.error = Some(error);
         }
-        if model.apple_scan_preview.take().is_some()
+        if model.apple_scan_generations.take().is_some()
             && model
                 .catalog
                 .write(|tx| {
@@ -1896,7 +1897,7 @@ impl Suwop {
             .read(crate::journal_store::live_revision)
             .unwrap_or(-1);
         model.busy = true;
-        model.apple_scan_preview = None;
+        model.apple_scan_generations = None;
         model.error = None;
         model.changed_during_work = false;
         model.status = crate::workflow::initial_status(&event).into();

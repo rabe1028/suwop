@@ -250,7 +250,7 @@ import XCTest
     private func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.kind?.appleShellRoute {
-        case .photo(.appleScan): return try .from(LibrarySnapshot(
+        case .photo(.appleScanOpen): return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: scope,
                 assets: [source],

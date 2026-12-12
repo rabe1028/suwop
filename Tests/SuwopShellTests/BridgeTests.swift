@@ -40,37 +40,35 @@ import Testing
 }
 
 @Test(arguments: [false, true])
-func shellFailureDiscriminatorControlsApplePreviewRetry(cancelled: Bool) async throws {
+func failedOrCancelledScanDoesNotReopen(cancelled: Bool) async throws {
     let runtime = try RustRuntime(root: testCatalogRoot())
     try await runtime.initializeCatalog("fixture")
     let preview = try #require(await runtime.update(.object([
         "type": .string("refresh"), "permission": .bool(true), "now": .number(1),
     ])).first)
-    #expect(preview.effect["Io"]?.type == "appleScan")
+    #expect(preview.effect["Io"]?.type == "appleScanOpen")
     let next = try await runtime.resolve(
         id: preview.id, value: nil, error: cancelled ? .cancelled : .failed("cancelled")
     )
-    #expect(next.first?.effect["Io"]?.type == (cancelled ? nil : "appleScan"))
+    #expect(next.isEmpty)
 }
 
-@Test func nativeCatalogReplyCanExceedNetworkBudgetAcrossABI() throws {
-    let bridge = try CoreBridge(root: testCatalogRoot())
-    try bridge.initializeCatalog("large-catalog")
-    let event: JSONValue = .object(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)])
-    let first = try #require(bridge.call(0, input: event).decode([EffectRequest].self).first)
+@Test func oversizedApplePageFailsClosedAndCompletesPendingWorkflow() async throws {
+    let runtime = try RustRuntime(root: testCatalogRoot())
+    try await runtime.initializeCatalog("large-catalog")
+    let effects = try await runtime.update(.object([
+        "type": .string("refresh"), "permission": .bool(false), "now": .number(0),
+    ]))
+    let first = try #require(effects.first)
     let scan = LibrarySnapshot(provider: .apple, scope: "large-catalog", access: .full)
-    let large = String(repeating: "x", count: 16 * 1024 * 1024)
-    try finishFixtureAppleScan(first, snapshot: scan) { request, value in
-        guard case var .object(fields) = value else { throw SuwopError("Expected a scan") }
-        fields["futureMetadata"] = .string(large)
-        return try bridge.call(1, input: .object([
-            "id": .number(Double(request.id)), "response": .object(["value": .object(fields), "error": .null]),
-        ])).decode([EffectRequest].self)
-    }
-    let view = try bridge.call(2).decode(ShellView.self)
-    #expect(view.schemaVersion == 12)
-    #expect(view.libraryReadiness == .ready)
+    guard case var .object(fields) = try JSONValue.from(scan) else { throw CancellationError() }
+    fields["futureMetadata"] = .string(String(repeating: "x", count: 512 * 1024))
+    let next = try await runtime.resolve(first, value: .object(fields), error: nil)
+    #expect(next.isEmpty)
+    let view = try await runtime.view()
+    #expect(view.error != nil)
     #expect(!view.busy)
+    #expect(!view.appleScanActive)
 }
 
 @Test func oversizedNetworkReplyCompletesPendingWorkflowWithError() async throws {

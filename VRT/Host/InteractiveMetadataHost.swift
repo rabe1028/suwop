@@ -127,7 +127,7 @@ import SwiftUI
             writes += 1
             asset.revision = "revision-\(writes)"
             return try .from([asset])
-        case "appleScan":
+        case "appleScanOpen":
             return try .from(LibrarySnapshot(provider: .apple, scope: asset.key.scope, assets: [asset], access: .full))
         default: return try await shell.execute(operation, context: context)
         }

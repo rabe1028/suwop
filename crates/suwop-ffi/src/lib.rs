@@ -60,7 +60,7 @@ const PANIC_INPUT: &str = "suwop-ffi test panic";
 struct Runtime {
     bridge: Bridge<projection::ProjectionApp, JsonFfiFormat>,
     query: projection::Query,
-    bulk_replies: BTreeSet<u32>,
+    scan_replies: BTreeSet<u32>,
 }
 type CoreRegistry = BTreeMap<u64, Arc<Mutex<Option<Runtime>>>>;
 static CORES: OnceLock<Mutex<CoreRegistry>> = OnceLock::new();
@@ -121,7 +121,7 @@ impl Runtime {
                 model,
             )),
             query,
-            bulk_replies: BTreeSet::new(),
+            scan_replies: BTreeSet::new(),
         }
     }
 }
@@ -408,7 +408,7 @@ fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFa
 }
 
 /// Returns the bridge's serialized JSON as is. Only effect lists are decoded, to record
-/// core-issued bulk replies; views are never parsed back into `Value`.
+/// core-issued scan replies; views are never parsed back into `Value`.
 fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Vec<u8>, String> {
     let bridge = &runtime.bridge;
     let mut output = Vec::new();
@@ -423,7 +423,7 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
                 #[serde(borrow)]
                 response: &'a RawValue,
             }
-            input_limits::admit_reply_input(&runtime.bulk_replies, input)?;
+            input_limits::admit_reply_input(&runtime.scan_replies, input)?;
             let response: Response<'_> = serde_json::from_str(input).map_err(|e| e.to_string())?;
             bridge
                 .resolve(
@@ -432,7 +432,7 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
                     &mut output,
                 )
                 .map_err(|e| e.to_string())?;
-            runtime.bulk_replies.remove(&response.id);
+            runtime.scan_replies.remove(&response.id);
         }
         2 => bridge.view(&mut output).map_err(|e| e.to_string())?,
         28 => {
@@ -482,7 +482,7 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
         *runtime.query.lock().map_err(|e| e.to_string())? = None;
         published.map_err(|e| e.to_string())?;
         let value: Value = serde_json::from_slice(&output).map_err(|e| e.to_string())?;
-        input_limits::remember_replies(&mut runtime.bulk_replies, &value);
+        input_limits::remember_replies(&mut runtime.scan_replies, &value);
     }
     Ok(output)
 }

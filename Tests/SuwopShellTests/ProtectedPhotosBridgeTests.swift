@@ -23,13 +23,9 @@ import Testing
             let operation = try #require(request.effect["Io"])
             let value: JSONValue
             switch operation.type {
-            case "appleScan":
+            case "appleScanOpen":
                 let snapshot = LibrarySnapshot(provider: .apple, scope: asset.key.scope, assets: [asset], access: .full)
-                if let limit = try (operation.data ?? .null)["previewLimit"].decode(Int?.self) {
-                    value = try fixtureAppleScanPreview(snapshot, limit: limit)
-                } else {
-                    value = try .from(snapshot)
-                }
+                value = try .from(snapshot)
             case "releaseAllStagedImages", "releaseStagedImage": value = .null
             case "authenticateProtected":
                 let challenge = try #require(operation.data?["challenge"]).decode(ProtectedChallenge.self)

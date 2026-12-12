@@ -29,7 +29,7 @@ import Testing
     }
     try bridge.initializeCatalog()
     let scan = try #require(update(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)]).first)
-    #expect(scan.effect["Io"]?.type == "appleScan")
+    #expect(scan.effect["Io"]?.type == "appleScanOpen")
     try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
     let workspace = try #require(update([
         "type": .string("share"), "keys": .from([asset.key]), "id": .string("11111111-1111-4111-8111-111111111111"),

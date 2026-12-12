@@ -105,7 +105,14 @@ import XCTest
             }
             return try .from(AlbumSnapshot(access: .full, provider: .apple, scope: "foreground-generated"))
         }
-        guard operation.type == "appleScan" else { return try await shell.execute(operation, context: context) }
+        if operation.type == "appleScanClose" {
+            return .null
+        }
+        if operation.type == "appleScanNext" {
+            let _: LibrarySnapshot = try await withCheckedThrowingContinuation { heldScan = $0 }
+            return .object(["assets": .array([]), "done": .bool(true)])
+        }
+        guard operation.type == "appleScanOpen" else { return try await shell.execute(operation, context: context) }
         let data = operation.data ?? .null
         let permission = try data["permission"].decode(Bool.self)
         requestedPermission = requestedPermission || permission
@@ -113,11 +120,11 @@ import XCTest
             scans += 1
             return .null
         }
-        if let limit = try data["previewLimit"].decode(Int?.self) {
-            XCTAssertEqual(limit, 32)
-            guard simulatePreview else { throw SuwopError("Fixture only supplies complete scans.") }
+        if simulatePreview {
             await withCheckedContinuation { heldPreview = $0 }
-            return try .object(["preview": .from(snapshot(.limited))])
+            guard case var .object(first) = try JSONValue.from(snapshot(.full)) else { throw CancellationError() }
+            first["scan"] = .string("cursor")
+            return .object(first)
         }
         scans += 1
         if holdScan {

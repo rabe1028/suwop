@@ -122,7 +122,7 @@ import UIKit
     private func execute(_ operation: ShellOperation) async throws -> JSONValue {
         switch operation.type {
         case "readCredential": return .string("generated-key")
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: "organization-people-apple", assets: [], access: .full
             ))
         case "appleAlbums": return try .from(AlbumSnapshot(

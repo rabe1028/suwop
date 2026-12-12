@@ -174,7 +174,7 @@ import SuwopShell
             }
             request.url = ImmichLockedFixtureData.endpoint + request.url.dropFirst(endpoint.count)
             return try .from(server.execute(request))
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: appleScope, assets: [], access: .full
             ))
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":

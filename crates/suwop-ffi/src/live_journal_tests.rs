@@ -11,7 +11,6 @@ use suwop_core::{
     immich::{Session, Version},
 };
 const ORDINARY: usize = 16 * 1024 * 1024;
-const CATALOG: usize = 256 * 1024 * 1024;
 const SCENE: &str = "11111111-1111-4111-8111-111111111111";
 const GRANT: &str = "22222222-2222-4222-8222-222222222222";
 struct Handle(u64);
@@ -289,8 +288,8 @@ fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<
         effect_id(
             effects
                 .iter()
-                .find(|effect| io(effect)["type"] == "appleScan")
-                .ok_or("refresh did not issue appleScan")?,
+                .find(|effect| io(effect)["type"] == "appleScanOpen")
+                .ok_or("refresh did not issue appleScanOpen")?,
         )
     };
     let failed_read = initialize(failed.0)?;
@@ -354,9 +353,9 @@ fn actual_abi_rejects_oversized_catalog_before_malformed_command_payload() -> Re
 }
 
 #[test]
-fn actual_abi_rejects_over_256_mib_before_json_or_handle_dispatch() -> Result<(), String> {
+fn actual_abi_rejects_over_16_mib_before_json_or_handle_dispatch() -> Result<(), String> {
     // Single allocation, reused across both ABI actions; no giant JSON tree or catalog copy.
-    let mut bytes = vec![b' '; CATALOG + 2];
+    let mut bytes = vec![b' '; ORDINARY + 2];
     let last = bytes.last_mut().ok_or("buffer")?;
     *last = 0;
     let input = CString::from_vec_with_nul(bytes).map_err(|e| e.to_string())?;

@@ -7,7 +7,7 @@ import XCTest
     private var heldOnce = false
     func execute(_ operation: ShellOperation) async throws -> JSONValue {
         switch operation.type {
-        case "appleScan":
+        case "appleScanOpen":
             if !heldOnce {
                 heldOnce = true
                 await withCheckedContinuation { held = $0 }

@@ -192,7 +192,7 @@ import SuwopShell
         }
         switch operation.type {
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: ImmichVisibilityFixtureData.appleScope, assets: [], access: .full
             ))
         default: return try await shell.execute(operation, context: context)

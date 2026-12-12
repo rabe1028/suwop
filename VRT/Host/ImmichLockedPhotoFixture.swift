@@ -132,7 +132,7 @@ import SuwopShell
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         switch operation.type {
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: journal.appleScope, access: .full
             ))
         case "http":

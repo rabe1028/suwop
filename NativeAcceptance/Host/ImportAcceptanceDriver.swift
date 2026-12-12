@@ -67,7 +67,7 @@ import SuwopShell
                   keys.allSatisfy(allowed.contains) else { throw SuwopError("Refusing non-fixture export.") }
         }
         let allowedEffects: Set = [
-            "appleScan", "appleExport",
+            "appleChanges", "appleScanOpen", "appleScanNext", "appleScanClose", "appleExport",
             "workspace", "cleanup", "hashFile", "stageImportFiles", "resolveImportResource", "releaseImportStaging",
             "appleImportStaged", "appleImportReadback",
         ]

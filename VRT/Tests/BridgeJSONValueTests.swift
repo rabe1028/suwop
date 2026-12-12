@@ -16,8 +16,8 @@ final class BridgeJSONValueTests: XCTestCase {
                         "grantID":"synthetic-grant","generation":\(generation),"leaseID":1,
                         "milliseconds":20000
                     }}}},
-                    {"id":3,"effect":{"Io":{"type":"appleScan","data":{"scope":"synthetic","permission":false}}}},
-                    {"id":4,"effect":{"Io":{"type":"appleScan","data":{"scope":"synthetic","permission":true}}}}
+                    {"id":3,"effect":{"Io":{"type":"appleScanOpen","data":{"scope":"synthetic","permission":false}}}},
+                    {"id":4,"effect":{"Io":{"type":"appleScanOpen","data":{"scope":"synthetic","permission":true}}}}
                 ]}
                 """.utf8)
                 let envelope = try Wire.decoder().decode(JSONValue.self, from: bytes)
@@ -33,7 +33,7 @@ final class BridgeJSONValueTests: XCTestCase {
                 }
                 for (index, expected) in [false, true].enumerated() {
                     let operation = try XCTUnwrap(effects[index + 2].effect["Io"])
-                    XCTAssertEqual(operation.type, "appleScan")
+                    XCTAssertEqual(operation.type, "appleScanOpen")
                     guard case let .bool(actual) = operation.data?["permission"] ?? .null else {
                         return XCTFail("Wrong bool kind in synthetic round trip \(iteration)")
                     }

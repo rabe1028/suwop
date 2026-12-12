@@ -146,7 +146,7 @@ impl Shell {
             ShellOperation::AppleExport { .. } => {
                 serde_json::to_value(&self.source).map_err(|e| e.to_string().into())
             }
-            ShellOperation::AppleScan { scope, .. } => {
+            ShellOperation::AppleScanOpen { scope, .. } => {
                 self.apple_scan.clone().unwrap_or_else(|| {
                     serde_json::to_value(LibrarySnapshot {
                         provider: Provider::Apple,
@@ -1289,8 +1289,133 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
     Ok(())
 }
 
+fn resolve_scan(
+    core: &TestCore,
+    effects: &mut [Effect],
+    value: Value,
+) -> Result<Vec<Effect>, String> {
+    let [Effect::Io(request)] = effects else {
+        return Err("missing scan effect".into());
+    };
+    core.resolve(
+        request,
+        ShellResponse {
+            value: Some(value),
+            error: None,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "apple-history")]
 #[test]
-fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Result<(), String> {
+fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
+    let core = core();
+    let mut shell = Shell::new();
+    let refresh = || Event::Refresh {
+        permission: false,
+        now: 10.0,
+    };
+    let key = shell.source.assets[0].key.clone();
+    let token = || {
+        core.catalog
+            .read(|tx| tx.apple_change_token("apple"))
+            .map_err(|e| e.to_string())?
+            .map(|t| t.0)
+            .ok_or_else(|| "missing token".to_owned())
+    };
+    let mut open = core.process_event(refresh());
+    let [Effect::Io(request)] = open.as_slice() else {
+        return Err("missing open".into());
+    };
+    let mut listing = shell.handle(request.operation.clone())?;
+    listing["token"] = json!("start");
+    shell.drain(&core, resolve_scan(&core, &mut open, listing)?)?;
+    assert_eq!(token()?, b"start");
+    for mode in ["unchanged", "cancel", "delta", "fallback"] {
+        core.process_event(Event::AppleChanged);
+        assert!(!core.view().ordinary_content_keys.contains(&key));
+        let mut effects = core.process_event(refresh());
+        assert!(
+            matches!(effects.as_slice(), [Effect::Io(req)] if matches!(&req.operation,
+            ShellOperation::AppleChanges{since,max_changes:10_000,..}
+            if since == if mode == "fallback" {"after"} else {"start"}))
+        );
+        if mode == "fallback" {
+            let next = resolve_scan(&core, &mut effects, json!({"type":"fullRequired"}))?;
+            assert!(
+                matches!(next.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanOpen{..}))
+            );
+            shell.drain(&core, next)?;
+            assert!(core.view().ordinary_content_keys.contains(&key));
+            continue;
+        }
+        if mode == "unchanged" {
+            let next = resolve_scan(&core, &mut effects, json!({"type":"unchanged"}))?;
+            assert!(core.view().ordinary_content_keys.contains(&key));
+            shell.drain(&core, next)?;
+            continue;
+        }
+        let mut next = resolve_scan(
+            &core,
+            &mut effects,
+            json!({"type":"delta","scan":"d","token":"after"}),
+        )?;
+        assert!(
+            matches!(next.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanNext{..}))
+        );
+        let mut close = resolve_scan(
+            &core,
+            &mut next,
+            json!({"assets":[],"absent":[key.asset_id],"done":true}),
+        )?;
+        assert_eq!(token()?, b"start");
+        assert!(
+            matches!(close.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanClose{..}))
+        );
+        if mode == "cancel" {
+            core.process_event(Event::AppleChanged);
+        }
+        shell.drain(&core, resolve_scan(&core, &mut close, Value::Null)?)?;
+        assert_eq!(token()?, if mode == "cancel" { b"start" } else { b"after" });
+        assert!(!core.view().ordinary_content_keys.contains(&key));
+    }
+    Ok(())
+}
+
+#[test]
+fn apple_stream_rejects_oversize_and_non_progressing_batches() -> Result<(), String> {
+    for oversized in [false, true] {
+        let core = core();
+        let mut shell = Shell::new();
+        let mut open = core.process_event(Event::Refresh {
+            permission: false,
+            now: 10.0,
+        });
+        let [Effect::Io(request)] = open.as_slice() else {
+            return Err("missing open".into());
+        };
+        let mut listing = shell.handle(request.operation.clone())?;
+        listing["scan"] = json!("s");
+        let mut next = resolve_scan(&core, &mut open, listing)?;
+        let assets = vec![shell.source.assets[0].clone(); if oversized { 257 } else { 0 }];
+        let mut close = resolve_scan(&core, &mut next, json!({"assets":assets,"done":oversized}))?;
+        assert!(
+            matches!(close.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanClose{..}))
+        );
+        shell.drain(&core, resolve_scan(&core, &mut close, Value::Null)?)?;
+        assert!(
+            !core
+                .view()
+                .ordinary_content_keys
+                .contains(&shell.source.assets[0].key)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn apple_stream_shows_seen_assets_and_closes_before_granting_access() -> Result<(), String> {
     for (changed, failure) in [
         (false, None),
         (false, Some(ShellFailure::Failed("scan failure".into()))),
@@ -1310,32 +1435,21 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
             return Err("missing Apple preview scan".into());
         };
         shell.source.assets[0].revision = "preview".into();
-        let preview = shell.handle(scan.operation.clone())?;
-        let mut next = core
-            .resolve(
-                scan,
-                ShellResponse {
-                    value: Some(json!({"preview": preview})),
-                    error: None,
-                },
-            )
-            .map_err(|e| e.to_string())?;
+        let mut preview = shell.handle(scan.operation.clone())?;
+        preview["scan"] = json!("cursor");
+        let mut next = resolve_scan(&core, &mut effects, preview)?;
         let [Effect::Io(full)] = next.as_mut_slice() else {
             return Err("missing full Apple scan".into());
         };
         assert!(matches!(
             full.operation,
-            ShellOperation::AppleScan {
-                permission: false,
-                preview_limit: None,
-                ..
-            }
+            ShellOperation::AppleScanNext { limit: 256, .. }
         ));
         let view = core.view();
-        assert!(view.apple_scan_preview);
+        assert!(view.apple_scan_active);
         assert!(!view.can_transfer);
         assert!(view.ordinary_content_keys.contains(&saved.key));
-        assert_eq!(view.state.snapshots[0].access, ScanAccess::Limited);
+
         assert_eq!(view.photos[0].assets[0].revision, "preview");
         assert!(shell.journal.is_none());
         assert!(
@@ -1351,22 +1465,30 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
             assert!(core.process_event(Event::AppleChanged).is_empty());
             assert!(!core.view().ordinary_content_keys.contains(&saved.key));
         }
-        shell.source.assets[0].revision = "complete".into();
+
         let response = ShellResponse {
             value: if failure.is_none() {
-                Some(shell.handle(full.operation.clone())?)
+                Some(json!({"assets":[],"done":true}))
             } else {
                 None
             },
             error: failure.clone(),
         };
-        let next = core.resolve(full, response).map_err(|e| e.to_string())?;
-        assert!(!core.view().apple_scan_preview);
+        let mut closing = core.resolve(full, response).map_err(|e| e.to_string())?;
+        let [Effect::Io(close)] = closing.as_mut_slice() else {
+            return Err("missing close".into());
+        };
+        assert!(
+            matches!(&close.operation, ShellOperation::AppleScanClose{scan,..} if scan=="cursor")
+        );
+        assert!(!core.view().can_transfer);
+        let next = resolve_scan(&core, &mut closing, Value::Null)?;
+        assert!(!core.view().apple_scan_active);
         assert!(
             matches!(next.as_slice(), [Effect::Io(request), ..] if matches!(request.operation, ShellOperation::Http(_)))
         );
         if !changed && failure.is_none() {
-            assert_eq!(core.view().photos[0].assets[0].revision, "complete");
+            assert_eq!(core.view().photos[0].assets[0].revision, "preview");
         } else {
             assert!(!core.view().ordinary_content_keys.contains(&saved.key));
         }
@@ -1382,20 +1504,17 @@ fn apple_refresh_publishes_a_temporary_preview_and_preserves_saved_state() -> Re
         if !changed && failure.is_none() {
             assert!(core.view().can_transfer);
             assert_eq!(persisted.access, ScanAccess::Full);
-            assert_eq!(asset.revision, "complete");
+            assert_eq!(asset.revision, "preview");
         } else {
             assert!(!core.view().ordinary_content_keys.contains(&saved.key));
-            assert_eq!(
-                (persisted.access, &asset),
-                (ScanAccess::Unavailable, &saved)
-            );
+            assert_eq!(persisted.access, ScanAccess::Unavailable);
         }
     }
     Ok(())
 }
 
 #[test]
-fn failed_and_untagged_apple_previews_require_complete_scan() -> Result<(), String> {
+fn single_page_scan_or_open_failure_do_not_retry() -> Result<(), String> {
     for failure in [Some("preview failure"), Some("cancelled"), None] {
         let core = core();
         let mut shell = Shell::new();
@@ -1409,9 +1528,9 @@ fn failed_and_untagged_apple_previews_require_complete_scan() -> Result<(), Stri
         };
         assert!(matches!(
             preview.operation,
-            ShellOperation::AppleScan {
+            ShellOperation::AppleScanOpen {
                 permission: true,
-                preview_limit: Some(32),
+                limit: 256,
                 ..
             }
         ));
@@ -1429,19 +1548,14 @@ fn failed_and_untagged_apple_previews_require_complete_scan() -> Result<(), Stri
         let next = core
             .resolve(preview, response)
             .map_err(|error| error.to_string())?;
-        assert!(
-            matches!(next.as_slice(), [Effect::Io(full)] if matches!(full.operation,
-            ShellOperation::AppleScan { permission: false, preview_limit: None, .. }))
-        );
-        assert!(!core.view().apple_scan_preview);
-        assert!(core.view().photos.is_empty());
+        assert!(!core.view().apple_scan_active);
+        assert!(!next.iter().any(|effect| matches!(effect, Effect::Io(io) if matches!(io.operation, ShellOperation::AppleScanOpen{..}))));
         shell.drain(&core, next)?;
-        assert!(core.view().error.is_none());
-        assert!(core.view().can_transfer);
-        assert!(
+        assert_eq!(
             core.view()
                 .ordinary_content_keys
-                .contains(&shell.source.assets[0].key)
+                .contains(&shell.source.assets[0].key),
+            failure.is_none()
         );
     }
     Ok(())
@@ -2842,7 +2956,7 @@ fn refresh_probe() -> Result<(), Box<dyn std::error::Error>> {
     let mut files = 0;
     while let Some(Effect::Io(mut req)) = pending.pop_front() {
         let value = match &req.operation {
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
+            ShellOperation::AppleScanOpen { scope, .. } => serde_json::to_value(LibrarySnapshot {
                 provider: Provider::Apple,
                 scope: scope.clone(),
                 access: ScanAccess::Full,

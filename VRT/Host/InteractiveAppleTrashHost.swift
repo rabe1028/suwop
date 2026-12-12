@@ -94,7 +94,7 @@ import SwiftUI
             "type": .string("refresh"), "permission": .bool(false), "now": .number(1),
         ])).decode([EffectRequest].self)
         while let effect = effects.first {
-            let value: JSONValue = effect.effect["Io"]?.type == "appleScan" ?
+            let value: JSONValue = effect.effect["Io"]?.type == "appleScanOpen" ?
                 try .from(LibrarySnapshot(provider: .apple, scope: "fixture", assets: assets, access: .full)) : .null
             effects = try resolve(bridge, effect, value: value)
         }

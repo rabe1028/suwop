@@ -255,7 +255,7 @@ impl Shell {
                 Ok(Value::Null)
             }
             ShellOperation::AmazonUpload { request } => self.upload(&request),
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
+            ShellOperation::AppleScanOpen { scope, .. } => serde_json::to_value(LibrarySnapshot {
                 provider: Provider::Apple,
                 scope,
                 assets: self.apple.clone(),

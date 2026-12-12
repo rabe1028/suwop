@@ -261,10 +261,18 @@ pub(crate) fn overlay<'a>(
     rows: &'a crate::app::CatalogFixture,
 ) -> std::borrow::Cow<'a, crate::app::CatalogFixture> {
     let mut state = std::borrow::Cow::Borrowed(rows);
-    if let Some(snapshot) = model.current_apple_scan_preview() {
-        let snapshots = &mut state.to_mut().snapshots;
-        snapshots.retain(|existing| existing.provider != Provider::Apple);
-        snapshots.push(snapshot.clone());
+    if model.apple_scan_active() {
+        for snapshot in &mut state.to_mut().snapshots {
+            if snapshot.provider == Provider::Apple {
+                snapshot.access = crate::domain::ScanAccess::Limited;
+                snapshot.assets.retain(|a| {
+                    model
+                        .catalog
+                        .read(|tx| tx.can_present(&a.key, false))
+                        .unwrap_or(false)
+                });
+            }
+        }
     }
     for key in model
         .protection

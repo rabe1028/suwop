@@ -142,7 +142,7 @@ impl Native {
     }
     fn handle(&mut self, operation: ShellOperation) -> Result<Value, String> {
         match operation {
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
+            ShellOperation::AppleScanOpen { scope, .. } => serde_json::to_value(LibrarySnapshot {
                 provider: Provider::Apple,
                 scope,
                 assets: self.current.values().cloned().collect(),

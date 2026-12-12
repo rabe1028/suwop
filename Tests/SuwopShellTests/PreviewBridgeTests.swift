@@ -32,11 +32,8 @@ private func previewRuntime() async throws -> PreviewFixture {
         "type": .string("refresh"), "permission": .bool(false), "now": .number(1),
     ])).first)
     let snapshot = LibrarySnapshot(provider: .apple, scope: "fixture", assets: assets, access: .limited)
-    let fullScan = try #require(await runtime.resolve(
-        id: scan.id, value: fixtureAppleScanPreview(snapshot), error: nil
-    ).first)
     let refreshed = try await runtime.resolve(
-        id: fullScan.id,
+        id: scan.id,
         value: .from(snapshot),
         error: nil
     )

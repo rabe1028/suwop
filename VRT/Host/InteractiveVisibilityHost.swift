@@ -17,7 +17,7 @@ import SwiftUI
 
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         switch operation.type {
-        case "appleScan":
+        case "appleScanOpen":
             var fresh = asset
             fresh.appleVisibility = hidden ? .hidden : .visible
             return try .from(LibrarySnapshot(

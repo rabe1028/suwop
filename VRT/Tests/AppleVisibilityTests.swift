@@ -26,7 +26,7 @@ import XCTest
             return .string("/tmp/visibility")
         case "appleCurrentImage": currentImageReads += 1
             throw SuwopError("PRIVATE.jpg at /private/PRIVATE.jpg")
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: "visibility", assets: hidden ? [] : [asset], access: .full
             ))
         default: throw SuwopError("Unexpected visibility effect: \(operation.type)")

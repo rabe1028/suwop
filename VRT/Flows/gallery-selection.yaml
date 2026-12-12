@@ -30,7 +30,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "1:merged:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "1:merged:full=1"}
         - {role: button, id: photo-a, selected: false}
         - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
       none: [{role: button, id: photo-b}]
@@ -39,7 +39,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1"}
         - {role: button, id: photo-a, selected: false}
         - {role: button, id: photo-b, selected: false}
         - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
@@ -48,7 +48,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1"}
         - {role: button, id: photo-a, selected: true}
         - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
         - {role: staticText, id: fixtureFavoriteWrites, label: "0"}
@@ -57,7 +57,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1"}
         - {role: button, id: photo-b}
         - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
         - {role: staticText, id: fixtureFavoriteKeys, label: a}
@@ -67,7 +67,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1"}
         - {role: button, id: photo-a, selected: true}
         - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
         - {role: staticText, id: fixtureFavoriteWrites, label: "1"}
@@ -77,7 +77,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1"}
         - {role: button, id: photo-a, selected: true}
         - {role: button, id: photo-b, selected: false}
         - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
@@ -88,7 +88,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1"}
         - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
       none: [{role: button, id: photo-b}]
   merged-selected:
@@ -96,7 +96,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1"}
         - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
         - {role: staticText, id: fixtureFavoriteWrites, label: "2"}
   merged-favorited:
@@ -104,7 +104,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1"}
         - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
         - {role: staticText, id: fixtureFavoriteKeys, label: "a,b"}
         - {role: staticText, id: fixtureFavoriteWrites, label: "3"}
@@ -113,7 +113,7 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "4:split:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "4:split:full=1"}
         - {role: button, id: photo-a, selected: true}
         - {role: button, id: photo-b, selected: true}
         - {role: staticText, id: gallerySelectionCount, label: 2 件を選択}
@@ -122,15 +122,15 @@ states:
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "5:revoked:full=1:preview=0"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "5:revoked:full=1"}
         - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
       none: [{role: button, id: photo-a}]
   restored:
-    title: Restored access previews before the full catalog
+    title: Restored access leaves both originals unselected
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: staticText, id: fixtureNativeContentSize, value: "6:separate:full=1:preview=1"}
+        - {role: staticText, id: fixtureNativeContentSize, value: "6:separate:full=1"}
         - {role: button, id: photo-a, selected: false}
         - {role: button, id: photo-b, selected: false}
         - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}

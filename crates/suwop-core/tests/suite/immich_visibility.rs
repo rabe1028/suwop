@@ -186,7 +186,7 @@ impl Shell {
     }
     fn respond(&mut self, op: &ShellOperation) -> Result<Value, String> {
         match op {
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(
+            ShellOperation::AppleScanOpen { scope, .. } => serde_json::to_value(
                 super::fixtures::full_snapshot(Provider::Apple, scope.clone(), 1.0),
             )
             .map_err(|_| "scan".into()),

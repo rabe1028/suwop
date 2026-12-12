@@ -104,6 +104,7 @@ impl Runtime<'_> {
             }
         }
     }
+    #[cfg(test)]
     pub(super) fn store_listing(
         &self,
         snapshot: &LibrarySnapshot,

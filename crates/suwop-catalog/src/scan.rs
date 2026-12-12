@@ -25,6 +25,18 @@ pub struct ScanReport {
     pub removed: usize,
     pub finished: bool,
 }
+impl crate::ReadTx<'_> {
+    /// Limited inventories must never authorize a token fast path.
+    pub fn apple_change_token(&self, name: &str) -> Result<Option<ChangeToken>> {
+        use rusqlite::OptionalExtension;
+        Ok(self.db.query_row(
+            "SELECT change_token FROM scope WHERE provider=? AND name=? AND access=? AND change_token IS NOT NULL",
+            params![Provider::Apple as i64, name, ScanAccess::Full as i64],
+            |row| row.get(0).map(ChangeToken),
+        ).optional()?)
+    }
+}
+
 impl WriteTx<'_> {
     pub fn scope(&mut self, p: Provider, name: &str) -> Result<ScopeId> {
         let mut used = 0u64;
@@ -245,6 +257,7 @@ impl WriteTx<'_> {
                     "UPDATE scope SET change_token=? WHERE id=?",
                     params![token.0, scope],
                 )?;
+                self.set_full_access(ScopeId(scope), true)?;
             }
         }
         self.detach_confirmed_removed(scope)?;

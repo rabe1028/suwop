@@ -28,10 +28,10 @@ extension LibraryModel {
 
     var galleryPhotoCount: String? {
         guard let total = gallery?.layout?.total else { return nil }
-        if isBusy, total == 0, libraryInfo?.appleAccess == .unavailable, view?.appleScanPreview != true {
+        if isBusy, total == 0, libraryInfo?.appleAccess == .unavailable, view?.appleScanActive != true {
             return nil
         }
-        return view?.appleScanPreview == true ? "取得済みの写真・ビデオ \(total) 枚" : "\(total) 枚の写真・ビデオ"
+        return view?.appleScanActive == true ? "取得済みの写真・ビデオ \(total) 枚" : "\(total) 枚の写真・ビデオ"
     }
 
     func info(_ photo: UnifiedPhoto) -> SuwopShell.PhotoInfo? {

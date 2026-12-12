@@ -204,7 +204,7 @@ import UIKit
         if op.type == "readCredential" {
             return .string(ImmichLockedFixtureData.ordinaryAPIKey)
         }
-        if op.type == "appleScan" {
+        if op.type == "appleScanOpen" {
             return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: "returned-pair-generated",

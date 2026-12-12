@@ -255,7 +255,7 @@ impl Native {
                 serde_json::to_value([before]).map_err(|e| e.to_string())
             }
             ShellOperation::AppleMetadataBatchVerified { members } => self.apply_apple(members),
-            ShellOperation::AppleScan { scope, .. } => {
+            ShellOperation::AppleScanOpen { scope, .. } => {
                 assert_eq!(scope, "apple");
                 let input = self.input.as_ref().ok_or("missing input")?;
                 let record = self.apple_record(&normalize(input)?);

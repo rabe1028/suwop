@@ -119,7 +119,7 @@ impl Native {
                 }
                 serde_json::to_value(returned).map_err(|e| e.to_string())
             }
-            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(LibrarySnapshot {
+            ShellOperation::AppleScanOpen { scope, .. } => serde_json::to_value(LibrarySnapshot {
                 provider: Provider::Apple,
                 scope,
                 assets: vec![self.apple.clone()],

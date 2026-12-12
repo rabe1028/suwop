@@ -14,7 +14,6 @@ import UIKit
     @Published private(set) var model: LibraryModel?
     @Published private(set) var nativeContentSize = "pending"
     private(set) var fullScanCount = 0
-    private(set) var previewScanCount = 0
     private var favorites: Set<String> = []
     private var previewRevoked = false
 
@@ -91,12 +90,8 @@ import UIKit
 
     private func execute(_ operation: ShellOperation) throws -> JSONValue {
         switch operation.type {
-        case "appleScan":
-            if case .null = (operation.data ?? .null)["previewLimit"] {
-                fullScanCount += 1
-            } else {
-                previewScanCount += 1
-            }
+        case "appleScanOpen":
+            fullScanCount += 1
             return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: Self.scope,
@@ -180,12 +175,10 @@ import UIKit
             await model.untilSettled()
             guard !Task.isCancelled else { return }
             let previousScans = fixture.fullScanCount
-            let previousPreviews = fixture.previewScanCount
             fixture.change(inventory)
             await model.untilSettled()
             let fullScans = fixture.fullScanCount - previousScans
-            let previews = fixture.previewScanCount - previousPreviews
-            let details = "\(receipt):full=\(fullScans):preview=\(previews)"
+            let details = "\(receipt):full=\(fullScans)"
             guard !Task.isCancelled, model.errorMessage == nil, fullScans == 1 else {
                 selectionTransitionReceipt = "failed:\(details)"
                 return

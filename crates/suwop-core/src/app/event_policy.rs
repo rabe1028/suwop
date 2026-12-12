@@ -124,7 +124,7 @@ impl Event {
             | Self::EndOrganizationBrowse
             | Self::AppleChanged
             | Self::FetchProgress { .. }
-            | Self::AppleScanPreview { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
+            | Self::AppleScanProgress { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
             Self::SceneChanged { subsystem, .. } => match subsystem {
                 SceneSubsystem::Protected => EventPolicy {
                     invalidates_locked_surface: false,

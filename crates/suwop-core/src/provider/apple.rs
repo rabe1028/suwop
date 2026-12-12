@@ -5,15 +5,12 @@ use serde_json::Value;
 use super::{
     AlbumCreator, AlbumEditor, AlbumReader, CatalogListing, CreatedCopies, DeletionOutcome,
     ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io, ListRequest, ListResult,
-    Listing, ListingRange, OriginalExport, OriginalImport, ReadIo, SourceDeletion,
-    authorize_import, submit_deletion,
+    OriginalExport, OriginalImport, ReadIo, SourceDeletion, authorize_import, submit_deletion,
 };
 use crate::{
     albums::{AlbumEdit, AlbumKey, AlbumSnapshot, StoredAlbum},
     app::{ShellFailure, ShellOperation, io as shell, io_with_failure},
-    domain::{
-        AssetKey, LibrarySnapshot, ScanAccess, StoredAsset, TransferBundle, apple_import_plan,
-    },
+    domain::{AssetKey, StoredAsset, TransferBundle, apple_import_plan},
     transfer_lifecycle::DeletionAttempt,
 };
 
@@ -27,11 +24,6 @@ impl AppleBackend {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct AppleScanPreviewReply {
-    preview: LibrarySnapshot,
-}
-
 impl CatalogListing for AppleBackend {
     fn list<'a>(
         &'a self,
@@ -39,32 +31,13 @@ impl CatalogListing for AppleBackend {
         request: ListRequest,
     ) -> Io<'a, ListResult, ShellFailure> {
         Box::pin(async move {
-            let operation = ShellOperation::AppleScan {
+            let operation = ShellOperation::AppleScanOpen {
                 scope: self.scope.clone(),
                 permission: request.permission,
-                preview_limit: request.preview_limit,
+                limit: super::APPLE_PAGE,
             };
-            if request.preview_limit.is_some() {
-                let reply: Option<AppleScanPreviewReply> =
-                    io_with_failure(io.ctx(), operation).await?;
-                return Ok(reply.map_or(ListResult::Deferred, |reply| {
-                    ListResult::Preview(reply.preview)
-                }));
-            }
-            let snapshot: Option<LibrarySnapshot> = io_with_failure(io.ctx(), operation).await?;
-            let Some(snapshot) = snapshot else {
-                return Ok(ListResult::Deferred);
-            };
-            let range = if snapshot.access == ScanAccess::Full {
-                ListingRange::WholeLibrary
-            } else {
-                ListingRange::Selection
-            };
-            Ok(ListResult::Complete(Listing {
-                snapshot,
-                range,
-                warning: None,
-            }))
+            let first: Option<super::ApplePage> = io_with_failure(io.ctx(), operation).await?;
+            Ok(first.map_or(ListResult::Deferred, ListResult::Apple))
         })
     }
 }

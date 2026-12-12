@@ -24,6 +24,7 @@ import SwiftUI
 private struct LibrarySceneRoot: View {
     @ObservedObject var model: LibraryModel
     @Environment(\.scenePhase) private var phase
+    @State private var wasBackgrounded = false
     @State private var sceneID = UUID().uuidString
 
     var body: some View {
@@ -33,7 +34,10 @@ private struct LibrarySceneRoot: View {
             .task { model.start() }
             .onChange(of: phase, initial: true) { _, phase in
                 if phase == .active {
-                    model.sceneBecameActive()
+                    model.sceneBecameActive(returningFromBackground: wasBackgrounded)
+                    wasBackgrounded = false
+                } else if phase == .background {
+                    wasBackgrounded = true
                 }
                 model.semanticSearch?.scene(id: sceneID, active: phase == .active)
                 registerRuntimeScene()

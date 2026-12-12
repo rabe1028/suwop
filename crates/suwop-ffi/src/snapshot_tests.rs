@@ -235,7 +235,7 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
 }
 
 #[test]
-fn update_effects_still_record_bulk_replies() -> Result<(), String> {
+fn update_effects_still_record_scan_replies() -> Result<(), String> {
     let handle = install(Model::default())?;
     call(handle, 0, r#"{"type":"initialize","scope":"apple"}"#)?;
     let effects = parse(&call(
@@ -250,10 +250,10 @@ fn update_effects_still_record_bulk_replies() -> Result<(), String> {
             .flatten()
             .any(|effect| effect["effect"]["Io"]["type"] == kind)
     };
-    let recorded = with_runtime(handle, |runtime| Ok(runtime.bulk_replies.clone()))
+    let recorded = with_runtime(handle, |runtime| Ok(runtime.scan_replies.clone()))
         .map_err(CallFailure::into_message)?;
-    assert!(issued("appleScan"), "refresh must issue the bulk scan");
-    assert!(!recorded.is_empty(), "bulk reply ids must be remembered");
+    assert!(issued("appleScanOpen"), "refresh must issue a bounded scan");
+    assert!(!recorded.is_empty(), "scan reply ids must be remembered");
     let mut expected = BTreeSet::new();
     input_limits::remember_replies(&mut expected, &effects["value"]);
     assert_eq!(recorded, expected);

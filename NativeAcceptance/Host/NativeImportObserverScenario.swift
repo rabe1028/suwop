@@ -110,13 +110,13 @@ import SuwopShell
         let insertions = ImportInsertionObserver { [weak self] ids in self?.inserted.formUnion(ids) }
         self.observer = observer
         self.insertions = insertions
-        PHPhotoLibrary.shared().register(observer)
+        PHPhotoLibrary.shared().register(observer as PHPhotoLibraryPersistentChangesObserver)
         PHPhotoLibrary.shared().register(insertions)
     }
 
     private func unregister() {
         if let observer {
-            PHPhotoLibrary.shared().unregisterChangeObserver(observer)
+            PHPhotoLibrary.shared().unregisterPersistentChangesObserver(observer)
         }
         if let insertions {
             PHPhotoLibrary.shared().unregisterChangeObserver(insertions)
@@ -154,7 +154,7 @@ import SuwopShell
 
     private func fence(_ operation: ShellOperation) throws {
         let allowed: Set = [
-            "appleScan",
+            "appleChanges", "appleScanOpen", "appleScanNext", "appleScanClose",
             "workspace", "cleanup", "hashFile", "resolveImportResource", "releaseImportStaging",
             "appleImportStaged", "appleImportReadback",
         ]

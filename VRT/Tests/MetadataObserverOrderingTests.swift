@@ -65,7 +65,7 @@ import XCTest
 
     private func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         switch operation.type {
-        case "appleScan":
+        case "appleScanOpen":
             return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: "observer-generated",

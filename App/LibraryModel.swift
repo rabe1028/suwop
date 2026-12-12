@@ -182,16 +182,18 @@ import SwiftUI
         configureImageCaches()
     }
 
-    /// PhotoKit notifications may be delayed while the app is suspended. Check
-    /// permission before foreground interaction can reuse an earlier presentation.
-    func sceneBecameActive() {
+    /// PhotoKit notifications may be delayed during suspension.
+    func sceneBecameActive(returningFromBackground: Bool = false) {
         let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        reconcileAppleAuthorization(current)
+        if returningFromBackground, started, current == .authorized, current == appleAuthorization {
+            photoLibraryChanged(assetsChanged: true, authorization: current)
+        } else {
+            reconcileAppleAuthorization(current)
+        }
         photoObservation?.synchronize(for: current)
     }
 
-    /// The value is supplied separately so acceptance can exercise transitions
-    /// without changing the host or the user's Photos authorization.
+    /// Acceptance supplies transitions without changing Photos authorization.
     func reconcileAppleAuthorization(_ current: PHAuthorizationStatus) {
         guard started else {
             // The initial scene callback can precede .task/start(). No content
@@ -199,8 +201,7 @@ import SwiftUI
             appleAuthorization = current
             return
         }
-        // Limited membership can change while suspended without changing this
-        // enum or delivering PHChange before foreground interaction resumes.
+        // Limited membership can change without a PHChange or an authorization transition.
         guard current == .limited || current != appleAuthorization || !appleAuthorizationBarriers.isEmpty
         else { return }
         photoLibraryChanged(assetsChanged: true, authorization: current)
@@ -460,7 +461,7 @@ private extension LibraryModel {
         executeEffect = { [weak self] operation, context in
             guard let context else { throw CancellationError() }
             defer {
-                if operation.type == "appleScan", let self {
+                if operation.type == "appleScanOpen", let self {
                     self.appleAuthorization = self.photoObservation?
                         .synchronizeAfterScan(previousAuthorization: self.appleAuthorization)
                         ?? self.appleAuthorization

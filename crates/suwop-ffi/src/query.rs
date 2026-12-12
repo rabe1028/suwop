@@ -390,7 +390,7 @@ mod tests {
         while let Some(effect) = effects.pop() {
             let op = &effect["effect"]["Io"];
             let reply = match op["type"].as_str() {
-                Some("appleScan") => json!(snapshot),
+                Some("appleScanOpen") => json!(snapshot),
                 Some("persist") => Value::Null,
                 _ => return Err("unexpected effect".into()),
             };

@@ -179,7 +179,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
                 case "removeCredential":
                     try credentials.removeValue(forKey: data["account"].decode(String.self))
                     return .null
-                case "http", "appleScan":
+                case "http", "appleScanOpen":
                     return try await fixture.execute(operation, context: context)
                 default:
                     throw SuwopError("Unexpected synthetic account effect: \(operation.type)")

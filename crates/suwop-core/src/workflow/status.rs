@@ -156,7 +156,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::ImmichVisibilityPrepared { .. }
         | Event::ImmichVisibilityFinished { .. }
         | Event::FetchProgress { .. }
-        | Event::AppleScanPreview { .. }
+        | Event::AppleScanProgress { .. }
         | Event::Progress { .. }
         | Event::Finished { .. } => "操作を確認中…",
     }

@@ -136,7 +136,7 @@ public enum AppleShellRoute: Hashable, Sendable {
     }
 
     public enum Photo: Hashable, Sendable {
-        case appleScan
+        case appleChanges, appleScanOpen, appleScanNext, appleScanClose
         case library(PhotoLibrary)
         case appleCurrentImage
         case appleCurrentMedia
@@ -247,7 +247,10 @@ public extension ShellOperation.Kind {
         case .copyFile: .file(.copyFile)
         case .shareFiles: .file(.shareFiles)
         case .playMedia: .file(.playMedia)
-        case .appleScan: .photo(.appleScan)
+        case .appleChanges: .photo(.appleChanges)
+        case .appleScanOpen: .photo(.appleScanOpen)
+        case .appleScanNext: .photo(.appleScanNext)
+        case .appleScanClose: .photo(.appleScanClose)
         case .appleExport: .photo(.library(.appleExport))
         case .appleImport: .photo(.library(.appleImport))
         case .appleTrash: .photo(.library(.appleTrash))

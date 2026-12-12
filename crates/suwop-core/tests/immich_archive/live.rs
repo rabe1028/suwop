@@ -788,7 +788,7 @@ impl ArchiveShell<'_> {
                 );
                 Ok(json!(true))
             }
-            ShellOperation::AppleScan { scope, .. } => {
+            ShellOperation::AppleScanOpen { scope, .. } => {
                 serde_json::to_value(full_snapshot(Provider::Apple, scope.clone(), now()?))
                     .map_err(|_| "scan".into())
             }

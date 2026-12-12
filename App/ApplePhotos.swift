@@ -33,6 +33,7 @@ private struct PhotoImageRequestCanceller: @unchecked Sendable {
 @MainActor final class ApplePhotosStore {
     let provider: Provider = .apple
     let scope: String
+    let scans = AppleScanCursor()
     private let imageManager = PHCachingImageManager()
     #if SUWOP_NATIVE_ACCEPTANCE
         var checkpointAfterFirstScanAsset: (@Sendable (AssetKey) async throws -> Void)?
@@ -43,77 +44,40 @@ private struct PhotoImageRequestCanceller: @unchecked Sendable {
 }
 
 extension ApplePhotosStore {
-    func scan() async throws -> LibrarySnapshot {
-        try await scan(authorization: PHPhotoLibrary.authorizationStatus(for: .readWrite), fetchLimit: nil)
-    }
+    #if SUWOP_NATIVE_ACCEPTANCE
+        func scan() async throws -> LibrarySnapshot {
+            let reply = try await scanForRefresh(requestPermission: false, limit: 256, firstPage: 256)
+            if case let .string(id) = reply["scan"] {
+                try await scans.close(id)
+                throw SuwopError("Native fixture exceeded one page.")
+            }
+            return try reply.decode(LibrarySnapshot.self)
+        }
+    #endif
 
-    func scanForRefresh(requestPermission: Bool, previewLimit: Int?) async throws -> LibrarySnapshot? {
+    func scanForRefresh(requestPermission: Bool, limit: Int, firstPage: Int = 32) async throws -> JSONValue {
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if Self.shouldDeferScan(authorization: status, requestPermission: requestPermission) {
-            return nil
+            return .null
         }
         if status == .notDetermined {
             status = await withCheckedContinuation { continuation in
                 PHPhotoLibrary.requestAuthorization(for: .readWrite) { @Sendable in continuation.resume(returning: $0) }
             }
         }
-        return try await scan(authorization: status, fetchLimit: previewLimit)
+        let checkpoint: (@Sendable (AssetKey) async throws -> Void)?
+        #if SUWOP_NATIVE_ACCEPTANCE
+            checkpoint = checkpointAfterFirstScanAsset
+        #else
+            checkpoint = nil
+        #endif
+        return try await scans.open(
+            scope: scope, status: status, limit: min(firstPage, limit), checkpoint: checkpoint
+        )
     }
 
     static func shouldDeferScan(authorization: PHAuthorizationStatus, requestPermission: Bool) -> Bool {
         authorization == .notDetermined && !requestPermission
-    }
-
-    private func scan(authorization: PHAuthorizationStatus, fetchLimit: Int?) async throws -> LibrarySnapshot {
-        guard authorization == .authorized || authorization == .limited else {
-            throw SuwopError("Apple Photos の読み取り権限がありません。設定から写真へのアクセスを許可してください。")
-        }
-        let fullAccess = authorization == .authorized && fetchLimit == nil
-        let scope = scope
-        #if SUWOP_NATIVE_ACCEPTANCE
-            let checkpoint = fetchLimit == nil ? checkpointAfterFirstScanAsset : nil
-        #endif
-        let worker = Task.detached(priority: .userInitiated) {
-            let options = PHFetchOptions()
-            options.predicate = NSPredicate(
-                format: "mediaType == %d OR mediaType == %d",
-                PHAssetMediaType.image.rawValue,
-                PHAssetMediaType.video.rawValue
-            )
-            options.includeHiddenAssets = false
-            options.includeAllBurstAssets = true
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            options.fetchLimit = fetchLimit ?? 0
-            let assets = PHAsset.fetchAssets(with: options)
-            var records: [StoredAsset] = []
-            records.reserveCapacity(assets.count)
-            for i in 0 ..< assets.count {
-                try Task.checkCancellation()
-                let native = assets.object(at: i)
-                let record = try Self.describe(native, scope: scope, fullAccess: fullAccess)
-                records.append(record)
-                #if SUWOP_NATIVE_ACCEPTANCE
-                    if i == 0, let checkpoint {
-                        try await checkpoint(record.key)
-                    }
-                #endif
-            }
-            return records
-        }
-        let records = try await withTaskCancellationHandler {
-            try await worker.value
-        } onCancel: { worker.cancel() }
-        try Task.checkCancellation()
-        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == authorization else {
-            throw CancellationError()
-        }
-        return LibrarySnapshot(
-            provider: .apple,
-            scope: scope,
-            assets: records,
-            access: fullAccess ? .full : .limited,
-            scannedAt: Date()
-        )
     }
 }
 

@@ -64,19 +64,27 @@ import UIKit
         let refresh = try bridge.call(0, input: .object([
             "type": .string("refresh"), "permission": .bool(false), "now": .number(1_751_846_400),
         ])).decode([EffectRequest].self)
-        let scan = try request(refresh, named: "appleScan")
-        let preview = LibrarySnapshot(
-            provider: .apple,
-            scope: "vrt",
-            assets: Array(assets.prefix(32)),
-            access: .limited
-        )
-        let previewEffects = try resolve(bridge, request: scan, value: .object(["preview": .from(preview)]))
-        guard let fullScan = previewEffects.first else {
-            throw SuwopError("Snapshot fixture expected a full scan after the preview")
+        let scan = try request(refresh, named: "appleScanOpen")
+        let first = LibrarySnapshot(provider: .apple, scope: "vrt", assets: Array(assets.prefix(256)), access: .full)
+        guard case var .object(fields) = try JSONValue.from(first) else { throw CancellationError() }
+        var offset = first.assets.count
+        if offset < assets.count {
+            fields["scan"] = .string("vrt")
         }
-        let full = LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)
-        guard try resolve(bridge, request: fullScan, value: .from(full)).isEmpty else { throw CancellationError() }
+        var effects = try resolve(bridge, request: scan, value: .object(fields))
+        while offset < assets.count {
+            let next = try request(effects, named: "appleScanNext")
+            let batch = Array(assets.dropFirst(offset).prefix(256))
+            offset += batch.count
+            effects = try resolve(bridge, request: next, value: .object([
+                "assets": .from(batch), "done": .bool(offset == assets.count),
+            ]))
+        }
+        if !effects.isEmpty {
+            let close = try request(effects, named: "appleScanClose")
+            effects = try resolve(bridge, request: close, value: .null)
+        }
+        guard effects.isEmpty else { throw CancellationError() }
     }
 
     private static func refreshAlbums(_ bridge: CoreBridge, albums items: [StoredAlbum], cachedAlbums: Bool) throws {

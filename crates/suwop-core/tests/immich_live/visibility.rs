@@ -387,7 +387,7 @@ impl LiveVisibilityShell<'_> {
                 self.confirmations += 1;
                 Ok(json!(true))
             }
-            ShellOperation::AppleScan { scope, .. } => {
+            ShellOperation::AppleScanOpen { scope, .. } => {
                 serde_json::to_value(full_snapshot(Provider::Apple, scope.clone(), scan_now()?))
                     .map_err(|_| "scan encode".into())
             }

@@ -94,11 +94,8 @@ private struct UploadRecoveryABI {
         switch operation.type {
         case "randomId": return .string("33333333-3333-4333-8333-333333333333")
         case "saveCredential": return .null
-        case "appleScan":
+        case "appleScanOpen":
             let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [uploadFixture()], access: .full)
-            if let limit = try (operation.data ?? .null)["previewLimit"].decode(Int?.self) {
-                return try fixtureAppleScanPreview(snapshot, limit: limit)
-            }
             return try .from(snapshot)
         case "readCredential": return .string("fixture")
         case "workspace": return .string("/tmp/upload-recovery")

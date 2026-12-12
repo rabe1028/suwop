@@ -139,7 +139,11 @@ private final class ArchiveABI {
         switch operation.type {
         case "saveCredential": return .null
         case "readCredential": return .string("ordinary-archive-api-key")
-        case "appleScan": return try .from(LibrarySnapshot(provider: .apple, scope: "archive-library", access: .full))
+        case "appleScanOpen": return try .from(LibrarySnapshot(
+                provider: .apple,
+                scope: "archive-library",
+                access: .full
+            ))
         case "capturePrivateMediaKey", "drainCapturedPrivateMedia":
             return try capturedMedia(operation.type, data: data)
         case "quiesceImmichLockedMedia": return try acknowledgeLiveQuiescence(operation)

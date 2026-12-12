@@ -106,7 +106,7 @@ import SwiftUI
     ) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "appleScan": return .null
+        case "appleScanOpen": return .null
         case "http":
             let request = try data.decode(HttpRequest.self)
             guard request.url.hasPrefix(endpoint + "/"),

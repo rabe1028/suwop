@@ -140,7 +140,7 @@ private actor PhotoScanStopGate {
         let workerCancelled = await gate.cancelled
         guard let savedScanTime = saved.scannedAt else { throw SuwopError("The saved scan has no completion time.") }
         try requireAuthorizationEvidence(
-            status == .authorized && !view.appleScanPreview,
+            status == .authorized && !view.appleScanActive,
             "Expected Full OS permission and no temporary Apple scan preview at \(stage)."
         )
         return Sample(

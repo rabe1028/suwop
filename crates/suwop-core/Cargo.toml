@@ -29,6 +29,8 @@ sha1.workspace = true
 ureq = { version = "3", features = ["json"] }
 
 [features]
+# Opt in only for the PhotoKit validation lane until #267 has device evidence.
+apple-history = []
 test-support = ["suwop-catalog/test-support"]
 typegen = ["crux_core/typegen"]
 swift-schema = ["dep:schemars", "suwop-catalog/swift-schema"]

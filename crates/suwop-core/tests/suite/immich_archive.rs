@@ -231,7 +231,7 @@ impl Shell {
                 }
                 Ok(json!(self.confirm))
             }
-            ShellOperation::AppleScan { scope, .. } => Ok(
+            ShellOperation::AppleScanOpen { scope, .. } => Ok(
                 json!({"provider":"apple","scope":scope,"access":"full","assets":[],"scannedAt":1}),
             ),
             ShellOperation::Http(request) => self.respond_http(c, request),

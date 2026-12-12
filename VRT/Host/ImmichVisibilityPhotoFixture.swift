@@ -200,7 +200,7 @@ import SuwopShell
             confirmationRequests += 1
             return try await shell.execute(operation, context: context)
         case "http": return try await executeHTTP(operation, context: context)
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple, scope: journal.appleScope, assets: appleAssets, access: .full
             ))
         default: return try await shell.execute(operation, context: context)

@@ -54,7 +54,7 @@ import SuwopShell
         var requests = try await runtime.update(.object(LibraryModel.refreshEvent(requestPermission: false)))
         while !requests.isEmpty {
             let request = requests.removeFirst()
-            guard request.effect["Io"]?.type == "appleScan" else { throw CancellationError() }
+            guard request.effect["Io"]?.type == "appleScanOpen" else { throw CancellationError() }
             requests += try await runtime.resolve(request, value: .from(snapshot), error: nil)
         }
         if try await runtime.view().error != nil {

@@ -1,6 +1,6 @@
 use crate::session::STORAGE_ERROR;
 use crate::{
-    app::{AppleScanPreview, Context, Event, ShellFailure, ShellOperation, WorkflowKind, io},
+    app::{Context, Event, ShellFailure, ShellOperation, WorkflowKind, io},
     domain::{
         AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferIntent, TransferPhase, TransferReceipt,
@@ -8,8 +8,8 @@ use crate::{
     immich::{Asset, Session},
     provider::{
         Ability, AmazonBackend, AppleBackend, CatalogListing, CreatedCopies, DeletionOutcome,
-        ExportRequest, ImmichBackend, ImportRequest, ListRequest, ListResult, Listing,
-        OriginalImport, ReadIo, Registry,
+        ExportRequest, ImmichBackend, ImportRequest, ListRequest, ListResult, OriginalImport,
+        ReadIo, Registry,
     },
     transfer_lifecycle::{DeletionAuthority, LifecycleEffect, LifecycleEvent},
     transport::OrdinarySessionGuard,
@@ -20,6 +20,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 mod albums;
 mod amazon;
+mod apple_scan;
 mod apple_trash;
 mod apple_visibility;
 mod collections;
@@ -76,12 +77,6 @@ pub struct Outcome {
 enum RefreshStatus {
     Pending,
     Committed,
-}
-struct StagedPreview {
-    scope: suwop_catalog::ScopeId,
-    scan: suwop_catalog::ScanId,
-    previous: Vec<StoredAsset>,
-    added: Vec<AssetKey>,
 }
 struct Runtime<'a> {
     roster: roster::Roster,
@@ -753,132 +748,6 @@ impl Runtime<'_> {
             self.workspace.as_deref().ok_or("作業領域がありません。")?
         ))
     }
-    fn stage_preview(&self, snapshot: &LibrarySnapshot) -> Result<StagedPreview, String> {
-        Ok(self
-            .catalog
-            .write(|tx| {
-                let scope = tx.scope(Provider::Apple, &snapshot.scope)?;
-                let scan = tx.begin_scan(scope)?;
-                let mut previous = Vec::new();
-                let mut added = Vec::new();
-                for asset in &snapshot.assets {
-                    if let Some(old) = tx.read().asset(&asset.key)? {
-                        previous.push(old);
-                    } else {
-                        added.push(asset.key.clone());
-                    }
-                }
-                tx.scan_batch(scan, &snapshot.assets, &[])?;
-                Ok(StagedPreview {
-                    scope,
-                    scan,
-                    previous,
-                    added,
-                })
-            })
-            .map_err(|_| STORAGE_ERROR)?
-            .value)
-    }
-    async fn list_apple(
-        &self,
-        permission: bool,
-        now: f64,
-        preview_limit: Option<u32>,
-    ) -> Result<Option<Listing>, String> {
-        let registry = self.registry();
-        let apple = registry
-            .listing(Provider::Apple)
-            .ok_or_else(|| registry.missing(Provider::Apple, Ability::Listing))?;
-        let first = apple
-            .list(
-                self.read_io(),
-                ListRequest {
-                    permission,
-                    preview_limit,
-                    now,
-                },
-            )
-            .await;
-        let mut staged = None;
-        match first {
-            Ok(ListResult::Complete(listing)) => return Ok(Some(listing)),
-            Ok(ListResult::Deferred) => return Ok(None),
-            Ok(ListResult::Amazon(_) | ListResult::Immich(_)) => return Err(STORAGE_ERROR.into()),
-            Err(error @ ShellFailure::Cancelled) => return Err(error.into()),
-            Err(error @ ShellFailure::Failed(_)) if preview_limit.is_none() => {
-                return Err(error.into());
-            }
-            Err(ShellFailure::Failed(_)) => {}
-            Ok(ListResult::Preview(mut snapshot)) => {
-                if self.read_io().check_apple().is_err() {
-                    return Ok(None);
-                }
-                self.check_content_generation(&[])?;
-                if preview_limit.is_some_and(|limit| snapshot.assets.len() <= limit as usize)
-                    && snapshot.provider == Provider::Apple
-                    && snapshot.scope == self.roster.apple_scope
-                    && snapshot.assets.iter().all(|asset| {
-                        asset.key.provider == Provider::Apple && asset.key.scope == snapshot.scope
-                    })
-                    && matches!(snapshot.access, ScanAccess::Full | ScanAccess::Limited)
-                {
-                    snapshot.access = ScanAccess::Limited;
-                    staged = Some(self.stage_preview(&snapshot)?);
-                    self.ctx.send_event(Event::AppleScanPreview {
-                        preview: Some(AppleScanPreview {
-                            snapshot,
-                            apple_generation: self.started_generation,
-                            ordinary_generation: self.started_ordinary_generation,
-                        }),
-                    });
-                }
-            }
-        }
-        if staged.is_none() && self.read_io().check_apple().is_err() {
-            return Ok(None);
-        }
-        self.ctx.send_event(Event::FetchProgress {
-            status: "Apple Photos の一覧を引き続き確認中…".into(),
-        });
-        // An unavailable or failed preview can still be followed by a normal
-        // scan. Only the first effect may ask the user for access.
-        let result = apple
-            .list(
-                self.read_io(),
-                ListRequest {
-                    permission: false,
-                    preview_limit: None,
-                    now,
-                },
-            )
-            .await;
-        if let Some(StagedPreview {
-            scope,
-            scan,
-            previous,
-            added,
-        }) = staged
-        {
-            self.catalog
-                .write(|tx| {
-                    tx.cancel_scan(scan)?;
-                    tx.remove_assets(&added)?;
-                    tx.upsert_assets(scope, &previous, suwop_catalog::Upsert::Verified)?;
-                    Ok(())
-                })
-                .map_err(|_| STORAGE_ERROR)?;
-        }
-        self.ctx
-            .send_event(Event::AppleScanPreview { preview: None });
-        match result {
-            Ok(ListResult::Complete(listing)) => Ok(Some(listing)),
-            Ok(ListResult::Deferred) => Ok(None),
-            Ok(ListResult::Preview(_) | ListResult::Amazon(_) | ListResult::Immich(_)) => {
-                Err("Apple Photos の一覧を完了できませんでした。".into())
-            }
-            Err(error) => Err(error.into()),
-        }
-    }
     async fn refresh(&mut self, permission: bool, now: f64) -> Result<(), String> {
         self.check_content_generation(&[])?;
         self.begin_refresh()?;
@@ -886,55 +755,9 @@ impl Runtime<'_> {
         self.ctx.send_event(Event::FetchProgress {
             status: "Apple Photos の一覧を確認中…".into(),
         });
-        let needs_preview = self
-            .access
-            .access(Provider::Apple, &self.roster.apple_scope)
-            == ScanAccess::Unavailable;
-        match self
-            .list_apple(permission, now, needs_preview.then_some(32))
-            .await
-        {
-            Ok(Some(listing)) if self.read_io().check_apple().is_ok() => {
-                let (mut snapshot, _) = listing.into_snapshot();
-                // Reuse hashes only for the exact same revision and resource inventory.
-                for asset in &mut snapshot.assets {
-                    if let Some(old) = self
-                        .catalog
-                        .read(|tx| tx.asset(&asset.key))
-                        .map_err(|_| crate::session::STORAGE_ERROR)?
-                        .filter(|old| old.revision == asset.revision)
-                    {
-                        for resource in &mut asset.resources {
-                            if let Some(cached) = old.resources.iter().find(|r| {
-                                r.id == resource.id
-                                    && r.name == resource.name
-                                    && r.role == resource.role
-                            }) {
-                                resource.sha1.clone_from(&cached.sha1);
-                                resource.bytes = cached.bytes;
-                            }
-                        }
-                    }
-                }
-                if snapshot.provider != Provider::Apple || snapshot.scope != self.roster.apple_scope
-                {
-                    return Err(crate::session::STORAGE_ERROR.into());
-                }
-                if snapshot.access == ScanAccess::Unavailable {
-                    self.invalidate(Provider::Apple);
-                } else {
-                    self.replace(&snapshot, now)?;
-                }
-                if needs_preview {
-                    self.check_content_generation(&[])?;
-                    self.progress("Apple Photos の一覧を取得しました。");
-                }
-            }
-            Ok(_) => self.invalidate(Provider::Apple),
-            Err(e) => {
-                self.invalidate(Provider::Apple);
-                errors.push(e);
-            }
+        if let Err(error) = self.stream_apple(permission, now).await {
+            self.invalidate(Provider::Apple);
+            errors.push(error);
         }
         if self.roster.connection.is_some()
             || self.session.is_some()
@@ -1037,7 +860,6 @@ impl Runtime<'_> {
                 self.read_io(),
                 ListRequest {
                     permission: false,
-                    preview_limit: None,
                     now,
                 },
             )
@@ -1392,6 +1214,7 @@ impl Runtime<'_> {
         crate::immich::check_status(response.status)?;
         Ok(response.body)
     }
+    #[cfg(test)]
     fn replace(&mut self, snapshot: &LibrarySnapshot, now: f64) -> Result<(), String> {
         self.check_content_generation(&[])?;
         if snapshot.access != ScanAccess::Unavailable {

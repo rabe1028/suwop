@@ -103,7 +103,7 @@ impl<'a> Shell<'a> {
                 for id in revoked_ids { if let Some(stage) = self.stages.remove(&id) { std::fs::remove_file(stage.path).map_err(|_| "stage generation release")?; self.released.push(id); } }
                 Ok(Value::Null)
             }
-            ShellOperation::AppleScan { scope, .. } => {
+            ShellOperation::AppleScanOpen { scope, .. } => {
                 serde_json::to_value(full_snapshot(
                     Provider::Apple, scope.clone(), crate::visibility::scan_now()?,
                 ))

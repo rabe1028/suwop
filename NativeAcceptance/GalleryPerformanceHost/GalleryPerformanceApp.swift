@@ -116,9 +116,7 @@ import SwiftUI
     private func catalogScenario(_ store: URL, count: Int, scenario: String) async throws {
         let rasters = GalleryPerformanceRasters()
         if scenario == "ui" || scenario == "scan" {
-            scan = try await Task.detached {
-                try autoreleasepool { try GalleryPerformanceScan(count: count) }
-            }.value
+            scan = GalleryPerformanceScan(count: count)
         }
         report.fixtureEnd = ProcessInfo.processInfo.systemUptime
         report.scenarioStart = ProcessInfo.processInfo.systemUptime
@@ -314,14 +312,21 @@ import SwiftUI
             favoriteAsset = nil
             asset.isFavorite = try data["value"].decode(Bool.self)
             return try .from([asset])
-        case "appleScan":
-            guard let scan else { throw SuwopError("Unexpected repeat scan") }
-            if case .number = (operation.data ?? .null)["previewLimit"] {
-                return scan.preview
+        case "appleScanOpen", "appleScanNext":
+            let first = operation.type == "appleScanOpen"
+            if first {
+                report.marks["fullScan"] = try GalleryMark()
             }
-            report.marks["fullScan"] = try GalleryMark()
-            self.scan = nil
-            return scan.full
+            guard let page = try scan?.page(first: first, limit: data["limit"].decode(Int.self)) else {
+                throw SuwopError("Unexpected repeat scan")
+            }
+            if first, case .null = page["scan"] {
+                scan = nil
+            }
+            return page
+        case "appleScanClose":
+            scan = nil
+            return .null
         default: throw SuwopError("Unexpected benchmark effect")
         }
     }

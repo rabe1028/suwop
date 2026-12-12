@@ -20,8 +20,8 @@ use crate::{
     amazon::UploadRecord,
     app::{Context, ShellFailure},
     domain::{
-        AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
-        TransferReceipt, allow_deletion,
+        AssetKey, LibrarySnapshot, Provider, StoredAsset, TransferBundle, TransferReceipt,
+        allow_deletion,
     },
     immich::{PendingUpload, UploadIntent},
     metadata::MetadataChange,
@@ -159,46 +159,28 @@ impl<'a> ReadIo<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ListingRange {
-    /// The whole account. Only a complete one can establish absence.
-    WholeLibrary,
-    /// A user-granted subset, such as limited Photos access.
-    Selection,
+/// The first bounded page can also finish a small library in one round trip.
+#[derive(serde::Deserialize)]
+pub(crate) struct ApplePage {
+    #[serde(flatten)]
+    pub page: LibrarySnapshot,
+    pub scan: Option<String>,
+    pub token: Option<String>,
 }
 
-#[derive(Debug)]
-pub(crate) struct Listing {
-    pub snapshot: LibrarySnapshot,
-    pub range: ListingRange,
-    /// A partial result that is still worth publishing.
-    pub warning: Option<String>,
-}
-
-impl Listing {
-    /// A subset never becomes a full inventory.
-    pub(crate) fn into_snapshot(self) -> (LibrarySnapshot, Option<String>) {
-        let mut snapshot = self.snapshot;
-        if self.range != ListingRange::WholeLibrary && snapshot.access == ScanAccess::Full {
-            snapshot.access = ScanAccess::Limited;
-        }
-        (snapshot, self.warning)
-    }
-}
+pub(crate) const APPLE_PAGE: u32 = 256;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ListRequest {
     /// The native adapter may ask the user for access.
     pub permission: bool,
-    pub preview_limit: Option<u32>,
     pub now: f64,
 }
 
 pub(crate) enum ListResult {
     Immich(crate::immich::ListingPages),
     Amazon(amazon::Pages),
-    Complete(Listing),
-    Preview(LibrarySnapshot),
+    Apple(ApplePage),
     Deferred,
 }
 

@@ -10,7 +10,7 @@ import XCTest
     func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "appleScan":
+        case "appleScanOpen":
             if !held {
                 held = true
                 await withCheckedContinuation { firstScan = $0 }

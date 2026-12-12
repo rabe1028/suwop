@@ -40,7 +40,7 @@ import UIKit
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "appleScan": return try .from(LibrarySnapshot(
+        case "appleScanOpen": return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: key.scope,
                 assets: hidden ? [] : [asset],

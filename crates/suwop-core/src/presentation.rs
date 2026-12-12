@@ -56,7 +56,7 @@ impl From<&Inspection> for PresentationRevision {
                 .map(|p| (p.proof_id.clone(), p.generation))
                 .collect(),
             preview_sources: view.preview_sources.clone(),
-            preview_scan: view.apple_scan_preview,
+            preview_scan: view.apple_scan_active,
             access: view
                 .state
                 .snapshots

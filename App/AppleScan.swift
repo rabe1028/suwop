@@ -1,0 +1,172 @@
+import Foundation
+import Photos
+import SuwopShell
+
+/// A fetch result never leaves this actor. Only an outstanding scan holds one.
+actor AppleScanCursor {
+    static let payloadBytes = 511 * 1024
+
+    private struct Cursor {
+        let id = UUID().uuidString
+        let scope: String
+        let status: PHAuthorizationStatus
+        let assets: PHFetchResult<PHAsset>
+        var offset = 0
+
+        func validate() throws {
+            try Task.checkCancellation()
+            guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == status else { throw CancellationError() }
+        }
+
+        mutating func read(_ limit: Int) throws -> [StoredAsset] {
+            try validate()
+            guard (1 ... 256).contains(limit) else { throw CancellationError() }
+            var records: [StoredAsset] = []
+            for index in offset ..< min(assets.count, offset + limit) {
+                try Task.checkCancellation()
+                try records.append(autoreleasepool {
+                    try ApplePhotosStore.describe(
+                        assets.object(at: index),
+                        scope: scope,
+                        fullAccess: status == .authorized
+                    )
+                })
+            }
+            offset += records.count
+            try validate()
+            return records
+        }
+    }
+
+    private var current: Cursor?
+    private var delta: AppleHistoryPage?
+
+    static func options() -> PHFetchOptions {
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(
+            format: "mediaType == %d OR mediaType == %d",
+            PHAssetMediaType.image.rawValue,
+            PHAssetMediaType.video.rawValue
+        )
+        options.includeHiddenAssets = false
+        options.includeAllBurstAssets = true
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        return options
+    }
+
+    func changes(scope: String, since: String, maxChanges: Int) throws -> JSONValue {
+        current = nil
+        delta = nil
+        try Task.checkCancellation()
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized,
+              let data = Data(base64Encoded: since),
+              let token = try? NSKeyedUnarchiver.unarchivedObject(ofClass: PHPersistentChangeToken.self, from: data)
+        else { return .object(["type": .string("fullRequired")]) }
+        let library = PHPhotoLibrary.shared()
+        if library.currentChangeToken == token {
+            return .object(["type": .string("unchanged")])
+        }
+        guard let page = try? AppleHistoryPage(library: library, scope: scope, token: token, limit: maxChanges) else {
+            try Task.checkCancellation()
+            return .object(["type": .string("fullRequired")])
+        }
+        try Task.checkCancellation()
+        delta = page
+        return .object(["type": .string("delta"), "scan": .string(page.id), "token": .string(page.token)])
+    }
+
+    func open(
+        scope: String,
+        status: PHAuthorizationStatus,
+        limit: Int,
+        checkpoint: (@Sendable (AssetKey) async throws -> Void)?
+    ) async throws -> JSONValue {
+        current = nil
+        guard status == .authorized || status == .limited else {
+            throw SuwopError("Apple Photos の読み取り権限がありません。設定から写真へのアクセスを許可してください。")
+        }
+        delta = nil
+        let options = Self.options()
+        let token = status == .authorized ? try? NSKeyedArchiver.archivedData(
+            withRootObject: PHPhotoLibrary.shared().currentChangeToken, requiringSecureCoding: true
+        ) : nil
+        var cursor = Cursor(scope: scope, status: status, assets: PHAsset.fetchAssets(with: options))
+        var records = try cursor.read(checkpoint == nil ? limit : 1)
+        if let checkpoint, let first = records.first {
+            try await checkpoint(first.key)
+            if limit > 1 {
+                records += try cursor.read(limit - 1)
+            }
+        }
+        let total = cursor.assets.count
+        let scanID = cursor.id
+        let result = try Self.boundedPage(&records, offset: &cursor.offset) { batch, end in
+            let first = LibrarySnapshot(
+                provider: .apple,
+                scope: scope,
+                assets: batch,
+                access: status == .authorized ? .full : .limited,
+                scannedAt: Date()
+            )
+            guard case var .object(fields) = try JSONValue.from(first) else { throw CancellationError() }
+            if let token {
+                fields["token"] = .string(token.base64EncodedString())
+            }
+            if end < total {
+                fields["scan"] = .string(scanID)
+            }
+            return .object(fields)
+        }
+        try cursor.validate()
+        if cursor.offset < cursor.assets.count {
+            current = cursor
+        }
+        return result
+    }
+
+    /// Leave space for the bridge envelope. A trimmed suffix is read again
+    /// from the same immutable fetch result on the next request.
+    static func boundedPage(
+        _ records: inout [StoredAsset],
+        offset: inout Int,
+        encode: ([StoredAsset], Int) throws -> JSONValue
+    ) throws -> JSONValue {
+        while true {
+            try Task.checkCancellation()
+            let page = try encode(records, offset)
+            if try Wire.encoder().encode(page).count <= payloadBytes {
+                return page
+            }
+            guard records.count > 1 else { throw SuwopError("写真の情報が受け渡し上限を超えました。") }
+            let trim = records.count / 2
+            offset -= trim
+            records.removeLast(trim)
+        }
+    }
+
+    func next(_ id: String, limit: Int) throws -> JSONValue {
+        if delta?.id == id, let page = try delta?.next(limit) {
+            return page
+        }
+        guard var cursor = current, cursor.id == id else { throw CancellationError() }
+        var records = try cursor.read(limit)
+        let total = cursor.assets.count
+        let result = try Self.boundedPage(&records, offset: &cursor.offset) { batch, end in
+            try .object(["assets": .from(batch), "done": .bool(end == total)])
+        }
+        try cursor.validate()
+        current = cursor
+        return result
+    }
+
+    func close(_ id: String) throws {
+        if delta?.id == id {
+            delta = nil
+            guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
+            return
+        }
+        guard let cursor = current, cursor.id == id else { throw CancellationError() }
+        current = nil
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == cursor.status else { throw CancellationError() }
+    }
+}
