@@ -57,6 +57,7 @@ states:
         - {role: staticText, id: archiveFixtureDeviceAuth, label: device=0}
         - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
         - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
+      none: [{role: button, id: closeImmichArchive}]
 transitions:
   - from: gallery
     to: confirmation
@@ -78,7 +79,7 @@ transitions:
       - {wait: {role: button, id: confirmImmichArchive}, present: false}
       - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
       - {tap: {role: button, label: 写真を閉じる}}
-      - {wait: {role: button, id: galleryOptions}}
+      - {wait: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: staticText, id: archiveFixtureBusy, label: busy=0}}
       - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
       - {tap: {role: button, id: galleryOptions}}
@@ -105,7 +106,7 @@ transitions:
     do:
       - {tap: {role: button, id: closeImmichArchive}}
       - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
-      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: button, label: 一覧を更新, enabled: true}}
       - {tap: {role: button, label: 一覧を更新}}
       - {wait: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}

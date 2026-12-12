@@ -16,15 +16,34 @@ states:
         - {role: staticText, id: archiveFixtureWrites, label: writes=0}
         - {role: staticText, id: archiveFixtureSource, label: source=timeline}
         - {role: staticText, id: archiveFixtureBusy, label: busy=0}
+        - {role: staticText, id: archiveFixtureConfirmations, label: confirmations=0}
   archive-confirmation:
     title: Archive confirmation for the selected parent
     only: {language: en, text_size: L}
     identify:
       all:
-        - {role: staticText, id: immichArchiveConfirmationTitle, label: アーカイブへ変更しますか？}
-        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
-        - {role: button, id: cancelImmichArchive, enabled: true, hittable: true}
+        - {role: button, id: confirmImmichArchive, label: アーカイブへ変更}
+      none: [{role: button, id: confirmImmichArchive, label: タイムラインへ変更}]
+    expect:
+      - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+      - {role: button, id: cancelImmichArchive, enabled: true, hittable: true}
     forbid: [{role: secureTextField, id: immichLockedPIN}]
+  gallery-after-cancel:
+    title: Gallery after cancelling with no attempt and no write
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: archiveFixtureAttempts, label: attempts=0}
+        - {role: staticText, id: archiveFixtureWrites, label: writes=0}
+        - {role: staticText, id: archiveFixtureSource, label: source=timeline}
+        - {role: staticText, id: archiveFixtureBusy, label: busy=0}
+        - {role: staticText, id: archiveFixtureConfirmations, label: confirmations=1}
+      none:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: confirmImmichArchive}
+        - {role: button, id: cancelImmichArchive}
   gallery-archived:
     title: Gallery after the archive change
     only: {language: en, text_size: L}
@@ -38,14 +57,20 @@ states:
         - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
         - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
         - {role: staticText, id: archiveFixtureAuthentication, label: auth=0}
+      none:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: confirmImmichArchive}
+        - {role: button, id: cancelImmichArchive}
   timeline-confirmation:
     title: Timeline confirmation for the selected parent
     only: {language: en, text_size: L}
     identify:
       all:
-        - {role: staticText, id: immichArchiveConfirmationTitle, label: タイムラインへ変更しますか？}
-        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
-        - {role: button, id: cancelImmichArchive, enabled: true, hittable: true}
+        - {role: button, id: confirmImmichArchive, label: タイムラインへ変更}
+      none: [{role: button, id: confirmImmichArchive, label: アーカイブへ変更}]
+    expect:
+      - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+      - {role: button, id: cancelImmichArchive, enabled: true, hittable: true}
     forbid: [{role: secureTextField, id: immichLockedPIN}]
   gallery-timeline:
     title: Gallery after the round trip
@@ -60,6 +85,10 @@ states:
         - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
         - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
         - {role: staticText, id: archiveFixtureAuthentication, label: auth=0}
+      none:
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: confirmImmichArchive}
+        - {role: button, id: cancelImmichArchive}
 transitions:
   - from: gallery
     to: archive-confirmation
@@ -74,8 +103,7 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: アーカイブ}}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
-      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
-      - wait: {role: staticText, id: immichArchiveSelectedItemDisclosure}
+      - wait: {role: button, id: confirmImmichArchive}
         expect:
           - {role: staticText, id: immichArchiveSelectedItemDisclosure,
              label: {contains: 選択した項目の Immich の表示先だけを変更します。}}
@@ -85,8 +113,8 @@ transitions:
           - {role: button, id: cancelImmichArchive, enabled: true}
         forbid: [{role: secureTextField, id: immichLockedPIN}]
   - from: archive-confirmation
-    to: gallery
-    name: Cancel the confirmation
+    to: gallery-after-cancel
+    name: Cancel the confirmation and return to the gallery
     do:
       - {tap: {role: button, id: cancelImmichArchive}}
       - {wait: {role: button, id: confirmImmichArchive}, present: false}
@@ -97,10 +125,30 @@ transitions:
       - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=0}}
       - {wait: {role: staticText, id: archiveFixtureWrites, label: writes=0}}
       - {wait: {role: staticText, id: archiveFixtureSource, label: source=timeline}}
-  - from: archive-confirmation
+  - from: gallery-after-cancel
     to: gallery-archived
-    name: Confirm the archive change and refresh
+    name: Reopen the same photo, confirm the archive change and refresh
     do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - {wait: {role: button, id: lockDisplayedImmichPhoto, hittable: true}}
+      - wait: {role: button, id: lockDisplayedImmichPhoto}
+        expect: [{role: button, id: lockDisplayedImmichPhoto, enabled: false}]
+      - {wait: {role: button, id: changeDisplayedImmichArchive, hittable: true}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: アーカイブ}}]
+      - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: button, id: confirmImmichArchive}
+        expect:
+          - {role: staticText, id: immichArchiveSelectedItemDisclosure,
+             label: {contains: 選択した項目の Immich の表示先だけを変更します。}}
+          - {role: staticText, id: immichArchiveSelectedItemDisclosure,
+             label: {contains: 関連する写真や動画の表示先は変わりません。}}
+          - {role: button, id: confirmImmichArchive, enabled: true, label: アーカイブへ変更}
+          - {role: button, id: cancelImmichArchive, enabled: true}
+        forbid: [{role: secureTextField, id: immichLockedPIN}]
+      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
+      - {wait: {role: button, id: cancelImmichArchive, enabled: true, hittable: true}}
       - {tap: {role: button, id: confirmImmichArchive}}
       - {wait: {role: button, id: confirmImmichArchive}, present: false}
       - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
@@ -110,7 +158,7 @@ transitions:
       - {wait: {role: staticText, id: archiveFixtureOriginal, label: original=intact}}
       - {wait: {role: staticText, id: archiveFixtureAlbums, label: albums=2}}
       - {wait: {role: staticText, id: archiveFixtureAuthentication, label: auth=0}}
-      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: button, label: 一覧を更新, enabled: true}}
       - {tap: {role: button, label: 一覧を更新}}
       - {wait: {role: staticText, id: archiveFixtureScans, label: scans=2}}
@@ -127,8 +175,7 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: タイムライン}}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
-      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
-      - wait: {role: staticText, id: immichArchiveSelectedItemDisclosure}
+      - wait: {role: button, id: confirmImmichArchive}
         expect:
           - {role: staticText, id: immichArchiveSelectedItemDisclosure,
              label: {contains: 選択した項目の Immich の表示先だけを変更します。}}
@@ -150,7 +197,7 @@ transitions:
       - {wait: {role: staticText, id: archiveFixtureOriginal, label: original=intact}}
       - {wait: {role: staticText, id: archiveFixtureAlbums, label: albums=2}}
       - {wait: {role: staticText, id: archiveFixtureAuthentication, label: auth=0}}
-      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: button, label: 一覧を更新, enabled: true}}
       - {tap: {role: button, label: 一覧を更新}}
       - {wait: {role: staticText, id: archiveFixtureScans, label: scans=3}}

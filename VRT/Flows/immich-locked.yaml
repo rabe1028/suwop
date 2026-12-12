@@ -44,6 +44,7 @@ states:
         - {role: button, id: galleryOptions, enabled: true, hittable: true}
         - {role: staticText, id: lockedFixtureWrites, label: writes=0}
         - {role: staticText, id: lockedFixtureReads, label: reads=1}
+      none: [{role: button, id: closeImmichLocked}]
     forbid:
       - {role: staticText, label: {contains: PRIVATE-LOCKED}}
       - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
@@ -101,9 +102,10 @@ transitions:
           - {role: staticText, label: {contains: PRIVATE-LOCKED}}
           - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
           - {role: image, id: immichLockedRaster}
-          - {role: button, id: {prefix: photo-}}
       - {wait: {role: staticText, id: lockedFixtureWrites, label: writes=0}}
-      - {wait: {role: staticText, id: lockedFixtureReads, label: reads=1}}
+      - wait: {role: staticText, id: lockedFixtureReads, label: reads=1}
+        forbid:
+          - {role: button, id: {prefix: photo-}}
   - from: gallery-after
     to: signin-again
     name: Reopen the records after the session closed

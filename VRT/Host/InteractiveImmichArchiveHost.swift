@@ -119,8 +119,12 @@ import SwiftUI
                     .accessibilityIdentifier("archiveFixtureOriginal")
             }.font(.caption2)
             if server.liveParent {
-                Text("related=\(server.relatedAssetsIntact ? "unchanged" : "changed"),reads=\(server.relatedReads)")
-                    .font(.caption2).accessibilityIdentifier("archiveFixtureRelated")
+                HStack {
+                    Text("related=\(server.relatedAssetsIntact ? "unchanged" : "changed"),reads=\(server.relatedReads)")
+                        .accessibilityIdentifier("archiveFixtureRelated")
+                    Text("confirmations=\(fixture.confirmationRequests)")
+                        .accessibilityIdentifier("archiveFixtureConfirmations")
+                }.font(.caption2)
             }
         }
     }
