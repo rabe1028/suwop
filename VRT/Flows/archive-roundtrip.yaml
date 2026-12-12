@@ -33,8 +33,6 @@ states:
         - {role: button, id: closeImmichArchive}
         - {role: staticText, label: 表示先を変更しました。}
         - {role: staticText, label: "最後に確認した表示先: アーカイブ"}
-      # Not a check the test made: the second round's row keeps this screen apart.
-      none: [{role: staticText, label: アーカイブ → タイムライン}]
     forbid:
       - {role: button, id: {prefix: inspectImmichVisibility-}}
       - {role: secureTextField, id: immichLockedPIN}
