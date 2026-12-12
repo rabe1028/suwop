@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn organization_app_projection_omits_hidden_protected_and_revoked_records() {
         use crux_core::App;
-        let mut model = crate::app::Model::default();
+        let mut model = crate::app::TestLibrary::default();
         model.state.apple_scope = "scope".into();
         model.organization_reference = Some(OrganizationDate {
             year: 2026,
@@ -455,14 +455,14 @@ mod tests {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         });
-        let view = crate::app::Suwop.view(&model);
+        let view = crate::app::TestApp.view(&model);
         assert_eq!(view.organization.places.len(), 1);
         assert_eq!(view.organization.places[0].members.len(), 1);
         assert_eq!(view.organization.places[0].members[0].key, visible.key);
         assert!(view.organization.duplicates.is_empty());
         model.state.snapshots[0].access = ScanAccess::Unavailable;
         assert!(
-            crate::app::Suwop
+            crate::app::TestApp
                 .view(&model)
                 .organization
                 .places

@@ -8,11 +8,11 @@ use std::{
 };
 use suwop_core::{
     query::{
-        Albums, AssetRecord, Catalog, DateSections, GalleryLayout, GalleryPage, JournalPage,
-        LibrarySummary, OrganizationDuplicates, OrganizationPlaces, OrganizationRecollections,
-        OrganizationRecords, PhotoDetail, PhotoTiles, PositionOf, ReceiptDetail, Receipts,
-        SelectionSummary, SemanticHits, StoreError, TransferTargets, TrashPage, TrashSummary,
-        ViewerPage, WindowDelta,
+        AlbumMembers, Albums, AssetRecord, Catalog, CollectionPage, DateSections, GalleryLayout,
+        GalleryPage, JournalPage, LibrarySummary, OrganizationDuplicates, OrganizationPlaces,
+        OrganizationRecollections, OrganizationRecords, PhotoDetail, PhotoTiles, PositionOf,
+        ReceiptDetail, Receipts, SelectionSummary, SemanticHits, StoreError, TransferTargets,
+        TrashPage, TrashSummary, ViewerAnchor, ViewerPage, WindowDelta,
     },
     session::SessionSnapshot,
 };
@@ -23,12 +23,18 @@ pub struct Reader {
     session: Arc<RwLock<Arc<SessionSnapshot>>>,
 }
 impl Reader {
+    pub fn new(model: &suwop_core::app::Model) -> Self {
+        Self {
+            catalog: model.catalog.clone(),
+            session: Arc::new(RwLock::new(Arc::new(SessionSnapshot::from_model(model)))),
+        }
+    }
     pub fn publish(&self, model: &suwop_core::app::Model) {
         if let Ok(mut snapshot) = self.session.write() {
             *snapshot = Arc::new(SessionSnapshot::from_model(model));
         }
     }
-    fn read(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, StoreError> {
+    pub(crate) fn read(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, StoreError> {
         let session = self
             .session
             .read()
@@ -69,6 +75,9 @@ impl Reader {
                 21 => read!(OrganizationRecords),
                 22 => read!(LibrarySummary),
                 23 => read!(AssetRecord),
+                24 => read!(CollectionPage),
+                25 => read!(AlbumMembers),
+                26 => read!(ViewerAnchor),
                 _ => Err(StoreError::Invalid),
             }
         })
@@ -109,14 +118,9 @@ pub unsafe extern "C" fn suwop_open(root: *const c_char) -> u64 {
         // SAFETY: The caller supplies the documented C string.
         let path = unsafe { CStr::from_ptr(root) }.to_str().ok()?;
         let catalog = Catalog::open(Path::new(path)).ok()?;
-        crate::register(
-            suwop_core::app::Model::default(),
-            Some(Reader {
-                catalog,
-                session: Arc::default(),
-            }),
-        )
-        .ok()
+        let model = suwop_core::app::Model::with_catalog(catalog);
+        let reader = Reader::new(&model);
+        crate::register(model, Some(reader)).ok()
     })
     .ok()
     .flatten()
@@ -159,7 +163,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(23))
+            .entry(1000 + kind.min(26))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -258,6 +262,7 @@ pub fn performance(
             })?;
         }
         *reader.session.write().map_err(|_| StoreError::Storage)? = Arc::new(SessionSnapshot {
+            albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
             apple_ok: true,
             current: 1,
             full: 1,
@@ -287,9 +292,62 @@ pub fn performance(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn catalog_refresh_publishes_access_on_resolve_and_revokes_on_update()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use serde_json::{Value, json};
+        use suwop_core::{
+            app::Model,
+            domain::{LibrarySnapshot, Provider, ScanAccess},
+        };
+        let model = Model {
+            ready: true,
+            ..Model::default()
+        };
+        let catalog = model.catalog.clone();
+        catalog.write(|tx| tx.put_kv("apple.scope", &"apple", None))?;
+        let reader = super::Reader::new(&model);
+        let handle = crate::register(model, Some(reader))?;
+        let reader = super::lookup(handle).ok_or("missing reader")?;
+        assert!(std::sync::Arc::ptr_eq(&catalog, &reader.catalog));
+        let call = |action, input: Value| -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+            let bytes = crate::execute_core(handle, action, &input.to_string())
+                .map_err(crate::CallFailure::into_message)?;
+            Ok(serde_json::from_slice(&bytes)?)
+        };
+        let mut effects = call(0, json!({"type":"refresh","permission":false,"now":10}))?;
+        assert!(reader.session.read().map_err(|_| "session")?.busy);
+        let snapshot = LibrarySnapshot {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            access: ScanAccess::Full,
+            assets: vec![],
+            scanned_at: Some(10.),
+        };
+        while let Some(effect) = effects.pop() {
+            let op = &effect["effect"]["Io"];
+            let reply = match op["type"].as_str() {
+                Some("appleScan") => json!(snapshot),
+                Some("persist") => Value::Null,
+                _ => return Err("unexpected effect".into()),
+            };
+            effects.extend(call(
+                1,
+                json!({"id":effect["id"],"response":{"value":reply,"error":null}}),
+            )?);
+        }
+        let session = reader.session.read().map_err(|_| "session")?.clone();
+        assert!(session.apple_ok && !session.busy);
+        assert_eq!(catalog.read(|tx| tx.access_masks(&session.roster))?, (1, 1));
+        call(0, json!({"type":"appleChanged"}))?;
+        assert!(!reader.session.read().map_err(|_| "session")?.apple_ok);
+        crate::suwop_drop(handle);
+        Ok(())
+    }
+
+    #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(24), 0);
-        for kind in 1..=23 {
+        assert_eq!(crate::input_limits::query_bytes(27), 0);
+        for kind in 1..=26 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));
@@ -348,7 +406,10 @@ mod gallery_tests {
                 catalog: catalog.clone(),
                 session: Arc::default(),
             };
-            let id = crate::register(suwop_core::app::Model::default(), Some(reader.clone()))?;
+            let id = crate::register(
+                suwop_core::app::Model::with_catalog(reader.catalog.clone()),
+                Some(reader.clone()),
+            )?;
             performance(
                 id,
                 247,
@@ -396,7 +457,10 @@ mod gallery_tests {
             catalog,
             session: Arc::new(std::sync::RwLock::new(Arc::new(session()))),
         };
-        let handle = crate::register(suwop_core::app::Model::default(), Some(reader))?;
+        let handle = crate::register(
+            suwop_core::app::Model::with_catalog(reader.catalog.clone()),
+            Some(reader),
+        )?;
         let body = br#"{"ids":[1]}"#;
         let mut len = 0;
         // SAFETY: The input and length slot live until return. The response is released exactly once.
@@ -704,12 +768,13 @@ pub(crate) fn metrics(
     assets: &[suwop_catalog::model::StoredAsset],
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     use serde_json::json;
-    use suwop_catalog::model::Provider;
+    use suwop_catalog::model::{Provider, ScanAccess};
     use suwop_core::{browser::BrowserOptions, query::WindowSource};
     seed_queries(c, assets)?;
     let session = SessionSnapshot {
         current: 7,
         full: 7,
+        albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
         apple_ok: true,
         ready: true,
         ..Default::default()

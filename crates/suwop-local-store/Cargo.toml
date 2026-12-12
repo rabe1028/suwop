@@ -13,6 +13,7 @@ sha2.workspace = true
 rusqlite = { version = "=0.40.1", features = ["bundled"] }
 
 [dev-dependencies]
+suwop-local-store = { path = ".", features = ["test-support"] }
 rusqlite = { version = "=0.40.1", features = ["trace"] }
 tempfile = "3"
 

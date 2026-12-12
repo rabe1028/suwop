@@ -5,7 +5,7 @@ import Testing
 struct EditingABI {
     let bridge: CoreBridge
     init() throws {
-        bridge = try CoreBridge()
+        bridge = try CoreBridge(root: testCatalogRoot())
     }
 
     func event(_ type: String, data: [String: JSONValue] = [:]) throws -> EffectRequest {
@@ -28,14 +28,10 @@ struct EditingABI {
     }
 
     func initialize(_ asset: StoredAsset) throws {
-        let read = try event("initialize", data: ["scope": .string("library")])
-        let persist = try next(read, value: .null, type: "persist")
-        #expect(try resolve(persist, value: .null).isEmpty)
+        try bridge.initializeCatalog()
         let scan = try event("refresh", data: ["permission": .bool(false), "now": .number(0)])
         let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [asset], access: .full)
-        let saved = try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
-        #expect(saved.effect["Io"]?.type == "persist")
-        #expect(try resolve(saved, value: .null).isEmpty)
+        try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
     }
 }
 
@@ -69,8 +65,8 @@ func editingBundle(_ asset: StoredAsset, directory: String) throws -> TransferBu
 private func editingPresentation(_ abi: EditingABI) throws -> (EffectRequest, ImageEditPresentation) {
     let asset = editingAsset()
     try abi.initialize(asset)
-    let targets = try abi.bridge.call(2).decode(ViewModel.self).editingTargets.values.first
-    #expect(targets?.first?.disabledReason == nil)
+    let targets = try abi.bridge.query.singleDetail().editingTargets
+    #expect(targets.first?.disabledReason == nil)
     let workspace = try abi.event("editImage", data: ["key": .from(asset.key), "id": .string(editingID)])
     let exported = try abi.next(workspace, value: .string("/tmp/editor"), type: "appleExport")
     let directory = try #require(exported.effect["Io"]?.data?["directory"].string)
@@ -135,9 +131,9 @@ private func editingPresentation(_ abi: EditingABI) throws -> (EffectRequest, Im
     #expect(close.effect["Io"]?.data?["token"].string == editingID)
     let cleanup = try abi.next(close, value: .null, type: "cleanup")
     #expect(try abi.resolve(cleanup, value: .null).isEmpty)
-    let view = try abi.bridge.call(2).decode(ViewModel.self)
-    #expect(!view.busy && view.error == nil && view.state.receipts.isEmpty)
-    #expect(view.state.snapshots.first?.assets.first?.revision == "before")
+    let view = try abi.bridge.call(2).decode(ShellView.self)
+    #expect(try !view.busy && view.error == nil && !abi.bridge.query.hasReceipts())
+    #expect(try abi.bridge.query.singleDetail().members.first?.revision == "before")
 }
 
 @Test func verifiedGeometryAndColorSaveReadsBackOriginalsAndAdjustmentAcrossABI() throws {
@@ -175,11 +171,10 @@ private func editingPresentation(_ abi: EditingABI) throws -> (EffectRequest, Im
         type: "appleExport"
     )
     let directory = try #require(read.effect["Io"]?.data?["directory"].string)
-    let persist = try abi.next(read, value: .from(editingBundle(fresh, directory: directory)), type: "persist")
-    let close = try abi.next(persist, value: .null, type: "appleEditClose")
+    let close = try abi.next(read, value: .from(editingBundle(fresh, directory: directory)), type: "appleEditClose")
     let cleanup = try abi.next(close, value: .null, type: "cleanup")
     #expect(try abi.resolve(cleanup, value: .null).isEmpty)
-    let view = try abi.bridge.call(2).decode(ViewModel.self)
-    #expect(!view.busy && view.error == nil && view.state.receipts.isEmpty)
-    #expect(view.state.snapshots.first?.assets.first?.revision == "edited")
+    let view = try abi.bridge.call(2).decode(ShellView.self)
+    #expect(try !view.busy && view.error == nil && !abi.bridge.query.hasReceipts())
+    #expect(try abi.bridge.query.singleDetail().members.first?.revision == "edited")
 }

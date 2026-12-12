@@ -5,11 +5,11 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::Runtime;
 use crate::{
-    app::{Context, Effect, Event, SavedLibrary, ShellFailure, ShellOperation, ShellResponse},
+    app::{CatalogFixture, Context, Effect, Event, ShellFailure, ShellOperation, ShellResponse},
     domain::{
         AppleVisibility, AssetKey, FileSignature, ImmichStackState, LibrarySnapshot, PhotoResource,
         Provider, ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -112,10 +112,6 @@ impl OriginalImport for FakeDestination {
         true
     }
 
-    fn publishes_copies(&self) -> bool {
-        false
-    }
-
     fn admit(&self, _window: &dyn ImportWindow, _keys: &[AssetKey]) -> Result<(), String> {
         Ok(())
     }
@@ -137,10 +133,10 @@ impl OriginalImport for FakeDestination {
 }
 
 fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
-    let mut state = SavedLibrary {
+    let mut state = CatalogFixture {
         schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     state.snapshots.push(LibrarySnapshot {
         provider: Provider::Apple,
@@ -149,9 +145,18 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         access: ScanAccess::Full,
         scanned_at: Some(1.0),
     });
+    let catalog = crate::session::temporary_catalog();
+    let access = crate::session::SessionAccess::default();
+    crate::session::seed(&catalog, &access, &state);
     Runtime {
-        refresh_persist_issued: false,
-        ordinary_selected: vec![],
+        roster: crate::workflow::roster::Roster::fixture(),
+        revisions: crate::journal_store::Revisions::default(),
+        catalog,
+        access,
+        refresh: crate::workflow::RefreshStatus::Pending,
+        records: Box::default(),
+        owned_metadata: None,
+        ordinary_selected: std::sync::Arc::default(),
         denied_content: std::collections::BTreeSet::new(),
         ordinary_generation: Arc::default(),
         started_ordinary_generation: 0,
@@ -162,7 +167,7 @@ fn runtime(ctx: &Context, registry: Registry) -> Runtime<'_> {
         reversion_started: false,
         preferred_preview: None,
         ctx,
-        state,
+        ready: true,
         session: Some(Session {
             ordinary_content_guard: None,
             ordinary_content_context: None,
@@ -195,7 +200,14 @@ fn copy(registry: Registry, intent: TransferIntent) -> Result<(Observed, usize),
         let result = runtime
             .copy_to(&[source], Provider::Immich, intent, "receipt", 1.0)
             .await;
-        let phases = runtime.state.receipts.iter().map(|r| r.phase).collect();
+        let phases = runtime
+            .catalog
+            .read(|tx| tx.receipt("receipt"))
+            .ok()
+            .flatten()
+            .into_iter()
+            .map(|r| r.value.phase)
+            .collect();
         if let Ok(mut slot) = sink.lock() {
             *slot = Some((result, phases));
         }
@@ -210,7 +222,6 @@ fn copy(registry: Registry, intent: TransferIntent) -> Result<(Observed, usize),
             effects_seen += 1;
             let value = match &effect.operation {
                 ShellOperation::Workspace { .. } => json!("/fake"),
-                ShellOperation::Persist(_) => Value::Null,
                 _ => return Err("only journal and workspace effects are expected".into()),
             };
             effect
@@ -254,8 +265,7 @@ fn a_copy_only_fake_service_runs_the_common_copy_and_cannot_be_moved() -> Result
         .ok_or("copy did not finish")?;
     assert_eq!(result, Ok(()));
     assert_eq!(phases, [TransferPhase::Copied]);
-    // Workspace, the Copying save before import, and the Copied save.
-    assert_eq!(effects, 3);
+    assert_eq!(effects, 1);
     assert_eq!(source.exports.load(Ordering::SeqCst), 1);
     assert_eq!(destination.imports.load(Ordering::SeqCst), 1);
     assert_eq!(destination.readbacks.load(Ordering::SeqCst), 1);

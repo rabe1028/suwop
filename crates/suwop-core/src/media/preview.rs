@@ -51,6 +51,7 @@ impl<'a> PreviewAccess<'a> {
 
     /// Every connected account of the published roster may supply a preview.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_connections(
         library: &'a PublishedLibrary,
         session: Option<&Session>,
@@ -164,15 +165,4 @@ pub fn selected_preview(choices: &[PreviewChoice]) -> Option<AssetKey> {
         .iter()
         .find(|choice| choice.selected && choice.disabled_reason.is_none())
         .map(|choice| choice.key.clone())
-}
-
-/// Preferences follow the physical stored photo through catalog regrouping.
-/// A later merge of two groups uses the most recently selected member.
-pub(crate) fn remember_preview(
-    preferences: &mut Vec<AssetKey>,
-    photo: &UnifiedPhoto,
-    key: AssetKey,
-) {
-    preferences.retain(|old| !photo.assets.iter().any(|a| a.key == *old));
-    preferences.push(key);
 }

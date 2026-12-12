@@ -21,11 +21,11 @@ impl Runtime<'_> {
     ) -> Result<String, String> {
         self.check_content_keys(keys)?;
         let keys = sources(
-            &self.state.presentation_snapshots(),
-            &self.state.receipts,
+            &self.selected_snapshots(keys)?,
+            &self.receipts_touching(keys)?,
             keys,
         )?;
-        if self.state.immich_connections.is_empty()
+        if self.roster.immich_connections.is_empty()
             && keys.iter().any(|k| k.provider == Provider::Immich)
         {
             self.ensure_session().await?;

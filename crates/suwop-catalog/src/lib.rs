@@ -62,6 +62,7 @@ pub mod journal;
 mod outbox;
 pub mod receipts;
 mod recover;
+pub mod session;
 pub mod settings;
 pub mod stage;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! App-local exact-key protection. Grants and native staging permits are ephemeral.
 use crate::{
-    app::{Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation, io},
+    app::{Effect, Event, Gate, Model, PersistenceUncertainty, ShellOperation, io},
     domain::{AppleVisibility, AssetKey, Provider, ScanAccess, StoredAsset},
     staged_image::{
         self, ProtectedImageAuthority, StagedImageAuthority, StagedImageAuthorityKind,
@@ -166,15 +166,15 @@ pub struct ProtectionModel {
     grant: Elevation,
     pub image: Option<ProtectedImageAccess>,
     pub pending_image: Option<StagedImageTicket>,
-    pub denied: BTreeSet<AssetKey>,
-    pub used_ids: BTreeSet<String>,
+    pub denied: crate::journal_store::SessionFences,
+    pub used_ids: suwop_catalog::session::Rows,
     pub error: Option<String>,
 }
 
-pub fn validate_membership(state: &SavedLibrary) -> Result<(), String> {
+pub(crate) fn validate_entries(entries: &[PersistentProtectedEntry]) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     let mut keys = BTreeSet::new();
-    for entry in &state.protected_entries {
+    for entry in entries {
         crate::apple_visibility::valid_operation_id(&entry.id)?;
         if entry.key.scope.is_empty()
             || entry.key.asset_id.is_empty()
@@ -189,7 +189,7 @@ pub fn validate_membership(state: &SavedLibrary) -> Result<(), String> {
 /// Every persisted connection reference, including the active selection.
 /// Contains opaque credential IDs only, never Keychain secrets. A server
 /// version is observed state, not identity.
-pub(crate) fn connection_identity(state: &SavedLibrary) -> serde_json::Value {
+pub(crate) fn connection_identity(state: &crate::workflow::roster::Roster) -> serde_json::Value {
     let immich: Vec<_> = state
         .immich_connections
         .iter()
@@ -206,7 +206,7 @@ pub(crate) fn connection_identity(state: &SavedLibrary) -> serde_json::Value {
 
 fn scope(model: &Model) -> String {
     serde_json::to_string(&(
-        connection_identity(&model.state),
+        connection_identity(&model.roster()),
         model.session.as_ref().map(|s| &s.scope),
     ))
     .unwrap_or_default()
@@ -224,50 +224,43 @@ fn current_grant(model: &Model, id: &str, purpose: ProtectedPurpose) -> bool {
                 && Some(&g.scene_id) == model.protection.scene_id.as_ref()
         })
 }
-fn current_asset<'a>(model: &'a Model, key: &AssetKey) -> Option<&'a StoredAsset> {
-    let snapshots = model
-        .state
-        .snapshots
-        .iter()
-        .filter(|s| s.provider == key.provider && s.scope == key.scope)
-        .collect::<Vec<_>>();
-    let [snapshot] = snapshots.as_slice() else {
-        return None;
-    };
+fn current_asset(model: &Model, key: &AssetKey) -> Option<StoredAsset> {
     let current = match key.provider {
-        Provider::Apple => key.scope == model.state.apple_scope,
+        Provider::Apple => key.scope == model.roster().apple_scope,
         Provider::Immich => model.session.as_ref().is_some_and(|s| s.scope == key.scope),
-        // Protected image tickets currently support Apple/Immich native adapters only.
         Provider::Amazon => false,
     };
-    if !current || snapshot.access == ScanAccess::Unavailable {
+    if !current || model.access.access(key.provider, &key.scope) == ScanAccess::Unavailable {
         return None;
     }
-    let assets = snapshot
-        .assets
-        .iter()
-        .filter(|a| a.key == *key)
-        .collect::<Vec<_>>();
-    let [asset] = assets.as_slice() else {
-        return None;
-    };
-    if crate::immich_visibility::fences(&model.state, key)
-        || model.immich_visibility.denied.contains(key)
-        || !asset.content_visible()
-        || model
-            .state
-            .apple_visibility_operations
-            .iter()
-            .any(|o| o.fences(key))
-    {
-        return None;
-    }
-    Some(*asset)
+    model
+        .catalog
+        .read(|tx| {
+            use suwop_catalog::fences::FenceKind::{AppleVisibility, ImmichVisibility, LiveHeld};
+            if tx
+                .fences(std::slice::from_ref(key))?
+                .iter()
+                .any(|(_, k)| matches!(k, LiveHeld | AppleVisibility | ImmichVisibility))
+            {
+                return Ok(None);
+            }
+            Ok(tx.asset(key)?.filter(StoredAsset::content_visible))
+        })
+        .ok()
+        .flatten()
 }
-pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLibrary> {
-    // Most snapshots have no pending denial. Borrow the canonical state rather
-    // than copying every asset for each read-only projection.
-    let mut state = std::borrow::Cow::Borrowed(&model.state);
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn ordinary_state_view(
+    model: &crate::app::TestLibrary,
+) -> std::borrow::Cow<'_, crate::app::CatalogFixture> {
+    overlay(model, &model.state)
+}
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn overlay<'a>(
+    model: &Model,
+    rows: &'a crate::app::CatalogFixture,
+) -> std::borrow::Cow<'a, crate::app::CatalogFixture> {
+    let mut state = std::borrow::Cow::Borrowed(rows);
     if let Some(snapshot) = model.current_apple_scan_preview() {
         let snapshots = &mut state.to_mut().snapshots;
         snapshots.retain(|existing| existing.provider != Provider::Apple);
@@ -276,9 +269,16 @@ pub(crate) fn ordinary_state_view(model: &Model) -> std::borrow::Cow<'_, SavedLi
     for key in model
         .protection
         .denied
+        .keys()
         .iter()
-        .chain(&model.immich_visibility.denied)
-        .chain(&model.live_placement.held)
+        .chain(&model.immich_visibility.denied.keys())
+        .chain(&model.live_placement.held.keys())
+        .chain(
+            &model
+                .catalog
+                .read(|tx| tx.session_keys(suwop_catalog::fences::FenceKind::MetadataIntentHold))
+                .unwrap_or_default(),
+        )
     {
         if !state.protected_entries.iter().any(|e| e.key == *key) {
             state
@@ -324,12 +324,11 @@ pub fn view(model: &Model) -> ProtectedView {
         if grant.purpose == ProtectedPurpose::View {
             result.entries = Some(
                 model
-                    .state
-                    .protected_entries
+                    .recent::<PersistentProtectedEntry>()
                     .iter()
                     .map(|entry| ProtectedEntryView {
                         id: entry.id.clone(),
-                        asset: current_asset(model, &entry.key).cloned(),
+                        asset: current_asset(model, &entry.key),
                     })
                     .collect(),
             );
@@ -404,23 +403,12 @@ pub fn update(event: Event, model: &mut Model) -> Option<Command<crate::app::Eff
             operation_id,
             grant_id,
         } => mutate(model, vec![], Some(ids), &operation_id, &grant_id),
-        Event::ProtectedPersisted {
-            state,
-            keys,
-            outcome,
-        } => persisted(model, state, keys, outcome),
+        Event::ProtectedPersisted { keys, outcome } => persisted(model, keys, outcome),
 
         Event::ReconcileProtectedState { grant_id } => reconcile_durable(model, &grant_id),
-        Event::ProtectedReconciled { state } => {
+        Event::ProtectedReconciled { confirmed } => {
             model.busy = false;
-            if let Some(mut state) = state {
-                for snapshot in &mut state.snapshots {
-                    snapshot.access = ScanAccess::Unavailable;
-                }
-                for snapshot in &mut state.albums {
-                    snapshot.access = ScanAccess::Unavailable;
-                }
-                model.state = state;
+            if confirmed && model.access.revoke(&model.catalog, None).is_ok() {
                 model.protection.denied.clear();
                 model
                     .set_persistence_uncertain(PersistenceUncertainty::ProtectionMembership, false);
@@ -470,11 +458,9 @@ fn mutate(
     operation: &str,
     grant: &str,
 ) -> Command<crate::app::Effect, Event> {
-    let purpose = if ids.is_some() {
-        ProtectedPurpose::View
-    } else {
-        ProtectedPurpose::Protect
-    };
+    let purpose = ids
+        .as_ref()
+        .map_or(ProtectedPurpose::Protect, |_| ProtectedPurpose::View);
     if model.busy
         || model.write_gate().blocks(Gate::ProtectionMutation)
         || !current_grant(model, grant, purpose)
@@ -484,7 +470,24 @@ fn mutate(
         model.protection.error = Some("保護の変更には現在の認証が必要です。".into());
         return Command::done();
     }
-    let before = model.state.clone();
+    let catalog = model.catalog.clone();
+    let mut revisions = crate::journal_store::Revisions::default();
+    let Ok(entries) = catalog.read(|tx| {
+        ids.iter()
+            .flatten()
+            .map(|id| {
+                let row = tx
+                    .journal::<PersistentProtectedEntry>(id)?
+                    .ok_or(suwop_catalog::StoreError::Invalid)?;
+                revisions.record(&row.value, row.rev);
+                Ok(row.value)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    }) else {
+        model.protection.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    };
+    let before = entries;
     let mut changed = before.clone();
     let affected = if let Some(ids) = ids {
         if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
@@ -493,40 +496,43 @@ fn mutate(
         }
         let selected = ids
             .iter()
-            .filter_map(|id| model.state.protected_entries.iter().find(|e| e.id == *id))
+            .filter_map(|id| before.iter().find(|e| e.id == *id))
             .collect::<Vec<_>>();
         if selected.len() != ids.len() {
             model.protection.error = Some("保護する写真を確認できません。".into());
             return Command::done();
         }
         let affected = selected.iter().map(|e| e.key.clone()).collect::<Vec<_>>();
-        changed.protected_entries.retain(|e| !ids.contains(&e.id));
+        changed.retain(|e| !ids.contains(&e.id));
         affected
     } else {
         if keys.is_empty()
             || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
             || keys
                 .iter()
-                .any(|k| !model.state.apple_content_visible(k) || current_asset(model, k).is_none())
+                .any(|k| model.protected(k) || current_asset(model, k).is_none())
         {
             model.protection.error = Some("保護する写真を確認できません。".into());
             return Command::done();
         }
         for key in &keys {
-            changed.protected_entries.push(PersistentProtectedEntry {
+            changed.push(PersistentProtectedEntry {
                 id: entry_id(operation, key),
                 key: key.clone(),
             });
         }
         keys
     };
-    if validate_membership(&changed).is_err() {
+    if validate_entries(&changed).is_err() {
         model.protection.error = Some("保護する写真の記録が不正です。".into());
         return Command::done();
     }
     model.status = "保護の変更を保存しています。".into();
     model.error = None;
-    model.protection.denied.extend(affected.iter().cloned());
+    if !model.protection.denied.extend(affected.iter().cloned()) {
+        model.protection.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    }
     model.protection.image = None;
     model.busy = true;
     model.changed_during_work = false;
@@ -537,37 +543,13 @@ fn mutate(
         // submitted, its acknowledgement must still be processed after relock.
         if epoch.load(Ordering::Relaxed) != started {
             ctx.send_event(Event::ProtectedPersisted {
-                state: changed,
                 keys: affected,
                 outcome: ProtectedPersistOutcome::NotApplied,
             });
             return;
         }
-        let written: Result<serde_json::Value, _> =
-            io(&ctx, ShellOperation::Persist(changed.clone())).await;
-        let outcome = if written.is_ok() {
-            ProtectedPersistOutcome::Applied
-        } else {
-            let read: Result<serde_json::Value, _> = io(&ctx, ShellOperation::ReadState).await;
-            match read
-                .ok()
-                .and_then(|value| crate::workflow::migrate(value).ok())
-            {
-                Some(saved)
-                    if serde_json::to_value(&saved).ok() == serde_json::to_value(&changed).ok() =>
-                {
-                    ProtectedPersistOutcome::Applied
-                }
-                Some(saved)
-                    if serde_json::to_value(&saved).ok() == serde_json::to_value(&before).ok() =>
-                {
-                    ProtectedPersistOutcome::NotApplied
-                }
-                _ => ProtectedPersistOutcome::Unknown,
-            }
-        };
+        let outcome = commit_membership(&catalog, revisions, &before, &changed);
         ctx.send_event(Event::ProtectedPersisted {
-            state: changed,
             keys: affected,
             outcome,
         });
@@ -592,12 +574,7 @@ fn request_image(
     {
         return Command::done();
     }
-    let Some(entry) = model
-        .state
-        .protected_entries
-        .iter()
-        .find(|e| e.id == entry_id)
-    else {
+    let Some(entry) = model.record::<PersistentProtectedEntry>(entry_id) else {
         return Command::done();
     };
     let Some(asset) = current_asset(model, &entry.key) else {
@@ -687,10 +664,8 @@ impl Store for ProtectedImageAuthority {
             && current_grant(model, &self.grant_id, ProtectedPurpose::View)
             && ticket.generation == generation(model)
             && model
-                .state
-                .protected_entries
-                .iter()
-                .any(|e| e.id == self.entry_id && e.key == ticket.key)
+                .record::<PersistentProtectedEntry>(&self.entry_id)
+                .is_some_and(|e| e.key == ticket.key)
             && current_asset(model, &ticket.key)
                 .is_some_and(|a| a.revision == ticket.expected_revision)
     }
@@ -899,39 +874,20 @@ fn reconcile_durable(model: &mut Model, grant_id: &str) -> Command<crate::app::E
         return Command::done();
     }
     model.busy = true;
-    let expected_connections = connection_identity(&model.state);
+    let catalog = model.catalog.clone();
     Command::new(move |ctx| async move {
-        let read: Result<serde_json::Value, _> = io(&ctx, ShellOperation::ReadState).await;
-        let state = read
-            .ok()
-            .filter(|value| {
-                value["schemaVersion"].as_u64()
-                    == Some(u64::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION))
-            })
-            .and_then(|value| crate::workflow::migrate(value).ok())
-            .filter(|state| connection_identity(state) == expected_connections);
-        ctx.send_event(Event::ProtectedReconciled { state });
+        let confirmed = catalog.read(crate::journal_store::live_revision).is_ok();
+        ctx.send_event(Event::ProtectedReconciled { confirmed });
     })
 }
 
 fn persisted(
     model: &mut Model,
-    mut state: SavedLibrary,
     keys: Vec<AssetKey>,
     outcome: ProtectedPersistOutcome,
 ) -> Command<crate::app::Effect, Event> {
     model.busy = false;
-    if model.changed_during_work {
-        for snapshot in state
-            .snapshots
-            .iter_mut()
-            .filter(|s| s.provider == Provider::Apple)
-        {
-            snapshot.access = ScanAccess::Unavailable;
-        }
-    }
     if outcome == ProtectedPersistOutcome::Applied {
-        model.state = state;
         for key in keys {
             model.protection.denied.remove(&key);
         }
@@ -959,7 +915,7 @@ mod snapshot_borrow_tests {
 
     #[test]
     fn ordinary_state_borrows_until_a_new_denial_requires_an_overlay() {
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         assert!(matches!(
             ordinary_state_view(&model),
             std::borrow::Cow::Borrowed(_)
@@ -1015,11 +971,12 @@ mod connection_revocation_tests {
                 serde_json::json!([{"credentialID":"new-cookie", "ownerId":"owner", "scope":"amazon.co.jp|owner", "rootId":"root"}]),
             ),
         ] {
-            let mut model = Model::default();
+            let mut model = crate::app::TestLibrary::default();
             let mut initial = serde_json::to_value(&model.state).map_err(|e| e.to_string())?;
             initial[field] = serde_json::from_str(&value.to_string().replace("new-", "old-"))
                 .map_err(|e| e.to_string())?;
             model.state = serde_json::from_value(initial).map_err(|e| e.to_string())?;
+            crate::session::seed(&model.catalog, &model.access, &model.state);
             model.protection.phase = ProtectionScenePhase::Active;
             model.protection.scene_id = Some("scene".into());
             model.protection.grant = Elevation::Granted(ProtectedChallenge {
@@ -1033,6 +990,7 @@ mod connection_revocation_tests {
             let mut saved = serde_json::to_value(&model.state).map_err(|e| e.to_string())?;
             saved[field] = value;
             model.state = serde_json::from_value(saved).map_err(|e| e.to_string())?;
+            crate::session::seed(&model.catalog, &model.access, &model.state);
             assert_eq!(view(&model).state, ProtectedViewState::Locked, "{field}");
             let _ = reconcile(&mut model);
             assert!(matches!(model.protection.grant, Elevation::Idle), "{field}");
@@ -1049,10 +1007,13 @@ mod connection_revocation_tests {
             "immichConnections": [{"scope":"remote", "settings":{"address":"https://immich.test", "allowHTTP":false, "credentialID":"key"}, "version":{"major":2,"minor":0,"patch":0}}]
         }))
         .map_err(|e| e.to_string())?;
-        let mut model = Model {
+        let mut model = crate::app::TestLibrary {
             state,
-            ..Model::default()
+            model: crate::app::Model {
+                ..crate::app::Model::default()
+            },
         };
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         model.protection.phase = ProtectionScenePhase::Active;
         model.protection.scene_id = Some("scene".into());
         model.protection.grant = Elevation::Granted(ProtectedChallenge {
@@ -1063,9 +1024,37 @@ mod connection_revocation_tests {
             generation: generation(&model),
         });
         model.state.immich_connections[0].version.minor = 3;
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         assert_eq!(view(&model).state, ProtectedViewState::Open);
         let _ = reconcile(&mut model);
         assert_eq!(view(&model).state, ProtectedViewState::Open);
         Ok(())
+    }
+}
+fn commit_membership(
+    catalog: &suwop_catalog::Catalog,
+    mut revisions: crate::journal_store::Revisions,
+    before: &[PersistentProtectedEntry],
+    changed: &[PersistentProtectedEntry],
+) -> ProtectedPersistOutcome {
+    use suwop_catalog::stage::JournalChange;
+    let mut batch = Vec::new();
+    for row in before {
+        if !changed.iter().any(|x| x.id == row.id) {
+            let Some(rev) = revisions.get(row) else {
+                return ProtectedPersistOutcome::NotApplied;
+            };
+            batch.push(JournalChange::Remove(row, rev));
+        }
+    }
+    for row in changed {
+        if !before.iter().any(|x| x.id == row.id) {
+            batch.push(JournalChange::Stage(row, None));
+        }
+    }
+    match revisions.batch(catalog, &batch) {
+        Ok(()) => ProtectedPersistOutcome::Applied,
+        Err(suwop_catalog::CommitError::Unknown(_)) => ProtectedPersistOutcome::Unknown,
+        Err(_) => ProtectedPersistOutcome::NotApplied,
     }
 }

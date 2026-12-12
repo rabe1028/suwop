@@ -1,7 +1,7 @@
 use super::common;
 use crux_core::Core;
 use suwop_core::{
-    app::{Event, Model, SavedLibrary, Suwop},
+    app::{CatalogFixture, Event, TestApp, TestLibrary},
     browser::photo_id,
     domain::{
         AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
@@ -59,8 +59,8 @@ fn session() -> Session {
         },
     }
 }
-fn state() -> SavedLibrary {
-    SavedLibrary {
+fn state() -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![
@@ -76,21 +76,23 @@ fn state() -> SavedLibrary {
                 ScanAccess::Full,
             ),
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+fn core(state: CatalogFixture) -> super::common::TestCore {
+    super::common::TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            session: Some(session()),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: Some(session()),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
-fn choose(core: &Core<Suwop>, key: AssetKey) {
+fn choose(core: &Core<TestApp>, key: AssetKey) {
     assert!(
         core.process_event(Event::ChoosePreview {
             anchor: asset(Provider::Apple, "a", 'a').key,
@@ -99,10 +101,37 @@ fn choose(core: &Core<Suwop>, key: AssetKey) {
         .is_empty()
     );
 }
-fn finish(core: &Core<Suwop>, state: SavedLibrary) {
+fn finish(core: &super::common::TestCore, state: &CatalogFixture) {
+    for s in &state.snapshots {
+        core.access.grant(s);
+    }
+    assert!(
+        core.catalog
+            .write(|tx| {
+                for s in &state.snapshots {
+                    if s.access == ScanAccess::Unavailable {
+                        tx.fixture_snapshot(s)?;
+                        continue;
+                    }
+                    let scope = tx.scope(s.provider, &s.scope)?;
+                    let scan = tx.begin_scan(scope)?;
+                    tx.scan_batch(scan, &s.assets, &[])?;
+                    tx.finish_scan(
+                        scan,
+                        &suwop_catalog::ScanEnd::Full {
+                            access: s.access,
+                            scanned_at: 1.,
+                            token: None,
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .is_ok()
+    );
     assert!(
         core.process_event(Event::Finished {
-            state,
+            ready: state.schema_version == suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             session: Some(session()),
             status: "refreshed".into(),
             error: None,
@@ -111,7 +140,7 @@ fn finish(core: &Core<Suwop>, state: SavedLibrary) {
         .is_empty()
     );
 }
-fn source(core: &Core<Suwop>, key: &AssetKey) -> Option<AssetKey> {
+fn source(core: &Core<TestApp>, key: &AssetKey) -> Option<AssetKey> {
     let view = core.view();
     let photo = view
         .photos
@@ -154,14 +183,16 @@ fn choosing_one_copy_is_a_pure_read_and_cannot_target_another_photo() {
 fn choosing_a_preview_during_a_native_operation_does_not_change_its_selection() {
     let remote = asset(Provider::Immich, "remote-a", 'a').key;
     let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
-            busy: true,
+        TestApp,
+        TestLibrary {
             state: state(),
-            session: Some(session()),
-            preview_preferences: vec![remote.clone()],
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                busy: true,
+                session: Some(session()),
+                catalog: super::common::preview_catalog(&state(), &remote.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let apple = asset(Provider::Apple, "a", 'a').key;
@@ -178,7 +209,7 @@ fn explicit_unavailable_copy_never_falls_back_to_another_look() -> Result<(), St
     choose(&core, remote.clone());
     let mut stale = state();
     stale.snapshots[1].access = ScanAccess::Unavailable;
-    finish(&core, stale);
+    finish(&core, &stale);
     assert_eq!(source(&core, &apple), None);
     let view = core.view();
     let choices = &view.preview_choices[&photo_id(&view.photos[0])];
@@ -206,16 +237,16 @@ fn selection_follows_the_stored_copy_through_regrouping_but_not_removal() {
     merged.snapshots[0]
         .assets
         .push(asset(Provider::Apple, "new-copy", 'a'));
-    finish(&core, merged.clone());
+    finish(&core, &merged);
     assert_eq!(source(&core, &apple), Some(remote.clone()));
     merged.snapshots[1].assets[0].resources[0].sha1 = Some("c".repeat(40));
-    finish(&core, merged);
+    finish(&core, &merged);
     assert_eq!(source(&core, &apple), Some(apple.clone()));
     assert_eq!(source(&core, &remote), Some(remote.clone()));
     let mut removed = state();
     removed.snapshots[1].assets.clear();
-    finish(&core, removed);
-    finish(&core, state());
+    finish(&core, &removed);
+    finish(&core, &state());
     assert_eq!(source(&core, &apple), Some(apple));
 }
 
@@ -376,7 +407,7 @@ fn date_search_and_order_follow_the_selected_copy_including_unknown_and_unavaila
     browse("2025-01-01", PhotoSort::Newest);
     assert_eq!(core.view().browser.photo_ids, vec![paired_id.clone()]);
     saved.snapshots[1].access = ScanAccess::Unavailable;
-    finish(&core, saved.clone());
+    finish(&core, &saved);
     assert_eq!(core.view().browser.photo_ids, vec![paired_id.clone()]);
     assert!(source(&core, &apple).is_none());
     browse("", PhotoSort::Oldest);
@@ -385,7 +416,7 @@ fn date_search_and_order_follow_the_selected_copy_including_unknown_and_unavaila
         vec![unrelated_id.clone(), paired_id.clone()]
     );
     saved.snapshots[1].assets[0].captured_at = None;
-    finish(&core, saved);
+    finish(&core, &saved);
     assert_eq!(core.view().browser.photo_ids, vec![unrelated_id, paired_id]);
     browse("2025-01-01", PhotoSort::Newest);
     assert_eq!(core.view().browser.photo_ids, [] as [String; 0]);
@@ -418,4 +449,40 @@ fn unverified_display_pair_can_switch_sources_without_establishing_identity() {
         after.state.receipts,
         [] as [suwop_core::domain::TransferReceipt; 0]
     );
+}
+
+#[test]
+fn gallery_selection_and_preview_use_the_catalog_without_a_projection()
+-> Result<(), Box<dyn std::error::Error>> {
+    let state = state();
+    let anchor = state.snapshots[0].assets[0].key.clone();
+    let key = state.snapshots[1].assets[0].key.clone();
+    let photo = catalog(&state.snapshots, &[])
+        .into_iter()
+        .find(|p| p.assets.len() == 2)
+        .ok_or("group")?;
+    let c = common::TestCore::catalog_only(TestLibrary {
+        state,
+        model: suwop_core::app::Model {
+            session: Some(session()),
+            ..suwop_core::app::Model::default()
+        },
+    });
+    assert!(
+        c.process_event(Event::SelectGalleryPhotos {
+            photo_ids: vec![photo_id(&photo)],
+            selected: true
+        })
+        .is_empty()
+    );
+    assert!(
+        c.process_event(Event::ChoosePreview {
+            anchor,
+            key: key.clone()
+        })
+        .is_empty()
+    );
+    assert_eq!(c.catalog.read(|tx| tx.selected_page(0))?.len(), 2);
+    assert!(c.catalog.read(|tx| Ok(tx.preview_keys()? == [key]))?);
+    Ok(())
 }

@@ -15,14 +15,14 @@ pub(super) struct Shell<'a> {
     pub prepares: usize,
     pub publications: usize,
     releases: usize,
-    journal: Value,
+    journal: crate::LiveJournal,
 }
 impl<'a> Shell<'a> {
     pub fn new(
         agent: &'a ureq::Agent,
         fixture: &'a Fixture,
         directory: &'a Path,
-        journal: Value,
+        journal: crate::LiveJournal,
     ) -> Self {
         Self {
             agent,
@@ -41,23 +41,23 @@ impl<'a> Shell<'a> {
             releases: 0,
         }
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         self.drain(core, core.process_event(event))
     }
-    pub fn drain(&mut self, core: &Core<Suwop>, effects: Vec<Effect>) -> Result<(), String> {
+    pub fn drain(&mut self, core: &Core<TestApp>, effects: Vec<Effect>) -> Result<(), String> {
         let mut queue: std::collections::VecDeque<_> = effects.into();
         while let Some(effect) = queue.pop_front() {
             queue.extend(self.resolve(core, effect)?);
         }
         Ok(())
     }
-    pub fn resolve(&mut self, core: &Core<Suwop>, effect: Effect) -> Result<Vec<Effect>, String> {
+    pub fn resolve(&mut self, core: &Core<TestApp>, effect: Effect) -> Result<Vec<Effect>, String> {
         let Effect::Io(mut request) = effect;
         let value = self.respond(&request.operation);
         core.resolve(&mut request, live_response(value))
             .map_err(|_| "pair resolve".into())
     }
-    pub fn request(&mut self, core: &Core<Suwop>) -> Result<Vec<Effect>, String> {
+    pub fn request(&mut self, core: &Core<TestApp>) -> Result<Vec<Effect>, String> {
         for id in [&self.fixture.parent, &self.fixture.motion] {
             let response: HttpResponse = serde_json::from_value(execute(
                 self.agent,
@@ -103,7 +103,7 @@ impl<'a> Shell<'a> {
     }
     pub fn hold_read(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         effects: Vec<Effect>,
     ) -> Result<(Effect, Vec<Effect>), String> {
         let mut queue: std::collections::VecDeque<_> = effects.into();
@@ -128,7 +128,8 @@ impl<'a> Shell<'a> {
         assert!(self.stages.iter().all(|p| !p.exists()));
     }
     pub fn save(&self, label: &str) -> Result<(), String> {
-        let evidence = json!({"label":label,"trace":self.trace,"roles":self.roles,"receivedBytes":self.received,"prepareMocks":self.prepares,"publicationMocks":self.publications,"releaseMocks":self.releases,"journal":self.journal,"forbiddenEffects":self.forbidden,"independentFacts":self.expected,"nativeBoundary":"synthetic storage/prepare/publication/JOIN; no PhotoKit or native capacity claim"});
+        assert_eq!(self.journal.commits(), 0);
+        let evidence = json!({"label":label,"trace":self.trace,"roles":self.roles,"receivedBytes":self.received,"prepareMocks":self.prepares,"publicationMocks":self.publications,"releaseMocks":self.releases,"journal":self.journal.raw()?,"forbiddenEffects":self.forbidden,"independentFacts":self.expected,"nativeBoundary":"synthetic storage/prepare/publication/JOIN; no PhotoKit or native capacity claim"});
         std::fs::write(
             self.directory.join(format!("{label}.json")),
             serde_json::to_vec_pretty(&evidence).map_err(|_| "pair evidence encode")?,
@@ -189,7 +190,6 @@ impl<'a> Shell<'a> {
     fn respond(&mut self, op: &ShellOperation) -> Result<Value, String> {
         match op {
             ShellOperation::Http(r) => self.http(r),
-            ShellOperation::ReadState => Ok(self.journal.clone()),
             ShellOperation::ReadCredential { .. } => Err("unexpected pair credential read".into()),
             ShellOperation::InspectImmichLockedMediaStorage {
                 inspection:

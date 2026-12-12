@@ -81,3 +81,35 @@ impl WriteTx<'_> {
         self.read().connections::<R>()?.validate()
     }
 }
+
+impl WriteTx<'_> {
+    pub fn forget_inventory(&mut self, provider: crate::model::Provider, name: &str) -> Result<()> {
+        let Some(scope) = self
+            .db
+            .query_row(
+                "SELECT id FROM scope WHERE provider=? AND name=?",
+                params![provider as u8, name],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+        else {
+            return Ok(());
+        };
+        loop {
+            let keys = self
+                .db
+                .prepare_cached("SELECT pk FROM asset WHERE scope_id=? LIMIT 512")?
+                .query_map([scope], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if keys.is_empty() {
+                break;
+            }
+            for pk in keys {
+                self.remove(pk)?;
+            }
+        }
+        self.db.execute("DELETE FROM scope WHERE id=?", [scope])?;
+        self.changes.scopes_changed = true;
+        Ok(())
+    }
+}

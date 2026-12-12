@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 mod preview;
-pub(crate) use preview::remember_preview;
+
 pub use preview::{PreviewAccess, PreviewChoice, selected_preview};
 
 use crate::domain::{

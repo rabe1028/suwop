@@ -19,7 +19,7 @@ mod trash;
 mod upload_intents;
 pub use upload_intents::{UploadIntent, UploadIntentForgetPrompt};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct Version {
     pub major: u32,
@@ -785,7 +785,7 @@ fn nullable_library<'de, D: serde::Deserializer<'de>>(
 #[cfg(test)]
 mod stack_inventory_tests {
     use super::*;
-    use crate::app::{Effect, Event, SavedLibrary, ShellResponse};
+    use crate::app::{Effect, Event, ShellResponse};
     use std::sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -839,7 +839,7 @@ mod stack_inventory_tests {
                 let mut asset = initial;
                 session.hydrate_stack(&ctx, &mut asset).await;
                 ctx.send_event(Event::Finished {
-                    state: SavedLibrary::default(),
+                    ready: true,
                     session: None,
                     status: format!("{:?}", asset.stack.state),
                     error: None,

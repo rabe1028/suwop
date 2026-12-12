@@ -376,7 +376,9 @@ fn capture(event: Event, model: &mut Model) -> InterceptResult {
     };
     let live_pending = captured.live.pending();
     let video_pending = captured.video.pending();
-    model.immich_durable.used_ids.insert(id.clone());
+    if !model.immich_durable.used_ids.insert(id.clone()) {
+        return Err(Box::new(Command::done()));
+    }
     model.private_media_capture.records.push(Reservation {
         owner: owner.clone(),
         event: Some(Box::new(event)),
@@ -439,6 +441,7 @@ pub(crate) fn consume_resume(model: &mut Model, id: &str, key: &AssetKey) -> boo
 }
 
 /// Projection contains no physical identities or the canceled write intent.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn cleanup_projection(
     model: &Model,
 ) -> Vec<crate::private_media_cleanup::PrivateMediaCleanupView> {

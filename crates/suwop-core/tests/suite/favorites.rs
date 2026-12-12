@@ -1,8 +1,8 @@
+use super::common::TestCore;
 use super::common::{ID, SHA, asset as fixture_asset, snapshot};
-use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         FileSignature, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
         TransferFile, TransferIntent, TransferPhase, TransferReceipt, verify_source,
@@ -16,37 +16,39 @@ const OWNER: &str = "22222222-2222-4222-8222-222222222222";
 fn asset(provider: Provider) -> StoredAsset {
     fixture_asset(provider, false)
 }
-fn state() -> SavedLibrary {
-    SavedLibrary {
+fn state() -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: [Provider::Apple, Provider::Immich]
             .into_iter()
             .map(|provider| snapshot(asset(provider), ScanAccess::Full))
             .collect(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+fn core(state: CatalogFixture) -> TestCore {
+    super::common::seeded_test_core(
+        TestApp,
+        TestLibrary {
             state,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://test/api".into(),
-                key: "test".into(),
-                user_id: OWNER.into(),
-                scope: "remote".into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://test/api".into(),
+                    key: "test".into(),
+                    user_id: OWNER.into(),
+                    scope: "remote".into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -68,9 +70,6 @@ struct Native {
     fault: Fault,
     apple_writes: usize,
     remote_writes: usize,
-    persist_calls: usize,
-    fail_persist: bool,
-    saved: Option<SavedLibrary>,
 }
 impl Native {
     fn new(fault: Fault) -> Self {
@@ -80,9 +79,6 @@ impl Native {
             fault,
             apple_writes: 0,
             remote_writes: 0,
-            persist_calls: 0,
-            fail_persist: false,
-            saved: None,
         }
     }
     fn remote_asset(&self) -> Value {
@@ -131,14 +127,6 @@ impl Native {
                 scanned_at: Some(20.0),
             })
             .map_err(|e| e.to_string()),
-            ShellOperation::Persist(state) => {
-                self.persist_calls += 1;
-                if self.fail_persist {
-                    return Err("journal unavailable".into());
-                }
-                self.saved = Some(state);
-                Ok(Value::Null)
-            }
             ShellOperation::Http(request) => {
                 let body = if request.method == "PUT" {
                     self.remote_writes += 1;
@@ -168,7 +156,7 @@ impl Native {
             _ => Err("unexpected effect".into()),
         }
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         let mut effects = core.process_event(event);
         let mut steps = 0;
         while !effects.is_empty() {
@@ -227,10 +215,11 @@ fn favorite_and_normal_refresh_keep_unified_originals_and_the_fresh_revision() -
     assert_eq!(fresh.modified_at, Some(20.0));
     assert_eq!(fresh.captured_at, Some(10.0));
     assert_eq!((fresh.latitude, fresh.longitude), (Some(1.0), Some(2.0)));
-    assert_eq!(native.persist_calls, 1);
-    let saved = native.saved.as_ref().ok_or("favorite not persisted")?;
-    assert_eq!(saved.snapshots[0].access, ScanAccess::Full);
-    assert_eq!(saved.snapshots[0].assets, std::slice::from_ref(fresh));
+    let saved = core
+        .catalog
+        .read(|tx| tx.asset(&fresh.key))
+        .map_err(|e| e.to_string())?;
+    assert_eq!(saved.as_ref(), Some(fresh));
     assert_eq!(
         changed.state.receipts,
         [] as [suwop_core::domain::TransferReceipt; 0]
@@ -362,7 +351,7 @@ fn favorite_rejects_stale_scopes_and_insufficient_access_before_any_write() -> R
             };
             assert_eq!(core.view().error.as_deref(), Some(expected));
             assert_eq!(native.apple_writes + native.remote_writes, 0);
-            assert_eq!(native.persist_calls, 0);
+            assert!(core.commits().is_empty());
         }
     }
     Ok(())
@@ -384,7 +373,7 @@ fn ambiguous_immich_catalog_blocks_every_selected_favorite_write() -> Result<(),
             Some("選択した写真を確認できません。一覧を更新してください。")
         );
         assert_eq!(native.apple_writes + native.remote_writes, 0);
-        assert_eq!(native.persist_calls, 0);
+        assert!(core.commits().is_empty());
     }
     Ok(())
 }
@@ -407,10 +396,13 @@ fn uncertain_or_invalid_favorite_results_disable_writes_until_refresh() -> Resul
             core.view().state.snapshots[0].access,
             ScanAccess::Unavailable
         );
-        assert_eq!(native.persist_calls, 1);
-        let saved = native.saved.as_ref().ok_or("invalidation not persisted")?;
-        assert_eq!(saved.snapshots[0].access, ScanAccess::Unavailable);
-        assert_eq!(saved.snapshots[0].assets, [asset(Provider::Apple)]);
+        let original = asset(Provider::Apple);
+        assert_eq!(
+            core.catalog
+                .read(|tx| tx.asset(&original.key))
+                .map_err(|e| e.to_string())?,
+            Some(original)
+        );
         native.run(&core, favorite_event(&[Provider::Apple]))?;
         assert_eq!(native.apple_writes, 1);
         native.fault = Fault::None;
@@ -463,7 +455,7 @@ fn failed_favorite_persistence_disables_the_current_session() -> Result<(), Stri
     for provider in [Provider::Apple, Provider::Immich] {
         let core = core(state());
         let mut native = Native::new(Fault::None);
-        native.fail_persist = true;
+        core.reject_next_commit()?;
         native.run(&core, favorite_event(&[provider]))?;
         assert!(core.view().error.is_some());
         let index = usize::from(provider == Provider::Immich);
@@ -473,8 +465,13 @@ fn failed_favorite_persistence_disables_the_current_session() -> Result<(), Stri
         );
         native.run(&core, favorite_event(&[provider]))?;
         assert_eq!(native.apple_writes + native.remote_writes, 1);
-        assert_eq!(native.persist_calls, 1);
-        assert!(native.saved.is_none());
+        let original = asset(provider);
+        assert_eq!(
+            core.catalog
+                .read(|tx| tx.asset(&original.key))
+                .map_err(|e| e.to_string())?,
+            Some(original)
+        );
     }
     Ok(())
 }
@@ -588,7 +585,14 @@ fn stale_native_favorite_is_reported_without_automatic_retry() -> Result<(), Str
     native.apple.is_favorite = true;
     native.run(&core, favorite_event(&[Provider::Apple]))?;
     assert_eq!(native.apple_writes, 0);
-    assert_eq!(native.persist_calls, 1);
+    assert!(
+        !core
+            .catalog
+            .read(|tx| tx.asset(&native.apple.key))
+            .map_err(|e| e.to_string())?
+            .ok_or("asset")?
+            .is_favorite
+    );
     assert!(
         core.view()
             .error

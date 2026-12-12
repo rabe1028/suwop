@@ -2,7 +2,7 @@ use crux_core::Command;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use suwop_core::{
-    app::{Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
+    app::{Effect, Event, ShellOperation, ShellResponse},
     immich::{HttpRequest, HttpResponse, Session, Version, albums::AlbumInfo},
 };
 const USER: &str = "22222222-2222-4222-8222-222222222222";
@@ -78,7 +78,7 @@ fn run_version(
         };
         ctx.send_event(Event::Finished {
             preview_to_select: None,
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),

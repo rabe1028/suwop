@@ -13,7 +13,7 @@ impl Runtime<'_> {
             || record.phase != ImportPhase::Submitting
             || record.created != Some(true)
             || record.destination_keys.is_empty()
-            || !self.state.external_imports.contains(record)
+            || !self.records.external_imports.contains(record)
         {
             return Err("作成済みの取り込み記録を確認できません。".into());
         }
@@ -40,7 +40,7 @@ impl Runtime<'_> {
         Ok(bundle)
     }
 
-    pub(super) async fn save_completed_apple_import(
+    pub(super) fn save_completed_apple_import(
         &mut self,
         record: ImportJournal,
         assets: &[StoredAsset],
@@ -50,11 +50,12 @@ impl Runtime<'_> {
             .check_content_generation(&record.destination_keys)
             .is_ok()
         {
-            return self.save_verified_import(record, assets).await;
+            return self.save_verified_import(record, assets);
         }
         // Persist completion, not a stale ordinary catalog projection. Subsequent
         // items still use the original generation and cannot acquire new writes.
-        crate::app::invalidate_apple(&mut self.state);
-        self.save_import(record).await
+        self.access
+            .invalidate_scope(Provider::Apple, &self.roster.apple_scope);
+        self.save_import(record)
     }
 }

@@ -49,26 +49,114 @@ pub struct DurableStage {
     key: StageKey,
     body: String,
 }
+#[derive(Debug)]
+pub enum JournalChange<'a, R> {
+    Stage(&'a R, Option<RowRev>),
+    Result(&'a R, Option<RowRev>),
+    Remove(&'a R, RowRev),
+}
 impl Catalog {
+    pub fn persist_batch<R: JournalRecord>(
+        &self,
+        changes: &[JournalChange<'_, R>],
+    ) -> std::result::Result<Vec<DurableStage>, CommitError> {
+        let family = R::FAMILY as i64;
+        #[cfg(any(test, feature = "test-support"))]
+        for change in changes {
+            let phase = match *change {
+                JournalChange::Stage(r, _) | JournalChange::Result(r, _) => r.phase(),
+                JournalChange::Remove(..) => crate::journal::REMOVED,
+            };
+            crate::fixture::journal_attempt(self, family, phase)?;
+        }
+        let mut pending = Vec::with_capacity(changes.len());
+        let mut ids = std::collections::BTreeSet::new();
+        let result = self
+            .write(|tx| {
+                for change in changes {
+                    let row = match *change {
+                        JournalChange::Stage(r, _)
+                        | JournalChange::Result(r, _)
+                        | JournalChange::Remove(r, _) => r,
+                    };
+                    let id = row.id().into_owned();
+                    if !ids.insert(id.clone()) {
+                        return Err(StoreError::Invalid);
+                    }
+                    let attempt = tx.attempt()?;
+                    let (rev, phase, body) = match *change {
+                        JournalChange::Stage(r, e) => (
+                            tx.save_journal(r, e, attempt, true)?,
+                            r.phase(),
+                            serde_json::to_string(r)?,
+                        ),
+                        JournalChange::Result(r, e) => (
+                            tx.save_journal(r, e, attempt, false)?,
+                            r.phase(),
+                            String::new(),
+                        ),
+                        JournalChange::Remove(_, e) => (
+                            tx.remove_journal::<R>(&id, e, attempt)?,
+                            crate::journal::REMOVED,
+                            String::new(),
+                        ),
+                    };
+                    pending.push((
+                        StageKey {
+                            table: Table::Journal(family),
+                            id,
+                            phase,
+                            rev,
+                            attempt,
+                        },
+                        body,
+                    ));
+                }
+                Ok(())
+            })
+            .map(|_| ());
+        self.settle(pending, result)
+    }
     fn settle(
         &self,
-        key: StageKey,
-        body: String,
+        pending: Vec<(StageKey, String)>,
         result: std::result::Result<(), CommitError>,
-    ) -> std::result::Result<DurableStage, CommitError> {
+    ) -> std::result::Result<Vec<DurableStage>, CommitError> {
         match result {
             Ok(()) => {}
             Err(e @ CommitError::Rejected(_)) => return Err(e),
             Err(CommitError::Unknown(_)) => {
                 if !self
-                    .read(|tx| tx.stage_landed(&key))
+                    .read(|tx| {
+                        for (key, _) in &pending {
+                            if !tx.stage_landed(key)? {
+                                return Ok(false);
+                            }
+                        }
+                        Ok(!pending.is_empty())
+                    })
                     .map_err(CommitError::Unknown)?
                 {
                     return Err(CommitError::Rejected(StoreError::Stale));
                 }
             }
         }
-        Ok(DurableStage { key, body })
+        #[cfg(any(test, feature = "test-support"))]
+        for (key, _) in &pending {
+            if key.table == Table::Receipt {
+                crate::fixture::receipt_committed(key.phase);
+            }
+            if let Table::Journal(f) = key.table {
+                crate::fixture::journal_committed(self, f, key.phase);
+                if crate::fixture::unsettled(self, f) {
+                    return Err(CommitError::Unknown(StoreError::Storage));
+                }
+            }
+        }
+        Ok(pending
+            .into_iter()
+            .map(|(key, body)| DurableStage { key, body })
+            .collect())
     }
 }
 use crate::{WriteTx, journal::JournalRecord, model::TransferReceipt};
@@ -92,6 +180,31 @@ impl DurableStage {
             expected.phase(),
             &serde_json::to_string(expected)?,
         )
+    }
+    pub fn check_deletion(&self, tx: &ReadTx<'_>, r: &TransferReceipt) -> Result<()> {
+        use crate::{fences::FenceKind, model::TransferPhase};
+        if r.phase != TransferPhase::DeletingSource || !tx.stage_landed(&self.key)? {
+            return Err(StoreError::Stale);
+        }
+        tx.check_receipt_trash(r)?;
+        for a in &r.source {
+            if !tx.can_present(&a.key, true)?
+                || !matches!(
+                    tx.fences(std::slice::from_ref(&a.key))?.as_slice(),
+                    [(_, FenceKind::DeletingSource)]
+                )
+            {
+                return Err(StoreError::Invalid);
+            }
+        }
+        for a in &r.destination {
+            if !tx.can_operate(&a.key, true)?
+                || !tx.fences(std::slice::from_ref(&a.key))?.is_empty()
+            {
+                return Err(StoreError::Invalid);
+            }
+        }
+        Ok(())
     }
     pub fn authorize_receipt(self, expected: &TransferReceipt) -> Result<()> {
         self.check(
@@ -122,6 +235,10 @@ impl Catalog {
         body: String,
         apply: impl FnOnce(&mut WriteTx<'_>, Attempt) -> Result<RowRev>,
     ) -> std::result::Result<DurableStage, CommitError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Table::Journal(f) = table {
+            crate::fixture::journal_attempt(self, f, phase)?;
+        }
         let mut key = None;
         let result = self
             .write(|tx| {
@@ -142,7 +259,9 @@ impl Catalog {
                 .err()
                 .unwrap_or(CommitError::Rejected(StoreError::Invalid)));
         };
-        self.settle(key, body, result)
+        self.settle(vec![(key, body)], result)?
+            .pop()
+            .ok_or(CommitError::Rejected(StoreError::Invalid))
     }
     pub fn persist_stage<R: JournalRecord>(
         &self,
@@ -162,12 +281,27 @@ impl Catalog {
         record: &R,
         expected: Option<RowRev>,
     ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_result_with_assets::<R>(record, expected, &[])
+    }
+    pub fn persist_result_with_assets<R: JournalRecord>(
+        &self,
+        record: &R,
+        expected: Option<RowRev>,
+        assets: &[crate::model::StoredAsset],
+    ) -> std::result::Result<RowRev, CommitError> {
         self.persist(
             Table::Journal(R::FAMILY as i64),
             record.id().into_owned(),
             record.phase(),
             String::new(),
-            |tx, attempt| tx.save_journal(record, expected, attempt, false),
+            |tx, attempt| {
+                let rev = tx.save_journal(record, expected, attempt, false)?;
+                if let Some(first) = assets.first() {
+                    let scope = tx.scope(first.key.provider, &first.key.scope)?;
+                    tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
+                }
+                Ok(rev)
+            },
         )
         .map(|stage| stage.revision())
     }
@@ -176,12 +310,38 @@ impl Catalog {
         id: &str,
         expected: RowRev,
     ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_removal_with_assets::<R>(id, expected, &[])
+    }
+    pub fn persist_removal_with_assets<R: JournalRecord>(
+        &self,
+        id: &str,
+        expected: RowRev,
+        assets: &[crate::model::StoredAsset],
+    ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_removal_with::<R>(id, expected, |tx| {
+            if let Some(first) = assets.first() {
+                let scope = tx.scope(first.key.provider, &first.key.scope)?;
+                tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
+            }
+            Ok(())
+        })
+    }
+    pub fn persist_removal_with<R: JournalRecord>(
+        &self,
+        id: &str,
+        expected: RowRev,
+        apply: impl FnOnce(&mut WriteTx<'_>) -> Result<()>,
+    ) -> std::result::Result<RowRev, CommitError> {
         self.persist(
             Table::Journal(R::FAMILY as i64),
             id.into(),
             crate::journal::REMOVED,
             String::new(),
-            |tx, attempt| tx.remove_journal::<R>(id, expected, attempt),
+            |tx, attempt| {
+                let rev = tx.remove_journal::<R>(id, expected, attempt)?;
+                apply(tx)?;
+                Ok(rev)
+            },
         )
         .map(|stage| stage.revision())
     }
@@ -217,11 +377,71 @@ impl Catalog {
         )
         .map(|stage| stage.revision())
     }
+    pub fn persist_receipt_result(
+        &self,
+        r: &TransferReceipt,
+        expected: RowRev,
+    ) -> std::result::Result<RowRev, CommitError> {
+        use crate::model::TransferPhase::{Copied, DeletionUncertain, Moved};
+        if !matches!(r.phase, Copied | Moved | DeletionUncertain) {
+            return Err(StoreError::Invalid.into());
+        }
+        self.persist(
+            Table::Receipt,
+            r.id.clone(),
+            r.phase as i64,
+            String::new(),
+            |tx, a| {
+                let rev = tx.save_receipt(r, Some(expected), Some(a))?;
+                if r.phase == Copied {
+                    for group in [&r.source, &r.destination] {
+                        let key = &group.first().ok_or(StoreError::Invalid)?.key;
+                        let scope = tx.scope(key.provider, &key.scope)?;
+                        tx.upsert_assets(scope, group, crate::Upsert::Verified)?;
+                    }
+                }
+                Ok(rev)
+            },
+        )
+        .map(|s| s.revision())
+    }
+    pub fn cancel_deletion(
+        &self,
+        stage: DurableStage,
+        r: &TransferReceipt,
+    ) -> std::result::Result<RowRev, CommitError> {
+        use crate::model::TransferPhase::{Copied, DeletingSource};
+        if r.phase != Copied {
+            return Err(StoreError::Invalid.into());
+        }
+        let mut deleting = r.clone();
+        deleting.phase = DeletingSource;
+        self.persist(
+            Table::Receipt,
+            r.id.clone(),
+            r.phase as i64,
+            String::new(),
+            |tx, a| {
+                if !tx.read().stage_landed(&stage.key)? {
+                    return Err(StoreError::Stale);
+                }
+                let rev = stage.revision().checked_add(1).ok_or(StoreError::Invalid)?;
+                stage.authorize_receipt(&deleting)?;
+                tx.store_receipt(r, rev, a)?;
+                Ok(rev)
+            },
+        )
+        .map(|s| s.revision())
+    }
     pub fn persist_receipt(
         &self,
         r: &TransferReceipt,
         expected: Option<RowRev>,
     ) -> std::result::Result<DurableStage, CommitError> {
+        use crate::model::TransferPhase::{Copying, DeletingSource};
+        if !matches!(r.phase, Copying | DeletingSource) {
+            return Err(StoreError::Invalid.into());
+        }
         self.persist(
             Table::Receipt,
             r.id.clone(),
@@ -254,8 +474,7 @@ mod tests {
         };
         assert!(
             c.settle(
-                key,
-                "{}".into(),
+                vec![(key, "{}".into())],
                 Err(CommitError::Unknown(StoreError::Storage))
             )
             .is_err()

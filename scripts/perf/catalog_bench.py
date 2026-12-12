@@ -5,6 +5,39 @@ import json
 import statistics
 import subprocess
 
+CORE_LIMITS = {"core_favorite_cpu_ms": 50, "index_checkpoint_cpu_ms": 30, "core_start_ms": 100}
+
+
+def measure_core(sizes, device):
+    medians = {}
+    failed = False
+    for size in sizes:
+        rows = []
+        for _ in range(5):
+            row = sample(f"core:{size}", device)
+            print(json.dumps(row), flush=True)
+            if row["assets"] != size:
+                raise SystemExit("wrong core fixture")
+            rows.append(row)
+        summary = {}
+        for key in (*CORE_LIMITS, "core_start_asset_rows", "index_setup_cpu_ms"):
+            values = [row[key] for row in rows]
+            summary[key] = [statistics.median(values), min(values), max(values)]
+        print(json.dumps({"assets": size, "median_min_max": summary}), flush=True)
+        medians[size] = {key: summary[key][0] for key in CORE_LIMITS}
+        failed |= summary["core_start_asset_rows"][2] != 0
+        if size == 100000:
+            failed |= any(medians[size][key] > limit for key, limit in CORE_LIMITS.items())
+    if len(medians) == 2:
+        ratios = {
+            key: medians[100000][key] / medians[10000][key]
+            for key in ("core_favorite_cpu_ms", "index_checkpoint_cpu_ms")
+        }
+        print(json.dumps({"ratio_100k_10k": ratios}), flush=True)
+        failed |= max(ratios.values()) > 1.5
+    if failed:
+        raise SystemExit("core budget exceeded")
+
 
 def sample(size, device, *, probe=False):
     if device:
@@ -39,6 +72,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", help="UDID of a device with the perf host installed")
     parser.add_argument("--size", type=int, choices=(10000, 25000, 50000, 100000))
+    parser.add_argument(
+        "--core", action="store_true", help="measure switched core through action 246"
+    )
     args = parser.parse_args()
     if not args.device:
         subprocess.run(
@@ -56,7 +92,10 @@ def main():
             ],
             check=True,
         )
-    for size in (args.size,) if args.size else (10000, 100000):
+    sizes = (args.size,) if args.size else (10000, 100000)
+    if args.core:
+        return measure_core(sizes, args.device)
+    for size in sizes:
         if args.device:
             sample(size, args.device, probe=True)
         rows = []

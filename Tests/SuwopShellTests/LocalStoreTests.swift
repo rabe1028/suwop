@@ -3,13 +3,13 @@ import SuwopShell
 import Testing
 
 #if os(iOS) && !targetEnvironment(simulator)
-    @Test func catalogProtectionAllowsAccessAfterFirstUnlock() async throws {
+    @Test func catalogProtectionAllowsAccessAfterFirstUnlock() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? manager.removeItem(at: root) }
         let fresh = root.appendingPathComponent("fresh", isDirectory: true)
         let existing = root.appendingPathComponent("existing", isDirectory: true)
-        let names = ["catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm", "library-v1.json"]
+        let names = ["catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm"]
         try manager.createDirectory(at: existing, withIntermediateDirectories: true, attributes: [
             .protectionKey: FileProtectionType.none,
         ])
@@ -17,8 +17,8 @@ import Testing
             try Data().write(to: existing.appendingPathComponent(name), options: .noFileProtection)
         }
 
-        let store = try LocalStore(root: fresh)
-        _ = try await store.read()
+        _ = try LocalStore(root: fresh)
+        _ = try RustRuntime(root: fresh)
         _ = try LocalStore(root: existing)
 
         let checked = [fresh, fresh.appendingPathComponent("catalog.sqlite3"), existing] + names.map {
@@ -35,19 +35,10 @@ import Testing
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try LocalStore(root: root)
-    let state: JSONValue = .object([
-        "schemaVersion": .number(12),
-        "metadataOperations": .array([]),
-        "externalImports": .array([]),
-        "immichLiveOperations": .array([]),
-        "immichLiveUnstartedClosures": .array([]),
-        "immichLiveLegacyReconciliations": .array([]),
-        "appleScope": .string("local-test"), "connection": .null,
-    ])
-    try await store.persist(state)
-    let reopened = try LocalStore(root: root)
-    let restored = try await reopened.read()
-    #expect(restored["appleScope"].string == "local-test")
+    try await RustRuntime(root: root).initializeCatalog("local-test")
+    let reopened = try RustRuntime(root: root)
+    try await reopened.initializeCatalog("local-test")
+    #expect(try await reopened.view().appleScope == "local-test")
     let model = AnalysisModel(
         dimensions: 4, name: "fixture", preprocessing: "rgb/l2", rendition: "original", version: "1"
     )
@@ -67,19 +58,27 @@ import Testing
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try LocalStore(root: root)
-    let fixture = """
-    {"schemaVersion":12,
-    "metadataOperations":[],"externalImports":[],
-    "immichLiveOperations":[],"immichLiveUnstartedClosures":[],
-    "immichLiveLegacyReconciliations":[],"appleScope":"test","connection":null,"snapshots":[{
-      "provider":"apple","scope":"test","access":"full","scannedAt":0,"assets":[{
-        "key":{"provider":"apple","scope":"test","assetID":"one"},
-        "appleVisibility":"visible","name":"one.jpg","revision":"1","resources":[],"isFavorite":false,
-        "inventoryComplete":false,"isOffline":false,"deletionBlockers":[]
-      }]
-    }]}
-    """
-    try await store.persist(Wire.decoder().decode(JSONValue.self, from: Data(fixture.utf8)))
+    let bridge = try CoreBridge(root: root)
+    try bridge.initializeCatalog("test")
+    let asset = StoredAsset(
+        appleVisibility: .visible,
+        key: AssetKey(provider: .apple, scope: "test", assetID: "one"),
+        name: "one.jpg",
+        revision: "1",
+        resources: [],
+        isFavorite: false
+    )
+    let snapshot = LibrarySnapshot(provider: .apple, scope: "test", assets: [asset], access: .full)
+    let scan = try #require(bridge.call(
+        0,
+        input: .object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
+    ).decode([EffectRequest].self).first)
+    try finishFixtureAppleScan(scan, snapshot: snapshot) { request, value in
+        try bridge.call(
+            1,
+            input: .object(["id": .number(Double(request.id)), "response": .object(["value": value, "error": .null])])
+        ).decode([EffectRequest].self)
+    }
     let model = AnalysisModel(
         dimensions: 4, name: "fixture", preprocessing: "rgb/l2", rendition: "original", version: "1"
     )
@@ -134,19 +133,12 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("existing-derived-data".utf8).write(to: directory.appendingPathComponent("existing"))
     }
-    let store = try LocalStore(root: root)
-    let state: JSONValue = .object([
-        "schemaVersion": .number(12),
-        "metadataOperations": .array([]),
-        "externalImports": .array([]),
-        "immichLiveOperations": .array([]),
-        "immichLiveUnstartedClosures": .array([]),
-        "immichLiveLegacyReconciliations": .array([]),
-        "appleScope": .string("backup-test"),
-    ])
-    try await store.persist(state)
-    let reopened = try LocalStore(root: root)
-    #expect(try await reopened.read()["appleScope"].string == "backup-test")
+    _ = try LocalStore(root: root)
+    try await RustRuntime(root: root).initializeCatalog("backup-test")
+    _ = try LocalStore(root: root)
+    let reopened = try RustRuntime(root: root)
+    try await reopened.initializeCatalog("backup-test")
+    #expect(try await reopened.view().appleScope == "backup-test")
     let freshRoot = root.appendingPathComponent("fresh")
     _ = try LocalStore(root: freshRoot)
     for base in [root, freshRoot] {

@@ -1,9 +1,5 @@
 use suwop_local_store::Request;
 
-mod fixtures {
-    pub mod catalog;
-}
-
 fn assert_decodes(input: &str, accepted: bool) -> serde_json::Result<()> {
     let previous = serde_json::from_str::<Request>(input);
     assert_eq!(previous.is_ok(), accepted, "{input}: {previous:?}");
@@ -21,35 +17,38 @@ fn assert_decodes(input: &str, accepted: bool) -> serde_json::Result<()> {
 #[test]
 fn request_fields_and_command_tags_keep_their_wire_contract() -> serde_json::Result<()> {
     for (input, accepted) in [
-        (r#"{"root":"test","command":{"type":"read"}}"#, true),
+        (r#"{"root":"test","command":{"type":"status"}}"#, true),
         (
-            r#"{"command":{"t\u0079pe":"r\u0065ad"},"root":"test"}"#,
+            r#"{"command":{"t\u0079pe":"st\u0061tus"},"root":"test"}"#,
             true,
         ),
-        (r#"{"command":{"type":"read"}}"#, false),
+        (r#"{"command":{"type":"status"}}"#, false),
         (r#"{"root":"test"}"#, false),
         (r#"{"root":"test","command":{}}"#, false),
         (r#"{"root":"test","command":null}"#, false),
         (r#"{"root":"test","command":{"type":"Read"}}"#, false),
-        (r#"{"root":"test","command":{"type":{"read":null}}}"#, false),
+        (
+            r#"{"root":"test","command":{"type":{"status":null}}}"#,
+            false,
+        ),
         (r#"{"root":"test","command":{"type":0}}"#, false),
         (
-            r#"{"root":"test","root":"test","command":{"type":"read"}}"#,
+            r#"{"root":"test","root":"test","command":{"type":"status"}}"#,
             false,
         ),
         (
-            r#"{"root":"test","command":{"type":"read"},"command":{"type":"read"}}"#,
+            r#"{"root":"test","command":{"type":"status"},"command":{"type":"status"}}"#,
             false,
         ),
         (
-            r#"{"root":"test","command":{"type":"read","t\u0079pe":"read"}}"#,
+            r#"{"root":"test","command":{"type":"status","t\u0079pe":"status"}}"#,
             false,
         ),
         (
-            r#"{"root":"test","extra":{"ignored":[null,1]},"command":{"type":"read"}}"#,
+            r#"{"root":"test","extra":{"ignored":[null,1]},"command":{"type":"status"}}"#,
             true,
         ),
-        (r#"{"root":"test","command":{"type":"read"}} null"#, false),
+        (r#"{"root":"test","command":{"type":"status"}} null"#, false),
     ] {
         assert_decodes(input, accepted)?;
     }
@@ -59,17 +58,13 @@ fn request_fields_and_command_tags_keep_their_wire_contract() -> serde_json::Res
 #[test]
 fn all_map_commands_match_the_previous_decoder_and_ignore_unknown_fields() -> serde_json::Result<()>
 {
-    let model = serde_json::to_string(&fixtures::catalog::model())?;
+    let model = r#"{"name":"fixture","version":"1","preprocessing":"rgb/l2","rendition":"original","dimensions":4}"#;
     let budget = r#"{"workingBytes":1,"cacheBytes":1,"maxBatchRows":1}"#;
-    let state = fixtures::catalog::state(1);
-    let asset = serde_json::to_string(&state.snapshots[0].assets[0])?;
-
+    let asset = r#"{"key":{"provider":"apple","scope":"test","assetID":"one"},"appleVisibility":"visible","name":"one.jpg","revision":"1","resources":[],"isFavorite":false,"inventoryComplete":false,"isOffline":false,"deletionBlockers":[]}"#;
     for (kind, fields) in [
+        ("status", ""),
         ("selectedInference", ""),
         ("compatibleInferenceStatuses", ""),
-        ("read", ""),
-        ("readVersioned", ""),
-        ("status", ""),
         ("prune", ""),
         ("selectInference", r#","dimensions":4"#),
         ("inferenceSpec", r#","dimensions":4"#),
@@ -112,14 +107,6 @@ fn all_map_commands_match_the_previous_decoder_and_ignore_unknown_fields() -> se
         ),
         ("search", r#","modelKey":"model","vector":[1],"limit":1"#),
         (
-            "persist",
-            r#","state":{"schemaVersion":1,"appleScope":"test","unknown":null}"#,
-        ),
-        (
-            "persistIfCurrent",
-            r#","revision":"0","state":{"schemaVersion":1,"appleScope":"test"}"#,
-        ),
-        (
             "register",
             &format!(r#","model":{model},"budget":{budget}"#),
         ),
@@ -143,7 +130,7 @@ fn command_payloads_reject_invalid_or_duplicate_known_fields() -> serde_json::Re
     for command in [
         r#""type":"persist""#,
         r#""type":"persist","state":{}"#,
-        r#""type":"persistIfCurrent","state":{"schemaVersion":1,"appleScope":"test"}"#,
+        r#""type":"pauseInference","modelKey":false"#,
         r#""type":"persist","state":{"schemaVersion":1,"schemaVersion":1,"appleScope":"test"}"#,
         r#""type":"persist","state":{"schemaVersion":1,"appleScope":"test"},"state":{"schemaVersion":1,"appleScope":"test"}"#,
         r#""type":"selectInference""#,
@@ -161,16 +148,14 @@ fn command_payloads_reject_invalid_or_duplicate_known_fields() -> serde_json::Re
 
 #[test]
 fn nested_unit_variants_decode_from_a_string_or_a_null_payload() -> serde_json::Result<()> {
-    let mut state = serde_json::to_value(fixtures::catalog::state(1))?;
     for provider in [
         serde_json::json!("apple"),
-        serde_json::json!({"apple": null}),
+        serde_json::json!({"apple":null}),
     ] {
-        state["snapshots"][0]["assets"][0]["key"]["provider"] = provider;
-        assert_decodes(
-            &format!(r#"{{"root":"test","command":{{"type":"persist","state":{state}}}}}"#),
-            true,
+        let key: suwop_core::domain::AssetKey = serde_json::from_value(
+            serde_json::json!({"provider":provider,"scope":"test","assetID":"one"}),
         )?;
+        assert_eq!(key.provider, suwop_core::domain::Provider::Apple);
     }
     Ok(())
 }
@@ -189,22 +174,18 @@ fn an_import_journal_still_rejects_unknown_fields() -> serde_json::Result<()> {
         "phase": "prepared",
         "destinationKeys": []
     });
-    let request = |journal: &serde_json::Value| {
-        format!(
-            r#"{{"root":"test","command":{{"type":"persist","state":{{"schemaVersion":1,"appleScope":"test","externalImports":[{journal}]}}}}}}"#
-        )
-    };
-    assert_decodes(&request(&journal), true)?;
+    serde_json::from_value::<suwop_core::external_import::ImportJournal>(journal.clone())?;
     journal["extra"] = serde_json::Value::Null;
-    assert_decodes(&request(&journal), false)
+    assert!(serde_json::from_value::<suwop_core::external_import::ImportJournal>(journal).is_err());
+    Ok(())
 }
 
 #[test]
-fn large_persist_decodes_to_the_previous_request_value() -> serde_json::Result<()> {
+fn large_analysis_request_decodes_to_the_previous_request_value() -> serde_json::Result<()> {
     let input = serde_json::to_string(&Request {
         root: "test".into(),
-        command: suwop_local_store::Command::Persist {
-            state: Box::new(fixtures::catalog::state(100_000)),
+        command: suwop_local_store::Command::QueryTokens {
+            text: "a".repeat(16 * 1024 * 1024),
         },
     })?;
     assert!(input.len() > 16 * 1024 * 1024);

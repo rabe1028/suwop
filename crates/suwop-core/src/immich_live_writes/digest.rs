@@ -1,4 +1,4 @@
-use super::{Intent, LegacyReconciliation, PostFacts, UnstartedClosure};
+use super::{Intent, PostFacts, UnstartedClosure};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -54,20 +54,4 @@ pub fn closure_digest(closure: &UnstartedClosure) -> Result<String, String> {
         &closure.references,
         &closure.current_graph,
     ))
-}
-pub fn reconciliation_digest(record: &LegacyReconciliation) -> Result<String, String> {
-    hash(&(
-        "suwop/liveLegacyReconciliation/v1",
-        record.format_version,
-        &record.id,
-        &record.parent,
-        &record.legacy,
-        &record.confirmed_graph,
-    ))
-}
-/// Safe historical fingerprint, not a proof that a legacy operation may be bypassed.
-pub fn legacy_record_digest(
-    record: &crate::immich_visibility::ImmichVisibilityOperation,
-) -> Result<String, String> {
-    hash(&("suwop/legacyVisibilityRecord/v1", record))
 }

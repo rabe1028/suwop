@@ -1,3 +1,5 @@
+mod anchors;
+pub use anchors::*;
 mod changes;
 mod gallery;
 mod sections;

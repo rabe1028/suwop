@@ -57,6 +57,14 @@ impl ReadTx<'_> {
             |r| r.get::<_, String>(0),
         )?)?)
     }
+    pub fn album_contains(&self, album: i64, asset: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM album_member WHERE album_id=? AND native_id=?)",
+            )?
+            .query_row(params![album, asset], |row| row.get(0))?)
+    }
     pub fn members(&self, album: i64, offset: i64) -> Result<Vec<String>> {
         Ok(self
             .db
@@ -82,5 +90,80 @@ impl ReadTx<'_> {
             _ => return Err(crate::StoreError::Invalid),
         };
         Ok((access, serde_json::from_str(&body)?))
+    }
+}
+
+impl ReadTx<'_> {
+    pub fn collection_level<T: DeserializeOwned>(
+        &self,
+        provider: crate::model::Provider,
+        scope: &str,
+        parent: Option<&str>,
+        after: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<(i64, T)>> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT c.key, json_remove(c.value,'$.children')
+             FROM scope s JOIN album_scope t ON t.scope_id=s.id, json_each(t.collections) c
+             WHERE s.provider=? AND s.name=? AND json_extract(c.value,'$.parent.albumID') IS ?
+             AND c.key>? ORDER BY c.key LIMIT ?",
+        )?;
+        let mut rows = statement.query(params![
+            provider as u8,
+            scope,
+            parent,
+            after.unwrap_or(-1),
+            limit.min(200)
+        ])?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next()? {
+            result.push((
+                row.get(0)?,
+                serde_json::from_str(&row.get::<_, String>(1)?)?,
+            ));
+        }
+        Ok(result)
+    }
+
+    pub fn visible_album_members(
+        &self,
+        album: i64,
+        after: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<(i64, String)>> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT m.ordinal,m.native_id FROM album_member m JOIN album b ON b.id=m.album_id
+             JOIN asset a ON a.scope_id=b.scope_id AND a.native_id=m.native_id
+             WHERE m.album_id=? AND m.ordinal>? AND a.eligible AND a.photo_id IS NOT NULL
+             ORDER BY m.ordinal LIMIT ?",
+            )?
+            .query_map(params![album, after.unwrap_or(-1), limit.min(512)], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+impl WriteTx<'_> {
+    pub fn invalidate_albums(
+        &mut self,
+        provider: crate::model::Provider,
+        name: Option<&str>,
+    ) -> Result<()> {
+        self.changes.album_writes += 1;
+        self.db.execute("UPDATE album_scope SET access=? WHERE scope_id IN (SELECT id FROM scope WHERE provider=? AND (?3 IS NULL OR name=?3))",params![ScanAccess::Unavailable as u8,provider as u8,name])?;
+        Ok(())
+    }
+}
+
+impl ReadTx<'_> {
+    pub fn album_scope_id(&self, provider: crate::model::Provider, name: &str) -> Result<ScopeId> {
+        Ok(ScopeId(self.db.query_row(
+            "SELECT id FROM scope WHERE provider=? AND name=?",
+            params![provider as u8, name],
+            |r| r.get(0),
+        )?))
     }
 }

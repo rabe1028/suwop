@@ -1,6 +1,6 @@
 //! Actual server heartbeat identity/status; native CAS and preparation remain explicit mocks.
 use super::*;
-fn hold_read(host: &mut Shell<'_>, core: &Core<Suwop>) -> Result<Effect, String> {
+fn hold_read(host: &mut Shell<'_>, core: &Core<TestApp>) -> Result<Effect, String> {
     while !host.pending.is_empty() {
         let effect = host.pending.remove(0);
         let Effect::Io(native) = &effect;
@@ -55,7 +55,7 @@ pub(super) fn exercise(agent: &ureq::Agent, fixture: &Fixture, root: &Path) -> R
     host.drain(&core)?;
     host.assert_approved(&core, &request_id)?;
     assert!(core.view().immich_locked_view.video_acquisition.is_none());
-    assert_eq!(host.raw(), &journal);
+    assert_eq!(&host.journal.raw()?, &journal);
     write_json(
         &directory.join("renewal-result.json"),
         &json!({"successorLeaseIDs":[2,3],"effects":host.trace,"nativeCAS":"mock; no monotonic native timing claim","nativePreparation":"mock; no AV motion claim","journalUnchanged":true}),

@@ -2,15 +2,21 @@ import Foundation
 import SuwopShell
 import Testing
 
+private struct LiveWireRecords: Codable {
+    var schemaVersion: UInt32
+    var appleScope: String
+    var immichLiveOperations: [Batch]
+    var immichLiveUnstartedClosures: [UnstartedClosure]
+}
+
 private struct LiveWireCase: Codable {
     var name: String
-    var library: SavedLibrary
+    var library: LiveWireRecords
 }
 
 private struct LiveWireCorpus: Codable {
     var formatVersion: Int
     var validStates: [LiveWireCase]
-    var scalarLegacyRefs: [LegacyRef]
 }
 
 private func rustLiveWire(_ input: Data? = nil) throws -> Data {
@@ -55,7 +61,7 @@ private func rustLiveWire(_ input: Data? = nil) throws -> Data {
     let corpus = try JSONDecoder().decode(LiveWireCorpus.self, from: rust)
     #expect(corpus.validStates.count == 6)
     let complete = try #require(corpus.validStates
-        .first { $0.name == "closed-not-started-with-unknown-and-legacy-reconciliation" })
+        .first { $0.name == "closed-not-started-with-unknown" })
     let batch = try #require(complete.library.immichLiveOperations.first)
     let closure = try #require(complete.library.immichLiveUnstartedClosures.first)
     let reference = try #require(closure.references.first)
@@ -67,13 +73,6 @@ private func rustLiveWire(_ input: Data? = nil) throws -> Data {
     #expect(try JSONValue.from(batch.steps[0].outcome)["type"].string == "unknown")
     #expect(try JSONValue.from(batch.steps[1].outcome)["type"].string == "notStarted")
     #expect(reference.stepId == batch.steps[1].id)
-    let reconciliation = try #require(complete.library.immichLiveLegacyReconciliations.first)
-    let legacy = try #require(reconciliation.legacy.first)
-    #expect(reconciliation.confirmedGraph.count == 2)
-    #expect(reconciliation.digest.count == 64)
-    #expect(legacy.recordDigest.count == 64)
-    #expect(legacy.operationId == complete.library.immichVisibilityOperations.first?.id)
-    #expect(legacy.acknowledgedSelected == nil)
     // Rust verifies all typed values and exact new journal subtrees, including
     // Unknown.accepted=null, unchanged Resource.stepId=null and every enum arm.
     let swift = try JSONEncoder().encode(corpus)
@@ -104,10 +103,10 @@ private func rustLiveWire(_ input: Data? = nil) throws -> Data {
         Issue.record("Unknown.accepted must encode as explicit null")
         return
     }
-    let old = SavedLibrary(appleScope: "fixture", schemaVersion: 9)
+    let old = BrowserOptions(filter: .all, query: "", sort: .newest)
     let encodedOld = try JSONValue.from(old)
     guard case let .object(fields) = encodedOld else { Issue.record("Expected old DTO object")
         return
     }
-    #expect(fields["connection"] == nil)
+    #expect(fields["source"] == nil)
 }

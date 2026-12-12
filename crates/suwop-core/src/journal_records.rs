@@ -1,13 +1,12 @@
+#[cfg(feature = "test-support")]
+use crate::app::CatalogFixture;
 use crate::{
     amazon::{UploadRecord, UploadRecordPhase},
-    app::SavedLibrary,
     apple_visibility::{AppleVisibilityOperation, VisibilityOutcome},
     editing::PendingEditPaste,
     external_import::{ImportJournal, ImportPhase},
     immich::{PendingUpload, UploadIntent, UploadPhase},
-    immich_live_writes::{
-        self as live, Batch, LegacyReconciliation, Outcome, StepRef, UnstartedClosure,
-    },
+    immich_live_writes::{self as live, Batch, Outcome, StepRef, UnstartedClosure},
     immich_visibility::{
         ImmichVisibility, ImmichVisibilityOperation, ImmichVisibilityOperationKind,
     },
@@ -138,20 +137,8 @@ impl JournalRecord for ImmichVisibilityOperation {
     fn starts_attempt(&self, p: Option<&Self>) -> bool {
         p.is_none() && self.outcome == VisibilityOutcome::Unknown
     }
-    fn validate(&self, p: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
-        valid(crate::immich_visibility::validate_operation(self))?;
-        if let Some(old) = p
-            && tx.referenced(RefKind::Legacy, &self.id)?
-        {
-            let mut expected = old.clone();
-            expected.observation = self.observation;
-            expected.album_membership_observation = self.album_membership_observation;
-            expected
-                .selected_observation
-                .clone_from(&self.selected_observation);
-            require(serde_json::to_value(expected)? == serde_json::to_value(self)?)?;
-        }
-        Ok(())
+    fn validate(&self, _: Option<&Self>, _: &ReadTx<'_>) -> Result<()> {
+        valid(crate::immich_visibility::validate_operation(self))
     }
     fn fences(&self) -> Vec<Fence> {
         if self.selected_observation.is_none()
@@ -187,8 +174,8 @@ fn refs(steps: &[StepRef]) -> Vec<(RefKind, String)> {
     }
     rows
 }
-fn targets(tx: &ReadTx<'_>, steps: &[StepRef]) -> Result<SavedLibrary> {
-    let mut state = SavedLibrary::default();
+fn targets(tx: &ReadTx<'_>, steps: &[StepRef]) -> Result<live::LiveRows> {
+    let mut state = live::LiveRows::default();
     for id in steps.iter().map(|s| &s.batch_id).collect::<BTreeSet<_>>() {
         state
             .immich_live_operations
@@ -249,9 +236,9 @@ impl JournalRecord for Batch {
         } else {
             valid(live::transitions::initial_intent(self))?;
         }
-        let state = SavedLibrary {
+        let state = live::LiveRows {
             immich_live_operations: vec![self.clone()],
-            ..SavedLibrary::default()
+            ..live::LiveRows::default()
         };
         valid(live::references::validate_records(
             &state,
@@ -270,44 +257,13 @@ impl JournalRecord for UnstartedClosure {
         refs(&self.references)
     }
     fn validate(&self, _: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
-        let state = SavedLibrary {
+        let state = live::LiveRows {
             immich_live_unstarted_closures: vec![self.clone()],
-            ..SavedLibrary::default()
+            ..live::LiveRows::default()
         };
         valid(live::references::validate_records(
             &state,
             &targets(tx, &self.references)?,
-            &mut BTreeSet::new(),
-        ))
-    }
-}
-impl JournalRecord for LegacyReconciliation {
-    record!(Reconciliation, format_version);
-    named!();
-    fn starts_attempt(&self, _: Option<&Self>) -> bool {
-        false
-    }
-    fn refs(&self) -> Vec<(RefKind, String)> {
-        self.legacy
-            .iter()
-            .map(|r| (RefKind::Legacy, r.operation_id.clone()))
-            .collect()
-    }
-    fn validate(&self, _: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
-        let mut state = SavedLibrary {
-            immich_live_legacy_reconciliations: vec![self.clone()],
-            ..SavedLibrary::default()
-        };
-        for r in &self.legacy {
-            state.immich_visibility_operations.push(
-                tx.journal::<ImmichVisibilityOperation>(&r.operation_id)?
-                    .ok_or(StoreError::Invalid)?
-                    .value,
-            );
-        }
-        valid(live::references::validate_records(
-            &state,
-            &state,
             &mut BTreeSet::new(),
         ))
     }
@@ -441,9 +397,10 @@ impl JournalRecord for AppleTrashOperation {
             .collect()
     }
 }
-impl Roster for SavedLibrary {
+use crate::workflow::roster::Roster as Accounts;
+impl Roster for Accounts {
     fn validate(&self) -> Result<()> {
-        valid(crate::connections::validate(self))
+        valid(crate::connections::validate_roster(self))
     }
     fn rows(&self) -> Result<Vec<ConnectionRow>> {
         let mut rows = Vec::new();
@@ -507,7 +464,7 @@ impl Roster for SavedLibrary {
 #[cfg(feature = "test-support")]
 #[must_use]
 pub fn content_access(
-    library: &SavedLibrary,
+    library: &CatalogFixture,
     grants: &BTreeSet<crate::domain::AssetKey>,
 ) -> Vec<(crate::domain::AssetKey, bool, bool)> {
     let access = crate::privacy::ContentAccess::new(library);

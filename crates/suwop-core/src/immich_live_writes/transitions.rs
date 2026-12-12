@@ -1,29 +1,19 @@
 //! Structural durable evolution, not proof of a live request/session/submission.
 //! The future executor must additionally own the exact runtime cursor, fresh
 //! contract/pair authority and private response/no-submission/JOIN witnesses.
-use super::{Batch, Outcome, Validation, require, validate_library};
-use crate::app::SavedLibrary;
+use super::{Batch, Outcome, Validation, require};
 
-pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Validation {
-    require(
-        before.schema_version == super::CURRENT_SCHEMA_VERSION
-            && after.schema_version == super::CURRENT_SCHEMA_VERSION,
-    )?;
-    validate_library(before)?;
-    validate_library(after)?;
-    crate::external_import::validate_transition(&before.external_imports, &after.external_imports)?;
-    crate::metadata::validate_record_transition(
-        &before.metadata_operations,
-        &after.metadata_operations,
-    )?;
+pub(super) fn validate_live_transition(
+    before: &super::LiveRows,
+    after: &super::LiveRows,
+) -> Validation {
+    super::validate::validate_live(before)?;
+    super::validate::validate_live(after)?;
     require(
         after.immich_live_operations.len() >= before.immich_live_operations.len()
             && after
                 .immich_live_unstarted_closures
-                .starts_with(&before.immich_live_unstarted_closures)
-            && after
-                .immich_live_legacy_reconciliations
-                .starts_with(&before.immich_live_legacy_reconciliations),
+                .starts_with(&before.immich_live_unstarted_closures),
     )?;
     let mut outcome_changes = 0;
     for (old, new) in before
@@ -33,7 +23,10 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
     {
         if changed_outcome(old, new)? {
             outcome_changes += 1;
-            require(outcome_changes <= 1 && super::original_continuation_open(before, &old.id))?;
+            require(
+                outcome_changes <= 1
+                    && super::references::original_continuation_open(before, &old.id),
+            )?;
         }
     }
     if outcome_changes != 0 {
@@ -43,9 +36,7 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
         require(
             before.immich_live_operations.len() == after.immich_live_operations.len()
                 && before.immich_live_unstarted_closures.len()
-                    == after.immich_live_unstarted_closures.len()
-                && before.immich_live_legacy_reconciliations.len()
-                    == after.immich_live_legacy_reconciliations.len(),
+                    == after.immich_live_unstarted_closures.len(),
         )?;
     }
     for new in &after.immich_live_operations[before.immich_live_operations.len()..] {

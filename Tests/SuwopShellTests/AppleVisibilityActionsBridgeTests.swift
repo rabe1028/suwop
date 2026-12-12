@@ -7,7 +7,6 @@ private func visibilityJSON(_ value: some Encodable) throws -> String {
 }
 
 @MainActor private final class VisibilityActionsBridgeShell {
-    var journal: SavedLibrary?
     var applied: [AppleVisibilityApply] = []
     var hidden = false
     var unavailable = false
@@ -56,11 +55,11 @@ private func visibilityJSON(_ value: some Encodable) throws -> String {
             let value: JSONValue?
             let error: ShellFailure?
             do {
-                value = try respond(operation.type, data: operation.data ?? .null)
+                value = try await respond(runtime, operation.type, data: operation.data ?? .null)
                 error = nil
             } catch let failure {
                 value = nil
-                error = .failed(failure.localizedDescription)
+                error = .failed(failure.userFacingMessage)
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: error)
         }
@@ -72,12 +71,8 @@ private func visibilityJSON(_ value: some Encodable) throws -> String {
         ])))
     }
 
-    private func respond(_ type: String, data: JSONValue) throws -> JSONValue {
+    private func respond(_ runtime: RustRuntime, _ type: String, data: JSONValue) async throws -> JSONValue {
         switch type {
-        case "readState": return try .from(journal)
-        case "persist":
-            journal = try data.decode(SavedLibrary.self)
-            return .null
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple, scope: "apple", assets: hidden ? [] : [asset], access: .full
             ))
@@ -92,7 +87,7 @@ private func visibilityJSON(_ value: some Encodable) throws -> String {
             return .bool(true)
         case "appleVisibilityApply":
             let request = try data["request"].decode(AppleVisibilityApply.self)
-            let durable = try #require(journal?.appleVisibilityOperations.last)
+            let durable = try #require(await runtime.query.appleVisibility().first)
             #expect(durable.id == request.id && durable.outcome == .unknown)
             #expect(durable.targets.map(\.key) == [key])
             #expect(request.targets.map(\.key) == [key])
@@ -113,7 +108,9 @@ private func visibilityJSON(_ value: some Encodable) throws -> String {
 
 @Test @MainActor func visibilityIntentPersistsBeforeApplyAndLostReplyNeverReplaysAcrossRustABI() async throws {
     let shell = VisibilityActionsBridgeShell()
-    let runtime = try RustRuntime()
+    let root = testCatalogRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var runtime = try RustRuntime(root: root)
     try await shell.initialize(runtime)
     try await shell.handle(runtime, runtime.update(.object([
         "type": .string("refresh"), "permission": .bool(false), "now": .number(1),
@@ -123,45 +120,49 @@ private func visibilityJSON(_ value: some Encodable) throws -> String {
         "type": .string("hideApple"), "keys": .from([shell.key]), "id": .string(hideID),
     ])))
     #expect(shell.applied.count == 1)
-    let journal = try #require(shell.journal)
-    #expect(journal.schemaVersion == 12)
-    let intent = try #require(journal.appleVisibilityOperations.first)
+    let intent = try #require(await runtime.query.appleVisibility().first)
     #expect(intent.id == hideID && intent.outcome == .unknown)
     #expect(intent.targets.first?.witnessDigest.count == 64)
     #expect(try !visibilityJSON(intent).contains(shell.privateName))
-    #expect(journal.receipts.isEmpty && journal.pendingAppleTrash.isEmpty)
+    #expect(try await runtime.query.receipts(.init(limit: 1)).isEmpty)
+    #expect(try await runtime.query.trashSummary().pendingApple == 0)
 
-    let restarted = try RustRuntime()
-    try await shell.initialize(restarted)
+    runtime = try RustRuntime(root: root)
+    try await shell.initialize(runtime)
     #expect(shell.applied.count == 1)
+    try await shell.handle(runtime, runtime.update(.object([
+        "type": .string("refresh"), "permission": .bool(false), "now": .number(2),
+    ])))
     shell.unavailable = true
-    try await shell.handle(restarted, restarted.update(.object([
+    try await shell.handle(runtime, runtime.update(.object([
         "type": .string("inspectAppleVisibility"), "recordID": .string(hideID),
     ])))
-    let unavailableView = try await restarted.view()
-    let summary = try #require(unavailableView.state.appleVisibilityOperations.first)
-    #expect(summary.outcome == .unknown && summary.photosHandoff)
-    #expect(summary.observations.allSatisfy { $0 == nil })
+    let unavailableView = try await runtime.view()
+    let summary = try #require(await runtime.query.appleVisibility().first)
+    #expect(summary.outcome == .unknown && !summary.targets.isEmpty)
+    #expect(summary.targets.allSatisfy { $0.observation == nil })
+    #expect(try await runtime.query.journalPage(.init(family: .appleVisibility, limit: 1)).first?.photosHandoff == true)
     #expect(try !visibilityJSON(unavailableView).contains(shell.privateName))
-    try await shell.handle(restarted, restarted.update(.object([
+    try await shell.handle(runtime, runtime.update(.object([
         "type": .string("unhideApple"), "recordID": .string(hideID),
         "id": .string("22222222-2222-4222-8222-222222222222"),
     ])))
     #expect(shell.applied.count == 1)
 
     shell.unavailable = false
-    try await shell.handle(restarted, restarted.update(.object([
+    try await shell.handle(runtime, runtime.update(.object([
         "type": .string("inspectAppleVisibility"), "recordID": .string(hideID),
     ])))
-    let observed = try #require(shell.journal?.appleVisibilityOperations.first)
+    let observed = try #require(await runtime.query.appleVisibility().first)
     #expect(observed.outcome == .unknown && observed.targets.first?.observation == .observedHidden)
     shell.loseResponse = false
     let unhideID = "33333333-3333-4333-8333-333333333333"
-    try await shell.handle(restarted, restarted.update(.object([
+    try await shell.handle(runtime, runtime.update(.object([
         "type": .string("unhideApple"), "recordID": .string(hideID), "id": .string(unhideID),
     ])))
     #expect(shell.applied.count == 2)
     #expect(shell.applied.last?.id == unhideID && shell.applied.last?.action == .unhide)
-    #expect(shell.journal?.appleVisibilityOperations.last?.outcome == .applied)
-    #expect(shell.journal?.appleVisibilityOperations.first?.outcome == .unknown)
+    let rows = try await runtime.query.appleVisibility()
+    #expect(rows.first { $0.id == unhideID }?.outcome == .applied)
+    #expect(rows.first { $0.id == hideID }?.outcome == .unknown)
 }

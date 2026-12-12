@@ -7,8 +7,8 @@ use suwop_core::{
         AlbumSnapshot, AlbumView, StoredAlbum,
     },
     app::{
-        ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
-        Suwop,
+        CatalogFixture, ConnectionSettings, Effect, Event, ShellOperation, ShellResponse, TestApp,
+        TestLibrary,
     },
     domain::{
         AssetKey, LibrarySnapshot, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
@@ -26,7 +26,7 @@ pub(super) fn views(
     suwop_core::albums::views_for_picker(snapshots, photos, libraries, None)
 }
 
-fn photo_key() -> AssetKey {
+pub(super) fn photo_key() -> AssetKey {
     AssetKey {
         provider: Provider::Apple,
         scope: "apple".into(),
@@ -50,7 +50,7 @@ fn album() -> StoredAlbum {
         },
     }
 }
-fn snapshot() -> AlbumSnapshot {
+pub(super) fn snapshot() -> AlbumSnapshot {
     AlbumSnapshot {
         collections: Vec::new(),
         provider: Provider::Apple,
@@ -59,8 +59,8 @@ fn snapshot() -> AlbumSnapshot {
         access: ScanAccess::Full,
     }
 }
-fn fixture_state() -> SavedLibrary {
-    SavedLibrary {
+fn fixture_state() -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         albums: vec![snapshot()],
@@ -75,23 +75,24 @@ fn fixture_state() -> SavedLibrary {
                 ..common::stored_asset(photo_key())
             }],
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core() -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+fn core() -> Core<TestApp> {
+    super::common::seeded_core(
+        TestApp,
+        TestLibrary {
             state: fixture_state(),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
 struct Native {
     snapshot: AlbumSnapshot,
     writes: usize,
-    persists: usize,
     ignore_write: bool,
     remote: Option<RemoteAlbum>,
 }
@@ -100,12 +101,11 @@ impl Native {
         Self {
             snapshot: snapshot(),
             writes: 0,
-            persists: 0,
             ignore_write: false,
             remote: None,
         }
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let mut effects = core.process_event(event);
         let mut steps = 0;
         while !effects.is_empty() {
@@ -170,10 +170,6 @@ impl Native {
                                 }
                             }
                         }
-                        Ok(Value::Null)
-                    }
-                    ShellOperation::Persist(_) => {
-                        self.persists += 1;
                         Ok(Value::Null)
                     }
                     ShellOperation::Http(http) => {
@@ -251,7 +247,6 @@ fn create_rename_add_remove_and_delete_only_change_the_collection() -> Result<()
         [] as [suwop_core::domain::TransferReceipt; 0]
     );
     assert_eq!(native.writes, 5);
-    assert_eq!(native.persists, 5);
     Ok(())
 }
 
@@ -284,7 +279,6 @@ fn successful_native_callback_without_saved_membership_invalidates_album_state()
     assert!(core.view().error.is_some());
     assert_eq!(core.view().albums[0].access, ScanAccess::Unavailable);
     assert!(!core.view().albums[0].album.permissions.add);
-    assert_eq!(native.persists, 0);
     assert_eq!(core.view().photos.len(), 1);
     Ok(())
 }
@@ -301,7 +295,7 @@ fn same_named_albums_remain_separate_and_unavailable_snapshots_are_read_only() -
     assert_eq!(views.len(), 2);
     assert_ne!(views[0].album.key, views[1].album.key);
     assert!(views.iter().any(|a| !a.album.permissions.delete));
-    let state = suwop_core::workflow::migrate(
+    let state = suwop_core::v6::migrate(
         json!({"schemaVersion":2,"appleScope":"apple","snapshots":[],"receipts":[]}),
     )?;
     assert!(state.albums.is_empty());
@@ -325,12 +319,25 @@ fn apple_albums_remain_available_when_immich_reconnect_fails() -> Result<(), Str
             allow_http: false,
             credential_id: "missing".into(),
         });
-        let core = Core::new_with(
-            Suwop,
-            Model {
+        state
+            .immich_connections
+            .push(suwop_core::connections::ImmichConnection {
+                scope: "offline".into(),
+                settings: state.connection.clone().ok_or("missing settings")?,
+                version: suwop_core::immich::Version {
+                    major: 3,
+                    minor: 2,
+                    patch: 4,
+                },
+            });
+        let core = super::common::seeded_core(
+            TestApp,
+            TestLibrary {
                 state,
-                ready: true,
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    ready: true,
+                    ..suwop_core::app::Model::default()
+                },
             },
         );
         let mut native = Native::new();
@@ -343,7 +350,6 @@ fn apple_albums_remain_available_when_immich_reconnect_fails() -> Result<(), Str
                 .all(|a| a.access == ScanAccess::Full)
         );
         assert_eq!(native.writes, usize::from(!refreshing));
-        assert_eq!(native.persists, 1);
     }
     Ok(())
 }
@@ -458,7 +464,7 @@ impl RemoteAlbum {
 fn fenced_remote_album(
     members: Vec<String>,
     configure_catalogs: impl FnOnce(&mut Vec<LibrarySnapshot>),
-) -> Result<(Core<Suwop>, Native), String> {
+) -> Result<(Core<TestApp>, Native), String> {
     let mut state = fixture_state();
     let mut original = state.snapshots[0].assets[0].clone();
     original.resources = vec![PhotoResource {
@@ -506,13 +512,15 @@ fn fenced_remote_album(
             patch: 4,
         },
     };
-    let core = Core::new_with(
-        Suwop,
-        Model {
+    let core = super::common::seeded_core(
+        TestApp,
+        TestLibrary {
             state,
-            session: Some(session),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(session),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut native = Native::new();
@@ -552,7 +560,6 @@ fn adding_to_an_album_admits_a_limited_catalog() -> Result<(), String> {
     let view = core.view();
     assert_eq!(view.error, None);
     assert_eq!(native.writes, 1);
-    assert_eq!(native.persists, 1);
     assert!(
         view.state.albums.iter().flat_map(|s| &s.albums).any(|a| {
             a.key.album_id == REMOTE_ALBUM && a.members.contains(&remote_key(UNRELATED))
@@ -584,7 +591,6 @@ fn adding_to_an_album_rejects_ambiguous_catalogs_and_duplicate_records() -> Resu
             Some("選択した写真を確認できません。一覧を更新してください。")
         );
         assert_eq!(native.writes, 0);
-        assert_eq!(native.persists, 0);
     }
     Ok(())
 }
@@ -615,7 +621,6 @@ fn pending_apple_delete_allows_album_only_edits_and_unrelated_members() -> Resul
         let view = core.view();
         assert!(view.error.is_none(), "{:?}", view.error);
         assert_eq!(native.writes, 1);
-        assert_eq!(native.persists, 1);
         let after = serde_json::to_value(&view.state).map_err(|e| e.to_string())?;
         for field in ["pendingAppleTrash", "snapshots", "receipts"] {
             assert_eq!(after[field], before[field], "{field}");
@@ -660,7 +665,6 @@ fn pending_apple_delete_still_fences_target_album_members_and_owner_changes() ->
                 .is_some_and(|e| e.contains("削除結果が不明"))
         );
         assert_eq!(native.writes, 0);
-        assert_eq!(native.persists, 0);
         assert_eq!(
             serde_json::to_value(core.view().state).map_err(|e| e.to_string())?,
             before
@@ -674,7 +678,6 @@ fn pending_apple_delete_still_fences_target_album_members_and_owner_changes() ->
     )?;
     assert!(core.view().error.is_some());
     assert_eq!(native.writes, 0);
-    assert_eq!(native.persists, 0);
     assert_eq!(core.view().state.pending_apple_trash.len(), 1);
     Ok(())
 }
@@ -699,21 +702,23 @@ fn gallery_materializes_candidates_only_for_the_open_album() -> Result<(), Strin
         })
         .collect();
     let key = state.albums[0].albums[0].key.clone();
-    let mut model = Model {
+    let mut model = TestLibrary {
         state,
-        ready: true,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
-    let view = Suwop.view(&model);
+    let view = TestApp.view(&model);
     assert!(view.albums.iter().all(|a| a.candidates.is_empty()));
     let baseline = serde_json::to_vec(&view).map_err(|e| e.to_string())?.len();
-    let _ = Suwop.update(
+    let _ = TestApp.update(
         Event::BrowseAlbumCandidates {
             key: Some(key.clone()),
         },
         &mut model,
     );
-    let view = Suwop.view(&model);
+    let view = TestApp.view(&model);
     assert_eq!(
         view.albums
             .iter()
@@ -733,7 +738,7 @@ fn gallery_materializes_candidates_only_for_the_open_album() -> Result<(), Strin
     model.state.snapshots[0].assets[0].apple_visibility =
         suwop_core::domain::AppleVisibility::Hidden;
     assert_eq!(
-        Suwop
+        TestApp
             .view(&model)
             .albums
             .iter()
@@ -741,9 +746,9 @@ fn gallery_materializes_candidates_only_for_the_open_album() -> Result<(), Strin
             .sum::<usize>(),
         999
     );
-    let _ = Suwop.update(Event::BrowseAlbumCandidates { key: None }, &mut model);
+    let _ = TestApp.update(Event::BrowseAlbumCandidates { key: None }, &mut model);
     assert!(
-        Suwop
+        TestApp
             .view(&model)
             .albums
             .iter()
@@ -756,11 +761,13 @@ fn gallery_materializes_candidates_only_for_the_open_album() -> Result<(), Strin
 fn indexed_album_members_preserve_album_order_and_candidate_authority() {
     use crux_core::App;
     let mut state = fixture_state();
-    let template = Suwop
-        .view(&Model {
+    let template = TestApp
+        .view(&TestLibrary {
             state: state.clone(),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         })
         .photos[0]
         .clone();
@@ -812,11 +819,13 @@ fn indexed_album_members_preserve_album_order_and_candidate_authority() {
 fn album_picker_requires_unique_readable_catalog_records() {
     use crux_core::App;
     let state = fixture_state();
-    let photos = Suwop
-        .view(&Model {
+    let photos = TestApp
+        .view(&TestLibrary {
             state: state.clone(),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         })
         .photos;
     let candidates = |libraries: &[LibrarySnapshot]| {
@@ -845,11 +854,13 @@ fn indexed_album_large_library_comparison() -> Result<(), std::io::Error> {
     use crux_core::App;
     use std::{collections::BTreeSet, time::Instant};
     let mut state = fixture_state();
-    let template = Suwop
-        .view(&Model {
+    let template = TestApp
+        .view(&TestLibrary {
             state: state.clone(),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         })
         .photos[0]
         .clone();

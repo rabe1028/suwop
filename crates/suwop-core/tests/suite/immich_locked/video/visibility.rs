@@ -1,12 +1,12 @@
 //! Exact selected VIDEO state changes. No reverse-parent independence or pair-wide grant.
 use super::*;
 use suwop_core::immich_visibility::ImmichVisibility;
-fn video_opened() -> Result<(Core<Suwop>, Shell), String> {
+fn video_opened() -> Result<(TestCore, Shell), String> {
     let (core, mut shell) = opened(false)?;
     shell.facts_patch = Some(json!({"type":"VIDEO","exifInfo":{"fileSizeInByte":123}}));
     Ok((core, shell))
 }
-fn lock_and_play() -> Result<(Core<Suwop>, Shell), String> {
+fn lock_and_play() -> Result<(TestCore, Shell), String> {
     let (core, mut shell) = video_opened()?;
     shell.run(&core, prepare(OP, ImmichVisibility::Locked))?;
     shell.run(
@@ -197,7 +197,7 @@ fn inspect_revokes_exact_video_before_failed_owner_or_checksum_read_and_keeps_ro
 }
 
 fn pause_before(
-    core: &Core<Suwop>,
+    core: &TestCore,
     shell: &mut Shell,
     mut effects: Vec<Effect>,
     target: fn(&ShellOperation) -> bool,
@@ -227,7 +227,7 @@ fn pause_before(
 }
 
 fn pause_video_quote(
-    core: &Core<Suwop>,
+    core: &TestCore,
     shell: &mut Shell,
     request_id: &str,
 ) -> Result<Effect, String> {
@@ -252,7 +252,7 @@ fn pause_video_quote(
 }
 
 fn resolve_and_drain(
-    core: &Core<Suwop>,
+    core: &TestCore,
     shell: &mut Shell,
     effect: Effect,
     result: Result<Value, String>,

@@ -64,7 +64,7 @@ fn profile(event: TraceEvent<'_>) {
 }
 
 #[allow(clippy::print_stdout)]
-fn measure_fields(state: &suwop_core::app::SavedLibrary) -> Result {
+fn measure_fields(state: &suwop_core::app::CatalogFixture) -> Result {
     let fields = serde_json::to_value(state)?;
     let fields = fields.as_object().ok_or("Expected library fields")?;
     for (name, value) in fields {
@@ -73,7 +73,7 @@ fn measure_fields(state: &suwop_core::app::SavedLibrary) -> Result {
     Ok(())
 }
 
-fn change_fixture(state: &mut suwop_core::app::SavedLibrary, scenario: &str) {
+fn change_fixture(state: &mut suwop_core::app::CatalogFixture, scenario: &str) {
     match scenario {
         "one-change" => state.snapshots[0].assets[0].revision = "2".into(),
         "one-growth" => state.snapshots[0].assets[0].revision = "2-longer-revision".into(),

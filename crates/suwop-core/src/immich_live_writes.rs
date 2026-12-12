@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod digest;
+#[cfg(any(test, feature = "test-support"))]
 mod holds;
 mod interaction;
 pub(crate) mod ordinary;
 pub use ordinary::PairPresentation;
+#[cfg(any(test, feature = "test-support"))]
 pub use runtime::history::{
     LivePlacementHistory, LivePlacementHistoryBatch, LivePlacementHistoryResource,
 };
@@ -27,6 +29,7 @@ pub use interaction::{
     LivePlacementPromptAlias, LivePlacementPromptResource, LiveResourceDestination,
 };
 pub use runtime::LivePlacementCleanup;
+#[cfg(any(test, feature = "test-support"))]
 pub mod readback;
 pub(crate) mod references;
 #[cfg(test)]
@@ -34,15 +37,23 @@ mod tests;
 pub(crate) mod transitions;
 pub(crate) mod validate;
 
-pub use digest::{
-    closure_digest, intent_digest, legacy_record_digest, post_digest, reconciliation_digest,
-    retired_outcomes_digest,
-};
+pub use digest::{closure_digest, intent_digest, post_digest, retired_outcomes_digest};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use holds::held_keys;
+#[cfg(any(test, feature = "test-support"))]
 pub use holds::{LiveHold, LiveHoldReason, fences, holds};
-pub(crate) use holds::{held_keys, security_differs};
-pub use references::original_continuation_open;
-pub use transitions::validate_transition;
-pub use validate::{transition_allowed, validate_library};
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LiveRows {
+    pub immich_live_operations: Vec<Batch>,
+    pub immich_live_unstarted_closures: Vec<UnstartedClosure>,
+    pub immich_visibility_operations: Vec<crate::immich_visibility::ImmichVisibilityOperation>,
+    pub protected_entries: Vec<crate::protection::PersistentProtectedEntry>,
+}
+pub use validate::transition_allowed;
+#[cfg(any(test, feature = "test-support"))]
+mod fixture;
+#[cfg(any(test, feature = "test-support"))]
+pub use fixture::{original_continuation_open, validate_library, validate_transition};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 /// First catalog version that stores the Live journal arrays (9 is the Amazon catalog).
@@ -317,32 +328,6 @@ pub struct UnstartedClosure {
     pub current_graph: Vec<ResourceObservation>,
     pub digest: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LegacyRef {
-    pub operation_id: String,
-    /// Binds the entire legacy record as it was acknowledged. Mutable later
-    /// Inspect results do not retroactively corrupt this historical evidence.
-    pub record_digest: String,
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
-    pub acknowledged_observation: Option<crate::immich_visibility::ImmichVisibility>,
-    pub acknowledged_albums: crate::immich_visibility::AlbumMembershipObservation,
-    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-explicit-null" = true)))]
-    pub acknowledged_selected: Option<crate::immich_visibility::SelectedVisibilityObservation>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LegacyReconciliation {
-    pub format_version: u32,
-    pub id: String,
-    pub parent: AssetKey,
-    pub legacy: Vec<LegacyRef>,
-    pub confirmed_graph: Vec<ResourceObservation>,
-    pub digest: String,
-}
-
 fn require(condition: bool) -> Validation {
     if condition {
         Ok(())

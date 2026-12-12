@@ -1,26 +1,21 @@
 //! Runtime capabilities are private, nonserializable and owned by one reducer cursor.
 use super::{
     Batch, LivePlacementDestination, LivePlacementPrompt, LiveResourceDestination, Media, Outcome,
-    ResourceObservation, Role, validate_transition,
+    ResourceObservation, Role,
 };
 use crate::{
-    app::{
-        Context, Effect, Event, Gate, Model, PersistenceUncertainty, SavedLibrary, ShellOperation,
-        io,
-    },
+    app::{Context, Effect, Event, Gate, Model, PersistenceUncertainty, ShellOperation, io},
     domain::{AssetKey, Provider},
     immich_locked::{VisibilitySession, live, video},
 };
 use crux_core::Command;
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 mod durable;
 pub(crate) mod executor;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod history;
 mod prepare;
 pub(crate) mod recovery;
@@ -56,7 +51,7 @@ pub struct State {
     epoch: Arc<AtomicU64>,
     recovery: Option<recovery::Work>,
     work: Option<Work>,
-    pub(crate) held: BTreeSet<AssetKey>,
+    pub(crate) held: crate::journal_store::SessionFences,
     nonce: Option<String>,
     sequence: u32,
 }
@@ -64,7 +59,7 @@ pub struct State {
 struct Authority {
     owner: Arc<()>,
     session: VisibilitySession,
-    baseline: Arc<SavedLibrary>,
+    journal: durable::Journal,
     epoch: Arc<AtomicU64>,
     expected: u64,
     ordinary: Arc<AtomicU64>,
@@ -119,7 +114,7 @@ enum Stage {
     Confirmed(Result<Prepared, String>),
     Captured(Result<(), String>),
     Drained(Result<DrainReceipt, String>),
-    Durable { state: Box<SavedLibrary> },
+    Durable,
     Finished(executor::Finished),
 }
 #[derive(Debug, Clone)]
@@ -284,10 +279,16 @@ fn begin(
     let epoch = model.live_placement.epoch.clone();
     let expected = epoch.fetch_add(1, Ordering::SeqCst) + 1;
     let owner = Arc::new(());
+    let Ok(journal) =
+        crate::immich_live_writes::runtime::durable::Journal::open(model.catalog.clone())
+    else {
+        model.error = Some(crate::journal_store::ERROR.into());
+        return Command::done();
+    };
     let authority = Authority {
         owner: owner.clone(),
         session,
-        baseline: Arc::new(model.state.clone()),
+        journal,
         epoch,
         expected,
         ordinary: model.ordinary_generation.clone(),
@@ -334,7 +335,7 @@ fn complete(model: &mut Model, completion: Completion) -> Command<Effect, Event>
         Stage::Confirmed(result) => confirmed_complete(model, completion.owner, result),
         Stage::Captured(result) => captured_complete(model, &result),
         Stage::Drained(result) => drained_complete(model, completion.owner, result),
-        Stage::Durable { state } => durable_complete(model, state),
+        Stage::Durable => durable_complete(model),
         Stage::Finished(result) => finished_complete(model, result),
     }
 }
@@ -446,13 +447,11 @@ async fn fresh_graph(
     Ok(observed)
 }
 
-fn publish_durable(ctx: &Context, authority: &Authority, state: &SavedLibrary) {
+fn publish_durable(ctx: &Context, authority: &Authority) {
     ctx.send_event(Event::ImmichLivePlacementCompleted {
         completion: Completion {
             owner: authority.owner.clone(),
-            stage: Stage::Durable {
-                state: Box::new(state.clone()),
-            },
+            stage: Stage::Durable,
         },
     });
 }
@@ -554,7 +553,11 @@ fn confirmed_complete(
         .iter()
         .map(|key| video::capture_owner(model, key))
         .collect();
-    model.live_placement.held.extend(keys.clone());
+    if !model.live_placement.held.extend(keys.clone()) {
+        model.live_placement.work = None;
+        model.busy = false;
+        return Command::done();
+    }
     let previous = model.ordinary_generation.fetch_add(1, Ordering::SeqCst);
     if prepared.authority.expected_ordinary != previous {
         model.live_placement.work = None;
@@ -668,15 +671,17 @@ fn drained_complete(
     }))
 }
 
-fn durable_complete(model: &mut Model, state: Box<SavedLibrary>) -> Command<Effect, Event> {
-    if validate_transition(&model.state, &state).is_err() {
+fn refresh_live(model: &mut Model) -> Result<(), suwop_catalog::StoreError> {
+    model
+        .catalog
+        .read(crate::journal_store::live_revision)
+        .map(|_| ())
+}
+fn durable_complete(model: &mut Model) -> Command<Effect, Event> {
+    if refresh_live(model).is_err() {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
         model.live_placement.epoch.fetch_add(1, Ordering::SeqCst);
         model.error = Some("変更記録が新しい状態と競合しました。書込みを停止しています。".into());
-    } else {
-        model.state.immich_live_operations = state.immich_live_operations;
-        model.state.immich_live_unstarted_closures = state.immich_live_unstarted_closures;
-        model.state.immich_live_legacy_reconciliations = state.immich_live_legacy_reconciliations;
     }
     Command::done()
 }
@@ -685,17 +690,12 @@ fn finished_complete(model: &mut Model, result: executor::Finished) -> Command<E
     if result.uncertain {
         model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
     }
-    if let Some(state) = result.state {
-        if validate_transition(&model.state, &state).is_err() {
-            model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
-            model.busy = false;
-            model.error = Some("新しい変更記録と競合しました。書込みは再送しません。".into());
-            model.live_placement.work = None;
-            return Command::done();
-        }
-        model.state.immich_live_operations = state.immich_live_operations;
-        model.state.immich_live_unstarted_closures = state.immich_live_unstarted_closures;
-        model.state.immich_live_legacy_reconciliations = state.immich_live_legacy_reconciliations;
+    if result.committed && refresh_live(model).is_err() {
+        model.set_persistence_uncertain(PersistenceUncertainty::ImmichLivePlacement, true);
+        model.busy = false;
+        model.error = Some("新しい変更記録と競合しました。書込みは再送しません。".into());
+        model.live_placement.work = None;
+        return Command::done();
     }
     model.status = result.status;
     model.busy = false;

@@ -2,7 +2,7 @@
 //! These proofs are deliberately distinct from runtime submission capabilities.
 use super::{Fact, Forward, Media, Placement};
 use crate::{
-    app::{Context, Gate, Model, SavedLibrary, ShellOperation, io},
+    app::{Context, Gate, Model, ShellOperation, io},
     domain::{AssetKey, StoredAsset},
     immich::{Asset, HttpResponse, OrdinaryContentAuthorization, OrdinaryContentPurpose, Session},
 };
@@ -42,9 +42,8 @@ pub(crate) struct Request {
 pub(crate) struct Source {
     session: Session,
     connection: Value,
-    history: Value,
-    baseline: SavedLibrary,
-    denied: std::collections::BTreeSet<AssetKey>,
+    history: i64,
+    catalog: Arc<suwop_catalog::Catalog>,
     epoch: Arc<AtomicU64>,
     epoch_expected: u64,
     ordinary: Arc<AtomicU64>,
@@ -60,32 +59,27 @@ impl std::fmt::Debug for Request {
 /// Bound to this borrowed Model only; never cache across model revisions.
 pub(crate) struct Evaluation<'a> {
     model: &'a Model,
-    history: Option<Value>,
+    history: Option<i64>,
     connection: Option<Value>,
 }
 impl<'a> Evaluation<'a> {
     pub(crate) fn new(model: &'a Model) -> Self {
         Self {
             model,
-            history: fingerprint(&model.state).ok(),
+            history: fingerprint(model).ok(),
             connection: model
-                .state
+                .roster()
                 .connection
                 .as_ref()
                 .and_then(|c| serde_json::to_value(c).ok()),
         }
     }
 }
-fn fingerprint(state: &SavedLibrary) -> Result<Value, String> {
-    serde_json::to_value((
-        state.schema_version,
-        &state.immich_live_operations,
-        &state.immich_live_unstarted_closures,
-        &state.immich_live_legacy_reconciliations,
-        &state.immich_visibility_operations,
-        &state.protected_entries,
-    ))
-    .map_err(|_| ERROR.into())
+fn fingerprint(model: &Model) -> Result<i64, String> {
+    model
+        .catalog
+        .read(crate::journal_store::live_revision)
+        .map_err(|_| ERROR.into())
 }
 fn blocked(model: &Model) -> bool {
     model.busy
@@ -102,10 +96,10 @@ impl Source {
         if blocked(model) {
             return Err(ERROR.into());
         }
-        super::validate_library(&model.state)?;
+        let roster = model.roster();
         let session = model.session.as_ref().ok_or(ERROR)?.clone();
         session.check_content_guard()?;
-        let configured = model.state.connection.as_ref().ok_or(ERROR)?;
+        let configured = roster.connection.as_ref().ok_or(ERROR)?;
         if crate::immich::endpoint(&configured.address, configured.allow_http)? != session.endpoint
             || session.scope != format!("{}#{}", session.endpoint, session.user_id)
         {
@@ -114,15 +108,8 @@ impl Source {
         let source = Arc::new(Self {
             session,
             connection: serde_json::to_value(configured).map_err(|_| ERROR)?,
-            history: fingerprint(&model.state)?,
-            baseline: model.state.clone(),
-            denied: model
-                .protection
-                .denied
-                .iter()
-                .cloned()
-                .chain(model.state.protected_entries.iter().map(|e| e.key.clone()))
-                .collect(),
+            history: fingerprint(model)?,
+            catalog: model.catalog.clone(),
             epoch,
             epoch_expected: expected,
             ordinary: model.ordinary_generation.clone(),
@@ -150,18 +137,29 @@ impl Source {
         // A batch may contain independent pairs, and a shared motion may have
         // other parents. Only the selected P/M are read or published. Every
         // historical claim about those physical IDs must agree on identity.
-        let initial_parent = self
-            .baseline
-            .immich_live_operations
+        let related = |key: &AssetKey| {
+            self.catalog
+                .read(|tx| {
+                    if tx.live_revision()? != self.history {
+                        return Err(suwop_catalog::StoreError::Stale);
+                    }
+                    crate::journal_store::Revisions::default().select(tx, |b: &super::Batch| {
+                        b.intent.resources.iter().any(|r| r.initial.key == *key)
+                    })
+                })
+                .map_err(|_| ERROR)
+        };
+        let parents = related(parent)?;
+        let initial_parent = parents
             .iter()
-            .flat_map(|batch| &batch.intent.resources)
-            .find(|resource| resource.initial.key == *parent)
+            .flat_map(|b| &b.intent.resources)
+            .find(|r| r.initial.key == *parent)
             .ok_or(ERROR)?;
         let Forward::Linked(motion) = &initial_parent.initial.forward else {
             return Err(ERROR.into());
         };
         let keys = std::collections::BTreeSet::from([parent.clone(), motion.clone()]);
-        for batch in &self.baseline.immich_live_operations {
+        for batch in parents.iter().chain(&related(motion)?) {
             for resource in batch
                 .intent
                 .resources
@@ -192,7 +190,16 @@ impl Source {
         {
             return Err(ERROR.into());
         }
-        if keys.iter().any(|key| self.denied.contains(key)) {
+        if keys.iter().any(|key| {
+            self.catalog
+                .read(|tx| {
+                    Ok(tx
+                        .fences(std::slice::from_ref(key))?
+                        .iter()
+                        .any(|(_, k)| *k == suwop_catalog::fences::FenceKind::AppProtected))
+                })
+                .unwrap_or(true)
+        }) {
             return Err(ERROR.into());
         }
         Ok(Request {
@@ -300,12 +307,16 @@ impl Request {
         if !super::validate::same_identity(expected, &fact) {
             return Err(ERROR.into());
         }
-        for operation in self
+        for operation in &self
             .source
-            .baseline
-            .immich_visibility_operations
-            .iter()
-            .filter(|o| o.key == *key)
+            .catalog
+            .read(|tx| {
+                crate::journal_store::Revisions::default().select(
+                    tx,
+                    |o: &crate::immich_visibility::ImmichVisibilityOperation| o.key == *key,
+                )
+            })
+            .map_err(|_| ERROR)?
         {
             let matches = if fact.media == Media::Video {
                 operation.scope == self.source.session.scope
@@ -417,3 +428,76 @@ pub(crate) async fn fetch(ctx: &Context, request: Request) -> Result<VerifiedPai
 
 #[cfg(test)]
 mod tests;
+
+impl std::fmt::Debug for Proofs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Proofs")
+    }
+}
+#[derive(Default)]
+pub(super) struct Proofs {
+    source: Option<Arc<Source>>,
+    rows: crate::session::SessionMap<PairRow>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct PairRow {
+    presentation: PairPresentation,
+    assets: Vec<StoredAsset>,
+    expected: Vec<Fact>,
+    facts: Vec<Fact>,
+}
+impl PairRow {
+    fn restore(self, source: &Arc<Source>) -> VerifiedPair {
+        let keyed = |facts: Vec<Fact>| facts.into_iter().map(|f| (f.key.clone(), f)).collect();
+        VerifiedPair {
+            request: Request {
+                source: source.clone(),
+                parent: self.presentation.parent_key.clone(),
+                motion: self.presentation.motion_key.clone(),
+                expected: keyed(self.expected),
+            },
+            presentation: self.presentation,
+            assets: self.assets,
+            facts: keyed(self.facts),
+        }
+    }
+}
+impl Proofs {
+    pub(super) fn push(&mut self, proof: VerifiedPair) {
+        self.insert(proof);
+    }
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub(super) fn insert(&mut self, p: VerifiedPair) {
+        let key = p.presentation.parent_key.clone();
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|s| !Arc::ptr_eq(s, &p.request.source))
+        {
+            self.clear();
+        }
+        self.source = Some(p.request.source);
+        self.rows.insert(
+            &key,
+            &PairRow {
+                presentation: p.presentation,
+                assets: p.assets,
+                expected: p.request.expected.into_values().collect(),
+                facts: p.facts.into_values().collect(),
+            },
+        );
+    }
+    pub(super) fn remove(&mut self, key: &AssetKey) {
+        self.rows.remove(key);
+    }
+    pub(super) fn get(&self, key: &AssetKey) -> Option<VerifiedPair> {
+        Some(self.rows.get(key)?.restore(self.source.as_ref()?))
+    }
+    pub(super) fn values(&self) -> impl Iterator<Item = VerifiedPair> {
+        self.source
+            .iter()
+            .flat_map(|s| self.rows.values().map(move |r| r.restore(s)))
+    }
+}

@@ -1,24 +1,21 @@
-use super::{VisibilityCompletion, workflow::invalidate_remote};
+use super::VisibilityCompletion;
 use crate::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, io},
+    app::{Effect, Event, Model},
     immich_archive::{self, RecoveryProof},
     immich_locked::{VisibilitySession, clear_selected_read_proofs},
 };
 use crux_core::Command;
-use serde_json::Value;
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Debug, Default)]
 pub struct DurableOperationModel {
     pub archive: DurableOperationState,
     pub visibility: DurableOperationState,
-    pub(crate) used_ids: BTreeSet<String>,
+    pub(crate) used_ids: suwop_catalog::session::Rows,
 }
 
 #[derive(Debug, Default)]
@@ -56,7 +53,7 @@ pub(crate) enum RecoveryReadback {
 }
 
 impl RecoveryReadback {
-    fn accept(&self, raw: Value, before: &SavedLibrary) -> Option<SavedLibrary> {
+    fn accept(&self, c: &suwop_catalog::Catalog) -> bool {
         match self {
             Self::Archive {
                 generation,
@@ -64,26 +61,14 @@ impl RecoveryReadback {
                 proof,
                 scope,
             } => {
-                (generation.load(Ordering::SeqCst) == *expected).then_some(())?;
-                let proof = proof.as_ref()?;
-                (scope.as_deref() == Some(&proof.scope)).then_some(())?;
-                proof.match_readback(&raw, before)
+                generation.load(Ordering::SeqCst) == *expected
+                    && proof
+                        .as_ref()
+                        .is_some_and(|p| scope.as_deref() == Some(&p.scope) && p.matches(c))
             }
-            Self::Locked(capability) => {
-                (raw["schemaVersion"].as_u64()
-                    == Some(u64::from(crate::immich_live_writes::CURRENT_SCHEMA_VERSION)))
-                .then_some(())?;
-                let state = crate::workflow::migrate(raw).ok()?;
-                (same_library_binding(&state, before) && capability.valid().is_ok())
-                    .then_some(state)
-            }
+            Self::Locked(capability) => capability.valid().is_ok(),
         }
     }
-}
-
-pub(crate) fn same_library_binding(left: &SavedLibrary, right: &SavedLibrary) -> bool {
-    serde_json::to_value(&left.connection).ok() == serde_json::to_value(&right.connection).ok()
-        && left.apple_scope == right.apple_scope
 }
 
 pub(crate) fn recover(model: &mut Model, request: RecoveryRequest<'_>) -> Command<Effect, Event> {
@@ -101,21 +86,14 @@ pub(crate) fn recover(model: &mut Model, request: RecoveryRequest<'_>) -> Comman
     };
     clear_selected_read_proofs(model);
     model.busy = true;
-    let before = model.state.clone();
+    let catalog = model.catalog.clone();
     Command::new(move |ctx| async move {
-        let raw: Result<Value, _> = io(&ctx, ShellOperation::ReadState).await;
-        let recovered = raw.ok().and_then(|raw| readback.accept(raw, &before));
-        let uncertain = recovered.is_none();
-        let mut state = recovered.unwrap_or(before);
-        if !uncertain {
-            invalidate_remote(&mut state);
-        }
+        let uncertain = !readback.accept(&catalog);
         ctx.send_event(Event::ImmichVisibilityFinished {
             result: VisibilityCompletion {
                 selected_projection: None,
                 recovery_proof: None,
                 projection: None,
-                state,
                 uncertain,
                 status: if uncertain {
                     "保存状態を確認できません。変更せず再度確認してください。"

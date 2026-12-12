@@ -4,9 +4,12 @@ use crate::{
         AlbumAction, AlbumEdit, AlbumKey, AlbumSnapshot, validate_edit, validate_snapshot,
         validate_title,
     },
-    domain::{Provider, ScanAccess},
+    domain::Provider,
     provider::{Ability, PROVIDERS, offers, unsupported},
 };
+
+use crate::session::STORAGE_ERROR;
+use suwop_catalog::StoreError;
 
 impl Runtime<'_> {
     pub(super) async fn refresh_albums(&mut self) -> Result<String, String> {
@@ -24,7 +27,6 @@ impl Runtime<'_> {
                 errors.push(error);
             }
         }
-        self.persist().await?;
         if errors.is_empty() {
             Ok("アルバムを更新しました。".into())
         } else {
@@ -33,15 +35,36 @@ impl Runtime<'_> {
     }
 
     pub(super) async fn reload_albums(&mut self, provider: Provider) -> Result<(), String> {
-        let result = self.read_albums(provider).await;
+        let result = self.read_albums(provider).await.and_then(|snapshot| {
+            self.catalog
+                .write(|tx| {
+                    let scope = tx.scope(provider, &snapshot.scope)?;
+                    tx.put_album_scope(scope, snapshot.access, &snapshot.collections)?;
+                    for (ordinal, album) in snapshot.albums.iter().enumerate() {
+                        let id = tx.put_album(
+                            scope,
+                            &album.key.album_id,
+                            i64::try_from(ordinal).map_err(|_| StoreError::Invalid)?,
+                            &album.title,
+                            &album.permissions,
+                        )?;
+                        for (index, batch) in album.members.chunks(512).enumerate() {
+                            let ids = batch.iter().map(|k| k.asset_id.clone()).collect::<Vec<_>>();
+                            tx.put_members(
+                                id,
+                                i64::try_from(index * 512).map_err(|_| StoreError::Invalid)?,
+                                &ids,
+                            )?;
+                        }
+                    }
+                    Ok(())
+                })
+                .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+            self.access.grant_albums(&snapshot);
+            Ok(())
+        });
         match result {
-            Ok(snapshot) => {
-                self.state
-                    .albums
-                    .retain(|s| s.provider != provider || s.scope != snapshot.scope);
-                self.state.albums.push(snapshot);
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(error) => {
                 self.invalidate_albums(provider);
                 Err(error)
@@ -55,10 +78,13 @@ impl Runtime<'_> {
                 .then(|| self.active_immich_scope().ok().flatten())
                 .flatten()
         });
-        for s in self.state.albums.iter_mut().filter(|s| {
-            s.provider == provider && scope.as_ref().is_none_or(|scope| &s.scope == scope)
-        }) {
-            s.access = ScanAccess::Unavailable;
+        self.access.revoke_albums(Some(provider), scope.as_deref());
+        if self
+            .catalog
+            .write(|tx| tx.invalidate_albums(provider, scope.as_deref()))
+            .is_err()
+        {
+            self.access.mark_uncertain();
         }
     }
 
@@ -74,6 +100,9 @@ impl Runtime<'_> {
             .album_reader(provider)
             .ok_or_else(|| registry.missing(provider, Ability::AlbumRead))?;
         let snapshot = albums.read_albums(self.read_io()).await?;
+        if provider == Provider::Apple {
+            self.read_io().check_apple()?;
+        }
         validate_snapshot(&snapshot, provider, albums.album_scope())?;
         Ok(snapshot)
     }
@@ -110,17 +139,13 @@ impl Runtime<'_> {
             );
         }
         self.reload_albums(provider).await?;
-        if !self
-            .state
-            .albums
-            .iter()
-            .flat_map(|s| &s.albums)
-            .any(|a| a.key == created.key && a.title == title)
+        if self
+            .stored_album(&created.key, false, Some(&[]))?
+            .is_none_or(|a| a.title != title)
         {
             self.invalidate_albums(provider);
             return Err("作成したアルバムを再取得できません。一覧を更新してください。".into());
         }
-        self.persist().await?;
         Ok("アルバムを作成しました。".into())
     }
 
@@ -149,14 +174,9 @@ impl Runtime<'_> {
         // Capabilities and membership must be fresh before each mutation.
         self.reload_albums(key.provider).await?;
         let album = self
-            .state
-            .albums
-            .iter()
-            .filter(|s| s.access == ScanAccess::Full)
-            .flat_map(|s| &s.albums)
-            .find(|a| a.key == *key)
+            .stored_album(key, true, Some(&edit.keys))?
             .ok_or("アルバムを確認できません。")?;
-        validate_edit(album, edit)?;
+        validate_edit(&album, edit)?;
         let mut edit = edit.clone();
         edit.title = edit.title.map(|s| s.trim().into());
         if matches!(edit.action, AlbumAction::Add) {
@@ -167,17 +187,69 @@ impl Runtime<'_> {
         result?;
         self.reload_albums(key.provider).await?;
         self.verify_album_edit(key, &edit)?;
-        self.persist().await?;
         Ok("アルバムを変更しました。写真の原本は残っています。".into())
     }
 
+    pub(super) fn stored_album(
+        &self,
+        key: &AlbumKey,
+        require_full: bool,
+        selected: Option<&[crate::domain::AssetKey]>,
+    ) -> Result<Option<crate::albums::StoredAlbum>, String> {
+        self.catalog
+            .read(|tx| {
+                let Some(row) = tx
+                    .albums_page(
+                        true,
+                        suwop_catalog::browse::AlbumAccess::CANONICAL,
+                        (0, 0),
+                        1,
+                        Some((key.provider, &key.scope, &key.album_id)),
+                        None,
+                    )?
+                    .pop()
+                else {
+                    return Ok(None);
+                };
+                if require_full && !row.full {
+                    return Ok(None);
+                }
+                let mut members = Vec::new();
+                if let Some(keys) = selected {
+                    for k in keys {
+                        if tx.album_contains(row.id, &k.asset_id)? {
+                            members.push(k.clone());
+                        }
+                    }
+                } else {
+                    loop {
+                        let page = tx.members(
+                            row.id,
+                            i64::try_from(members.len()).map_err(|_| StoreError::Invalid)?,
+                        )?;
+                        let more = page.len() == 512;
+                        members.extend(page.into_iter().map(|asset_id| crate::domain::AssetKey {
+                            provider: key.provider,
+                            scope: key.scope.clone(),
+                            asset_id,
+                        }));
+                        if !more {
+                            break;
+                        }
+                    }
+                }
+                Ok(Some(crate::albums::StoredAlbum {
+                    key: key.clone(),
+                    title: row.title,
+                    members,
+                    permissions: serde_json::from_str(&row.permissions)?,
+                }))
+            })
+            .map_err(|_| STORAGE_ERROR.into())
+    }
     fn verify_album_edit(&mut self, key: &AlbumKey, edit: &AlbumEdit) -> Result<(), String> {
-        let album = self
-            .state
-            .albums
-            .iter()
-            .flat_map(|s| &s.albums)
-            .find(|a| a.key == *key);
+        let owned = self.stored_album(key, false, Some(&edit.keys))?;
+        let album = owned.as_ref();
         let verified = match edit.action {
             AlbumAction::Delete => album.is_none(),
             AlbumAction::Rename => album.is_some_and(|a| Some(&a.title) == edit.title.as_ref()),

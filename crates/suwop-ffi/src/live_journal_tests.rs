@@ -1,17 +1,13 @@
-//! Actual C ABI resolution and local CAS for oversized, core-issued catalog I/O.
-use super::{NEXT, input_limits, register_core, suwop_call, suwop_drop, suwop_free, suwop_new};
+//! C ABI Live journal writes and input limits.
+use super::{input_limits, register_core, suwop_call, suwop_drop, suwop_free};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     ffi::{CStr, CString},
-    sync::atomic::Ordering,
 };
 use suwop_core::{
-    app::{ConnectionSettings, Model, SavedLibrary},
-    domain::{
-        AppleVisibility, AssetKey, ImmichStackState, LibrarySnapshot, Provider, ScanAccess,
-        StoredAsset,
-    },
+    app::{CatalogFixture, ConnectionSettings, Model},
+    domain::{AppleVisibility, AssetKey, ImmichStackState, Provider, StoredAsset},
     immich::{Session, Version},
 };
 const ORDINARY: usize = 16 * 1024 * 1024;
@@ -24,14 +20,14 @@ impl Drop for Handle {
         suwop_drop(self.0);
     }
 }
-fn fixture() -> Result<SavedLibrary, String> {
+fn fixture() -> Result<CatalogFixture, String> {
     let corpus: Value = serde_json::from_str(include_str!(
         "../../suwop-core/tests/fixtures/live-journal-wire.json"
     ))
     .map_err(|e| e.to_string())?;
     serde_json::from_value(corpus["validStates"][0]["library"].clone()).map_err(|e| e.to_string())
 }
-fn install(state: SavedLibrary) -> Result<Handle, String> {
+fn install(model: Model, state: CatalogFixture) -> Result<Handle, String> {
     let batch = state
         .immich_live_operations
         .first()
@@ -61,11 +57,14 @@ fn install(state: SavedLibrary) -> Result<Handle, String> {
         version: session.version.clone(),
     }];
     state.connection = Some(settings);
+    model
+        .catalog
+        .write(|tx| tx.put_connections(&state))
+        .map_err(|e| e.to_string())?;
     register_core(Model {
-        state,
         session: Some(session),
         ready: true,
-        ..Model::default()
+        ..model
     })
     .map(Handle)
 }
@@ -167,12 +166,11 @@ fn drain(
     }
     Ok(None)
 }
-fn large(state: &SavedLibrary) -> SavedLibrary {
-    let mut state = state.clone();
-    let asset = StoredAsset {
+fn large_asset() -> StoredAsset {
+    StoredAsset {
         key: AssetKey {
             provider: Provider::Apple,
-            scope: state.apple_scope.clone(),
+            scope: "test".into(),
             asset_id: "synthetic-large-apple".into(),
         },
         name: "x".repeat(18 * 1024 * 1024),
@@ -191,22 +189,7 @@ fn large(state: &SavedLibrary) -> SavedLibrary {
         inventory_complete: false,
         is_offline: false,
         deletion_blockers: vec![],
-    };
-    state.snapshots.push(LibrarySnapshot {
-        provider: Provider::Apple,
-        scope: state.apple_scope.clone(),
-        assets: vec![asset],
-        access: ScanAccess::Full,
-        scanned_at: None,
-    });
-    state
-}
-fn local(root: &str, command: &Value) -> Result<Value, String> {
-    value(call(
-        0,
-        15,
-        &json!({"root":root,"command":command}).to_string(),
-    )?)
+    }
 }
 fn open(handle: u64, owner: &str) -> Result<(), String> {
     drain(
@@ -238,90 +221,76 @@ fn open(handle: u64, owner: &str) -> Result<(), String> {
     Ok(())
 }
 #[test]
-fn actual_core_bulk_reply_consumes_id_and_emits_large_actual_local_cas() -> Result<(), String> {
+fn live_inspection_updates_the_catalog_without_a_whole_library_effect() -> Result<(), String> {
     let state = fixture()?;
     let batch = state.immich_live_operations.first().ok_or("batch")?;
     let batch_id = batch.id.clone();
+    let resources = batch.intent.resources.len();
     let owner = batch.intent.owner_id.clone();
-    let handle = install(state.clone())?;
-    let large = large(&state);
-    let root = std::env::temp_dir().join(format!(
-        "suwop-ffi-live-journal-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let root = root.to_str().ok_or("UTF8 temporary root")?;
-    local(root, &json!({"type":"persist","state":large}))?;
-    let versioned = local(root, &json!({"type":"readVersioned"}))?;
+    let model = Model::default();
+    let catalog = model.catalog.clone();
+    catalog
+        .persist_stage(batch, None)
+        .map_err(|e| e.to_string())?
+        .authorize(batch)
+        .map_err(|e| e.to_string())?;
+    let handle = install(model, state)?;
     open(handle.0, &owner)?;
     let effects = event(
         handle.0,
         &json!({"type":"inspectImmichLivePlacement","batchID":batch_id,"requestID":"33333333-3333-4333-8333-333333333333","grantID":GRANT,"sceneID":SCENE}),
     )?;
-    let read = drain(handle.0, effects, &owner, "readStateVersioned")?
-        .ok_or("core did not issue versioned read")?;
-    let read_id = effect_id(&read)?;
-    let text = reply_text(read_id, &versioned);
-    assert!(text.len() > ORDINARY);
-    let effects = effect_list(value(call(handle.0, 1, &text)?)?)?;
-    assert_eq!(
-        call(handle.0, 1, &text)?["error"],
-        input_limits::ERROR,
-        "consumed read ID cannot retain bulk authority"
-    );
-    let cas = effects
-        .iter()
-        .find(|e| io(e)["type"] == "persistIfCurrent")
-        .ok_or("large versioned reply did not emit CAS")?;
-    let command = json!({"type":"persistIfCurrent","revision":io(cas)["data"]["revision"],"state":io(cas)["data"]["state"]});
-    assert!(command.to_string().len() > ORDINARY);
-    assert_eq!(
-        command["state"]["snapshots"][0]["assets"][0]["name"]
-            .as_str()
-            .map(str::len),
-        Some(18 * 1024 * 1024)
-    );
-    let accepted = local(root, &command)?;
-    assert_eq!(accepted, true);
-    drain(
-        handle.0,
-        resolve(handle.0, effect_id(cas)?, &accepted)?,
-        &owner,
-        "",
-    )?;
-    assert_eq!(
-        local(root, &command)?,
-        false,
-        "stale local CAS revision is rejected by actual storage"
-    );
-    let saved = local(root, &json!({"type":"read"}))?;
-    assert_eq!(
-        saved["snapshots"][0]["assets"][0]["name"]
-            .as_str()
-            .map(str::len),
-        Some(18 * 1024 * 1024)
-    );
-    assert_ne!(
-        saved["immichLiveOperations"][0]["latestObservations"]
-            .as_array()
-            .ok_or("observations")?,
-        &Vec::<serde_json::Value>::new()
-    );
+    drain(handle.0, effects, &owner, "")?;
+    let row = catalog
+        .read(|tx| tx.journal::<suwop_core::immich_live_writes::Batch>(&batch_id))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing batch")?;
+    assert_eq!(row.rev, 2);
+    assert_eq!(row.value.latest_observations.len(), resources);
+    Ok(())
+}
+#[test]
+fn catalog_cas_preserves_large_assets_and_rejects_stale_revisions()
+-> Result<(), Box<dyn std::error::Error>> {
+    let catalog = suwop_core::query::Catalog::open_temp()?;
+    let asset = large_asset();
+    let revision = catalog
+        .write(|tx| {
+            let scope = tx.scope(Provider::Apple, &asset.key.scope)?;
+            let scan = tx.begin_scan(scope)?;
+            tx.scan_batch(scan, std::slice::from_ref(&asset), &[])?;
+            tx.put_kv("connection.revision", &(), None)
+        })?
+        .value;
+    let update = || catalog.write(|tx| tx.put_kv("connection.revision", &(), Some(revision)));
+    update()?;
+    assert!(update().is_err());
+    let saved = catalog
+        .read(|tx| tx.asset(&asset.key))?
+        .ok_or("missing asset")?;
+    assert_eq!(saved.name.len(), 18 * 1024 * 1024);
     Ok(())
 }
 #[test]
 fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<(), String> {
-    let failed = Handle(suwop_new());
-    let healthy = Handle(suwop_new());
+    let failed = Handle(register_core(Model::default())?);
+    let healthy = Handle(register_core(Model::default())?);
     assert_ne!(failed.0, 0);
     assert_ne!(healthy.0, 0);
     let initialize = |handle| {
-        let effects = event(handle, &json!({"type":"initialize","scope":"apple"}))?;
+        assert_eq!(
+            event(handle, &json!({"type":"initialize","scope":"apple"}))?,
+            [] as [Value; 0]
+        );
+        let effects = event(
+            handle,
+            &json!({"type":"refresh","permission":false,"now":0}),
+        )?;
         effect_id(
             effects
                 .iter()
-                .find(|effect| io(effect)["type"] == "readState")
-                .ok_or("initialize did not issue readState")?,
+                .find(|effect| io(effect)["type"] == "appleScan")
+                .ok_or("refresh did not issue appleScan")?,
         )
     };
     let failed_read = initialize(failed.0)?;
@@ -335,8 +304,8 @@ fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<
             "runtimeRetired":true,
         })
     );
-    let effects = resolve(healthy.0, healthy_read, &Value::Null)?;
-    assert!(effects.iter().any(|effect| io(effect)["type"] == "persist"));
+    let _ = resolve(healthy.0, healthy_read, &Value::Null)?;
+    assert!(value(call(healthy.0, 2, "")?)?.is_object());
     let invalid =
         json!({"error":"Invalid core handle","inputRejected":false,"runtimeRetired":true});
     assert_eq!(call(failed.0, 2, "")?, invalid);
@@ -344,7 +313,7 @@ fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<
         call(failed.0, 1, &reply_text(failed_read, &Value::Null))?,
         invalid
     );
-    let fresh = Handle(suwop_new());
+    let fresh = Handle(register_core(Model::default())?);
     assert_ne!(fresh.0, 0);
     assert!(value(call(fresh.0, 2, "")?)?.is_object());
     for handle in [failed, healthy, fresh] {
@@ -357,7 +326,7 @@ fn panic_retires_only_its_handle_and_rejects_pending_effect_replies() -> Result<
 
 #[test]
 fn actual_abi_rejects_oversized_reply_before_malformed_response() -> Result<(), String> {
-    let handle = Handle(suwop_new());
+    let handle = Handle(register_core(Model::default())?);
     let prefix = r#"{"id":4294967295,"response":"#;
     assert_eq!(
         call(handle.0, 1, &format!("{prefix}{}!}}", " ".repeat(ORDINARY)))?,

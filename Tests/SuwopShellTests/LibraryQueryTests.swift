@@ -27,6 +27,7 @@ struct LibraryQueryTests {
         }
         let trash = try await query.trashSummary()
         #expect(trash.scopes.isEmpty)
+        #expect(trash.verified == nil)
         let scope = GalleryDestinationKey(provider: .immich, scope: "empty")
         let items = try await query.trashPage(.init(limit: 200, scope: scope))
         #expect(items.isEmpty)
@@ -44,6 +45,23 @@ struct LibraryQueryTests {
         let asset = try await query.assetRecord(.init(key: .init(provider: .apple, scope: "empty", assetID: "one")))
         #expect(asset.asset == nil)
         await #expect(throws: SuwopError.self) { try await query.albums(.init(limit: 201)) }
+    }
+
+    @Test func missingCollectionMembersAndViewerAnchorAreEmpty() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let query = try LibraryQuery(root: root)
+        let scope = GalleryDestinationKey(provider: .immich, scope: "empty")
+        let level = try await query.collectionPage(.init(limit: 1, scope: scope))
+        #expect(level.isEmpty)
+        let album = AlbumKey(provider: .immich, scope: "empty", albumID: "missing")
+        let members = try await query.albumMembers(.init(key: album, limit: 1))
+        #expect(members.isEmpty)
+        let key = AssetKey(provider: .immich, scope: "empty", assetID: "missing")
+        let spec = BrowserOptions(filter: .all, query: "", sort: .newest)
+        let anchor = try await query.viewerAnchor(.init(grouping: .all, key: key, spec: spec))
+        #expect(anchor.cursor == nil)
+        #expect(anchor.position == nil)
     }
 
     @Test func receiptAndPickerCursorsKeepWireUnitsAndIdentity() throws {

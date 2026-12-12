@@ -8,7 +8,6 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
     let runtime: RustRuntime
     var deleted = false
     var mutations: [String] = []
-    var journal: SavedLibrary?
 
     init(runtime: RustRuntime) {
         self.runtime = runtime
@@ -33,10 +32,7 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
             let data = operation.data ?? .null
             let value: JSONValue
             switch operation.type {
-            case "readState": value = .null
             case "saveCredential", "removeCredential": value = .null
-            case "persist": journal = try data.decode(SavedLibrary.self)
-                value = .null
             case "appleScan":
                 let scope = try data["scope"].decode(String.self)
                 value = try .from(LibrarySnapshot(provider: .apple, scope: scope, access: .full))
@@ -45,14 +41,14 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
                 #expect(prompt.names == ["edited.jpg"])
                 #expect(prompt.action == .trash ? prompt.retentionDays == 30 : prompt.retentionDays == nil)
                 value = .bool(true)
-            case "http": value = try http(data.decode(HttpRequest.self))
+            case "http": value = try await http(data.decode(HttpRequest.self))
             default: throw SuwopError("Unexpected test effect: \(operation.type)")
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: nil)
         }
     }
 
-    private func http(_ request: HttpRequest) throws -> JSONValue {
+    private func http(_ request: HttpRequest) async throws -> JSONValue {
         let body: JSONValue
         if request.url.hasSuffix("/server/version") {
             body = .object([
@@ -70,7 +66,8 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
                 ]),
             ])
         } else if request.method == "DELETE" || request.url.hasSuffix("/trash/restore/assets") {
-            let intent = try #require(journal?.pendingTrash.first)
+            let rows = try await runtime.query.journalPage(.init(family: .trash, limit: 100))
+            guard case let .trash(intent) = rows.first?.record else { throw SuwopError("Missing trash intent") }
             #expect(intent.assets.map(\.key.assetID) == [remotePhoto])
             let payload = request.body
             #expect(try payload["ids"].decode([String].self) == [remotePhoto])
@@ -96,7 +93,7 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
 }
 
 @Test @MainActor func trashAndRestoreTraverseTheRealRustABIWithADurableWriteFence() async throws {
-    let runtime = try RustRuntime()
+    let runtime = try RustRuntime(root: testCatalogRoot())
     let shell = TrashBridgeShell(runtime: runtime)
     try await shell.handle(runtime.update(.object(["type": .string("initialize"), "scope": .string("apple")])))
     try await shell.handle(runtime.update(.object([
@@ -105,26 +102,32 @@ private let remoteOwner = "22222222-2222-4222-8222-222222222222"
     ])))
     let initial = try await runtime.snapshot()
     #expect(initial.view.error == nil)
-    let key = try #require(initial.view.photos.first?.assets.first?.key)
+    let query = try await runtime.query
+    let photos = try await query.gallery()
+    let key = try #require(photos.first?.preview.key)
     #expect(key.provider == .immich)
     try await shell.handle(runtime.update(.object([
         "type": .string("changeTrash"), "keys": .from([key]), "action": .string("trash"),
         "id": .string("44444444-4444-4444-8444-444444444444"),
     ])))
     let afterTrash = try await runtime.snapshot()
-    #expect(afterTrash.view.error == nil && afterTrash.view.photos.isEmpty)
-    #expect(afterTrash.view.state.pendingTrash.isEmpty)
+    let remaining = try await query.gallery()
+    #expect(afterTrash.view.error == nil && remaining.isEmpty)
+    #expect(try await query.trashSummary().pending == 0)
     try await shell.handle(runtime.update(.object(["type": .string("refreshTrash"), "now": .number(1_800_000_001)])))
-    let listed = try await runtime.snapshot()
-    #expect(listed.view.state.trash?.verified == true)
-    #expect(listed.view.state.trash?.items.first?.identity.key == key)
+    let counts = try await query.trashSummary()
+    let scope = try #require(counts.verified)
+    let listed = try await query.trashPage(.init(limit: 10, scope: scope))
+    #expect(listed.first?.verified == true && listed.first?.item.identity.key == key)
     try await shell.handle(runtime.update(.object([
         "type": .string("changeTrash"), "keys": .from([key]), "action": .string("restore"),
         "id": .string("55555555-5555-4555-8555-555555555555"),
     ])))
     let restored = try await runtime.snapshot()
-    #expect(restored.view.error == nil && restored.view.photos.count == 1)
-    #expect(restored.view.state.pendingTrash.isEmpty && restored.view.state.receipts.isEmpty)
-    #expect(restored.view.photos.first?.isFavorite == true)
+    let restoredPhotos = try await query.gallery()
+    #expect(restored.view.error == nil && restoredPhotos.count == 1)
+    #expect(try await query.trashSummary().pending == 0)
+    #expect(try await query.receipts(.init(limit: 1)).isEmpty)
+    #expect(try await query.assetRecord(.init(key: key)).asset?.isFavorite == true)
     #expect(shell.mutations == ["DELETE", "POST"])
 }

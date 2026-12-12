@@ -9,7 +9,7 @@ enum Point {
 }
 pub(super) fn exercise(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     agent: &ureq::Agent,
     fixture: &Fixture,
     directory: &Path,
@@ -37,6 +37,7 @@ pub(super) fn exercise(
         refresh(host, core)?;
         assert_readonly(core, &fixture.key(), visibility)?;
         host.trace.clear();
+        let commits = host.journal.commits();
         host.start(core, image(&fixture.key(), Kind::Preview, id));
         let effect = hold(host, core, point, &fixture.parent)?;
         let result = if matches!(point, Point::PreRead) {
@@ -86,7 +87,7 @@ pub(super) fn exercise(
                 .all(|p| p.key != fixture.key())
         );
         assert_eq!(host.stage_count(), 0);
-        assert!(!host.trace.iter().any(|s| s == "persist"));
+        assert_eq!(host.journal.commits(), commits);
         if let Some(stage) = stage_id {
             assert_eq!(
                 host.released[released..]
@@ -112,7 +113,7 @@ pub(super) fn exercise(
 }
 fn hold(
     host: &mut Shell<'_>,
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     point: Point,
     parent: &str,
 ) -> Result<Effect, String> {

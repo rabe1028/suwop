@@ -5,7 +5,7 @@ use suwop_core::staged_image::{
     StagedImageReleaseScope, StagedImageTicket,
 };
 const CHILD: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-fn seed() -> Result<SavedLibrary, String> {
+fn seed() -> Result<CatalogFixture, String> {
     let (c, mut shell) = opened(false)?;
     shell.run(
         &c,
@@ -13,9 +13,9 @@ fn seed() -> Result<SavedLibrary, String> {
     )?;
     shell.relationship = Some(json!(CHILD));
     shell.run(&c, inspect())?;
-    suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)
+    suwop_core::v6::migrate(shell.disk.ok_or("disk")?)
 }
-fn ordinary(state: SavedLibrary) -> Core<Suwop> {
+fn ordinary(state: CatalogFixture) -> TestCore {
     ordinary_version(
         state,
         Version {
@@ -25,22 +25,24 @@ fn ordinary(state: SavedLibrary) -> Core<Suwop> {
         },
     )
 }
-fn ordinary_version(state: SavedLibrary, version: Version) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+fn ordinary_version(state: CatalogFixture, version: Version) -> TestCore {
+    TestCore::new_with(
+        TestApp,
+        suwop_core::app::TestLibrary {
             state,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://fixture.example/api".into(),
-                key: "ordinary-secret".into(),
-                user_id: OWNER.into(),
-                scope: key().scope,
-                version,
-            }),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://fixture.example/api".into(),
+                    key: "ordinary-secret".into(),
+                    user_id: OWNER.into(),
+                    scope: key().scope,
+                    version,
+                }),
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -52,7 +54,6 @@ struct ReadShell {
     pin: Shell,
     failure: Option<u16>,
     listed: Vec<Value>,
-    disk: Option<Value>,
     persists: usize,
     unexpected: usize,
     paths: Vec<String>,
@@ -78,7 +79,6 @@ impl Default for ReadShell {
             failure: None,
             listed: vec![raw.clone()],
             raw,
-            disk: None,
             persists: 0,
             unexpected: 0,
             paths: vec![],
@@ -94,7 +94,7 @@ impl Default for ReadShell {
 impl ReadShell {
     fn http(
         &mut self,
-        c: &Core<Suwop>,
+        c: &TestCore,
         request: &suwop_core::immich::HttpRequest,
     ) -> Result<Value, String> {
         if request.headers.contains_key("Authorization")
@@ -150,9 +150,8 @@ impl ReadShell {
         };
         Ok(json!({"status":200,"body":body}))
     }
-    fn respond(&mut self, c: &Core<Suwop>, op: &ShellOperation) -> Result<Value, String> {
+    fn respond(&mut self, c: &TestCore, op: &ShellOperation) -> Result<Value, String> {
         match op {
-            ShellOperation::ReadState => Ok(self.disk.clone().unwrap_or(Value::Null)),
             ShellOperation::ReadCredential { .. } => Ok(json!("ordinary-secret")),
             ShellOperation::AppleScan { .. } if self.fail_apple => {
                 Err("fixture scan failure".into())
@@ -168,11 +167,6 @@ impl ReadShell {
             ShellOperation::AppleScan { scope, .. } => Ok(
                 json!({"provider":"apple","scope":scope,"access":"full","assets":self.apple_assets,"scannedAt":1}),
             ),
-            ShellOperation::Persist(state) => {
-                self.persists += 1;
-                self.disk = Some(serde_json::to_value(state).map_err(|_| "encode")?);
-                Ok(Value::Null)
-            }
             ShellOperation::Http(request) => self.http(c, request),
             ShellOperation::ReadStagedImage {
                 ticket:
@@ -237,7 +231,7 @@ impl ReadShell {
         }
     }
     fn pending(
-        c: &Core<Suwop>,
+        c: &TestCore,
         ticket: &StagedImageTicket,
         authority: &OrdinarySelectedImageAuthority,
     ) {
@@ -253,7 +247,7 @@ impl ReadShell {
                     && p.generation == ticket.generation)
         );
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
             let response = match self.respond(c, &request.operation) {
@@ -270,10 +264,10 @@ impl ReadShell {
         }
         Ok(())
     }
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, c: &TestCore, event: Event) -> Result<(), String> {
         self.drain(c, c.process_event(event))
     }
-    fn refresh(&mut self, c: &Core<Suwop>) -> Result<(), String> {
+    fn refresh(&mut self, c: &TestCore) -> Result<(), String> {
         self.run(
             c,
             Event::Refresh {
@@ -327,11 +321,16 @@ fn explicit_ordinary_refresh_restores_only_current_own_still_without_pin_or_jour
             .iter()
             .all(|h| h.key != key() || !h.can_lock)
     );
-    let disk = suwop_core::workflow::migrate(shell.disk.clone().ok_or("disk")?)?;
-    assert_eq!(
-        serde_json::to_value(disk.immich_visibility_operations).map_err(|_| "journal")?,
-        journal
-    );
+    let rows = c
+        .catalog
+        .read(|tx| {
+            tx.journal_page::<suwop_core::immich_visibility::ImmichVisibilityOperation>(None, 10)
+        })
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(_, r)| r.value)
+        .collect::<Vec<_>>();
+    assert_eq!(serde_json::to_value(rows).map_err(|_| "journal")?, journal);
     shell.run(&c, image(NEXT, Kind::Preview))?;
     assert_eq!(c.view().ordinary_selected_images.len(), 1);
     assert_eq!(shell.staged, 1);
@@ -341,7 +340,8 @@ fn explicit_ordinary_refresh_restores_only_current_own_still_without_pin_or_jour
             .iter()
             .all(|p| p == "search/metadata" || p == &format!("assets/{ASSET}"))
     );
-    let restarted = ordinary(suwop_core::workflow::migrate(shell.disk.ok_or("disk")?)?);
+    c.catalog.recover_open().map_err(|e| e.to_string())?;
+    let restarted = TestCore::resume(TestApp, TestLibrary::with_catalog(c.catalog.clone()));
     assert!(restarted.view().ordinary_selected_presentation.is_empty());
     Ok(())
 }
@@ -376,12 +376,14 @@ fn gallery_browse_keeps_the_selected_image_but_refresh_releases_it() -> Result<(
 }
 #[test]
 fn first_refresh_keeps_its_authorization_revision_until_finished() -> Result<(), String> {
-    let c = Core::new_with(
-        Suwop,
-        Model {
+    let c = TestCore::new_with(
+        TestApp,
+        suwop_core::app::TestLibrary {
             state: seed()?,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let mut shell = ReadShell::default();
@@ -466,7 +468,7 @@ fn forged_operation_events_remain_denied_while_photo_is_present() -> Result<(), 
     Ok(())
 }
 fn hold_read(
-    c: &Core<Suwop>,
+    c: &TestCore,
     shell: &mut ReadShell,
     event: Event,
 ) -> Result<crux_core::Request<ShellOperation>, String> {
@@ -767,17 +769,35 @@ fn readonly_and_operational_same_hash_sources_can_both_be_selected_without_grant
     assert_eq!(c.view().preview_sources[&photo_id], key());
     assert!(!c.view().ordinary_content_keys.contains(&key()));
     assert!(c.view().ordinary_content_keys.contains(&apple.key));
-    let mut changed = suwop_core::workflow::migrate(shell.disk.clone().ok_or("disk")?)?;
+    let mut changed = seed()?;
+    let current = c
+        .catalog
+        .read(|tx| tx.asset(&key()))
+        .map_err(|e| e.to_string())?
+        .ok_or("current photo")?;
+    changed.snapshots = vec![suwop_core::domain::LibrarySnapshot {
+        provider: Provider::Immich,
+        scope: key().scope,
+        assets: vec![current],
+        access: suwop_core::domain::ScanAccess::Full,
+        scanned_at: None,
+    }];
     for snapshot in &mut changed.snapshots {
         if snapshot.provider == Provider::Immich {
             snapshot.access = suwop_core::domain::ScanAccess::Unavailable;
         }
     }
+    c.access.grant(
+        changed
+            .snapshots
+            .iter()
+            .find(|s| s.provider == Provider::Immich)
+            .ok_or("scope")?,
+    );
     shell.run(
         &c,
         Event::Progress {
             session: None,
-            state: changed,
             status: "fixture change".into(),
             clear_count_progress: false,
         },
@@ -842,7 +862,8 @@ fn security_change_while_scan_persist_pending_cannot_adopt_own_finished_epoch() 
     });
     let mut held = loop {
         let Effect::Io(mut request) = effects.remove(0);
-        if matches!(request.operation, ShellOperation::Persist(_)) {
+        if matches!(&request.operation, ShellOperation::Http(r) if r.url.ends_with("search/metadata"))
+        {
             break request;
         }
         let value = shell.respond(&c, &request.operation)?;
@@ -896,7 +917,7 @@ fn completed_request_tombstones_are_bounded_and_reset_only_after_proof_revocatio
     assert_eq!(shell.staged, 4097);
     Ok(())
 }
-fn duplicate_for(state: &mut SavedLibrary, id: &str) -> Result<(), String> {
+fn duplicate_for(state: &mut CatalogFixture, id: &str) -> Result<(), String> {
     use sha2::Digest;
     let mut other = state.immich_visibility_operations[0].clone();
     other.id = uuid(9000);
@@ -1108,7 +1129,7 @@ fn prohibited_events() -> Vec<Event> {
         },
     ]
 }
-fn readonly_with_write_state(mode: u8) -> Result<(Core<Suwop>, ReadShell), String> {
+fn readonly_with_write_state(mode: u8) -> Result<(TestCore, ReadShell), String> {
     let c = ordinary_version(
         seed()?,
         Version {
@@ -1206,7 +1227,19 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
         let mut shell = ReadShell::default();
         shell.refresh(&c)?;
         shell.run(&c, image(NEXT, Kind::Preview))?;
-        let mut changed = suwop_core::workflow::migrate(shell.disk.clone().ok_or("disk")?)?;
+        let mut changed = seed()?;
+        let current = c
+            .catalog
+            .read(|tx| tx.asset(&key()))
+            .map_err(|e| e.to_string())?
+            .ok_or("current photo")?;
+        changed.snapshots = vec![suwop_core::domain::LibrarySnapshot {
+            provider: Provider::Immich,
+            scope: key().scope,
+            assets: vec![current],
+            access: suwop_core::domain::ScanAccess::Full,
+            scanned_at: None,
+        }];
         if protect {
             changed.protected_entries.push(PersistentProtectedEntry {
                 id: uuid(5000),
@@ -1221,11 +1254,25 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
                 }
             }
         }
+        c.catalog
+            .write(|tx| {
+                if protect {
+                    tx.fixture_journal(&changed.protected_entries[0])?;
+                } else {
+                    let scope = tx.scope(Provider::Immich, &key().scope)?;
+                    for s in &changed.snapshots {
+                        if s.provider == Provider::Immich {
+                            tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
         shell.run(
             &c,
             Event::Progress {
                 session: None,
-                state: changed,
                 status: "fixture update".into(),
                 clear_count_progress: false,
             },
@@ -1271,11 +1318,13 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
         id: uuid(5000),
         key: key(),
     });
+    c.catalog
+        .write(|tx| tx.fixture_journal(&protected.protected_entries[0]))
+        .map_err(|e| e.to_string())?;
     shell.run(
         &c,
         Event::Progress {
             session: None,
-            state: protected,
             status: "fixture protection".into(),
             clear_count_progress: false,
         },
@@ -1296,7 +1345,7 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
     verify_b_record(&c, &mut shell)?;
     Ok(())
 }
-fn verify_b_record(c: &Core<Suwop>, shell: &mut ReadShell) -> Result<(), String> {
+fn verify_b_record(c: &TestCore, shell: &mut ReadShell) -> Result<(), String> {
     shell.run(
         c,
         Event::SceneChanged {
@@ -1322,64 +1371,64 @@ fn verify_b_record(c: &Core<Suwop>, shell: &mut ReadShell) -> Result<(), String>
     Ok(())
 }
 #[test]
-fn already_issued_refresh_persist_conflict_is_not_published_as_current_or_claimed_prevented()
--> Result<(), String> {
+fn protection_committed_after_refresh_before_publication_blocks_stale_results() -> Result<(), String>
+{
+    use crux_core::App as _;
     let state = seed()?;
     let c = ordinary(state.clone());
-    let mut shell = ReadShell::default();
-    let mut effects = c.process_event(Event::Refresh {
-        permission: false,
-        now: 1_800_000_000.0,
-    });
-    let mut held = loop {
-        let Effect::Io(mut request) = effects.remove(0);
-        if matches!(request.operation, ShellOperation::Persist(_)) {
-            break request;
-        }
-        let value = shell.respond(&c, &request.operation)?;
-        effects.extend(
-            c.resolve(
-                &mut request,
-                ShellResponse {
-                    value: Some(value),
-                    error: None,
-                },
-            )
-            .map_err(|_| "resolve")?,
-        );
-    };
-    let mut changed = state;
-    changed.protected_entries.push(PersistentProtectedEntry {
-        id: uuid(5000),
-        key: key(),
-    });
-    shell.run(
-        &c,
-        Event::Progress {
-            session: None,
-            state: changed,
-            status: "trusted internal protection update".into(),
-            clear_count_progress: false,
+    let mut model = TestLibrary::with_catalog(c.catalog.clone());
+    model.state = state;
+    model.ready = true;
+    model.access = c.access.clone();
+    model.session = Some(Session {
+        ordinary_content_guard: None,
+        ordinary_content_context: None,
+        endpoint: "https://fixture.example/api".into(),
+        key: "ordinary-secret".into(),
+        user_id: OWNER.into(),
+        scope: key().scope,
+        version: Version {
+            major: 3,
+            minor: 2,
+            patch: 4,
         },
-    )?;
-    let value = shell.respond(&c, &held.operation)?;
-    assert_eq!(shell.persists, 1);
-    assert_eq!(
-        shell.disk.as_ref().ok_or("acknowledged disk")?["protectedEntries"]
-            .as_array()
-            .ok_or("members")?,
-        &Vec::<serde_json::Value>::new()
+    });
+    let mut shell = ReadShell::default();
+    let mut refresh = TestApp.update(
+        Event::Refresh {
+            permission: false,
+            now: 1_800_000_000.0,
+        },
+        &mut model,
     );
-    let effects = c
-        .resolve(
-            &mut held,
-            ShellResponse {
+    let held = 'pending: loop {
+        for event in refresh.events() {
+            if matches!(event, Event::OrdinarySelectedRefreshFinished { .. }) {
+                break 'pending event;
+            }
+            drop(TestApp.update(event, &mut model));
+        }
+        let Some(Effect::Io(mut request)) = refresh.effects().next() else {
+            return Err("missing refresh completion".into());
+        };
+        let value = shell.respond(&c, &request.operation)?;
+        request
+            .resolve(ShellResponse {
                 value: Some(value),
                 error: None,
-            },
-        )
-        .map_err(|_| "persist ack")?;
-    shell.drain(&c, effects)?;
+            })
+            .map_err(|_| "resolve")?;
+    };
+    c.catalog
+        .write(|tx| {
+            tx.fixture_journal(&PersistentProtectedEntry {
+                id: uuid(5000),
+                key: key(),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    drop(TestApp.update(held, &mut model));
+    let c = TestCore::resume(TestApp, model);
     assert!(c.view().ordinary_selected_presentation.is_empty());
     assert!(c.view().immich_visibility_view.persistence_uncertain);
     assert!(!c.view().can_transfer);
@@ -1406,11 +1455,19 @@ fn initialized_saved_connection_bootstraps_ordinary_refresh_without_pin() -> Res
             patch: 4,
         },
     }];
-    let c = Core::new();
-    let mut shell = ReadShell {
-        disk: Some(serde_json::to_value(state).map_err(|_| "encode")?),
-        ..ReadShell::default()
-    };
+    let model = TestLibrary::default();
+    model
+        .catalog
+        .write(|tx| {
+            tx.put_connections(&state)?;
+            for row in &state.immich_visibility_operations {
+                tx.fixture_journal(row)?;
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    let c = TestCore::resume(TestApp, model);
+    let mut shell = ReadShell::default();
     shell.run(
         &c,
         Event::Initialize {
@@ -1435,5 +1492,16 @@ fn partial_refresh_error_never_grants_new_selected_presentation() -> Result<(), 
     assert!(c.view().error.is_some());
     assert!(c.view().ordinary_selected_presentation.is_empty());
     assert_eq!(shell.staged, 0);
+    Ok(())
+}
+
+#[test]
+fn selected_refresh_uses_catalog_history_without_the_projection() -> Result<(), String> {
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    model.state = seed()?;
+    let c = TestCore::catalog_only(model);
+    ReadShell::default().refresh(&c)?;
+    assert_eq!(c.view().ordinary_selected_presentation.len(), 1);
+    assert!(!c.view().ordinary_content_keys.contains(&key()));
     Ok(())
 }

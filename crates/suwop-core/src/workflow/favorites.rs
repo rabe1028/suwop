@@ -49,7 +49,7 @@ impl Runtime<'_> {
                 if asset.key.provider == Provider::Apple
                     && apple_witnesses
                         .get(&asset.key)
-                        .is_none_or(|witness| !witness.matches(asset))
+                        .is_none_or(|witness| !witness.matches(&asset))
                 {
                     return Err(STALE_FAVORITE.into());
                 }
@@ -78,14 +78,14 @@ impl Runtime<'_> {
                 let result = writer
                     .set_favorite(self.read_io(), batch, value, &expected)
                     .await;
-                self.save_favorite_result(batch, value, result).await?;
+                self.save_favorite_result(batch, value, result)?;
                 self.progress(writer.saved_status());
             }
         }
         Ok(format!("{} 件のお気に入りを変更しました。", keys.len()))
     }
 
-    async fn save_favorite_result(
+    fn save_favorite_result(
         &mut self,
         keys: &[AssetKey],
         value: bool,
@@ -106,6 +106,5 @@ impl Runtime<'_> {
             Ok(fresh)
         });
         self.finish_verified_write(keys, result, VerifiedWrite::Properties)
-            .await
     }
 }

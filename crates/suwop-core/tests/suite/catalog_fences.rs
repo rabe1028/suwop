@@ -4,7 +4,7 @@ use suwop_catalog::{
     journal::JournalRecord,
 };
 use suwop_core::{
-    app::SavedLibrary,
+    app::CatalogFixture,
     apple_visibility::VisibilityOutcome,
     domain::{ScanAccess, TransferPhase, TransferReceipt},
     immich::UploadPhase,
@@ -14,7 +14,7 @@ use suwop_core::{
 };
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-fn load(c: &Catalog, s: &SavedLibrary) -> Test {
+fn load(c: &Catalog, s: &CatalogFixture) -> Test {
     c.write(|tx| {
         tx.set_apple_gate(true)?;
         for snapshot in &s.snapshots {
@@ -61,7 +61,7 @@ fn receipt(c: &Catalog, r: &TransferReceipt, rev: Option<i64>, faults: bool) -> 
     assert!(c.persist_receipt(r, rev).is_err());
     Ok(())
 }
-fn stages(c: &Catalog, s: &SavedLibrary, faults: bool) -> Test {
+fn stages(c: &Catalog, s: &CatalogFixture, faults: bool) -> Test {
     let mut r = s.receipts[0].clone();
     let destination = std::mem::take(&mut r.destination);
     receipt(c, &r, None, faults)?;
@@ -353,7 +353,7 @@ fn invalid_records_namespace_collisions_and_illegal_transitions_roll_back() -> T
     rejected(c.write(|tx| tx.put_connections(&invalid)));
     c.write(|tx| tx.put_connections(&s))?;
     assert_eq!(
-        c.read(|tx| Ok(tx.connections::<SavedLibrary>()?.immich_connections.len()))?,
+        c.read(|tx| Ok(tx.connections::<CatalogFixture>()?.immich_connections.len()))?,
         1
     );
     let mut import = s.external_imports[0].clone();
@@ -435,9 +435,7 @@ fn live_outcomes_need_an_open_cursor_and_their_own_commit() -> Test {
     let s = synthetic::generate(246, 20);
     let batch = &s.immich_live_operations[0];
     let closure = &s.immich_live_unstarted_closures[0];
-    let legacy = &s.immich_live_legacy_reconciliations[0];
     rejected(c.write(|tx| tx.put_journal(closure, None)));
-    rejected(c.write(|tx| tx.put_journal(legacy, None)));
     c.write(|tx| tx.put_journal(&s.immich_visibility_operations[0], None))?;
     c.write(|tx| tx.put_journal(batch, None))?;
     let next = accepted(batch.clone());
@@ -451,10 +449,6 @@ fn live_outcomes_need_an_open_cursor_and_their_own_commit() -> Test {
     rejected(c.write(|tx| {
         tx.put_journal(&next, Some(1))?;
         tx.put_journal(&other, None)
-    }));
-    rejected(c.write(|tx| {
-        tx.put_journal(legacy, None)?;
-        tx.put_journal(&next, Some(1))
     }));
     rejected(c.write(|tx| {
         tx.put_journal(closure, None)?;
@@ -474,8 +468,6 @@ fn live_outcomes_need_an_open_cursor_and_their_own_commit() -> Test {
     duplicate.digest = live::closure_digest(&duplicate)?;
     rejected(c.write(|tx| tx.put_journal(&duplicate, None)));
     rejected(c.write(|tx| tx.put_journal(closure, Some(1))));
-    c.write(|tx| tx.put_journal(legacy, None))?;
-    rejected(c.write(|tx| tx.put_journal(legacy, Some(1))));
     Ok(())
 }
 
@@ -683,5 +675,179 @@ fn superseding_requires_an_exact_unclaimed_step_without_an_unknown_sibling() -> 
     closure.references = vec![reference];
     closure.digest = live::closure_digest(&closure)?;
     rejected(c.write(|tx| tx.put_journal(&closure, None)));
+    Ok(())
+}
+
+#[test]
+fn reopening_after_each_copy_and_move_commit_never_renews_deletion_authority() -> Test {
+    use TransferPhase::{Copied, Copying, DeletingSource, DeletionUncertain, Moved};
+    use suwop_core::domain::TransferIntent;
+    let data = synthetic::generate(246, 20);
+    for (intent, phases) in [
+        (TransferIntent::Copy, &[Copying, Copied][..]),
+        (
+            TransferIntent::Move,
+            &[Copying, Copied, DeletingSource, Moved][..],
+        ),
+    ] {
+        for stop in 0..phases.len() {
+            const CRASH: &str = "SUWOP_RECEIPT_CRASH";
+            const ROOT: &str = "SUWOP_RECEIPT_ROOT";
+            let point = format!("{intent:?}-{stop}");
+            if let Ok(target) = std::env::var(CRASH) {
+                if target != point {
+                    continue;
+                }
+                let root =
+                    std::path::PathBuf::from(std::env::var_os(ROOT).ok_or("missing crash root")?);
+                let c = Catalog::open(&root)?;
+                load(&c, &data)?;
+                let mut r = data.receipts[0].clone();
+                r.intent = intent;
+                let destination = std::mem::take(&mut r.destination);
+                let mut rev = None;
+                for &phase in &phases[..=stop] {
+                    r.phase = phase;
+                    if phase == Copied {
+                        r.destination.clone_from(&destination);
+                    }
+                    rev = Some(if matches!(phase, Copying | DeletingSource) {
+                        let stage = c.persist_receipt(&r, rev)?;
+                        let version = stage.revision();
+                        stage.authorize_receipt(&r)?;
+                        version
+                    } else {
+                        c.write(|tx| tx.put_receipt(&r, rev))?.value
+                    });
+                }
+                std::process::exit(86);
+            }
+            let root =
+                std::env::temp_dir().join(format!("suwop-reopen-{}-{point}", std::process::id()));
+            std::fs::create_dir(&root)?;
+            let status=std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact","catalog_fences::reopening_after_each_copy_and_move_commit_never_renews_deletion_authority"])
+                .env(CRASH,point)
+                .env(ROOT,&root)
+                .status()?;
+            assert_eq!(status.code(), Some(86));
+            let r = &data.receipts[0];
+            let reopened = Catalog::open(&root)?;
+            let row = reopened
+                .read(|tx| tx.receipt(&r.id))?
+                .ok_or("missing receipt")?;
+            let expected = if phases[stop] == DeletingSource {
+                DeletionUncertain
+            } else {
+                phases[stop]
+            };
+            assert_eq!(row.value.phase, expected);
+            if intent == TransferIntent::Copy || expected != Copied {
+                reopened.write(|tx| tx.set_apple_gate(true))?;
+                let mut retry = row.value;
+                retry.phase = DeletingSource;
+                rejected(reopened.persist_receipt(&retry, Some(row.rev)));
+            }
+            drop(reopened);
+            std::fs::remove_dir_all(root)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_journal_stage_is_recovered_after_reopen() -> Test {
+    fn recovered<R: JournalRecord>(c: &Catalog, expected: &R) -> Test {
+        let row = c
+            .read(|tx| tx.journal::<R>(&expected.id()))?
+            .ok_or("missing stage")?;
+        assert_eq!(
+            serde_json::to_value(row.value)?,
+            serde_json::to_value(expected)?
+        );
+        assert!(c.read(|tx| Ok(tx.journal_in_flight::<R>()?.is_empty()))?);
+        Ok(())
+    }
+    let root = std::env::temp_dir().join(format!("suwop-journals-{}", std::process::id()));
+    std::fs::create_dir(&root)?;
+    let s = synthetic::generate(246, 20);
+    {
+        let c = Catalog::open(&root)?;
+        load(&c, &s)?;
+        stages(&c, &s, true)?;
+        c.persist_result(&s.immich_live_unstarted_closures[0], None)?;
+    }
+    let c = Catalog::open(&root)?;
+    recovered(&c, &s.external_imports[0].prepare_submission()?.recover())?;
+    recovered(&c, &s.metadata_operations[0])?;
+    recovered(&c, &s.amazon_uploads[0])?;
+    recovered(&c, &s.immich_live_operations[0])?;
+    recovered(&c, &s.immich_live_unstarted_closures[0])?;
+    recovered(&c, &s.protected_entries[0])?;
+    recovered(&c, &s.apple_visibility_operations[0])?;
+    recovered(&c, &s.pending_edit_pastes[0])?;
+    let mut visibility = s.immich_visibility_operations[0].clone();
+    visibility.outcome = VisibilityOutcome::Unknown;
+    visibility.observation = None;
+    recovered(&c, &visibility)?;
+    let mut intent = s.upload_intents[0].clone();
+    let mut pending = intent.pending(s.pending_uploads[0].key.asset_id.clone());
+    pending.phase = UploadPhase::MetadataStarted;
+    recovered(&c, &pending)?;
+    intent.token = "unsettled".into();
+    recovered(&c, &intent)?;
+    drop(c);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn batch_stages_and_removals_settle_every_attempt_or_none() -> Test {
+    use suwop_catalog::{
+        journal::JournalFamily,
+        stage::JournalChange::{Remove, Stage},
+    };
+    let s = synthetic::generate(246, 20);
+    let first = &s.protected_entries[0];
+    let mut second = first.clone();
+    second.id.push_str("-second");
+    second.key.asset_id.push_str("-second");
+    for fault in [
+        UnknownCommit::Missing,
+        UnknownCommit::OtherAttempt,
+        UnknownCommit::Landed,
+    ] {
+        let c = Catalog::open_temp()?;
+        let expected = match fault {
+            UnknownCommit::Missing => 0,
+            _ => 2,
+        };
+        let landed = matches!(fault, UnknownCommit::Landed);
+        c.unknown_commit(fault)?;
+        let result = c.persist_batch(&[Stage(first, None), Stage(&second, None)]);
+        assert_eq!(
+            c.read(|tx| tx.history_count(JournalFamily::Protection))?,
+            expected
+        );
+        if !landed {
+            rejected(result);
+            continue;
+        }
+        let stages = result?;
+        assert_eq!(stages.len(), 2);
+        let rev = stages[0].revision();
+        let other = stages[1].revision();
+        for (stage, row) in stages.into_iter().zip([first, &second]) {
+            stage.authorize(row)?;
+        }
+        rejected(c.persist_batch(&[Remove(first, rev), Remove(&second, other + 1)]));
+        assert_eq!(c.read(|tx| tx.history_count(JournalFamily::Protection))?, 2);
+        c.unknown_commit(UnknownCommit::Missing)?;
+        rejected(c.persist_batch(&[Remove(first, rev), Remove(&second, other)]));
+        assert_eq!(c.read(|tx| tx.history_count(JournalFamily::Protection))?, 2);
+        c.unknown_commit(UnknownCommit::Landed)?;
+        c.persist_batch(&[Remove(first, rev), Remove(&second, other)])?;
+        assert_eq!(c.read(|tx| tx.history_count(JournalFamily::Protection))?, 0);
+    }
     Ok(())
 }

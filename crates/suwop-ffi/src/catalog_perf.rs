@@ -1,3 +1,13 @@
+use crux_core::Core;
+use suwop_catalog::fixture::{trace_asset_rows, with_temp_root};
+use suwop_core::{
+    app::{Effect, Event, Model, ShellOperation, ShellResponse, Suwop},
+    domain::{
+        FileSignature, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
+        TransferFile,
+    },
+};
+
 use serde_json::{Value, json};
 use std::time::Instant;
 use suwop_catalog::{Catalog, ScanEnd, Upsert};
@@ -33,6 +43,9 @@ fn footprint() -> Result<u64, String> {
 }
 
 pub fn run(input: &str) -> Result<Value, String> {
+    let (core_only, input) = input
+        .strip_prefix("core:")
+        .map_or((false, input), |size| (true, size));
     let n = match input {
         "10000" => 10_000,
         "25000" => 25_000,
@@ -40,6 +53,9 @@ pub fn run(input: &str) -> Result<Value, String> {
         "100000" => 100_000,
         _ => return Err("INVALID_BENCH_SIZE".into()),
     };
+    if core_only {
+        return core_bench(n).map_err(|_| "CORE_BENCH_FAILED".into());
+    }
     bench(n).map_err(|_| "CATALOG_BENCH_FAILED".into())
 }
 fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
@@ -132,7 +148,7 @@ fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
 
 fn stage_metrics(
     c: &Catalog,
-    library: &suwop_core::app::SavedLibrary,
+    library: &suwop_core::app::CatalogFixture,
 ) -> Result<(f64, f64), Box<dyn std::error::Error>> {
     use suwop_core::metadata::MetadataRecord;
     c.recover_open()?;
@@ -162,7 +178,7 @@ fn stage_metrics(
 
 fn scan_listing(
     c: &Catalog,
-    library: &suwop_core::app::SavedLibrary,
+    library: &suwop_core::app::CatalogFixture,
     unchanged: bool,
 ) -> Result<Vec<suwop_catalog::ScopeId>, Box<dyn std::error::Error>> {
     let mut scopes = vec![];
@@ -196,4 +212,219 @@ fn scan_listing(
         }
     }
     Ok(scopes)
+}
+
+type BenchResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[cfg(target_vendor = "apple")]
+fn cpu() -> BenchResult<std::time::Duration> {
+    unsafe extern "C" {
+        fn clock_gettime_nsec_np(clock: u32) -> u64;
+    }
+    // SAFETY: Darwin CLOCK_PROCESS_CPUTIME_ID is 12 and takes no pointers.
+    let ns = unsafe { clock_gettime_nsec_np(12) };
+    if ns == 0 {
+        return Err("CPU_CLOCK_UNAVAILABLE".into());
+    }
+    Ok(std::time::Duration::from_nanos(ns))
+}
+#[cfg(not(target_vendor = "apple"))]
+fn cpu() -> BenchResult<std::time::Duration> {
+    Err("CPU_CLOCK_UNAVAILABLE".into())
+}
+
+fn elapsed_cpu_ms(start: std::time::Duration) -> BenchResult<f64> {
+    Ok(cpu()?
+        .checked_sub(start)
+        .ok_or("invalid CPU clock")?
+        .as_secs_f64()
+        * 1000.)
+}
+
+fn core_bench(n: usize) -> BenchResult<Value> {
+    with_temp_root(|root| {
+        let seed = Catalog::open(root)?;
+        let mut snapshot = LibrarySnapshot {
+            provider: Provider::Apple,
+            scope: "apple".into(),
+            access: ScanAccess::Full,
+            scanned_at: Some(1_780_000_000.),
+            assets: vec![],
+        };
+        for first in (0..n).step_by(512) {
+            snapshot.assets = synthetic::gallery_batch(first, 512.min(n - first));
+            if first == 0 {
+                for a in snapshot.assets.iter_mut().take(128) {
+                    a.resources[0].sha1 = None;
+                }
+            }
+            seed.write(|tx| tx.fixture_snapshot(&snapshot))?;
+        }
+        seed.flush_fixture()?;
+        drop(seed);
+        snapshot.assets.clear();
+        let start = Instant::now();
+        let (opened, rows) = trace_asset_rows(|| -> BenchResult<_> {
+            let catalog = Catalog::open(root)?;
+            let model = Model::with_catalog(catalog.clone());
+            let access = model.access.clone();
+            let core = Core::new_with(Suwop, model);
+            let effects = core.process_event(Event::Initialize {
+                scope: snapshot.scope.clone(),
+            });
+            if !effects.is_empty() || core.view().error.is_some() {
+                return Err("core start failed".into());
+            }
+            Ok((catalog, core, access))
+        });
+        let start_ms = start.elapsed().as_secs_f64() * 1000.;
+        let (catalog, core, access) = opened?;
+        access.grant(&snapshot);
+        catalog.write(|tx| {
+            tx.set_apple_gate(true)?;
+            let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
+            tx.set_full_access(scope, true)
+        })?;
+        let mut native = synthetic::gallery_batch(0, 22);
+        let favorite = native.pop().ok_or("missing favorite")?;
+        let favorite_ms = toggle(&core, &catalog, &favorite)?;
+        let (setup_ms, checkpoint_ms) = checkpoint(&core, &catalog, native)?;
+        Ok(
+            json!({"assets":n,"core_start_ms":start_ms,"core_start_asset_rows":rows,
+            "core_favorite_cpu_ms":favorite_ms,"index_setup_cpu_ms":setup_ms,
+            "index_checkpoint_cpu_ms":checkpoint_ms}),
+        )
+    })
+}
+
+fn reply(core: &Core<Suwop>, effects: Vec<Effect>, value: Value) -> BenchResult<Vec<Effect>> {
+    let [Effect::Io(mut request)] = effects
+        .try_into()
+        .map_err(|_: Vec<Effect>| "expected one effect")?;
+    Ok(core.resolve(
+        &mut request,
+        ShellResponse {
+            value: Some(value),
+            error: None,
+        },
+    )?)
+}
+
+fn toggle(core: &Core<Suwop>, catalog: &Catalog, native: &StoredAsset) -> BenchResult<f64> {
+    let mut asset = catalog
+        .read(|tx| tx.asset(&native.key))?
+        .ok_or("missing favorite")?;
+    let event = Event::SetFavorite {
+        keys: vec![asset.key.clone()],
+        value: !asset.is_favorite,
+        expected_apple: vec![(&asset).into()],
+    };
+    let start = cpu()?;
+    let effects = core.process_event(event);
+    let [Effect::Io(request)] = effects.as_slice() else {
+        return Err("missing favorite effect".into());
+    };
+    let ShellOperation::AppleFavorite { value, .. } = request.operation else {
+        return Err("unexpected favorite effect".into());
+    };
+    asset.is_favorite = value;
+    asset.revision.push_str("-favorite");
+    let next = reply(core, effects, json!([asset]))?;
+    let elapsed = elapsed_cpu_ms(start)?;
+    let view = core.view();
+    if !next.is_empty()
+        || view.busy
+        || view.error.is_some()
+        || value == native.is_favorite
+        || catalog
+            .read(|tx| tx.asset(&asset.key))?
+            .is_none_or(|a| a.is_favorite != value)
+    {
+        return Err("favorite not committed".into());
+    }
+    Ok(elapsed)
+}
+
+fn checkpoint(
+    core: &Core<Suwop>,
+    catalog: &Catalog,
+    mut native: Vec<StoredAsset>,
+) -> BenchResult<(f64, f64)> {
+    let start = cpu()?;
+    let effects = core.process_event(Event::Index { id: "index".into() });
+    if !matches!(effects.as_slice(), [Effect::Io(r)] if matches!(r.operation, ShellOperation::Workspace { .. }))
+    {
+        return Err("missing workspace".into());
+    }
+    let mut effects = reply(core, effects, json!("/tmp/index"))?;
+    let setup = elapsed_cpu_ms(start)?;
+    let mut begin = None;
+    for (i, a) in native.iter_mut().enumerate() {
+        if i == 1 {
+            catalog.write(|tx| tx.seed_hits(0))?;
+            begin = Some(cpu()?);
+        }
+        if !matches!(effects.as_slice(), [Effect::Io(r)]
+            if matches!(&r.operation, ShellOperation::AppleExport { keys, .. } if keys == std::slice::from_ref(&a.key)))
+        {
+            return Err("unexpected export".into());
+        }
+        let resource = &mut a.resources[0];
+        resource.sha1 = Some(format!("{i:040x}"));
+        let file = TransferFile {
+            signature: FileSignature {
+                sha256: format!("{i:064x}"),
+                bytes: resource.bytes.ok_or("missing size")?,
+            },
+            resource: resource.clone(),
+            path: "/tmp/index/image".into(),
+        };
+        effects = reply(
+            core,
+            effects,
+            json!(TransferBundle {
+                assets: vec![a.clone()],
+                files: vec![file]
+            }),
+        )?;
+    }
+    let elapsed = elapsed_cpu_ms(begin.ok_or("no checkpoint")?)?;
+    let jobs = catalog.read(|tx| tx.pending_embeddings("fixture", 21))?;
+    if jobs.len() != 20
+        || jobs
+            .iter()
+            .zip(&native[1..])
+            .any(|((_, _, a), b)| a.key != b.key || !a.fingerprints_complete())
+    {
+        return Err("checkpoint jobs missing".into());
+    }
+    Ok((setup, elapsed))
+}
+
+#[cfg(all(test, target_vendor = "apple"))]
+#[test]
+fn core_opens_without_assets_and_commits_favorite_and_twenty_jobs() -> BenchResult<()> {
+    let report = core_bench(256)?;
+    assert_eq!(report["core_start_asset_rows"], 0);
+    Ok(())
+}
+
+#[test]
+fn startup_trace_counts_asset_results_on_the_reader() -> BenchResult<()> {
+    with_temp_root(|root| {
+        let (catalog, _) = trace_asset_rows(|| Catalog::open(root));
+        let catalog = catalog?;
+        let mut assets = synthetic::gallery_batch(0, 2);
+        for asset in &mut assets {
+            asset.resources[0].sha1 = None;
+        }
+        catalog.write(|tx| {
+            let scope = tx.scope(Provider::Apple, "apple")?;
+            tx.upsert_assets(scope, &assets, Upsert::Verified)
+        })?;
+        let (result, rows) = trace_asset_rows(|| catalog.read(|tx| tx.index_page(0)));
+        assert_eq!(rows, u64::try_from(result?.len())?);
+        assert!(rows > 0);
+        Ok(())
+    })
 }

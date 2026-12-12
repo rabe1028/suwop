@@ -2,10 +2,7 @@ use crate::{InferenceAdmission, Result, Store, catalog::UNSUPPORTED_CATALOG_VERS
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 use std::path::Path;
-use suwop_core::{
-    analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput},
-    app::SavedLibrary,
-};
+use suwop_core::analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -128,15 +125,6 @@ commands! {
         fresh: Box<suwop_catalog::model::StoredAsset>,
         connection: Option<suwop_core::app::ConnectionSettings>,
     },
-    Read,
-    ReadVersioned,
-    PersistIfCurrent {
-        revision: String,
-        state: Box<SavedLibrary>,
-    },
-    Persist {
-        state: Box<SavedLibrary>,
-    },
     Register {
         model: AnalysisModel,
         budget: AnalysisBudget,
@@ -173,7 +161,7 @@ commands! {
     },
 }
 pub fn dispatch(request: Request) -> Result<Value> {
-    let mut store = Store::open(Path::new(&request.root)).map_err(|message| {
+    let mut store = Store::open_analysis(Path::new(&request.root)).map_err(|message| {
         if message == UNSUPPORTED_CATALOG_VERSION {
             message
         } else {
@@ -262,15 +250,6 @@ fn json(value: impl Serialize) -> Result<Value> {
 
 fn execute_analysis(store: &mut Store, command: Command) -> Result<Value> {
     let value = match command {
-        Command::Read => json(store.read()?)?,
-        Command::ReadVersioned => json(store.read_versioned()?)?,
-        Command::PersistIfCurrent { revision, state } => {
-            json(store.persist_if_current(&revision, &state)?)?
-        }
-        Command::Persist { state } => {
-            store.persist(&state)?;
-            Value::Null
-        }
         Command::Register { model, budget } => Value::String(store.register(&model, &budget)?),
         Command::Rebuild { model_key, budget } => {
             store.rebuild(&model_key, &budget)?;

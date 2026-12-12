@@ -72,6 +72,16 @@ impl WriteTx<'_> {
         )?;
         Ok(ScanId(scope, id))
     }
+    pub fn cancel_scan(&mut self, scan: ScanId) -> Result<()> {
+        self.cursor(scan)?;
+        let ScanId(ScopeId(scope), _) = scan;
+        self.db
+            .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;
+        self.db
+            .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
+        self.changes.scopes_changed = true;
+        Ok(())
+    }
     fn cursor(&self, ScanId(scope, id): ScanId) -> Result<i64> {
         self.db
             .prepare_cached("SELECT cursor FROM active_scan WHERE scope_id=? AND generation=?")?

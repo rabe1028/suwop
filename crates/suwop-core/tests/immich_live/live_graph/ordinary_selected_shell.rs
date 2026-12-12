@@ -22,6 +22,7 @@ pub(super) struct Shell<'a> {
     directory: &'a Path,
     session: &'a Session,
     fixture: &'a Fixture,
+    pub journal: crate::LiveJournal,
     pub phase: Phase,
     pub trace: Vec<String>,
     pub pending: Vec<Effect>,
@@ -33,9 +34,10 @@ impl<'a> Shell<'a> {
         agent: &'a ureq::Agent,
         directory: &'a Path,
         fixture: &'a Fixture,
-        raw: &Value,
-    ) -> Result<Self, String> {
-        let shell = Self {
+        journal: crate::LiveJournal,
+    ) -> Self {
+        Self {
+            journal,
             agent,
             directory,
             session: &fixture.elevated.ordinary,
@@ -45,33 +47,18 @@ impl<'a> Shell<'a> {
             pending: vec![],
             released: vec![],
             stages: BTreeMap::new(),
-        };
-        shell.save(raw)?;
-        Ok(shell)
-    }
-    pub fn save(&self, value: &Value) -> Result<(), String> {
-        let path = self.directory.join("journal.tmp");
-        std::fs::write(
-            &path,
-            serde_json::to_vec(value).map_err(|_| "journal encode")?,
-        )
-        .map_err(|_| "journal write")?;
-        std::fs::rename(path, self.directory.join("journal.json"))
-            .map_err(|_| "journal rename".into())
+        }
     }
     pub fn raw(&self) -> Result<Value, String> {
-        serde_json::from_slice(
-            &std::fs::read(self.directory.join("journal.json")).map_err(|_| "journal read")?,
-        )
-        .map_err(|_| "journal decode".into())
+        self.journal.raw()
     }
-    pub fn start(&mut self, core: &Core<Suwop>, event: Event) {
+    pub fn start(&mut self, core: &Core<TestApp>, event: Event) {
         assert!(self.pending.is_empty());
         self.pending.extend(core.process_event(event));
     }
     pub fn resolve(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         effect: Effect,
         value: Value,
     ) -> Result<(), String> {
@@ -82,7 +69,7 @@ impl<'a> Shell<'a> {
         );
         Ok(())
     }
-    pub fn drain(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    pub fn drain(&mut self, core: &Core<TestApp>) -> Result<(), String> {
         while !self.pending.is_empty() {
             let effect = self.pending.remove(0);
             let Effect::Io(request) = &effect;
@@ -91,19 +78,17 @@ impl<'a> Shell<'a> {
         }
         Ok(())
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         self.start(core, event);
         self.drain(core)
     }
     pub fn respond(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         operation: &ShellOperation,
     ) -> Result<Value, String> {
         match operation {
             ShellOperation::Http(request) => self.http(request),
-            ShellOperation::ReadState => { self.trace.push("readState".into()); self.raw() }
-            ShellOperation::Persist(raw) => { self.trace.push("persist".into()); self.save(&serde_json::to_value(raw).map_err(|_| "persist encode")?)?; Ok(Value::Null) }
             ShellOperation::ReadStagedImage { ticket: ticket @ StagedImageTicket { authority: StagedImageAuthority::OrdinarySelected(_), .. } } => self.read(core, ticket),
             ShellOperation::PublishStagedImage { ticket: ticket @ StagedImageTicket { authority: StagedImageAuthority::OrdinarySelected(_), .. }, staged_id } => self.publish(core,ticket,staged_id),
             ShellOperation::ReleaseStagedImage { authority: StagedImageAuthorityKind::OrdinarySelected, staged_id } => {
@@ -146,6 +131,7 @@ impl<'a> Shell<'a> {
         let selected = format!("assets/{}", self.fixture.parent);
         let other = format!("assets/{}", self.fixture.other);
         if self.phase == Phase::Inspect {
+            assert_eq!(self.journal.commits(), 0);
             assert_eq!(request.method, "GET");
             assert!(
                 request
@@ -224,7 +210,7 @@ impl<'a> Shell<'a> {
     }
     fn live_ticket(
         &self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         ticket: &StagedImageTicket,
         authority: &OrdinarySelectedImageAuthority,
     ) {
@@ -256,7 +242,7 @@ impl<'a> Shell<'a> {
                 .any(|a| a.request_id == ticket.request_id)
         );
     }
-    fn read(&mut self, core: &Core<Suwop>, ticket: &StagedImageTicket) -> Result<Value, String> {
+    fn read(&mut self, core: &Core<TestApp>, ticket: &StagedImageTicket) -> Result<Value, String> {
         let authority = ordinary(ticket)?;
         self.live_ticket(core, ticket, authority);
         let expected = self
@@ -306,7 +292,7 @@ impl<'a> Shell<'a> {
     }
     fn publish(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         ticket: &StagedImageTicket,
         id: &str,
     ) -> Result<Value, String> {
@@ -326,7 +312,7 @@ impl<'a> Shell<'a> {
         self.trace.push("publish-staged".into());
         Ok(json!({"requestID":ticket.request_id,"stagedID":id}))
     }
-    pub fn assert_approved(&self, core: &Core<Suwop>, request_id: &str) -> Result<(), String> {
+    pub fn assert_approved(&self, core: &Core<TestApp>, request_id: &str) -> Result<(), String> {
         let view = core.view();
         let access = view
             .ordinary_selected_images

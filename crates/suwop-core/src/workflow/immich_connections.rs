@@ -3,7 +3,7 @@ use super::{Runtime, bind_ordinary_context};
 use crate::{
     app::{ConnectionSettings, ShellOperation, io},
     connections::{ImmichConnection, same_settings},
-    domain::{LibrarySnapshot, Provider, ScanAccess},
+    domain::Provider,
     immich::{Session, connect},
 };
 use serde_json::Value;
@@ -14,11 +14,11 @@ mod tests;
 
 impl Runtime<'_> {
     pub(super) fn active_immich_scope(&self) -> Result<Option<String>, String> {
-        let Some(settings) = &self.state.connection else {
+        let Some(settings) = &self.roster.connection else {
             return Ok(None);
         };
         let mut matching = self
-            .state
+            .roster
             .immich_connections
             .iter()
             .filter(|c| same_settings(&c.settings, settings));
@@ -73,7 +73,7 @@ impl Runtime<'_> {
             return Ok(session.clone());
         }
         let connection = self
-            .state
+            .roster
             .immich_connections
             .iter()
             .find(|c| c.scope == scope)
@@ -99,7 +99,7 @@ impl Runtime<'_> {
             }
             return Ok(());
         }
-        let Some(settings) = self.state.connection.clone() else {
+        let Some(settings) = self.roster.connection.clone() else {
             return Ok(());
         };
         let session = self
@@ -109,91 +109,25 @@ impl Runtime<'_> {
         Ok(())
     }
 
-    fn forget_immich_catalog(&mut self, scope: &str) {
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Immich || s.scope != scope);
-        self.state
-            .albums
-            .retain(|s| s.provider != Provider::Immich || s.scope != scope);
-        if self.state.trash.as_ref().is_some_and(|s| s.scope == scope) {
-            self.state.trash = None;
-        }
-    }
-
     fn forget_immich_connection(&mut self, scope: &str) {
-        self.state.immich_connections.retain(|c| c.scope != scope);
-        self.state
+        self.roster.immich_connections.retain(|c| c.scope != scope);
+        self.roster
             .connection_names
             .retain(|entry| entry.key.provider != Provider::Immich || entry.key.scope != scope);
-        self.forget_immich_catalog(scope);
-    }
-
-    fn registered_immich_scopes(&self) -> BTreeSet<String> {
-        self.state
-            .immich_connections
-            .iter()
-            .map(|connection| connection.scope.clone())
-            .collect()
-    }
-
-    /// Catalogs of accounts without a roster entry have no credential to
-    /// refresh them. Journals remain durable.
-    pub(super) fn forget_unregistered_immich_catalogs(&mut self, registered: &BTreeSet<String>) {
-        self.state.snapshots.retain(|snapshot| {
-            snapshot.provider != Provider::Immich || registered.contains(&snapshot.scope)
-        });
-        self.state.albums.retain(|snapshot| {
-            snapshot.provider != Provider::Immich || registered.contains(&snapshot.scope)
-        });
-        if self
-            .state
-            .trash
-            .as_ref()
-            .is_some_and(|trash| !registered.contains(&trash.scope))
-        {
-            self.state.trash = None;
-        }
     }
 
     pub(super) fn invalidate_immich_scope(&mut self, scope: &str) {
-        let mut found = false;
-        for snapshot in self
-            .state
-            .snapshots
-            .iter_mut()
-            .filter(|s| s.provider == Provider::Immich && s.scope == scope)
-        {
-            found = true;
-            snapshot.access = ScanAccess::Unavailable;
-        }
-        // A failed first listing is still an unknown connected inventory. Its
-        // absence must never certify that an original exists only elsewhere.
-        if !found
-            && self
-                .state
-                .immich_connections
-                .iter()
-                .any(|connection| connection.scope == scope)
-        {
-            self.state.snapshots.push(LibrarySnapshot {
-                provider: Provider::Immich,
-                scope: scope.into(),
-                assets: Vec::new(),
-                access: ScanAccess::Unavailable,
-                scanned_at: None,
-            });
-        }
+        self.access.invalidate_scope(Provider::Immich, scope);
     }
 
     pub(super) async fn remove_unused_immich_credential(&self, account: String) {
         if self
-            .state
+            .roster
             .connection
             .as_ref()
             .is_some_and(|s| s.credential_id == account)
             || self
-                .state
+                .roster
                 .immich_connections
                 .iter()
                 .any(|c| c.settings.credential_id == account)
@@ -204,12 +138,12 @@ impl Runtime<'_> {
     }
 
     fn immich_credential_in_use(&self, credential_id: &str) -> bool {
-        self.state
+        self.roster
             .connection
             .as_ref()
             .is_some_and(|c| c.credential_id == credential_id)
             || self
-                .state
+                .roster
                 .immich_connections
                 .iter()
                 .any(|c| c.settings.credential_id == credential_id)
@@ -249,33 +183,35 @@ impl Runtime<'_> {
             }
         };
         settings.address.clone_from(&session.endpoint);
-        let old = self.state.clone();
+        let old = self.roster.clone();
         let replaced = self
-            .state
+            .roster
             .immich_connections
             .iter()
             .find(|c| c.scope == session.scope)
             .cloned();
-        let active = self.state.connection.is_none()
+        let active = self.roster.connection.is_none()
             || self.active_immich_scope()?.as_deref() == Some(&session.scope);
-        self.state
+        self.roster
             .immich_connections
             .retain(|c| c.scope != session.scope);
-        self.state.immich_connections.push(ImmichConnection {
+        self.roster.immich_connections.push(ImmichConnection {
             scope: session.scope.clone(),
             settings: settings.clone(),
             version: session.version.clone(),
         });
         if active {
-            self.state.connection = Some(settings);
+            self.roster.connection = Some(settings);
         }
         self.invalidate_immich_scope(&session.scope);
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        if let Err(error) = self.save_roster() {
+            self.roster = old;
             // A failed callback can follow a successful durable save. Keep both
             // credential references until the saved settings can be read again.
             return Err(error);
         }
+        self.access
+            .revoke_albums(Some(Provider::Immich), Some(&session.scope));
         if let Some(previous) = replaced {
             self.remove_unused_immich_credential(previous.settings.credential_id)
                 .await;
@@ -293,20 +229,16 @@ impl Runtime<'_> {
     ) -> Result<String, String> {
         let session = self.immich_session_for_scope(scope).await?;
         let settings = self
-            .state
+            .roster
             .immich_connections
             .iter()
             .find(|c| c.scope == scope)
             .ok_or("接続先がありません。")?
             .settings
             .clone();
-        let previous = self.state.clone();
-        self.state.connection = Some(settings);
-        self.state.trash = None;
-        if let Err(error) = self.persist().await {
-            self.state = previous;
-            return Err(error);
-        }
+        self.roster.connection = Some(settings);
+        self.save_roster()?;
+        self.access.set_verified_trash(None);
         self.session = Some(session);
         Ok("Immich の接続先を選択しました。".into())
     }
@@ -316,7 +248,7 @@ impl Runtime<'_> {
         scope: &str,
     ) -> Result<String, String> {
         let removed: Vec<_> = self
-            .state
+            .roster
             .immich_connections
             .iter()
             .filter(|c| c.scope == scope)
@@ -325,16 +257,18 @@ impl Runtime<'_> {
         if removed.is_empty() {
             return Err("接続先がありません。".into());
         }
-        let old = self.state.clone();
+        let old = self.roster.clone();
         let selected = self.active_immich_scope()?.as_deref() == Some(scope);
         self.forget_immich_connection(scope);
         if selected {
-            self.state.connection = None;
+            self.roster.connection = None;
         }
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Immich)) {
+            self.roster = old;
             return Err(error);
         }
+        self.access
+            .revoke_albums(Some(Provider::Immich), Some(scope));
         if selected {
             self.session = None;
         }
@@ -348,12 +282,10 @@ impl Runtime<'_> {
         if let Some(scope) = self.active_immich_scope()? {
             return self.disconnect_immich_connection(&scope).await;
         }
-        let old = self.state.clone();
-        let previous = self.state.connection.take();
-        let registered = self.registered_immich_scopes();
-        self.forget_unregistered_immich_catalogs(&registered);
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        let old = self.roster.clone();
+        let previous = self.roster.connection.take();
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Immich)) {
+            self.roster = old;
             return Err(error);
         }
         self.session = None;
@@ -382,7 +314,7 @@ impl Runtime<'_> {
         let active = self.active_immich_scope()?;
         if active.as_deref() != Some(session.scope.as_str())
             && self
-                .state
+                .roster
                 .immich_connections
                 .iter()
                 .any(|c| c.scope == session.scope)
@@ -404,35 +336,36 @@ impl Runtime<'_> {
             },
         )
         .await?;
-        let old = self.state.clone();
+        let old = self.roster.clone();
         let mut replaced = vec![session.scope.clone()];
         if let Some(scope) = active {
             replaced.push(scope);
-        } else {
-            let registered = self.registered_immich_scopes();
-            self.forget_unregistered_immich_catalogs(&registered);
         }
         let mut removed = BTreeSet::new();
-        for scope in replaced {
+        for scope in &replaced {
             removed.extend(
-                self.state
+                self.roster
                     .immich_connections
                     .iter()
-                    .filter(|c| c.scope == scope)
+                    .filter(|c| c.scope == *scope)
                     .map(|c| c.settings.credential_id.clone()),
             );
-            self.forget_immich_connection(&scope);
+            self.forget_immich_connection(scope);
         }
-        self.state.immich_connections.push(ImmichConnection {
+        self.roster.immich_connections.push(ImmichConnection {
             scope: session.scope.clone(),
             settings: settings.clone(),
             version: session.version.clone(),
         });
-        self.state.connection = Some(settings);
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        self.roster.connection = Some(settings);
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Immich)) {
+            self.roster = old;
             // Do not strand a connection whose save committed before a lost reply.
             return Err(error);
+        }
+        for scope in replaced {
+            self.access
+                .revoke_albums(Some(Provider::Immich), Some(&scope));
         }
         removed.extend(old.connection.map(|previous| previous.credential_id));
         for account in removed {

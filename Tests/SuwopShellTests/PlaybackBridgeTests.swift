@@ -2,7 +2,7 @@ import SuwopShell
 import Testing
 
 @Test func playbackRetainsItsOriginalUntilNativeDismissalAcrossTheRealABI() throws {
-    let bridge = try CoreBridge()
+    let bridge = try CoreBridge(root: testCatalogRoot())
     let resource = PhotoResource(
         id: "0",
         name: "video.mov",
@@ -26,15 +26,11 @@ import Testing
             "response": .object(["value": value, "error": .null]),
         ])).decode([EffectRequest].self)
     }
-    let read = try update(["type": .string("initialize"), "scope": .string("library")])
-    let save = try #require(resolve(read, value: .from(SavedLibrary(appleScope: "library", schemaVersion: 12))).first)
-    _ = try resolve(save, value: .null)
+    try bridge.initializeCatalog()
     let scan = try update(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)])
     let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [asset], access: .limited)
-    let scanned = try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
-    _ = try resolve(scanned, value: .null)
-    let view = try bridge.call(2).decode(ViewModel.self)
-    #expect(view.media.values.first == .video)
+    try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
+    #expect(try bridge.query.singleDetail().media == .video)
     let workspace = try update([
         "type": .string("play"), "keys": .from([asset.key]), "id": .string("11111111-1111-4111-8111-111111111111"),
     ])
@@ -52,13 +48,13 @@ import Testing
     #expect(plan.sourceKeys == [asset.key])
     #expect(plan.kind == .video)
     #expect(plan.files.count == 1)
-    #expect(try bridge.call(2).decode(ViewModel.self).busy)
+    #expect(try bridge.call(2).decode(ShellView.self).busy)
     let cleanup = try #require(resolve(play, value: .null).first)
     #expect(cleanup.effect["Io"]?.type == "cleanup")
     _ = try resolve(cleanup, value: .null)
-    let finished = try bridge.call(2).decode(ViewModel.self)
+    let finished = try bridge.call(2).decode(ShellView.self)
     #expect(!finished.busy)
     #expect(finished.error == nil)
-    #expect(finished.photos.count == 1)
-    #expect(finished.state.receipts.isEmpty)
+    #expect(try bridge.query.singleDetail().members.count == 1)
+    #expect(try !bridge.query.hasReceipts())
 }

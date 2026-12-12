@@ -17,8 +17,8 @@ impl Runtime<'_> {
     ) -> Result<Vec<ShareFile>, String> {
         self.check_keys(std::slice::from_ref(key))?;
         let expected = current_media_source(
-            &self.state.snapshots,
-            &self.state.apple_scope,
+            &self.selected_snapshots(std::slice::from_ref(key))?,
+            &self.roster.apple_scope,
             self.session.as_ref(),
             key,
         )?;

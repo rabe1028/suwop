@@ -83,40 +83,13 @@ fn candidates(model: &Model) -> Vec<StoredAsset> {
     let Some(session) = &model.session else {
         return vec![];
     };
-    let public = crate::privacy::PublishedLibrary::from_canonical(
-        &crate::protection::ordinary_state_view(model),
-    );
-    let (keys, _) = crate::app::Suwop::ordinary_content_membership(model);
-    let allowed: BTreeSet<_> = keys.into_iter().collect();
-    let mut records: BTreeMap<AssetKey, Option<&StoredAsset>> = BTreeMap::new();
-    for snapshot in &public.snapshots {
-        if snapshot.provider != Provider::Immich
-            || snapshot.scope != session.scope
-            || snapshot.access == ScanAccess::Unavailable
-        {
-            continue;
-        }
-        for asset in &snapshot.assets {
-            if allowed.contains(&asset.key)
-                && asset.key.provider == snapshot.provider
-                && asset.key.scope == snapshot.scope
-                && !asset.is_offline
-                && asset.immich_visibility
-                    == Some(crate::immich_visibility::ImmichVisibility::Timeline)
-            {
-                records
-                    .entry(asset.key.clone())
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(asset));
-            }
-        }
+    if model.access.access(Provider::Immich, &session.scope) == ScanAccess::Unavailable {
+        return vec![];
     }
-    records
-        .into_values()
-        .flatten()
-        .take(ASSET_LIMIT + 1)
-        .cloned()
-        .collect()
+    model
+        .catalog
+        .read(|tx| tx.people_candidates(&session.scope, ASSET_LIMIT + 1))
+        .unwrap_or_default()
 }
 fn current(model: &Model, active: &Active) -> bool {
     model.organization_reference.is_some()
@@ -455,7 +428,7 @@ pub fn view(model: &Model) -> OrganizationPeopleView {
 mod tests {
     use super::*;
     use crate::{
-        app::{Effect, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+        app::{CatalogFixture, Effect, ShellOperation, ShellResponse, TestApp},
         domain::LibrarySnapshot,
         immich::{HttpResponse, Version},
         organization::OrganizationDate,
@@ -467,30 +440,10 @@ mod tests {
     fn raw() -> Value {
         json!({"id":ID,"ownerId":USER,"type":"IMAGE","originalFileName":"generated.png","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"timeline","people":[{"id":PERSON,"name":"Generated person","isHidden":false}]})
     }
-    fn model() -> Result<Model, String> {
+    fn model() -> Result<crate::app::TestLibrary, String> {
         let asset: Asset = serde_json::from_value(raw()).map_err(|error| error.to_string())?;
-        Ok(Model {
-            ready: true,
-            session: Some(Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://fixture.invalid/api".into(),
-                key: "generated-key".into(),
-                user_id: USER.into(),
-                scope: "fixture".into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            organization_reference: Some(OrganizationDate {
-                year: 2026,
-                month: 10,
-                day: 28,
-                time_zone: "UTC".into(),
-            }),
-            state: SavedLibrary {
+        let model = crate::app::TestLibrary {
+            state: CatalogFixture {
                 schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 snapshots: vec![LibrarySnapshot {
                     provider: Provider::Immich,
@@ -499,13 +452,37 @@ mod tests {
                     access: ScanAccess::Full,
                     scanned_at: Some(1.0),
                 }],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
-        })
+            model: crate::app::Model {
+                ready: true,
+                session: Some(Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://fixture.invalid/api".into(),
+                    key: "generated-key".into(),
+                    user_id: USER.into(),
+                    scope: "fixture".into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                organization_reference: Some(OrganizationDate {
+                    year: 2026,
+                    month: 10,
+                    day: 28,
+                    time_zone: "UTC".into(),
+                }),
+                ..crate::app::Model::default()
+            },
+        };
+        crate::session::seed(&model.catalog, &model.access, &model.state);
+        Ok(model)
     }
     fn reply(
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         effect: Effect,
         items: Vec<Value>,
         next: Value,
@@ -533,7 +510,7 @@ mod tests {
     #[test]
     fn people_requires_explicit_request_and_exact_authorized_search_then_clears_on_leave()
     -> Result<(), String> {
-        let core = Core::new_with(Suwop, model()?);
+        let core = Core::new_with(TestApp, model()?);
         assert!(!core.view().organization.people.loaded);
         assert!(
             core.process_event(Event::Browse {
@@ -576,7 +553,7 @@ mod tests {
         for cancel in [false, true] {
             let model = model()?;
             let generation = model.ordinary_generation.clone();
-            let core = Core::new_with(Suwop, model);
+            let core = Core::new_with(TestApp, model);
             let effect = core
                 .process_event(Event::BrowseOrganizationPeople)
                 .pop()
@@ -596,7 +573,7 @@ mod tests {
     fn returned_foreign_ids_or_owners_and_oversized_names_fail_with_fixed_error()
     -> Result<(), String> {
         for property in ["id", "ownerId", "name"] {
-            let core = Core::new_with(Suwop, model()?);
+            let core = Core::new_with(TestApp, model()?);
             let effect = core
                 .process_event(Event::BrowseOrganizationPeople)
                 .pop()
@@ -617,7 +594,7 @@ mod tests {
     #[test]
     fn hidden_people_and_conflicting_names_fail_closed_per_person_group() -> Result<(), String> {
         for hidden in [false, true] {
-            let core = Core::new_with(Suwop, model()?);
+            let core = Core::new_with(TestApp, model()?);
             let effect = core
                 .process_event(Event::BrowseOrganizationPeople)
                 .pop()
@@ -635,7 +612,7 @@ mod tests {
     }
     #[test]
     fn metadata_revision_mismatch_has_explicit_partial_coverage() -> Result<(), String> {
-        let core = Core::new_with(Suwop, model()?);
+        let core = Core::new_with(TestApp, model()?);
         let effect = core
             .process_event(Event::BrowseOrganizationPeople)
             .pop()
@@ -649,7 +626,7 @@ mod tests {
     }
     #[test]
     fn repeated_pagination_cursor_is_rejected() -> Result<(), String> {
-        let core = Core::new_with(Suwop, model()?);
+        let core = Core::new_with(TestApp, model()?);
         let effect = core
             .process_event(Event::BrowseOrganizationPeople)
             .pop()
@@ -696,13 +673,14 @@ mod tests {
                 2 => model.session.as_mut().ok_or("session")?.scope = "other".into(),
                 _ => model.session.as_mut().ok_or("session")?.user_id = "other".into(),
             }
-            assert!(Suwop.view(&model).organization.people.groups.is_empty());
+            crate::session::seed(&model.catalog, &model.access, &model.state);
+            assert!(TestApp.view(&model).organization.people.groups.is_empty());
         }
         Ok(())
     }
     #[test]
     fn leave_reopen_and_new_request_ignore_old_page_without_followup_reads() -> Result<(), String> {
-        let core = Core::new_with(Suwop, model()?);
+        let core = Core::new_with(TestApp, model()?);
         let old = core
             .process_event(Event::BrowseOrganizationPeople)
             .pop()
@@ -735,7 +713,7 @@ mod tests {
         Ok(())
     }
 
-    fn exported_live_parent_fixture() -> Result<(Model, Value), String> {
+    fn exported_live_parent_fixture() -> Result<(crate::app::TestLibrary, Value), String> {
         let mut parent_json = raw();
         let motion_id = "55555555-5555-4555-8555-555555555555";
         parent_json["livePhotoVideoId"] = json!(motion_id);
@@ -758,6 +736,7 @@ mod tests {
         assert!(exported.immich_parent_revision.is_some());
         let mut model = model()?;
         model.state.snapshots[0].assets = vec![exported];
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         Ok((model, parent_json))
     }
 
@@ -793,7 +772,7 @@ mod tests {
     fn exported_live_parent_people_does_not_require_hidden_motion_query() -> Result<(), String> {
         let (model, parent_json) = exported_live_parent_fixture()?;
         let expected_full_revision = model.state.snapshots[0].assets[0].revision.clone();
-        let core = Core::new_with(Suwop, model);
+        let core = Core::new_with(TestApp, model);
         let effect = core
             .process_event(Event::BrowseOrganizationPeople)
             .pop()
@@ -815,7 +794,7 @@ mod tests {
         for change in ["updatedAt", "livePhotoVideoId", "permission"] {
             let (model, mut parent_json) = exported_live_parent_fixture()?;
             let generation = model.ordinary_generation.clone();
-            let core = Core::new_with(Suwop, model);
+            let core = Core::new_with(TestApp, model);
             let effect = core
                 .process_event(Event::BrowseOrganizationPeople)
                 .pop()
@@ -851,7 +830,12 @@ mod tests {
         assert!(legacy.immich_parent_revision.is_none());
         assert_eq!(legacy.revision, exported.revision);
         state_model.state.snapshots[0].assets = vec![legacy];
-        let core = Core::new_with(Suwop, state_model);
+        crate::session::seed(
+            &state_model.catalog,
+            &state_model.access,
+            &state_model.state,
+        );
+        let core = Core::new_with(TestApp, state_model);
         let effect = core
             .process_event(Event::BrowseOrganizationPeople)
             .pop()
@@ -865,7 +849,8 @@ mod tests {
             serde_json::from_value(parent_json.clone()).map_err(|error| error.to_string())?;
         let mut refreshed = model()?;
         refreshed.state.snapshots[0].assets = vec![parent.record("fixture", None, None)];
-        let fresh_core = Core::new_with(Suwop, refreshed);
+        crate::session::seed(&refreshed.catalog, &refreshed.access, &refreshed.state);
+        let fresh_core = Core::new_with(TestApp, refreshed);
         let effect = fresh_core
             .process_event(Event::BrowseOrganizationPeople)
             .pop()

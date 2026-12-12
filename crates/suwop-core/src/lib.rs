@@ -13,6 +13,7 @@ pub mod immich;
 pub mod inference;
 pub mod media;
 pub mod metadata;
+#[cfg(any(test, feature = "test-support"))]
 pub mod presentation;
 pub mod privacy;
 pub mod protection;
@@ -25,6 +26,8 @@ pub mod transfer_lifecycle;
 mod transfer_presentation;
 pub mod transport;
 pub mod trash;
+#[cfg(any(test, feature = "test-support"))]
+pub mod v6;
 pub mod workflow;
 
 mod provider;
@@ -53,5 +56,6 @@ pub mod gallery_selection;
 pub mod organization_people;
 
 pub mod journal_records;
+mod journal_store;
 #[cfg(feature = "test-support")]
 pub mod synthetic;

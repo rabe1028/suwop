@@ -1,6 +1,6 @@
 //! A fresh authenticated selected-original read exception; never durable authority.
 use super::{AssetKey, DedicatedSession, ERROR, Model, Value, current, epoch};
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SelectedReadProof {
     pub operation: crate::immich_visibility::ImmichVisibilityOperation,
     pub observation: crate::immich_visibility::SelectedVisibilityObservation,
@@ -24,24 +24,20 @@ pub(super) fn current_selected_read(model: &Model, key: &AssetKey) -> bool {
         && epoch(&model.immich_locked) == proof.generation
         && open
             .entries
-            .iter()
-            .any(|entry| entry.asset.key == *key && entry.asset.revision == proof.revision)
-        && model
-            .state
-            .immich_visibility_operations
-            .iter()
-            .any(|operation| {
-                operation.id == proof.operation.id
-                    && operation.key == *key
-                    && operation.kind == proof.operation.kind
-                    && operation.scope == proof.operation.scope
-                    && operation.witness_digest == proof.operation.witness_digest
-                    && operation.outcome == proof.operation.outcome
-                    && operation.observation == proof.operation.observation
-                    && operation.from == proof.operation.from
-                    && operation.to == proof.operation.to
-                    && operation.selected_observation.as_ref() == Some(&proof.observation)
-            })
+            .get(&key.asset_id)
+            .is_some_and(|entry| entry.asset.key == *key && entry.asset.revision == proof.revision)
+        && model.visibility(key).iter().any(|operation| {
+            operation.id == proof.operation.id
+                && operation.key == *key
+                && operation.kind == proof.operation.kind
+                && operation.scope == proof.operation.scope
+                && operation.witness_digest == proof.operation.witness_digest
+                && operation.outcome == proof.operation.outcome
+                && operation.observation == proof.operation.observation
+                && operation.from == proof.operation.from
+                && operation.to == proof.operation.to
+                && operation.selected_observation.as_ref() == Some(&proof.observation)
+        })
 }
 impl SelectedReadProof {
     pub(super) fn verify(&self, value: &Value, session: &DedicatedSession) -> Result<(), String> {
@@ -60,7 +56,12 @@ impl SelectedReadProof {
 }
 pub(crate) fn clear_selected_read_proofs(model: &mut Model) {
     if let Some(open) = model.immich_locked.open_mut() {
-        for key in open.selected_reads.keys().cloned().collect::<Vec<_>>() {
+        for key in open
+            .selected_reads
+            .values()
+            .map(|p| p.operation.key)
+            .collect::<Vec<_>>()
+        {
             open.clear_key_image(&key);
         }
     }

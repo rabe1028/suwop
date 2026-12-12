@@ -64,17 +64,6 @@ import SwiftUI
         sampler = footprint.monitor()
     }
 
-    private func runCatalogBench(size: String) async -> Never {
-        state = "measuring"
-        await Task.detached {
-            guard let result = size.withCString({ suwop_call(0, 246, $0) }) else { exit(1) }
-            let reply = String(cString: result)
-            suwop_free(result)
-            FileHandle.standardOutput.write(Data("SUWOP_RESULT=\(reply)\n".utf8))
-        }.value
-        exit(0)
-    }
-
     func start() async {
         guard model == nil, state == "preparing" else { return }
         do {
@@ -90,6 +79,7 @@ import SwiftUI
                 }
             }
             if let size = environment["SUWOP_CATALOG_BENCH"] {
+                state = "measuring"
                 await runCatalogBench(size: size)
             }
             guard let count = Int(environment["SUWOP_BENCH_PHOTOS"] ?? ""), [10000, 100_000].contains(count),

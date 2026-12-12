@@ -10,7 +10,7 @@ use std::{
 };
 use suwop_core::{
     analysis::{AnalysisBudget, EmbeddingInput},
-    app::SavedLibrary,
+    app::CatalogFixture,
     domain::{AssetKey, PhotoResource, Provider, ResourceRole, ScanAccess},
 };
 use suwop_local_store::{Command, Request, Store, dispatch, wake};
@@ -536,7 +536,8 @@ fn background_open_failure_is_visible_in_status() -> Result {
     let mut store = Store::open(root.path())?;
     store.register(&model(), &AnalysisBudget::default())?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("ALTER TABLE pending_cleanup RENAME TO withheld_cleanup;")?;
+    let epoch: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    db.pragma_update(None, "user_version", 999)?;
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
@@ -549,9 +550,9 @@ fn background_open_failure_is_visible_in_status() -> Result {
         })
         .err()
         .as_deref(),
-        Some("Local catalog could not be opened")
+        Some("Unsupported local catalog version")
     );
-    db.execute_batch("ALTER TABLE withheld_cleanup RENAME TO pending_cleanup;")?;
+    db.pragma_update(None, "user_version", epoch)?;
     wake(root.path())?;
     wait_for_worker(&store, |status| {
         status.state == "ready" && status.error.is_none()
@@ -1480,7 +1481,7 @@ fn explicit_exclusions_survive_visibility_refresh_until_revision_or_rebuild() ->
 
 fn live_wire_library(
     index: usize,
-) -> std::result::Result<SavedLibrary, Box<dyn std::error::Error>> {
+) -> std::result::Result<CatalogFixture, Box<dyn std::error::Error>> {
     let corpus: serde_json::Value = serde_json::from_str(include_str!(
         "../../suwop-core/tests/fixtures/live-journal-wire.json"
     ))?;
@@ -1497,7 +1498,6 @@ fn old_sqlite_row_migrates_once_then_versioned_read_cas_and_restart_preserve_sta
     for field in [
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
         "metadataOperations",
         "externalImports",
     ] {
@@ -1774,7 +1774,7 @@ fn former_litert_files_are_removed_and_other_model_files_kept() -> Result {
 
 /// An upstream Amazon (schema 9) row: Amazon fields, no Live journal fields.
 fn amazon_v9_row(
-    library: &SavedLibrary,
+    library: &CatalogFixture,
 ) -> std::result::Result<String, Box<dyn std::error::Error>> {
     let mut raw = serde_json::to_value(library)?;
     raw["schemaVersion"] = serde_json::json!(9);
@@ -1782,7 +1782,6 @@ fn amazon_v9_row(
     for field in [
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
         "metadataOperations",
         "externalImports",
     ] {
@@ -1790,7 +1789,7 @@ fn amazon_v9_row(
     }
     Ok(serde_json::to_string(&raw)?)
 }
-fn with_amazon(mut library: SavedLibrary) -> std::result::Result<SavedLibrary, String> {
+fn with_amazon(mut library: CatalogFixture) -> std::result::Result<CatalogFixture, String> {
     let mut connection = suwop_core::amazon::Connection::provisional("amazon-credential")?;
     connection.owner_id = "owner".into();
     connection.scope = "amazon.co.jp|owner".into();

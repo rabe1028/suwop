@@ -44,6 +44,13 @@ async fn fresh(
     proof.verify_raw(&response.body)
 }
 fn clear_key(model: &mut Model, key: &AssetKey) -> Command<Effect, Event> {
+    if model
+        .catalog
+        .write(|tx| tx.grant_key_presentation(key, false))
+        .is_err()
+    {
+        model.access.mark_uncertain();
+    }
     model.ordinary_selected.proofs.remove(key);
     model
         .ordinary_selected
@@ -124,8 +131,7 @@ fn admit(
         .ordinary_selected
         .proofs
         .get(&key)
-        .filter(|p| p.current(model))
-        .cloned()?;
+        .filter(|p| p.current(model))?;
     let session = model.session.clone()?;
     let mut remote = session
         .preview_request(&key.asset_id, kind == OrdinarySelectedImageKind::Preview)
@@ -182,7 +188,9 @@ fn request(
     for old in approved {
         cleanup = cleanup.and(cancel(model, scene, Some(&old)));
     }
-    model.ordinary_selected.used_requests.insert(id);
+    if !model.ordinary_selected.used_requests.insert(id) {
+        return cleanup;
+    }
     model
         .ordinary_selected
         .pending
@@ -214,7 +222,7 @@ impl Store for OrdinarySelectedImageAuthority {
             .get(&ticket.key)
             .is_some_and(|p| {
                 p.current(model)
-                    && proof_id(p) == self.proof_id
+                    && proof_id(&p) == self.proof_id
                     && p.asset.revision == ticket.expected_revision
             })
             && model
@@ -298,16 +306,18 @@ pub(crate) fn reconcile_current(model: &mut Model) -> Command<Effect, Event> {
     reconcile_with(model, false)
 }
 fn reconcile_with(model: &mut Model, explicit: bool) -> Command<Effect, Event> {
-    let keys = model
-        .ordinary_selected
-        .proofs
-        .iter()
-        .filter(|(_, p)| explicit || !p.current(model))
-        .map(|(k, _)| k.clone())
-        .collect::<Vec<_>>();
     let mut command = Command::done();
-    for key in keys {
-        command = command.and(clear_key(model, &key));
+    let mut after = 0;
+    while let Ok(page) = model.ordinary_selected.proofs.page(after) {
+        if page.is_empty() {
+            break;
+        }
+        for (id, p) in page {
+            after = id;
+            if explicit || !p.current(model) {
+                command = command.and(clear_key(model, &p.asset.key));
+            }
+        }
     }
     if model.ordinary_selected.proofs.is_empty() {
         model.ordinary_selected.used_requests.clear();

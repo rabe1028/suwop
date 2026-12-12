@@ -32,8 +32,7 @@ pub struct Catalog {
     publication: Mutex<VecDeque<ChangeSet>>,
     seq: AtomicU64,
     largest: AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) temp: Option<crate::fixture::Temp>,
+    temp: Option<Temp>,
 }
 struct Lease<'a>(&'a Catalog, usize);
 impl Drop for Lease<'_> {
@@ -53,6 +52,8 @@ fn configure(db: Connection, kib: i64) -> Result<Connection> {
     )?;
     db.pragma_update(None, "cache_size", -kib)?;
     db.set_prepared_statement_cache_capacity(64);
+    #[cfg(feature = "test-support")]
+    crate::fixture::trace_open(&db);
     Ok(db)
 }
 impl Catalog {
@@ -102,7 +103,6 @@ impl Catalog {
             publication: Mutex::default(),
             seq: AtomicU64::default(),
             largest: AtomicUsize::default(),
-            #[cfg(any(test, feature = "test-support"))]
             temp: None,
         };
         catalog.recover_open()?;
@@ -249,5 +249,50 @@ impl Catalog {
                 history.iter().skip(history.len() - n).cloned().collect(),
             )
         }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Temp(pub(crate) PathBuf);
+impl Temp {
+    pub(crate) fn new() -> Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let root = std::env::temp_dir().join(format!(
+                "suwop-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&root) {
+                Ok(()) => return Ok(Self(root)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+impl Catalog {
+    #[cfg(feature = "test-support")]
+    pub fn flush_fixture(&self) -> Result<()> {
+        let writer = self.writer.lock().map_err(|_| StoreError::Storage)?;
+        let busy: i64 = writer
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy != 0 {
+            return Err(StoreError::Storage);
+        }
+        Ok(())
+    }
+
+    pub fn open_temp() -> Result<Arc<Self>> {
+        let root = Temp::new()?;
+        let mut c = Self::connect(&root.0)?;
+        c.temp = Some(root);
+        Ok(Arc::new(c))
     }
 }

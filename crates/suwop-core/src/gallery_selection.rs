@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    app::{Event, Model, Suwop},
+    app::{Event, Model},
     browser::photo_id,
     domain::{AssetKey, UnifiedPhoto},
 };
@@ -48,29 +48,230 @@ pub fn reconcile(
     }
 }
 
-/// Called after reduction, before a later split event could resurrect a key
-/// retired by an earlier merge. Selection never enters `SavedLibrary`.
-pub(crate) fn reconcile_model(model: &mut Model) {
-    if model.gallery_selection_keys.is_empty() {
-        return;
-    }
-    let (photos, authorized) = Suwop::gallery_selection_catalog(model);
-    model.gallery_selection_keys = reconcile(&photos, &authorized, &model.gallery_selection_keys)
-        .keys
-        .into_iter()
-        .collect();
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SelectionCommand {
+    Share {
+        id: String,
+    },
+    ShareCurrentImages {
+        id: String,
+        remove_location: bool,
+    },
+    Favorite {
+        value: bool,
+    },
+    Copy {
+        destination: crate::browser::GalleryDestinationKey,
+        intent: crate::domain::TransferIntent,
+        id: String,
+        now: f64,
+    },
+    Duplicate {
+        destination: crate::domain::Provider,
+        current: bool,
+        id: String,
+        now: f64,
+    },
+    PasteEdits {
+        id: String,
+    },
+    EditMetadata {
+        edit: crate::metadata::MetadataEdit,
+        id: String,
+    },
+    HideApple {
+        id: String,
+    },
+    TrashApple {
+        id: String,
+    },
+    TrashImmich {
+        id: String,
+    },
+    Protect {
+        #[serde(rename = "operationID")]
+        operation_id: String,
+        #[serde(rename = "grantID")]
+        grant_id: String,
+    },
+    Album {
+        key: crate::albums::AlbumKey,
+        add: bool,
+    },
 }
 
+impl SelectionCommand {
+    pub(crate) fn resolve(self, model: &Model) -> Result<Event, suwop_catalog::StoreError> {
+        use crate::domain::{Provider, ScanAccess};
+        use suwop_catalog::StoreError;
+        if model.busy || !model.ready {
+            return Err(StoreError::Stale);
+        }
+        let (keys, expected_apple) = model.catalog.read(|tx| {
+            let mut keys = Vec::new();
+            let mut witnesses = Vec::new();
+            let mut after = 0;
+            loop {
+                let page = tx.selected_page(after)?;
+                if page.is_empty() {
+                    break;
+                }
+                for (pk, key) in page {
+                    after = pk;
+                    if model.access.access(key.provider, &key.scope) == ScanAccess::Unavailable {
+                        return Err(StoreError::Stale);
+                    }
+                    if matches!(self, Self::Favorite { .. }) && key.provider == Provider::Apple {
+                        let asset = tx.asset(&key)?.ok_or(StoreError::Stale)?;
+                        witnesses.push(crate::apple_write::AppleFavoriteWitness::from(&asset));
+                    }
+                    keys.push(key);
+                }
+            }
+            if keys.is_empty()
+                || usize::try_from(tx.selection_counts(true)?.1).ok() != Some(keys.len())
+            {
+                return Err(StoreError::Stale);
+            }
+            Ok((keys, witnesses))
+        })?;
+        Ok(self.event(keys, expected_apple))
+    }
+    fn event(
+        self,
+        keys: Vec<AssetKey>,
+        expected_apple: Vec<crate::apple_write::AppleFavoriteWitness>,
+    ) -> Event {
+        match self {
+            Self::Share { id } => Event::Share { keys, id },
+            Self::ShareCurrentImages {
+                id,
+                remove_location,
+            } => Event::ShareCurrentImages {
+                keys,
+                id,
+                remove_location,
+            },
+            Self::Favorite { value } => Event::SetFavorite {
+                keys,
+                value,
+                expected_apple,
+            },
+            Self::Copy {
+                destination,
+                intent,
+                id,
+                now,
+            } => Event::CopyToConnection {
+                keys,
+                destination,
+                intent,
+                id,
+                now,
+            },
+            Self::Duplicate {
+                destination,
+                current,
+                id,
+                now,
+            } => Event::Duplicate {
+                keys,
+                destination,
+                current,
+                id,
+                now,
+            },
+            Self::PasteEdits { id } => Event::PasteSelectedPhotoEdits { anchors: keys, id },
+            Self::EditMetadata { edit, id } => Event::EditMetadata { keys, edit, id },
+            Self::HideApple { id } => Event::HideApple { keys, id },
+            Self::TrashApple { id } => Event::TrashApple { keys, id },
+            Self::TrashImmich { id } => Event::ChangeTrash {
+                keys,
+                action: crate::trash::TrashAction::Trash,
+                id,
+            },
+            Self::Protect {
+                operation_id,
+                grant_id,
+            } => Event::ProtectPhotos {
+                keys,
+                operation_id,
+                grant_id,
+            },
+            Self::Album { key, add } => Event::EditAlbum {
+                key,
+                edit: crate::albums::AlbumEdit {
+                    action: if add {
+                        crate::albums::AlbumAction::Add
+                    } else {
+                        crate::albums::AlbumAction::Remove
+                    },
+                    title: None,
+                    keys,
+                },
+            },
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn projected_keys(model: &Model) -> BTreeSet<AssetKey> {
+    model
+        .catalog
+        .read(|tx| {
+            let mut keys = BTreeSet::new();
+            let mut cursor = 0;
+            loop {
+                let page = tx.selected_page(cursor)?;
+                if page.is_empty() {
+                    return Ok(keys);
+                }
+                for (pk, key) in page {
+                    cursor = pk;
+                    keys.insert(key);
+                }
+            }
+        })
+        .unwrap_or_default()
+}
+fn clear_rows(tx: &mut suwop_catalog::WriteTx<'_>) -> Result<(), suwop_catalog::StoreError> {
+    tx.clear_selection()
+}
+fn clear(model: &mut Model) {
+    if model
+        .catalog
+        .read(|tx| tx.selected_page(0))
+        .is_ok_and(|rows| rows.is_empty())
+    {
+        return;
+    }
+    if model.catalog.write(clear_rows).is_err() {
+        model.access.mark_uncertain();
+    }
+}
 /// Explicit clicks carry the displayed IDs at click time, including select-all.
 /// Do not reinterpret a delayed select-all as a wildcard over a newer catalog.
 pub(crate) fn update(event: &Event, model: &mut Model) -> bool {
     match event {
         event if event.changes_connections() => {
-            model.gallery_selection_keys.clear();
+            clear(model);
             false
         }
+        Event::ChangeSelection { change } => {
+            let session = crate::session::SessionSnapshot::from_model(model);
+            if change.apply(&model.catalog, &session).is_err() {
+                model.error = Some("選択を更新できません。一覧を更新してください。".into());
+            }
+            true
+        }
         Event::ClearGallerySelection => {
-            model.gallery_selection_keys.clear();
+            clear(model);
             true
         }
         Event::SelectGalleryPhotos {
@@ -89,38 +290,68 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> bool {
 }
 
 fn apply_selection(model: &mut Model, photo_ids: &[String], explicit: Option<bool>) {
-    // A click can arrive after authority changed without a Swift publication.
-    reconcile_model(model);
-    let (photos, authorized) = Suwop::gallery_selection_catalog(model);
-    let authorized: BTreeSet<_> = authorized.into_iter().collect();
-    let requested: BTreeSet<_> = photo_ids.iter().collect();
-    for photo in photos {
-        if !requested.contains(&photo_id(&photo)) {
-            continue;
-        }
-        let selected = explicit.unwrap_or_else(|| {
-            !photo
-                .assets
-                .iter()
-                .all(|a| model.gallery_selection_keys.contains(&a.key))
-        });
-        if selected {
-            if photo.assets.iter().all(|a| authorized.contains(&a.key)) {
-                model
-                    .gallery_selection_keys
-                    .extend(photo.assets.into_iter().map(|a| a.key));
+    use crate::domain::{Presence, Provider};
+    let session = crate::session::SessionSnapshot::from_model(model);
+    let result = model.catalog.write(|tx| {
+        for requested in photo_ids {
+            for (provider, scope, access) in session.roster.iter() {
+                if *access == crate::domain::ScanAccess::Unavailable {
+                    continue;
+                }
+                let label = match provider {
+                    Provider::Apple => "apple",
+                    Provider::Immich => "immich",
+                    Provider::Amazon => "amazon",
+                };
+                let Some(rest) = requested.strip_prefix(&format!("{label}|{scope}|")) else {
+                    continue;
+                };
+                for end in rest
+                    .match_indices('+')
+                    .map(|(i, _)| i)
+                    .chain(std::iter::once(rest.len()))
+                {
+                    let key = AssetKey {
+                        provider: *provider,
+                        scope: scope.clone(),
+                        asset_id: rest[..end].into(),
+                    };
+                    let Some(id) = tx.read().visible_id(&key, session.apple_ok)? else {
+                        continue;
+                    };
+                    let members = tx.read().photo_members(id, session.apple_ok)?;
+                    if members.iter().any(|m| {
+                        !m.operable
+                            || model
+                                .access
+                                .access(m.asset.key.provider, &m.asset.key.scope)
+                                == crate::domain::ScanAccess::Unavailable
+                    }) {
+                        continue;
+                    }
+                    let photo = UnifiedPhoto {
+                        assets: members.into_iter().map(|m| m.asset).collect(),
+                        presence: Presence::Unverified,
+                    };
+                    if photo_id(&photo) == *requested {
+                        let selected = explicit.unwrap_or(!tx.read().selected(id)?);
+                        tx.select_photos(&[id], selected)?;
+                        break;
+                    }
+                }
             }
-        } else {
-            for asset in photo.assets {
-                model.gallery_selection_keys.remove(&asset.key);
-            }
         }
+        Ok(())
+    });
+    if result.is_err() {
+        model.access.mark_uncertain();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::TestApp;
     use crate::domain::{AppleVisibility, Presence, Provider, StoredAsset};
 
     fn key(id: &str) -> AssetKey {
@@ -212,16 +443,55 @@ mod tests {
         );
     }
 
-    fn catalog_model(merged: bool) -> Model {
+    #[test]
+    fn selection_actions_use_current_rows_and_reject_revoked_access() -> Result<(), String> {
+        use crux_core::App;
+        let mut model = catalog_model(false);
+        let photo_ids = TestApp.view(&model).photos.iter().map(photo_id).collect();
+        let _ = TestApp.update(
+            Event::SelectGalleryPhotos {
+                photo_ids,
+                selected: true,
+            },
+            &mut model,
+        );
+        let favorite = SelectionCommand::Favorite { value: true };
+        let Event::SetFavorite {
+            keys,
+            expected_apple,
+            value,
+        } = favorite.clone().resolve(&model).map_err(|_| "favorite")?
+        else {
+            return Err("favorite".into());
+        };
+        assert!(value);
+        assert_eq!(
+            keys.iter().cloned().collect::<BTreeSet<_>>(),
+            BTreeSet::from([key("A"), key("B")])
+        );
+        assert_eq!(expected_apple.len(), 2);
+        let share = SelectionCommand::Share { id: "share".into() };
+        assert!(
+            matches!(share.clone().resolve(&model),Ok(Event::Share{keys:selected,..}) if selected==keys)
+        );
+        let _ = TestApp.update(Event::AppleChanged, &mut model);
+        assert!(share.resolve(&model).is_err());
+        assert!(favorite.resolve(&model).is_err());
+        Ok(())
+    }
+
+    fn catalog_model(merged: bool) -> crate::app::TestLibrary {
         use crate::domain::{LibrarySnapshot, PhotoResource, ResourceRole, ScanAccess};
-        let mut model = Model {
-            ready: true,
-            state: crate::app::SavedLibrary {
+        let mut model = crate::app::TestLibrary {
+            state: crate::app::CatalogFixture {
                 apple_scope: "generated".into(),
                 schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 ..Default::default()
             },
-            ..Default::default()
+            model: crate::app::Model {
+                ready: true,
+                ..Default::default()
+            },
         };
         let assets = ["A", "B"]
             .into_iter()
@@ -245,16 +515,18 @@ mod tests {
             assets,
             access: ScanAccess::Full,
         }];
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         model
     }
 
-    fn publish_catalog(model: &mut Model, merged: bool) {
+    fn publish_catalog(model: &mut crate::app::TestLibrary, merged: bool) {
         use crux_core::App;
         let mut state = model.state.clone();
         state.snapshots = catalog_model(merged).state.snapshots;
-        let _ = Suwop.update(
+        crate::session::seed(&model.catalog, &model.access, &state);
+        let _ = TestApp.update(
             Event::Finished {
-                state,
+                ready: true,
                 session: None,
                 status: "generated update".into(),
                 error: None,
@@ -269,46 +541,43 @@ mod tests {
     -> Result<(), String> {
         use crux_core::App;
         let mut model = catalog_model(false);
-        let a = Suwop
+        let a = TestApp
             .view(&model)
             .photos
             .into_iter()
             .find(|p| p.assets[0].key == key("A"))
             .ok_or("generated A missing")?;
-        let _ = Suwop.update(
+        let _ = TestApp.update(
             Event::ToggleGalleryPhoto {
                 photo_id: photo_id(&a),
             },
             &mut model,
         );
-        assert_eq!(Suwop.view(&model).gallery_selection.keys, vec![key("A")]);
+        assert_eq!(TestApp.view(&model).gallery_selection.keys, vec![key("A")]);
         publish_catalog(&mut model, true);
         assert!(
-            model.gallery_selection_keys.is_empty(),
+            projected_keys(&model).is_empty(),
             "Retirement must persist during the merge event itself"
         );
         publish_catalog(&mut model, false);
         assert_eq!(
-            Suwop.view(&model).gallery_selection.keys,
+            TestApp.view(&model).gallery_selection.keys,
             [] as [crate::domain::AssetKey; 0]
         );
-        let ids = Suwop.view(&model).photos.iter().map(photo_id).collect();
-        let _ = Suwop.update(
+        let ids = TestApp.view(&model).photos.iter().map(photo_id).collect();
+        let _ = TestApp.update(
             Event::SelectGalleryPhotos {
                 photo_ids: ids,
                 selected: true,
             },
             &mut model,
         );
-        assert_eq!(
-            model.gallery_selection_keys,
-            BTreeSet::from([key("A"), key("B")])
-        );
-        let _ = Suwop.update(Event::AppleChanged, &mut model);
-        assert!(model.gallery_selection_keys.is_empty());
+        assert_eq!(projected_keys(&model), BTreeSet::from([key("A"), key("B")]));
+        let _ = TestApp.update(Event::AppleChanged, &mut model);
+        assert!(projected_keys(&model).is_empty());
         publish_catalog(&mut model, false);
         assert!(
-            Suwop.view(&model).gallery_selection.keys.is_empty(),
+            TestApp.view(&model).gallery_selection.keys.is_empty(),
             "Regrant cannot restore a prior selection"
         );
         Ok(())
@@ -318,16 +587,16 @@ mod tests {
     fn real_reducer_keeps_hidden_selection_and_orders_toggles_without_expanding_stale_select_all() {
         use crux_core::App;
         let mut model = catalog_model(false);
-        let ids: Vec<_> = Suwop.view(&model).photos.iter().map(photo_id).collect();
-        let _ = Suwop.update(
+        let ids: Vec<_> = TestApp.view(&model).photos.iter().map(photo_id).collect();
+        let _ = TestApp.update(
             Event::SelectGalleryPhotos {
                 photo_ids: vec![ids[0].clone()],
                 selected: true,
             },
             &mut model,
         );
-        let selected = model.gallery_selection_keys.clone();
-        let _ = Suwop.update(
+        let selected = projected_keys(&model).clone();
+        let _ = TestApp.update(
             Event::Browse {
                 options: crate::browser::BrowserOptions {
                     query: "no-matching-photo".into(),
@@ -337,7 +606,7 @@ mod tests {
             },
             &mut model,
         );
-        let hidden = Suwop.view(&model);
+        let hidden = TestApp.view(&model);
         assert_eq!(hidden.browser.photo_ids, [] as [String; 0]);
         assert_eq!(
             hidden
@@ -347,24 +616,25 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             selected
         );
-        let _ = Suwop.update(
+        let _ = TestApp.update(
             Event::ToggleGalleryPhoto {
                 photo_id: ids[0].clone(),
             },
             &mut model,
         );
-        let _ = Suwop.update(
+        let _ = TestApp.update(
             Event::ToggleGalleryPhoto {
                 photo_id: ids[0].clone(),
             },
             &mut model,
         );
         assert_eq!(
-            model.gallery_selection_keys, selected,
+            projected_keys(&model),
+            selected,
             "Two queued clicks toggle twice in Rust"
         );
         publish_catalog(&mut model, true);
-        let _ = Suwop.update(
+        let _ = TestApp.update(
             Event::SelectGalleryPhotos {
                 photo_ids: ids,
                 selected: true,
@@ -372,12 +642,12 @@ mod tests {
             &mut model,
         );
         assert!(
-            model.gallery_selection_keys.is_empty(),
+            projected_keys(&model).is_empty(),
             "IDs captured before merge must not select the new group"
         );
     }
 
-    fn benchmark_model(count: u32) -> Model {
+    fn benchmark_model(count: u32) -> crate::app::TestLibrary {
         use crate::domain::{LibrarySnapshot, PhotoResource, ResourceRole, ScanAccess};
         let assets = (0..count)
             .map(|index| {
@@ -395,9 +665,8 @@ mod tests {
                 asset
             })
             .collect();
-        Model {
-            ready: true,
-            state: crate::app::SavedLibrary {
+        crate::app::TestLibrary {
+            state: crate::app::CatalogFixture {
                 apple_scope: "generated".into(),
                 schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 snapshots: vec![LibrarySnapshot {
@@ -409,20 +678,23 @@ mod tests {
                 }],
                 ..Default::default()
             },
-            ..Default::default()
+            model: crate::app::Model {
+                ready: true,
+                ..Default::default()
+            },
         }
     }
 
     fn measure_publication(
-        model: &mut Model,
+        model: &mut crate::app::TestLibrary,
         event: Option<Event>,
-    ) -> Result<(crate::app::ViewModel, serde_json::Value), serde_json::Error> {
+    ) -> Result<(crate::app::Inspection, serde_json::Value), serde_json::Error> {
         use crux_core::App;
         let start = std::time::Instant::now();
         if let Some(event) = event {
-            let _ = Suwop.update(event, model);
+            let _ = TestApp.update(event, model);
         }
-        let view = Suwop.view(model);
+        let view = TestApp.view(model);
         let bytes = serde_json::to_vec(&view)?;
         let size = bytes.len();
         std::hint::black_box(bytes);

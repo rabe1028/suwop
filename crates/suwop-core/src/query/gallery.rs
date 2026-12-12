@@ -101,7 +101,7 @@ pub(super) fn browse<'a>(
         return Err(StoreError::Invalid);
     }
     let (current, full) = super::masks(tx, session)?;
-    let album = super::albums::resolve(tx, spec.source.as_ref(), full, session.apple_ok)?;
+    let album = super::albums::resolve(tx, spec.source.as_ref(), session)?;
     tx.browse(Criteria {
         album,
         apple_ok: session.apple_ok,

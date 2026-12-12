@@ -1,5 +1,5 @@
 use crate::{
-    app::ViewModel,
+    app::Inspection,
     domain::{AssetKey, Provider, ScanAccess},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +29,8 @@ pub struct PresentationInvalidations {
     pub redact_error: bool,
 }
 
-impl From<&ViewModel> for PresentationRevision {
-    fn from(view: &ViewModel) -> Self {
+impl From<&Inspection> for PresentationRevision {
+    fn from(view: &Inspection) -> Self {
         Self {
             content: view.private_content_revision.clone(),
             displayed: view

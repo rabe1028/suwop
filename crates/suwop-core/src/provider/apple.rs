@@ -6,7 +6,7 @@ use super::{
     AlbumCreator, AlbumEditor, AlbumReader, CatalogListing, CreatedCopies, DeletionOutcome,
     ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io, ListRequest, ListResult,
     Listing, ListingRange, OriginalExport, OriginalImport, ReadIo, SourceDeletion,
-    authorize_deletion, authorize_import, submit_deletion,
+    authorize_import, submit_deletion,
 };
 use crate::{
     albums::{AlbumEdit, AlbumKey, AlbumSnapshot, StoredAlbum},
@@ -15,7 +15,6 @@ use crate::{
         AssetKey, LibrarySnapshot, ScanAccess, StoredAsset, TransferBundle, apple_import_plan,
     },
     transfer_lifecycle::DeletionAttempt,
-    workflow::journal::DurableStage,
 };
 
 pub(crate) struct AppleBackend {
@@ -98,10 +97,6 @@ impl OriginalImport for AppleBackend {
         true
     }
 
-    fn publishes_copies(&self) -> bool {
-        false
-    }
-
     fn admit(&self, _window: &dyn ImportWindow, _keys: &[AssetKey]) -> Result<(), String> {
         Ok(())
     }
@@ -133,17 +128,14 @@ impl SourceDeletion for AppleBackend {
     fn delete<'a>(
         &'a self,
         io: ReadIo<'a>,
-        stage: DurableStage,
+        stage: suwop_catalog::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> BoxFuture<'a, DeletionOutcome> {
         Box::pin(async move {
-            if let Err(error) = authorize_deletion(stage, &attempt) {
-                return DeletionOutcome::NotSubmitted(attempt, error);
-            }
             let assets = attempt.sources().to_vec();
-            let submitted = match submit_deletion(&io, attempt) {
+            let submitted = match submit_deletion(&io, stage, attempt) {
                 Ok(submitted) => submitted,
-                Err((attempt, error)) => return DeletionOutcome::NotSubmitted(attempt, error),
+                Err(outcome) => return outcome,
             };
             // Issued once, with no await since the epoch check. Any failure
             // after this point may follow a deletion.

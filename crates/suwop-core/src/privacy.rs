@@ -1,12 +1,14 @@
 //! One-way presentation boundary. This type is never accepted by persistence.
+#[cfg(any(test, feature = "test-support"))]
+use crate::app::CatalogFixture;
+#[cfg(any(test, feature = "test-support"))]
+use crate::domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, ScanAccess};
 use crate::{
-    app::{ConnectionSettings, SavedLibrary},
-    domain::{
-        AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
-        ScanAccess, StoredAsset, TransferReceipt,
-    },
+    app::ConnectionSettings,
+    domain::{LibrarySnapshot, StoredAsset, TransferReceipt},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -49,11 +51,8 @@ pub struct PublishedLibrary {
     pub pending_apple_trash: Vec<crate::trash::AppleTrashOperation>,
 }
 
-impl SavedLibrary {
-    pub(crate) fn apple_content_visible(&self, key: &AssetKey) -> bool {
-        ContentAccess::new(self).visible(key)
-    }
-
+#[cfg(feature = "test-support")]
+impl CatalogFixture {
     pub(crate) fn presentation_snapshots(&self) -> Vec<LibrarySnapshot> {
         let access = ContentAccess::new(self);
         self.snapshots
@@ -68,6 +67,7 @@ impl SavedLibrary {
 }
 
 /// Build exact current physical membership once; content-equivalent copies grant no access.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct ContentAccess {
     visible: BTreeSet<AssetKey>,
     hidden: BTreeSet<AssetKey>,
@@ -75,8 +75,9 @@ pub(crate) struct ContentAccess {
     app_protected: BTreeSet<AssetKey>,
     live_held: BTreeSet<AssetKey>,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl ContentAccess {
-    pub(crate) fn new(state: &SavedLibrary) -> Self {
+    pub(crate) fn new(state: &CatalogFixture) -> Self {
         let mut visible = BTreeSet::new();
         let mut hidden = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
@@ -146,9 +147,7 @@ impl ContentAccess {
             && !self.live_held.contains(key)
             && (self.can_operate(key) || presentation.contains(key))
     }
-    pub(crate) fn protected(&self, key: &AssetKey) -> bool {
-        self.protected.contains(key)
-    }
+
     pub(crate) fn receipt_visible(&self, receipt: &TransferReceipt) -> bool {
         receipt
             .source
@@ -158,7 +157,8 @@ impl ContentAccess {
     }
 }
 
-fn omit_protected_records(state: &mut SavedLibrary, access: &ContentAccess) {
+#[cfg(any(test, feature = "test-support"))]
+fn omit_protected_records(state: &mut CatalogFixture, access: &ContentAccess) {
     let protected = |key: &AssetKey| access.protected.contains(key);
     // An upload journal record belongs to its receipt; omit it with that receipt.
     // Only this published copy changes; the canonical journal keeps the fence.
@@ -213,8 +213,9 @@ fn omit_protected_records(state: &mut SavedLibrary, access: &ContentAccess) {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl PublishedLibrary {
-    pub(crate) fn from_canonical(canonical: &SavedLibrary) -> Self {
+    pub(crate) fn from_canonical(canonical: &CatalogFixture) -> Self {
         let access = ContentAccess::new(canonical);
         let mut state = canonical.clone();
         omit_protected_records(&mut state, &access);
@@ -297,7 +298,8 @@ impl PublishedLibrary {
 /// Canonical album membership includes private resources for fresh write
 /// verification. Public membership grants no authority beyond the ordinary
 /// catalog, including for another owner's shared album or an unavailable scan.
-fn publish_album_members(state: &mut SavedLibrary, access: &ContentAccess) {
+#[cfg(any(test, feature = "test-support"))]
+fn publish_album_members(state: &mut CatalogFixture, access: &ContentAccess) {
     let ordinary: BTreeSet<_> = state
         .snapshots
         .iter()
@@ -322,8 +324,9 @@ fn publish_album_members(state: &mut SavedLibrary, access: &ContentAccess) {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn redact_amazon_uploads(
-    canonical: &SavedLibrary,
+    canonical: &CatalogFixture,
     access: &ContentAccess,
     uploads: &mut [crate::amazon::UploadRecord],
 ) {
@@ -348,6 +351,7 @@ fn redact_amazon_uploads(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn redact_upload_evidence(resource: &mut PhotoResource, signature: &mut FileSignature) {
     resource.id.clear();
     resource.name = "非公開の写真".into();
@@ -360,6 +364,7 @@ fn redact_upload_evidence(resource: &mut PhotoResource, signature: &mut FileSign
     signature.bytes = 0;
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     if access.visible(&asset.key) {
         return;
@@ -369,6 +374,10 @@ fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     } else {
         crate::domain::AppleVisibility::Unknown
     };
+    redact_details(asset);
+}
+
+pub(crate) fn redact_details(asset: &mut StoredAsset) {
     asset.name = "非公開の写真".into();
     asset.revision.clear();
     asset.immich_parent_revision = None;
@@ -380,28 +389,6 @@ fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     asset.is_favorite = false;
     asset.inventory_complete = false;
     asset.deletion_blockers = vec!["可視性を確認できない写真です。".into()];
-}
-
-pub(crate) fn public_asset_name(state: &SavedLibrary, asset: &StoredAsset) -> String {
-    if state.apple_content_visible(&asset.key) {
-        asset.name.clone()
-    } else {
-        "非公開の写真".into()
-    }
-}
-pub(crate) fn public_clipboard_name(
-    state: &SavedLibrary,
-    clipboard: &crate::editing::EditClipboard,
-) -> String {
-    if clipboard
-        .source_key
-        .as_ref()
-        .is_some_and(|key| state.apple_content_visible(key))
-    {
-        clipboard.source_name.clone()
-    } else {
-        "非公開の写真".into()
-    }
 }
 
 #[cfg(test)]
@@ -460,7 +447,7 @@ mod amazon_upload_tests {
     fn protected_upload_records_are_omitted_and_hidden_ones_redacted() -> Result<(), String> {
         let protected = apple("protected", AppleVisibility::Visible)?;
         let hidden = apple("hidden", AppleVisibility::Hidden)?;
-        let canonical = SavedLibrary {
+        let canonical = CatalogFixture {
             schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
             snapshots: vec![LibrarySnapshot {
@@ -479,7 +466,7 @@ mod amazon_upload_tests {
                 receipt("hidden-receipt", hidden),
             ],
             amazon_uploads: vec![upload("protected-receipt"), upload("hidden-receipt")],
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         };
         let before = canonical.amazon_uploads.clone();
         let published = PublishedLibrary::from_canonical(&canonical);

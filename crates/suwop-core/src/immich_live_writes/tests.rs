@@ -3,7 +3,7 @@ use super::{
     Resource, ResourceObservation, Role, Selection, Step,
 };
 use crate::{
-    app::SavedLibrary,
+    app::CatalogFixture,
     domain::{AssetKey, Provider},
 };
 use serde_json::{Value, json};
@@ -131,12 +131,12 @@ fn batch(shared: bool, offset: u32) -> Result<Batch, String> {
         latest_observations: vec![],
     })
 }
-fn state(batch: Batch) -> SavedLibrary {
-    SavedLibrary {
+fn state(batch: Batch) -> CatalogFixture {
+    CatalogFixture {
         schema_version: super::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         immich_live_operations: vec![batch],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 fn seal(batch: &mut Batch) -> Result<(), String> {
@@ -482,7 +482,7 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
 -> Result<(), String> {
     for version in 1..=8 {
         let input = json!({"schemaVersion":version,"appleScope":"apple","connection":null,"snapshots":[],"receipts":[],"immichVisibilityOperations":[]});
-        let migrated = crate::workflow::migrate(input)?;
+        let migrated = crate::v6::migrate(input)?;
         assert_eq!(migrated.schema_version, super::CURRENT_SCHEMA_VERSION);
         assert_eq!(
             migrated.immich_live_operations,
@@ -492,10 +492,6 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
             migrated.immich_live_unstarted_closures,
             [] as [crate::immich_live_writes::UnstartedClosure; 0]
         );
-        assert_eq!(
-            migrated.immich_live_legacy_reconciliations,
-            [] as [crate::immich_live_writes::LegacyReconciliation; 0]
-        );
     }
     Ok(())
 }
@@ -503,14 +499,10 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
 #[test]
 fn legacy_version_rejects_nonnull_new_fields_even_empty_before_deserialization() {
     for version in 1..=8 {
-        for field in [
-            "immichLiveOperations",
-            "immichLiveUnstartedClosures",
-            "immichLiveLegacyReconciliations",
-        ] {
+        for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
             let mut input = json!({"schemaVersion":version,"appleScope":"apple","connection":null});
             input[field] = json!([]);
-            assert!(crate::workflow::migrate(input.clone()).is_err());
+            assert!(crate::v6::migrate(input.clone()).is_err());
             assert_eq!(input["schemaVersion"], version);
         }
     }
@@ -521,26 +513,22 @@ fn strict_current_schema_and_unknown_future_formats_fail_without_defaulting_to_n
 -> Result<(), String> {
     let state = state(batch(false, 0)?);
     let raw = serde_json::to_value(&state).map_err(|e| e.to_string())?;
-    crate::workflow::migrate(raw.clone())?;
-    for field in [
-        "immichLiveOperations",
-        "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
-    ] {
+    crate::v6::migrate(raw.clone())?;
+    for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
         let mut missing = raw.clone();
         missing.as_object_mut().ok_or("state")?.remove(field);
-        assert!(crate::workflow::migrate(missing).is_err());
+        assert!(crate::v6::migrate(missing).is_err());
     }
     let mut malformed = raw.clone();
     malformed["immichLiveOperations"][0]["steps"][0]["outcome"] =
         json!({"type":"futureSubmittedState"});
-    assert!(crate::workflow::migrate(malformed).is_err());
+    assert!(crate::v6::migrate(malformed).is_err());
     let mut future = raw.clone();
     future["schemaVersion"] = json!(super::CURRENT_SCHEMA_VERSION + 1);
-    assert!(crate::workflow::migrate(future).is_err());
+    assert!(crate::v6::migrate(future).is_err());
     let mut future = raw;
     future["immichLiveOperations"][0]["formatVersion"] = json!(2);
-    assert!(crate::workflow::migrate(future).is_err());
+    assert!(crate::v6::migrate(future).is_err());
     Ok(())
 }
 
@@ -549,13 +537,13 @@ fn readback_only_exact_before_or_desired_is_conclusive_and_third_state_stays_unc
 -> Result<(), String> {
     use super::readback::{DurableReadback, classify};
 
-    let before = SavedLibrary {
+    let before = CatalogFixture {
         schema_version: super::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let desired = state(batch(false, 0)?);
-    let encode = |s: &SavedLibrary| serde_json::to_value(s).map_err(|e| e.to_string());
+    let encode = |s: &CatalogFixture| serde_json::to_value(s).map_err(|e| e.to_string());
     assert_eq!(
         classify(&before, &desired, Some(&encode(&before)?)),
         DurableReadback::Before
@@ -584,7 +572,7 @@ fn readback_only_exact_before_or_desired_is_conclusive_and_third_state_stays_unc
 }
 
 fn keep_current(
-    state: &SavedLibrary,
+    state: &CatalogFixture,
     step_index: usize,
     closure_id: u32,
 ) -> Result<super::UnstartedClosure, String> {
@@ -634,8 +622,7 @@ fn keep_current_is_exact_no_write_closure_and_later_unknown_cannot_corrupt_it_or
     assert_eq!(state.immich_live_operations[0], original);
     state.immich_live_operations.push(batch(true, 1_000)?);
     super::validate_library(&state)?;
-    let loaded =
-        crate::workflow::migrate(serde_json::to_value(&state).map_err(|e| e.to_string())?)?;
+    let loaded = crate::v6::migrate(serde_json::to_value(&state).map_err(|e| e.to_string())?)?;
     assert_eq!(loaded.immich_live_unstarted_closures[0], closure);
     assert_eq!(
         super::holds(&loaded)[1].reason,
@@ -740,51 +727,6 @@ fn legacy_record(operation_id: u32) -> crate::immich_visibility::ImmichVisibilit
 }
 
 #[test]
-fn legacy_reconciliation_history_survives_later_batch_legacy_append_and_inspect_changes()
--> Result<(), String> {
-    let mut library = SavedLibrary {
-        schema_version: super::CURRENT_SCHEMA_VERSION,
-        apple_scope: "apple".into(),
-        ..SavedLibrary::default()
-    };
-    let legacy = legacy_record(501);
-    let reference = super::LegacyRef {
-        operation_id: legacy.id.clone(),
-        record_digest: super::legacy_record_digest(&legacy)?,
-        acknowledged_observation: legacy.observation,
-        acknowledged_albums: legacy.album_membership_observation,
-        acknowledged_selected: legacy.selected_observation.clone(),
-    };
-    let mut reconciliation = super::LegacyReconciliation {
-        format_version: 1,
-        id: id(502),
-        parent: key(1),
-        legacy: vec![reference],
-        confirmed_graph: initial_graph(&batch(false, 0)?),
-        digest: String::new(),
-    };
-    reconciliation.digest = super::reconciliation_digest(&reconciliation)?;
-    library.immich_visibility_operations.push(legacy);
-    library
-        .immich_live_legacy_reconciliations
-        .push(reconciliation.clone());
-    super::validate_library(&library)?;
-    library.immich_live_operations.push(batch(true, 1_000)?);
-    let mut later = legacy_record(503);
-    later.outcome = crate::apple_visibility::VisibilityOutcome::Unknown;
-    later.observation = None;
-    library.immich_visibility_operations.push(later);
-    library.immich_visibility_operations[0].observation =
-        Some(crate::immich_visibility::ImmichVisibility::Archive);
-    let loaded =
-        crate::workflow::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
-    assert_eq!(loaded.immich_live_legacy_reconciliations[0], reconciliation);
-    assert!(crate::immich_visibility::fences(&loaded, &key(1)));
-    assert!(super::fences(&loaded, &key(3)));
-    Ok(())
-}
-
-#[test]
 fn read_only_drift_denial_and_unobserved_members_roundtrip_without_authority_or_history_rewrite()
 -> Result<(), String> {
     let mut b = batch(true, 0)?;
@@ -810,8 +752,7 @@ fn read_only_drift_denial_and_unobserved_members_roundtrip_without_authority_or_
         },
     ];
     let library = state(b);
-    let loaded =
-        crate::workflow::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
+    let loaded = crate::v6::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
     let after = &loaded.immich_live_operations[0];
     assert_eq!(after.intent, original.intent);
     assert_eq!(after.steps, original.steps);
@@ -819,10 +760,7 @@ fn read_only_drift_denial_and_unobserved_members_roundtrip_without_authority_or_
     for n in [1, 2, 3] {
         assert!(super::fences(&loaded, &key(n)));
     }
-    assert!(crate::ordinary_selected::security_differs(
-        &state(original),
-        &loaded
-    ));
+    assert_security_revision_changes(&original, after)?;
     Ok(())
 }
 
@@ -922,8 +860,7 @@ fn keep_current_adopts_different_observed_placement_without_claiming_old_destina
     motion.albums = vec![id(8_002)];
     closure.digest = super::closure_digest(&closure)?;
     library.immich_live_unstarted_closures.push(closure.clone());
-    let loaded =
-        crate::workflow::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
+    let loaded = crate::v6::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
     assert_eq!(loaded.immich_live_operations[0], original);
     assert_eq!(loaded.immich_live_unstarted_closures[0], closure);
     // P2 is not automatically closed when the shared M remainder is closed.
@@ -963,9 +900,9 @@ fn role_specific_initial_transition_matrix_is_exhaustive_without_enabling_nonloc
 #[test]
 fn durable_transition_requires_first_unknown_and_never_submits_later_step_without_prior_intent()
 -> Result<(), String> {
-    let empty = SavedLibrary {
+    let empty = CatalogFixture {
         schema_version: super::CURRENT_SCHEMA_VERSION,
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let mut first = state(batch(true, 0)?);
     super::validate_transition(&empty, &first)?;
@@ -1091,7 +1028,7 @@ fn unknown_receipt_only_update_is_one_durable_change_and_cannot_hide_batch_appen
 fn live_history_fences_exact_physical_keys_and_invalidates_ordinary_authority() -> Result<(), String>
 {
     let mut library = state(batch(true, 0)?);
-    let before = library.clone();
+    let before = library.immich_live_operations[0].clone();
     let held = library.immich_live_operations[0].intent.resources[0]
         .initial
         .key
@@ -1112,9 +1049,7 @@ fn live_history_fences_exact_physical_keys_and_invalidates_ordinary_authority() 
             state: super::ObservedState::Own(Box::new(r.initial.clone())),
         })
         .collect();
-    assert!(crate::ordinary_selected::security_differs(
-        &before, &library
-    ));
+    assert_security_revision_changes(&before, &library.immich_live_operations[0])?;
     assert!(super::fences(&library, &held));
     // A matching observation never becomes an old submission receipt.
     assert!(matches!(
@@ -1132,7 +1067,7 @@ fn schema_eight_migration_preserves_nonempty_legacy_visibility_journal() -> Resu
         "immichVisibilityOperations": [operation], "snapshots": [], "receipts": []
     });
     let old = raw["immichVisibilityOperations"].clone();
-    let migrated = crate::workflow::migrate(raw)?;
+    let migrated = crate::v6::migrate(raw)?;
     assert_eq!(
         serde_json::to_value(&migrated.immich_visibility_operations).map_err(|e| e.to_string())?,
         old
@@ -1144,10 +1079,6 @@ fn schema_eight_migration_preserves_nonempty_legacy_visibility_journal() -> Resu
     assert_eq!(
         migrated.immich_live_unstarted_closures,
         [] as [crate::immich_live_writes::UnstartedClosure; 0]
-    );
-    assert_eq!(
-        migrated.immich_live_legacy_reconciliations,
-        [] as [crate::immich_live_writes::LegacyReconciliation; 0]
     );
     Ok(())
 }
@@ -1178,5 +1109,23 @@ fn keep_unstarted_sibling_preserves_unknown_and_retires_original_cursor() -> Res
         accepted: None,
     };
     assert!(super::validate_transition(&after, &late).is_err());
+    Ok(())
+}
+
+fn assert_security_revision_changes(before: &Batch, after: &Batch) -> Result<(), String> {
+    let catalog = crate::session::temporary_catalog();
+    catalog
+        .write(|tx| tx.fixture_journal(before))
+        .map_err(|_| "seed")?;
+    let revision = || {
+        catalog
+            .read(crate::journal_store::live_revision)
+            .map_err(|_| "revision")
+    };
+    let initial = revision()?;
+    catalog
+        .persist_result(after, Some(1))
+        .map_err(|_| "observation")?;
+    assert_ne!(initial, revision()?);
     Ok(())
 }

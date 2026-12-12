@@ -3,7 +3,7 @@ use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
     amazon::Connection as AmazonConnection,
-    app::{ConnectionSettings, Model, SavedLibrary, Suwop},
+    app::{CatalogFixture, ConnectionSettings, TestApp, TestLibrary},
     browser::{GalleryDestinationKey, photo_id},
     connections::{ConnectionName, ImmichConnection},
     domain::{
@@ -49,20 +49,20 @@ fn amazon(owner: &str, credential: &str) -> AmazonConnection {
     connection
 }
 
-fn library() -> SavedLibrary {
+pub(super) fn library() -> CatalogFixture {
     let a = immich('a', "key-a");
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(a.settings.clone()),
         immich_connections: vec![a, immich('b', "key-b")],
         amazon_connection: Some(amazon("one", "cookie-one")),
         amazon_connections: vec![amazon("one", "cookie-one"), amazon("two", "cookie-two")],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 
-fn v11(library: &SavedLibrary) -> Result<Value, String> {
+fn v11(library: &CatalogFixture) -> Result<Value, String> {
     let mut raw = serde_json::to_value(library).map_err(|e| e.to_string())?;
     raw["schemaVersion"] = json!(11);
     let object = raw.as_object_mut().ok_or("object")?;
@@ -81,7 +81,7 @@ fn v11_catalog_migrates_carrying_amazon_clearing_immich_and_keeping_catalogs() -
         scope('a'),
         1.0,
     ));
-    let migrated = suwop_core::workflow::migrate(v11(&old)?)?;
+    let migrated = suwop_core::v6::migrate(v11(&old)?)?;
     assert_eq!(migrated.schema_version, 12);
     assert!(migrated.connection.is_none());
     assert!(migrated.immich_connections.is_empty());
@@ -101,7 +101,7 @@ fn v11_catalog_without_connections_migrates_to_empty_rosters() -> Result<(), Str
     let mut old = library();
     old.connection = None;
     old.amazon_connection = None;
-    let migrated = suwop_core::workflow::migrate(v11(&old)?)?;
+    let migrated = suwop_core::v6::migrate(v11(&old)?)?;
     assert!(migrated.amazon_connections.is_empty());
     assert!(migrated.immich_connections.is_empty());
     Ok(())
@@ -118,7 +118,7 @@ fn rosters_and_names_round_trip_through_json_and_migration() -> Result<(), Strin
         name: "Family".into(),
     });
     let raw = serde_json::to_value(&saved).map_err(|e| e.to_string())?;
-    let restored = suwop_core::workflow::migrate(raw.clone())?;
+    let restored = suwop_core::v6::migrate(raw.clone())?;
     assert_eq!(
         serde_json::to_value(&restored).map_err(|e| e.to_string())?,
         raw
@@ -133,7 +133,7 @@ fn rosters_and_names_round_trip_through_json_and_migration() -> Result<(), Strin
 
 #[test]
 fn roster_invariants_are_enforced_on_load() -> Result<(), String> {
-    type Corrupt = fn(&mut SavedLibrary);
+    type Corrupt = fn(&mut CatalogFixture);
     let cases: [(&str, Corrupt); 11] = [
         ("active Immich without a roster entry", |s| {
             s.immich_connections.clear();
@@ -201,9 +201,9 @@ fn roster_invariants_are_enforced_on_load() -> Result<(), String> {
         let mut saved = library();
         corrupt(&mut saved);
         let raw = serde_json::to_value(&saved).map_err(|e| e.to_string())?;
-        assert!(suwop_core::workflow::migrate(raw).is_err(), "{name}");
+        assert!(suwop_core::v6::migrate(raw).is_err(), "{name}");
     }
-    suwop_core::workflow::migrate(serde_json::to_value(library()).map_err(|e| e.to_string())?)?;
+    suwop_core::v6::migrate(serde_json::to_value(library()).map_err(|e| e.to_string())?)?;
     Ok(())
 }
 
@@ -212,17 +212,19 @@ fn an_inactive_roster_without_an_active_account_is_valid() -> Result<(), String>
     let mut saved = library();
     saved.connection = None;
     saved.amazon_connection = None;
-    suwop_core::workflow::migrate(serde_json::to_value(saved).map_err(|e| e.to_string())?)?;
+    suwop_core::v6::migrate(serde_json::to_value(saved).map_err(|e| e.to_string())?)?;
     Ok(())
 }
 
-fn core_with(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+fn core_with(state: CatalogFixture) -> Core<TestApp> {
+    super::common::seeded_core(
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -290,12 +292,21 @@ fn gallery_destinations_carry_the_saved_label_only_for_the_exact_account() {
             name: "Never matches".into(),
         },
     ];
-    let labels: Vec<_> = core_with(state)
-        .view()
-        .gallery_destinations
-        .into_iter()
-        .map(|d| (d.key.provider, d.key.scope, d.label))
-        .collect();
+    let labels: Vec<_> = Core::new_with(
+        TestApp,
+        TestLibrary {
+            state,
+            model: suwop_core::app::Model {
+                ready: true,
+                ..Default::default()
+            },
+        },
+    )
+    .view()
+    .gallery_destinations
+    .into_iter()
+    .map(|d| (d.key.provider, d.key.scope, d.label))
+    .collect();
     assert_eq!(
         labels,
         vec![
@@ -401,7 +412,7 @@ fn previews_are_available_for_every_registered_account_and_not_for_unregistered_
             ScanAccess::Full,
         ),
     ];
-    let disabled = |state: SavedLibrary| -> Result<Vec<String>, String> {
+    let disabled = |state: CatalogFixture| -> Result<Vec<String>, String> {
         let view = core_with(state).view();
         let photo = view.photos.first().ok_or("photo")?;
         let choices = view
@@ -425,10 +436,18 @@ fn previews_are_available_for_every_registered_account_and_not_for_unregistered_
 
 #[test]
 fn a_roster_without_an_active_session_still_enables_transfers() {
-    let mut state = SavedLibrary {
+    let core_with = |state| {
+        common::TestCore::catalog_only(TestLibrary {
+            state,
+            model: suwop_core::app::Model {
+                ..suwop_core::app::Model::default()
+            },
+        })
+    };
+    let mut state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     assert!(!core_with(state.clone()).view().can_transfer);
     state.immich_connections = vec![immich('a', "key-a")];

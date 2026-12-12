@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    app::{ConnectionSettings, SavedLibrary, ShellResponse, Suwop, ViewModel},
+    app::{CatalogFixture, ConnectionSettings, Inspection, ShellResponse, TestApp},
     immich::{Session, Version},
 };
 use crux_core::{App, Core};
@@ -31,14 +31,14 @@ fn remap_scope(value: &mut Value) {
         _ => {}
     }
 }
-fn model(shared: bool) -> Result<Model, String> {
+fn model(shared: bool) -> Result<crate::app::TestLibrary, String> {
     let corpus: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/live-journal-wire.json"
     ))
     .map_err(|e| e.to_string())?;
     let mut encoded = corpus["validStates"][0]["library"].clone();
     remap_scope(&mut encoded);
-    let mut state: SavedLibrary = serde_json::from_value(encoded).map_err(|e| e.to_string())?;
+    let mut state: CatalogFixture = serde_json::from_value(encoded).map_err(|e| e.to_string())?;
     if shared {
         add_alias(&mut state)?;
     }
@@ -71,14 +71,18 @@ fn model(shared: bool) -> Result<Model, String> {
         version: session.version.clone(),
     }];
     state.connection = Some(settings);
-    Ok(Model {
+    let model = crate::app::TestLibrary::default();
+    crate::session::seed(&model.catalog, &model.access, &state);
+    Ok(crate::app::TestLibrary {
         state,
-        session: Some(session),
-        ready: true,
-        ..Model::default()
+        model: crate::app::Model {
+            session: Some(session),
+            ready: true,
+            ..model.model
+        },
     })
 }
-fn add_alias(state: &mut SavedLibrary) -> Result<(), String> {
+fn add_alias(state: &mut CatalogFixture) -> Result<(), String> {
     use crate::immich_live_writes::{Alias, Dependency, Edge, Outcome, Role, Selection, Step};
     let batch = &mut state.immich_live_operations[0];
     batch.latest_observations.clear();
@@ -178,7 +182,7 @@ impl Shell {
             other => Err(format!("forbidden paired raster effect: {other:?}")),
         }
     }
-    fn drain<A: App<Event = Event, Effect = Effect, ViewModel = ViewModel>>(
+    fn drain<A: App<Event = Event, Effect = Effect, ViewModel = Inspection>>(
         &mut self,
         core: &Core<A>,
         effects: Vec<Effect>,
@@ -218,7 +222,7 @@ impl Shell {
         }
         Ok(paused)
     }
-    fn run<A: App<Event = Event, Effect = Effect, ViewModel = ViewModel>>(
+    fn run<A: App<Event = Event, Effect = Effect, ViewModel = Inspection>>(
         &mut self,
         core: &Core<A>,
         event: Event,
@@ -227,7 +231,7 @@ impl Shell {
         Ok(())
     }
 }
-fn parent<A: App<Event = Event, Effect = Effect, ViewModel = ViewModel>>(
+fn parent<A: App<Event = Event, Effect = Effect, ViewModel = Inspection>>(
     core: &Core<A>,
     n: u32,
 ) -> Result<AssetKey, String> {
@@ -246,8 +250,8 @@ fn request(key: &AssetKey, n: u32, kind: OrdinarySelectedImageKind) -> Event {
         kind,
     }
 }
-fn ready(shared: bool) -> Result<(Core<Suwop>, Shell), String> {
-    let core = Core::new_with(Suwop, model(shared)?);
+fn ready(shared: bool) -> Result<(Core<TestApp>, Shell), String> {
+    let core = Core::new_with(TestApp, model(shared)?);
     let mut shell = Shell::default();
     shell.run(
         &core,
@@ -382,8 +386,8 @@ fn account_switch_during_read_removes_access_and_late_publication() -> Result<()
     shell.run(
         &core,
         Event::Finished {
-            state: foreign.state,
-            session: foreign.session,
+            ready: true,
+            session: foreign.model.session,
             status: String::new(),
             error: None,
             preview_to_select: None,
@@ -393,7 +397,6 @@ fn account_switch_during_read_removes_access_and_late_publication() -> Result<()
     assert!(core.view().ordinary_live_images.is_empty());
     Ok(())
 }
-/// Same shape as the FFI projection: a private query answered from the live Model.
 type TicketQuery = Arc<Mutex<Option<(PairImageTicket, PairImagePhase)>>>;
 struct Probe {
     query: TicketQuery,
@@ -401,20 +404,20 @@ struct Probe {
 }
 impl App for Probe {
     type Event = Event;
-    type Model = Model;
+    type Model = crate::app::TestLibrary;
     type Effect = Effect;
-    type ViewModel = ViewModel;
-    fn update(&self, event: Event, model: &mut Model) -> Command<Effect, Event> {
-        Suwop.update(event, model)
+    type ViewModel = Inspection;
+    fn update(&self, event: Event, model: &mut crate::app::TestLibrary) -> Command<Effect, Event> {
+        TestApp.update(event, model)
     }
-    fn view(&self, model: &Model) -> ViewModel {
+    fn view(&self, model: &crate::app::TestLibrary) -> Inspection {
         if let Ok(mut query) = self.query.lock()
             && let Some((ticket, phase)) = query.take()
             && let Ok(mut answer) = self.answer.lock()
         {
             *answer = Some(ticket_issued(model, &ticket, phase));
         }
-        Suwop.view(model)
+        TestApp.view(model)
     }
 }
 fn ask(
@@ -544,7 +547,7 @@ fn displayed_paired_parent_can_be_chosen_as_preview_without_operation_authority(
         access: crate::domain::ScanAccess::Full,
         scanned_at: None,
     });
-    let core = Core::new_with(Suwop, state);
+    let core = Core::new_with(TestApp, state);
     let mut shell = Shell::default();
     shell.run(
         &core,

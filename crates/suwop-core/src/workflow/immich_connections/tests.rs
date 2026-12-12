@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    app::{Effect, Event, SavedLibrary, ShellResponse},
+    app::{CatalogFixture, Effect, Event, ShellResponse},
     browser::GalleryDestinationKey,
     domain::{LibrarySnapshot, ScanAccess},
     immich::{HttpResponse, Version},
@@ -17,7 +17,7 @@ fn remote_asset(owner: &str, favorite: bool) -> Value {
     json!({"id":ASSET,"ownerId":owner,"type":"IMAGE","originalFileName":"synthetic.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","isFavorite":favorite,"isOffline":false,"isTrashed":false,"visibility":"timeline","isEdited":false,"isExternal":false})
 }
 
-fn favorite_state() -> Result<SavedLibrary, String> {
+fn favorite_state() -> Result<CatalogFixture, String> {
     let mut state = state();
     let b = entry(OWNER_B, "key-b");
     for (owner, scope) in [
@@ -39,7 +39,7 @@ fn favorite_state() -> Result<SavedLibrary, String> {
     Ok(state)
 }
 
-fn unregistered_catalog_state() -> SavedLibrary {
+fn unregistered_catalog_state() -> CatalogFixture {
     let mut state = state();
     let b = entry(OWNER_B, "key-b");
     state.connection = None;
@@ -96,9 +96,9 @@ fn entry(owner: &str, credential: &str) -> ImmichConnection {
     }
 }
 
-fn state() -> SavedLibrary {
+fn state() -> CatalogFixture {
     let a = entry(OWNER_A, "key-a");
-    SavedLibrary {
+    CatalogFixture {
         schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(a.settings.clone()),
@@ -110,7 +110,7 @@ fn state() -> SavedLibrary {
             scanned_at: Some(1.0),
         }],
         immich_connections: vec![a],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 
@@ -131,8 +131,6 @@ struct Fake {
     apple_assets: Vec<crate::domain::StoredAsset>,
     favorites: BTreeSet<String>,
     listed_owner: Option<&'static str>,
-    persisted: Vec<SavedLibrary>,
-    stored: Option<Value>,
     generation: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
@@ -151,16 +149,6 @@ impl Fake {
                 self.effects.push(format!("remove:{account}"));
                 if self.faults.contains(&Fault::RemoveFails) {
                     Err("keychain unavailable".into())
-                } else {
-                    Ok(Value::Null)
-                }
-            }
-            ShellOperation::ReadState => Ok(self.stored.clone().unwrap_or(Value::Null)),
-            ShellOperation::Persist(state) => {
-                self.persisted.push(state.clone());
-                self.effects.push("persist".into());
-                if self.faults.contains(&Fault::Save) {
-                    Err("save failed".into())
                 } else {
                     Ok(Value::Null)
                 }
@@ -231,20 +219,48 @@ impl Fake {
     }
 }
 
-fn run(
-    state: SavedLibrary,
-    event: Event,
-    fake: &mut Fake,
-) -> Result<super::super::Outcome, String> {
+struct ResultRows {
+    state: CatalogFixture,
+    session: Option<Session>,
+    error: Option<String>,
+}
+fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRows, String> {
     let output = Arc::new(Mutex::new(None));
     let sink = output.clone();
     let generation = fake.generation.clone().unwrap_or_default();
+    let fail_save = fake.faults.contains(&Fault::Save);
+    let store = crate::session::temporary_catalog();
+    let catalog = store.clone();
+    let model = crate::app::Model::with_catalog(catalog.clone());
+    state.install(&model).map_err(|_| "fixture")?;
+    let access = model.access;
+    for s in state.snapshots {
+        access.grant(&s);
+    }
+    for album in &state.albums {
+        access.grant_albums(album);
+    }
+    let grants = access.clone();
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
-        let outcome = super::super::run_guarded(
+        if fail_save {
+            assert!(
+                catalog
+                    .fail_commit(
+                        1,
+                        suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage)
+                    )
+                    .is_ok()
+            );
+        }
+        let outcome = super::super::run_in_library(
             &ctx,
             event,
-            state,
-            None,
+            super::super::Library {
+                ready: true,
+                catalog,
+                session: None,
+                access,
+            },
             Arc::default(),
             BTreeSet::new(),
             generation,
@@ -260,6 +276,17 @@ fn run(
             break;
         }
         for Effect::Io(mut effect) in effects {
+            if let ShellOperation::RemoveCredential { account } = &effect.operation {
+                assert!(
+                    store
+                        .read(|tx| Ok(!tx
+                            .connections::<CatalogFixture>()?
+                            .immich_connections
+                            .iter()
+                            .any(|c| &c.settings.credential_id == account)))
+                        .map_err(|e| e.to_string())?
+                );
+            }
             let result = fake.answer(&effect.operation);
             let response = match result {
                 Ok(value) => ShellResponse {
@@ -276,11 +303,17 @@ fn run(
                 .map_err(|_| "effect resolution failed")?;
         }
     }
-    output
+    let outcome = output
         .lock()
         .map_err(|_| "output lock")?
         .take()
-        .ok_or("workflow did not finish".into())
+        .ok_or("workflow did not finish")?;
+    let state = crate::session::inspect(&store, &grants).map_err(|e| e.to_string())?;
+    Ok(ResultRows {
+        state,
+        error: outcome.error,
+        session: outcome.session,
+    })
 }
 
 fn add(settings: ConnectionSettings, key: &str) -> Event {
@@ -301,7 +334,7 @@ fn configure(id: &str) -> Event {
     }
 }
 
-fn active_credential(output: &super::super::Outcome) -> Option<&str> {
+fn active_credential(output: &ResultRows) -> Option<&str> {
     output
         .state
         .connection
@@ -352,7 +385,7 @@ fn the_first_added_account_becomes_active() -> Result<(), String> {
     assert!(output.error.is_none(), "{:?}", output.error);
     assert_eq!(active_credential(&output), Some("key-a"));
     assert_eq!(output.state.immich_connections.len(), 1);
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -431,10 +464,18 @@ fn activating_a_registered_account_selects_it_and_drops_the_previous_trash() -> 
     )?;
     assert!(output.error.is_none(), "{:?}", output.error);
     assert_eq!(active_credential(&output), Some("key-b"));
-    assert!(output.state.trash.is_none());
+    assert!(
+        output
+            .state
+            .trash
+            .as_ref()
+            .is_none_or(|trash| !trash.verified
+                && trash.items.is_empty()
+                && trash.scope != b.scope)
+    );
     assert_eq!(output.session.map(|s| s.scope), Some(b.scope));
     assert!(!fake.effects.iter().any(|e| e.starts_with("remove:")));
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -503,7 +544,7 @@ fn disconnecting_a_secondary_account_keeps_the_active_one_and_removes_only_its_c
     assert_eq!(output.state.immich_connections.len(), 1);
     assert!(output.state.snapshots.iter().all(|s| s.scope != b.scope));
     assert!(output.state.connection_names.is_empty());
-    assert_eq!(fake.effects, ["persist", "remove:key-b"]);
+    assert_eq!(fake.effects, ["remove:key-b"]);
     Ok(())
 }
 
@@ -528,7 +569,7 @@ fn disconnecting_the_active_account_clears_the_selection() -> Result<(), String>
     );
     assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
     assert!(!fake.effects.iter().any(|e| e == "remove:key-b"));
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -566,19 +607,9 @@ fn explicit_replacement_keeps_other_accounts_and_removes_old_key_only_after_save
             .any(|c| c.scope == b.scope && c.settings.credential_id == "key-b")
     );
     assert_eq!(active_credential(&output), Some("key-c"));
-    let persisted = fake
-        .effects
-        .iter()
-        .position(|e| e == "persist")
-        .ok_or("save missing")?;
-    let removed = fake
-        .effects
-        .iter()
-        .position(|e| e == "remove:key-a")
-        .ok_or("old credential removal missing")?;
-    assert!(persisted < removed);
+    assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
     assert!(!fake.effects.iter().any(|e| e == "remove:key-b"));
-    crate::connections::validate(&output.state)?;
+    crate::connections::validate_roster(&(&output.state).into())?;
     Ok(())
 }
 
@@ -1136,8 +1167,7 @@ fn a_newly_added_account_is_unavailable_until_its_listing_succeeds() -> Result<(
         faults: BTreeSet::from([Fault::ListingB]),
         ..Fake::default()
     };
-    run(state(), add(b.settings, "key-b"), &mut fake)?;
-    let first = fake.persisted.first().ok_or("no save")?;
+    let first = run(state(), add(b.settings, "key-b"), &mut fake)?.state;
     let snapshot = first
         .snapshots
         .iter()
@@ -1145,79 +1175,5 @@ fn a_newly_added_account_is_unavailable_until_its_listing_succeeds() -> Result<(
         .ok_or("placeholder")?;
     assert_eq!(snapshot.access, ScanAccess::Unavailable);
     assert_eq!(snapshot.assets.len(), 0);
-    Ok(())
-}
-
-fn v11_with_immich_connection() -> Result<Value, String> {
-    let mut raw = serde_json::to_value(state()).map_err(|e| e.to_string())?;
-    raw["schemaVersion"] = json!(11);
-    let object = raw.as_object_mut().ok_or("object")?;
-    for field in ["immichConnections", "amazonConnections", "connectionNames"] {
-        object.remove(field);
-    }
-    Ok(raw)
-}
-
-#[test]
-fn initializing_a_v11_catalog_removes_the_detached_immich_credential_once() -> Result<(), String> {
-    let mut fake = Fake {
-        stored: Some(v11_with_immich_connection()?),
-        ..Fake::default()
-    };
-    let output = run(
-        SavedLibrary::default(),
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-        &mut fake,
-    )?;
-    assert!(output.error.is_none(), "{:?}", output.error);
-    assert_eq!(
-        fake.effects.iter().filter(|e| *e == "remove:key-a").count(),
-        1
-    );
-    assert!(output.state.connection.is_none());
-    assert_eq!(output.state.retired_credentials, Vec::<String>::new());
-    let saved = fake.persisted.last().ok_or("no save")?;
-    assert_eq!(saved.retired_credentials, Vec::<String>::new());
-    Ok(())
-}
-
-#[test]
-fn a_failed_credential_removal_never_blocks_initialize() -> Result<(), String> {
-    let mut fake = Fake {
-        stored: Some(v11_with_immich_connection()?),
-        faults: BTreeSet::from([Fault::RemoveFails]),
-        ..Fake::default()
-    };
-    let output = run(
-        SavedLibrary::default(),
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-        &mut fake,
-    )?;
-    assert!(output.error.is_none(), "{:?}", output.error);
-    assert!(fake.effects.iter().any(|e| e == "remove:key-a"));
-    assert_eq!(output.state.retired_credentials, Vec::<String>::new());
-    Ok(())
-}
-
-#[test]
-fn a_retired_credential_that_is_registered_again_is_kept() -> Result<(), String> {
-    let mut raw = serde_json::to_value(state()).map_err(|e| e.to_string())?;
-    raw["retiredCredentials"] = json!(["key-a"]);
-    let mut fake = Fake {
-        stored: Some(raw),
-        ..Fake::default()
-    };
-    run(
-        SavedLibrary::default(),
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-        &mut fake,
-    )?;
-    assert!(!fake.effects.iter().any(|e| e.starts_with("remove:")));
     Ok(())
 }

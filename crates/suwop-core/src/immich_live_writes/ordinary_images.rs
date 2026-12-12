@@ -93,7 +93,7 @@ struct Work {
     proof: VerifiedPair,
     access: Option<PairImageAccess>,
     publishing: bool,
-    related: Vec<(AssetKey, String)>,
+    related: Arc<suwop_catalog::session::Rows>,
 }
 #[derive(Debug, Clone)]
 pub struct Completion {
@@ -146,6 +146,7 @@ pub fn ticket_issued(model: &Model, ticket: &PairImageTicket, phase: PairImagePh
         && same_ticket(&work.ticket, ticket)
         && current(model, work, &super::ordinary::Evaluation::new(model))
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn pending(model: &Model) -> Vec<PairImagePending> {
     let evaluation = super::ordinary::Evaluation::new(model);
     model
@@ -162,6 +163,7 @@ pub(crate) fn pending(model: &Model) -> Vec<PairImagePending> {
         })
         .collect()
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn images(model: &Model) -> Vec<PairImageAccess> {
     let evaluation = super::ordinary::Evaluation::new(model);
     model
@@ -283,7 +285,9 @@ fn request(
         return Command::done();
     }
     let cleanup = retire(model, superseded);
-    let related = ordinary_runtime::image_related_proofs(model, &ticket.presentation);
+    let Some(related) = ordinary_runtime::image_related_proofs(model, &ticket.presentation) else {
+        return cleanup;
+    };
     let owner = Arc::new(());
     model.ordinary_live_images.active.insert(
         ticket.owner_id.clone(),

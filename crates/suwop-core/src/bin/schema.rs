@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use std::io::Write;
 use suwop_core::{
-    app::{Event, SavedLibrary, ShellFailure, ShellOperation, ViewModel},
+    app::{Event, ShellFailure, ShellOperation, ShellView},
     domain::{AppleFacts, AppleImportPlan, TransferBundle},
     immich::{HttpRequest, HttpResponse},
     workflow::HashResult,
@@ -9,6 +9,13 @@ use suwop_core::{
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct Protocol {
+    locked_page: suwop_core::immich_locked::LockedPage,
+    anchor_reply: suwop_core::query::AnchorReply,
+    viewer_anchor: suwop_core::query::ViewerAnchor,
+    album_member_key: suwop_core::query::AlbumMemberKey,
+    album_members: suwop_core::query::AlbumMembers,
+    collection_row: suwop_core::query::CollectionRow,
+    collection_page: suwop_core::query::CollectionPage,
     photo_detail: suwop_core::query::PhotoDetail,
     photo_info: suwop_core::query::PhotoInfo,
     viewer_page: suwop_core::query::ViewerPage,
@@ -114,9 +121,10 @@ struct Protocol {
     apple_visibility_apply: suwop_core::apple_visibility::AppleVisibilityApply,
     apple_visibility_prompt: suwop_core::apple_visibility::AppleVisibilityPrompt,
     apple_visibility_result: suwop_core::apple_visibility::AppleVisibilityResult,
-    state: SavedLibrary,
-    view: ViewModel,
-    presentation_invalidations: suwop_core::presentation::PresentationInvalidations,
+    view: ShellView,
+    snapshot: suwop_core::domain::LibrarySnapshot,
+    photo: suwop_core::domain::UnifiedPhoto,
+    transfer_target: suwop_core::query::TransferTarget,
     apple: AppleFacts,
     import: AppleImportPlan,
     bundle: TransferBundle,

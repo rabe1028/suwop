@@ -38,7 +38,7 @@ private func clipboardInput(_ request: EffectRequest, asset: StoredAsset, adjust
     )
 }
 
-@Test func copyChoicesAndPasteConfirmationUseRustRecipesAcrossTheRealABI() throws {
+@Test func copyChoicesAndPasteConfirmationUseRustRecipesAcrossTheRealABI() async throws {
     let abi = try EditingABI()
     let source = editingAsset()
     try abi.initialize(source)
@@ -54,20 +54,17 @@ private func clipboardInput(_ request: EffectRequest, asset: StoredAsset, adjust
         value: .from(clipboardInput(open, asset: source, adjusted: true)),
         type: "appleEditClose"
     )
-    let persist = try abi.next(close, value: .null, type: "persist")
-    let clipboard = try #require(persist.effect["Io"]?.data).decode(SavedLibrary.self).editClipboard
+    let cleanup = try abi.next(close, value: .null, type: "cleanup")
+    #expect(try abi.resolve(cleanup, value: .null).isEmpty)
+    let clipboard = try abi.bridge.call(2).decode(ShellView.self).editClipboard
     #expect(clipboard?.options.adjustments == true && clipboard?.options.filter == false && clipboard?.options
         .geometry == false)
     #expect(clipboard?.transform.color.exposure == 120)
-    let cleanup = try abi.next(persist, value: .null, type: "cleanup")
-    #expect(try abi.resolve(cleanup, value: .null).isEmpty)
     var target = source
     target.key.assetID = "target"
     let scan = try abi.event("refresh", data: ["permission": .bool(false), "now": .number(0)])
     let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [source, target], access: .full)
-    let scanned = try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: abi.resolve)
-    #expect(scanned.effect["Io"]?.type == "persist")
-    #expect(try abi.resolve(scanned, value: .null).isEmpty)
+    try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: abi.resolve)
     let paste = try abi.event("pastePhotoEdits", data: ["keys": .from([target.key]), "id": .string(clipboardID)])
     let before = try abi.next(paste, value: .string("/tmp/paste-edits"), type: "appleExport")
     let beforeDirectory = try #require(before.effect["Io"]?.data?["directory"].string)
@@ -87,7 +84,10 @@ private func clipboardInput(_ request: EffectRequest, asset: StoredAsset, adjust
     #expect(prompt.options.adjustments && !prompt.options.filter && !prompt.options.geometry)
     let cancelled = try abi.next(confirm, value: .bool(false), type: "cleanup")
     #expect(try abi.resolve(cancelled, value: .null).isEmpty)
-    let view = try abi.bridge.call(2).decode(ViewModel.self)
-    #expect(view.error == nil && view.state.pendingEditPastes.isEmpty)
-    #expect(view.state.snapshots.first?.assets.allSatisfy { $0.revision == "before" } == true)
+    let view = try abi.bridge.call(2).decode(ShellView.self)
+    #expect(view.error == nil)
+    #expect(try await abi.bridge.query.journalPage(.init(family: .editPaste, limit: 10)).isEmpty)
+    for key in [source.key, target.key] {
+        #expect(try abi.bridge.query.ordinaryAsset(key)?.revision == "before")
+    }
 }

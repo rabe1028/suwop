@@ -2,7 +2,7 @@ use super::{JournalChange, Runtime};
 use crate::{
     amazon::{Connection, UploadRecord, UploadRecordPhase},
     app::{Event, ShellOperation, io},
-    domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess},
+    domain::{AssetKey, Provider},
     provider::{AmazonBackend, CatalogListing, ListRequest, ListResult},
     transport::OrdinarySessionGuard,
 };
@@ -23,7 +23,7 @@ impl Runtime<'_> {
                 Box::pin(async move { self.add_amazon_connection(&credential_id, now).await })
             }
             Event::ActivateAmazonConnection { scope } => {
-                Box::pin(async move { self.activate_amazon_connection(&scope).await })
+                Box::pin(async move { self.activate_amazon_connection(&scope) })
             }
             Event::DisconnectAmazonConnection { scope } => {
                 Box::pin(async move { self.disconnect_amazon_connection(&scope).await })
@@ -58,7 +58,7 @@ impl Runtime<'_> {
     /// never uses it as authority for a different account.
     pub(super) fn amazon_connection_for_scope(&self, scope: &str) -> Result<&Connection, String> {
         let mut matching = self
-            .state
+            .roster
             .amazon_connections
             .iter()
             .filter(|c| c.scope == scope);
@@ -72,7 +72,7 @@ impl Runtime<'_> {
     }
 
     fn amazon_scopes(&self) -> BTreeSet<String> {
-        self.state
+        self.roster
             .amazon_connections
             .iter()
             .map(|c| c.scope.clone())
@@ -154,7 +154,7 @@ impl Runtime<'_> {
             return Err(error);
         }
         if self
-            .state
+            .roster
             .amazon_connections
             .iter()
             .any(|saved| saved.credential_id == credential_id && saved.scope != connection.scope)
@@ -166,30 +166,30 @@ impl Runtime<'_> {
                 .await;
             return Err("再接続するAmazon Photosのアカウントが違います。元のアカウントでログインしてください。".into());
         }
-        let old = self.state.clone();
+        let old = self.roster.clone();
         let scope = connection.scope.clone();
-        if replace_active && let Some(active) = &old.amazon_connection {
-            self.forget_amazon_connection(&active.scope);
+        let active = self
+            .roster
+            .amazon_connection
+            .as_ref()
+            .map(|c| c.scope.clone());
+        let previous_accounts = self.roster.amazon_connections.clone();
+        if replace_active && let Some(previous) = &active {
+            self.forget_amazon_connection(previous);
         }
-        self.state.amazon_connections.retain(|c| c.scope != scope);
-        self.state.amazon_connections.push(connection.clone());
-        if replace_active
-            || old
-                .amazon_connection
-                .as_ref()
-                .is_none_or(|active| active.scope == scope)
-        {
-            self.state.amazon_connection = Some(connection);
+        self.roster.amazon_connections.retain(|c| c.scope != scope);
+        self.roster.amazon_connections.push(connection.clone());
+        if replace_active || active.as_ref().is_none_or(|previous| previous == &scope) {
+            self.roster.amazon_connection = Some(connection);
         }
-        self.state.schema_version = crate::immich_live_writes::CURRENT_SCHEMA_VERSION;
         self.invalidate_amazon_scope(&scope);
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Amazon)) {
+            self.roster = old;
             // A failed response can follow a committed save. Preserve both
             // credentials so a restart can use whichever settings are durable.
             return Err(error);
         }
-        for previous in old.amazon_connections {
+        for previous in previous_accounts {
             self.discard_provisional_amazon_credential(&previous.credential_id)
                 .await;
         }
@@ -197,38 +197,24 @@ impl Runtime<'_> {
         if warning.is_err() {
             self.invalidate_amazon_scope(&scope);
         }
-        self.persist().await?;
         if let Some(warning) = warning? {
             return Err(warning);
         }
         Ok("Amazon Photosに接続しました。".into())
     }
 
-    pub(super) async fn activate_amazon_connection(
-        &mut self,
-        scope: &str,
-    ) -> Result<String, String> {
+    pub(super) fn activate_amazon_connection(&mut self, scope: &str) -> Result<String, String> {
         let connection = self.amazon_connection_for_scope(scope)?.clone();
-        let old = self.state.clone();
-        self.state.amazon_connection = Some(connection);
-        if let Err(error) = self.persist().await {
-            self.state = old;
-            return Err(error);
-        }
+        self.roster.amazon_connection = Some(connection);
+        self.save_roster()?;
         Ok("Amazon Photosの操作先を切り替えました。".into())
     }
 
     fn forget_amazon_connection(&mut self, scope: &str) {
-        self.state.amazon_connections.retain(|c| c.scope != scope);
-        self.state
+        self.roster.amazon_connections.retain(|c| c.scope != scope);
+        self.roster
             .connection_names
             .retain(|entry| entry.key.provider != Provider::Amazon || entry.key.scope != scope);
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
-        self.state
-            .albums
-            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
     }
 
     /// A connected account without a current inventory is Unavailable, never
@@ -240,35 +226,17 @@ impl Runtime<'_> {
     }
 
     fn invalidate_amazon_scope(&mut self, scope: &str) {
-        let mut found = false;
-        for snapshot in self
-            .state
-            .snapshots
-            .iter_mut()
-            .filter(|s| s.provider == Provider::Amazon && s.scope == scope)
-        {
-            snapshot.access = ScanAccess::Unavailable;
-            found = true;
-        }
-        if !found {
-            self.state.snapshots.push(LibrarySnapshot {
-                provider: Provider::Amazon,
-                scope: scope.into(),
-                assets: vec![],
-                access: ScanAccess::Unavailable,
-                scanned_at: None,
-            });
-        }
+        self.access.invalidate_scope(Provider::Amazon, scope);
     }
 
     /// Remove a login reference that was never durably adopted. A credential
     /// still referenced by any account is never removed.
     async fn discard_provisional_amazon_credential(&self, credential_id: &str) {
         if self
-            .state
+            .roster
             .amazon_connections
             .iter()
-            .chain(self.state.amazon_connection.iter())
+            .chain(self.roster.amazon_connection.iter())
             .any(|c| c.credential_id == credential_id)
         {
             return;
@@ -284,7 +252,7 @@ impl Runtime<'_> {
 
     pub(super) async fn disconnect_amazon(&mut self) -> Result<String, String> {
         let scope = self
-            .state
+            .roster
             .amazon_connection
             .as_ref()
             .ok_or("Amazon Photosに接続してください。")?
@@ -298,18 +266,18 @@ impl Runtime<'_> {
         scope: &str,
     ) -> Result<String, String> {
         let connection = self.amazon_connection_for_scope(scope)?.clone();
-        let old = self.state.clone();
+        let old = self.roster.clone();
         self.forget_amazon_connection(scope);
         if self
-            .state
+            .roster
             .amazon_connection
             .as_ref()
             .is_some_and(|c| c.scope == scope)
         {
-            self.state.amazon_connection = None;
+            self.roster.amazon_connection = None;
         }
-        if let Err(error) = self.persist().await {
-            self.state = old;
+        if let Err(error) = self.save_accounts(Some(crate::domain::Provider::Amazon)) {
+            self.roster = old;
             return Err(error);
         }
         self.discard_provisional_amazon_credential(&connection.credential_id)
@@ -317,8 +285,6 @@ impl Runtime<'_> {
         Ok("Amazon Photosの接続を解除しました。転送履歴は保持しています。".into())
     }
 
-    /// Records are only placed in the workflow state; publication belongs to the
-    /// caller's final result (for `Refresh`, after its generation admission).
     /// Each account fails independently; a failure never erases another inventory.
     /// `Ok(Some(_))` reports Limited partial catalogs at the unofficial page cap.
     pub(super) async fn refresh_amazon(&mut self, now: f64) -> Result<Option<String>, String> {
@@ -358,10 +324,7 @@ impl Runtime<'_> {
         };
         let (mut snapshot, warning) = listing.into_snapshot();
         self.preserve_original_fingerprints(&mut snapshot.assets);
-        self.state
-            .snapshots
-            .retain(|s| s.provider != Provider::Amazon || s.scope != scope);
-        self.state.snapshots.push(snapshot);
+        self.replace(&snapshot, now)?;
         Ok(warning)
     }
 
@@ -413,60 +376,71 @@ impl Runtime<'_> {
     /// changes a receipt phase or grants Move/deletion authority.
     pub(super) async fn resolve_amazon_uploads(&mut self, id: &str) -> Result<String, String> {
         let scope = self
-            .state
+            .roster
             .amazon_connection
             .as_ref()
             .ok_or("Amazon Photosに接続してください。")?
             .scope
             .clone();
         self.workspace(id).await?;
-        let unresolved: Vec<_> = self
-            .state
-            .amazon_uploads
-            .iter()
-            .filter(|r| r.scope == scope && r.phase() != UploadRecordPhase::Verified)
-            .cloned()
-            .collect();
-        for (index, saved) in unresolved.into_iter().enumerate() {
-            let node_id = if let Some(node_id) = &saved.node_id {
-                node_id.clone()
-            } else {
-                let node_id = self.find_uploaded_node(&saved).await?;
-                self.persist_stage(JournalChange::AmazonCreated {
-                    record: saved.clone(),
-                    node_id: node_id.clone(),
-                })
-                .await?;
-                node_id
-            };
-            let created = UploadRecord {
-                node_id: Some(node_id.clone()),
-                ..saved
-            };
-            // Bind the exact journaled destination. Current owner, generation,
-            // protection and denial still apply to it; drift keeps the fence.
-            let key = AssetKey {
-                provider: Provider::Amazon,
-                scope: scope.clone(),
-                asset_id: node_id,
-            };
-            let keys = std::slice::from_ref(&key);
-            self.check_keys(keys)?;
-            let connection = self.amazon_session(
-                keys,
-                crate::transport::OrdinaryContentPurpose::DestinationReadback,
-            )?;
-            let node = connection.node(self.ctx, &key.asset_id).await?;
-            let path = format!("{}/amazon-{index}", self.directory("reconcile")?);
-            let hash = connection.download(self.ctx, &node, &path).await?;
-            if hash.signature != created.signature || hash.md5 != created.md5 {
-                return Err(
-                    "Amazon Photosの原本と転送記録が一致しません。元の原本は残します。".into(),
-                );
+        let mut after = None;
+        let mut index = 0;
+        loop {
+            let page = self
+                .catalog
+                .read(|tx| tx.journal_page::<UploadRecord>(after, 128))
+                .map_err(|_| crate::journal_store::ERROR)?;
+            if page.is_empty() {
+                break;
             }
-            self.check_keys(keys)?;
-            self.persist_stage(JournalChange::AmazonVerified(created))
-                .await?;
+            for (ordinal, row) in page {
+                after = Some(ordinal);
+                let saved = row.value;
+                if saved.scope != scope || saved.phase() == UploadRecordPhase::Verified {
+                    continue;
+                }
+                self.revisions = crate::journal_store::Revisions::default();
+                self.revisions.record(&saved, row.rev);
+                self.records.amazon_uploads = vec![saved.clone()];
+                let node_id = if let Some(node_id) = &saved.node_id {
+                    node_id.clone()
+                } else {
+                    let node_id = self.find_uploaded_node(&saved).await?;
+                    self.persist_stage(JournalChange::AmazonCreated {
+                        record: saved.clone(),
+                        node_id: node_id.clone(),
+                    })?;
+                    node_id
+                };
+                let created = UploadRecord {
+                    node_id: Some(node_id.clone()),
+                    ..saved
+                };
+                // Bind the exact journaled destination. Current owner, generation,
+                // protection and denial still apply to it; drift keeps the fence.
+                let key = AssetKey {
+                    provider: Provider::Amazon,
+                    scope: scope.clone(),
+                    asset_id: node_id,
+                };
+                let keys = std::slice::from_ref(&key);
+                self.check_keys(keys)?;
+                let connection = self.amazon_session(
+                    keys,
+                    crate::transport::OrdinaryContentPurpose::DestinationReadback,
+                )?;
+                let node = connection.node(self.ctx, &key.asset_id).await?;
+                let path = format!("{}/amazon-{index}", self.directory("reconcile")?);
+                let hash = connection.download(self.ctx, &node, &path).await?;
+                if hash.signature != created.signature || hash.md5 != created.md5 {
+                    return Err(
+                        "Amazon Photosの原本と転送記録が一致しません。元の原本は残します。".into(),
+                    );
+                }
+                self.check_keys(keys)?;
+                self.persist_stage(JournalChange::AmazonVerified(created))?;
+                index += 1;
+            }
         }
         Ok(
             "Amazon Photosのアップロード結果を再取得して照合しました。書込みの再送はしていません。"

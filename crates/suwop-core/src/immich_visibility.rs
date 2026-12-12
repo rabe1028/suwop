@@ -4,7 +4,7 @@ use crate::{
     domain::AssetKey,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+
 pub(crate) mod durable;
 mod selected_observation;
 pub use durable::DurableOperationModel;
@@ -164,7 +164,7 @@ pub struct ImmichVisibilityAuthorization {
 }
 #[derive(Debug, Default)]
 pub struct ImmichVisibilityModel {
-    pub denied: BTreeSet<AssetKey>,
+    pub denied: crate::journal_store::SessionFences,
 }
 #[must_use]
 pub fn view(model: &Model) -> ImmichVisibilityView {
@@ -186,13 +186,12 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
         scene_id: authorized.as_ref().map(|c| c.scene_id.clone()),
         history: authorized.as_ref().map(|c| {
             model
-                .state
-                .immich_visibility_operations
+                .recent::<crate::immich_visibility::ImmichVisibilityOperation>()
                 .iter()
                 .filter(|o| {
                     o.kind == ImmichVisibilityOperationKind::LockedTransition
                         && o.scope == c.scope()
-                        && !model.state.protected_entries.iter().any(|e| e.key == o.key)
+                        && !model.protected(&o.key)
                         && !model.protection.denied.contains(&o.key)
                 })
                 .map(|o| ImmichVisibilitySummary {
@@ -213,24 +212,37 @@ pub fn view(model: &Model) -> ImmichVisibilityView {
     }
 }
 #[must_use]
-pub fn actions(model: &Model) -> Vec<ImmichVisibilityActionHint> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn actions(model: &crate::app::TestLibrary) -> Vec<ImmichVisibilityActionHint> {
     let ordinary = crate::protection::ordinary_state_view(model);
     let public = crate::privacy::PublishedLibrary::from_canonical(&ordinary);
     actions_for_public(model, &ordinary, &public)
 }
 
+pub(crate) fn write_availability(model: &Model) -> Option<ImmichVisibilityWriteAvailability> {
+    if !durable_state_available(model) {
+        return None;
+    }
+    let v = &model.session.as_ref()?.version;
+    Some(if crate::immich_locked::write_supported(model) {
+        ImmichVisibilityWriteAvailability::Supported
+    } else if (v.major, v.minor, v.patch) == (3, 3, 3)
+        && !crate::immich_locked::write_checked(model)
+    {
+        ImmichVisibilityWriteAvailability::VerificationRequired
+    } else {
+        ImmichVisibilityWriteAvailability::Unsupported
+    })
+}
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions_for_public(
     model: &Model,
-    ordinary: &crate::app::SavedLibrary,
+    ordinary: &crate::app::CatalogFixture,
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<ImmichVisibilityActionHint> {
     let access = crate::privacy::ContentAccess::new(ordinary);
-    let available = durable_state_available(model);
-    let supported = crate::immich_locked::write_supported(model);
+    let available = write_availability(model);
     let session = model.session.as_ref();
-    let verification = session
-        .is_some_and(|s| (s.version.major, s.version.minor, s.version.patch) == (3, 3, 3))
-        && !crate::immich_locked::write_checked(model);
     public
         .snapshots
         .iter()
@@ -241,20 +253,11 @@ pub(crate) fn actions_for_public(
         .map(|asset| {
             let mut action = hint(asset, false);
             let current_scope = session.is_some_and(|s| s.scope == asset.key.scope);
-            if !available || !current_scope {
+            if let Some(availability) = available.filter(|_| current_scope) {
+                gate_write_hint(&mut action, availability);
+            } else {
                 unavailable_write_hint(&mut action);
-                return action;
             }
-            gate_write_hint(
-                &mut action,
-                if supported {
-                    ImmichVisibilityWriteAvailability::Supported
-                } else if verification {
-                    ImmichVisibilityWriteAvailability::VerificationRequired
-                } else {
-                    ImmichVisibilityWriteAvailability::Unsupported
-                },
-            );
             action
         })
         .collect()
@@ -377,8 +380,9 @@ pub fn validate_operation(operation: &ImmichVisibilityOperation) -> Result<(), S
     }
     Ok(())
 }
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
-pub fn fences(state: &crate::app::SavedLibrary, key: &AssetKey) -> bool {
+pub fn fences(state: &crate::app::CatalogFixture, key: &AssetKey) -> bool {
     if crate::immich_live_writes::fences(state, key) {
         return true;
     }
@@ -447,6 +451,7 @@ fn linked_parent_parts(
     }
     Some((parent, motion))
 }
+#[cfg(any(test, feature = "test-support"))]
 fn operation_witness(
     asset: &crate::domain::StoredAsset,
     kind: ImmichVisibilityOperationKind,
@@ -476,6 +481,7 @@ fn linked_identity_digest(key: &AssetKey, checksum: &str, child: &str) -> String
         .unwrap_or_default(),
     ))
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn asset_witness(asset: &crate::domain::StoredAsset) -> Option<String> {
     use crate::domain::ResourceRole;
     let originals = asset.originals().collect::<Vec<_>>();
@@ -680,7 +686,6 @@ pub struct VisibilityCompletion {
     pub(crate) recovery_proof: Option<Box<crate::immich_archive::RecoveryProof>>,
     pub(crate) projection: Option<Box<VerifiedVisibilityProjection>>,
     pub(crate) selected_projection: Option<Box<VerifiedSelectedProjection>>,
-    pub(crate) state: crate::app::SavedLibrary,
     pub(crate) uncertain: bool,
     pub(crate) status: String,
 }
@@ -723,14 +728,13 @@ pub(crate) fn update(
                 return Some(Command::done());
             };
             let Some(operation) = model
-                .state
-                .immich_visibility_operations
+                .record::<crate::immich_visibility::ImmichVisibilityOperation>(&record_id)
                 .iter()
                 .find(|o| {
                     o.id == record_id
                         && o.kind == ImmichVisibilityOperationKind::LockedTransition
                         && o.scope == capability.scope()
-                        && !model.state.protected_entries.iter().any(|e| e.key == o.key)
+                        && !model.protected(&o.key)
                         && !model.protection.denied.contains(&o.key)
                 })
                 .cloned()
@@ -741,9 +745,13 @@ pub(crate) fn update(
             crate::immich_locked::clear_visibility_key_image(model, &operation.key);
             let cleanup = crate::immich_locked::video::stop_for_key(model, &operation.key);
             model.busy = true;
-            let before = model.state.clone();
+            let Ok((journal, before)) = workflow::Journal::open(model, &operation.key) else {
+                model.busy = false;
+                return Some(cleanup);
+            };
+
             Some(cleanup.and(Command::new(move |ctx| async move {
-                let result = inspect(&ctx, before, capability.into(), operation).await;
+                let result = inspect(journal, &ctx, before, capability.into(), operation).await;
                 ctx.send_event(Event::ImmichVisibilityFinished { result });
             })))
         }
@@ -784,10 +792,18 @@ fn prepared(
         abandon_prepared(model);
         return Command::done();
     }
-    model
+    let Ok((journal, before)) = workflow::Journal::open(model, &prepared.operation.key) else {
+        abandon_prepared(model);
+        return Command::done();
+    };
+    if !model
         .immich_visibility
         .denied
-        .insert(prepared.operation.key.clone());
+        .insert(prepared.operation.key.clone())
+    {
+        abandon_prepared(model);
+        return Command::done();
+    }
     crate::immich_locked::remove_visibility_entry(model, &prepared.operation.key);
     let (pending, video_cleanup) =
         if prepared.operation.kind == ImmichVisibilityOperationKind::LockedTransition {
@@ -799,11 +815,12 @@ fn prepared(
     // Ordinary and PIN writes both require this exact physical-key JOIN.
     let (live_pending, live_cleanup) =
         crate::immich_locked::live::quiesce_visibility(model, &prepared.operation.key);
-    let before = model.state.clone();
+
     video_cleanup
         .and(live_cleanup)
         .and(Command::new(move |ctx| async move {
-            let result = apply_quiesced(&ctx, before, prepared, pending, live_pending).await;
+            let result =
+                apply_quiesced(journal, &ctx, before, prepared, pending, live_pending).await;
             ctx.send_event(Event::ImmichVisibilityFinished { result });
         }))
 }
@@ -820,18 +837,16 @@ fn preparation_failed(model: &mut Model, message: String) {
 }
 
 pub(crate) fn durable_state_available(model: &Model) -> bool {
-    model.ready
-        && model.state.schema_version == crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-        && !model.write_gate().blocks(Gate::VisibilityMutation)
+    model.ready && !model.write_gate().blocks(Gate::VisibilityMutation)
 }
 
 pub(crate) fn mutation_key_available(model: &Model, key: &AssetKey, scope: &str) -> bool {
     key.scope == scope
         && key.provider == crate::domain::Provider::Immich
-        && !crate::immich_live_writes::fences(&model.state, key)
-        && !model.state.protected_entries.iter().any(|e| e.key == *key)
+        && !model.fenced(key, &[suwop_catalog::fences::FenceKind::LiveHeld])
+        && !model.protected(key)
         && !model.protection.denied.contains(key)
-        && !model.state.immich_visibility_operations.iter().any(|o| {
+        && !model.visibility(key).iter().any(|o| {
             o.key == *key
                 && (o.selected_observation.is_some()
                     || o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
@@ -855,8 +870,7 @@ pub(crate) fn capture_authority(
         || !mutation_key_available(model, key, capability.scope())
         || crate::apple_visibility::valid_operation_id(operation_id).is_err()
         || model
-            .state
-            .immich_visibility_operations
+            .record::<crate::immich_visibility::ImmichVisibilityOperation>(operation_id)
             .iter()
             .any(|o| o.id == operation_id)
         || model.immich_durable.used_ids.contains(operation_id) != reserved
@@ -994,12 +1008,16 @@ mod stack_hints {
 
 fn finish(
     model: &mut Model,
-    mut result: VisibilityCompletion,
+    result: VisibilityCompletion,
 ) -> crux_core::Command<crate::app::Effect, crate::app::Event> {
-    if model.changed_during_work {
-        crate::app::invalidate_apple(&mut result.state);
+    model
+        .access
+        .revoke_albums(Some(crate::domain::Provider::Immich), None);
+    if !result.uncertain {
+        let _ = model
+            .access
+            .revoke(&model.catalog, Some(crate::domain::Provider::Immich));
     }
-    model.state = result.state;
     model.busy = false;
     model.set_persistence_uncertain(PersistenceUncertainty::ImmichVisibility, result.uncertain);
     let ordinary = model.immich_archive.working;
@@ -1079,7 +1097,6 @@ mod prepared_cleanup_tests {
                 selected_projection: None,
                 recovery_proof: None,
                 projection: None,
-                state: crate::app::SavedLibrary::default(),
                 uncertain: false,
                 status: "PIN result".into(),
             },
@@ -1158,7 +1175,7 @@ mod media_policy_tests {
         locked.outcome = crate::apple_visibility::VisibilityOutcome::Unknown;
         locked.observation = None;
         let key = fresh.asset.key.clone();
-        let state = crate::app::SavedLibrary {
+        let state = crate::app::CatalogFixture {
             snapshots: vec![crate::domain::LibrarySnapshot {
                 provider: crate::domain::Provider::Immich,
                 scope: "scope".into(),
@@ -1167,7 +1184,7 @@ mod media_policy_tests {
                 assets: vec![fresh.asset],
             }],
             immich_visibility_operations: vec![ordinary, locked],
-            ..crate::app::SavedLibrary::default()
+            ..crate::app::CatalogFixture::default()
         };
         assert!(fences(&state, &key));
         Ok(())
@@ -1271,7 +1288,7 @@ mod selected_parent_tests {
         let fresh = ordinary_facts(&raw(), "scope", "owner")?;
         let operation: ImmichVisibilityOperation = serde_json::from_value(json!({"kind":"ordinaryArchive","id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","scope":"scope","key":fresh.key,"witnessDigest":fresh.witness,"from":"timeline","to":"archive","outcome":"applied","observation":"archive"})).map_err(|e| e.to_string())?;
         let key = fresh.asset.key.clone();
-        let mut state = crate::app::SavedLibrary {
+        let mut state = crate::app::CatalogFixture {
             snapshots: vec![crate::domain::LibrarySnapshot {
                 provider: crate::domain::Provider::Immich,
                 scope: "scope".into(),
@@ -1280,7 +1297,7 @@ mod selected_parent_tests {
                 assets: vec![fresh.asset],
             }],
             immich_visibility_operations: vec![operation.clone()],
-            ..crate::app::SavedLibrary::default()
+            ..crate::app::CatalogFixture::default()
         };
         assert!(!fences(&state, &key));
         state.immich_visibility_operations[0].kind =

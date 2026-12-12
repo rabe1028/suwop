@@ -13,8 +13,10 @@ use crate::{
 use crux_core::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::BTreeMap;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -30,9 +32,9 @@ const NATIVE_UNCERTAIN: &str =
 #[derive(Debug, Default)]
 pub struct State {
     epoch: Arc<AtomicU64>,
-    proofs: BTreeMap<AssetKey, VerifiedPair>,
+    proofs: ordinary::Proofs,
     work: Option<Work>,
-    used: BTreeSet<String>,
+    used: suwop_catalog::session::Rows,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -48,6 +50,7 @@ enum Phase {
 #[derive(Debug)]
 struct Work {
     owner: Arc<()>,
+    #[cfg(any(test, feature = "test-support"))]
     parent_key: Option<AssetKey>,
     request_id: String,
     phase: Phase,
@@ -65,7 +68,7 @@ pub struct Completion {
 }
 #[derive(Debug, Clone)]
 enum Stage {
-    Refreshed(Result<Vec<VerifiedPair>, String>),
+    Refreshed(Result<Arc<ordinary::Proofs>, String>),
     Acquired(Acquired),
     Played(Result<(), String>),
     Cleaned(Result<(), String>),
@@ -82,6 +85,7 @@ struct Original {
     hash: HashResult,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -123,6 +127,7 @@ pub(crate) fn progress(model: &Model) -> Option<OrdinaryLiveReadProgress> {
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions(model: &Model) -> Vec<OrdinaryLivePairAction> {
     let evaluation = ordinary::Evaluation::new(model);
     let mut rows = BTreeMap::new();
@@ -169,7 +174,6 @@ pub(crate) fn image_proof(model: &Model, parent: &AssetKey) -> Option<VerifiedPa
         .proofs
         .get(parent)
         .filter(|p| p.current(model))
-        .cloned()
 }
 
 pub(crate) fn has_image_proof(
@@ -190,29 +194,46 @@ pub(crate) fn has_image_proof(
 pub(crate) fn image_related_proofs(
     model: &Model,
     selected: &PairPresentation,
-) -> Vec<(AssetKey, String)> {
-    presentations(model)
-        .into_iter()
-        .filter(|p| {
-            p.generation == selected.generation
-                && [p.parent_key.clone(), p.motion_key.clone()]
-                    .iter()
-                    .any(|key| key == &selected.parent_key || key == &selected.motion_key)
-        })
-        .map(|p| (p.parent_key, p.proof_id))
-        .collect()
-}
-/// A failed read-only witness revokes display proofs, never journal history or write authority.
-pub(crate) fn invalidate_image_proofs(model: &mut Model, captured: &[(AssetKey, String)]) {
-    for (key, id) in captured {
-        if model
-            .ordinary_live
-            .proofs
-            .get(key)
-            .and_then(|p| p.presentation(model))
-            .is_some_and(|p| p.proof_id == *id)
+) -> Option<Arc<suwop_catalog::session::Rows>> {
+    let evaluation = ordinary::Evaluation::new(model);
+    let rows = Arc::new(suwop_catalog::session::Rows::default());
+    for p in model
+        .ordinary_live
+        .proofs
+        .values()
+        .filter_map(|p| p.presentation_with(&evaluation))
+    {
+        if p.generation == selected.generation
+            && [&p.parent_key, &p.motion_key]
+                .into_iter()
+                .any(|key| key == &selected.parent_key || key == &selected.motion_key)
         {
-            model.ordinary_live.proofs.remove(key);
+            rows.put(&p.proof_id, &(&p.parent_key, &p.proof_id)).ok()?;
+        }
+    }
+    Some(rows)
+}
+pub(crate) fn invalidate_image_proofs(model: &mut Model, captured: &suwop_catalog::session::Rows) {
+    let mut after = 0;
+    loop {
+        let Ok(page) = captured.page::<(AssetKey, String)>(after) else {
+            model.ordinary_live.proofs.clear();
+            return;
+        };
+        if page.is_empty() {
+            return;
+        }
+        for (cursor, (key, id)) in page {
+            after = cursor;
+            if model
+                .ordinary_live
+                .proofs
+                .get(&key)
+                .and_then(|p| p.presentation(model))
+                .is_some_and(|p| p.proof_id == id)
+            {
+                model.ordinary_live.proofs.remove(&key);
+            }
         }
     }
 }
@@ -226,6 +247,7 @@ pub(crate) fn presentations(model: &Model) -> Vec<PairPresentation> {
         .filter_map(|p| p.presentation_with(&evaluation))
         .collect()
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn assets(model: &Model) -> Vec<StoredAsset> {
     let evaluation = ordinary::Evaluation::new(model);
     model
@@ -356,6 +378,7 @@ fn refresh(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effec
     let owner = Arc::new(());
     model.ordinary_live.work = Some(Work {
         owner: owner.clone(),
+        #[cfg(any(test, feature = "test-support"))]
         parent_key: Some(parent.clone()),
         request_id: request.into(),
         phase: Phase::Refreshing,
@@ -370,7 +393,11 @@ fn refresh(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effec
         publish(
             &ctx,
             owner,
-            Stage::Refreshed(result.map(|proof| vec![proof])),
+            Stage::Refreshed(result.map(|proof| {
+                let mut rows = ordinary::Proofs::default();
+                rows.push(proof);
+                Arc::new(rows)
+            })),
         );
     })
 }
@@ -381,17 +408,31 @@ fn refresh_all(model: &mut Model, request: &str) -> Command<Effect, Event> {
     let Some(session) = model.session.as_ref() else {
         return fail(model);
     };
-    let parents: Vec<_> = model
-        .state
-        .immich_live_operations
-        .iter()
-        .filter(|batch| {
-            batch.intent.scope == session.scope && batch.intent.owner_id == session.user_id
+    let parents = suwop_catalog::session::Rows::default();
+    if model
+        .catalog
+        .read(|tx| {
+            let mut after = None;
+            loop {
+                let page = tx.journal_page::<super::Batch>(after, 128)?;
+                if page.is_empty() {
+                    return Ok(());
+                }
+                for (id, row) in page {
+                    after = Some(id);
+                    let intent = row.value.intent;
+                    if intent.scope == session.scope && intent.owner_id == session.user_id {
+                        for s in intent.selections {
+                            parents.put(&s.parent.asset_id, &s.parent)?;
+                        }
+                    }
+                }
+            }
         })
-        .flat_map(|batch| batch.intent.selections.iter().map(|s| s.parent.clone()))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+        .is_err()
+    {
+        return fail(model);
+    }
     let epoch = model
         .ordinary_live
         .epoch
@@ -405,6 +446,7 @@ fn refresh_all(model: &mut Model, request: &str) -> Command<Effect, Event> {
     let owner = Arc::new(());
     model.ordinary_live.work = Some(Work {
         owner: owner.clone(),
+        #[cfg(any(test, feature = "test-support"))]
         parent_key: None,
         request_id: request.into(),
         phase: Phase::Refreshing,
@@ -415,20 +457,28 @@ fn refresh_all(model: &mut Model, request: &str) -> Command<Effect, Event> {
         stopped: false,
     });
     Command::new(move |ctx| async move {
-        let mut proofs = Vec::new();
-        // All current-account candidates are visited, with one request in flight
-        // and one shared immutable catalog origin. A cancelled cursor stops here.
-        for parent in parents {
-            if source.valid().is_err() {
+        let mut proofs = ordinary::Proofs::default();
+        let mut cursor = 0;
+        while source.valid().is_ok() {
+            let Ok(page) = parents.page::<AssetKey>(cursor) else {
+                return publish(&ctx, owner, Stage::Refreshed(Err(ERROR.into())));
+            };
+            if page.is_empty() {
                 break;
             }
-            if let Ok(request) = source.request(&parent)
-                && let Ok(proof) = ordinary::fetch(&ctx, request).await
-            {
-                proofs.push(proof);
+            for (id, parent) in page {
+                cursor = id;
+                if source.valid().is_err() {
+                    break;
+                }
+                if let Ok(request) = source.request(&parent)
+                    && let Ok(proof) = ordinary::fetch(&ctx, request).await
+                {
+                    proofs.push(proof);
+                }
             }
         }
-        publish(&ctx, owner, Stage::Refreshed(Ok(proofs)));
+        publish(&ctx, owner, Stage::Refreshed(Ok(Arc::new(proofs))));
     })
 }
 
@@ -441,7 +491,6 @@ fn play(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effect, 
         .proofs
         .get(parent)
         .filter(|p| p.current(model))
-        .cloned()
     else {
         return fail(model);
     };
@@ -477,6 +526,7 @@ fn play(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effect, 
     let asset = asset.clone();
     model.ordinary_live.work = Some(Work {
         owner: owner.clone(),
+        #[cfg(any(test, feature = "test-support"))]
         parent_key: Some(parent.clone()),
         request_id: request.into(),
         phase: Phase::Acquiring,
@@ -641,17 +691,13 @@ fn complete(model: &mut Model, completion: Completion) -> Command<Effect, Event>
             match result {
                 Ok(proofs) => {
                     let evaluation = ordinary::Evaluation::new(model);
-                    let admitted: Vec<_> = proofs
-                        .into_iter()
-                        .filter_map(|proof| {
-                            proof
-                                .presentation_with(&evaluation)
-                                .map(|p| (p.parent_key, proof))
-                        })
-                        .collect();
-                    for (parent, proof) in admitted {
-                        model.ordinary_live.proofs.insert(parent, proof);
+                    let mut admitted = ordinary::Proofs::default();
+                    for proof in proofs.values() {
+                        if proof.presentation_with(&evaluation).is_some() {
+                            admitted.push(proof);
+                        }
                     }
+                    model.ordinary_live.proofs = admitted;
                     model.error = None;
                 }
                 _ => {

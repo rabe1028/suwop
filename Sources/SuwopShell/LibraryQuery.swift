@@ -9,11 +9,18 @@ public protocol WindowReading: Sendable {
 }
 
 public final class LibraryQuery: WindowReading {
-    private let handle: UInt64
+    let handle: UInt64
     private let queue = OperationQueue()
     private let workers = DispatchQueue(label: "jp.rabe1028.suwop.query", qos: .userInitiated, attributes: .concurrent)
 
-    public init(root: URL) throws {
+    private let ownsHandle: Bool
+
+    public convenience init(root: URL) throws {
+        try self.init(root: root, ownsHandle: true)
+    }
+
+    init(root: URL, ownsHandle: Bool) throws {
+        self.ownsHandle = ownsHandle
         handle = root.path.withCString { suwop_open($0) }
         guard handle != 0 else { throw SuwopError("写真一覧を開けません。") }
         queue.maxConcurrentOperationCount = 3
@@ -21,7 +28,11 @@ public final class LibraryQuery: WindowReading {
         queue.qualityOfService = .userInitiated
     }
 
-    deinit { suwop_drop(handle) }
+    deinit {
+        if ownsHandle {
+            suwop_drop(handle)
+        }
+    }
 
     private struct Reply<Value: Decodable>: Decodable {
         let value: Value?
@@ -39,19 +50,23 @@ public final class LibraryQuery: WindowReading {
     private func read<Value: Decodable & Sendable>(
         _ kind: UInt32, _ input: some Encodable & Sendable
     ) async throws -> Value {
-        try await submit { handle in
-            let data = try Wire.encoder().encode(input)
-            var length = 0
-            let output = data.withUnsafeBytes { bytes in
-                suwop_query(handle, kind, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &length)
-            }
-            guard let output else { throw SuwopError("写真一覧を取得できません。") }
-            defer { suwop_query_free(output, length) }
-            guard length <= 256 * 1024 else { throw SuwopError("写真一覧を取得できません。") }
-            let reply = try Wire.decoder().decode(Reply<Value>.self, from: Data(bytes: output, count: length))
-            guard let value = reply.value else { throw SuwopError("写真一覧を取得できません。") }
-            return value
+        try await submit { [self] _ in try readNow(kind, input) }
+    }
+
+    func readNow<Value: Decodable & Sendable>(
+        _ kind: UInt32, _ input: some Encodable & Sendable
+    ) throws -> Value {
+        let data = try Wire.encoder().encode(input)
+        var length = 0
+        let output = data.withUnsafeBytes { bytes in
+            suwop_query(handle, kind, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &length)
         }
+        guard let output else { throw SuwopError("写真一覧を取得できません。") }
+        defer { suwop_query_free(output, length) }
+        guard length <= 256 * 1024 else { throw SuwopError("写真一覧を取得できません。") }
+        let reply = try Wire.decoder().decode(Reply<Value>.self, from: Data(bytes: output, count: length))
+        guard let value = reply.value else { throw SuwopError("写真一覧を取得できません。") }
+        return value
     }
 
     public func layout(_ request: GalleryLayout) async throws -> WindowLayout {
@@ -144,6 +159,18 @@ public final class LibraryQuery: WindowReading {
 
     public func assetRecord(_ request: AssetRecord) async throws -> AssetReply {
         try await read(23, request)
+    }
+
+    public func collectionPage(_ request: CollectionPage) async throws -> [CollectionRow] {
+        try await read(24, request)
+    }
+
+    public func albumMembers(_ request: AlbumMembers) async throws -> [AlbumMemberKey] {
+        try await read(25, request)
+    }
+
+    public func viewerAnchor(_ request: ViewerAnchor) async throws -> AnchorReply {
+        try await read(26, request)
     }
 
     public func fixtureCommand(_ action: UInt32, input: String) async throws -> Int64 {

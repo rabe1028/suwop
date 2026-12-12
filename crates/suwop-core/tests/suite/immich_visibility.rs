@@ -1,12 +1,12 @@
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::staged_image::{
     StagedImageAuthority, StagedImageAuthorityKind, StagedImageReleaseScope, StagedImageTicket,
 };
 use suwop_core::{
     app::{
-        ConnectionSettings, Effect, Event, Model, PersistenceUncertainty, SavedLibrary,
-        ShellOperation, ShellResponse, Suwop,
+        CatalogFixture, ConnectionSettings, Effect, Event, PersistenceUncertainty, ShellOperation,
+        ShellResponse, TestApp, TestLibrary,
     },
     domain::{AssetKey, Provider},
     immich::{Session, Version},
@@ -20,27 +20,27 @@ const OWNER: &str = "44444444-4444-4444-8444-444444444444";
 fn asset() -> Value {
     json!({"id":ASSET,"ownerId":OWNER,"type":"IMAGE","originalFileName":"PRIVATE-LOCKED.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"revision1","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"timeline","isExternal":false,"livePhotoVideoId":null,"stack":null})
 }
-fn core(protected: bool) -> Core<Suwop> {
+fn core(protected: bool) -> TestCore {
     core_operations(protected, vec![])
 }
 fn core_operations(
     protected: bool,
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
-) -> Core<Suwop> {
+) -> TestCore {
     core_denials(protected, operations, std::collections::BTreeSet::new())
 }
 fn core_denials(
     protected: bool,
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
     denied: std::collections::BTreeSet<AssetKey>,
-) -> Core<Suwop> {
-    Core::new_with(Suwop, model_denials(protected, operations, denied))
+) -> TestCore {
+    TestCore::new_with(TestApp, model_denials(protected, operations, denied))
 }
 fn model_denials(
     protected: bool,
     operations: Vec<suwop_core::immich_visibility::ImmichVisibilityOperation>,
     denied: std::collections::BTreeSet<AssetKey>,
-) -> Model {
+) -> TestLibrary {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -54,7 +54,7 @@ fn model_denials(
             patch: 4,
         },
     };
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         immich_visibility_operations: operations,
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
@@ -84,15 +84,17 @@ fn model_denials(
         } else {
             vec![]
         },
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let mut model = Model {
+    let model = TestLibrary {
         state,
-        session: Some(session),
-        ready: true,
-        ..Model::default()
+        model: suwop_core::app::Model {
+            session: Some(session),
+            ready: true,
+            ..suwop_core::app::Model::default()
+        },
     };
-    model.protection.denied = denied;
+    model.protection.denied.extend(denied);
     model
 }
 fn open(id: &str) -> Event {
@@ -182,20 +184,15 @@ impl Shell {
             Ok(Value::Null)
         }
     }
-    fn persist_response(&mut self, state: &SavedLibrary) -> Result<Value, String> {
-        self.persist_calls += 1;
-        let raw = serde_json::to_value(state).map_err(|_| "encode")?;
-        if self.fail_persist == Some(self.persist_calls) {
-            if self.persist_after_failure {
-                self.disk = Some(raw);
-            }
-            return Err("persistence unavailable".into());
-        }
-        self.disk = Some(raw);
-        Ok(Value::Null)
-    }
     fn respond(&mut self, op: &ShellOperation) -> Result<Value, String> {
         match op {
+            ShellOperation::AppleScan { scope, .. } => serde_json::to_value(
+                super::fixtures::full_snapshot(Provider::Apple, scope.clone(), 1.0),
+            )
+            .map_err(|_| "scan".into()),
+            ShellOperation::AppleAlbums { scope } => {
+                Ok(json!({"provider":"apple","scope":scope,"albums":[],"access":"full"}))
+            }
             ShellOperation::CapturePrivateMediaKey { key, .. } => {
                 self.captures.push(key.clone());
                 Ok(Value::Null)
@@ -226,14 +223,6 @@ impl Shell {
                 assert!([GRANT, NEXT].contains(&prompt.grant_id.as_str()));
                 assert_eq!(prompt.scene_id, SCENE);
                 Ok(json!(self.confirmed))
-            }
-            ShellOperation::Persist(state) => self.persist_response(state),
-            ShellOperation::ReadState => {
-                if self.read_fail {
-                    Err("unavailable".into())
-                } else {
-                    self.disk.clone().ok_or_else(|| "missing".into())
-                }
             }
             ShellOperation::InspectImmichLockedMediaStorage {
                 inspection:
@@ -357,6 +346,16 @@ impl Shell {
                 self.ordinary_reads += 1;
                 Ok(json!({"status":403,"body":null}))
             }
+            request
+                if request.headers.contains_key("x-api-key") && self.ordinary_asset.is_some() =>
+            {
+                let path = request
+                    .url
+                    .strip_prefix("https://fixture.example/api/")
+                    .ok_or("ordinary endpoint")?;
+                let body = self.ordinary_page(path, request)?;
+                Ok(json!({"status":200,"body":body}))
+            }
             request => self.http(request),
         }
     }
@@ -379,6 +378,28 @@ impl Shell {
             .versions
             .pop_front()
             .unwrap_or_else(|| json!({"major":3,"minor":3,"patch":3,"prerelease":null})))
+    }
+    fn ordinary_page(
+        &self,
+        path: &str,
+        request: &suwop_core::immich::HttpRequest,
+    ) -> Result<Value, String> {
+        let album = json!({"id":NEXT,"albumName":"Trip","ownerId":OWNER});
+        let body = match path {
+            "albums" => json!([album]),
+            _ if path == format!("albums/{NEXT}") => album,
+            "search/metadata" => {
+                let removed = self.writes > 0
+                    && request
+                        .body
+                        .as_ref()
+                        .is_some_and(|b| b["filter"]["albumIds"].is_object());
+                let items = if removed { vec![] } else { vec![asset()] };
+                json!({"assets":{"items":items,"nextCursor":null}})
+            }
+            _ => return Err("unexpected ordinary request".into()),
+        };
+        Ok(body)
     }
     fn http(&mut self, request: &suwop_core::immich::HttpRequest) -> Result<Value, String> {
         let path = request
@@ -501,7 +522,28 @@ impl Shell {
         }
         Ok(a)
     }
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, c: &TestCore, event: Event) -> Result<(), String> {
+        if let Some(n) = self.fail_persist.filter(|n| *n > self.persist_calls) {
+            if self.read_fail && self.persist_after_failure {
+                suwop_catalog::fixture::lose_settlement(
+                    &c.catalog,
+                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    n - self.persist_calls,
+                );
+            } else if !self.persist_after_failure {
+                let e = suwop_catalog::StoreError::Storage;
+                suwop_catalog::fixture::fail_journal(
+                    &c.catalog,
+                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    n - self.persist_calls,
+                    if self.read_fail {
+                        suwop_catalog::CommitError::Unknown(e)
+                    } else {
+                        suwop_catalog::CommitError::Rejected(e)
+                    },
+                );
+            }
+        }
         if matches!(event, Event::OpenImmichLocked { .. }) {
             self.drain(
                 c,
@@ -512,11 +554,30 @@ impl Shell {
                 }),
             )?;
         }
-        self.drain(c, c.process_event(event))
+        self.drain(c, c.process_event(event))?;
+        if self.fail_persist == Some(self.persist_calls + 1) && self.read_fail {
+            self.persist_calls += 1;
+        }
+        Ok(())
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
-        while !effects.is_empty() {
+    fn drain(&mut self, c: &TestCore, mut effects: Vec<Effect>) -> Result<(), String> {
+        loop {
+            for snapshot in c.commits() {
+                self.persist_calls += 1;
+                self.disk = Some(serde_json::to_value(snapshot).map_err(|e| e.to_string())?);
+            }
+            if effects.is_empty() {
+                break;
+            }
             let Effect::Io(mut request) = effects.remove(0);
+            if let ShellOperation::Http(http) = &request.operation
+                && http.method == "PUT"
+                && http.url.ends_with("/assets")
+            {
+                c.require_stage::<suwop_core::immich_visibility::ImmichVisibilityOperation>(|r| {
+                    r.outcome == suwop_core::apple_visibility::VisibilityOutcome::Unknown
+                });
+            }
             let response = match self.respond(&request.operation) {
                 Ok(value) => ShellResponse {
                     value: Some(value),
@@ -560,7 +621,7 @@ fn inspect() -> Event {
         scene_id: SCENE.into(),
     }
 }
-fn opened(protected: bool) -> Result<(Core<Suwop>, Shell), String> {
+fn opened(protected: bool) -> Result<(TestCore, Shell), String> {
     let c = core(protected);
     let mut shell = Shell {
         confirmed: true,
@@ -587,7 +648,7 @@ fn archive_and_pin_visibility_offers_survive_busy_but_dispatch_is_refused() -> R
         access: ScanAccess::Full,
         scanned_at: None,
     }];
-    let c = Core::new_with(Suwop, model);
+    let c = TestCore::new_with(TestApp, model);
     let mut shell = Shell::default();
     shell.run(&c, open(GRANT))?;
     activate_archive(&mut shell, &c)?;
@@ -664,7 +725,7 @@ fn pin_lock_offer_matches_prepare_under_each_uncertainty() -> Result<(), String>
             scanned_at: None,
         }];
         model.set_persistence_uncertain(reason, true);
-        let c = Core::new_with(Suwop, model);
+        let c = TestCore::new_with(TestApp, model);
         let hint = &c.view().immich_visibility_actions[0];
         assert_eq!(
             hint.write_availability,
@@ -708,7 +769,7 @@ fn pin_restore_offers_match_prepare_under_each_uncertainty() -> Result<(), Strin
         for destination in [ImmichVisibility::Timeline, ImmichVisibility::Archive] {
             let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
             model.set_persistence_uncertain(reason, true);
-            let c = Core::new_with(Suwop, model);
+            let c = TestCore::new_with(TestApp, model);
             Shell {
                 visibility: Some("locked".into()),
                 pages: Some([locked_page()].into()),
@@ -760,7 +821,7 @@ fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() 
         if let Some(other) = other {
             model.set_persistence_uncertain(other, true);
         }
-        let c = Core::new_with(Suwop, model);
+        let c = TestCore::new_with(TestApp, model);
         Shell::default().run(&c, open(GRANT))?;
         let view = c.view().immich_visibility_view;
         assert!(view.persistence_uncertain);
@@ -769,10 +830,64 @@ fn pin_visibility_recovery_offer_matches_dispatch_with_each_other_uncertainty() 
             grant_id: GRANT.into(),
             scene_id: SCENE.into(),
         });
-        assert_eq!(effects.is_empty(), denied, "{other:?}");
+        assert!(effects.is_empty());
+        assert_eq!(
+            c.view().immich_visibility_view.persistence_uncertain,
+            denied,
+            "{other:?}"
+        );
     }
     Ok(())
 }
+#[test]
+fn album_membership_needs_verification_after_unlock() -> Result<(), String> {
+    use suwop_core::{domain::ScanAccess, immich_visibility::ImmichVisibility};
+    let mut model = model_denials(false, vec![], std::collections::BTreeSet::new());
+    model.session.as_mut().ok_or("session")?.version = Version {
+        major: 3,
+        minor: 3,
+        patch: 3,
+    };
+    let c = TestCore::new_with(TestApp, model);
+    let mut shell = Shell {
+        confirmed: true,
+        ordinary_asset: Some(asset()),
+        ..Shell::default()
+    };
+    let scan = || Event::Refresh {
+        permission: false,
+        now: 1_800_000_000.0,
+    };
+    shell.run(&c, scan())?;
+    shell.run(&c, Event::RefreshAlbums)?;
+    let album = || {
+        c.view()
+            .albums
+            .into_iter()
+            .find(|a| a.album.key.album_id == NEXT)
+            .ok_or("album")
+    };
+    assert_eq!(album()?.album.members, [key()]);
+    shell.run(&c, open(GRANT))?;
+    shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
+    shell.pages = Some([locked_page()].into());
+    shell.run(&c, open(NEXT))?;
+    let mut restore = prepare(NEXT, ImmichVisibility::Timeline);
+    if let Event::PrepareImmichVisibility { grant_id, .. } = &mut restore {
+        *grant_id = NEXT.into();
+    }
+    shell.run(&c, restore)?;
+    assert_eq!(shell.writes, 2);
+    shell.run(&c, scan())?;
+    assert!(c.view().ordinary_content_keys.contains(&key()));
+    assert_eq!(album()?.album.members, [] as [AssetKey; 0]);
+    assert_eq!(album()?.access, ScanAccess::Unavailable);
+    shell.run(&c, Event::RefreshAlbums)?;
+    assert_eq!(album()?.access, ScanAccess::Full);
+    assert_eq!(album()?.album.members, [] as [AssetKey; 0]);
+    Ok(())
+}
+
 #[test]
 fn durable_unknown_precedes_one_write_and_anonymous_history() -> Result<(), String> {
     use suwop_core::immich_visibility::{AlbumMembershipObservation, ImmichVisibility};
@@ -810,7 +925,7 @@ fn lost_response_blocks_new_uuid_until_explicit_inspection() -> Result<(), Strin
     let disk = shell.disk.as_ref().ok_or("disk")?;
     assert_eq!(disk["immichVisibilityOperations"][0]["outcome"], "unknown");
     assert!(disk["immichVisibilityOperations"][0]["observation"].is_null());
-    let state: suwop_core::app::SavedLibrary =
+    let state: suwop_core::app::CatalogFixture =
         serde_json::from_value(disk.clone()).map_err(|_| "decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     shell.run(&c, prepare(NEXT, ImmichVisibility::Locked))?;
@@ -820,7 +935,7 @@ fn lost_response_blocks_new_uuid_until_explicit_inspection() -> Result<(), Strin
         shell.disk.as_ref().ok_or("disk")?["immichVisibilityOperations"][0]["observation"],
         "timeline"
     );
-    let state: suwop_core::app::SavedLibrary =
+    let state: suwop_core::app::CatalogFixture =
         serde_json::from_value(shell.disk.as_ref().ok_or("disk")?.clone()).map_err(|_| "decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     shell.write_fault = WriteFault::None;
@@ -888,6 +1003,35 @@ fn ambiguous_initial_persist_fences_every_ordinary_mutation_until_recovery() -> 
     Ok(())
 }
 #[test]
+fn visibility_history_ends_entirely_before_or_after_the_verified_unlock()
+-> Result<(), Box<dyn std::error::Error>> {
+    use suwop_core::immich_visibility::{ImmichVisibility, ImmichVisibilityOperation};
+    for landed in [false, true] {
+        let (c, mut shell) = opened(false)?;
+        shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
+        shell.fail_persist = Some(shell.persist_calls + 3);
+        shell.read_fail = landed;
+        shell.persist_after_failure = landed;
+        shell.run(&c, prepare(NEXT, ImmichVisibility::Archive))?;
+        assert_eq!(shell.writes, 2);
+        let rows = c
+            .catalog
+            .read(|tx| tx.journal_page::<ImmichVisibilityOperation>(None, 10))?;
+        assert_eq!(rows.len(), 2);
+        let observations = rows
+            .iter()
+            .map(|(_, r)| r.value.observation)
+            .collect::<Vec<_>>();
+        if landed {
+            assert_eq!(observations, [Some(ImmichVisibility::Archive); 2]);
+        } else {
+            assert_eq!(observations, [Some(ImmichVisibility::Locked), None]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn lock_unlock_cycle_updates_all_history_without_releasing_stale_scan() -> Result<(), String> {
     use suwop_core::immich_visibility::ImmichVisibility;
     let (c, mut shell) = opened(false)?;
@@ -901,7 +1045,7 @@ fn lock_unlock_cycle_updates_all_history_without_releasing_stale_scan() -> Resul
     {
         assert_eq!(record["observation"], "archive");
     }
-    let state: SavedLibrary = serde_json::from_value(disk.clone()).map_err(|_| "decode")?;
+    let state: CatalogFixture = serde_json::from_value(disk.clone()).map_err(|_| "decode")?;
     assert!(suwop_core::immich_visibility::fences(&state, &key()));
     Ok(())
 }
@@ -914,7 +1058,7 @@ fn explicit_unlocked_observation_requires_matching_fresh_full_scan() -> Result<(
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
     shell.visibility = Some("timeline".into());
     shell.run(&c, inspect())?;
-    let mut state: SavedLibrary =
+    let mut state: CatalogFixture =
         serde_json::from_value(shell.disk.ok_or("disk")?).map_err(|_| "decode")?;
     let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
     let mut record = native.record(&key().scope, None, None);
@@ -943,12 +1087,14 @@ fn explicit_unlocked_observation_requires_matching_fresh_full_scan() -> Result<(
             permissions: suwop_core::albums::AlbumPermissions::default(),
         }],
     }];
-    let projection = Core::new_with(
-        Suwop,
-        Model {
+    let projection = TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state: state.clone(),
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(
@@ -1033,11 +1179,10 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    let state = suwop_core::workflow::migrate(raw.clone())?;
+    let state = suwop_core::v6::migrate(raw.clone())?;
     assert_eq!(
         state.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1048,7 +1193,7 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
         .as_array_mut()
         .ok_or("records")?
         .push(record);
-    assert!(suwop_core::workflow::migrate(raw).is_err());
+    assert!(suwop_core::v6::migrate(raw).is_err());
     Ok(())
 }
 #[test]
@@ -1135,7 +1280,7 @@ fn private_receipts_and_exact_remote_content_disappear_but_same_hash_apple_remai
     use suwop_core::immich_visibility::ImmichVisibility;
     let (c, mut shell) = opened(false)?;
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
-    let mut state: SavedLibrary =
+    let mut state: CatalogFixture =
         serde_json::from_value(shell.disk.ok_or("disk")?).map_err(|_| "state")?;
     let native: suwop_core::immich::Asset = serde_json::from_value(asset()).map_err(|_| "asset")?;
     let remote = native.record(&key().scope, None, None);
@@ -1181,12 +1326,14 @@ fn private_receipts_and_exact_remote_content_disappear_but_same_hash_apple_remai
     independent.id = "public-receipt".into();
     independent.source = vec![apple];
     state.receipts = vec![mixed, independent];
-    let c = Core::new_with(
-        Suwop,
-        Model {
+    let c = TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let view = c.view();
@@ -1209,7 +1356,7 @@ fn later_app_protection_hides_pin_history_and_blocks_inspection() -> Result<(), 
     use suwop_core::immich_visibility::ImmichVisibility;
     let (c, mut shell) = opened(false)?;
     shell.run(&c, prepare(OP, ImmichVisibility::Locked))?;
-    let state: SavedLibrary =
+    let state: CatalogFixture =
         serde_json::from_value(shell.disk.ok_or("disk")?).map_err(|_| "state")?;
     let c = core_operations(true, state.immich_visibility_operations);
     let mut shell = Shell::default();
@@ -1253,7 +1400,7 @@ fn queued_read_cannot_renew_origin_generation_or_start_a_following_write() -> Re
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
         let result = session.favorite(&ctx, ASSET, true).await;
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),
@@ -1316,7 +1463,7 @@ fn acknowledged_mutation_response_survives_generation_change_for_cleanup() -> Re
             )
             .await;
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),
@@ -1466,11 +1613,14 @@ fn public_content_revision_has_no_same_key_set_aba() {
         atomic::{AtomicU64, Ordering},
     };
     let generation = Arc::new(AtomicU64::new(0));
-    let c = Core::new_with(
-        Suwop,
-        Model {
-            ordinary_generation: generation.clone(),
-            ..Model::default()
+    let c = TestCore::new_with(
+        TestApp,
+        TestLibrary {
+            state: suwop_core::app::CatalogFixture::default(),
+            model: suwop_core::app::Model {
+                ordinary_generation: generation.clone(),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let first = c.view();
@@ -1496,6 +1646,9 @@ fn submitted_put_close_and_late_success_preserve_unknown_without_replay() -> Res
     let mut submitted = None;
     while !effects.is_empty() {
         let Effect::Io(mut request) = effects.remove(0);
+        for row in c.commits() {
+            shell.disk = Some(serde_json::to_value(row).map_err(|e| e.to_string())?);
+        }
         let value = shell.respond(&request.operation)?;
         if matches!(&request.operation,ShellOperation::Http(http) if http.method=="PUT" && http.url.ends_with("/assets"))
         {
@@ -1659,7 +1812,7 @@ fn same_session_refresh_recovers_known_unsubmitted_failure_but_not_unknown() -> 
         ..Shell::default()
     };
     shell.run(&c, open(GRANT))?;
-    let before = SavedLibrary {
+    let before = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -1680,7 +1833,7 @@ fn same_session_refresh_recovers_known_unsubmitted_failure_but_not_unknown() -> 
                 patch: 4,
             },
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     shell.disk = Some(serde_json::to_value(before).map_err(|_| "before")?);
     shell.fail_persist = Some(1);
@@ -1942,13 +2095,13 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
             };
             let mut operations = vec![operation];
             if restart {
-                let persisted = SavedLibrary {
+                let persisted = CatalogFixture {
                     schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                     immich_visibility_operations: operations,
-                    ..SavedLibrary::default()
+                    ..CatalogFixture::default()
                 };
                 let raw = serde_json::to_value(persisted).map_err(|e| e.to_string())?;
-                let loaded = suwop_core::workflow::migrate(raw)?;
+                let loaded = suwop_core::v6::migrate(raw)?;
                 assert!(suwop_core::immich_visibility::fences(&loaded, &key()));
                 operations = loaded.immich_visibility_operations;
             }
@@ -2010,7 +2163,7 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
     Ok(())
 }
 
-fn activate_archive(shell: &mut Shell, core: &Core<Suwop>) -> Result<(), String> {
+fn activate_archive(shell: &mut Shell, core: &TestCore) -> Result<(), String> {
     shell.run(
         core,
         Event::SceneChanged {
@@ -2028,7 +2181,7 @@ fn activate_archive(shell: &mut Shell, core: &Core<Suwop>) -> Result<(), String>
 }
 
 fn drain_until(
-    core: &Core<Suwop>,
+    core: &TestCore,
     shell: &mut Shell,
     mut effects: Vec<Effect>,
     stop: fn(&ShellOperation) -> bool,
@@ -2065,7 +2218,7 @@ fn locked_raster_read(op: &ShellOperation) -> bool {
     )
 }
 fn assert_pending_read_still_publishes(
-    c: &Core<Suwop>,
+    c: &TestCore,
     shell: &mut Shell,
     held: Effect,
 ) -> Result<(), String> {
@@ -2148,7 +2301,7 @@ fn check_ordinary_prepared_preserves_other_key(pending: bool) -> Result<(), Stri
             operation_id: OP.into(),
             scene_id: SCENE.into(),
         }),
-        |op| matches!(op, ShellOperation::Persist(_)),
+        |op| matches!(op,ShellOperation::Http(r) if r.method=="PUT"),
     )?;
     let view = c.view();
     assert!(view.busy);
@@ -2241,3 +2394,28 @@ mod private_media_capture;
 
 #[path = "immich_live_writes/live_placement.rs"]
 mod live_placement;
+
+#[test]
+fn locked_visibility_uses_the_catalog_when_the_projection_is_empty() -> Result<(), String> {
+    let c = TestCore::catalog_only(model_denials(
+        false,
+        vec![],
+        std::collections::BTreeSet::new(),
+    ));
+    let mut shell = Shell {
+        confirmed: true,
+        ..Shell::default()
+    };
+    shell.run(&c, open(GRANT))?;
+    shell.run(
+        &c,
+        prepare(OP, suwop_core::immich_visibility::ImmichVisibility::Locked),
+    )?;
+    assert!(
+        c.catalog
+            .read(|tx| tx.journal::<suwop_core::immich_visibility::ImmichVisibilityOperation>(OP))
+            .map_err(|_| "record")?
+            .is_some()
+    );
+    Ok(())
+}

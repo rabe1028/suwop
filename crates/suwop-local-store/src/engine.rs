@@ -2,7 +2,7 @@
 use crate::{Result, Store, error, jobs::normalized, worker::STEP_FAILURE};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::fs::File;
-use suwop_catalog::model::StoredAsset;
+
 use suwop_core::analysis::{AnalysisBudget, SimilarityHit};
 
 #[derive(Debug)]
@@ -274,12 +274,11 @@ impl Store {
         }
         let mut hits = Vec::with_capacity(best.len());
         for (distance, job) in best {
-            let asset: Option<String> = tx.query_row("SELECT a.json FROM jobs j JOIN assets a ON a.id=j.asset AND a.revision=j.revision JOIN shards s ON s.id=j.shard WHERE j.id=?1 AND j.state='done' AND s.state='ready'",[job],|r|r.get(0)).optional().map_err(error)?;
-            if let Some(asset) = asset {
-                let asset: StoredAsset = serde_json::from_str(&asset).map_err(error)?;
+            let asset: Option<(String,String)> = tx.query_row("SELECT k.json,a.revision FROM jobs j JOIN assets a ON a.id=j.asset AND a.revision=j.revision JOIN analysis_asset_keys k ON k.id=a.id JOIN shards s ON s.id=j.shard WHERE j.id=?1 AND j.state='done' AND s.state='ready'",[job],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
+            if let Some((key_json, revision)) = asset {
                 hits.push(SimilarityHit {
-                    asset: asset.key,
-                    revision: asset.revision,
+                    asset: serde_json::from_str(&key_json).map_err(error)?,
+                    revision,
                     distance,
                 });
             }

@@ -12,13 +12,16 @@ RUNS=1
 SELF_DRIVEN=0
 WINDOWED=0
 MAC=0
+SCHEME=SuwopGalleryPerformance
+HOST=SuwopGalleryPerformanceHost
 SIZES=(10000 100000)
 usage() {
-    echo 'Usage: gallery-performance.sh [--windowed|--mac-window] [--device UDID] [--catalog PATH] [--runs N] [10000|100000]' >&2
+    echo 'Usage: gallery-performance.sh [--windowed|--mac-window|--core] [--device UDID] [--catalog PATH] [--runs N] [10000|100000]' >&2
     exit 2
 }
 while (( $# )); do
     case "$1" in
+        --core) SCHEME=SuwopCorePerformanceHost; HOST=$SCHEME ;;
         --mac-window) MAC=1; WINDOWED=1 ;;
         --windowed) WINDOWED=1; SELF_DRIVEN=1 ;;
         --device) DEVICE=${2:?Missing device}; SELF_DRIVEN=1; shift ;;
@@ -29,6 +32,9 @@ while (( $# )); do
     esac
     shift
 done
+if [[ "$SCHEME" == SuwopCorePerformanceHost ]]; then
+    [[ -n "$DEVICE" && "$WINDOWED" == 0 && -z "$CATALOG" && "${#SIZES[@]}" == 2 && "$RUNS" == 1 ]] || usage
+fi
 [[ "$MAC" == 0 || -z "$DEVICE" ]] || usage
 [[ "$WINDOWED" == 0 || -z "$CATALOG" ]] || usage
 [[ "$RUNS" =~ ^[1-9][0-9]*$ ]] || usage
@@ -155,7 +161,7 @@ if [[ -z "$DEVICE" ]]; then
     DESTINATION="platform=iOS Simulator,id=$UDID"
 fi
 ARGS=(
-    -project Suwop.xcodeproj -scheme SuwopGalleryPerformance -configuration Release
+    -project Suwop.xcodeproj -scheme "$SCHEME" -configuration Release
     -destination "$DESTINATION" -derivedDataPath "$ARTIFACTS/build"
     -clonedSourcePackagesDirPath "$ARTIFACTS/build/SourcePackages" -disableAutomaticPackageResolution
     CODE_SIGNING_ALLOWED=NO
@@ -168,7 +174,7 @@ xcodebuild "${ARGS[@]}" -showBuildSettings -json > "$ARTIFACTS/build-settings.js
 if [[ "$SELF_DRIVEN" == 1 ]]; then
     stage build xcodebuild "${ARGS[@]}" build
     BUNDLE=jp.rabe1028.suwop.gallery-performance
-    APP="$ARTIFACTS/build/Build/Products/Release-$SDK/SuwopGalleryPerformanceHost.app"
+    APP="$ARTIFACTS/build/Build/Products/Release-$SDK/$HOST.app"
     if [[ -n "$DEVICE" ]]; then
         cp "$SUWOP_SIGN_PROFILE" "$APP/embedded.mobileprovision"
         security cms -D -i "$SUWOP_SIGN_PROFILE" | perf entitlements "$ARTIFACTS/signing.plist" "$BUNDLE"
@@ -178,6 +184,10 @@ if [[ "$SELF_DRIVEN" == 1 ]]; then
         codesign --force --sign "$SUWOP_SIGN_IDENTITY" --timestamp=none --entitlements "$ARTIFACTS/signing.plist" "$APP"
         codesign --verify --deep --strict "$APP"
         stage install xcrun devicectl device install app --device "$DEVICE" "$APP"
+        if [[ "$SCHEME" == SuwopCorePerformanceHost ]]; then
+            uv run --no-project python scripts/perf/catalog_bench.py --core --device "$DEVICE" | tee "$ARTIFACTS/core.jsonl"
+            exit 0
+        fi
         DOMAIN=(--device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE")
     else
         stage boot xcrun simctl bootstatus "$UDID" -b

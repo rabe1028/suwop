@@ -11,7 +11,7 @@ impl Runtime<'_> {
         token: &str,
     ) -> Result<String, String> {
         let record = self
-            .state
+            .records
             .upload_intents
             .iter()
             .find(|p| p.scope == scope && p.token == token)
@@ -19,7 +19,7 @@ impl Runtime<'_> {
         let prompt = UploadIntentForgetPrompt {
             scope: scope.into(),
             token: token.into(),
-            name: crate::privacy::public_asset_name(&self.state, &record.source),
+            name: self.display_name(Some(&record.source.key), &record.source.name),
         };
         let confirmed: bool = io(
             self.ctx,
@@ -32,8 +32,7 @@ impl Runtime<'_> {
         self.persist_stage(JournalChange::ImmichIntentRemoved {
             scope: scope.into(),
             token: token.into(),
-        })
-        .await?;
+        })?;
         Ok("アップロード開始記録を解除しました。写真と転送履歴は変更していません。".into())
     }
 }

@@ -1,7 +1,7 @@
 //! Seeded, metadata-only catalogs and replayable grouping events.
 use crate::{
     amazon,
-    app::{ConnectionSettings, SavedLibrary},
+    app::{CatalogFixture, ConnectionSettings},
     apple_visibility as av,
     connections::ImmichConnection,
     domain::{
@@ -140,8 +140,8 @@ pub fn gallery_batch(first: usize, count: usize) -> Vec<StoredAsset> {
 
 /// Ten Apple, seven Immich and three Amazon assets per twenty observations.
 #[must_use]
-pub fn generate(seed: u64, assets: usize) -> SavedLibrary {
-    let mut state = SavedLibrary {
+pub fn generate(seed: u64, assets: usize) -> CatalogFixture {
+    let mut state = CatalogFixture {
         schema_version: live::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         ..Default::default()
@@ -197,11 +197,11 @@ pub fn generate(seed: u64, assets: usize) -> SavedLibrary {
 }
 
 #[must_use]
-pub fn eligible(state: &SavedLibrary) -> Vec<LibrarySnapshot> {
+pub fn eligible(state: &CatalogFixture) -> Vec<LibrarySnapshot> {
     state.presentation_snapshots()
 }
 
-fn journals(state: &mut SavedLibrary) -> Result<(), String> {
+fn journals(state: &mut CatalogFixture) -> Result<(), String> {
     let apple = &state.snapshots[0].assets;
     let remote = &state.snapshots[1].assets;
     let settings = ConnectionSettings {
@@ -286,7 +286,7 @@ fn journals(state: &mut SavedLibrary) -> Result<(), String> {
     live_history(state)
 }
 
-fn pending_changes(state: &mut SavedLibrary) -> Result<(), String> {
+fn pending_changes(state: &mut CatalogFixture) -> Result<(), String> {
     let apple = &state.snapshots[0].assets;
     let remote = &state.snapshots[1].assets;
     let edit = metadata::MetadataEdit::Description {
@@ -389,7 +389,7 @@ fn paste(a: &StoredAsset) -> Result<editing::PendingEditPaste, String> {
     })
 }
 
-fn live_history(state: &mut SavedLibrary) -> Result<(), String> {
+fn live_history(state: &mut CatalogFixture) -> Result<(), String> {
     use live::{Forward, Media, Placement};
     let a = &state.snapshots[1].assets[0];
     let motion = AssetKey {
@@ -439,28 +439,12 @@ fn live_history(state: &mut SavedLibrary) -> Result<(), String> {
             albums: vec![],
         },
     ];
-    let mut record = live::LegacyReconciliation {
-        format_version: 1,
-        id: id(23),
-        parent: a.key.clone(),
-        legacy: vec![live::LegacyRef {
-            operation_id: legacy.id.clone(),
-            record_digest: live::legacy_record_digest(&legacy)?,
-            acknowledged_observation: legacy.observation,
-            acknowledged_albums: legacy.album_membership_observation,
-            acknowledged_selected: None,
-        }],
-        confirmed_graph: graph.clone(),
-        digest: String::new(),
-    };
-    record.digest = live::reconciliation_digest(&record)?;
     state.immich_visibility_operations.push(legacy);
-    state.immich_live_legacy_reconciliations.push(record);
     live_batch(state, parent, child, graph)
 }
 
 fn live_batch(
-    state: &mut SavedLibrary,
+    state: &mut CatalogFixture,
     parent: live::Fact,
     child: live::Fact,
     graph: Vec<live::ResourceObservation>,
@@ -567,7 +551,7 @@ pub enum Mutation {
     InsertSharing(StoredAsset),
 }
 
-fn member<'a>(state: &'a mut SavedLibrary, key: &AssetKey) -> Option<&'a mut StoredAsset> {
+fn member<'a>(state: &'a mut CatalogFixture, key: &AssetKey) -> Option<&'a mut StoredAsset> {
     state
         .snapshots
         .iter_mut()
@@ -577,7 +561,7 @@ fn member<'a>(state: &'a mut SavedLibrary, key: &AssetKey) -> Option<&'a mut Sto
 
 impl Mutation {
     /// Events are replayed in order against the starting catalog.
-    pub fn apply(&self, state: &mut SavedLibrary) -> Option<()> {
+    pub fn apply(&self, state: &mut CatalogFixture) -> Option<()> {
         match self {
             Self::Insert(a) | Self::InsertSharing(a) => {
                 if member(state, &a.key).is_some() {
@@ -637,7 +621,7 @@ impl Mutation {
 }
 
 #[must_use]
-pub fn mutations(seed: u64, library: &SavedLibrary, count: usize) -> Vec<Mutation> {
+pub fn mutations(seed: u64, library: &CatalogFixture, count: usize) -> Vec<Mutation> {
     let mut state = library.clone();
     let mut events = Vec::with_capacity(count);
     let mut random = seed;
@@ -760,7 +744,7 @@ mod tests {
             event.apply(&mut state).ok_or("event unavailable")?;
             let after = serde_json::to_vec(&state)?;
             assert_ne!(before, after);
-            state = crate::workflow::migrate(serde_json::from_slice(&after)?)?;
+            state = crate::v6::migrate(serde_json::from_slice(&after)?)?;
             assert_eq!(after, serde_json::to_vec(&state)?);
             let mut keys = BTreeSet::new();
             for snapshot in &state.snapshots {

@@ -1,9 +1,9 @@
 use super::common;
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -45,7 +45,7 @@ fn dimensions() -> PixelSize {
         height: 40,
     }
 }
-fn clipboard() -> Result<EditClipboard, String> {
+pub(super) fn clipboard() -> Result<EditClipboard, String> {
     let mut transform = ImageTransform::original(dimensions())?;
     transform.color = ColorAdjustments {
         exposure: 120,
@@ -63,21 +63,23 @@ fn clipboard() -> Result<EditClipboard, String> {
         },
     })
 }
-fn core(mut state: SavedLibrary) -> Core<Suwop> {
+fn core(mut state: CatalogFixture) -> TestCore {
     for snapshot in &mut state.snapshots {
         snapshot.access = ScanAccess::Full;
     }
-    Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+    TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
-fn state() -> Result<SavedLibrary, String> {
-    Ok(SavedLibrary {
+fn state() -> Result<CatalogFixture, String> {
+    Ok(CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         edit_clipboard: Some(clipboard()?),
@@ -88,7 +90,7 @@ fn state() -> Result<SavedLibrary, String> {
             access: ScanAccess::Full,
             scanned_at: None,
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     })
 }
 #[derive(Clone, Copy, Default)]
@@ -110,14 +112,14 @@ struct Native {
     current: BTreeMap<AssetKey, StoredAsset>,
     adjustments: BTreeMap<AssetKey, AppleAdjustment>,
     operations: Vec<&'static str>,
-    persisted: Vec<SavedLibrary>,
+    persisted: Vec<CatalogFixture>,
     writes: Vec<AssetKey>,
     fault: Fault,
     confirmed: bool,
     observe_changes: bool,
 }
 impl Native {
-    fn refreshed_core(&self, _old: &Core<Suwop>) -> Result<Core<Suwop>, String> {
+    fn refreshed_core(&self, _old: &TestCore) -> Result<TestCore, String> {
         let mut saved = self.persisted.last().cloned().ok_or("no durable journal")?;
         saved.snapshots[0].assets = self.current.values().cloned().collect();
         Ok(core(saved))
@@ -213,18 +215,6 @@ impl Native {
                 })
                 .map_err(|e| e.to_string())
             }
-            ShellOperation::Persist(state) => {
-                self.operations.push("persist");
-                if matches!(self.fault, Fault::Journal) && !state.pending_edit_pastes.is_empty()
-                    || matches!(self.fault, Fault::CompletionPersist)
-                        && !self.writes.is_empty()
-                        && state.pending_edit_pastes.is_empty()
-                {
-                    return Err("disk response lost".into());
-                }
-                self.persisted.push(state);
-                Ok(Value::Null)
-            }
             _ => Err("unexpected paste effect".into()),
         }
     }
@@ -279,13 +269,30 @@ impl Native {
         })
         .map_err(|e| e.to_string())
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        match self.fault {
+            Fault::Journal => core.reject(suwop_catalog::journal::JournalFamily::EditPaste, 1),
+            Fault::CompletionPersist => {
+                core.reject(suwop_catalog::journal::JournalFamily::EditPaste, 2);
+            }
+            _ => {}
+        }
         let mut requests = core.process_event(event);
         let mut steps = 0;
-        while !requests.is_empty() {
+        loop {
+            for snapshot in core.commits() {
+                self.operations.push("persist");
+                self.persisted.push(snapshot);
+            }
+            if requests.is_empty() {
+                break;
+            }
             steps += 1;
             assert!(steps < 120);
             let Effect::Io(mut request) = requests.remove(0);
+            if let ShellOperation::AppleEditSave { asset, .. } = &request.operation {
+                core.require_stage::<suwop_core::editing::PendingEditPaste>(|p| p.key == asset.key);
+            }
             let native_write = matches!(request.operation, ShellOperation::AppleEditSave { .. });
             let response = match self.handle(request.operation.clone()) {
                 Ok(value) => ShellResponse {
@@ -308,7 +315,7 @@ impl Native {
         assert!(!core.view().busy);
         Ok(())
     }
-    fn paste(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    fn paste(&mut self, core: &TestCore) -> Result<(), String> {
         self.run(
             core,
             Event::PastePhotoEdits {
@@ -386,7 +393,10 @@ fn failed_journal_or_readback_keeps_fence_and_stops_remaining_targets() -> Resul
         let mut native = Native::new(fault);
         native.paste(&core)?;
         assert!(core.view().error.is_some());
-        assert_eq!(core.view().state.pending_edit_pastes.len(), 1);
+        assert_eq!(
+            core.view().state.pending_edit_pastes.len(),
+            usize::from(!matches!(fault, Fault::Journal))
+        );
         assert_eq!(
             native.writes.len(),
             usize::from(!matches!(fault, Fault::Journal))
@@ -407,9 +417,7 @@ fn failed_journal_or_readback_keeps_fence_and_stops_remaining_targets() -> Resul
 }
 
 mod core {
-    pub(super) fn clone_core(
-        native: &super::Native,
-    ) -> Result<crux_core::Core<suwop_core::app::Suwop>, String> {
+    pub(super) fn clone_core(native: &super::Native) -> Result<super::TestCore, String> {
         let canonical = match native.persisted.last() {
             Some(saved) => saved.clone(),
             None => super::state()?,
@@ -461,7 +469,7 @@ fn partial_success_survives_restart_and_read_only_reconciliation_never_resends()
 }
 
 #[test]
-fn failed_pre_submit_save_can_be_resolved_in_memory_after_a_fresh_scan() -> Result<(), String> {
+fn rejected_pre_submit_save_leaves_no_pending_row_after_a_fresh_scan() -> Result<(), String> {
     let core = core(state()?);
     let mut native = Native::new(Fault::Journal);
     native.paste(&core)?;
@@ -469,7 +477,7 @@ fn failed_pre_submit_save_can_be_resolved_in_memory_after_a_fresh_scan() -> Resu
         native.persisted.is_empty(),
         "A failed pre-submit save is not a durable journal"
     );
-    assert_eq!(core.view().state.pending_edit_pastes.len(), 1);
+    assert!(core.view().state.pending_edit_pastes.is_empty());
     native.fault = Fault::None;
     native.run(
         &core,
@@ -479,14 +487,6 @@ fn failed_pre_submit_save_can_be_resolved_in_memory_after_a_fresh_scan() -> Resu
         },
     )?;
     assert_eq!(core.view().state.snapshots[0].access, ScanAccess::Full);
-    native.run(
-        &core,
-        Event::ResolveEditPaste {
-            key: key(0),
-            id: ID.into(),
-        },
-    )?;
-    assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert!(core.view().state.pending_edit_pastes.is_empty());
     assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
     assert!(!native.operations.contains(&"inspect"));
@@ -529,13 +529,13 @@ fn copy_saved_edit_is_read_only_and_persisted_across_restart() -> Result<(), Str
     );
     assert_eq!(core.view().state.snapshots[0].assets[0].revision, "before");
     assert_eq!(native.writes, [] as [suwop_core::domain::AssetKey; 0]);
-    let reloaded: SavedLibrary =
-        serde_json::from_value(serde_json::to_value(core.view().state).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    assert_eq!(
-        reloaded.edit_clipboard.ok_or("clipboard lost")?.source_name,
-        "photo-0.jpg"
-    );
+    let reloaded = core
+        .catalog
+        .read(|tx| tx.kv::<EditClipboard>("edit.clipboard"))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing clipboard")?;
+    assert_eq!(reloaded.value.source_name, "photo-0.jpg");
+    assert_eq!(reloaded.value.source_key, Some(key(0)));
     Ok(())
 }
 

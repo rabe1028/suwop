@@ -139,6 +139,29 @@ pub(crate) fn load(db: &Connection, pk: i64) -> Result<StoredAsset> {
     Ok(a)
 }
 impl ReadTx<'_> {
+    pub fn pending_embeddings(
+        &self,
+        model: &str,
+        limit: u32,
+    ) -> Result<Vec<(i64, i64, StoredAsset)>> {
+        if !(1..=32).contains(&limit) {
+            return Err(StoreError::Invalid);
+        }
+        let mut query=self.db.prepare("SELECT j.id,j.generation,a.pk FROM jobs j
+            JOIN asset a ON a.analysis_id=j.asset AND a.revision=j.revision
+            JOIN models m ON m.latest=j.generation JOIN generations g ON g.id=j.generation
+            WHERE m.id=?1 AND j.state='awaiting' AND g.state='building'
+            ORDER BY j.id LIMIT MIN(?2,(SELECT g.batch_rows FROM models m JOIN generations g ON g.id=m.latest WHERE m.id=?1))")?;
+        query
+            .query_map(params![model, limit], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .map(|row| {
+                let (id, generation, pk) = row?;
+                Ok((id, generation, load(self.db, pk)?))
+            })
+            .collect()
+    }
     pub fn asset(&self, key: &AssetKey) -> Result<Option<StoredAsset>> {
         lookup(self.db, key)?
             .map(|pk| load(self.db, pk))
@@ -399,5 +422,29 @@ impl WriteTx<'_> {
             self.obsolete(&id)?;
         }
         Ok(())
+    }
+}
+
+impl ReadTx<'_> {
+    pub fn people_candidates(&self, scope: &str, limit: usize) -> Result<Vec<StoredAsset>> {
+        let mut stmt=self.db.prepare_cached("SELECT a.pk FROM asset a JOIN scope s ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.eligible AND a.operate_blocks=0 AND NOT a.duplicate_in_scan ORDER BY a.native_id")?;
+        let mut candidates = Vec::new();
+        for pk in stmt.query_map(params![Provider::Immich as i64, scope], |r| {
+            r.get::<_, i64>(0)
+        })? {
+            let asset = load(self.db, pk?)?;
+            if !asset.is_offline
+                && asset.immich_visibility == Some(crate::model::ImmichVisibility::Timeline)
+            {
+                candidates.push(asset);
+                if candidates.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(candidates)
+    }
+    pub fn index_page(&self, after: i64) -> Result<Vec<(i64, AssetKey)>> {
+        self.db.prepare_cached("SELECT a.pk,s.provider,s.name,a.native_id FROM asset a JOIN scope s ON a.scope_id=s.id WHERE a.pk>? AND s.provider IN (?,?) AND a.eligible AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND NOT a.fingerprints_complete ORDER BY a.pk LIMIT 128")?.query_map(params![after,Provider::Apple as i64,Provider::Amazon as i64],|r|Ok((r.get(0)?,AssetKey{provider:provider(r.get(1)?)?,scope:r.get(2)?,asset_id:r.get(3)?})))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
 }

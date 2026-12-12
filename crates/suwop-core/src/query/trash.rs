@@ -9,6 +9,7 @@ pub struct TrashSummary {}
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashCounts {
+    pub verified: Option<GalleryDestinationKey>,
     pub scopes: Vec<ScopeCount>,
     pub pending: u32,
     pub pending_apple: u32,
@@ -25,6 +26,7 @@ pub struct TrashPage {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashRow {
+    pub verified: bool,
     pub ordinal: i64,
     pub item: crate::trash::TrashItem,
 }
@@ -32,6 +34,13 @@ impl TrashSummary {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<TrashCounts> {
         use suwop_catalog::journal::JournalFamily;
         Ok(TrashCounts {
+            verified: s
+                .verified_trash
+                .as_ref()
+                .map(|scope| GalleryDestinationKey {
+                    provider: Provider::Immich,
+                    scope: scope.clone(),
+                }),
             scopes: tx
                 .trash_counts(s.apple_ok)?
                 .into_iter()
@@ -63,7 +72,12 @@ impl TrashPage {
                 self.limit,
             )?
             .into_iter()
-            .map(|(ordinal, item)| TrashRow { ordinal, item })
+            .map(|(ordinal, item)| TrashRow {
+                ordinal,
+                item,
+                verified: self.scope.provider == Provider::Immich
+                    && s.verified_trash.as_ref() == Some(&self.scope.scope),
+            })
             .collect())
     }
 }

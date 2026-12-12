@@ -33,3 +33,6 @@ optional = true
 [[bin]]
 name = "catalog_bench"
 required-features = ["test-support"]
+
+[dev-dependencies]
+suwop-core = { path = "../suwop-core", version = "0.1.0", features = ["test-support"] }

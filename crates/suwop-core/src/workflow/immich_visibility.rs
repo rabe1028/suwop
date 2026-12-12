@@ -1,3 +1,4 @@
+#[cfg(any(test, feature = "test-support"))]
 #[path = "immich_visibility/readback.rs"]
 pub(crate) mod readback;
 use super::{
@@ -83,63 +84,82 @@ pub(crate) async fn prepare(
         revision: second.revision,
     })
 }
-async fn persist(
-    ctx: &crate::app::Context,
-    before: &crate::app::SavedLibrary,
-    desired: &crate::app::SavedLibrary,
+pub(crate) struct Journal {
+    catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    revisions: crate::journal_store::Revisions,
+}
+impl Journal {
+    pub(crate) fn open(
+        model: &crate::app::Model,
+        key: &AssetKey,
+    ) -> Result<(Self, Vec<ImmichVisibilityOperation>), suwop_catalog::StoreError> {
+        let mut revisions = crate::journal_store::Revisions::default();
+        let immich_visibility_operations = model
+            .catalog
+            .read(|tx| revisions.select(tx, |o: &ImmichVisibilityOperation| o.key == *key))?;
+        Ok((
+            Self {
+                catalog: model.catalog.clone(),
+                revisions,
+            },
+            immich_visibility_operations,
+        ))
+    }
+}
+fn persist(
+    journal: &mut Journal,
+    before: &[ImmichVisibilityOperation],
+    desired: &[ImmichVisibilityOperation],
     capability: &crate::immich_archive::VisibilityAuthority,
 ) -> (
-    crate::app::SavedLibrary,
     bool,
     bool,
     Option<Box<crate::immich_archive::RecoveryProof>>,
 ) {
-    let result: Result<serde_json::Value, _> =
-        crate::app::io(ctx, crate::app::ShellOperation::Persist(desired.clone())).await;
-    if result.is_ok() {
-        return (desired.clone(), false, true, None);
-    }
-    let read: Result<serde_json::Value, _> =
-        crate::app::io(ctx, crate::app::ShellOperation::ReadState).await;
-    if let Ok(raw) = read {
-        if serde_json::to_value(desired).is_ok_and(|expected| readback::matches(&expected, &raw)) {
-            return (desired.clone(), false, true, None);
+    use suwop_catalog::stage::JournalChange;
+    let mut changes = Vec::new();
+    for row in desired {
+        let prior = before.iter().find(|r| r.id == row.id);
+        if prior.is_some_and(|r| serde_json::to_value(r).ok() == serde_json::to_value(row).ok()) {
+            continue;
         }
-        if serde_json::to_value(before).is_ok_and(|expected| readback::matches(&expected, &raw)) {
-            return (before.clone(), false, false, None);
+        let revision = journal.revisions.get(row);
+        if prior.is_some() != revision.is_some() {
+            return (true, false, None);
         }
+        changes.push(if prior.is_none() {
+            JournalChange::Stage(row, None)
+        } else {
+            JournalChange::Result(row, revision)
+        });
     }
-    (
-        before.clone(),
-        true,
-        false,
-        (capability.kind() == super::ImmichVisibilityOperationKind::OrdinaryArchive).then(|| {
-            Box::new(crate::immich_archive::RecoveryProof {
-                scope: capability.scope().into(),
-                before: before.clone(),
-                desired: desired.clone(),
-            })
-        }),
-    )
-}
-pub(crate) fn invalidate_remote(state: &mut crate::app::SavedLibrary) {
-    for snapshot in &mut state.snapshots {
-        if snapshot.provider == crate::domain::Provider::Immich {
-            snapshot.access = crate::domain::ScanAccess::Unavailable;
-        }
+    if let Err(e) = journal.revisions.batch(&journal.catalog, &changes) {
+        let uncertain = matches!(e, suwop_catalog::CommitError::Unknown(_));
+        let proof = (uncertain
+            && capability.kind() == super::ImmichVisibilityOperationKind::OrdinaryArchive)
+            .then(|| {
+                Box::new(crate::immich_archive::RecoveryProof {
+                    scope: capability.scope().into(),
+                    rows: changes
+                        .iter()
+                        .filter_map(|change| match *change {
+                            JournalChange::Stage(row, revision)
+                            | JournalChange::Result(row, revision) => Some((revision, row.clone())),
+                            JournalChange::Remove(..) => None,
+                        })
+                        .collect(),
+                })
+            });
+        return (uncertain, false, proof);
     }
-    for snapshot in &mut state.albums {
-        if snapshot.provider == crate::domain::Provider::Immich {
-            snapshot.access = crate::domain::ScanAccess::Unavailable;
-        }
-    }
+    (false, true, None)
 }
 fn observe(
-    state: &mut crate::app::SavedLibrary,
+    state: &mut [ImmichVisibilityOperation],
     facts: &VisibilityFacts,
     kind: super::ImmichVisibilityOperationKind,
 ) {
-    for operation in &mut state.immich_visibility_operations {
+    for operation in state {
         if operation.key == facts.key
             && operation.witness_digest == facts.witness
             && operation.kind == kind
@@ -149,13 +169,11 @@ fn observe(
             operation.selected_observation = None;
         }
     }
-    if facts.visibility != ImmichVisibility::Locked {
-        invalidate_remote(state);
-    }
 }
 pub(crate) async fn inspect(
+    mut journal: Journal,
     ctx: &crate::app::Context,
-    before: crate::app::SavedLibrary,
+    before: Vec<ImmichVisibilityOperation>,
     capability: crate::immich_archive::VisibilityAuthority,
     operation: ImmichVisibilityOperation,
 ) -> VisibilityCompletion {
@@ -164,19 +182,18 @@ pub(crate) async fn inspect(
             selected_projection: None,
             recovery_proof: None,
             projection: None,
-            state: before,
             uncertain: false,
             status: SAFE_ERROR.into(),
         };
     };
     let facts = match capability.facts(&value) {
         Ok(facts) if facts.witness == operation.witness_digest => facts,
-        _ => return inspect_selected(ctx, before, capability, operation, value).await,
+        _ => return inspect_selected(journal, &before, capability, operation, &value),
     };
     let mut desired = before.clone();
     observe(&mut desired, &facts, capability.kind());
-    let (state, uncertain, committed, recovery_proof) =
-        persist(ctx, &before, &desired, &capability).await;
+    let (uncertain, committed, recovery_proof) =
+        persist(&mut journal, &before, &desired, &capability);
     VisibilityCompletion {
         selected_projection: None,
         recovery_proof,
@@ -185,7 +202,6 @@ pub(crate) async fn inspect(
         } else {
             None
         },
-        state,
         uncertain,
         status: if committed {
             "現在の状態を保存しました。写真一覧を更新してください。"
@@ -195,41 +211,35 @@ pub(crate) async fn inspect(
         .into(),
     }
 }
-async fn inspect_selected(
-    ctx: &crate::app::Context,
-    before: crate::app::SavedLibrary,
+fn inspect_selected(
+    mut journal: Journal,
+    before: &[ImmichVisibilityOperation],
     capability: crate::immich_archive::VisibilityAuthority,
     operation: ImmichVisibilityOperation,
-    value: serde_json::Value,
+    value: &serde_json::Value,
 ) -> VisibilityCompletion {
-    let Ok(facts) = super::selected_facts(&value, &operation, capability.owner()) else {
+    let Ok(facts) = super::selected_facts(value, &operation, capability.owner()) else {
         return VisibilityCompletion {
             selected_projection: None,
             recovery_proof: None,
             projection: None,
-            state: before,
             uncertain: false,
             status: SAFE_ERROR.into(),
         };
     };
-    let mut desired = before.clone();
-    let Some(record) = desired
-        .immich_visibility_operations
-        .iter_mut()
-        .find(|o| o.id == operation.id)
-    else {
+    let mut desired = before.to_vec();
+    let Some(record) = desired.iter_mut().find(|o| o.id == operation.id) else {
         return VisibilityCompletion {
             selected_projection: None,
             recovery_proof: None,
             projection: None,
-            state: before,
             uncertain: false,
             status: SAFE_ERROR.into(),
         };
     };
     record.selected_observation = Some(facts.observation.clone());
-    let (state, uncertain, committed, recovery_proof) =
-        persist(ctx, &before, &desired, &capability).await;
+    let (uncertain, committed, recovery_proof) =
+        persist(&mut journal, before, &desired, &capability);
     let status = if committed {
         "選択した項目の現在の状態を保存しました。構成が変わっているため、表示先の変更と通常の一覧表示は引き続き利用できません。"
     } else {
@@ -243,14 +253,14 @@ async fn inspect_selected(
         },
         recovery_proof,
         projection: None,
-        state,
         uncertain,
         status,
     }
 }
 pub(crate) async fn apply_quiesced(
+    journal: Journal,
     ctx: &crate::app::Context,
-    before: crate::app::SavedLibrary,
+    before: Vec<ImmichVisibilityOperation>,
     prepared: PreparedVisibility,
     pending: Option<crate::immich_locked::video::ImmichLockedVideoPending>,
     live_pending: Option<crate::immich_locked::live::ImmichLockedLivePending>,
@@ -290,37 +300,34 @@ pub(crate) async fn apply_quiesced(
             selected_projection: None,
             projection: None,
             recovery_proof: None,
-            state: before,
             uncertain: false,
             status: "選択した項目の停止を確認できませんでした。変更は開始されませんでした。".into(),
         };
     }
-    apply(ctx, before, prepared).await
+    apply(journal, ctx, before, prepared).await
 }
 pub(crate) async fn apply(
+    mut journal: Journal,
     ctx: &crate::app::Context,
-    before: crate::app::SavedLibrary,
+    before: Vec<ImmichVisibilityOperation>,
     prepared: PreparedVisibility,
 ) -> VisibilityCompletion {
     use crate::apple_visibility::VisibilityOutcome;
     let mut desired = before.clone();
-    desired
-        .immich_visibility_operations
-        .push(prepared.operation.clone());
-    let (durable, uncertain, committed, recovery_proof) =
-        persist(ctx, &before, &desired, &prepared.capability).await;
+    desired.push(prepared.operation.clone());
+    let (uncertain, committed, recovery_proof) =
+        persist(&mut journal, &before, &desired, &prepared.capability);
     if !committed {
         return VisibilityCompletion {
             selected_projection: None,
             projection: None,
             recovery_proof,
-            state: durable,
             uncertain,
             status: SAFE_ERROR.into(),
         };
     }
     let capability = prepared.capability;
-    let mut desired = durable.clone();
+    let durable = desired.clone();
     let mut verified = None;
     let response = if fresh(ctx, &capability, &prepared.operation.key)
         .await
@@ -333,16 +340,14 @@ pub(crate) async fn apply(
     {
         capability.mutate_visibility(ctx, &prepared.operation).await
     } else {
-        if let Some(operation) = desired.immich_visibility_operations.last_mut() {
+        if let Some(operation) = desired.last_mut() {
             operation.outcome = VisibilityOutcome::NotApplied;
         }
-        let (state, uncertain, _, recovery_proof) =
-            persist(ctx, &durable, &desired, &capability).await;
+        let (uncertain, _, recovery_proof) = persist(&mut journal, &durable, &desired, &capability);
         return VisibilityCompletion {
             selected_projection: None,
             projection: None,
             recovery_proof,
-            state,
             uncertain,
             status: "変更は開始されませんでした。".into(),
         };
@@ -352,7 +357,7 @@ pub(crate) async fn apply(
     {
         if response.is_ok()
             && facts.visibility == prepared.operation.to
-            && let Some(operation) = desired.immich_visibility_operations.last_mut()
+            && let Some(operation) = desired.last_mut()
         {
             operation.outcome = VisibilityOutcome::Applied;
         }
@@ -369,7 +374,7 @@ pub(crate) async fn apply(
                     None,
                 )
                 .await
-            && let Some(operation) = desired.immich_visibility_operations.last_mut()
+            && let Some(operation) = desired.last_mut()
         {
             operation.album_membership_observation = if albums.is_empty() {
                 AlbumMembershipObservation::NoAccessibleMemberships
@@ -378,8 +383,8 @@ pub(crate) async fn apply(
             };
         }
     }
-    let (state, uncertain, committed, recovery_proof) =
-        persist(ctx, &durable, &desired, &capability).await;
+    let (uncertain, committed, recovery_proof) =
+        persist(&mut journal, &durable, &desired, &capability);
     VisibilityCompletion {
         selected_projection: None,
         recovery_proof,
@@ -388,7 +393,6 @@ pub(crate) async fn apply(
         } else {
             None
         },
-        state,
         uncertain,
         status: if committed {
             "変更結果を記録しました。現在の状態を確認してください。"

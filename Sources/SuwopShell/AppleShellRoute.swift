@@ -14,7 +14,6 @@ public enum AppleShellRoute: Hashable, Sendable {
     case amazon(Amazon)
     case livePair(LivePair)
     case appleJournal(AppleJournal)
-    case state(State)
     case protectedPhotos(ProtectedPhotos)
     case immichLocked(ImmichLocked)
     case stagedImage(StagedImage)
@@ -68,13 +67,6 @@ public enum AppleShellRoute: Hashable, Sendable {
         case confirmAppleTrash
         case appleTrashApply
         case appleTrashInspect
-    }
-
-    public enum State: Hashable, Sendable {
-        case readState
-        case readStateVersioned
-        case persist
-        case persistIfCurrent
     }
 
     public enum ProtectedPhotos: Hashable, Sendable {
@@ -219,10 +211,6 @@ public extension ShellOperation.Kind {
         case .confirmAppleTrash: .appleJournal(.confirmAppleTrash)
         case .appleTrashApply: .appleJournal(.appleTrashApply)
         case .appleTrashInspect: .appleJournal(.appleTrashInspect)
-        case .readState: .state(.readState)
-        case .readStateVersioned: .state(.readStateVersioned)
-        case .persist: .state(.persist)
-        case .persistIfCurrent: .state(.persistIfCurrent)
         case .readStagedImage: .stagedImage(.readStagedImage)
         case .publishStagedImage: .stagedImage(.publishStagedImage)
         case .releaseStagedImage: .stagedImage(.releaseStagedImage)

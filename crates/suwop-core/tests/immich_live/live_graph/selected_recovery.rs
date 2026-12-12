@@ -2,7 +2,7 @@
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{ConnectionSettings, Model, Suwop},
+    app::{ConnectionSettings, TestApp, TestLibrary},
     domain::{AssetKey, Provider},
     immich_locked::Secret,
     immich_visibility::{ImmichVisibility, ImmichVisibilityUnsupportedReason},
@@ -32,9 +32,7 @@ fn real_legacy_image_inspect_records_linked_selected_state_without_replay() -> R
     let baseline = fixture.observe(&agent, &root)?;
     evidence("observer-before", &baseline)?;
     for outcome in ["applied", "unknown"] {
-        let directory = root.join(outcome);
-        std::fs::create_dir_all(&directory).map_err(|_| "branch directory")?;
-        exercise(&agent, &fixture, &directory, outcome)?;
+        exercise(&agent, &fixture, outcome)?;
         let after = fixture.observe(&agent, &root)?;
         assert_eq!(after, baseline);
         evidence(&format!("observer-after-{outcome}"), &after)?;
@@ -43,29 +41,34 @@ fn real_legacy_image_inspect_records_linked_selected_state_without_replay() -> R
     std::fs::remove_dir_all(root).map_err(|_| "recovery cleanup")?;
     Ok(())
 }
-/// Migration detaches the Immich account, so a legacy fixture registers the
-/// fixture account in the migrated journal and the core reloads it.
-pub(super) fn register_connection(raw: &mut Value, session: &Session) {
-    let settings = json!({
-        "address": session.endpoint,
-        "allowHTTP": true,
-        "credentialID": "fixture",
-    });
-    raw["connection"] = settings.clone();
-    raw["immichConnections"] = json!([{
-        "scope": session.scope,
-        "settings": settings,
-        "version": session.version,
-    }]);
-}
-fn fresh_core(session: &Session) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+pub(super) fn seeded_history(session: &Session, input: &Value) -> Result<crate::LiveCore, String> {
+    let mut state = suwop_core::v6::migrate(input.clone())?;
+    assert_eq!(state.schema_version, 12);
+    let settings = ConnectionSettings {
+        address: session.endpoint.clone(),
+        allow_http: true,
+        credential_id: "fixture".into(),
+    };
+    state.connection = Some(settings.clone());
+    state
+        .immich_connections
+        .push(suwop_core::connections::ImmichConnection {
+            scope: session.scope.clone(),
+            settings,
+            version: session.version.clone(),
+        });
+    let core = crate::seeded_core(TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             session: Some(session.clone()),
-            ..Model::default()
+            ..Default::default()
         },
-    )
+    });
+    assert_eq!(
+        core.journal.raw()?["immichVisibilityOperations"],
+        input["immichVisibilityOperations"]
+    );
+    Ok(core)
 }
 fn legacy_witness(key: &AssetKey) -> Result<String, String> {
     let bytes = serde_json::to_vec(&(key, "IMAGE", fixture::STILL_SHA1, "unlinked", "unstacked"))
@@ -83,6 +86,51 @@ fn seeded_image_witness_matches_retained_schema_seven_codec() -> Result<(), Stri
         legacy_witness(&key)?,
         "9c478763f2b84ae21f3592c1943903999b57bfe4d9aa4cb9340785a869df6285"
     );
+    Ok(())
+}
+#[test]
+fn selected_history_survives_initialization_without_replay() -> Result<(), String> {
+    let endpoint = "http://127.0.0.1:22875/api";
+    let owner = "7c8f099a-a489-4872-92a6-a2fee56a6a9e";
+    let session = Session {
+        ordinary_content_guard: None,
+        ordinary_content_context: None,
+        endpoint: endpoint.into(),
+        key: "fixture".into(),
+        user_id: owner.into(),
+        scope: format!("{endpoint}#{owner}"),
+        version: immich::Version {
+            major: 3,
+            minor: 3,
+            patch: 3,
+        },
+    };
+    let key = AssetKey {
+        provider: Provider::Immich,
+        scope: session.scope.clone(),
+        asset_id: "59e552ca-12c2-44a3-b47d-16372fc06cc2".into(),
+    };
+    for outcome in ["applied", "unknown"] {
+        let input = legacy(&key, &session, outcome)?;
+        let core = seeded_history(&session, &input)?;
+        for current in [&core, &core.journal.restart(&session, false)] {
+            assert!(
+                current
+                    .process_event(Event::Initialize {
+                        scope: "apple".into()
+                    })
+                    .is_empty()
+            );
+            assert!(current.view().error.is_none());
+            let state = current.journal.read()?;
+            assert!(suwop_core::immich_visibility::fences(&state, &key));
+            assert_eq!(
+                json!(state.immich_visibility_operations),
+                input["immichVisibilityOperations"]
+            );
+            assert_eq!(current.journal.commits(), 0);
+        }
+    }
     Ok(())
 }
 fn evidence(label: &str, value: &Value) -> Result<(), String> {
@@ -107,7 +155,7 @@ pub(super) fn legacy(key: &AssetKey, session: &Session, outcome: &str) -> Result
         "witnessDigest":witness,"from":"timeline","to":"locked","outcome":outcome,
         "observation":if outcome == "applied" {json!("locked")} else {Value::Null},
         "albumMembershipObservation":if outcome == "applied" {"noAccessibleMemberships"} else {"notChecked"}});
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: 7,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -115,7 +163,7 @@ pub(super) fn legacy(key: &AssetKey, session: &Session, outcome: &str) -> Result
             allow_http: true,
             credential_id: "fixture".into(),
         }),
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
     let mut raw = serde_json::to_value(state).map_err(|_| "legacy state encode")?;
     // Strip journals introduced after schema 7. A historical file never
@@ -124,7 +172,6 @@ pub(super) fn legacy(key: &AssetKey, session: &Session, outcome: &str) -> Result
     for field in [
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
         "metadataOperations",
         "externalImports",
     ] {
@@ -155,28 +202,13 @@ fn old_fields(mut operation: Value) -> Value {
         .map(|o| o.remove("selectedObservation"));
     operation
 }
-fn exercise(
-    agent: &ureq::Agent,
-    fixture: &Fixture,
-    directory: &Path,
-    outcome: &str,
-) -> Result<(), String> {
+fn exercise(agent: &ureq::Agent, fixture: &Fixture, outcome: &str) -> Result<(), String> {
     let key = fixture.key();
     let input = legacy(&key, &fixture.elevated.ordinary, outcome)?;
     let old = input["immichVisibilityOperations"][0].clone();
     evidence(&format!("{outcome}-legacy-input"), &input)?;
-    let mut host = RecoveryShell::new(agent, directory, &fixture.elevated.ordinary, &input)?;
-    let core = fresh_core(&fixture.elevated.ordinary);
-    host.run(
-        &core,
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-    )?;
-    assert_eq!(host.raw()?["schemaVersion"], 12);
-    let mut registered = host.raw()?;
-    register_connection(&mut registered, &fixture.elevated.ordinary);
-    host.save(&registered)?;
+    let core = seeded_history(&fixture.elevated.ordinary, &input)?;
+    let mut host = RecoveryShell::new(agent, &fixture.elevated.ordinary, core.journal.clone());
     host.run(
         &core,
         Event::Initialize {
@@ -191,8 +223,10 @@ fn exercise(
     }
     host.reset_trace();
     host.inspect_only = Some(key.asset_id.clone());
+    let commits = host.journal.commits();
     host.run(&core, inspect(GRANT))?;
     host.assert_inspect_trace();
+    assert_eq!(host.journal.commits(), commits + 1);
     let observed = host.operation()?;
     evidence(&format!("{outcome}-after-inspect"), &host.raw()?)?;
     evidence(&format!("{outcome}-inspect-effects"), &json!(host.trace))?;
@@ -226,7 +260,7 @@ fn exercise(
     reload(&mut host, fixture, outcome, &key, &old, &observed)
 }
 fn assert_projection(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     key: &AssetKey,
     motion: &str,
     outcome: &str,
@@ -270,7 +304,7 @@ fn assert_projection(
     assert!(view.immich_locked_view.image.is_none());
     Ok(())
 }
-fn assert_no_selected_row(core: &Core<Suwop>, key: &AssetKey) {
+fn assert_no_selected_row(core: &Core<TestApp>, key: &AssetKey) {
     assert!(
         core.view()
             .immich_locked_view
@@ -281,12 +315,11 @@ fn assert_no_selected_row(core: &Core<Suwop>, key: &AssetKey) {
     );
 }
 fn assert_fenced(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     host: &RecoveryShell<'_>,
     key: &AssetKey,
 ) -> Result<(), String> {
-    let state: SavedLibrary =
-        serde_json::from_value(host.raw()?).map_err(|_| "canonical decode")?;
+    let state = host.journal.read()?;
     assert!(suwop_core::immich_visibility::fences(&state, key));
     assert!(!core.view().ordinary_content_keys.contains(key));
     Ok(())
@@ -299,7 +332,7 @@ fn reload(
     old: &Value,
     observed: &Value,
 ) -> Result<(), String> {
-    let core = fresh_core(&fixture.elevated.ordinary);
+    let core = host.journal.restart(&fixture.elevated.ordinary, false);
     host.reset_trace();
     host.run(
         &core,
@@ -307,7 +340,7 @@ fn reload(
             scope: "apple".into(),
         },
     )?;
-    assert_eq!(host.trace, ["readState", "persist"]);
+    assert_eq!(host.trace, [] as [String; 0]);
     assert_eq!(&host.operation()?, observed);
     evidence(&format!("{outcome}-durable-reload"), &host.raw()?)?;
     assert_eq!(&old_fields(host.operation()?), old);

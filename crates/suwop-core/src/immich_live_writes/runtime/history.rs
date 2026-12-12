@@ -2,7 +2,7 @@
 use crate::{
     app::{Gate, Model},
     domain::{AssetKey, Provider},
-    immich_live_writes::{Media, ObservedState, Outcome, Placement, original_continuation_open},
+    immich_live_writes::{Media, ObservedState, Outcome, Placement},
 };
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -56,15 +56,16 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
     let can_recover = super::recovery::available(model);
     let can_prepare = super::prepare_available(model) && model.live_placement.held.is_empty();
     LivePlacementHistory {
-        batches: model
-            .state
-            .immich_live_operations
+        batches: crate::journal_store::live(model)
             .iter()
             .filter(|batch| {
                 batch.intent.scope == session.scope() && batch.intent.owner_id == session.owner()
             })
             .map(|batch| {
-                let retired = !original_continuation_open(&model.state, &batch.id);
+                let retired = model
+                    .catalog
+                    .read(|tx| tx.referenced(suwop_catalog::journal::RefKind::Retire, &batch.id))
+                    .unwrap_or(true);
                 LivePlacementHistoryBatch {
                     batch_id: batch.id.clone(),
                     retired,
@@ -79,7 +80,15 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
                         .iter()
                         .filter(|step| {
                             matches!(step.outcome, Outcome::NotStarted)
-                                && !super::super::references::closed(&model.state, batch, step)
+                                && !model
+                                    .catalog
+                                    .read(|tx| {
+                                        tx.referenced(
+                                            suwop_catalog::journal::RefKind::Discharge,
+                                            &step.id,
+                                        )
+                                    })
+                                    .unwrap_or(true)
                         })
                         .map(|step| step.id.clone())
                         .collect(),
@@ -164,15 +173,11 @@ fn resources_for(
             LivePlacementHistoryResource {
                 key: resource.initial.key.clone(),
                 name: model
-                    .state
-                    .snapshots
-                    .iter()
-                    .flat_map(|snapshot| &snapshot.assets)
-                    .find(|asset| asset.key == resource.initial.key)
-                    .map_or_else(
-                        || resource.initial.key.asset_id.clone(),
-                        |asset| asset.name.clone(),
-                    ),
+                    .catalog
+                    .read(|tx| tx.asset(&resource.initial.key))
+                    .ok()
+                    .flatten()
+                    .map_or_default(|a| a.name),
                 step_id: step.map(|s| s.id.clone()),
                 historical_outcome: outcome.into(),
                 current_observation: observation,
@@ -206,7 +211,12 @@ fn resources_for(
                 can_keep: can_recover
                     && step.is_some_and(|s| {
                         matches!(s.outcome, Outcome::NotStarted)
-                            && !super::super::references::closed(&model.state, batch, s)
+                            && !model
+                                .catalog
+                                .read(|tx| {
+                                    tx.referenced(suwop_catalog::journal::RefKind::Discharge, &s.id)
+                                })
+                                .unwrap_or(true)
                     }),
             }
         })

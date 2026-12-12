@@ -1,12 +1,11 @@
 use super::{
-    Batch, Fact, LegacyReconciliation, Outcome, Step, StepRef, UnstartedClosure, Validation,
-    define, digest, require, validate,
+    Batch, Outcome, Step, StepRef, UnstartedClosure, Validation, define, digest, require, validate,
 };
-use crate::app::SavedLibrary;
+use crate::immich_live_writes::LiveRows;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn resolve<'a>(
-    state: &'a SavedLibrary,
+    state: &'a LiveRows,
     reference: &StepRef,
 ) -> Result<(&'a Batch, &'a Step), String> {
     let batch = state
@@ -42,8 +41,8 @@ fn no_unknown(batch: &Batch) -> Validation {
 /// Every closure/successor permanently retires the entire original cursor;
 /// further user changes need a NEW confirmed batch, not another old sibling.
 #[must_use]
-pub fn original_continuation_open(state: &SavedLibrary, batch_id: &str) -> bool {
-    super::validate_library(state).is_ok()
+pub fn original_continuation_open(state: &LiveRows, batch_id: &str) -> bool {
+    super::validate::validate_live(state).is_ok()
         && state
             .immich_live_operations
             .iter()
@@ -58,12 +57,12 @@ pub fn original_continuation_open(state: &SavedLibrary, batch_id: &str) -> bool 
             .any(|b| b.intent.supersedes.iter().any(|r| r.batch_id == batch_id))
 }
 
-pub(super) fn validate(state: &SavedLibrary, ids: &mut BTreeSet<String>) -> Validation {
+pub(super) fn validate(state: &LiveRows, ids: &mut BTreeSet<String>) -> Validation {
     validate_records(state, state, ids)
 }
 pub(crate) fn validate_records(
-    state: &SavedLibrary,
-    targets: &SavedLibrary,
+    state: &LiveRows,
+    targets: &LiveRows,
     ids: &mut BTreeSet<String>,
 ) -> Validation {
     // One historical NotStarted physical step has at most one closure OR successor.
@@ -99,10 +98,6 @@ pub(crate) fn validate_records(
         define(ids, &closure.id)?;
         closure_record(targets, closure, &mut discharged)?;
     }
-    for record in &state.immich_live_legacy_reconciliations {
-        define(ids, &record.id)?;
-        reconciliation(targets, record)?;
-    }
     Ok(())
 }
 pub(super) fn acyclic(outgoing: &BTreeMap<&str, BTreeSet<&str>>) -> Validation {
@@ -120,7 +115,7 @@ pub(super) fn acyclic(outgoing: &BTreeMap<&str, BTreeSet<&str>>) -> Validation {
     Ok(())
 }
 fn closure_record(
-    state: &SavedLibrary,
+    state: &LiveRows,
     closure: &UnstartedClosure,
     discharged: &mut BTreeSet<(String, String)>,
 ) -> Validation {
@@ -168,73 +163,7 @@ fn closure_record(
     Ok(())
 }
 
-fn reconciliation(state: &SavedLibrary, record: &LegacyReconciliation) -> Validation {
-    require(
-        record.format_version == 1
-            && !record.legacy.is_empty()
-            && record.digest == digest::reconciliation_digest(record)?,
-    )?;
-    let parent = record
-        .confirmed_graph
-        .iter()
-        .find(|v| v.fact.key == record.parent)
-        .ok_or(super::INVALID)?;
-    let super::Forward::Linked(motion_key) = &parent.fact.forward else {
-        return Err(super::INVALID.into());
-    };
-    require(parent.fact.media == super::Media::Image && record.confirmed_graph.len() == 2)?;
-    let motion = record
-        .confirmed_graph
-        .iter()
-        .find(|v| &v.fact.key == motion_key)
-        .ok_or(super::INVALID)?;
-    require(motion.fact.media == super::Media::Video)?;
-    for value in &record.confirmed_graph {
-        validate::fact(&value.fact, &parent.fact.owner_id, &parent.fact.key.scope)?;
-        validate::albums(&value.albums)?;
-    }
-    legacy_refs(state, record, &parent.fact)?;
-    // This first schema unit stores/validates the immutable acknowledgment;
-    // no fresh Ordinary/C1 contextual permission is issued from it.
-    Ok(())
-}
-fn legacy_refs(state: &SavedLibrary, record: &LegacyReconciliation, parent: &Fact) -> Validation {
-    let relevant: Vec<_> = state
-        .immich_visibility_operations
-        .iter()
-        .filter(|o| o.key == record.parent)
-        .collect();
-    require(!relevant.is_empty())?;
-    let mut seen = BTreeSet::new();
-    for reference in &record.legacy {
-        let op = relevant
-            .iter()
-            .find(|o| o.id == reference.operation_id)
-            .ok_or(super::INVALID)?;
-        let mut acknowledged = (**op).clone();
-        acknowledged.observation = reference.acknowledged_observation;
-        acknowledged.album_membership_observation = reference.acknowledged_albums;
-        acknowledged
-            .selected_observation
-            .clone_from(&reference.acknowledged_selected);
-        crate::immich_visibility::validate_operation(&acknowledged)?;
-        require(
-            seen.insert(&reference.operation_id)
-                && op.kind
-                    == crate::immich_visibility::ImmichVisibilityOperationKind::LockedTransition
-                && op.outcome == crate::apple_visibility::VisibilityOutcome::Applied
-                && reference.record_digest == digest::legacy_record_digest(&acknowledged)?
-                && op.witness_digest
-                    == crate::immich_visibility::original_image_identity_digest(
-                        &parent.key,
-                        &parent.checksum,
-                    ),
-        )?;
-    }
-    Ok(())
-}
-
-pub(super) fn closed(state: &SavedLibrary, batch: &Batch, step: &Step) -> bool {
+pub(super) fn closed(state: &LiveRows, batch: &Batch, step: &Step) -> bool {
     let matches = |reference: &StepRef| {
         reference.batch_id == batch.id
             && reference.step_id == step.id

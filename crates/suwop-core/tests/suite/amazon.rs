@@ -1,8 +1,8 @@
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
     amazon::{Connection, Node, UploadRecord, UploadRecordPhase, admit_url, formats},
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AppleVisibility, AssetKey, FileSignature, LibrarySnapshot, Presence, Provider,
         ResourceRole, ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent,
@@ -48,9 +48,9 @@ fn twin() -> Result<StoredAsset, String> {
     asset.key.asset_id = "twin".into();
     Ok(asset)
 }
-fn state(name: &str) -> Result<SavedLibrary, String> {
+fn state(name: &str) -> Result<CatalogFixture, String> {
     let asset = source(name)?;
-    Ok(SavedLibrary {
+    Ok(CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         amazon_connection: Some(connection()?),
@@ -62,25 +62,27 @@ fn state(name: &str) -> Result<SavedLibrary, String> {
             access: ScanAccess::Full,
             scanned_at: Some(1.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     })
 }
-fn core_from(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
+fn core_from(state: CatalogFixture) -> TestCore {
+    TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            ready: true,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
-fn core(name: &str) -> Result<Core<Suwop>, String> {
+fn core(name: &str) -> Result<TestCore, String> {
     Ok(core_from(state(name)?))
 }
 /// A fully indexed (empty) Immich library, so only Amazon can prevent an
 /// Apple-only presence claim.
-fn with_indexed_immich(mut state: SavedLibrary) -> SavedLibrary {
+fn with_indexed_immich(mut state: CatalogFixture) -> CatalogFixture {
     state.snapshots.push(LibrarySnapshot {
         provider: Provider::Immich,
         scope: "remote".into(),
@@ -97,7 +99,7 @@ fn amazon_key() -> Result<AssetKey, String> {
         asset_id: "photo".into(),
     })
 }
-fn amazon_snapshot(core: &Core<Suwop>) -> Option<LibrarySnapshot> {
+fn amazon_snapshot(core: &TestCore) -> Option<LibrarySnapshot> {
     core.view()
         .state
         .snapshots
@@ -116,10 +118,7 @@ fn resolve_event() -> Event {
     }
 }
 /// A durable fence from an upload whose response was lost before this run.
-fn fenced_core(
-    apple: Option<StoredAsset>,
-    protect_destination: bool,
-) -> Result<Core<Suwop>, String> {
+fn fenced_core(apple: Option<StoredAsset>, protect_destination: bool) -> Result<TestCore, String> {
     let mut state = state("photo.jpg")?;
     state.snapshots[0].assets = apple.into_iter().collect();
     let signature = FileSignature {
@@ -187,7 +186,7 @@ enum Fault {
 
 #[derive(Default)]
 struct Shell {
-    saved: Option<SavedLibrary>,
+    saved: Option<CatalogFixture>,
     /// Upload effects observed, including those never handed to the network.
     attempts: usize,
     /// Upload tasks that actually resumed.
@@ -206,7 +205,7 @@ struct Shell {
     /// Bump the access generation (a connection event) while a search is in flight.
     interrupt_search: bool,
     /// Whether the published view already held Amazon assets at each persist.
-    amazon_visible_at_persist: Vec<bool>,
+    amazon_visible_during_search: Vec<bool>,
     /// Export a second, independent asset with identical bytes and name.
     twins: bool,
     node_reads: usize,
@@ -222,12 +221,6 @@ impl Shell {
         self.uploaded_accounts.push(request.credential_id.clone());
         let saved = self.saved.as_ref().ok_or("missing saved journal")?;
         assert!(saved.amazon_uploads.iter().any(|r| !r.verified));
-        assert!(
-            saved
-                .receipts
-                .iter()
-                .any(|r| r.phase == TransferPhase::Copying)
-        );
         let url = url::Url::parse(&request.http.url).map_err(|e| e.to_string())?;
         assert_eq!(request.http.method, "POST");
         assert_eq!(url.host_str(), Some("upload-photos.amazon.co.jp"));
@@ -254,22 +247,6 @@ impl Shell {
 
     fn handle(&mut self, operation: ShellOperation) -> Result<Value, String> {
         match operation {
-            ShellOperation::Persist(state) => {
-                let fail = match self.fault {
-                    Fault::Journal => !state.amazon_uploads.is_empty(),
-                    Fault::ReleaseJournal => self.posts > 0 && state.amazon_uploads.is_empty(),
-                    Fault::Persist => true,
-                    _ => false,
-                };
-                if fail {
-                    return Err("journal unavailable".into());
-                }
-                self.saved = Some(state);
-                if self.fault == Fault::PersistReplyLost {
-                    return Err("reply lost".into());
-                }
-                Ok(Value::Null)
-            }
             ShellOperation::Workspace { .. } => Ok(json!("/test/work")),
             ShellOperation::Cleanup { .. } => Ok(Value::Null),
             ShellOperation::RemoveAmazonCredential { account } => {
@@ -372,19 +349,81 @@ impl Shell {
         };
         Ok(json!({"status":200,"body":body,"path":request.http.download_path}))
     }
-    fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
+        match self.fault {
+            Fault::Journal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 1),
+            Fault::ReleaseJournal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 2),
+            _ => {}
+        }
+        let revision = || {
+            core.catalog
+                .read(|tx| Ok(tx.kv::<()>("connection.revision")?.map(|r| r.rev)))
+                .map_err(|e| e.to_string())
+        };
+        let previous = revision()?;
+        if matches!(self.fault, Fault::Persist | Fault::PersistReplyLost) {
+            use suwop_catalog::{CommitError, StoreError};
+            core.catalog
+                .fail_commit(
+                    1,
+                    if self.fault == Fault::Persist {
+                        CommitError::Rejected(StoreError::Storage)
+                    } else {
+                        CommitError::Unknown(StoreError::Storage)
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
         let mut effects = core.process_event(event);
         let mut count = 0;
-        while !effects.is_empty() {
+        loop {
+            for snapshot in core.commits() {
+                self.saved = Some(snapshot);
+            }
+            if effects.is_empty() {
+                if previous != revision()? || self.saved.is_some() {
+                    let mut saved = self.saved.take().unwrap_or_else(|| CatalogFixture {
+                        snapshots: core.view().state.snapshots,
+                        ..Default::default()
+                    });
+                    let roster = core
+                        .catalog
+                        .read(|tx| {
+                            let rows = tx.connections::<CatalogFixture>()?;
+                            Ok((rows.amazon_connection, rows.amazon_connections))
+                        })
+                        .map_err(|e| e.to_string())?;
+                    saved.amazon_connection = roster.0;
+                    saved.amazon_connections = roster.1;
+                    self.saved = Some(saved);
+                }
+                break;
+            }
             count += 1;
             if count > 100 {
                 return Err("effect loop".into());
             }
             let Effect::Io(mut request) = effects.remove(0);
+            if matches!(&request.operation, ShellOperation::AmazonHttp { request } if request.http.url.contains("/drive/v1/search"))
+            {
+                self.amazon_visible_during_search
+                    .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty()));
+            }
             match &request.operation {
-                ShellOperation::Persist(_) => self
-                    .amazon_visible_at_persist
-                    .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty())),
+                ShellOperation::AmazonUpload { .. } => {
+                    core.require_stage::<UploadRecord>(|r| {
+                        r.phase() == UploadRecordPhase::Submitting
+                    });
+                    let record = self
+                        .saved
+                        .as_ref()
+                        .and_then(|s| s.amazon_uploads.iter().find(|r| !r.verified))
+                        .ok_or("upload")?;
+                    assert_eq!(
+                        core.receipt(&record.receipt_id)?.phase,
+                        TransferPhase::Copying
+                    );
+                }
                 ShellOperation::AmazonHttp { request }
                     if self.interrupt_search && request.http.url.contains("/drive/v1/search") =>
                 {
@@ -627,8 +666,8 @@ fn uploaded_original_requires_saved_journal_and_round_trip_sha256() -> Result<()
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     let state = shell.saved.ok_or("missing saved state")?;
     assert!(state.amazon_uploads[0].verified);
-    assert_eq!(state.receipts[0].phase, TransferPhase::Copied);
-    assert_eq!(state.receipts[0].destination_provider, Provider::Amazon);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("copy")?.destination_provider, Provider::Amazon);
     Ok(())
 }
 
@@ -674,12 +713,7 @@ fn explicit_rejection_releases_only_its_fence_and_the_next_copy_can_upload() -> 
             saved.amazon_uploads,
             [] as [suwop_core::amazon::UploadRecord; 0]
         );
-        assert!(
-            saved
-                .receipts
-                .iter()
-                .all(|r| r.phase != TransferPhase::Copied)
-        );
+        assert_ne!(core.receipt("copy")?.phase, TransferPhase::Copied);
         shell.fault = Fault::None;
         shell.run(&core, copy_event_id("next")?)?;
         assert_eq!(shell.posts, 2);
@@ -754,11 +788,7 @@ fn unsaved_release_of_a_rejected_upload_keeps_the_fence() -> Result<(), String> 
     };
     shell.run(&core, copy_event()?)?;
     assert_eq!(shell.posts, 1);
-    assert!(
-        core.view()
-            .error
-            .is_some_and(|e| e.contains("journal unavailable"))
-    );
+    assert!(core.view().error.is_some_and(|e| e.contains("操作記録")));
     // Memory matches the durable journal, which still holds the pre-POST record.
     assert_eq!(core.view().state.amazon_uploads.len(), 1);
     assert!(
@@ -871,9 +901,12 @@ fn lost_response_is_reconciled_by_reading_original_without_resending() -> Result
     assert_eq!(shell.posts, 1);
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     // Reconciliation proves byte availability only; it never completes the copy.
-    assert!(shell.saved.as_ref().is_some_and(
-        |s| s.amazon_uploads[0].verified && s.receipts[0].phase == TransferPhase::Copying
-    ));
+    assert!(shell.saved.as_ref().is_some_and(|s| {
+        s.amazon_uploads[0].verified
+            && core
+                .receipt("copy")
+                .is_ok_and(|r| r.phase == TransferPhase::Copying)
+    }));
     Ok(())
 }
 
@@ -909,12 +942,10 @@ fn corrupt_remote_original_never_completes_copy() -> Result<(), String> {
     };
     shell.run(&core, copy_event()?)?;
     assert!(core.view().error.is_some());
-    assert!(
-        shell
-            .saved
-            .as_ref()
-            .is_some_and(|s| s.receipts.iter().all(|r| r.phase != TransferPhase::Copied))
-    );
+    assert!(shell.saved.as_ref().is_some_and(|_| {
+        core.receipt("copy")
+            .is_ok_and(|r| r.phase != TransferPhase::Copied)
+    }));
     Ok(())
 }
 
@@ -932,13 +963,12 @@ fn mismatched_readback_sha256_never_completes_an_amazon_copy() -> Result<(), Str
             .error
             .is_some_and(|error| error.contains("SHA-256"))
     );
-    assert!(
-        shell
-            .saved
-            .as_ref()
-            .is_some_and(|state| !state.amazon_uploads[0].verified
-                && state.receipts[0].phase == TransferPhase::Copying)
-    );
+    assert!(shell.saved.as_ref().is_some_and(|state| {
+        !state.amazon_uploads[0].verified
+            && core
+                .receipt("copy")
+                .is_ok_and(|r| r.phase == TransferPhase::Copying)
+    }));
     Ok(())
 }
 
@@ -1014,9 +1044,7 @@ fn refresh_publishes_the_amazon_catalog_only_with_its_final_result() -> Result<(
     };
     shell.run(&core, refresh_event())?;
     assert_eq!(shell.searches, 1);
-    // The refresh's own durable save happens before admission; no Amazon page
-    // was published as working state ahead of it.
-    assert_eq!(shell.amazon_visible_at_persist.first(), Some(&false));
+    assert_eq!(shell.amazon_visible_during_search.first(), Some(&false));
     let snapshot = amazon_snapshot(&core).ok_or("missing admitted Amazon catalog")?;
     assert_eq!(snapshot.access, ScanAccess::Full);
     assert_eq!(snapshot.assets.len(), 1);
@@ -1037,7 +1065,7 @@ fn access_change_during_an_amazon_page_publishes_no_refresh_state() -> Result<()
     // The stale page is neither saved nor published.
     assert!(
         shell
-            .amazon_visible_at_persist
+            .amazon_visible_during_search
             .iter()
             .all(|visible| !visible)
     );
@@ -1091,7 +1119,7 @@ fn returned_upload_id_is_journaled_before_a_failed_readback() -> Result<(), Stri
     assert_eq!((shell.posts, shell.searches, shell.downloads), (1, 0, 1));
     let saved = shell.saved.as_ref().ok_or("missing saved state")?;
     assert!(saved.amazon_uploads[0].verified);
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
     Ok(())
 }
 
@@ -1134,9 +1162,9 @@ fn reconciliation_reads_only_the_destination_when_the_source_is_gone() -> Result
         assert_eq!(saved.amazon_uploads[0].node_id.as_deref(), Some("photo"));
         assert!(saved.amazon_uploads[0].verified);
         // Never completes the copy or creates Move/deletion authority.
-        assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+        assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
         assert_eq!(
-            saved.receipts[0].destination,
+            core.receipt("copy")?.destination,
             [] as [suwop_core::domain::StoredAsset; 0]
         );
     }
@@ -1242,7 +1270,7 @@ fn a_saved_receipt_id_is_never_reused_and_uploads_name_their_own_receipt() -> Re
     let saved = shell.saved.as_ref().ok_or("missing saved state")?;
     assert_eq!(saved.amazon_uploads.len(), 1);
     assert_eq!(saved.amazon_uploads[0].receipt_id, "next");
-    let phase = |id: &str| saved.receipts.iter().find(|r| r.id == id).map(|r| r.phase);
+    let phase = |id: &str| core.receipt(id).ok().map(|r| r.phase);
     assert_eq!(phase("copy"), Some(TransferPhase::Copying));
     assert_eq!(phase("next"), Some(TransferPhase::Copied));
     Ok(())
@@ -1269,17 +1297,11 @@ fn identical_originals_in_one_amazon_copy_stop_before_any_post() -> Result<(), S
     )?;
     assert_eq!((shell.attempts, shell.posts), (0, 0));
     assert!(core.view().error.is_some());
-    let saved = shell.saved.as_ref().ok_or("missing saved state")?;
     assert_eq!(
-        saved.amazon_uploads,
+        core.view().state.amazon_uploads,
         [] as [suwop_core::amazon::UploadRecord; 0]
     );
-    assert!(
-        saved
-            .receipts
-            .iter()
-            .all(|r| r.phase == TransferPhase::Copying)
-    );
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
     Ok(())
 }
 
@@ -1325,7 +1347,7 @@ fn connected_library_whose_root_read_fails_never_claims_apple_only() -> Result<(
 
 /// Live journal corpus shared with the Swift wire tests; `validStates[0]` holds
 /// an uncertain Live batch over Immich originals in `wire-owner-scope`.
-fn live_library() -> Result<SavedLibrary, String> {
+fn live_library() -> Result<CatalogFixture, String> {
     let corpus: Value = serde_json::from_str(include_str!("../fixtures/live-journal-wire.json"))
         .map_err(|e| e.to_string())?;
     serde_json::from_value(corpus["validStates"][0]["library"].clone()).map_err(|e| e.to_string())
@@ -1346,7 +1368,7 @@ fn live_held_key() -> Result<AssetKey, String> {
 fn amazon_v9_catalog() -> Result<Value, String> {
     amazon_v9_from(&state("photo.jpg")?)
 }
-fn amazon_v9_from(library: &SavedLibrary) -> Result<Value, String> {
+fn amazon_v9_from(library: &CatalogFixture) -> Result<Value, String> {
     let mut raw = serde_json::to_value(library).map_err(|e| e.to_string())?;
     raw["schemaVersion"] = json!(9);
     let object = raw.as_object_mut().ok_or("object")?;
@@ -1355,7 +1377,6 @@ fn amazon_v9_from(library: &SavedLibrary) -> Result<Value, String> {
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         object.remove(field).ok_or("live field")?;
     }
@@ -1377,7 +1398,7 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
     let raw = amazon_v9_from(&copied)?;
     let expected_connection = raw["amazonConnection"].clone();
     let expected_uploads = raw["amazonUploads"].clone();
-    let migrated = suwop_core::workflow::migrate(raw)?;
+    let migrated = suwop_core::v6::migrate(raw)?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1403,10 +1424,6 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
         migrated.immich_live_unstarted_closures,
         [] as [suwop_core::immich_live_writes::UnstartedClosure; 0]
     );
-    assert_eq!(
-        migrated.immich_live_legacy_reconciliations,
-        [] as [suwop_core::immich_live_writes::LegacyReconciliation; 0]
-    );
     Ok(())
 }
 
@@ -1418,7 +1435,6 @@ fn schema_nine_with_live_fields_and_malformed_schema_ten_are_rejected() -> Resul
         "externalImports",
         "immichLiveOperations",
         "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
     ] {
         // Schema 9 is the Amazon catalog: any Live record there is not ours to interpret.
         let mut raw = amazon_v9_catalog()?;
@@ -1427,17 +1443,18 @@ fn schema_nine_with_live_fields_and_malformed_schema_ten_are_rejected() -> Resul
         } else {
             json!([])
         };
-        assert!(suwop_core::workflow::migrate(raw).is_err(), "{field}");
+        assert!(suwop_core::v6::migrate(raw).is_err(), "{field}");
         let mut current = serde_json::to_value(state("photo.jpg")?).map_err(|e| e.to_string())?;
-        suwop_core::workflow::migrate(current.clone())?;
+        suwop_core::v6::migrate(current.clone())?;
         current[field] = json!({});
-        assert!(suwop_core::workflow::migrate(current).is_err(), "{field}");
+        assert!(suwop_core::v6::migrate(current).is_err(), "{field}");
     }
     Ok(())
 }
 
 #[test]
-fn configuring_amazon_persists_schema_ten_and_keeps_the_live_journal() -> Result<(), String> {
+fn configuring_amazon_persists_the_active_account_and_keeps_the_live_journal() -> Result<(), String>
+{
     let mut library = state("photo.jpg")?;
     library.amazon_connection = None;
     library.immich_live_operations = live_library()?.immich_live_operations;
@@ -1446,19 +1463,23 @@ fn configuring_amazon_persists_schema_ten_and_keeps_the_live_journal() -> Result
     shell.run(&core, configure_event("credential"))?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
     let saved = shell.saved.ok_or("missing saved state")?;
-    assert_eq!(
-        saved.schema_version,
-        suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
-    );
     assert!(saved.amazon_connection.is_some());
-    assert_eq!(saved.immich_live_operations, library.immich_live_operations);
+    assert_eq!(
+        core.catalog
+            .read(|tx| tx.journal_page::<suwop_core::immich_live_writes::Batch>(None, 100))
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|(_, r)| r.value)
+            .collect::<Vec<_>>(),
+        library.immich_live_operations
+    );
     Ok(())
 }
 
 #[test]
 fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> {
     let held = live_held_key()?;
-    let held_core = |journal: bool| -> Result<Core<Suwop>, String> {
+    let held_core = |journal: bool| -> Result<TestCore, String> {
         let mut library = state("photo.jpg")?;
         let mut asset = source("held.jpg")?;
         asset.key = held.clone();
@@ -1472,25 +1493,27 @@ fn live_held_immich_original_cannot_be_copied_to_amazon() -> Result<(), String> 
         if journal {
             library.immich_live_operations = live_library()?.immich_live_operations;
         }
-        Ok(Core::new_with(
-            Suwop,
-            Model {
+        Ok(TestCore::new_with(
+            TestApp,
+            TestLibrary {
                 state: library,
-                session: Some(suwop_core::immich::Session {
-                    ordinary_content_guard: None,
-                    ordinary_content_context: None,
-                    endpoint: "https://test/api".into(),
-                    key: "test".into(),
-                    user_id: "owner".into(),
-                    scope: held.scope.clone(),
-                    version: suwop_core::immich::Version {
-                        major: 3,
-                        minor: 3,
-                        patch: 3,
-                    },
-                }),
-                ready: true,
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    session: Some(suwop_core::immich::Session {
+                        ordinary_content_guard: None,
+                        ordinary_content_context: None,
+                        endpoint: "https://test/api".into(),
+                        key: "test".into(),
+                        user_id: "owner".into(),
+                        scope: held.scope.clone(),
+                        version: suwop_core::immich::Version {
+                            major: 3,
+                            minor: 3,
+                            patch: 3,
+                        },
+                    }),
+                    ready: true,
+                    ..suwop_core::app::Model::default()
+                },
             },
         ))
     };
@@ -1525,7 +1548,7 @@ fn second_connection() -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn roster_state() -> Result<SavedLibrary, String> {
+fn roster_state() -> Result<CatalogFixture, String> {
     let mut state = state("photo.jpg")?;
     state.amazon_connections = vec![connection()?, second_connection()?];
     for connection in &state.amazon_connections {
@@ -1620,7 +1643,7 @@ fn amazon_roster_refresh_isolates_failed_account() -> Result<(), String> {
     let mut shell = roster_shell();
     shell.failed_accounts.insert("credential".into());
     shell.run(&core, refresh_event())?;
-    let saved = shell.saved.ok_or("missing saved roster")?;
+    let saved = core.view().state;
     assert!(
         saved
             .snapshots
@@ -1754,7 +1777,15 @@ fn disconnecting_secondary_amazon_preserves_primary_and_transfer_fences() -> Res
         saved.amazon_connection.ok_or("missing active")?.scope,
         connection()?.scope
     );
-    assert_eq!(saved.amazon_uploads, original_journal);
+    assert_eq!(
+        core.catalog
+            .read(|tx| tx.journal_page::<UploadRecord>(None, 100))
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|(_, r)| r.value)
+            .collect::<Vec<_>>(),
+        original_journal
+    );
     assert!(
         saved
             .snapshots
@@ -1938,25 +1969,17 @@ fn reused_amazon_credential_cannot_change_its_authenticated_owner() -> Result<()
 fn duplicate_amazon_scope_is_rejected_before_activation_or_network() -> Result<(), String> {
     let mut state = roster_state()?;
     state.amazon_connections.push(second_connection()?);
-    let core = core_from(state);
-    let mut shell = roster_shell();
-    shell.run(
-        &core,
-        Event::ActivateAmazonConnection {
-            scope: second_connection()?.scope,
-        },
-    )?;
-    assert!(core.view().error.is_some_and(|e| e.contains("重複")));
-    assert_eq!(shell.requested_accounts, [] as [String; 0]);
-    assert!(shell.saved.is_none());
-    assert_eq!(
-        core.view()
-            .state
-            .amazon_connection
-            .ok_or("missing active")?
-            .scope,
-        connection()?.scope
-    );
+    let core = core_from(roster_state()?);
+    assert!(core.catalog.write(|tx| tx.put_connections(&state)).is_err());
+    let saved = core
+        .catalog
+        .read(|tx| {
+            let rows = tx.connections::<CatalogFixture>()?;
+            Ok((rows.amazon_connection, rows.amazon_connections))
+        })
+        .map_err(|e| e.to_string())?;
+    assert_eq!(saved.1.len(), 2);
+    assert_eq!(saved.0.ok_or("active")?.scope, connection()?.scope);
     Ok(())
 }
 
@@ -1976,7 +1999,7 @@ fn amazon_created_destination_is_privacy_checked_before_any_readback() -> Result
     let saved = shell.saved.ok_or("missing saved upload journal")?;
     assert_eq!(saved.amazon_uploads[0].node_id.as_deref(), Some("photo"));
     assert!(!saved.amazon_uploads[0].verified);
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copying);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copying);
     Ok(())
 }
 
@@ -2010,10 +2033,10 @@ fn scoped_copy_to_secondary_amazon_keeps_primary_and_binds_receipt_and_readback(
         connection()?.scope
     );
     assert_eq!(
-        saved.receipts[0].destination_scope,
+        core.receipt("secondary-copy")?.destination_scope,
         second_connection()?.scope
     );
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("secondary-copy")?.phase, TransferPhase::Copied);
     assert!(saved.amazon_uploads[0].verified);
     assert_eq!(saved.amazon_uploads[0].scope, second_connection()?.scope);
     assert!(
@@ -2061,13 +2084,19 @@ fn scoped_amazon_to_amazon_copy_routes_distinct_source_and_destination_accounts(
             .iter()
             .any(|id| id == "second-credential")
     );
-    let saved = shell.saved.ok_or("missing saved copy")?;
-    assert_eq!(saved.receipts[0].source[0].key.scope, connection()?.scope);
+    assert!(shell.saved.is_some());
     assert_eq!(
-        saved.receipts[0].destination[0].key.scope,
+        core.receipt("same-provider-copy")?.source[0].key.scope,
+        connection()?.scope
+    );
+    assert_eq!(
+        core.receipt("same-provider-copy")?.destination[0].key.scope,
         second_connection()?.scope
     );
-    assert_eq!(saved.receipts[0].phase, TransferPhase::Copied);
+    assert_eq!(
+        core.receipt("same-provider-copy")?.phase,
+        TransferPhase::Copied
+    );
     Ok(())
 }
 
@@ -2198,5 +2227,20 @@ fn amazon_favorites_route_to_the_keys_account_and_reject_another_scope() -> Resu
             .iter()
             .all(|id| id == "second-credential")
     );
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn catalog_refresh_includes_amazon_photos() -> Result<(), Box<dyn std::error::Error>> {
+    let mut library = crate::library::TestLibrary::new()?;
+    let initial = state("photo.jpg")?;
+    library.catalog.write(|tx| tx.put_connections(&initial))?;
+    let mut shell = Shell::default();
+    library.refresh(|op| shell.handle(op))?;
+    let page = library.gallery()?;
+    assert_eq!(page.tiles.len(), 1);
+    assert_eq!(page.tiles[0].preview.key, amazon_key()?);
+    assert_eq!(page.tiles[0].presence, Presence::Amazon);
     Ok(())
 }

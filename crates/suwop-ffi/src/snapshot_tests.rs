@@ -2,7 +2,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 use suwop_core::{
-    app::Model,
+    app::TestLibrary as Model,
     domain::{
         AppleVisibility, AssetKey, ImmichStackState, LibrarySnapshot, Provider, ScanAccess,
         StoredAsset,
@@ -50,8 +50,41 @@ fn model(count: u32) -> Model {
     model
 }
 
-fn install(model: Model) -> Result<u64, String> {
-    register_core(model)
+fn install(mut model: Model) -> Result<u64, String> {
+    model.ready = true;
+    for s in &model.state.snapshots {
+        model.access.grant(s);
+    }
+    model
+        .catalog
+        .write(|tx| {
+            for s in &model.state.snapshots {
+                let scope = tx.scope(s.provider, &s.scope)?;
+                let scan = tx.begin_scan(scope)?;
+                for batch in s.assets.chunks(100) {
+                    tx.scan_batch(scan, batch, &[])?;
+                }
+            }
+            tx.set_apple_gate(true)?;
+            Ok(())
+        })
+        .map_err(|_| "fixture")?;
+    for p in &model.state.protected_entries {
+        model.protection.denied.insert(p.key.clone());
+    }
+    let reader = query::Reader::new(&model);
+    register(model.model, Some(reader))
+}
+fn read_asset(handle: u64, key: &AssetKey) -> Result<Value, String> {
+    let reader = query::lookup(handle).ok_or("reader")?;
+    let raw = reader
+        .read(
+            23,
+            &serde_json::to_vec(&json!({"key":key})).map_err(|_| "key")?,
+        )
+        .map_err(|_| "read")?;
+    let value: Value = serde_json::from_slice(&raw).map_err(|_| "reply")?;
+    Ok(value["value"]["asset"].clone())
 }
 
 fn call(handle: u64, action: u32, input: &str) -> Result<String, String> {
@@ -106,16 +139,25 @@ fn raw_view_envelope_is_json_equivalent_to_the_value_roundtrip() -> Result<(), S
     let handle = install(model(257))?;
     let envelope = call(handle, 2, "")?;
     let raw = bridge_bytes(handle, 2, "")?;
-    assert_eq!(envelope.as_bytes(), value_envelope(&raw).as_slice());
+    assert!(envelope.starts_with(&format!(
+        "{{\"value\":{},",
+        std::str::from_utf8(&raw).map_err(|_| "utf8")?
+    )));
     let decoded = parse(&envelope)?;
-    assert_eq!(decoded, parse(&legacy_envelope(&raw)?)?);
-    assert_eq!(decoded.as_object().map(serde_json::Map::len), Some(1));
+    assert_eq!(decoded["value"], parse(&legacy_envelope(&raw)?)?["value"]);
+    assert!(decoded["catalogSeq"].is_number());
     assert!(
         decoded["value"].is_object(),
         "library view must stay an object"
     );
-    // The synthetic catalog reaches the serialized view (escapes and non-ASCII included).
-    assert!(envelope.contains(r#"IMG_000256.HEIC \"quoted\" 日本"#));
+    assert!(!envelope.contains("IMG_000256"));
+    assert_eq!(
+        read_asset(handle, &asset(256).key)?["name"],
+        asset(256).name
+    );
+    let empty = install(model(0))?;
+    assert_eq!(parse(&call(empty, 2, "")?)?["value"], decoded["value"]);
+    suwop_drop(empty);
     suwop_drop(handle);
     Ok(())
 }
@@ -125,18 +167,9 @@ fn raw_view_keeps_exact_floats_that_the_value_roundtrip_perturbed() -> Result<()
     // serde_json's default (non float_roundtrip) parser is not correctly rounded, so the
     // former parse/re-serialize moved some coordinates by one ULP before Swift saw them.
     let handle = install(model(18))?;
-    let raw = bridge_bytes(handle, 2, "")?;
-    let exact = "138.99975714285713";
-    assert_eq!(
-        asset(17).longitude.map(|v| v.to_string()).as_deref(),
-        Some(exact)
-    );
-    assert!(call(handle, 2, "")?.contains(exact));
-    assert!(
-        std::str::from_utf8(&raw)
-            .map_err(|e| e.to_string())?
-            .contains(exact)
-    );
+    let value = read_asset(handle, &asset(17).key)?;
+    assert_eq!(value["longitude"].as_f64(), asset(17).longitude);
+    assert!(!call(handle, 2, "")?.contains("138.99975714285713"));
     suwop_drop(handle);
     Ok(())
 }
@@ -177,7 +210,7 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
     );
     assert_eq!(
         call(handle, 99, "")?,
-        r#"{"error":"Unknown bridge action","inputRejected":false}"#
+        r#"{"error":"Unknown bridge action","inputRejected":false,"catalogSeq":1}"#
     );
     assert_eq!(
         call(u64::MAX, 99, "")?,
@@ -189,7 +222,7 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
     let oversized = "x".repeat(16 * 1024 * 1024 + 1);
     assert_eq!(
         parse(&call(handle, 2, &oversized)?)?,
-        json!({"inputRejected": true, "error": input_limits::ERROR})
+        json!({"inputRejected": true, "error": input_limits::ERROR,"catalogSeq":1})
     );
     let same = json!({"first":"https://a.example/x","second":"https://a.example/y"});
     assert_eq!(call(0, 6, &same.to_string())?, r#"{"value":true}"#);
@@ -204,10 +237,11 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
 #[test]
 fn update_effects_still_record_bulk_replies() -> Result<(), String> {
     let handle = install(Model::default())?;
+    call(handle, 0, r#"{"type":"initialize","scope":"apple"}"#)?;
     let effects = parse(&call(
         handle,
         0,
-        r#"{"type":"initialize","scope":"apple"}"#,
+        r#"{"type":"refresh","permission":false,"now":0}"#,
     )?)?;
     let issued = |kind: &str| {
         effects["value"]
@@ -218,10 +252,7 @@ fn update_effects_still_record_bulk_replies() -> Result<(), String> {
     };
     let recorded = with_runtime(handle, |runtime| Ok(runtime.bulk_replies.clone()))
         .map_err(CallFailure::into_message)?;
-    assert!(
-        issued("readState"),
-        "initialize must issue the bulk state read"
-    );
+    assert!(issued("appleScan"), "refresh must issue the bulk scan");
     assert!(!recorded.is_empty(), "bulk reply ids must be remembered");
     let mut expected = BTreeSet::new();
     input_limits::remember_replies(&mut expected, &effects["value"]);
@@ -255,13 +286,11 @@ fn snapshot_serialization_benchmark() -> Result<(), String> {
     let (legacy, legacy_bytes) =
         best(&mut || Ok(legacy_envelope(&bridge_bytes(handle, 2, "")?)?.len()))?;
     let (raw, raw_bytes) = best(&mut || Ok(call(handle, 2, "")?.len()))?;
-    let (compact, compact_bytes) = best(&mut || Ok(call(handle, 18, "")?.len()))?;
     let report = json!({
         "assets": count, "repetitions": 5, "statistic": "minimum",
         "view_bytes": view_bytes, "legacy_bytes": legacy_bytes, "raw_bytes": raw_bytes,
-        "compact_bytes": compact_bytes,
         "view_seconds": view.as_secs_f64(), "legacy_seconds": legacy.as_secs_f64(),
-        "raw_seconds": raw.as_secs_f64(), "compact_seconds": compact.as_secs_f64(),
+        "raw_seconds": raw.as_secs_f64(),
         "scope": "Same current core: legacy JSON envelope roundtrip versus direct envelope. Not whole sync."
     });
     let path = std::env::var_os("SUWOP_BENCH_REPORT").map_or_else(
@@ -305,56 +334,22 @@ fn mixed_provider_snapshot_preserves_denial_projection_and_nested_metadata() -> 
     let handle = install(state)?;
     let raw = bridge_bytes(handle, 2, "")?;
     let current = parse(&call(handle, 2, "")?)?;
-    assert_eq!(current, parse(&legacy_envelope(&raw)?)?);
-    let assets = current["value"]["state"]["snapshots"][1]["assets"]
-        .as_array()
-        .ok_or("remote assets")?;
-    assert_eq!(assets.len(), 1);
-    assert_eq!(assets[0]["key"]["assetID"], "photo-000002");
-    assert!(current["value"]["previewChoices"].is_object());
-    assert!(current["value"]["metadataTargets"].is_object());
-    suwop_drop(handle);
-    Ok(())
-}
-
-/// Substitute table indexes back on the JSON wire form, exactly as the shell does.
-fn expand_wire(compact: &Value) -> Result<Value, String> {
-    let table = compact["assets"].as_array().ok_or("asset table")?;
-    let resolve = |indexes: &Value| -> Result<Value, String> {
-        indexes
-            .as_array()
-            .ok_or("indexes")?
-            .iter()
-            .map(|i| {
-                i.as_u64()
-                    .and_then(|i| table.get(usize::try_from(i).ok()?))
-                    .cloned()
-                    .ok_or_else(|| "index out of range".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array)
-    };
-    let mut view = compact["view"].clone();
-    for (field, path) in [
-        ("snapshotAssets", "/state/snapshots"),
-        ("photoAssets", "/photos"),
-    ] {
-        let lists = compact[field].as_array().ok_or("index lists")?;
-        let rows = view
-            .pointer_mut(path)
-            .and_then(Value::as_array_mut)
-            .ok_or("rows")?;
-        if rows.len() != lists.len() {
-            return Err("row count".into());
-        }
-        for (row, indexes) in rows.iter_mut().zip(lists) {
-            if row["assets"] != json!([]) {
-                return Err("placeholder must be empty".into());
-            }
-            row["assets"] = resolve(indexes)?;
+    assert_eq!(current["value"], parse(&legacy_envelope(&raw)?)?["value"]);
+    assert!(current["value"].get("state").is_none());
+    assert!(current["value"].get("previewChoices").is_none());
+    assert!(current["value"].get("metadataTargets").is_none());
+    for i in 0..3 {
+        let mut key = asset(i).key;
+        key.provider = Provider::Immich;
+        key.scope = "remote".into();
+        let row = read_asset(handle, &key)?;
+        assert_eq!(row.is_null(), i != 2);
+        if i == 2 {
+            assert_eq!(row["resources"], json!(asset(2).resources));
         }
     }
-    Ok(view)
+    suwop_drop(handle);
+    Ok(())
 }
 
 fn guarded_model() -> Model {
@@ -383,91 +378,25 @@ fn guarded_model() -> Model {
 }
 
 #[test]
-fn compact_view_expands_to_the_exact_full_view() -> Result<(), String> {
-    let fixtures: [fn() -> Model; 3] = [|| model(0), || model(257), guarded_model];
-    for fixture in fixtures {
-        let handle = install(fixture())?;
-        let full = parse(&call(handle, 2, "")?)?;
-        let compact = parse(&call(handle, 18, "")?)?;
-        assert_eq!(
-            expand_wire(&compact["value"])?,
-            full["value"],
-            "compact wire must be lossless"
-        );
-        // The asset table is exactly the set of copies in the full view: nothing extra.
-        let mut copies: Vec<&Value> = full["value"]["state"]["snapshots"]
-            .as_array()
-            .into_iter()
-            .chain(full["value"]["photos"].as_array())
-            .flatten()
-            .flat_map(|row| row["assets"].as_array().into_iter().flatten())
-            .collect();
-        copies.dedup();
-        let table = compact["value"]["assets"].as_array().ok_or("table")?;
-        assert!(table.iter().all(|asset| copies.contains(&asset)));
-        suwop_drop(handle);
+fn retired_view_actions_cannot_return_an_asset_table() -> Result<(), String> {
+    let handle = install(guarded_model())?;
+    for action in [18, 25] {
+        let reply = parse(&call(handle, action, "")?)?;
+        assert_eq!(reply["error"], "Unknown bridge action");
+        assert!(reply.get("value").is_none());
     }
+    suwop_drop(handle);
     Ok(())
 }
 
 #[test]
-fn presentation_changes_are_relative_to_the_displayed_not_last_requested_revision()
--> Result<(), String> {
-    use crate::presentation::{suwop_presentation_drop, suwop_presentation_new};
+fn retired_presentation_actions_reject_fixture_import_and_comparison() -> Result<(), String> {
     let handle = install(model(1))?;
-    let [displayed, skipped, incoming] = [
-        suwop_presentation_new(),
-        suwop_presentation_new(),
-        suwop_presentation_new(),
-    ];
-    let take = |id: u64| parse(&call(handle, 25, &json!(id.to_string()).to_string())?);
-    let displayed_view = take(displayed)?;
-    assert_eq!(
-        expand_wire(&displayed_view["value"])?,
-        parse(&call(handle, 2, "")?)?["value"]
-    );
-    let _ = call(handle, 0, r#"{"type":"appleChanged"}"#)?;
-    assert!(
-        take(skipped)?["value"]["photoAssets"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
-    );
-    assert_eq!(take(skipped)?["value"], Value::Null);
-    let _ = take(incoming)?;
+    for action in [26, 27] {
+        let reply = parse(&call(handle, action, "{}")?)?;
+        assert_eq!(reply["error"], "Unknown bridge action");
+    }
     suwop_drop(handle);
-    let changes = |previous: u64| {
-        parse(&call(
-            0,
-            26,
-            &json!({
-                "previous": previous.to_string(),
-                "current": incoming.to_string(),
-            })
-            .to_string(),
-        )?)
-    };
-    assert_eq!(
-        changes(displayed)?["value"],
-        json!({
-            "ordinaryContent": true,
-            "protectedContent": false,
-            "thumbnails": true,
-            "redactError": true
-        })
-    );
-    assert_eq!(
-        changes(skipped)?["value"],
-        json!({
-            "ordinaryContent": false,
-            "protectedContent": false,
-            "thumbnails": false,
-            "redactError": false
-        })
-    );
-    suwop_presentation_drop(displayed);
-    assert!(changes(displayed)?["error"].is_string());
-    suwop_presentation_drop(skipped);
-    suwop_presentation_drop(incoming);
     Ok(())
 }
 
@@ -492,10 +421,7 @@ fn parent_lookup_token_is_optional_and_lossless_across_view_wires() -> Result<()
         state.protection.denied.clear();
         state.state.protected_entries.clear();
         let handle = install(state)?;
-        let full = parse(&call(handle, 2, "")?)?;
-        let compact = parse(&call(handle, 18, "")?)?;
-        assert_eq!(expand_wire(&compact["value"])?, full["value"]);
-        let remote = &full["value"]["state"]["snapshots"][1]["assets"][0];
+        let remote = read_asset(handle, &record.key)?;
         assert_eq!(remote["revision"], record.revision);
         assert_eq!(remote["immichParentRevision"].is_null(), legacy);
         if !legacy {
@@ -510,68 +436,27 @@ fn parent_lookup_token_is_optional_and_lossless_across_view_wires() -> Result<()
 }
 
 #[test]
-fn compact_table_never_carries_denied_or_unpublished_assets() -> Result<(), String> {
+fn denied_assets_are_absent_from_the_view() -> Result<(), String> {
     let handle = install(guarded_model())?;
     let full = parse(&call(handle, 2, "")?)?;
-    let compact = parse(&call(handle, 18, "")?)?;
-    let ids = |assets: &Value| -> Vec<String> {
-        assets
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|a| {
-                let field = |name: &str| a["key"][name].as_str().unwrap_or_default().to_owned();
-                format!("{}|{}", field("scope"), field("assetID"))
-            })
-            .collect()
-    };
-    let table = ids(&compact["value"]["assets"]);
-    for denied in ["remote|photo-000000", "remote|photo-000001"] {
-        assert!(!table.iter().any(|id| id == denied), "{denied} leaked");
+    assert!(full["value"].get("photos").is_none());
+    assert!(full["value"].get("ordinaryContentKeys").is_none());
+    for i in 0..4 {
+        let mut key = asset(i).key;
+        key.provider = Provider::Immich;
+        key.scope = "remote".into();
+        assert_eq!(read_asset(handle, &key)?.is_null(), i < 2);
     }
-    let published = ids(&full["value"]["state"]["snapshots"][1]["assets"]);
-    assert_eq!(
-        published,
-        vec!["remote|photo-000002", "remote|photo-000003"]
-    );
-    // Positive control: the same lookup finds the published remote assets in the table.
-    for id in &published {
-        assert_eq!(table.iter().filter(|entry| *entry == id).count(), 1);
-    }
-    // The hidden Apple asset is published exactly as the full view publishes it.
-    let hidden = "apple|photo-000004";
-    let hidden_published = ids(&full["value"]["state"]["snapshots"][0]["assets"])
-        .iter()
-        .filter(|id| *id == hidden)
-        .count();
-    assert_eq!(
-        table.iter().filter(|id| *id == hidden).count(),
-        hidden_published
-    );
-    // Every photo copy reuses its snapshot entry instead of a second full asset.
-    let photos = full["value"]["photos"].as_array().ok_or("photos")?;
-    let snapshot_copies: usize = compact["value"]["snapshotAssets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|s| s.as_array().map_or(0, Vec::len))
-        .sum();
-    assert_eq!(table.len(), snapshot_copies);
-    assert_ne!(photos, &Vec::<Value>::new());
     suwop_drop(handle);
     Ok(())
 }
 
 #[test]
-fn compact_selection_resets_and_keeps_action_two_unchanged() -> Result<(), String> {
+fn rejected_selection_resets_and_keeps_action_two_unchanged() -> Result<(), String> {
     let handle = install(model(3))?;
     let before = call(handle, 2, "")?;
-    let compact = parse(&call(handle, 18, "")?)?;
-    assert!(compact["value"]["assets"].is_array());
-    assert!(
-        query_is_clear(handle)?,
-        "compact selection must not leak into the next view"
-    );
+    assert!(parse(&call(handle, 18, "")?)?.get("error").is_some());
+    assert!(query_is_clear(handle)?);
     assert_eq!(call(handle, 2, "")?, before);
     assert_eq!(
         call(u64::MAX, 18, "")?,
@@ -582,33 +467,19 @@ fn compact_selection_resets_and_keeps_action_two_unchanged() -> Result<(), Strin
 }
 
 #[test]
-fn only_bit_identical_assets_share_an_entry() -> Result<(), String> {
-    let handle = install(model(1))?;
-    let mut view: suwop_core::app::ViewModel =
-        serde_json::from_value(parse(&call(handle, 2, "")?)?["value"].clone())
-            .map_err(|e| e.to_string())?;
-    suwop_drop(handle);
+fn signed_zero_survives_asset_serialization() -> Result<(), String> {
     let base = asset(0);
     let mut negative_zero = base.clone();
     negative_zero.latitude = Some(-0.0);
     let mut positive_zero = base.clone();
     positive_zero.latitude = Some(0.0);
-    let mut nan = base.clone();
-    nan.longitude = Some(f64::NAN);
-    view.state.snapshots[0].assets = vec![positive_zero, nan.clone()];
-    view.photos = vec![suwop_core::domain::UnifiedPhoto {
-        assets: vec![negative_zero, nan, base],
-        presence: suwop_core::domain::Presence::AppleOnly,
-    }];
-    let expected = serde_json::to_value(&view).map_err(|e| e.to_string())?;
-    let compact = compact::CompactLibrary::new(view);
-    // -0.0 and NaN copies are never merged with anything; only `base` is new.
-    assert_eq!(compact.assets.len(), 5);
-    assert_eq!(compact.snapshot_assets, vec![vec![0, 1]]);
-    assert_eq!(compact.photo_assets, vec![vec![2, 3, 4]]);
-    let wire = serde_json::to_value(&compact).map_err(|e| e.to_string())?;
-    assert_eq!(expand_wire(&wire)?, expected);
-    let typed = serde_json::to_value(compact.expand()?).map_err(|e| e.to_string())?;
-    assert_eq!(typed, expected);
+    for asset in [negative_zero, positive_zero] {
+        let wire = serde_json::to_vec(&asset).map_err(|e| e.to_string())?;
+        let decoded: StoredAsset = serde_json::from_slice(&wire).map_err(|e| e.to_string())?;
+        assert_eq!(
+            decoded.latitude.map(f64::to_bits),
+            asset.latitude.map(f64::to_bits)
+        );
+    }
     Ok(())
 }

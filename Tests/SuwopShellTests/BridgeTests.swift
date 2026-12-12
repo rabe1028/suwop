@@ -3,32 +3,23 @@ import SuwopShell
 import Testing
 
 @Test func initializeAndResolveAcrossNativeABI() throws {
-    let bridge = try CoreBridge()
+    let bridge = try CoreBridge(root: testCatalogRoot())
     let event: JSONValue = .object(["type": .string("initialize"), "scope": .string("test-library")])
     let requests = try bridge.call(0, input: event).decode([EffectRequest].self)
-    #expect(requests.count == 1)
-    #expect(requests.first?.effect["Io"]?.type == "readState")
-    let first = try #require(requests.first)
-    let response: JSONValue = .object(["value": .null, "error": .null])
-    let next = try bridge.call(1, input: .object(["id": .number(Double(first.id)), "response": response]))
-        .decode([EffectRequest].self)
-    #expect(next.first?.effect["Io"]?.type == "persist")
-    let persisted = try #require(next.first)
-    #expect(try bridge.call(2).decode(ViewModel.self).libraryReadiness == .notReady)
-    _ = try bridge.call(1, input: .object(["id": .number(Double(persisted.id)), "response": response]))
-    let view = try bridge.call(2).decode(ViewModel.self)
-    #expect(view.state.schemaVersion == 12)
+    #expect(requests.isEmpty)
+    let view = try bridge.call(2).decode(ShellView.self)
+    #expect(view.schemaVersion == 12)
     #expect(view.libraryReadiness == .ready)
     #expect(view.contentChangeIndependentProviders == [.immich])
-    #expect(view.state.appleScope == "test-library")
+    #expect(view.appleScope == "test-library")
     #expect(!view.busy)
 }
 
 @Test func invalidBridgeEventProducesRecoverableError() throws {
-    let bridge = try CoreBridge()
+    let bridge = try CoreBridge(root: testCatalogRoot())
     #expect(throws: SuwopError.self) { try bridge.call(0, input: .string("invalid")) }
-    let view = try bridge.call(2).decode(ViewModel.self)
-    #expect(view.state.schemaVersion == 0)
+    let view = try bridge.call(2).decode(ShellView.self)
+    #expect(view.schemaVersion == 0)
     #expect(view.libraryReadiness == .notReady)
 }
 
@@ -50,57 +41,41 @@ import Testing
 
 @Test(arguments: [false, true])
 func shellFailureDiscriminatorControlsApplePreviewRetry(cancelled: Bool) async throws {
-    let runtime = try RustRuntime()
-    let read = try #require(await runtime.update(.object([
-        "type": .string("initialize"), "scope": .string("fixture"),
-    ])).first)
-    let save = try #require(await runtime.resolve(id: read.id, value: .null, error: nil).first)
-    _ = try await runtime.resolve(id: save.id, value: .null, error: nil)
+    let runtime = try RustRuntime(root: testCatalogRoot())
+    try await runtime.initializeCatalog("fixture")
     let preview = try #require(await runtime.update(.object([
         "type": .string("refresh"), "permission": .bool(true), "now": .number(1),
     ])).first)
     #expect(preview.effect["Io"]?.type == "appleScan")
-    let next = try #require(await runtime.resolve(
+    let next = try await runtime.resolve(
         id: preview.id, value: nil, error: cancelled ? .cancelled : .failed("cancelled")
-    ).first)
-    #expect(next.effect["Io"]?.type == (cancelled ? "persist" : "appleScan"))
+    )
+    #expect(next.first?.effect["Io"]?.type == (cancelled ? nil : "appleScan"))
 }
 
 @Test func nativeCatalogReplyCanExceedNetworkBudgetAcrossABI() throws {
-    let bridge = try CoreBridge()
-    let requests = try bridge.call(0, input: .object([
-        "type": .string("initialize"), "scope": .string("large-catalog"),
-    ])).decode([EffectRequest].self)
-    let first = try #require(requests.first)
-    // Forward-compatible catalog fields still count against the byte budget.
-    let state: JSONValue = .object([
-        "schemaVersion": .number(8), "appleScope": .string("large-catalog"), "connection": .null,
-        "futureMetadata": .string(String(repeating: "x", count: 16 * 1024 * 1024)),
-    ])
-    let pending = try bridge.call(1, input: .object([
-        "id": .number(Double(first.id)), "response": .object(["value": state, "error": .null]),
-    ])).decode([EffectRequest].self)
-    for request in pending {
-        #expect(request.effect["Io"]?.type == "persist")
-        _ = try bridge.call(1, input: .object([
-            "id": .number(Double(request.id)), "response": .object(["value": .null, "error": .null]),
-        ]))
+    let bridge = try CoreBridge(root: testCatalogRoot())
+    try bridge.initializeCatalog("large-catalog")
+    let event: JSONValue = .object(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)])
+    let first = try #require(bridge.call(0, input: event).decode([EffectRequest].self).first)
+    let scan = LibrarySnapshot(provider: .apple, scope: "large-catalog", access: .full)
+    let large = String(repeating: "x", count: 16 * 1024 * 1024)
+    try finishFixtureAppleScan(first, snapshot: scan) { request, value in
+        guard case var .object(fields) = value else { throw SuwopError("Expected a scan") }
+        fields["futureMetadata"] = .string(large)
+        return try bridge.call(1, input: .object([
+            "id": .number(Double(request.id)), "response": .object(["value": .object(fields), "error": .null]),
+        ])).decode([EffectRequest].self)
     }
-    let view = try bridge.call(2).decode(ViewModel.self)
-    #expect(view.state.schemaVersion == 12)
+    let view = try bridge.call(2).decode(ShellView.self)
+    #expect(view.schemaVersion == 12)
     #expect(view.libraryReadiness == .ready)
     #expect(!view.busy)
 }
 
 @Test func oversizedNetworkReplyCompletesPendingWorkflowWithError() async throws {
-    let runtime = try RustRuntime()
-    let initial = try await runtime.update(.object([
-        "type": .string("initialize"), "scope": .string("network-budget"),
-    ]))
-    let read = try #require(initial.first)
-    let persist = try await runtime.resolve(id: read.id, value: .null, error: nil)
-    let save = try #require(persist.first)
-    _ = try await runtime.resolve(id: save.id, value: .null, error: nil)
+    let runtime = try RustRuntime(root: testCatalogRoot())
+    try await runtime.initializeCatalog("network-budget")
     let effects = try await runtime.update(.object([
         "type": .string("configure"), "address": .string("https://photos.example"),
         "key": .string("test-key"), "allowHTTP": .bool(false), "id": .string("credential"), "now": .number(0),
@@ -115,5 +90,5 @@ func shellFailureDiscriminatorControlsApplePreviewRetry(cancelled: Bool) async t
     let view = try await runtime.view()
     #expect(!view.busy)
     #expect(view.error?.contains("上限") == true)
-    #expect(view.state.connection == nil)
+    #expect(view.connection == nil)
 }

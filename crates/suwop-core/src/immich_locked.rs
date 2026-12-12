@@ -17,12 +17,9 @@ use crate::{
 use crux_core::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -86,6 +83,8 @@ pub struct ImmichLockedView {
     #[serde(rename = "grantID", skip_serializing_if = "Option::is_none")]
     pub grant_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "swift-schema", schemars(skip))]
+    #[cfg(any(test, feature = "test-support"))]
     pub entries: Option<Vec<ImmichLockedEntry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<ImmichLockedImageAccess>,
@@ -127,10 +126,47 @@ impl DedicatedSession {
         request
     }
 }
+#[derive(Debug, Clone, Default)]
+pub struct LockedEntries(std::sync::Arc<suwop_catalog::session::Rows>);
+impl LockedEntries {
+    fn get(&self, id: &str) -> Option<ImmichLockedEntry> {
+        self.0.get(id).ok().flatten()
+    }
+    fn iter(&self) -> impl Iterator<Item = ImmichLockedEntry> {
+        let mut after = 0;
+        std::iter::from_fn(move || {
+            let page = self.0.page::<ImmichLockedEntry>(after).ok()?;
+            after = page.last()?.0;
+            Some(page.into_iter().map(|(_, v)| v))
+        })
+        .flatten()
+    }
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+    fn push(&mut self, e: &ImmichLockedEntry) {
+        if self.0.put(&e.id, e).is_err() {
+            self.clear();
+        }
+    }
+    fn remove(&mut self, id: &str) {
+        if self.0.remove(id).is_err() {
+            self.clear();
+        }
+    }
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 #[derive(Debug, Clone)]
 pub struct OpenedSession {
     pub session: DedicatedSession,
-    pub entries: Vec<ImmichLockedEntry>,
+    pub entries: LockedEntries,
     pub lease_deadline: std::time::Instant,
     pub hard_deadline: std::time::Instant,
 }
@@ -145,7 +181,7 @@ pub struct ImmichLockedModel {
     state: LockedSessionState,
     lease_id: u64,
     error: Option<String>,
-    used_ids: BTreeSet<String>,
+    used_ids: suwop_catalog::session::Rows,
 }
 
 enum LockedSessionState {
@@ -167,8 +203,8 @@ struct OpenLockedSession {
     session: DedicatedSession,
     hard_deadline: std::time::Instant,
     lease_deadline: std::time::Instant,
-    entries: Vec<ImmichLockedEntry>,
-    selected_reads: BTreeMap<AssetKey, SelectedReadProof>,
+    entries: LockedEntries,
+    selected_reads: crate::session::SessionMap<SelectedReadProof>,
     pending: Option<StagedImageTicket>,
     image: Option<ImmichLockedImageAccess>,
     refresh_busy: bool,
@@ -182,7 +218,7 @@ impl OpenLockedSession {
             hard_deadline: result.hard_deadline,
             lease_deadline: result.lease_deadline,
             entries: result.entries,
-            selected_reads: BTreeMap::new(),
+            selected_reads: crate::session::SessionMap::default(),
             pending: None,
             image: None,
             refresh_busy: false,
@@ -349,7 +385,7 @@ pub(crate) fn live_metadata_denied(model: &Model, key: &AssetKey) -> bool {
         || denied(model, key)
 }
 fn denied(model: &Model, key: &AssetKey) -> bool {
-    model.state.immich_visibility_operations.iter().any(|o| {
+    model.visibility(key).iter().any(|o| {
         o.key == *key
             && o.kind == crate::immich_visibility::ImmichVisibilityOperationKind::LockedTransition
             && o.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
@@ -358,11 +394,7 @@ fn denied(model: &Model, key: &AssetKey) -> bool {
     }) || model.write_gate().blocks(Gate::LockedMembership)
         || model.protection.denied.contains(key)
         || model.immich_visibility.denied.contains(key)
-        || model
-            .state
-            .protected_entries
-            .iter()
-            .any(|entry| &entry.key == key)
+        || model.protected(key)
 }
 fn bound(model: &Model, session: &DedicatedSession) -> bool {
     model.session.as_ref().is_some_and(|s| {
@@ -370,7 +402,7 @@ fn bound(model: &Model, session: &DedicatedSession) -> bool {
             && s.user_id == session.ordinary.user_id
             && s.scope == session.ordinary.scope
     }) && model
-        .state
+        .roster()
         .connection
         .as_ref()
         .is_some_and(|c| c.address == session.ordinary.endpoint)
@@ -387,28 +419,18 @@ pub(crate) fn write_supported(model: &Model) -> bool {
 fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry {
     let mut entry = entry.clone();
     entry.can_play_video = video::eligible(&entry.asset);
-    if model
-        .state
-        .immich_visibility_operations
-        .iter()
-        .any(|operation| {
-            operation.key == entry.asset.key
-                && operation.kind
-                    == crate::immich_visibility::ImmichVisibilityOperationKind::OrdinaryArchive
-                && operation.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
-                && operation.observation.is_none()
-        })
-    {
+    if model.visibility(&entry.asset.key).iter().any(|operation| {
+        operation.key == entry.asset.key
+            && operation.kind
+                == crate::immich_visibility::ImmichVisibilityOperationKind::OrdinaryArchive
+            && operation.outcome == crate::apple_visibility::VisibilityOutcome::Unknown
+            && operation.observation.is_none()
+    }) {
         entry.visibility_action = crate::immich_visibility::locked_action(entry.asset.key.clone());
     }
-    if model
-        .state
-        .immich_visibility_operations
-        .iter()
-        .any(|operation| {
-            operation.key == entry.asset.key && operation.selected_observation.is_some()
-        })
-    {
+    if model.visibility(&entry.asset.key).iter().any(|operation| {
+        operation.key == entry.asset.key && operation.selected_observation.is_some()
+    }) {
         entry.visibility_action.can_lock = false;
         entry.visibility_action.can_show_timeline = false;
         entry.visibility_action.can_show_archive = false;
@@ -436,13 +458,74 @@ fn entry_for_view(model: &Model, entry: &ImmichLockedEntry) -> ImmichLockedEntry
     entry
 }
 
+#[derive(Debug, Deserialize)]
+pub struct LockedPageRequest {
+    grant: String,
+    scene: String,
+    generation: u64,
+    lease: u64,
+    after: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+pub struct LockedPage {
+    pub entries: Vec<ImmichLockedEntry>,
+    pub next: Option<i64>,
+}
+
+#[must_use]
+pub fn page(model: &Model, request: &LockedPageRequest) -> Option<LockedPage> {
+    let open = current_open(model)?;
+    if request.after < 0
+        || request.scene != open.scene_id
+        || request.grant != open.grant_id
+        || request.generation != epoch(&model.immich_locked)
+        || request.lease != model.immich_locked.lease_id
+    {
+        return None;
+    }
+    let rows = open
+        .entries
+        .0
+        .page::<ImmichLockedEntry>(request.after)
+        .ok()?;
+    let next = rows.last().map(|(cursor, _)| *cursor);
+    let entries = rows
+        .into_iter()
+        .filter(|(_, e)| !denied(model, &e.asset.key))
+        .map(|(_, e)| entry_for_view(model, &e))
+        .collect();
+    current_open(model)?;
+    Some(LockedPage { entries, next })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn inspection(model: &Model) -> ImmichLockedView {
+    let mut view = view(model);
+    if let (Some(scene), Some(grant)) = (&view.scene_id, &view.grant_id) {
+        view.entries = page(
+            model,
+            &LockedPageRequest {
+                scene: scene.clone(),
+                grant: grant.clone(),
+                generation: view.generation,
+                lease: view.lease_id,
+                after: 0,
+            },
+        )
+        .map(|p| p.entries);
+    }
+    view
+}
+
 #[must_use]
 pub fn view(model: &Model) -> ImmichLockedView {
     let locked = &model.immich_locked;
     let open = current_open(model);
     ImmichLockedView {
         server_address: model
-            .state
+            .roster()
             .connection
             .as_ref()
             .map(|settings| &settings.address)
@@ -459,18 +542,13 @@ pub fn view(model: &Model) -> ImmichLockedView {
         lease_id: locked.lease_id,
         scene_id: open.map(|open| open.scene_id.clone()),
         grant_id: open.map(|open| open.grant_id.clone()),
-        entries: open.map(|open| {
-            open.entries
-                .iter()
-                .filter(|e| !denied(model, &e.asset.key))
-                .map(|entry| entry_for_view(model, entry))
-                .collect()
-        }),
+        #[cfg(any(test, feature = "test-support"))]
+        entries: None,
         image: open.and_then(|open| {
             open.image.clone().filter(|image| {
                 open.entries
-                    .iter()
-                    .any(|e| e.id == image.entry_id && !denied(model, &e.asset.key))
+                    .get(&image.entry_id)
+                    .is_some_and(|e| e.id == image.entry_id && !denied(model, &e.asset.key))
             })
         }),
         error: locked.error.clone(),
@@ -637,7 +715,7 @@ async fn open_authenticated(
     expected: u64,
     login: &Value,
     pin: Secret,
-) -> Result<(Vec<ImmichLockedEntry>, std::time::Instant), LockedFailure> {
+) -> Result<(LockedEntries, std::time::Instant), LockedFailure> {
     check(generation, expected)?;
     if login["userId"].as_str() != Some(&session.ordinary.user_id) {
         return Err(ERROR.into());
@@ -686,12 +764,12 @@ async fn locked_inventory(
     session: &DedicatedSession,
     generation: &AtomicU64,
     expected: u64,
-) -> Result<(Vec<ImmichLockedEntry>, std::time::Instant), String> {
+) -> Result<(LockedEntries, std::time::Instant), String> {
     status(ctx, generation, expected, session).await?;
-    let mut entries = Vec::new();
+    let entries = LockedEntries::default();
     let mut cursor: Option<String> = None;
-    let mut seen = BTreeSet::new();
-    let mut cursors = BTreeSet::new();
+
+    let cursors = suwop_catalog::session::Rows::default();
     for _ in 0..10_000 {
         let mut body = json!({"size":100,"withExif":true,"filter":{"visibility":{"in":["locked"]},"trashedAt":{"eq":null}},"orderBy":{"field":"fileCreatedAt","direction":"desc"}});
         if let Some(c) = &cursor {
@@ -715,18 +793,24 @@ async fn locked_inventory(
             {
                 return Err(ERROR.into());
             }
-            if !seen.insert(asset.id.clone()) {
+            if entries.0.contains(&asset.id) {
                 return Err(ERROR.into());
             }
             hydrate_locked_stack(ctx, generation, expected, session, &mut asset).await?;
             let record = asset.record(&session.ordinary.scope, None, None);
-            entries.push(ImmichLockedEntry {
-                can_play_video: false,
-                live_discovery: live::discovery_hint(&record, raw.get("livePhotoVideoId")),
-                visibility_action: crate::immich_visibility::hint(&record, true),
-                id: asset.id.clone(),
-                asset: record,
-            });
+            entries
+                .0
+                .put(
+                    &asset.id,
+                    &ImmichLockedEntry {
+                        can_play_video: false,
+                        live_discovery: live::discovery_hint(&record, raw.get("livePhotoVideoId")),
+                        visibility_action: crate::immich_visibility::hint(&record, true),
+                        id: asset.id.clone(),
+                        asset: record,
+                    },
+                )
+                .map_err(|_| ERROR)?;
         }
         let next = page["assets"].get("nextCursor").ok_or(ERROR)?;
         if next.is_null() {
@@ -894,7 +978,7 @@ fn refreshed_inventory(
     model: &mut Model,
     generation: u64,
     refresh_id: u64,
-    result: Result<(Vec<ImmichLockedEntry>, std::time::Instant), String>,
+    result: Result<(LockedEntries, std::time::Instant), String>,
 ) -> Command<crate::app::Effect, Event> {
     if !pending_refresh(model, refresh_id) {
         return Command::done();
@@ -1097,7 +1181,7 @@ fn opened(
     generation: u64,
     result: Result<OpenedSession, OpenFailure>,
 ) -> Command<crate::app::Effect, Event> {
-    let mut result = match result {
+    let result = match result {
         Ok(result) => result,
         Err(failure) => {
             if epoch(&model.immich_locked) == generation {
@@ -1123,9 +1207,11 @@ fn opened(
         && locked.active_scene.as_ref() == Some(scene_id)
         && bound(model, &result.session)
     {
-        result
-            .entries
-            .retain(|entry| !denied(model, &entry.asset.key));
+        for entry in result.entries.iter() {
+            if denied(model, &entry.asset.key) && result.entries.0.remove(&entry.id).is_err() {
+                return close(model);
+            }
+        }
         let lease_deadline = result.lease_deadline;
         model.immich_locked.state = LockedSessionState::Open(Box::new(OpenLockedSession::new(
             scene_id.clone(),
@@ -1166,8 +1252,7 @@ fn check_session(
     let pending = open.pending.clone();
     let selected_proof = pending
         .as_ref()
-        .and_then(|ticket| open.selected_reads.get(&ticket.key))
-        .cloned();
+        .and_then(|ticket| open.selected_reads.get(&ticket.key));
     Command::new(move |ctx| async move {
         let result = async {
             if let Some(binding) = &video_binding {
@@ -1238,9 +1323,8 @@ fn request_image(
     };
     let Some(entry) = open
         .entries
-        .iter()
-        .find(|e| e.id == entry_id && !denied(model, &e.asset.key))
-        .cloned()
+        .get(&entry_id)
+        .filter(|e| !denied(model, &e.asset.key))
     else {
         return Command::done();
     };
@@ -1272,7 +1356,7 @@ fn request_image(
     let Some(open) = model.immich_locked.open_mut() else {
         return close(model);
     };
-    let selected_proof = open.selected_reads.get(&ticket.key).cloned();
+    let selected_proof = open.selected_reads.get(&ticket.key);
     let old = open.image.take();
     open.pending = Some(ticket.clone());
     let shared = model.immich_locked.generation.clone();
@@ -1332,7 +1416,7 @@ impl Store for ImmichLockedImageAuthority {
         let open = model.immich_locked.open()?;
         let session = open.session.clone();
         let shared = model.immich_locked.generation.clone();
-        let proof = open.selected_reads.get(&ticket.key).cloned();
+        let proof = open.selected_reads.get(&ticket.key);
         Some(staged_image::publish(
             ticket,
             staged_id,
@@ -1388,7 +1472,7 @@ mod tests {
     use super::*;
     #[test]
     fn locked_login_shows_only_a_nonempty_configured_server_address() {
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         assert!(view(&model).server_address.is_none());
         let mut settings = crate::app::ConnectionSettings {
             address: String::new(),
@@ -1399,6 +1483,7 @@ mod tests {
         assert!(view(&model).server_address.is_none());
         settings.address = "https://fixture.invalid".into();
         model.state.connection = Some(settings);
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         let projection = view(&model);
         assert_eq!(
             projection.server_address.as_deref(),
@@ -1407,7 +1492,7 @@ mod tests {
         assert_eq!(projection.state, ImmichLockedState::Locked);
     }
 
-    pub(super) fn open_model() -> Model {
+    pub(super) fn open_model() -> crate::app::TestLibrary {
         let ordinary = Session {
             ordinary_content_guard: None,
             ordinary_content_context: None,
@@ -1421,12 +1506,13 @@ mod tests {
                 patch: 4,
             },
         };
-        let mut model = Model::default();
+        let mut model = crate::app::TestLibrary::default();
         model.state.connection = Some(crate::app::ConnectionSettings {
             address: ordinary.endpoint.clone(),
             allow_http: false,
             credential_id: "credential".into(),
         });
+        crate::session::seed(&model.catalog, &model.access, &model.state);
         model.session = Some(ordinary.clone());
         model.immich_locked.phase = ProtectionScenePhase::Active;
         model.immich_locked.active_scene = Some("scene".into());
@@ -1441,12 +1527,12 @@ mod tests {
                 },
                 hard_deadline: std::time::Instant::now() + std::time::Duration::from_mins(15),
                 lease_deadline: std::time::Instant::now(),
-                entries: vec![],
+                entries: LockedEntries::default(),
             },
         )));
         model
     }
-    fn pending_refresh_model() -> Result<Model, String> {
+    fn pending_refresh_model() -> Result<crate::app::TestLibrary, String> {
         let mut model = open_model();
         let open = model.immich_locked.open_mut().ok_or("open session")?;
         open.lease_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1600,7 +1686,7 @@ mod tests {
                         .ok_or("open session")?
                         .session
                         .clone(),
-                    entries: vec![],
+                    entries: LockedEntries::default(),
                     lease_deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
                     hard_deadline: std::time::Instant::now() + std::time::Duration::from_mins(15),
                 };
@@ -1747,6 +1833,12 @@ mod tests {
                 }
                 _ => {}
             }
+            for r in &model.state.immich_visibility_operations {
+                model
+                    .catalog
+                    .write(|tx| tx.fixture_journal(r))
+                    .map_err(|e| e.to_string())?;
+            }
             publish_visibility_entry(
                 &mut model,
                 crate::immich_visibility::VerifiedVisibilityProjection {
@@ -1758,7 +1850,10 @@ mod tests {
             let entries = &model.immich_locked.open().ok_or("open session")?.entries;
             assert_eq!(entries.len(), usize::from(invalid.is_empty()));
             if invalid.is_empty() {
-                assert_eq!(entries[0].asset.name, "fresh-name.jpg");
+                assert_eq!(
+                    entries.iter().next().ok_or("entry")?.asset.name,
+                    "fresh-name.jpg"
+                );
             }
         }
         Ok(())
@@ -1964,7 +2059,7 @@ pub(crate) fn remove_visibility_entry(model: &mut Model, key: &AssetKey) {
 impl OpenLockedSession {
     fn remove_entry(&mut self, key: &AssetKey) {
         self.clear_key_image(key);
-        self.entries.retain(|entry| entry.asset.key != *key);
+        self.entries.remove(&key.asset_id);
     }
 }
 pub(crate) fn publish_visibility_entry(
@@ -1982,8 +2077,8 @@ pub(crate) fn publish_visibility_entry(
         || key.scope != projection.capability.scope()
         || !bound(model, &projection.capability.session)
         || model.protection.denied.contains(key)
-        || model.state.protected_entries.iter().any(|e| e.key == *key)
-        || !model.state.immich_visibility_operations.iter().any(|o| {
+        || model.protected(key)
+        || !model.visibility(key).iter().any(|o| {
             o.id == projection.operation_id
                 && o.kind
                     == crate::immich_visibility::ImmichVisibilityOperationKind::LockedTransition
@@ -1999,7 +2094,7 @@ pub(crate) fn publish_visibility_entry(
     };
     open.remove_entry(key);
     if facts.visibility == crate::immich_visibility::ImmichVisibility::Locked {
-        open.entries.push(ImmichLockedEntry {
+        open.entries.push(&ImmichLockedEntry {
             can_play_video: false,
             live_discovery: live::discovery_hint(&facts.asset, Some(&Value::Null)),
             id: key.asset_id.clone(),
@@ -2022,8 +2117,8 @@ pub(crate) fn publish_selected_observation(
         || !bound(model, &projection.capability.session)
         || key.scope != projection.capability.scope()
         || model.protection.denied.contains(key)
-        || model.state.protected_entries.iter().any(|e| e.key == *key)
-        || !model.state.immich_visibility_operations.iter().any(|o| {
+        || model.protected(key)
+        || !model.visibility(key).iter().any(|o| {
             o.id == projection.operation_id
                 && o.kind
                     == crate::immich_visibility::ImmichVisibilityOperationKind::LockedTransition
@@ -2034,8 +2129,7 @@ pub(crate) fn publish_selected_observation(
         return;
     }
     let original = model
-        .state
-        .immich_visibility_operations
+        .record::<crate::immich_visibility::ImmichVisibilityOperation>(&projection.operation_id)
         .iter()
         .find(|operation| operation.id == projection.operation_id)
         .cloned();
@@ -2057,8 +2151,8 @@ pub(crate) fn publish_selected_observation(
             && projection.facts.observation.configuration_digest.is_some()
         {
             open.selected_reads.insert(
-                key.clone(),
-                SelectedReadProof {
+                key,
+                &SelectedReadProof {
                     operation,
                     observation: projection.facts.observation.clone(),
                     grant_id: projection.capability.grant_id.clone(),
@@ -2068,7 +2162,7 @@ pub(crate) fn publish_selected_observation(
                 },
             );
         }
-        open.entries.push(ImmichLockedEntry {
+        open.entries.push(&ImmichLockedEntry {
             can_play_video: false,
             live_discovery: live::selected_discovery_hint(
                 &projection.facts.asset,
@@ -2176,7 +2270,7 @@ mod keyed_visibility_invalidation_tests {
         };
         let mut model = tests::open_model();
         let open = model.immich_locked.open_mut().ok_or("open session")?;
-        open.entries.push(ImmichLockedEntry {
+        open.entries.push(&ImmichLockedEntry {
             can_play_video: false,
             live_discovery: live::ImmichLockedLiveDiscovery::Unknown,
             id: key.asset_id.clone(),

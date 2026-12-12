@@ -5,22 +5,24 @@ use crate::{
         AppleVisibilityApply, AppleVisibilityInspection, AppleVisibilityOperation,
         AppleVisibilityPrompt, AppleVisibilityResult, VisibilityAction, VisibilityApplyTarget,
         VisibilityObservation, VisibilityOutcome, VisibilityTarget, valid_operation_id,
-        validate_apply, validate_operation, witness,
+        validate_apply, witness,
     },
     domain::{AssetKey, Provider},
 };
 use std::collections::BTreeSet;
 impl Runtime<'_> {
     pub(super) fn check_visibility_keys(&self, keys: &[AssetKey]) -> Result<(), String> {
-        let mut ids = BTreeSet::new();
-        for op in &self.state.apple_visibility_operations {
-            validate_operation(op, &self.state.apple_scope)?;
-            if !ids.insert(&op.id) {
-                return Err("非表示の操作 UUID が重複しています。".into());
-            }
-            if keys.iter().any(|k| op.fences(k)) {
-                return Err("非表示変更の結果を先に確認してください。変更は再送しません。".into());
-            }
+        if self
+            .catalog
+            .read(|tx| {
+                Ok(tx
+                    .fences(keys)?
+                    .iter()
+                    .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::AppleVisibility))
+            })
+            .map_err(|_| crate::journal_store::ERROR)?
+        {
+            return Err("非表示変更の結果を先に確認してください。変更は再送しません。".into());
         }
         Ok(())
     }
@@ -31,7 +33,7 @@ impl Runtime<'_> {
         let facts: AppleVisibilityInspection = io(
             self.ctx,
             ShellOperation::AppleVisibilityInspect {
-                scope: self.state.apple_scope.clone(),
+                scope: self.roster.apple_scope.clone(),
                 keys: keys.to_vec(),
             },
         )
@@ -39,7 +41,7 @@ impl Runtime<'_> {
         .map_err(|_| {
             "写真を検査できません。記録を保持し Apple Photos で確認してください。".to_owned()
         })?;
-        if facts.scope != self.state.apple_scope
+        if facts.scope != self.roster.apple_scope
             || facts.assets.iter().any(|f| !keys.contains(&f.key))
             || facts
                 .assets
@@ -56,11 +58,14 @@ impl Runtime<'_> {
     fn fresh_visibility_id(&self, id: &str) -> Result<(), String> {
         valid_operation_id(id)?;
         if self
-            .state
-            .apple_visibility_operations
-            .iter()
-            .any(|o| o.id == id)
-            || self.state.pending_apple_trash.iter().any(|o| o.id == id)
+            .catalog
+            .read(|tx| {
+                Ok(tx.journal::<AppleVisibilityOperation>(id)?.is_some()
+                    || tx
+                        .journal::<crate::trash::AppleTrashOperation>(id)?
+                        .is_some())
+            })
+            .map_err(|_| crate::journal_store::ERROR)?
         {
             return Err("この操作 UUID は使用済みです。変更は再送しません。".into());
         }
@@ -102,14 +107,14 @@ impl Runtime<'_> {
         self.fresh_visibility_id(id)?;
         self.check_visibility_keys(&[])?;
         let op = self
-            .state
+            .records
             .apple_visibility_operations
             .iter()
             .find(|o| o.id == record_id)
             .cloned()
             .ok_or("非表示の操作記録がありません。")?;
         if !op
-            .summary_with_history(&self.state.apple_visibility_operations)
+            .summary_with_history(&self.records.apple_visibility_operations)
             .can_unhide
         {
             return Err("非表示を確認してください。Apple Photos で確認することもできます。".into());
@@ -156,21 +161,29 @@ impl Runtime<'_> {
         let request = self.visibility_request(&targets, id, action, &fresh)?;
         validate_apply(&request, &fresh)?;
         self.check_identity_keys(&keys)?;
-        let before = self.state.clone();
-        self.state
-            .apple_visibility_operations
-            .push(AppleVisibilityOperation {
-                id: id.into(),
-                scope: self.state.apple_scope.clone(),
-                action,
-                outcome: VisibilityOutcome::Unknown,
-                targets,
-            });
+        let scope = &self.roster.apple_scope;
+        self.catalog
+            .write(|tx| {
+                match tx.read().kv::<String>("apple.scope")? {
+                    None => {
+                        tx.put_kv("apple.scope", scope, None)?;
+                    }
+                    Some(r) if r.value != *scope => return Err(suwop_catalog::StoreError::Invalid),
+                    _ => {}
+                }
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        let row = AppleVisibilityOperation {
+            id: id.into(),
+            scope: self.roster.apple_scope.clone(),
+            action,
+            outcome: VisibilityOutcome::Unknown,
+            targets,
+        };
+        self.save_row(&row, true, &[])?;
+        self.records.apple_visibility_operations.push(row);
         self.invalidate(Provider::Apple);
-        if let Err(e) = self.persist().await {
-            self.state = before;
-            return Err(e);
-        }
         // The durable Unknown intent precedes native submission. No path replays it.
         let result: AppleVisibilityResult =
             io(self.ctx, ShellOperation::AppleVisibilityApply { request })
@@ -178,17 +191,19 @@ impl Runtime<'_> {
                 .map_err(|_| {
                     "非表示変更の応答を確認できません。記録を保持し変更は再送しません。".to_owned()
                 })?;
-        let unknown = self.state.clone();
-        self.state
+        let row = self
+            .records
             .apple_visibility_operations
-            .iter_mut()
-            .find(|o| o.id == id)
-            .ok_or("操作記録がありません。")?
-            .outcome = result.outcome;
-        if let Err(e) = self.persist().await {
-            self.state = unknown;
-            return Err(e);
-        }
+            .last_mut()
+            .ok_or(crate::journal_store::ERROR)?;
+        let mut next = row.clone();
+        next.outcome = result.outcome;
+        self.save_row(&next, false, &[])?;
+        *self
+            .records
+            .apple_visibility_operations
+            .last_mut()
+            .ok_or(crate::journal_store::ERROR)? = next;
         Ok(match (result.outcome, action) {
             (VisibilityOutcome::Applied, VisibilityAction::Hide) => "非表示にしました。一覧を更新してください。",
             (VisibilityOutcome::Applied, VisibilityAction::Unhide) => "再表示しました。一覧を更新してください。",
@@ -205,7 +220,7 @@ impl Runtime<'_> {
     ) -> Result<AppleVisibilityApply, String> {
         Ok(AppleVisibilityApply {
             id: id.into(),
-            scope: self.state.apple_scope.clone(),
+            scope: self.roster.apple_scope.clone(),
             action,
             targets: targets
                 .iter()
@@ -228,7 +243,7 @@ impl Runtime<'_> {
     pub(super) async fn inspect_visibility_record(&mut self, id: &str) -> Result<String, String> {
         self.check_visibility_keys(&[])?;
         let op = self
-            .state
+            .records
             .apple_visibility_operations
             .iter()
             .find(|o| o.id == id)
@@ -242,7 +257,7 @@ impl Runtime<'_> {
                     .into(),
             );
         }
-        let before = self.state.clone();
+        let before = self.records.apple_visibility_operations.clone();
         let mut observed = Vec::new();
         for mut t in op.targets {
             if let Some(f) = facts.assets.iter().find(|f| f.key == t.key)
@@ -263,7 +278,7 @@ impl Runtime<'_> {
                 }
             }
         }
-        for operation in &mut self.state.apple_visibility_operations {
+        for operation in &mut self.records.apple_visibility_operations {
             for target in &mut operation.targets {
                 if let Some(fresh) = observed.iter().find(|candidate| {
                     candidate.key == target.key && candidate.witness_digest == target.witness_digest
@@ -274,9 +289,23 @@ impl Runtime<'_> {
         }
         // Observations settle individual fences; they never rewrite native outcome.
         self.invalidate(Provider::Apple);
-        if let Err(e) = self.persist().await {
-            self.state = before;
-            return Err(e);
+        for (old, row) in before
+            .iter()
+            .zip(self.records.apple_visibility_operations.clone())
+        {
+            if serde_json::to_value(old).ok() != serde_json::to_value(&row).ok()
+                && let Err(e) = self.save_row(&row, false, &[])
+            {
+                self.records.apple_visibility_operations = self
+                    .catalog
+                    .read(|tx| {
+                        self.revisions.select(tx, |op: &AppleVisibilityOperation| {
+                            op.targets.iter().any(|t| keys.contains(&t.key))
+                        })
+                    })
+                    .map_err(|_| crate::journal_store::ERROR)?;
+                return Err(e);
+            }
         }
         Ok("取得できた写真の現在の可視性を記録しました。取得できない写真は Apple Photos で確認してください。一覧の表示には更新が必要です。".into())
     }
