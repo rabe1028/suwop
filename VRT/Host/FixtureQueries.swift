@@ -65,9 +65,7 @@ import SuwopShell
     static func sample(root: URL) async throws -> LibraryModel {
         let runtime = try RustRuntime(root: root)
         _ = try await runtime.update(.object(["type": .string("initialize"), "scope": .string("test")]))
-        let value = try Wire.decoder().decode(JSONValue.self, from: Data(InteractiveSemanticHost.failedPhoto.utf8))
-        let snapshot = try value["snapshots"].decode([LibrarySnapshot].self)[0]
-        try await scan(runtime, snapshot: snapshot)
+        try await scan(runtime, snapshot: InteractiveSemanticHost.sample)
         let model = LibraryModel(runtime: runtime) { _ in throw CancellationError() }
         try await model.publish(runtime.snapshot())
         return model

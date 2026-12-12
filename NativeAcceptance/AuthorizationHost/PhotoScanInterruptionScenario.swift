@@ -65,7 +65,7 @@ private actor PhotoScanStopGate {
         let gate = PhotoScanStopGate()
         let baseline = try await savedApple()
         let before = try await sample("before-stop", gate: gate, saved: baseline)
-        let baselineRecords = try Wire.encoder().encode(baseline.assets)
+        let baselineRecords = try Wire.encoder().encode(baseline.records)
         try requireAuthorizationEvidence(
             model.settled && before.savedAccess == .full && before.completedUnboundedScans > 0 &&
                 before.cancelledUnboundedScans == 0 && before.nativeIDs.count >= 2 &&
@@ -82,7 +82,7 @@ private actor PhotoScanStopGate {
         try await wait { await gate.firstKey != nil }
         let held = try await savedApple()
         let paused = try await sample("worker-paused", gate: gate, saved: held)
-        let heldRecords = try Wire.encoder().encode(held.assets)
+        let heldRecords = try Wire.encoder().encode(held.records)
         try requireAuthorizationEvidence(
             model.isBusy && paused.scope == before.scope &&
                 paused.firstDescribedID.map(before.nativeIDs.contains) == true && !paused.workerCancelled &&
@@ -98,7 +98,7 @@ private actor PhotoScanStopGate {
         try await wait { model.settled }
         let discarded = try await savedApple()
         let stopped = try await sample("worker-stopped", gate: gate, saved: discarded)
-        let discardedRecords = try Wire.encoder().encode(discarded.assets)
+        let discardedRecords = try Wire.encoder().encode(discarded.records)
         try requireAuthorizationEvidence(
             stopped.workerCancelled && stopped.cancelledUnboundedScans == before.cancelledUnboundedScans + 1 &&
                 stopped.completedUnboundedScans == before.completedUnboundedScans &&
@@ -107,7 +107,7 @@ private actor PhotoScanStopGate {
                 stopped.savedScanTime == before.savedScanTime && discardedRecords == baselineRecords,
             "The worker was not cancelled and drained, or the stopped scan changed read authority or saved records."
         )
-        try await checkAuthority(for: discarded.assets, available: false)
+        try await checkAuthority(for: discarded.keys, available: false)
         store.checkpointAfterFirstScanAsset = nil
         try publish(stopped)
 
@@ -124,20 +124,18 @@ private actor PhotoScanStopGate {
                 recovered.cancelledUnboundedScans == stopped.cancelledUnboundedScans,
             "A distinct fresh real scan did not restore exactly the native roster."
         )
-        try await checkAuthority(for: published.assets, available: true)
+        try await checkAuthority(for: published.keys, available: true)
         try publish(recovered)
     }
 
-    private func savedApple() async throws -> LibrarySnapshot {
-        let saved = try await probe.shell.localStore.read().decode(SavedLibrary.self)
-        guard let snapshot = saved.snapshots.first(where: { $0.provider == .apple && $0.scope == saved.appleScope })
-        else { throw SuwopError("The fixture's saved Apple catalog is missing.") }
-        return snapshot
+    private func savedApple() async throws -> AuthorizationCatalog {
+        try await AuthorizationCatalog(root: probe.shell.root, runtime: runtime)
     }
 
-    private func sample(_ stage: String, gate: PhotoScanStopGate, saved: LibrarySnapshot) async throws -> Sample {
+    private func sample(_ stage: String, gate: PhotoScanStopGate, saved: AuthorizationCatalog) async throws -> Sample {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let view = try await runtime.snapshot().view
+        let membership = try await runtime.fixtureMembership(Set(saved.keys))
         let firstDescribedID = await gate.firstKey?.assetID
         let workerCancelled = await gate.cancelled
         guard let savedScanTime = saved.scannedAt else { throw SuwopError("The saved scan has no completion time.") }
@@ -153,19 +151,19 @@ private actor PhotoScanStopGate {
             completedUnboundedScans: probe.completedUnboundedScans,
             cancelledUnboundedScans: probe.cancelledUnboundedScans,
             nativeIDs: PhotoAuthorizationAsset.fetch(status).map(\.id),
-            galleryIDs: model.visiblePhotos.flatMap(\.assets).map(\.key.assetID).sorted(),
-            readableIDs: view.ordinaryContentKeys.map(\.assetID).sorted(),
-            savedIDs: saved.assets.map(\.key.assetID).sorted(),
+            galleryIDs: membership.gallery,
+            readableIDs: membership.readable.map(\.assetID).sorted(),
+            savedIDs: saved.keys.map(\.assetID).sorted(),
             savedAccess: saved.access,
             savedScanTime: savedScanTime
         )
     }
 
-    private func checkAuthority(for assets: [StoredAsset], available: Bool) async throws {
+    private func checkAuthority(for assets: [AssetKey], available: Bool) async throws {
         for asset in assets {
             do {
                 _ = try await runtime.ordinaryContentRevision(
-                    keys: [asset.key], expectedRevision: nil, requiresPublishedKey: true
+                    keys: [asset], expectedRevision: nil, requiresPublishedKey: true
                 )
             } catch is CancellationError where !available {
                 continue

@@ -149,7 +149,7 @@ import SuwopShell
     func close(sceneID: String? = nil) {
         guard sceneID == nil || sceneID == ownerSceneID else { return }
         discardRuntimePresentation()
-        enqueue(["type": .string("closeImmichLocked")], revocation: true)
+        busy = enqueue(["type": .string("closeImmichLocked")], revocation: true) != nil
     }
 
     func sceneChanged(sceneID: String, phase: ProtectionScenePhase) {

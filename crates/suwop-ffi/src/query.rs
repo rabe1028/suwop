@@ -18,6 +18,23 @@ use suwop_core::{
     session::SessionSnapshot,
 };
 
+// The cursor must refer to the last row actually delivered, including when
+// the byte budget cuts a page short. Never skip an oversized single record.
+macro_rules! encode_window {
+    ($window:expr) => {{
+        let mut page = $window;
+        loop {
+            match $crate::query::encode(&page) {
+                Err(suwop_core::query::StoreError::Invalid) if page.rows.len() > 1 => {
+                    page.rows.truncate(page.rows.len() / 2);
+                    page.next = page.rows.last().map(|row| row.ordinal);
+                }
+                result => break result,
+            }
+        }
+    }};
+}
+
 #[derive(Clone)]
 pub struct Reader {
     pub catalog: Arc<Catalog>,
@@ -67,9 +84,13 @@ impl Reader {
                 12 => read!(TransferTargets),
                 13 => read!(Receipts),
                 14 => read!(ReceiptDetail),
-                15 => read!(JournalPage),
+                15 => encode_window!(
+                    serde_json::from_slice::<JournalPage>(input)?.window(tx, &session, seq.0)?
+                ),
                 16 => read!(TrashSummary),
-                17 => read!(TrashPage),
+                17 => encode_window!(
+                    serde_json::from_slice::<TrashPage>(input)?.window(tx, &session, seq.0)?
+                ),
                 18 => read!(OrganizationPlaces),
                 19 => read!(OrganizationDuplicates),
                 20 => read!(OrganizationRecollections),
@@ -80,6 +101,10 @@ impl Reader {
                 25 => read!(AlbumMembers),
                 26 => read!(ViewerAnchor),
                 27 => read!(ImportReadback),
+                28 => encode(
+                    &serde_json::from_slice::<suwop_core::query::PositionOf>(input)?
+                        .section(tx, &session, seq.0)?,
+                ),
                 _ => Err(StoreError::Invalid),
             }
         })
@@ -165,7 +190,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(27))
+            .entry(1000 + kind.min(28))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -294,6 +319,43 @@ pub fn performance(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn response_budget_preserves_the_last_delivered_cursor()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use suwop_core::{
+            query::{AppleTrashSummary, HistoryRecord, JournalEntry, JournalWindow},
+            trash::AppleTrashOutcome,
+        };
+        let page = |count: i64, size| JournalWindow {
+            rows: (1..=count)
+                .rev()
+                .map(|ordinal| JournalEntry {
+                    ordinal,
+                    record: HistoryRecord::AppleTrash(Box::new(AppleTrashSummary {
+                        id: ordinal.to_string(),
+                        count: 1,
+                        names: vec!["x".repeat(size)],
+                        outcome: AppleTrashOutcome::Unknown,
+                        visibility: None,
+                    })),
+                    restore: None,
+                    photos_handoff: None,
+                    visibility: None,
+                })
+                .collect(),
+            next: None,
+        };
+        let cap = crate::input_limits::QUERY_RESPONSE;
+        let bytes = encode_window!(page(4_i64, cap / 3))?;
+        assert!(bytes.len() <= cap);
+        let data: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let result: JournalWindow = serde_json::from_value(data["value"].clone())?;
+        assert_eq!(result.rows.len(), 2);
+        assert_eq!(result.next, Some(3));
+        assert!(encode_window!(page(1, cap)).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn catalog_refresh_publishes_access_on_resolve_and_revokes_on_update()
     -> Result<(), Box<dyn std::error::Error>> {
         use serde_json::{Value, json};
@@ -348,8 +410,8 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(28), 0);
-        for kind in 1..=27 {
+        assert_eq!(crate::input_limits::query_bytes(29), 0);
+        for kind in 1..=28 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));
@@ -704,13 +766,15 @@ mod gallery_tests {
                         }
                         if offset + 256 >= section.count {
                             let tile = &tiles.tiles[0];
-                            let position = PositionOf {
+                            let lookup = PositionOf {
                                 spec: spec.clone(),
                                 grouping,
                                 cursor: tile.cursor.clone(),
                                 anchors: anchors.clone(),
-                            }
-                            .read(tx, &session(), seq)?;
+                            };
+                            let hint = lookup.section(tx, &session(), seq)?;
+                            assert_eq!((hint.seq, hint.key), (seq, section.key));
+                            let position = lookup.read(tx, &session(), seq)?;
                             assert_eq!((position.index, position.section), (offset, section.key));
                             let by_id =
                                 PhotoTiles { ids: vec![tile.id] }.read(tx, &session(), seq)?;

@@ -680,6 +680,21 @@ public struct AppleTrashResult: Codable, Sendable {
     }
 }
 
+public struct AppleTrashSummary: Codable, Sendable {
+    public var count: Int64
+    public var id: String
+    public var names: [String]
+    public var outcome: AppleTrashOutcome
+    public var visibility: AppleTrashVisibility?
+    public init(count: Int64, id: String, names: [String] = [], outcome: AppleTrashOutcome, visibility: AppleTrashVisibility? = nil) {
+        self.count = count
+        self.id = id
+        self.names = names
+        self.outcome = outcome
+        self.visibility = visibility
+    }
+}
+
 public enum AppleTrashVisibility: String, Codable, CaseIterable, Sendable {
     case `present`
     case `absent`
@@ -1485,7 +1500,7 @@ public enum HistoryRecord: Codable, Sendable {
     case `pendingUpload`(PendingUpload)
     case `uploadIntent`(UploadIntent)
     case `trash`(TrashOperation)
-    case `appleTrash`(AppleTrashOperation)
+    case `appleTrash`(AppleTrashSummary)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -1525,7 +1540,7 @@ public enum HistoryRecord: Codable, Sendable {
             self = .trash(try values.decode(TrashOperation.self, forKey: .data))
         case "appleTrash":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
-            self = .appleTrash(try values.decode(AppleTrashOperation.self, forKey: .data))
+            self = .appleTrash(try values.decode(AppleTrashSummary.self, forKey: .data))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: values,
                 debugDescription: "Unknown enum tag")
@@ -2722,6 +2737,15 @@ public struct JournalPage: Codable, Sendable {
         self.after = after
         self.family = family
         self.limit = limit
+    }
+}
+
+public struct JournalWindow: Codable, Sendable {
+    public var next: Int64?
+    public var rows: [JournalEntry]
+    public init(next: Int64? = nil, rows: [JournalEntry] = []) {
+        self.next = next
+        self.rows = rows
     }
 }
 
@@ -4630,6 +4654,15 @@ public struct ScopeCount: Codable, Sendable {
     }
 }
 
+public struct SectionHint: Codable, Sendable {
+    public var key: Int64?
+    public var seq: Int64
+    public init(key: Int64? = nil, seq: Int64) {
+        self.key = key
+        self.seq = seq
+    }
+}
+
 public struct SectionPage: Codable, Sendable {
     public var next: Cursor?
     public var sections: [DateSection]
@@ -5353,6 +5386,15 @@ public struct TrashRow: Codable, Sendable {
         self.item = item
         self.ordinal = ordinal
         self.verified = verified
+    }
+}
+
+public struct TrashWindow: Codable, Sendable {
+    public var next: Int64?
+    public var rows: [TrashRow]
+    public init(next: Int64? = nil, rows: [TrashRow] = []) {
+        self.next = next
+        self.rows = rows
     }
 }
 

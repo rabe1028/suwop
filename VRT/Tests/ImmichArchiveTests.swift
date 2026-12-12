@@ -163,6 +163,9 @@ final class ImmichArchiveTests: XCTestCase {
         XCTAssertEqual(fixture.journal.unsettledAttempts, attempts + 1)
         XCTAssertTrue(fixture.journal.immichVisibilityOperations.isEmpty)
         XCTAssertNotNil(fixture.beforeIntent)
+        let denied = try fixture.journal.contents()
+        let hidden = try await model.fixtureRecord(ImmichArchiveFixtureServer.key)
+        XCTAssertNil(hidden.asset)
         for event in try [
             JSONValue.object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]),
             .object([
@@ -175,7 +178,8 @@ final class ImmichArchiveTests: XCTestCase {
         ] {
             try await fixture.drainNonmutatingCleanup(fixture.runtime.update(event))
         }
-        XCTAssertEqual(try fixture.journal.contents(), canonical)
+        XCTAssertEqual(try fixture.journal.contents(), denied)
+        XCTAssertEqual(try fixture.journal.recoveredContents(), canonical)
         XCTAssertTrue(fixture.journal.immichVisibilityOperations.isEmpty)
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)

@@ -197,6 +197,27 @@ fn core(provider: Provider, access: ScanAccess) -> TestCore {
     )
 }
 
+#[test]
+fn invalid_metadata_input_keeps_the_editor_revision_without_effects() {
+    let core = core(Provider::Apple, ScanAccess::Full);
+    let revision = core.view().private_content_revision;
+    let effects = core.process_event(Event::EditMetadata {
+        id: "invalid-date".into(),
+        keys: vec![asset(Provider::Apple).key],
+        edit: MetadataEdit::CapturedAt {
+            local: "2024-03-10T02:30:00".into(),
+            zone: "America/New_York".into(),
+            occurrence: None,
+        },
+    });
+    assert!(effects.is_empty());
+    let view = core.view();
+    assert!(view.error.is_some_and(|e| e.contains("存在しない現地日時")));
+    assert!(!view.busy);
+    assert_eq!(view.private_content_revision, revision);
+    assert!(view.metadata_operations.is_empty());
+}
+
 #[derive(Clone, Copy, Default)]
 enum Fault {
     #[default]
@@ -855,14 +876,6 @@ fn run_durable_metadata(
     if native.fail_final_save || native.preflight == Some(PreflightFault::ClosureSaveFailure) {
         core.reject(suwop_catalog::journal::JournalFamily::Metadata, 2);
     }
-    if native.lose_final_ack {
-        core.catalog
-            .fail_commit(
-                2,
-                suwop_catalog::CommitError::Unknown(suwop_catalog::StoreError::Storage),
-            )
-            .map_err(|e| e.to_string())?;
-    }
     let mut requests = core.process_event(event);
     loop {
         for snapshot in core.commits() {
@@ -882,6 +895,17 @@ fn run_durable_metadata(
                 error: Some(error.into()),
             },
         };
+        // Arm the lost acknowledgement after the native write. Preflight
+        // transactions must not consume a fault intended for the final save.
+        if native.lose_final_ack && native.writes != 0 {
+            native.lose_final_ack = false;
+            core.catalog
+                .fail_commit(
+                    1,
+                    suwop_catalog::CommitError::Unknown(suwop_catalog::StoreError::Storage),
+                )
+                .map_err(|e| e.to_string())?;
+        }
         requests.extend(
             core.resolve(&mut request, response)
                 .map_err(|error| error.to_string())?,

@@ -5,6 +5,7 @@ import UIKit
 @MainActor enum SnapshotLibraryFixture {
     static func model(
         populated: Bool = true,
+        cachedAlbums: Bool = false,
         selectedPhotoIDs: [Int64] = [],
         editClipboard: EditClipboard? = nil,
         pendingEditPastes: [PendingEditPaste] = []
@@ -32,26 +33,14 @@ import UIKit
             input: .object(["type": .string("initialize"), "scope": .string("vrt")])
         ).decode([EffectRequest].self)
         guard requests.isEmpty else { throw CancellationError() }
-        let refresh = try bridge.call(0, input: .object([
-            "type": .string("refresh"), "permission": .bool(false), "now": .number(1_751_846_400),
-        ])).decode([EffectRequest].self)
-        let scan = try request(refresh, named: "appleScan")
-        let preview = LibrarySnapshot(
-            provider: .apple,
-            scope: "vrt",
-            assets: Array(assets.prefix(32)),
-            access: .limited
-        )
-        let previewEffects = try resolve(bridge, request: scan, value: .object(["preview": .from(preview)]))
-        guard let fullScan = previewEffects.first else {
-            throw SuwopError("Snapshot fixture expected a full scan after the preview")
+        try refreshPhotos(bridge, assets: assets)
+        if editClipboard == nil, populated {
+            try refreshAlbums(bridge, albums: [album], cachedAlbums: cachedAlbums)
+            if cachedAlbums {
+                // Reopen photo access without renewing album membership.
+                try refreshPhotos(bridge, assets: assets)
+            }
         }
-        let full = LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)
-        guard try resolve(bridge, request: fullScan, value: .from(full)).isEmpty else { throw CancellationError() }
-        let albums = try bridge.call(0, input: .object(["type": .string("refreshAlbums")])).decode([EffectRequest].self)
-        let load = try request(albums, named: "appleAlbums")
-        let list = AlbumSnapshot(access: .full, albums: populated ? [album] : [], provider: .apple, scope: "vrt")
-        guard try resolve(bridge, request: load, value: .from(list)).isEmpty else { throw CancellationError() }
         if !selectedPhotoIDs.isEmpty {
             let effects = try bridge.call(0, input: .object([
                 "type": .string("changeSelection"),
@@ -69,6 +58,38 @@ import UIKit
             (asset.key, image(index: index))
         })
         return LibraryModel(bridge: bridge, snapshotView: view, images: images)
+    }
+
+    private static func refreshPhotos(_ bridge: CoreBridge, assets: [StoredAsset]) throws {
+        let refresh = try bridge.call(0, input: .object([
+            "type": .string("refresh"), "permission": .bool(false), "now": .number(1_751_846_400),
+        ])).decode([EffectRequest].self)
+        let scan = try request(refresh, named: "appleScan")
+        let preview = LibrarySnapshot(
+            provider: .apple,
+            scope: "vrt",
+            assets: Array(assets.prefix(32)),
+            access: .limited
+        )
+        let previewEffects = try resolve(bridge, request: scan, value: .object(["preview": .from(preview)]))
+        guard let fullScan = previewEffects.first else {
+            throw SuwopError("Snapshot fixture expected a full scan after the preview")
+        }
+        let full = LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)
+        guard try resolve(bridge, request: fullScan, value: .from(full)).isEmpty else { throw CancellationError() }
+    }
+
+    private static func refreshAlbums(_ bridge: CoreBridge, albums items: [StoredAlbum], cachedAlbums: Bool) throws {
+        let albums = try bridge.call(0, input: .object(["type": .string("refreshAlbums")]))
+            .decode([EffectRequest].self)
+        let load = try request(albums, named: "appleAlbums")
+        let list = AlbumSnapshot(access: .full, albums: items, provider: .apple, scope: "vrt")
+        guard try resolve(bridge, request: load, value: .from(list)).isEmpty else { throw CancellationError() }
+        if cachedAlbums {
+            let changes = try bridge.call(0, input: .object(["type": .string("appleChanged")]))
+                .decode([EffectRequest].self)
+            guard changes.isEmpty else { throw CancellationError() }
+        }
     }
 
     private static func request(_ effects: [EffectRequest], named expected: String) throws -> EffectRequest {

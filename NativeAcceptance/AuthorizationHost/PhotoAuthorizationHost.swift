@@ -43,7 +43,7 @@ private struct PhotoAuthorizationScreen: View {
                 Button("Verify Before Publication") { run(fixture.verifyBeforePublication) }
                 Button("Release Scan Reply") { run(fixture.release) }
                 Button("Manage Limited Selection") {
-                    do { try fixture.chooseLimitedMembership() } catch { fixture.fail(error) }
+                    run(fixture.chooseLimitedMembership)
                 }
             }
             if fixture.settingsRun != nil {
@@ -74,7 +74,7 @@ private struct PhotoAuthorizationSettingsControls: View {
 
     var body: some View {
         Button("Preview Red") {
-            do { try fixture.previewGenerated("red-landscape") } catch { fixture.fail(error) }
+            run { try await fixture.previewGenerated("red-landscape") }
         }
         Button("Open App Settings") { run(fixture.openFixtureSettings) }
         Button("Verify Settings Denial") { run(fixture.verifySettingsDenial) }

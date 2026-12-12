@@ -41,10 +41,15 @@ import SwiftUI
         let native = try AppleShell(root: root)
         shell = native
         let runtime = try RustRuntime(root: root)
-        let library = LibraryModel(runtime: runtime, shell: native) { [weak self] operation, context in
-            guard let self else { throw CancellationError() }
-            return try await execute(operation, context: context, shell: native)
-        }
+        let library = LibraryModel(
+            runtime: runtime,
+            shell: native,
+            thumbnailEffect: { _, _ in SnapshotLibraryFixture.image(index: 0) },
+            executeEffect: { [weak self] operation, context in
+                guard let self else { throw CancellationError() }
+                return try await execute(operation, context: context, shell: native)
+            }
+        )
         try await drain(runtime, shell: native, event: .object([
             "type": .string("initialize"),
             "scope": .string(asset.key.scope),
@@ -103,8 +108,12 @@ import SwiftUI
             else { throw CancellationError() }
             try context.requireCurrent(sourceKeys: [asset.key])
             _ = try await shell.ordinaryContent.validate(keys: [asset.key], context: context)
-            guard let row = try await shell.runtime?.query.journalPage(.init(family: .metadata, limit: 1)).first,
-                  case let .metadata(record) = row.record, record.outcome == .submittedUnknown
+            // The history UI withholds active intents. Check the committed
+            // row for this generated source before simulating a native write.
+            let disk = try FixtureCatalog(root: root, appleScope: asset.key.scope)
+            guard let record = (disk.rows(1) as [MetadataRecord]).first,
+                  record.outcome == .submittedUnknown, record.keys == [asset.key],
+                  record.before.first?.asset.revision == member.before.revision
             else {
                 throw SuwopError("Native mutation did not have durable intent")
             }
@@ -130,7 +139,7 @@ struct InteractiveMetadataHost: View {
     var body: some View {
         Group {
             if let model = fixture.model {
-                MetadataAcceptanceContent(fixture: fixture, model: model)
+                MetadataAcceptanceContent(fixture: fixture, model: model).id(ObjectIdentifier(model))
             } else if let failure = fixture.failure {
                 Text(failure).accessibilityIdentifier("metadataFixtureFailure")
             } else {
@@ -145,6 +154,21 @@ struct InteractiveMetadataHost: View {
 private struct MetadataAcceptanceContent: View {
     @ObservedObject var fixture: MetadataAcceptanceFixture
     @ObservedObject var model: LibraryModel
+
+    @State private var persistedDescription: String?
+
+    /// The witness must not compete with the editor for the history page or
+    /// mistake a missing row for a successful undo to an empty description.
+    private func readDescription() async {
+        persistedDescription = nil
+        guard let query = model.query,
+              let entry = try? await query.journalPage(.init(family: .metadata, limit: 1)).first,
+              !Task.isCancelled, model.query === query,
+              case let .metadata(record) = entry.record, record.outcome == .verifiedApplied,
+              let value = record.after.first?.values.description else { return }
+        persistedDescription = (record.restores == nil ? "saved=" : "restored=") + value
+    }
+
     var body: some View {
         VStack {
             if let photo = model.fixturePhoto, let target = model.metadataTargets(photo).first {
@@ -154,11 +178,13 @@ private struct MetadataAcceptanceContent: View {
                     return [item]
                 })
             }
-            Text("Coreの通常写真と保存先を確認済み").task(id: model.catalogSeq) { await model.readHistory(.metadata) }
+            Text("Coreの通常写真と保存先を確認済み").task(id: model.catalogSeq) { await readDescription() }
                 .accessibilityIdentifier("metadataFixtureReady")
             Text("nativeWrites=\(fixture.writes)").accessibilityIdentifier("metadataNativeWrites")
-            Text(model.metadataHistory.first?.after.first?.values.description ?? "")
-                .accessibilityIdentifier("metadataPersistedDescription")
+            if let persistedDescription {
+                Text(persistedDescription)
+                    .accessibilityIdentifier("metadataPersistedDescription")
+            }
             Button("永続記録から再起動") {
                 Task { await fixture.prepare(restarting: true) }
             }

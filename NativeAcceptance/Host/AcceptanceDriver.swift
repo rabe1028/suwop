@@ -5,7 +5,7 @@ import UIKit
 /// Only presentation answers are supplied by the test. Every native effect uses
 /// the production adapter; Rust still creates plans, journals and decisions.
 @MainActor final class AcceptanceDriver {
-    let runtime = try? RustRuntime()
+    let runtime: RustRuntime?
     let shell: AppleShell?
     let keys: [AssetKey]
     var loseNextSaveResponse = false
@@ -23,12 +23,14 @@ import UIKit
     init(keys: [AssetKey], root: URL? = nil) {
         self.keys = keys
         shell = try? AppleShell(root: root)
+        runtime = shell.flatMap { try? RustRuntime(root: $0.root) }
         if let runtime {
+            shell?.runtime = runtime
             shell?.ordinaryContent.configure(runtime: runtime)
         }
     }
 
-    func event(_ type: String, _ data: [String: JSONValue] = [:], allowError: Bool = false) async throws -> ViewModel {
+    func event(_ type: String, _ data: [String: JSONValue] = [:], allowError: Bool = false) async throws -> ShellView {
         guard let runtime, let shell else { throw SuwopError("Cannot create production Rust runtime / shell.") }
         var event = data
         event["type"] = .string(type)
@@ -54,7 +56,7 @@ import UIKit
                 failure = nil
             } catch {
                 value = nil
-                failure = error is CancellationError ? .cancelled : .failed(error.localizedDescription)
+                failure = error is CancellationError ? .cancelled : .failed(error.userFacingMessage)
             }
             requests += try await runtime.resolve(id: request.id, value: value, error: failure)
         }
@@ -146,10 +148,10 @@ import UIKit
             return .bool(context.permits())
         }
         let request = try (operation.data ?? .null)["request"].decode(AppleVisibilityApply.self)
-        let read = try JSONValue.object(["type": .string("readState")]).decode(ShellOperation.self)
-        let canonical = try await shell.execute(read, context: context).decode(SavedLibrary.self)
-        guard canonical.appleVisibilityOperations.contains(where: {
-            $0.id == request.id && $0.outcome == .unknown && $0.targets.map(\.key) == request.targets.map(\.key)
+        guard try await history(.appleVisibility).contains(where: {
+            guard case let .appleVisibility(row) = $0.record else { return false }
+            return row.id == request.id && row.outcome == .unknown && row.targets.map(\.key) == request.targets
+                .map(\.key)
         }) else { throw SuwopError("Native visibility write preceded durable Rust Unknown intent.") }
         visibilityPersistedBeforeApply = true
         return try await shell.execute(operation, context: context)
@@ -210,6 +212,42 @@ import UIKit
             let requested = try data["keys"].decode([AssetKey].self)
             guard requested.allSatisfy(keys.contains)
             else { throw SuwopError("Refusing a non-fixture visibility inspection.") }
+        }
+    }
+}
+
+extension AcceptanceDriver {
+    var query: LibraryQuery {
+        get async throws {
+            guard let runtime else { throw CancellationError() }
+            return try await runtime.query
+        }
+    }
+
+    func history(_ family: HistoryFamily) async throws -> [JournalEntry] {
+        try await query.journalPage(.init(family: family, limit: 25)).reversed()
+    }
+
+    func visible(_ key: AssetKey) async throws -> Bool {
+        let spec = BrowserOptions(filter: .all, query: "", sort: .newest)
+        return try await query.viewerAnchor(.init(grouping: .all, key: key, spec: spec)).cursor != nil
+    }
+
+    func metadata() async throws -> [MetadataRecord] {
+        try await history(.metadata).compactMap {
+            if case let .metadata(row) = $0.record {
+                return row
+            }
+            return nil
+        }
+    }
+
+    func trash() async throws -> [AppleTrashSummary] {
+        try await history(.appleTrash).compactMap {
+            if case let .appleTrash(row) = $0.record {
+                return row
+            }
+            return nil
         }
     }
 }

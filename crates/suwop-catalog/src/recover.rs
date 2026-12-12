@@ -3,6 +3,7 @@ use crate::{
     fences::FenceKind,
     model::{AssetKey, TransferPhase},
 };
+use rusqlite::params;
 impl Catalog {
     pub fn recover_open(&self) -> Result<()> {
         self.write(|tx| {
@@ -14,7 +15,41 @@ impl Catalog {
     }
 }
 impl WriteTx<'_> {
+    // Epoch 9 originally wrote only operation-to-operation references.
+    // Backfill once, transactionally, without invalidating pending operations.
+    fn index_existing_subjects(&self) -> Result<()> {
+        use crate::journal::{JournalFamily, RefKind};
+        if self.read().kv::<bool>("journal.subjects.v1")?.is_some() {
+            return Ok(());
+        }
+        let mut query = self.db.prepare(
+            "SELECT j.family,j.id,k.value FROM journal j,json_each(j.body,'$.keys') k WHERE family=? AND phase>=0
+             UNION ALL SELECT j.family,j.id,json_extract(t.value,'$.key') FROM journal j,json_each(j.body,'$.targets') t WHERE family=? AND phase>=0"
+        )?;
+        let mut rows = query.query(params![
+            JournalFamily::Metadata as i64,
+            JournalFamily::AppleVisibility as i64
+        ])?;
+        let mut put = self
+            .db
+            .prepare("INSERT OR IGNORE INTO journal_ref VALUES(?,?,?,?)")?;
+        while let Some(row) = rows.next()? {
+            let key: AssetKey = serde_json::from_str(&row.get::<_, String>(2)?)?;
+            put.execute(params![
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                RefKind::Asset as i64,
+                serde_json::to_string(&key)?
+            ])?;
+        }
+        self.db.execute(
+            "INSERT INTO kv(key,body) VALUES('journal.subjects.v1','true')",
+            [],
+        )?;
+        Ok(())
+    }
     fn recover(&mut self) -> Result<()> {
+        self.index_existing_subjects()?;
         self.apple_ok = false;
         self.db.execute_batch(
             "DELETE FROM full_access; DELETE FROM active_scan; DELETE

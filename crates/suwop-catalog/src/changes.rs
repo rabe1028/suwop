@@ -12,6 +12,7 @@ pub struct ChangeSet {
     pub flags_changed: u8,
     pub overflow: bool,
     pub scopes_changed: bool,
+    pub existing_asset_writes: u32,
 }
 #[derive(Debug, Clone)]
 pub enum Changes {

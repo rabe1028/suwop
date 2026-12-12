@@ -31,8 +31,8 @@ struct AppleTrashView: View {
                     }
                     ForEach(model.pendingAppleTrashOperations, id: \.id) { operation in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Apple Photos · \(operation.assets.count) 件").font(.headline)
-                            Text(operation.assets.prefix(3).map(\.name).joined(separator: "、")).font(.caption)
+                            Text("Apple Photos · \(operation.count) 件").font(.headline)
+                            Text(operation.names.joined(separator: "、")).font(.caption)
                             Text(operation
                                 .outcome != .unknown ? "PhotoKit の応答を保存済みです。記録の完了を再開できます。" :
                                 "削除の応答が不明です。削除は再送せず、記録を保持します。")
@@ -60,6 +60,9 @@ struct AppleTrashView: View {
                 if !model.status.isEmpty {
                     Text(model.status).font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.appleTrash)
             }
             .navigationTitle("Apple Photos の削除")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }

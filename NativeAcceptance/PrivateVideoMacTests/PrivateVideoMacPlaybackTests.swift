@@ -11,7 +11,8 @@ import XCTest
 final class PrivateVideoMacPlaybackTests: XCTestCase {
     @MainActor func testActualDecodedMotionSeekAndExactPrivateFileRelease() async throws {
         try await withFixture { fixture in
-            let before = fixture.effectTypes.filter { $0 == "persist" }.count
+            let catalog = try XCTUnwrap(fixture.catalog)
+            let before = try catalog.contents()
             let access = try await fixture.acquire()
             XCTAssertNil(fixture.playback.player.currentItem, "Hidden preparation cannot reveal video or audio")
             let file = try await fixture.manager.approvedAsset(access).asset.url
@@ -70,7 +71,7 @@ final class PrivateVideoMacPlaybackTests: XCTestCase {
             XCTAssertEqual(fixture.prepared, 1)
             XCTAssertEqual(fixture.transport.requests, 1)
             XCTAssertEqual(fixture.server.mutationAttempts, 0)
-            XCTAssertEqual(fixture.effectTypes.filter { $0 == "persist" }.count, before)
+            XCTAssertEqual(try catalog.contents(), before)
         }
     }
 

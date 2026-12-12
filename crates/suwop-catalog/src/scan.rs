@@ -83,6 +83,14 @@ impl WriteTx<'_> {
         }
         Ok(())
     }
+    pub fn hide_apple_preview(&mut self) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM scan_seen WHERE scope_id IN (SELECT id FROM scope WHERE provider=0)",
+            [],
+        )?;
+        self.changes.scopes_changed = true;
+        Ok(())
+    }
     pub fn cancel_scan(&mut self, scan: ScanId) -> Result<()> {
         self.cursor(scan)?;
         let ScanId(ScopeId(scope), _) = scan;

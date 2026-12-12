@@ -350,6 +350,9 @@ pub(crate) struct VerifiedPair {
     facts: BTreeMap<AssetKey, Fact>,
 }
 impl VerifiedPair {
+    pub(super) fn parent(&self) -> &AssetKey {
+        &self.presentation.parent_key
+    }
     pub(crate) fn current(&self, model: &Model) -> bool {
         self.request.current(&Evaluation::new(model))
     }

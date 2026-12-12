@@ -4,11 +4,12 @@ import SwiftUI
 /// Synthetic progress snapshots only; no write operation is sent to either provider.
 @MainActor struct InteractiveProcessingHost: View {
     @State private var fixture: ImmichArchivePhotoFixture?
+    @State private var key: AssetKey?
     @State private var model: LibraryModel?
 
     var body: some View {
         VStack(spacing: 0) {
-            if let model, let key = SnapshotLibraryFixture.assets().first?.key {
+            if let model, let key {
                 Button("検証を完了") {
                     do {
                         try ProcessingFixturePhase.idle.publish(to: model, revision: 10002)
@@ -24,6 +25,7 @@ import SwiftUI
                 let created = try ImmichArchivePhotoFixture()
                 let started = try await created.start()
                 try ProcessingFixturePhase.copying.publish(to: started, revision: 10001)
+                key = try await started.fixtureTile().preview.key
                 model = started
                 fixture = created
             } catch { print("PROCESSING_FIXTURE_FAILED: \(error.userFacingMessage)") }

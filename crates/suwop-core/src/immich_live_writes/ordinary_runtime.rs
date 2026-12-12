@@ -213,7 +213,7 @@ pub(crate) fn invalidate_image_proofs(model: &mut Model, captured: &suwop_catalo
     let mut after = 0;
     loop {
         let Ok(page) = captured.page::<(AssetKey, String)>(after) else {
-            model.ordinary_live.proofs.clear();
+            clear_gallery(model);
             return;
         };
         if page.is_empty() {
@@ -228,9 +228,63 @@ pub(crate) fn invalidate_image_proofs(model: &mut Model, captured: &suwop_catalo
                 .and_then(|p| p.presentation(model))
                 .is_some_and(|p| p.proof_id == id)
             {
+                if model
+                    .catalog
+                    .write(|tx| tx.grant_key_presentation(&key, false))
+                    .is_err()
+                {
+                    model.access.mark_uncertain();
+                }
                 model.ordinary_live.proofs.remove(&key);
             }
         }
+    }
+}
+
+pub(super) fn publish_parent(
+    model: &Model,
+    proof: &VerifiedPair,
+    evaluation: &ordinary::Evaluation<'_>,
+) -> bool {
+    let Some(assets) = proof.assets_with(evaluation) else {
+        return false;
+    };
+    let [parent] = assets.as_slice() else {
+        return false;
+    };
+    model
+        .catalog
+        .write(|tx| {
+            let scope = tx.scope(parent.key.provider, &parent.key.scope)?;
+            tx.upsert_assets(scope, &assets, suwop_catalog::Upsert::Verified)?;
+            tx.grant_live_parent(&parent.key)?;
+            Ok(())
+        })
+        .is_ok()
+}
+
+fn clear_gallery(model: &mut Model) {
+    for proof in model.ordinary_live.proofs.values() {
+        if model
+            .catalog
+            .write(|tx| tx.grant_key_presentation(proof.parent(), false))
+            .is_err()
+        {
+            model.access.mark_uncertain();
+        }
+    }
+    model.ordinary_live.proofs.clear();
+}
+
+pub(crate) fn reconcile_gallery(model: &mut Model) {
+    let stale = model
+        .ordinary_live
+        .proofs
+        .values()
+        .next()
+        .is_some_and(|proof| !proof.current(model));
+    if stale {
+        clear_gallery(model);
     }
 }
 
@@ -313,7 +367,7 @@ pub(crate) fn update(event: &Event, model: &mut Model) -> Option<Command<Effect,
                 .is_some_and(|w| w.request_id == *request_id)
             {
                 model.ordinary_live.epoch.fetch_add(1, Ordering::SeqCst);
-                model.ordinary_live.proofs.clear();
+                clear_gallery(model);
                 if let Some(work) = model.ordinary_live.work.as_mut() {
                     work.stopped = true;
                 }
@@ -365,7 +419,7 @@ fn refresh(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effec
         .epoch
         .fetch_add(1, Ordering::SeqCst)
         .wrapping_add(1);
-    model.ordinary_live.proofs.clear();
+    clear_gallery(model);
     let Ok(request_data) =
         ordinary::Request::capture(model, parent, model.ordinary_live.epoch.clone(), epoch)
     else {
@@ -433,7 +487,7 @@ fn refresh_all(model: &mut Model, request: &str) -> Command<Effect, Event> {
         .epoch
         .fetch_add(1, Ordering::SeqCst)
         .wrapping_add(1);
-    model.ordinary_live.proofs.clear();
+    clear_gallery(model);
     let Ok(source) = ordinary::Source::capture(model, model.ordinary_live.epoch.clone(), epoch)
     else {
         return fail(model);
@@ -686,7 +740,7 @@ fn complete(model: &mut Model, completion: Completion) -> Command<Effect, Event>
                     let evaluation = ordinary::Evaluation::new(model);
                     let mut admitted = ordinary::Proofs::default();
                     for proof in proofs.values() {
-                        if proof.presentation_with(&evaluation).is_some() {
+                        if publish_parent(model, &proof, &evaluation) {
                             admitted.push(proof);
                         }
                     }

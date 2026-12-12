@@ -16,12 +16,14 @@ final class ImmichVisibilityRefreshTests: XCTestCase {
         try await fixture.settle {
             !model.immichLocked.visibility.busy && fixture.journal.immichVisibilityOperations.last?.outcome == .applied
         }
+        try await fixture.settle { model.immichLocked.listing.page?.entries.count == 1 }
         XCTAssertEqual(model.immichLocked.listing.page?.entries.count, 1)
         let before = try fixture.journal.contents()
         let writes = fixture.writes
         fixture.persistFault = .nextIntentAfterApplied
         fixture.prepare(.timeline)
         try await fixture.settle { !model.immichLocked.visibility.busy }
+        try await fixture.settle { model.immichLocked.listing.page?.entries.isEmpty == true }
         XCTAssertTrue(model.immichLocked.listing.page?.entries.isEmpty == true)
         XCTAssertEqual(try fixture.journal.contents(), before)
         let failed = try await fixture.runtime.view()

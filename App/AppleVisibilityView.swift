@@ -37,6 +37,9 @@ struct AppleVisibilityView: View {
                     Text(model.status).font(.caption).foregroundStyle(.secondary)
                 }
             }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.appleVisibility)
+            }
             .navigationTitle("非表示変更と再表示案内")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
         }

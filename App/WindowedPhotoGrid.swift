@@ -161,7 +161,9 @@
                     .onChange(of: model.galleryReturn?.id) { _, _ in
                         guard window === model.gallery, let cursor = model.galleryReturn else { return }
                         Task {
-                            if let row = await window.row(for: cursor, query: model.query) {
+                            let row = await window.row(for: cursor)
+                            guard window === model.gallery, model.galleryReturn?.id == cursor.id else { return }
+                            if let row {
                                 reader.scrollTo(
                                     row,
                                     anchor: .center
@@ -208,7 +210,7 @@
                     HStack {
                         Text(heading(band)).font(.headline)
                         Spacer()
-                        Text("\(band.section.count) 枚").font(.caption)
+                        Text("\(band.section.count) 枚").font(.caption).foregroundStyle(.secondary)
                     }.padding(.horizontal, 12).padding(.vertical, 10).background(.regularMaterial)
                 }
             } else {

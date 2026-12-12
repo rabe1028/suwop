@@ -14,9 +14,9 @@ import SwiftUI
     @Published var albums: [AlbumSummary] = []
     @Published var receipts: [ReceiptSummary] = []
     @Published var transferTargets: [TransferTarget] = []
-    @Published var histories: [HistoryFamily: [JournalEntry]] = [:]
-    @Published var trashRows: [TrashRow] = []
-    @Published var trashCounts: TrashCounts?
+    @Published var history = LibraryHistory()
+    var historyRequests: [HistoryFamily: UUID] = [:]
+    var trashRequest: UUID?
     @Published var detail: SuwopShell.PhotoInfo?
     @Published var galleryReturn: Cursor?
     var registry = WindowRegistry()
@@ -50,6 +50,7 @@ import SwiftUI
     private var gallerySelectionSequence: UInt64 = 0
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
+    private var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
     private(set) var started = false
     var pendingInitialization = false
@@ -280,13 +281,6 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
-    func applySelection(_ type: String, _ parameters: [String: JSONValue] = [:]) {
-        var action = parameters
-        action["type"] = .string(type)
-        action["id"] = .string(UUID().uuidString)
-        send(["type": .string("applySelection"), "action": .object(action)])
-    }
-
     func clearGallerySelection() {
         queueGallerySelection(["type": .string("clearGallerySelection")])
     }
@@ -383,6 +377,11 @@ extension LibraryModel {
             completion?(false)
             return
         }
+        preservingDiagnostic = preservingError && (
+            event["type"]?.string != "refresh" || libraryInfo?.appleAccess == .unavailable ||
+                deferredRefreshes.afterTrash
+        )
+        deferredRefreshes.afterTrash = false
         if !preservingError {
             errorMessage = nil
         }
@@ -391,6 +390,7 @@ extension LibraryModel {
         let presentationContext = shell?.beginWorkflow()
         work = Task {
             defer {
+                preservingDiagnostic = false
                 work = nil
                 resumeDeferredWork()
             }
@@ -416,6 +416,7 @@ extension LibraryModel {
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
         try await publish(runtime.snapshot())
+        await refreshReads?.value
         effectViewVersion = version
     }
 
@@ -430,7 +431,9 @@ extension LibraryModel {
         if view?.privateContentRevision != snapshot.view.privateContentRevision {
             shell?.invalidateContentPresentations()
             invalidateThumbnails()
-            redactErrorAfterAccessChange()
+            if !preservingDiagnostic {
+                redactErrorAfterAccessChange()
+            }
             detail = nil
         }
         if view?.protectedView.generation != snapshot.view.protectedView.generation {

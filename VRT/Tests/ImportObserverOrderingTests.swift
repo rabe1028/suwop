@@ -76,6 +76,8 @@ import XCTest
         ])
         let snapshot = try await runtime.snapshot()
         XCTAssertEqual(snapshot.view.protectedView.image?.stagedID, stagedID)
+        model?.publish(snapshot)
+        await model?.refreshReads?.value
     }
 
     private func sendCore(_ event: [String: JSONValue]) async throws {

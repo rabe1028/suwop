@@ -19,7 +19,27 @@ private actor WindowSource: WindowReading {
         )
     }
 
-    func sections(_: DateSections) -> SectionPage {
+    func sectionHint(_: PositionOf) -> SectionHint {
+        SectionHint(key: 2, seq: reads)
+    }
+
+    func position(_ lookup: PositionOf) throws -> PhotoPosition {
+        if lookup.grouping == .days {
+            guard lookup.anchors.first?.id == 10 else { throw SuwopError("Wrong section") }
+            return PhotoPosition(index: 1, section: 2, seq: reads)
+        }
+        guard lookup.anchors.last?.id == 98304, lookup.anchors.count == 25 else {
+            throw SuwopError("Missing anchors")
+        }
+        return PhotoPosition(index: 99999, seq: reads)
+    }
+
+    func sections(_ request: DateSections) -> SectionPage {
+        if request.grouping == .days {
+            let first = request.after == nil
+            let section = DateSection(count: 8, key: first ? 1 : 2, start: Cursor(id: first ? 1 : 10))
+            return SectionPage(next: first ? Cursor(id: 8) : nil, sections: [section], seq: reads)
+        }
         let anchors = (1 ... 24).map { Cursor(id: Int64($0) * 4096) }
         return SectionPage(
             sections: [DateSection(anchors: anchors, count: 100_000, start: Cursor(id: 0))], seq: reads
@@ -63,6 +83,36 @@ private actor WindowSource: WindowReading {
             try await Task.sleep(for: .milliseconds(2))
         }
         throw SuwopError("Missing tile")
+    }
+
+    @Test func viewerReturnUsesAnchorsAndLoadsMissingSections() async {
+        for grouping in [Grouping.all, .days] {
+            let window = PhotoWindow(
+                query: WindowSource(stale: false),
+                request: .init(grouping: grouping, spec: .init(filter: .all, query: "", sort: .newest)),
+                preloadFirstRow: false
+            )
+            await window.reload()
+            let row = await window.row(for: Cursor(id: grouping == .all ? 99999 : 11))
+            #expect(row == (grouping == .all ? 25000 : 4))
+        }
+    }
+
+    @Test func unmountedGalleryDoesNotRequestNativeImages() async throws {
+        var precached = false
+        let window = PhotoWindow(
+            query: WindowSource(stale: false),
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "", sort: .newest)),
+            preloadFirstRow: false,
+            precache: { _, start in precached = start }
+        )
+        await window.reload()
+        #expect(window.layout?.total == 100_000)
+        #expect(window.visibleTile == nil)
+        #expect(!precached)
+        window.show([1])
+        _ = try await loaded(window, row: 1)
+        #expect(precached)
     }
 
     @Test func registryRoutesEachDeltaToItsWindow() async throws {

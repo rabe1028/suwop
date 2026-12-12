@@ -21,7 +21,7 @@ extension LibraryQuery {
         }
     }
 
-    func appleTrash() async throws -> [AppleTrashOperation] {
+    func appleTrash() async throws -> [AppleTrashSummary] {
         try await journalPage(.init(family: .appleTrash, limit: 100)).map {
             guard case let .appleTrash(row) = $0.record else { throw SuwopError("Expected Apple trash") }
             return row
@@ -40,8 +40,8 @@ func executeFixtureSQL(_ root: URL, _ sql: String) throws {
 
 extension LibraryQuery {
     func visibilityRecords() throws -> [ImmichVisibilityOperation] {
-        let entries: [JournalEntry] = try readNow(15, JournalPage(family: .immichVisibility, limit: 100))
-        return try entries.map {
+        let page: JournalWindow = try readNow(15, JournalPage(family: .immichVisibility, limit: 100))
+        return try page.rows.map {
             guard case let .immichVisibility(row) = $0.record else { throw SuwopError("Expected visibility") }
             return row
         }

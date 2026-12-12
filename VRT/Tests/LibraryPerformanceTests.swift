@@ -14,6 +14,7 @@ import XCTest
         snapshot.query = query
         model.publish(snapshot)
         let window = try XCTUnwrap(model.gallery)
+        window.show([1])
         let sections = try await query.sections(.init(grouping: .all, limit: 1, spec: view.browser))
         let cursor = try XCTUnwrap(sections.sections.first?.start)
         let expected = try await query.page(.init(

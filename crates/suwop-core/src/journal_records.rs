@@ -78,6 +78,9 @@ impl JournalRecord for ImportJournal {
 }
 impl JournalRecord for MetadataRecord {
     record!(Metadata, outcome);
+    fn subjects(&self) -> Vec<&crate::domain::AssetKey> {
+        self.keys.iter().collect()
+    }
     named!();
     fn validate(&self, prior: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
         if let Some(id) = &self.restores {
@@ -113,6 +116,9 @@ fn apple_scope(tx: &ReadTx<'_>) -> Result<String> {
 }
 impl JournalRecord for AppleVisibilityOperation {
     record!(AppleVisibility, outcome);
+    fn subjects(&self) -> Vec<&crate::domain::AssetKey> {
+        self.targets.iter().map(|t| &t.key).collect()
+    }
     named!();
     fn starts_attempt(&self, p: Option<&Self>) -> bool {
         p.is_none() && self.outcome == VisibilityOutcome::Unknown

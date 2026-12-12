@@ -1,7 +1,31 @@
 import Foundation
 import SuwopShell
 
+struct LibraryHistory {
+    struct Page {
+        let after: Int64?
+        let window: JournalWindow
+    }
+
+    var pages: [HistoryFamily: Page] = [:]
+    var trashWindow = TrashWindow()
+    var trashAfter: Int64?
+    var trashCounts: TrashCounts?
+
+    subscript(family: HistoryFamily) -> [JournalEntry]? {
+        pages[family]?.window.rows
+    }
+}
+
 extension LibraryModel {
+    var trashRows: [TrashRow] {
+        history.trashWindow.rows
+    }
+
+    var trashCounts: TrashCounts? {
+        history.trashCounts
+    }
+
     func resetWindows() {
         refreshReads?.cancel()
         gallery?.close()
@@ -14,11 +38,11 @@ extension LibraryModel {
         libraryInfo = nil
         albums = []
         detail = nil
-        histories = [:]
         receipts = []
         transferTargets = []
-        trashRows = []
-        trashCounts = nil
+        history = LibraryHistory()
+        historyRequests = [:]
+        trashRequest = nil
     }
 
     func updateWindows(_ snapshot: RuntimeSnapshot) {
@@ -35,13 +59,25 @@ extension LibraryModel {
         }
         openGallery(grouping)
         refreshReads?.cancel()
+        // A newly published failure belongs to the new access state. Only
+        // redact a diagnostic retained from before this publication.
+        let previousDiagnostic = errorMessage
         refreshReads = Task {
             do {
+                if let gallery, changed {
+                    await gallery.refresh(sinceLayoutBelow: snapshot.catalogSeq)
+                }
                 let counts = try await reader.selectionSummary()
                 try Task.checkCancellation()
                 selection = counts
                 let summary = try await reader.librarySummary()
                 try Task.checkCancellation()
+                let lostAccess = libraryInfo.map {
+                    $0.appleAccess != .unavailable && $0.appleAccess != summary.appleAccess
+                } ?? false
+                if lostAccess, let previousDiagnostic, errorMessage == previousDiagnostic {
+                    redactErrorAfterAccessChange()
+                }
                 libraryInfo = summary
                 let targets = try await reader.transferTargets()
                 try Task.checkCancellation()
@@ -55,7 +91,7 @@ extension LibraryModel {
     }
 
     func makeWindow(_ request: GalleryLayout, reader: LibraryQuery) -> PhotoWindow {
-        let window = PhotoWindow(query: reader, request: request) { [weak self] refs, start in
+        let window = PhotoWindow(query: reader, request: request, preloadFirstRow: false) { [weak self] refs, start in
             self?.precache(refs, start: start)
         }
         registry.register(window)
@@ -94,11 +130,13 @@ extension LibraryModel {
 
     func readHistory(_ family: HistoryFamily, after: Int64? = nil) async {
         guard let query else { return }
+        let token = UUID()
+        historyRequests[family] = token
         do {
-            let page = try await query.journalPage(.init(after: after, family: family, limit: 25))
+            let page = try await query.journalWindow(.init(after: after, family: family, limit: 25))
             try Task.checkCancellation()
-            if self.query === query {
-                histories[family] = page
+            if self.query === query, historyRequests[family] == token {
+                history.pages[family] = .init(after: after, window: page)
             }
         } catch {
             if !Task.isCancelled {
@@ -109,16 +147,19 @@ extension LibraryModel {
 
     func readTrash(after: Int64? = nil) async {
         guard let query else { return }
+        let token = UUID()
+        trashRequest = token
         do {
             let summary = try await query.trashSummary()
-            var rows: [TrashRow] = []
+            var page = TrashWindow()
             if let scope = summary.verified ?? summary.scopes.first?.key {
-                rows = try await query.trashPage(.init(after: after, limit: 100, scope: scope))
+                page = try await query.trashWindow(.init(after: after, limit: 100, scope: scope))
             }
             try Task.checkCancellation()
-            guard self.query === query else { return }
-            trashCounts = summary
-            trashRows = rows
+            guard self.query === query, trashRequest == token else { return }
+            history.trashCounts = summary
+            history.trashAfter = after
+            history.trashWindow = page
         } catch {
             if !Task.isCancelled {
                 errorMessage = error.userFacingMessage

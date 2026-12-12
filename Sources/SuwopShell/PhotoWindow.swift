@@ -21,6 +21,7 @@ import Observation
     private let query: any WindowReading
     private let request: GalleryLayout
     private let precache: @MainActor ([PreviewRef], Bool) -> Void
+    private let preloadFirstRow: Bool
     private let measured: @MainActor (Double) -> Void
     @ObservationIgnored private var after: Cursor?
     @ObservationIgnored private var visible: [Int] = []
@@ -35,11 +36,13 @@ import Observation
     public init(
         query: any WindowReading,
         request: GalleryLayout,
+        preloadFirstRow: Bool = true,
         precache: @escaping @MainActor ([PreviewRef], Bool) -> Void = { _, _ in },
         measured: @escaping @MainActor (Double) -> Void = { _ in }
     ) {
         self.query = query
         self.request = request
+        self.preloadFirstRow = preloadFirstRow
         self.precache = precache
         self.measured = measured
     }
@@ -57,15 +60,36 @@ import Observation
         }
     }
 
-    public func row(for cursor: Cursor, query: LibraryQuery?) async -> Int? {
-        guard let query, let position = try? await query.position(.init(
-            cursor: cursor,
-            grouping: grouping,
-            spec: request.spec
-        )),
-            position.seq == layout?.seq, let band = bands.first(where: { $0.section.key == position.section })
-        else { return nil }
-        return band.id + 1 + Int(position.index) / width
+    public func row(for cursor: Cursor) async -> Int? {
+        guard let seq = layout?.seq else { return nil }
+        let version = generation
+        var lookup = PositionOf(cursor: cursor, grouping: grouping, spec: request.spec)
+        var key: Int64?
+        if grouping != .all {
+            guard let hint = try? await query.sectionHint(lookup), hint.seq == seq else { return nil }
+            key = hint.key
+        }
+        while generation == version, layout?.seq == seq, !Task.isCancelled {
+            if let band = bands.first(where: { $0.section.key == key }) {
+                lookup.anchors = [band.section.start] + band.section.anchors
+                guard let position = try? await query.position(lookup),
+                      generation == version, layout?.seq == seq, position.seq == seq,
+                      position.section == key, position.index < band.section.count else { return nil }
+                return band.id + 1 + Int(position.index) / width
+            }
+            guard let after else { return nil }
+            let count = bands.count
+            guard let next = try? await query.sections(.init(
+                after: after, grouping: grouping, limit: 64, spec: request.spec
+            )), next.seq == seq, generation == version, layout?.seq == seq,
+            !next.sections.isEmpty else { return nil }
+            // A scroll prefetch may have advanced the same cursor while suspended.
+            if bands.count == count {
+                append(next)
+                schedule()
+            }
+        }
+        return nil
     }
 
     public var rowCount: Int {
@@ -139,7 +163,7 @@ import Observation
                 bands = []
                 append(first)
                 failure = nil
-                if visible.isEmpty {
+                if preloadFirstRow, visible.isEmpty {
                     visible = [1]
                 }
                 schedule()
@@ -156,6 +180,7 @@ import Observation
             defer { extending = false }
             do {
                 while let cursor = after, row + 128 >= (bands.last?.end ?? 0) {
+                    let count = bands.count
                     let result = try await query.sections(DateSections(
                         after: cursor, grouping: request.grouping, limit: 16, spec: request.spec
                     ))
@@ -163,6 +188,7 @@ import Observation
                     guard result.seq == layout?.seq else { await reload()
                         return
                     }
+                    guard count == bands.count else { continue }
                     append(result)
                     schedule()
                 }
@@ -263,7 +289,7 @@ import Observation
         wanted = []
     }
 
-    func refresh(sinceLayoutBelow seq: Int64) async {
+    public func refresh(sinceLayoutBelow seq: Int64) async {
         if loading {
             pendingSeq = max(pendingSeq, seq)
             return

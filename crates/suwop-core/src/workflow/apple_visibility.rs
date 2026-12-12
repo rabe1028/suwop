@@ -298,11 +298,7 @@ impl Runtime<'_> {
             {
                 self.records.apple_visibility_operations = self
                     .catalog
-                    .read(|tx| {
-                        self.revisions.select(tx, |op: &AppleVisibilityOperation| {
-                            op.targets.iter().any(|t| keys.contains(&t.key))
-                        })
-                    })
+                    .read(|tx| self.revisions.related(tx, &keys))
                     .map_err(|_| crate::journal_store::ERROR)?;
                 return Err(e);
             }

@@ -195,6 +195,7 @@ pub(crate) async fn inspect(
 ) -> VisibilityCompletion {
     let Ok(value) = fresh_value(ctx, &capability, &operation.key).await else {
         return VisibilityCompletion {
+            unwritten: false,
             selected_projection: None,
             recovery_proof: None,
             projection: None,
@@ -211,6 +212,7 @@ pub(crate) async fn inspect(
     let (uncertain, committed, recovery_proof) =
         persist(&mut journal, &before, &desired, &capability);
     VisibilityCompletion {
+        unwritten: false,
         selected_projection: None,
         recovery_proof,
         projection: if committed && !uncertain {
@@ -236,6 +238,7 @@ fn inspect_selected(
 ) -> VisibilityCompletion {
     let Ok(facts) = super::selected_facts(value, &operation, capability.owner()) else {
         return VisibilityCompletion {
+            unwritten: false,
             selected_projection: None,
             recovery_proof: None,
             projection: None,
@@ -246,6 +249,7 @@ fn inspect_selected(
     let mut desired = before.to_vec();
     let Some(record) = desired.iter_mut().find(|o| o.id == operation.id) else {
         return VisibilityCompletion {
+            unwritten: false,
             selected_projection: None,
             recovery_proof: None,
             projection: None,
@@ -262,6 +266,7 @@ fn inspect_selected(
         "確認した状態を保存できませんでした。変更は再送しないでください。"
     }.into();
     VisibilityCompletion {
+        unwritten: false,
         selected_projection: if committed && !uncertain {
             capability.selected_projection(operation.id, facts)
         } else {
@@ -313,6 +318,7 @@ pub(crate) async fn apply_quiesced(
         };
     if video_quiet.is_err() || live_quiet.is_err() || prepared.capability.valid().is_err() {
         return VisibilityCompletion {
+            unwritten: false,
             selected_projection: None,
             projection: None,
             recovery_proof: None,
@@ -335,6 +341,7 @@ pub(crate) async fn apply(
         persist(&mut journal, &before, &desired, &prepared.capability);
     if !committed {
         return VisibilityCompletion {
+            unwritten: !uncertain,
             selected_projection: None,
             projection: None,
             recovery_proof,
@@ -361,6 +368,7 @@ pub(crate) async fn apply(
         }
         let (uncertain, _, recovery_proof) = persist(&mut journal, &durable, &desired, &capability);
         return VisibilityCompletion {
+            unwritten: false,
             selected_projection: None,
             projection: None,
             recovery_proof,
@@ -402,6 +410,7 @@ pub(crate) async fn apply(
     let (uncertain, committed, recovery_proof) =
         persist(&mut journal, &durable, &desired, &capability);
     VisibilityCompletion {
+        unwritten: false,
         selected_projection: None,
         recovery_proof,
         projection: if committed && !uncertain {

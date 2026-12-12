@@ -47,10 +47,10 @@ import SuwopShell
         case "product-visibility-hide":
             guard fixture.hideOutcome == nil
             else { throw SuwopError("Product hide fixture must never replay a mutation.") }
-            let view = try await driver.event("hideApple", [
+            _ = try await driver.event("hideApple", [
                 "keys": .from([fixture.key]), "id": .string(fixture.id.uuidString),
             ])
-            let record = try summary(view, fixture: fixture)
+            let record = try await summary(driver.history(.appleVisibility), fixture: fixture)
             guard record.outcome == .applied, driver.visibilityPersistedBeforeApply,
                   driver.effects.filter({ $0 == "appleVisibilityApply" }).count == 1
             else { throw SuwopError("Product hide did not persist Unknown before a real applied native mutation.") }
@@ -76,8 +76,8 @@ import SuwopShell
     }
 
     private static func inspect(_ driver: AcceptanceDriver, fixture: Fixture) async throws {
-        let view = try await driver.event("inspectAppleVisibility", ["recordID": .string(fixture.id.uuidString)])
-        let record = try summary(view, fixture: fixture)
+        _ = try await driver.event("inspectAppleVisibility", ["recordID": .string(fixture.id.uuidString)])
+        let record = try await summary(driver.history(.appleVisibility), fixture: fixture)
         guard record.outcome == fixture.hideOutcome,
               !driver.effects.contains("appleVisibilityApply")
         else { throw SuwopError("Explicit observation rewrote native outcome or replayed a change.") }
@@ -98,21 +98,18 @@ import SuwopShell
         ["permission": .bool(false), "now": .number(Date().timeIntervalSince1970)]
     }
 
-    private static func summary(_ view: ViewModel, fixture: Fixture) throws -> AppleVisibilitySummary {
-        guard let record = view.state.appleVisibilityOperations.first(where: { $0.id == fixture.id.uuidString }),
+    private static func summary(_ view: [JournalEntry], fixture: Fixture) throws -> AppleVisibilitySummary {
+        guard let record = view.compactMap(\.visibility).first(where: { $0.id == fixture.id.uuidString }),
               record.action == .hide, record.count == 1
         else { throw SuwopError("Product hide journal summary is missing after restart.") }
         return record
     }
 
     private static func verifyJournal(_ driver: AcceptanceDriver, fixture: Fixture) async throws {
-        guard let shell = driver.shell else { throw SuwopError("Missing production shell.") }
-        let context = shell.beginWorkflow()
-        let canonical = try await shell
-            .execute(JSONValue.object(["type": .string("readState")]).decode(ShellOperation.self), context: context)
-        let saved = try canonical.decode(SavedLibrary.self)
-        guard saved.schemaVersion == 12,
-              let record = saved.appleVisibilityOperations.first(where: { $0.id == fixture.id.uuidString }),
+        guard try await driver.runtimeView().schemaVersion == 12,
+              let entry = try await driver.history(.appleVisibility)
+              .first(where: { $0.visibility?.id == fixture.id.uuidString }),
+              case let .appleVisibility(record) = entry.record,
               record.outcome == fixture.hideOutcome, record.targets.count == 1,
               record.targets[0].key == fixture.key, record.targets[0].witnessDigest.count == 64
         else { throw SuwopError("Canonical visibility journal did not survive the native phase.") }
@@ -127,7 +124,7 @@ import SuwopShell
             guard !text.contains(resource.name)
             else { throw SuwopError("Visibility journal retained an original filename.") }
         }
-        let view = try await driver.runtimeView()
+        let view = try await driver.history(.appleVisibility)
         guard let publicText = try String(
             data: Wire.encoder().encode(summary(view, fixture: fixture)),
             encoding: .utf8
@@ -140,9 +137,8 @@ import SuwopShell
     }
 
     private static func verifyRejectedReads(_ driver: AcceptanceDriver, fixture: Fixture) async throws {
-        let view = try await driver.runtimeView()
-        guard !view.photos.contains(where: { $0.assets.contains { $0.key == fixture.key } }),
-              !view.state.snapshots.flatMap(\.assets).contains(where: { $0.key == fixture.key })
+        guard try await !driver.visible(fixture.key),
+              try await driver.query.assetRecord(.init(key: fixture.key)).asset == nil
         else { throw SuwopError("Product hidden fixture leaked through ordinary projection.") }
         let store = ApplePhotosStore(scope: FixtureLibrary.scope)
         let directory = FixtureLibrary.root.appendingPathComponent("product-visibility-read-\(UUID().uuidString)")
@@ -195,16 +191,16 @@ import SuwopShell
             return
         }
         let id = UUID().uuidString
-        let view = try await driver.event(
+        _ = try await driver.event(
             "unhideApple",
             ["recordID": .string(fixture.id.uuidString), "id": .string(id)]
         )
-        guard view.state.appleVisibilityOperations
+        guard try await driver.history(.appleVisibility).compactMap(\.visibility)
             .contains(where: { $0.id == id && $0.action == .unhide && $0.outcome == .applied }),
             try store.inspectVisibility([fixture.key]).assets.first?.visibility == .visible
         else { throw SuwopError("Product unhide was not applied and read back.") }
-        let refreshed = try await driver.event("refresh", refresh)
-        guard refreshed.photos.contains(where: { $0.assets.contains { $0.key == fixture.key } }) else {
+        _ = try await driver.event("refresh", refresh)
+        guard try await driver.visible(fixture.key) else {
             throw SuwopError("Fresh ordinary scan did not recover an unhidden fixture.")
         }
         let directory = FixtureLibrary.root.appendingPathComponent("product-visibility-restored-\(UUID().uuidString)")

@@ -13,20 +13,6 @@ extension ImmichLockedLibrarySession {
     }
 }
 
-extension RustRuntime {
-    func lockedEntry(_ view: ImmichLockedView, id: String) throws -> ImmichLockedEntry? {
-        var offset: Int64 = 0
-        while let page = try lockedPage(view, after: offset) {
-            if let entry = page.entries.first(where: { $0.id == id }) {
-                return entry
-            }
-            guard let next = page.next, next > offset else { break }
-            offset = next
-        }
-        return nil
-    }
-}
-
 @MainActor @Observable final class LockedListing {
     private(set) var page: LockedPage?
     private(set) var offset: Int64 = 0

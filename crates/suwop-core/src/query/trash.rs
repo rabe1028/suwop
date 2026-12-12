@@ -58,18 +58,31 @@ impl TrashSummary {
         })
     }
 }
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashWindow {
+    pub rows: Vec<TrashRow>,
+    pub next: Option<i64>,
+}
 impl TrashPage {
-    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<Vec<TrashRow>> {
+    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, seq: u64) -> Result<Vec<TrashRow>> {
+        Ok(self.window(tx, s, seq)?.rows)
+    }
+    pub fn window(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<TrashWindow> {
         bounded(self.limit, 200)?;
         if !s.apple_ok && self.scope.provider == Provider::Apple {
-            return Ok(vec![]);
+            return Ok(TrashWindow {
+                rows: vec![],
+                next: None,
+            });
         }
-        Ok(tx
+        let mut rows: Vec<_> = tx
             .trash_rows(
                 self.scope.provider,
                 &self.scope.scope,
                 self.after,
-                self.limit,
+                self.limit + 1,
             )?
             .into_iter()
             .map(|(ordinal, item)| TrashRow {
@@ -78,6 +91,13 @@ impl TrashPage {
                 verified: self.scope.provider == Provider::Immich
                     && s.verified_trash.as_ref() == Some(&self.scope.scope),
             })
-            .collect())
+            .collect();
+        let next = if rows.len() > self.limit as usize {
+            rows.pop();
+            rows.last().map(|r| r.ordinal)
+        } else {
+            None
+        };
+        Ok(TrashWindow { rows, next })
     }
 }

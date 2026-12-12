@@ -24,6 +24,7 @@ pub enum RefKind {
     Discharge,
     Retire,
     Restore = 3,
+    Asset = 4,
 }
 #[derive(Debug)]
 pub struct Versioned<T> {
@@ -41,6 +42,9 @@ pub trait JournalRecord: Serialize + DeserializeOwned {
         vec![]
     }
     fn names(&self) -> Vec<String> {
+        vec![]
+    }
+    fn subjects(&self) -> Vec<&crate::model::AssetKey> {
         vec![]
     }
     fn refs(&self) -> Vec<(RefKind, String)> {
@@ -143,6 +147,31 @@ impl ReadTx<'_> {
             |r| r.get(0),
         )?)
     }
+    /// Union by ordinal so a multi-asset operation is returned exactly once, oldest first.
+    pub fn related<'a, R: JournalRecord>(
+        &self,
+        keys: impl IntoIterator<Item = &'a crate::model::AssetKey>,
+    ) -> Result<Vec<Versioned<R>>> {
+        let mut ids = std::collections::BTreeMap::new();
+        let mut stmt = self.db.prepare_cached(
+            "SELECT j.ordinal,j.id FROM journal_ref r INDEXED BY journal_ref_target
+             CROSS JOIN journal j ON j.family=r.family AND j.id=r.id
+             WHERE r.target=? AND r.kind=? AND r.family=? AND j.phase>=0",
+        )?;
+        for key in keys {
+            let mut rows = stmt.query(params![
+                serde_json::to_string(key)?,
+                RefKind::Asset as i64,
+                R::FAMILY as i64
+            ])?;
+            while let Some(row) = rows.next()? {
+                ids.insert(row.get::<_, i64>(0)?, row.get::<_, String>(1)?);
+            }
+        }
+        ids.values()
+            .map(|id| self.journal(id)?.ok_or(StoreError::Invalid))
+            .collect()
+    }
     pub fn referenced(&self, kind: RefKind, id: &str) -> Result<bool> {
         Ok(self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM journal_ref WHERE target=? AND kind=?)",
@@ -156,7 +185,59 @@ impl WriteTx<'_> {
     pub fn read(&self) -> ReadTx<'_> {
         ReadTx { db: self.db }
     }
+    pub(crate) fn index_subjects<R: JournalRecord>(&self, record: &R) -> Result<()> {
+        let mut stmt = self
+            .db
+            .prepare_cached("INSERT OR IGNORE INTO journal_ref VALUES(?,?,?,?)")?;
+        for key in record.subjects() {
+            stmt.execute(params![
+                R::FAMILY as i64,
+                record.id(),
+                RefKind::Asset as i64,
+                serde_json::to_string(key)?
+            ])?;
+        }
+        Ok(())
+    }
+    /// Only the verified revision may transition its own session hold. Other
+    /// owners, duplicate-scan, visibility and protection fences stay in force.
+    pub fn begin_metadata_readback(
+        &mut self,
+        id: &str,
+        rev: RowRev,
+        keys: &[crate::model::AssetKey],
+    ) -> Result<()> {
+        use crate::fences::FenceKind;
+        let owner = self.metadata_owner(id, rev)?;
+        if keys.is_empty() {
+            return Err(StoreError::Invalid);
+        }
+        let mut change=self.db.prepare_cached(
+            "UPDATE fence SET kind=? WHERE owner=? AND kind=? AND session=1 AND provider=? AND scope=? AND native_id=?")?;
+        for k in keys {
+            if change.execute(params![
+                FenceKind::MetadataInFlight as i64,
+                owner,
+                FenceKind::MetadataIntentHold as i64,
+                k.provider as i64,
+                k.scope,
+                k.asset_id
+            ])? != 1
+            {
+                return Err(StoreError::Stale);
+            }
+        }
+        drop(change);
+        for k in keys {
+            self.recount_key(k)?;
+        }
+        Ok(())
+    }
     pub fn release_metadata_hold(&mut self, id: &str, rev: RowRev) -> Result<()> {
+        let owner = self.metadata_owner(id, rev)?;
+        self.replace_fences(&owner, &[])
+    }
+    fn metadata_owner(&self, id: &str, rev: RowRev) -> Result<String> {
         let family = JournalFamily::Metadata as i64;
         let current: bool = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM journal WHERE family=? AND id=? AND rev=? AND phase>=0)",
@@ -166,7 +247,7 @@ impl WriteTx<'_> {
         if !current {
             return Err(StoreError::Stale);
         }
-        self.replace_fences(&format!("j{family}:{id}"), &[])
+        Ok(format!("j{family}:{id}"))
     }
     pub fn put_journal<R: JournalRecord>(
         &mut self,
@@ -262,6 +343,7 @@ impl WriteTx<'_> {
                 )
                 .map_err(|_| StoreError::Invalid)?;
         }
+        self.index_subjects(r)?;
         for (kind, target) in r.refs() {
             if !self.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM journal_name WHERE name=?)",

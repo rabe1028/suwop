@@ -429,6 +429,7 @@ pub(crate) fn zone(db: &Connection) -> Result<Tz> {
 }
 impl WriteTx<'_> {
     pub(crate) fn touch_old(&mut self, pk: i64) -> Result<()> {
+        self.changes.existing_asset_writes = self.changes.existing_asset_writes.saturating_add(1);
         self.dirty.touched.insert(pk);
         self.dirty.expand(self.db, pk)
     }

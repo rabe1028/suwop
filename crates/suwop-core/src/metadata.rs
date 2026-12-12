@@ -1,4 +1,5 @@
 mod restore;
+pub(crate) use restore::availability_for;
 pub use restore::{MetadataRestoreAvailability, restore_availability, restore_edits};
 pub mod fixed_zone;
 mod migration;

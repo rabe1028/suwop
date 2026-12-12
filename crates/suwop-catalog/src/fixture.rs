@@ -267,6 +267,7 @@ impl WriteTx<'_> {
                 params![name.to_ascii_lowercase(), f, id],
             )?;
         }
+        self.index_subjects(row)?;
         for (kind, target) in row.refs() {
             self.db.execute(
                 "INSERT INTO journal_ref VALUES(?,?,?,?)",

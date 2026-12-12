@@ -15,19 +15,26 @@ import SwiftUI
     var body: some View {
         Group {
             if let fixture, let model = fixture.model {
-                VisibilityFixtureContent(fixture: fixture, model: model, server: fixture.server)
-                    .sheet(isPresented: $showLockedPhotos) {
-                        ImmichLockedPhotosView(
-                            session: model.immichLocked,
-                            sceneID: ImmichLockedFixtureData.sceneID,
-                            lockingSource: Self.opensLockConfirmation
-                                ? ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID) : nil
-                        ).task {
-                            if Self.opensLockConfirmation {
-                                await openLockConfirmation(fixture)
-                            }
+                VisibilityFixtureContent(
+                    fixture: fixture,
+                    model: model,
+                    server: fixture.server,
+                    showingSheet: showLockedPhotos
+                )
+                .sheet(isPresented: $showLockedPhotos) {
+                    ImmichLockedPhotosView(
+                        session: model.immichLocked,
+                        sceneID: ImmichLockedFixtureData.sceneID,
+                        lockingSource: Self.opensLockConfirmation
+                            ? ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID) : nil
+                    ).safeAreaInset(edge: .bottom) {
+                        VisibilityWrites(fixture: fixture, visibility: model.immichLocked.visibility)
+                    }.task {
+                        if Self.opensLockConfirmation {
+                            await openLockConfirmation(fixture)
                         }
                     }
+                }
             } else {
                 ProgressView("Fixture loading")
             }
@@ -100,10 +107,20 @@ import SwiftUI
     }
 }
 
+@MainActor private struct VisibilityWrites: View {
+    let fixture: ImmichVisibilityPhotoFixture
+    @ObservedObject var visibility: ImmichVisibilityPresentation
+
+    var body: some View {
+        Text("writes=\(fixture.writes)").font(.caption2).accessibilityIdentifier("visibilityFixtureWrites")
+    }
+}
+
 @MainActor private struct VisibilityFixtureContent: View {
     @ObservedObject var fixture: ImmichVisibilityPhotoFixture
     @ObservedObject var model: LibraryModel
     @ObservedObject var server: ImmichVisibilityFixtureServer
+    let showingSheet: Bool
 
     var body: some View {
         VStack {
@@ -112,7 +129,9 @@ import SwiftUI
             HStack {
                 Text("kind=\(server.record["type"].string ?? "unknown")")
                     .accessibilityIdentifier("visibilityFixtureKind")
-                Text("writes=\(fixture.writes)").accessibilityIdentifier("visibilityFixtureWrites")
+                if !showingSheet {
+                    VisibilityWrites(fixture: fixture, visibility: model.immichLocked.visibility)
+                }
                 Text("attempts=\(server.mutationAttempts)").accessibilityIdentifier("visibilityFixtureAttempts")
                 Text("mutations=\(server.mutations)").accessibilityIdentifier("visibilityFixtureMutations")
                 Text("source=\(server.record["visibility"].string ?? "unknown")")

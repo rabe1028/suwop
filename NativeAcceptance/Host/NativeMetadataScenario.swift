@@ -42,7 +42,7 @@ import SuwopShell
         case "metadata-restore": try await restore(driver, evidence: &evidence)
         case "metadata-description-restart": try await descriptionRestart(driver, evidence: &evidence)
         case "metadata-final-restart":
-            let view = try await driver.runtimeView()
+            let view = try await driver.metadata()
             try verifyJournal(view, evidence: evidence, count: 12)
             try await verifyNative(evidence, date: firstDate, latitude: 35.681, longitude: 139.767)
             try verifyDescription(view, evidence: evidence, expected: "")
@@ -78,19 +78,19 @@ import SuwopShell
         evidence.ids["date2"] = try await edit(driver, key: evidence.key, value: .capturedAt(.init(
             local: "2024-11-03T01:30:00.125", occurrence: .later, zone: "America/New_York"
         )))
-        let view = try await driver.runtimeView()
+        let view = try await driver.metadata()
         try verifyJournal(view, evidence: evidence, count: 2)
-        guard view.metadataOperations.last?.after.first?.values.timeZone == "America/New_York" else {
+        guard view.last?.after.first?.values.timeZone == "America/New_York" else {
             throw SuwopError("Requested IANA zone was not retained in the durable journal.")
         }
         try await verifyNative(evidence, date: secondDate, latitude: 35.681, longitude: 139.767)
     }
 
     private static func restart(_ driver: AcceptanceDriver, evidence: inout Evidence) async throws {
-        try await verifyJournal(driver.runtimeView(), evidence: evidence, count: 2)
+        try await verifyJournal(driver.metadata(), evidence: evidence, count: 2)
         try await verifyNative(evidence, date: secondDate, latitude: 35.681, longitude: 139.767)
         evidence.ids["dateUndo"] = try await undo(driver, evidence: evidence, operation: "date2", original: false)
-        guard try await driver.runtimeView().metadataOperations.last?.after.first?.values.timeZone == "Asia/Kathmandu"
+        guard try await driver.metadata().last?.after.first?.values.timeZone == "Asia/Kathmandu"
         else {
             throw SuwopError("Date Undo lost the previously recorded IANA zone.")
         }
@@ -105,7 +105,7 @@ import SuwopShell
     }
 
     private static func restore(_ driver: AcceptanceDriver, evidence: inout Evidence) async throws {
-        try await verifyJournal(driver.runtimeView(), evidence: evidence, count: 5)
+        try await verifyJournal(driver.metadata(), evidence: evidence, count: 5)
         try await verifyNative(evidence, date: firstDate, latitude: -33.8688, longitude: 151.2093)
         evidence.ids["locationUndo"] = try await undo(
             driver,
@@ -125,7 +125,7 @@ import SuwopShell
     }
 
     private static func descriptionRestart(_ driver: AcceptanceDriver, evidence: inout Evidence) async throws {
-        let view = try await driver.runtimeView()
+        let view = try await driver.metadata()
         try verifyJournal(view, evidence: evidence, count: 8)
         try verifyDescription(view, evidence: evidence, expected: localDescription)
         let writes = driver.effects.filter { $0 == "appleMetadataBatchVerified" }
@@ -136,7 +136,7 @@ import SuwopShell
             operation: "description1",
             original: false
         )
-        try await verifyDescription(driver.runtimeView(), evidence: evidence, expected: "")
+        try await verifyDescription(driver.metadata(), evidence: evidence, expected: "")
         try await descriptionEdit(
             driver,
             evidence: &evidence,
@@ -155,7 +155,7 @@ import SuwopShell
             operation: "description3",
             original: true
         )
-        try await verifyDescription(driver.runtimeView(), evidence: evidence, expected: "")
+        try await verifyDescription(driver.metadata(), evidence: evidence, expected: "")
         guard driver.effects.filter({ $0 == "appleMetadataBatchVerified" })
             .count == writes
         else {
@@ -166,11 +166,11 @@ import SuwopShell
 
     private static func edit(_ driver: AcceptanceDriver, key: AssetKey, value: MetadataEdit) async throws -> String {
         let id = UUID().uuidString
-        let view = try await driver.event(
+        _ = try await driver.event(
             "editMetadata",
             ["keys": .from([key]), "edit": .from(value), "id": .string(id)]
         )
-        try verifyRecord(view, id: id, key: key, restores: nil)
+        try await verifyRecord(driver.metadata(), id: id, key: key, restores: nil)
         return id
     }
 
@@ -179,10 +179,10 @@ import SuwopShell
     ) async throws -> String {
         guard let target = evidence.ids[operation] else { throw SuwopError("Missing metadata fixture operation ID.") }
         let id = UUID().uuidString
-        let view = try await driver.event("restoreMetadata", [
+        _ = try await driver.event("restoreMetadata", [
             "id": .string(id), "operationID": .string(target), "original": .bool(original),
         ])
-        try verifyRecord(view, id: id, key: evidence.key, restores: target)
+        try await verifyRecord(driver.metadata(), id: id, key: evidence.key, restores: target)
         return id
     }
 
@@ -199,11 +199,11 @@ import SuwopShell
         else {
             throw SuwopError("Local description changed the PhotoKit asset instead of only this app's journal.")
         }
-        try await verifyDescription(driver.runtimeView(), evidence: evidence, expected: text)
+        try await verifyDescription(driver.metadata(), evidence: evidence, expected: text)
     }
 
-    private static func verifyRecord(_ view: ViewModel, id: String, key: AssetKey, restores: String?) throws {
-        guard let record = view.metadataOperations.last,
+    private static func verifyRecord(_ view: [MetadataRecord], id: String, key: AssetKey, restores: String?) throws {
+        guard let record = view.last,
               record.id == id, record.keys == [key], record.outcome == .verifiedApplied,
               record.restores == restores, record.before.count == 1, record.after.count == 1
         else {
@@ -211,17 +211,17 @@ import SuwopShell
         }
     }
 
-    private static func verifyJournal(_ view: ViewModel, evidence: Evidence, count: Int) throws {
-        guard view.metadataOperations.count == count,
-              view.metadataOperations.allSatisfy({ $0.keys == [evidence.key] && $0.outcome == .verifiedApplied }),
-              Set(evidence.ids.values).isSubset(of: Set(view.metadataOperations.map(\.id)))
+    private static func verifyJournal(_ view: [MetadataRecord], evidence: Evidence, count: Int) throws {
+        guard view.count == count,
+              view.allSatisfy({ $0.keys == [evidence.key] && $0.outcome == .verifiedApplied }),
+              Set(evidence.ids.values).isSubset(of: Set(view.map(\.id)))
         else {
             throw SuwopError("Metadata journal did not survive process relaunch exactly.")
         }
     }
 
-    private static func verifyDescription(_ view: ViewModel, evidence: Evidence, expected: String) throws {
-        guard let witness = view.metadataOperations.reversed().flatMap(\.after)
+    private static func verifyDescription(_ view: [MetadataRecord], evidence: Evidence, expected: String) throws {
+        guard let witness = view.reversed().flatMap(\.after)
             .first(where: { $0.asset.key == evidence.key }),
             witness.values.description == expected
         else { throw SuwopError("App-local Apple description changed across restart/restore.") }

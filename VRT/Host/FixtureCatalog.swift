@@ -47,8 +47,8 @@ struct FixtureCatalog {
 
     func fence(_ key: AssetKey, kind: Int, owner: String) throws {
         try execute("""
-        INSERT INTO fence(provider,scope,native_id,kind,owner,session) VALUES(
-        \(key.provider == .apple ? 0 : 1),\(quote(key.scope)),\(quote(key.assetID)),\(kind),\(quote(owner)),0)
+        INSERT INTO fence(provider,scope,native_id,kind,owner,session,satisfied) VALUES(
+        \(key.provider == .apple ? 0 : 1),\(quote(key.scope)),\(quote(key.assetID)),\(kind),\(quote(owner)),0,0)
         """)
     }
 
@@ -96,6 +96,15 @@ struct FixtureCatalog {
         """) + strings("SELECT body FROM connection ORDER BY kind,id LIMIT 63")
             + strings("SELECT body FROM kv WHERE key NOT LIKE 'vrt.%' ORDER BY key LIMIT 100")
             + strings("SELECT native_id||revision||eligible FROM asset ORDER BY pk LIMIT 512")
+    }
+
+    func recoveredContents() throws -> [String] {
+        let copy = Self.directory()
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try execute("VACUUM INTO \(quote(copy.appendingPathComponent("catalog.sqlite3").path))")
+        _ = try CoreBridge(root: copy)
+        return try FixtureCatalog(root: copy, appleScope: appleScope).contents()
     }
 
     var unsettledAttempts: Int {

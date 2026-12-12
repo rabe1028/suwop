@@ -100,7 +100,36 @@ impl DateSections {
         })
     }
 }
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SectionHint {
+    pub seq: u64,
+    pub key: Option<i32>,
+}
+
 impl PositionOf {
+    /// Seek directly to the viewer cursor before choosing section-local anchors.
+    pub fn section(
+        &self,
+        tx: &ReadTx<'_>,
+        session: &SessionSnapshot,
+        seq: u64,
+    ) -> Result<SectionHint> {
+        let b = browse(tx, session, &self.spec, self.grouping)?;
+        let mut hint = None;
+        b.visit(Some(&Seek::from(&self.cursor)), true, |day, s| {
+            if s.id == self.cursor.id && s.ordinal == self.cursor.ordinal {
+                hint = Some(SectionHint {
+                    seq,
+                    key: self.grouping.key(day),
+                });
+            }
+            false
+        })?;
+        hint.ok_or(StoreError::Stale)
+    }
+
     pub fn read(
         &self,
         tx: &ReadTx<'_>,
@@ -111,7 +140,14 @@ impl PositionOf {
         let mut index = 0;
         let mut previous = None;
         let mut answer = None;
-        let offset = self.anchors.partition_point(|a| self.before(a));
+        // A closed Apple gate redacts sort names. IDs alone do not preserve name order.
+        let offset = if matches!(self.spec.sort, crate::browser::PhotoSort::Name)
+            && self.cursor.name.is_none()
+        {
+            0
+        } else {
+            self.anchors.partition_point(|a| self.before(a))
+        };
         let anchor = offset.checked_sub(1).map(|i| Seek::from(&self.anchors[i]));
         if anchor.is_some() {
             index = u32::try_from(offset - 1).map_err(|_| StoreError::Invalid)? * 4096;

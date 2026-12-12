@@ -76,6 +76,19 @@ impl ViewerPage {
         })
     }
 }
+fn enable_live_parents(tx: &ReadTx<'_>, choices: &mut [crate::media::PreviewChoice]) -> Result<()> {
+    for choice in choices {
+        if choice.disabled_reason.is_some()
+            && tx
+                .fences(std::slice::from_ref(&choice.key))?
+                .iter()
+                .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::LiveHeld)
+        {
+            choice.disabled_reason = None;
+        }
+    }
+    Ok(())
+}
 impl PhotoDetail {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, seq: u64) -> Result<PhotoInfo> {
         let tile = PhotoTiles { ids: vec![self.id] }
@@ -105,11 +118,12 @@ impl PhotoDetail {
             assets,
             presence: tile.presence,
         };
-        let preview_choices = crate::media::PreviewAccess::for_roster(
+        let mut preview_choices = crate::media::PreviewAccess::for_roster(
             &library,
             s.immich.as_ref().map(|(scope, v)| (scope.as_str(), v)),
         )
         .choices(&photo, &[tile.preview.key]);
+        enable_live_parents(tx, &mut preview_choices)?;
         let mut editing_targets =
             crate::editing::targets(&photo, &library.snapshots, &library.apple_scope);
         let mut metadata_targets = crate::metadata::targets(&photo, &library.snapshots);

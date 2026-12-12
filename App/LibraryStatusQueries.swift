@@ -6,7 +6,7 @@ extension LibraryModel {
     }
 
     var appleVisibilityOperations: [AppleVisibilitySummary] {
-        histories[.appleVisibility]?.compactMap(\.visibility) ?? []
+        history[.appleVisibility]?.compactMap(\.visibility) ?? []
     }
 
     var appleVisibilityHideKeys: [AssetKey] {
@@ -14,7 +14,7 @@ extension LibraryModel {
     }
 
     var importHistory: [ImportJournal] {
-        histories[.import]?.compactMap {
+        history[.import]?.compactMap {
             if case let .import(row) = $0.record {
                 return row
             }
@@ -23,7 +23,7 @@ extension LibraryModel {
     }
 
     var metadataHistory: [MetadataRecord] {
-        histories[.metadata]?.compactMap {
+        history[.metadata]?.compactMap {
             if case let .metadata(row) = $0.record {
                 return row
             }
@@ -31,8 +31,8 @@ extension LibraryModel {
         } ?? []
     }
 
-    var pendingAppleTrashOperations: [AppleTrashOperation] {
-        histories[.appleTrash]?.compactMap {
+    var pendingAppleTrashOperations: [AppleTrashSummary] {
+        history[.appleTrash]?.compactMap {
             if case let .appleTrash(row) = $0.record {
                 return row
             }
@@ -41,7 +41,7 @@ extension LibraryModel {
     }
 
     var pendingTrashOperations: [TrashOperation] {
-        histories[.trash]?.compactMap {
+        history[.trash]?.compactMap {
             if case let .trash(row) = $0.record {
                 return row
             }
@@ -55,20 +55,18 @@ import SwiftUI
 struct HistoryNavigation: View {
     @ObservedObject var model: LibraryModel
     let family: HistoryFamily
-    @State private var after: Int64?
 
     var body: some View {
-        HStack {
-            if after != nil {
-                Button("最新の記録") { after = nil }
-            }
-            if let rows = model.histories[family], rows.count == 25 {
-                Button("次の記録") { after = rows.last?.ordinal }
-            }
+        if model.history.pages[family]?.after != nil {
+            Button("最新の記録") { load(nil) }
         }
-        .task(id: "\(model.catalogSeq)|\(after ?? -1)") {
-            await model.readHistory(family, after: after)
+        if let next = model.history.pages[family]?.window.next {
+            Button("次の記録") { load(next) }
         }
+    }
+
+    private func load(_ cursor: Int64?) {
+        Task { await model.readHistory(family, after: cursor) }
     }
 }
 

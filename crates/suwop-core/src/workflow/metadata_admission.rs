@@ -7,10 +7,13 @@ pub(super) fn blocked(event: &Event, catalog: &suwop_catalog::Catalog) -> bool {
     let blocked_keys = |keys: &[AssetKey]| {
         catalog
             .read(|tx| {
-                Ok(tx
-                    .fences(keys)?
-                    .iter()
-                    .any(|(_, k)| *k == suwop_catalog::fences::FenceKind::MetadataIntentHold))
+                Ok(tx.fences(keys)?.iter().any(|(_, k)| {
+                    matches!(
+                        k,
+                        suwop_catalog::fences::FenceKind::MetadataIntentHold
+                            | suwop_catalog::fences::FenceKind::MetadataInFlight
+                    )
+                }))
             })
             .unwrap_or(true)
     };

@@ -266,3 +266,17 @@ public actor RustRuntime {
         return try snapshot()
     }
 }
+
+public extension RustRuntime {
+    func lockedEntry(_ view: ImmichLockedView, id: String) throws -> ImmichLockedEntry? {
+        var offset: Int64 = 0
+        while let page = try lockedPage(view, after: offset) {
+            if let entry = page.entries.first(where: { $0.id == id }) {
+                return entry
+            }
+            guard let next = page.next, next > offset else { break }
+            offset = next
+        }
+        return nil
+    }
+}

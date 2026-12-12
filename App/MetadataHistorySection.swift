@@ -24,7 +24,7 @@ struct MetadataHistorySection: View {
                         }
                     }
                     if record.outcome == .verifiedApplied {
-                        let availability = model.histories[.metadata]?.compactMap(\.restore)
+                        let availability = model.history[.metadata]?.compactMap(\.restore)
                             .first { $0.id == record.id }
                         if let reason = availability?.undoReason {
                             Text(reason).font(.caption)
@@ -50,6 +50,9 @@ struct MetadataHistorySection: View {
                 }
             }
         }.buttonStyle(.borderless)
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.metadata)
+            }
             .disabled(model.isBusy)
     }
 

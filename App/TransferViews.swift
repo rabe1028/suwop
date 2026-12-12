@@ -271,6 +271,10 @@ struct TransfersView: View {
                     ContentUnavailableView("転送履歴はまだありません", systemImage: "arrow.left.arrow.right")
                 }
             }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.uploadIntent)
+                await model.readHistory(.pendingUpload)
+            }
             .task(id: model.catalogSeq) { await readReceipts(nil) }
             .navigationTitle("転送履歴・移動確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }

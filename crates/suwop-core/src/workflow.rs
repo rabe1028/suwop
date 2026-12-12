@@ -77,6 +77,12 @@ enum RefreshStatus {
     Pending,
     Committed,
 }
+struct StagedPreview {
+    scope: suwop_catalog::ScopeId,
+    scan: suwop_catalog::ScanId,
+    previous: Vec<StoredAsset>,
+    added: Vec<AssetKey>,
+}
 struct Runtime<'a> {
     roster: roster::Roster,
     revisions: crate::journal_store::Revisions,
@@ -747,6 +753,32 @@ impl Runtime<'_> {
             self.workspace.as_deref().ok_or("作業領域がありません。")?
         ))
     }
+    fn stage_preview(&self, snapshot: &LibrarySnapshot) -> Result<StagedPreview, String> {
+        Ok(self
+            .catalog
+            .write(|tx| {
+                let scope = tx.scope(Provider::Apple, &snapshot.scope)?;
+                let scan = tx.begin_scan(scope)?;
+                let mut previous = Vec::new();
+                let mut added = Vec::new();
+                for asset in &snapshot.assets {
+                    if let Some(old) = tx.read().asset(&asset.key)? {
+                        previous.push(old);
+                    } else {
+                        added.push(asset.key.clone());
+                    }
+                }
+                tx.scan_batch(scan, &snapshot.assets, &[])?;
+                Ok(StagedPreview {
+                    scope,
+                    scan,
+                    previous,
+                    added,
+                })
+            })
+            .map_err(|_| STORAGE_ERROR)?
+            .value)
+    }
     async fn list_apple(
         &self,
         permission: bool,
@@ -767,6 +799,7 @@ impl Runtime<'_> {
                 },
             )
             .await;
+        let mut staged = None;
         match first {
             Ok(ListResult::Complete(listing)) => return Ok(Some(listing)),
             Ok(ListResult::Deferred) => return Ok(None),
@@ -790,6 +823,7 @@ impl Runtime<'_> {
                     && matches!(snapshot.access, ScanAccess::Full | ScanAccess::Limited)
                 {
                     snapshot.access = ScanAccess::Limited;
+                    staged = Some(self.stage_preview(&snapshot)?);
                     self.ctx.send_event(Event::AppleScanPreview {
                         preview: Some(AppleScanPreview {
                             snapshot,
@@ -800,7 +834,7 @@ impl Runtime<'_> {
                 }
             }
         }
-        if self.read_io().check_apple().is_err() {
+        if staged.is_none() && self.read_io().check_apple().is_err() {
             return Ok(None);
         }
         self.ctx.send_event(Event::FetchProgress {
@@ -818,6 +852,22 @@ impl Runtime<'_> {
                 },
             )
             .await;
+        if let Some(StagedPreview {
+            scope,
+            scan,
+            previous,
+            added,
+        }) = staged
+        {
+            self.catalog
+                .write(|tx| {
+                    tx.cancel_scan(scan)?;
+                    tx.remove_assets(&added)?;
+                    tx.upsert_assets(scope, &previous, suwop_catalog::Upsert::Verified)?;
+                    Ok(())
+                })
+                .map_err(|_| STORAGE_ERROR)?;
+        }
         self.ctx
             .send_event(Event::AppleScanPreview { preview: None });
         match result {
@@ -870,7 +920,11 @@ impl Runtime<'_> {
                 {
                     return Err(crate::session::STORAGE_ERROR.into());
                 }
-                self.replace(&snapshot, now)?;
+                if snapshot.access == ScanAccess::Unavailable {
+                    self.invalidate(Provider::Apple);
+                } else {
+                    self.replace(&snapshot, now)?;
+                }
                 if needs_preview {
                     self.check_content_generation(&[])?;
                     self.progress("Apple Photos の一覧を取得しました。");

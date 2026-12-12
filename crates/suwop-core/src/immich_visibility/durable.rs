@@ -91,6 +91,7 @@ pub(crate) fn recover(model: &mut Model, request: RecoveryRequest<'_>) -> Comman
         let uncertain = !readback.accept(&catalog);
         ctx.send_event(Event::ImmichVisibilityFinished {
             result: VisibilityCompletion {
+                unwritten: false,
                 selected_projection: None,
                 recovery_proof: None,
                 projection: None,

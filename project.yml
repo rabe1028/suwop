@@ -339,6 +339,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: NativeAcceptance/Host
+      - path: NativeAcceptance/CatalogWitness.swift
       - path: Tests/fixtures/native_live_pair/media/synthetic-still.jpg
         buildPhase: resources
       - path: Tests/fixtures/native_live_pair/media/synthetic-motion.mov
@@ -378,6 +379,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: NativeAcceptance/AuthorizationHost
+      - path: NativeAcceptance/CatalogWitness.swift
     dependencies:
       - package: SuwopShell
         product: SuwopShell
@@ -413,6 +415,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: NativeAcceptance/ProviderConfigHost
+      - path: NativeAcceptance/CatalogWitness.swift
     dependencies:
       - package: SuwopShell
         product: SuwopShell
@@ -447,7 +450,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     deploymentTarget: '27.0'
-    sources: [NativeAcceptance/AmazonMacTests]
+    sources: [NativeAcceptance/AmazonMacTests, NativeAcceptance/CatalogWitness.swift, VRT/Host/FixtureCatalog.swift]
     dependencies:
       - target: SuwopmacOS
     settings:
@@ -610,6 +613,7 @@ targets:
       - path: VRT/Host/ImmichVisibilityFixtureServer.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/FixtureCatalog.swift
       - path: NativeAcceptance/PrivateVideoMacTests
       - path: Tests/fixtures/private_video/synthetic-private-video.mp4
         buildPhase: resources

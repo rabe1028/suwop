@@ -490,7 +490,12 @@ pub fn page(model: &Model, request: &LockedPageRequest) -> Option<LockedPage> {
         .0
         .page::<ImmichLockedEntry>(request.after)
         .ok()?;
-    let next = rows.last().map(|(cursor, _)| *cursor);
+    let next = rows.last().map(|(cursor, _)| *cursor).filter(|cursor| {
+        open.entries
+            .0
+            .page::<ImmichLockedEntry>(*cursor)
+            .is_ok_and(|p| !p.is_empty())
+    });
     let entries = rows
         .into_iter()
         .filter(|(_, e)| !denied(model, &e.asset.key))

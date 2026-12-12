@@ -16,17 +16,22 @@ pub enum FenceKind {
     TrashPending,
     UncertainSource,
     DeletingSource,
+    // A verified in-flight edit needs ordinary readback but excludes other writers.
+    MetadataInFlight,
 }
 impl FenceKind {
     fn effects(self) -> (i64, i64, i64) {
         match self {
             Self::AppProtected | Self::LiveHeld => (1, 0, 1),
             Self::MetadataIntentHold | Self::AppleVisibility | Self::ImmichVisibility => (0, 1, 1),
-            Self::TrashPending | Self::UncertainSource | Self::DeletingSource => (0, 0, 1),
+            Self::TrashPending
+            | Self::UncertainSource
+            | Self::DeletingSource
+            | Self::MetadataInFlight => (0, 0, 1),
         }
     }
 }
-const KINDS: [FenceKind; 8] = [
+const KINDS: [FenceKind; 9] = [
     FenceKind::AppProtected,
     FenceKind::LiveHeld,
     FenceKind::MetadataIntentHold,
@@ -35,6 +40,7 @@ const KINDS: [FenceKind; 8] = [
     FenceKind::TrashPending,
     FenceKind::UncertainSource,
     FenceKind::DeletingSource,
+    FenceKind::MetadataInFlight,
 ];
 #[derive(Debug)]
 pub struct Fence {
@@ -50,7 +56,10 @@ impl Fence {
             kind,
             key: key.clone(),
             witness: None,
-            session: kind == FenceKind::MetadataIntentHold,
+            session: matches!(
+                kind,
+                FenceKind::MetadataIntentHold | FenceKind::MetadataInFlight
+            ),
         }
     }
 }
@@ -112,7 +121,7 @@ impl ReadTx<'_> {
     pub fn metadata_held(&self, k: &AssetKey, operation: Option<&str>) -> Result<bool> {
         let owner =
             operation.map(|id| format!("j{}:{id}", crate::journal::JournalFamily::Metadata as i64));
-        Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind=? AND owner IS NOT ?)")?.query_row(params![k.provider as i64,k.scope,k.asset_id,FenceKind::MetadataIntentHold as i64,owner],|row|row.get(0))?)
+        Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind IN (?,?) AND owner IS NOT ?)")?.query_row(params![k.provider as i64,k.scope,k.asset_id,FenceKind::MetadataIntentHold as i64,FenceKind::MetadataInFlight as i64,owner],|row|row.get(0))?)
     }
     pub fn session_held(&self, kind: FenceKind, k: &AssetKey) -> Result<bool> {
         Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM fence WHERE provider=? AND scope=? AND native_id=? AND kind=? AND session=1)")?.query_row(params![k.provider as i64,k.scope,k.asset_id,kind as i64],|row|row.get(0))?)
@@ -368,6 +377,23 @@ impl WriteTx<'_> {
         }
         Ok(())
     }
+    pub fn grant_live_parent(&mut self, key: &AssetKey) -> Result<()> {
+        let holds = self.read().fences(std::slice::from_ref(key))?;
+        if key.provider != Provider::Immich
+            || holds.is_empty()
+            || holds.iter().any(|(_, kind)| *kind != FenceKind::LiveHeld)
+            || self.read().session_held(FenceKind::LiveHeld, key)?
+        {
+            return Err(StoreError::Invalid);
+        }
+        let pk = AssetPk(assets::lookup(self.db, key)?.ok_or(StoreError::Invalid)?);
+        self.grant_presentation(pk, true)?;
+        self.db.execute(
+            "UPDATE asset SET eligible=1 WHERE pk=? AND NOT duplicate_in_scan AND hard_blocks=? AND operate_blocks=hard_blocks",
+            params![pk.0, i64::try_from(holds.len()).map_err(|_| StoreError::Invalid)?],
+        )?;
+        self.prefer_preview(pk)
+    }
     pub fn grant_key_presentation(&mut self, key: &AssetKey, grant: bool) -> Result<()> {
         if let Some(pk) = crate::assets::lookup(self.db, key)? {
             self.grant_presentation(AssetPk(pk), grant)?;
@@ -389,9 +415,9 @@ impl WriteTx<'_> {
     pub fn prefer_preview(&mut self, pk: AssetPk) -> Result<()> {
         self.touch_old(pk.0)?;
         self.db.execute(
-            "DELETE FROM preview_preference WHERE asset_pk IN (SELECT pk
+            "DELETE FROM preview_preference WHERE asset_pk=?1 OR asset_pk IN (SELECT pk
              FROM asset WHERE photo_id=(SELECT photo_id FROM asset
-             WHERE pk=?))",
+             WHERE pk=?1))",
             [pk.0],
         )?;
         if self.db.execute(

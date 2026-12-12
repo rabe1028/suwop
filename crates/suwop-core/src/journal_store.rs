@@ -32,6 +32,20 @@ impl Revisions {
     pub fn rows<R: JournalRecord>(&mut self, tx: &ReadTx<'_>) -> Result<Vec<R>, StoreError> {
         self.select(tx, |_| true)
     }
+    pub(crate) fn related<'a, R: JournalRecord>(
+        &mut self,
+        tx: &ReadTx<'_>,
+        keys: impl IntoIterator<Item = &'a AssetKey>,
+    ) -> Result<Vec<R>, StoreError> {
+        Ok(tx
+            .related::<R>(keys)?
+            .into_iter()
+            .map(|row| {
+                self.record(&row.value, row.rev);
+                row.value
+            })
+            .collect())
+    }
     pub(crate) fn select<R: JournalRecord>(
         &mut self,
         tx: &ReadTx<'_>,
@@ -139,11 +153,7 @@ impl Revisions {
                     let Some(row) = tx.journal::<AppleVisibilityOperation>(record_id)? else {
                         return Ok(vec![]);
                     };
-                    self.select(tx, |o: &AppleVisibilityOperation| {
-                        o.targets
-                            .iter()
-                            .any(|t| row.value.targets.iter().any(|u| t.key == u.key))
-                    })
+                    self.related(tx, row.value.targets.iter().map(|t| &t.key))
                 })?;
             }
             Event::ImportStaged { id, .. }
@@ -176,9 +186,7 @@ impl Revisions {
                         }
                         _ => return Err(StoreError::Invalid),
                     };
-                    self.select(tx, |r: &MetadataRecord| {
-                        r.keys.iter().any(|k| keys.contains(k))
-                    })
+                    self.related(tx, &keys)
                 })?;
             }
             _ => {}

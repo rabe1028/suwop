@@ -146,8 +146,11 @@ struct GalleryView: View {
                         notices: model.view?.importNotices ?? [],
                         inspect: { model.inspectImport(id: $0) }
                     )
-                    HistoryNavigation(model: model, family: .import)
-                        .toolbar { Button("閉じる") { showImportHistory = false } }
+                    .safeAreaInset(edge: .bottom) { HistoryNavigation(model: model, family: .import) }
+                    .task(id: model.catalogSeq) {
+                        await model.readHistory(.import)
+                    }
+                    .toolbar { Button("閉じる") { showImportHistory = false } }
                 }
             }
             .sheet(isPresented: $showImport) {

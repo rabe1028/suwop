@@ -276,6 +276,32 @@ fn ordinary_324_unknown_history_returns_timeline_or_archive_with_hidden_motion()
         let proof = proof?;
         assert_eq!(count, 4);
         assert!(proof.current(&model));
+        assert!(super::super::ordinary_runtime::publish_parent(
+            &model,
+            &proof,
+            &Evaluation::new(&model)
+        ));
+        let session = crate::session::SessionSnapshot::from_model(&model);
+        model
+            .catalog
+            .read(|tx| {
+                let id = tx
+                    .visible_id(proof.parent(), false)?
+                    .ok_or(suwop_catalog::StoreError::Invalid)?;
+                let detail = crate::query::PhotoDetail { id }.read(tx, &session, 0)?;
+                assert!(
+                    detail
+                        .preview_choices
+                        .iter()
+                        .any(|c| c.key == *proof.parent()
+                            && c.selected
+                            && c.disabled_reason.is_none())
+                );
+                assert_eq!(detail.operation_keys, Vec::<AssetKey>::new());
+                assert!(!tx.can_operate(proof.parent(), false)?);
+                Ok(())
+            })
+            .map_err(|_| "returned parent")?;
         let display = proof.presentation(&model).ok_or("presentation")?;
         assert_eq!(display.motion_visibility, Placement::Hidden);
         assert_eq!(
@@ -295,6 +321,17 @@ fn ordinary_324_unknown_history_returns_timeline_or_archive_with_hidden_motion()
             serde_json::to_value(&model.state.immich_live_operations).map_err(|e| e.to_string())?
         );
         assert!(super::super::fences(&model.state, &fixture::key(1)));
+        model
+            .catalog
+            .write(|tx| tx.grant_key_presentation(proof.parent(), false))
+            .map_err(|_| "revoke")?;
+        assert!(
+            model
+                .catalog
+                .read(|tx| tx.visible_id(proof.parent(), false))
+                .map_err(|_| "membership")?
+                .is_none()
+        );
     }
     Ok(())
 }

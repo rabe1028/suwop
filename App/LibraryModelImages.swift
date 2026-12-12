@@ -43,10 +43,12 @@ extension LibraryModel {
     }
 
     func cachedThumbnail(_ photo: UnifiedPhoto) async -> PlatformImage? {
-        guard let source = displayedSource(photo) else { return nil }
+        guard let source = displayedSource(photo), let id = info(photo)?.id,
+              let ref = try? await query?.tiles(.init(ids: [id])).tiles.first?.preview,
+              ref.key == source.key else { return nil }
         return try? await validatedImage(
             source.key,
-            id: previewIdentifier(photo) as NSString,
+            id: tileID(ref) as NSString,
             preview: false,
             fetch: false
         )

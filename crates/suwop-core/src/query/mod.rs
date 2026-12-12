@@ -8,6 +8,7 @@ use crate::{
     domain::{AssetKey, Presence},
     media::PlaybackKind,
 };
+pub use sections::SectionHint;
 use serde::{Deserialize, Serialize};
 pub use suwop_catalog::{Catalog, StoreError};
 type Result<T> = std::result::Result<T, StoreError>;

@@ -185,38 +185,115 @@ use crate::{
     metadata::MetadataRecord,
     trash::{AppleTrashOperation, TrashOperation},
 };
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AppleTrashSummary {
+    pub id: String,
+    pub count: u32,
+    pub names: Vec<String>,
+    pub outcome: crate::trash::AppleTrashOutcome,
+    pub visibility: Option<crate::trash::AppleTrashVisibility>,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct JournalWindow {
+    pub rows: Vec<JournalEntry>,
+    pub next: Option<i64>,
+}
+
+fn apple_trash(
+    tx: &ReadTx<'_>,
+    session: &SessionSnapshot,
+    op: AppleTrashOperation,
+) -> Result<Option<HistoryRecord>> {
+    let mut names = Vec::new();
+    for asset in &op.assets {
+        if protected(tx, &asset.key)? {
+            return Ok(None);
+        }
+        if names.len() < 3 {
+            names.push(
+                if session.apple_ok && tx.visible_id(&asset.key, true)?.is_some() {
+                    asset.name.chars().take(96).collect()
+                } else {
+                    "非公開の写真".into()
+                },
+            );
+        }
+    }
+    Ok(Some(HistoryRecord::AppleTrash(Box::new(
+        AppleTrashSummary {
+            id: op.id,
+            count: u32::try_from(op.assets.len()).map_err(|_| StoreError::Invalid)?,
+            names,
+            outcome: op.outcome,
+            visibility: op.visibility,
+        },
+    ))))
+}
+
+impl JournalPage {
+    pub fn read(
+        &self,
+        tx: &ReadTx<'_>,
+        session: &SessionSnapshot,
+        seq: u64,
+    ) -> Result<Vec<JournalEntry>> {
+        Ok(self.window(tx, session, seq)?.rows)
+    }
+
+    fn collect<R: suwop_catalog::journal::JournalRecord>(
+        &self,
+        tx: &ReadTx<'_>,
+        mut project: impl FnMut(R) -> Result<Option<HistoryRecord>>,
+    ) -> Result<JournalWindow> {
+        bounded(self.limit, 100)?;
+        let mut rows: Vec<JournalEntry> = Vec::new();
+        let mut after = self.after;
+        // Look ahead by one visible record. Hidden records must not end a page.
+        loop {
+            let batch = tx.history::<R>(after, self.limit.min(25))?;
+            if batch.is_empty() {
+                return Ok(JournalWindow { rows, next: None });
+            }
+            for (ordinal, value) in batch {
+                after = Some(ordinal);
+                let Some(record) = project(value)? else {
+                    continue;
+                };
+                if rows.len() == self.limit as usize {
+                    let next = rows.last().map(|r| r.ordinal);
+                    return Ok(JournalWindow { rows, next });
+                }
+                rows.push(entry(tx, ordinal, record)?);
+            }
+        }
+    }
+}
+
 macro_rules! histories {
     ($($name:ident($record:ty)),+) => {
         #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
         #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
         #[serde(rename_all = "camelCase")]
-        pub enum HistoryFamily { $($name),+ }
+        pub enum HistoryFamily { $($name),+, AppleTrash }
 
         #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
         #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
         #[serde(tag = "type", content = "data", deny_unknown_fields, rename_all = "camelCase")]
-        pub enum HistoryRecord { $($name(Box<$record>)),+ }
+        pub enum HistoryRecord { $($name(Box<$record>)),+, AppleTrash(Box<AppleTrashSummary>) }
 
         impl JournalPage {
-            pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<Vec<JournalEntry>> {
-                bounded(self.limit, 100)?;
-                let mut out = vec![];
+            pub fn window(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<JournalWindow> {
                 match self.family {
-                    $(HistoryFamily::$name => {
-                        for (ordinal, value) in tx.history::<$record>(self.after, self.limit)? {
-                            let mut record = HistoryRecord::$name(Box::new(value));
-                            if record.present(tx, s)? {
-                                let photos_handoff = match &record {
-                                HistoryRecord::AppleVisibility(row) => Some(row.summary().photos_handoff),
-                                _ => None,
-                            };
-                            out.push(JournalEntry { ordinal, record, photos_handoff, visibility: None, restore: None });
-                            }
-                        }
-                    }),+
+                    $(HistoryFamily::$name => self.collect::<$record>(tx, |value| {
+                        let record = HistoryRecord::$name(Box::new(value));
+                        Ok(record.present(tx,s)?.then_some(record))
+                    }),)+
+                    HistoryFamily::AppleTrash => self.collect(tx, |value| apple_trash(tx,s,value)),
                 }
-                project_history(&mut out);
-                Ok(out)
             }
         }
     };
@@ -232,8 +309,7 @@ histories!(
     EditPaste(PendingEditPaste),
     PendingUpload(PendingUpload),
     UploadIntent(UploadIntent),
-    Trash(TrashOperation),
-    AppleTrash(AppleTrashOperation)
+    Trash(TrashOperation)
 );
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -281,21 +357,9 @@ fn protected(tx: &ReadTx<'_>, key: &AssetKey) -> Result<bool> {
         .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::AppProtected))
 }
 impl HistoryRecord {
-    fn present(&mut self, tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<bool> {
+    fn present(&self, tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<bool> {
         let visible = |key: &AssetKey| tx.visible_id(key, s.apple_ok).map(|id| id.is_some());
         match self {
-            Self::AppleTrash(row) => {
-                for asset in &mut row.assets {
-                    if protected(tx, &asset.key)? {
-                        return Ok(false);
-                    }
-                    if !s.apple_ok || !visible(&asset.key)? {
-                        asset.apple_visibility = crate::domain::AppleVisibility::Unknown;
-                        crate::privacy::redact_details(asset);
-                    }
-                }
-                Ok(true)
-            }
             Self::AppleVisibility(row) => {
                 for target in &row.targets {
                     if protected(tx, &target.key)? {
@@ -306,7 +370,11 @@ impl HistoryRecord {
             }
             Self::Metadata(m) => {
                 for key in &m.keys {
-                    if !visible(key)? {
+                    // Native readback does not publish tentative edits to the history UI.
+                    if !visible(key)?
+                        || tx
+                            .session_held(suwop_catalog::fences::FenceKind::MetadataInFlight, key)?
+                    {
                         return Ok(false);
                     }
                 }
@@ -339,35 +407,34 @@ impl HistoryRecord {
     }
 }
 
-fn project_history(rows: &mut [JournalEntry]) {
-    let visibility: Vec<_> = rows
-        .iter()
-        .rev()
-        .filter_map(|r| match &r.record {
-            HistoryRecord::AppleVisibility(v) => Some(v.as_ref()),
-            _ => None,
-        })
-        .cloned()
-        .collect();
-    let metadata: Vec<_> = rows
-        .iter()
-        .rev()
-        .filter_map(|r| match &r.record {
-            HistoryRecord::Metadata(m) => Some(m.as_ref()),
-            _ => None,
-        })
-        .cloned()
-        .collect();
-    let mut restores = crate::metadata::restore_availability(&metadata)
-        .into_iter()
-        .rev();
-    for row in rows {
-        match &row.record {
-            HistoryRecord::AppleVisibility(v) => {
-                row.visibility = Some(v.summary_with_history(&visibility));
-            }
-            HistoryRecord::Metadata(_) => row.restore = restores.next(),
-            _ => {}
+fn entry(tx: &ReadTx<'_>, ordinal: i64, record: HistoryRecord) -> Result<JournalEntry> {
+    let mut row = JournalEntry {
+        ordinal,
+        record,
+        photos_handoff: None,
+        visibility: None,
+        restore: None,
+    };
+    match &row.record {
+        HistoryRecord::AppleVisibility(v) => {
+            let history: Vec<_> = tx
+                .related::<AppleVisibilityOperation>(v.targets.iter().map(|t| &t.key))?
+                .into_iter()
+                .map(|r| r.value)
+                .collect();
+            let summary = v.summary_with_history(&history);
+            row.photos_handoff = Some(summary.photos_handoff);
+            row.visibility = Some(summary);
         }
+        HistoryRecord::Metadata(m) => {
+            let history: Vec<_> = tx
+                .related::<MetadataRecord>(&m.keys)?
+                .into_iter()
+                .map(|r| r.value)
+                .collect();
+            row.restore = Some(crate::metadata::availability_for(&history, m));
+        }
+        _ => {}
     }
+    Ok(row)
 }

@@ -23,8 +23,15 @@ final class VisualRegressionTests: XCTestCase {
         let key = try XCTUnwrap(photo.assets.first?.key)
         try await captureViewers(model: model, key: key)
         try await capture("photo-info", view: PhotoInfo(photo: photo, model: model))
+        let cached = try SnapshotLibraryFixture.model(cachedAlbums: true)
+        await cached.readAlbums()
+        XCTAssertEqual(cached.albums.first?.visibleCount, 0)
+        XCTAssertEqual(cached.albums.first?.fullAccess, false)
+        await model.readAlbums()
+        XCTAssertEqual(model.albums.first?.visibleCount, 6)
+        XCTAssertEqual(model.albums.first?.fullAccess, true)
         try await capture("albums", view: NavigationStack {
-            List { AlbumsSection(model: model, creating: .constant(false)) }.navigationTitle("コレクション")
+            List { AlbumsSection(model: cached, creating: .constant(false)) }.navigationTitle("コレクション")
         })
         try await capture("connection", view: ConnectionView(model: empty))
         try await capture("transfers", view: TransfersView(model: empty))
@@ -120,6 +127,9 @@ final class VisualRegressionTests: XCTestCase {
     @MainActor func testViewerProcessingScreens() async throws {
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
+        let model = try SnapshotLibraryFixture.model()
+        let first = try await model.fixtureTile()
+        XCTAssertEqual(first.preview.key.assetID, "photo-5")
         for variant in ViewerProgressPreview.allCases {
             try await capture(variant.rawValue, view: variant.makeView(), largeText: variant.largeText)
         }

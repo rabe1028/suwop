@@ -105,6 +105,9 @@ struct EditPasteRecordsView: View {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
             }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.editPaste)
+            }
             .navigationTitle("編集のコピーと確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
         }

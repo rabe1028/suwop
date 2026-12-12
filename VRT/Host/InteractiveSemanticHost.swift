@@ -6,18 +6,20 @@ import SwiftUI
     @State private var library: LibraryModel?
     @State private var failure: String?
 
-    static let failedPhoto = """
-    {"schemaVersion":12,"appleScope":"test","connection":null,
-     "metadataOperations":[],"externalImports":[],
-     "immichLiveOperations":[],"immichLiveUnstartedClosures":[],"immichLiveLegacyReconciliations":[],
-     "snapshots":[{
-      "provider":"apple","scope":"test","access":"full","scannedAt":0,"assets":[{
-        "key":{"provider":"apple","scope":"test","assetID":"one"},
-        "appleVisibility":"visible","name":"one.jpg","revision":"1","resources":[],"isFavorite":false,
-        "inventoryComplete":false,"isOffline":false,"deletionBlockers":[]
-      }]
-    }]}
-    """
+    static let sample = LibrarySnapshot(
+        provider: .apple,
+        scope: "test",
+        assets: [
+            StoredAsset(
+                appleVisibility: .visible,
+                key: AssetKey(provider: .apple, scope: "test", assetID: "one"),
+                name: "one.jpg",
+                revision: "1"
+            ),
+        ],
+        access: .full,
+        scannedAt: Date(timeIntervalSince1970: 0)
+    )
 
     static let sampleEmbedding: [Float] = [1] + Array(repeating: 0, count: 767)
     static let ampleMemory = InferenceMemory(resident: 64 << 20, available: 2048 << 20, pressure: false)
@@ -55,17 +57,7 @@ import SwiftUI
                 let runtime = try RustRuntime(root: root)
                 _ = try await runtime.update(.object(["type": .string("initialize"), "scope": .string("test")]))
                 if failedPhoto || slowWarmup {
-                    let sample = try Wire.decoder().decode(JSONValue.self, from: Data(Self.failedPhoto.utf8))
-                    let snapshot = try sample["snapshots"].decode([LibrarySnapshot].self)[0]
-                    var requests = try await runtime.update(.object([
-                        "type": .string("refresh"),
-                        "permission": .bool(false),
-                        "now": .number(1),
-                    ]))
-                    while let request = requests.first {
-                        guard request.effect["Io"]?.type == "appleScan" else { throw CancellationError() }
-                        requests = try await runtime.resolve(request, value: .from(snapshot), error: nil)
-                    }
+                    try await FixtureCatalog.scan(runtime, snapshot: Self.sample)
                 }
                 let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
                 if slowWarmup {

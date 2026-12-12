@@ -28,6 +28,9 @@ extension LibraryModel {
 
     var galleryPhotoCount: String? {
         guard let total = gallery?.layout?.total else { return nil }
+        if isBusy, total == 0, libraryInfo?.appleAccess == .unavailable, view?.appleScanPreview != true {
+            return nil
+        }
         return view?.appleScanPreview == true ? "取得済みの写真・ビデオ \(total) 枚" : "\(total) 枚の写真・ビデオ"
     }
 

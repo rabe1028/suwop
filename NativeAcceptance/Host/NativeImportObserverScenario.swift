@@ -21,7 +21,7 @@ import SuwopShell
     private init(original: AssetKey) throws {
         self.original = original
         root = FixtureLibrary.root.appendingPathComponent("observer-import-\(UUID().uuidString)")
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: root)
         shell = try AppleShell(root: root)
     }
 
@@ -35,8 +35,6 @@ import SuwopShell
 
     private func run(count: Int) async throws {
         let files = try await stagedItems(count: count)
-        let saved = SavedLibrary(appleScope: original.scope, schemaVersion: 12)
-        try await shell.localStore.persist(.from(saved))
         let model = LibraryModel(
             runtime: runtime,
             shell: shell,
@@ -48,7 +46,7 @@ import SuwopShell
         self.model = model
         try await initialize()
         model.refresh()
-        try await waitUntil { !model.isBusy && !model.photos.isEmpty }
+        try await waitUntil { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         register()
         let operation = UUID().uuidString
         // Re-stage with the dispatched operation's authority; no provider write
@@ -57,8 +55,7 @@ import SuwopShell
         guard staged.count == count else { throw SuwopError("Observer fixture item count changed.") }
         model.importExternalFiles(operation: operation, destination: .apple, items: staged)
         try await waitUntil { !self.created.isEmpty && !model.isBusy }
-        let state = try await shell.localStore.read().decode(SavedLibrary.self)
-        let records = state.externalImports.filter { $0.stagingOperation == operation }
+        let records = try await runtime.importRecords().filter { $0.stagingOperation == operation }
         let expected: [ImportPhase] = count == 1 ? [.verified] : [.verified, .cancelled]
         guard records.map(\.phase) == expected, created.count == 1, readbacks == 1,
               records[0].destinationKeys == created, records[0].created == true,
@@ -145,8 +142,7 @@ import SuwopShell
 
     private func waitForRealNotification(keys: [AssetKey], context: ContentPresentationContext) async throws {
         for _ in 0 ..< 1000 {
-            let snapshots = try await runtime.snapshot().view.state.snapshots
-            let invalidated = snapshots.contains { $0.provider == .apple && $0.access == .unavailable }
+            let invalidated = try await runtime.query.librarySummary().appleAccess == .unavailable
             if notifications > 0, keys.allSatisfy({ inserted.contains($0.assetID) }), invalidated, !context.permits() {
                 try context.requireProtectionCurrent()
                 return
@@ -158,7 +154,7 @@ import SuwopShell
 
     private func fence(_ operation: ShellOperation) throws {
         let allowed: Set = [
-            "readState", "persist", "readStateVersioned", "persistIfCurrent", "appleScan",
+            "appleScan",
             "workspace", "cleanup", "hashFile", "resolveImportResource", "releaseImportStaging",
             "appleImportStaged", "appleImportReadback",
         ]

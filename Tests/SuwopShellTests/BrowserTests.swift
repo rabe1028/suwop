@@ -75,7 +75,10 @@ import Testing
             ])).decode([EffectRequest].self)
         }
     }
+    try scan(["a", "b"])
+    let revision = try bridge.call(2).decode(ShellView.self).privateContentRevision
     try scan(["a", "b", "c"])
+    #expect(try bridge.call(2).decode(ShellView.self).privateContentRevision == revision)
     let tiles = try await bridge.query.gallery()
     try #require(tiles.count == 3)
     #expect(tiles.map(\.id) == tiles.map(\.id).sorted(by: >))
@@ -93,6 +96,31 @@ import Testing
     #expect(try await bridge.query.selectionSummary().photos == 0)
     try scan([tiles[0].preview.key.assetID, tiles[2].preview.key.assetID])
     let spec = BrowserOptions(filter: .all, query: "", sort: .newest)
+    #expect(try bridge.call(2).decode(ShellView.self).privateContentRevision != revision)
     let next = try await bridge.query.successor(of: point, spec: spec)
     #expect(next?.preview.key == tiles[2].preview.key)
+}
+
+@Test func provisionalAppleGalleryFollowsCurrentAccess() async throws {
+    let runtime = try RustRuntime(root: testCatalogRoot())
+    try await runtime.initializeCatalog("fixture")
+    let key = AssetKey(provider: .apple, scope: "fixture", assetID: "preview")
+    let asset = StoredAsset(appleVisibility: .visible, key: key, name: "preview.jpg", revision: "1")
+    let listing = LibrarySnapshot(provider: .apple, scope: key.scope, assets: [asset], access: .full)
+    let requests = try await runtime.update(.object([
+        "type": .string("refresh"), "permission": .bool(false), "now": .number(1),
+    ]))
+    let scan = try #require(requests.first)
+    let next = try await runtime.resolve(scan, value: fixtureAppleScanPreview(listing), error: nil)
+    let full = try #require(next.first)
+    let query = try await runtime.query
+    #expect(try await query.gallery().map(\.preview.key) == [key])
+    _ = try await runtime.ordinaryContentRevision(keys: [key], expectedRevision: nil, requiresPublishedKey: true)
+    _ = try await runtime.update(.object(["type": .string("appleChanged")]))
+    #expect(try await query.gallery().isEmpty)
+    await #expect(throws: CancellationError.self) {
+        _ = try await runtime.ordinaryContentRevision(keys: [key], expectedRevision: nil, requiresPublishedKey: true)
+    }
+    _ = try await runtime.resolve(full, value: .from(listing), error: nil)
+    #expect(try await query.gallery().isEmpty)
 }

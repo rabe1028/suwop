@@ -16,12 +16,19 @@ pub struct MetadataRestoreAvailability {
 pub fn restore_availability(records: &[MetadataRecord]) -> Vec<MetadataRestoreAvailability> {
     records
         .iter()
-        .map(|record| MetadataRestoreAvailability {
-            id: record.id.clone(),
-            undo_reason: restore_edits(records, record, false).err(),
-            original_reason: restore_edits(records, record, true).err(),
-        })
+        .map(|record| availability_for(records, record))
         .collect()
+}
+
+pub fn availability_for(
+    records: &[MetadataRecord],
+    record: &MetadataRecord,
+) -> MetadataRestoreAvailability {
+    MetadataRestoreAvailability {
+        id: record.id.clone(),
+        undo_reason: restore_edits(records, record, false).err(),
+        original_reason: restore_edits(records, record, true).err(),
+    }
 }
 
 pub fn restore_edits(

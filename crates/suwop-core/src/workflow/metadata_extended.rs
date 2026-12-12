@@ -90,6 +90,15 @@ impl Runtime<'_> {
             }
             return Err(e);
         }
+        if provider == Provider::Apple {
+            let rev = self
+                .revisions
+                .get(&record)
+                .ok_or(crate::journal_store::ERROR)?;
+            self.catalog
+                .write(|tx| tx.begin_metadata_readback(id, rev, keys))
+                .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        }
         self.owned_metadata = Some(id.into());
         self.records.metadata_operations.push(record.clone());
         // Only this private cursor can attest no provider submission occurred.

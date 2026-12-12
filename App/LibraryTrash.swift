@@ -18,7 +18,7 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
-    func resolveAppleTrash(_ operation: AppleTrashOperation) {
+    func resolveAppleTrash(_ operation: AppleTrashSummary) {
         send(["type": .string("resolveAppleTrash"), "id": .string(operation.id)])
     }
 

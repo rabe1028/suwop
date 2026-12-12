@@ -24,8 +24,11 @@ struct TrashView: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 pendingOperations
                 HistoryNavigation(model: model, family: .trash)
-                if model.trashRows.count == 100 {
-                    Button("次の写真") { Task { await model.readTrash(after: model.trashRows.last?.ordinal) } }
+                if model.history.trashAfter != nil {
+                    Button("最初の写真に戻る") { Task { await model.readTrash() } }
+                }
+                if let next = model.history.trashWindow.next {
+                    Button("次の写真") { Task { await model.readTrash(after: next) } }
                 }
                 if model.trashCounts?.verified == nil {
                     Section {
@@ -58,6 +61,9 @@ struct TrashView: View {
                 if let error = model.errorMessage {
                     Text(error).foregroundStyle(.red).font(.callout)
                 }
+            }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.trash)
             }
             .task(id: model.catalogSeq) { await model.readTrash() }
             .navigationTitle("最近削除した項目")

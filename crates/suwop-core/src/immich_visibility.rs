@@ -693,6 +693,7 @@ pub(crate) struct VerifiedVisibilityProjection {
 }
 #[derive(Debug, Clone)]
 pub struct VisibilityCompletion {
+    pub(crate) unwritten: bool,
     pub(crate) recovery_proof: Option<Box<crate::immich_archive::RecoveryProof>>,
     pub(crate) projection: Option<Box<VerifiedVisibilityProjection>>,
     pub(crate) selected_projection: Option<Box<VerifiedSelectedProjection>>,
@@ -1023,7 +1024,7 @@ fn finish(
     model
         .access
         .revoke_albums(Some(crate::domain::Provider::Immich), None);
-    if !result.uncertain {
+    if !result.uncertain && !result.unwritten {
         let _ = model
             .access
             .revoke(&model.catalog, Some(crate::domain::Provider::Immich));
@@ -1104,6 +1105,7 @@ mod prepared_cleanup_tests {
         let _ = finish(
             &mut model,
             VisibilityCompletion {
+                unwritten: false,
                 selected_projection: None,
                 recovery_proof: None,
                 projection: None,

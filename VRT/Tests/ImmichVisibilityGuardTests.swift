@@ -129,6 +129,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
             } catch {
                 XCTAssertEqual(fixture.ordinaryReads, 1, "Refused cache read must not fetch new private bytes")
             }
+            await model.refreshReads?.value
             XCTAssertTrue(model.gallery?.layout?.total == 0)
         }
     }
@@ -192,7 +193,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         let oldKeyPhoto = try await model.loadFixturePhoto()
         XCTAssertEqual(oldKeyPhoto.assets.map(\.key), [oldKey])
         let refA = try await model.fixtureTile().preview
-        let cacheA = model.previewIdentifier(oldKeyPhoto) as NSString
+        let cacheA = model.tileID(refA) as NSString
         let late = Task { try await model.thumbnail(refA) }
         defer {
             late.cancel()

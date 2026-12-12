@@ -13,13 +13,7 @@ import SuwopShell
             attributes: [.posixPermissions: 0o700]
         )
         try status("readingSavedConnection", root: root)
-        if let connection = try await savedConnection(shell: shell) {
-            try status("usingSavedConnection", root: root)
-            return connection
-        }
-        try status("recoveringSavedCredential", root: root)
-        let account = try await NativeKeychainRead.run { try AmazonCredentials.unambiguousSavedAccount() }
-        let runtime = try RustRuntime()
+        let runtime = try RustRuntime(root: shell.root)
         shell.ordinaryContent.configure(runtime: runtime)
         try status("initializingProductionStore", root: root)
         try await run(
@@ -27,6 +21,12 @@ import SuwopShell
             runtime: runtime,
             shell: shell
         )
+        if let connection = try await runtime.view().amazonConnection {
+            try status("usingSavedConnection", root: root)
+            return connection
+        }
+        try status("recoveringSavedCredential", root: root)
+        let account = try await NativeKeychainRead.run { try AmazonCredentials.unambiguousSavedAccount() }
         try status("configuringProductionConnection", root: root)
         try await run(
             [
@@ -36,21 +36,11 @@ import SuwopShell
             runtime: runtime,
             shell: shell
         )
-        guard let connection = try await savedConnection(shell: shell) else {
+        guard let connection = try await runtime.view().amazonConnection else {
             throw SuwopError("The production connection workflow did not persist an Amazon connection.")
         }
         try status("productionConnectionPersisted", root: root)
         return connection
-    }
-
-    private static func savedConnection(shell: AppleShell) async throws -> AmazonConnection? {
-        // Decode only the connection. Re-encoding a large catalog into a second
-        // SavedLibrary copy needlessly retains gigabytes during this probe.
-        let field = try await shell.localStore.read()["amazonConnection"]
-        if case .null = field {
-            return nil
-        }
-        return try field.decode(AmazonConnection.self)
     }
 
     private static func run(_ event: [String: JSONValue], runtime: RustRuntime, shell: AppleShell) async throws {

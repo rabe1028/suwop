@@ -493,6 +493,21 @@ fn trash_verification_belongs_to_the_session_and_scope() -> Test {
             after: Some(3),
             limit: 200,
         };
+        let first = TrashPage {
+            after: None,
+            limit: 1,
+            ..request.clone()
+        }
+        .window(tx, &s, 0)?;
+        assert_eq!(first.next, Some(3));
+        let last = TrashPage {
+            after: first.next,
+            limit: 1,
+            ..request.clone()
+        }
+        .window(tx, &s, 0)?;
+        assert!(last.next.is_none());
+        assert_eq!(last.rows[0].ordinal, 7);
         let rows = request.read(tx, &s, 0)?;
         assert!(!rows[0].verified);
         let verified = SessionSnapshot {
@@ -903,5 +918,171 @@ fn selection_offers_bulk_actions_for_two_thousand_assets() -> Test {
         ]
     ));
     assert!(serde_json::to_vec(&summary)?.len() < 256);
+    Ok(())
+}
+
+#[test]
+fn apple_trash_window_keeps_large_unknown_deletion_recoverable() -> Test {
+    use suwop_core::trash::AppleTrashOperation;
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new().build()?;
+    let mut op = data.pending_apple_trash[0].clone();
+    op.assets = (0..1500)
+        .map(|i| {
+            let mut a = op.assets[0].clone();
+            a.key.asset_id = format!("trash-{i}");
+            a
+        })
+        .collect();
+    assert!(serde_json::to_vec(&op)?.len() > 256 * 1024);
+    c.write(|tx| tx.fixture_journal(&op))?;
+    c.read(|tx| {
+        let page = JournalPage {
+            family: HistoryFamily::AppleTrash,
+            limit: 25,
+            after: None,
+        }
+        .window(tx, &session(), 0)?;
+        assert!(serde_json::to_vec(&page)?.len() < 2048);
+        let HistoryRecord::AppleTrash(summary) = &page.rows[0].record else {
+            return Err(StoreError::Invalid);
+        };
+        assert_eq!(summary.count, 1500);
+        assert_eq!(summary.names, vec!["非公開の写真"; 3]);
+        let stored = tx
+            .journal::<AppleTrashOperation>(&summary.id)?
+            .ok_or(StoreError::Invalid)?;
+        assert_eq!(stored.value.assets, op.assets);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn history_skips_invisible_rows_and_uses_the_original_across_pages() -> Test {
+    use suwop_core::metadata::MetadataOutcome;
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new()
+        .snapshot(data.snapshots[0].clone())
+        .build()?;
+    let mut row = data.metadata_operations[0].clone();
+    row.outcome = MetadataOutcome::VerifiedApplied;
+    c.write(|tx| {
+        tx.grant_presentation(tx.read().asset_pk(&row.keys[0])?, true)?;
+        for i in 0..27 {
+            row.id = format!("history-{i}");
+            row.before[0].values.description = if i == 0 {
+                "x".repeat(100_000)
+            } else {
+                "ok".into()
+            };
+            let mut record = row.clone();
+            if i == 15 {
+                record.keys[0].asset_id = "absent".into();
+            }
+            tx.fixture_journal(&record)?;
+        }
+        Ok(())
+    })?;
+    c.read(|tx| {
+        let mut q = JournalPage {
+            family: HistoryFamily::Metadata,
+            limit: 25,
+            after: None,
+        };
+        let page = q.window(tx, &session(), 0)?;
+        assert_eq!(page.rows.len(), 25);
+        let restore = page.rows[0].restore.as_ref().ok_or(StoreError::Invalid)?;
+        assert!(restore.undo_reason.is_none());
+        assert!(restore.original_reason.is_some());
+        assert_eq!(page.next, Some(2));
+        q.after = page.next;
+        let last = q.window(tx, &session(), 0)?;
+        assert_eq!(last.rows.len(), 1);
+        assert_eq!(last.rows[0].ordinal, 1);
+        assert!(last.next.is_none());
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn older_hide_uses_latest_visibility_even_on_another_page() -> Test {
+    use suwop_core::apple_visibility::{
+        VisibilityAction, VisibilityObservation, VisibilityOutcome,
+    };
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new().build()?;
+    let mut hide = data.apple_visibility_operations[0].clone();
+    hide.outcome = VisibilityOutcome::Applied;
+    hide.targets[0].observation = Some(VisibilityObservation::ObservedHidden);
+    assert!(
+        hide.summary_with_history(std::slice::from_ref(&hide))
+            .can_unhide
+    );
+    c.write(|tx| {
+        tx.fixture_journal(&hide)?;
+        let mut later = hide.clone();
+        later.id = "later".into();
+        later.action = VisibilityAction::Unhide;
+        later.targets[0].observation = Some(VisibilityObservation::ObservedVisible);
+        tx.fixture_journal(&later)
+    })?;
+    c.read(|tx| {
+        let mut q = JournalPage {
+            family: HistoryFamily::AppleVisibility,
+            limit: 1,
+            after: None,
+        };
+        q.after = q.window(tx, &session(), 0)?.next;
+        let page = q.window(tx, &session(), 0)?;
+        assert_eq!(page.rows[0].ordinal, 1);
+        assert!(
+            !page.rows[0]
+                .visibility
+                .as_ref()
+                .ok_or(StoreError::Invalid)?
+                .can_unhide
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn apple_metadata_readback_preserves_competing_write_and_privacy_fences() -> Test {
+    use suwop_catalog::fences::FenceKind;
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new()
+        .snapshot(data.snapshots[0].clone())
+        .build()?;
+    let op = &data.metadata_operations[0];
+    let key = &op.keys[0];
+    let stage = c.persist_stage(op, None)?;
+    let rev = stage.revision();
+    stage.authorize(op)?;
+    assert!(
+        c.write(|tx| tx.begin_metadata_readback(&op.id, rev + 1, &op.keys))
+            .is_err()
+    );
+    assert!(!c.read(|tx| tx.can_present(key, true))?);
+    c.write(|tx| tx.begin_metadata_readback(&op.id, rev, &op.keys))?;
+    c.read(|tx| {
+        assert!(tx.can_present(key, true)?);
+        assert!(!tx.can_operate(key, true)?);
+        assert!(tx.metadata_held(key, Some("other"))?);
+        assert!(!tx.metadata_held(key, Some(&op.id))?);
+        let history = JournalPage {
+            family: HistoryFamily::Metadata,
+            limit: 10,
+            after: None,
+        };
+        assert!(history.read(tx, &session(), 0)?.is_empty());
+        Ok(())
+    })?;
+    c.write(|tx| tx.set_fences("private", FenceKind::AppProtected, &op.keys))?;
+    assert!(!c.read(|tx| tx.can_present(key, true))?);
+    c.write(|tx| tx.release_metadata_hold(&op.id, rev))?;
+    assert!(!c.read(|tx| tx.can_present(key, true))?);
     Ok(())
 }

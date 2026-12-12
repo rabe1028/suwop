@@ -320,7 +320,8 @@ Incremental cost per kind of change:
 | --- | --- | --- |
 | `AppProtected` | `protected_entries` (`privacy.rs:113-117`) | Hard, operate |
 | `LiveHeld` | Live batch resources (`immich_live_writes/holds.rs:56-63`) | Hard, operate |
-| `MetadataIntentHold` (session) | `metadata_intent_holds` (`privacy.rs:125`) | Soft, operate |
+| `MetadataIntentHold` (session) | Unverified metadata intent | Soft, operate |
+| `MetadataInFlight` (session) | Apple metadata intent after exact stage authorization and revision check | Operate only. Ordinary reads still require all other visibility checks |
 | `AppleVisibility` | `apple_visibility_operations` `o.fences(k)` (`privacy.rs:103-109`) | Soft, operate |
 | `ImmichVisibility` (conditional) | `immich_visibility::fences` (`immich_visibility.rs:388-427`) | Soft and operate unless `satisfied` |
 | Duplicate in scan (the `asset.duplicate_in_scan` column, no fence row) | Apple duplicates (`privacy.rs:89-91`, `:103-104`) | Soft, operate |

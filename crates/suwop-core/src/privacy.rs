@@ -2,10 +2,12 @@
 #[cfg(any(test, feature = "test-support"))]
 use crate::app::CatalogFixture;
 #[cfg(any(test, feature = "test-support"))]
-use crate::domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, ScanAccess};
+use crate::domain::{
+    AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, ScanAccess, StoredAsset,
+};
 use crate::{
     app::ConnectionSettings,
-    domain::{LibrarySnapshot, StoredAsset, TransferReceipt},
+    domain::{LibrarySnapshot, TransferReceipt},
 };
 use serde::{Deserialize, Serialize};
 #[cfg(any(test, feature = "test-support"))]
@@ -377,7 +379,8 @@ fn redact_asset(access: &ContentAccess, asset: &mut StoredAsset) {
     redact_details(asset);
 }
 
-pub(crate) fn redact_details(asset: &mut StoredAsset) {
+#[cfg(any(test, feature = "test-support"))]
+fn redact_details(asset: &mut StoredAsset) {
     asset.name = "非公開の写真".into();
     asset.revision.clear();
     asset.immich_parent_revision = None;

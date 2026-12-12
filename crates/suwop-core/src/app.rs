@@ -1306,6 +1306,7 @@ pub struct Model {
     pub immich_archive: crate::immich_archive::ImmichArchiveModel,
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
     pub immich_durable: crate::immich_visibility::DurableOperationModel,
+    pub apple_refresh: Option<suwop_catalog::ChangeSeq>,
     pub security_revision: i64,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub immich_locked: crate::immich_locked::ImmichLockedModel,
@@ -1335,6 +1336,19 @@ impl Default for Model {
     }
 }
 impl Model {
+    fn full_apple_only(&self) -> bool {
+        let access = crate::session::SessionSnapshot::from_model(self);
+        self.session.is_none()
+            && matches!(
+                access.roster.as_slice(),
+                [(Provider::Apple, _, ScanAccess::Full)]
+            )
+    }
+    fn additive_refresh(&self) -> bool {
+        !self.changed_during_work && self.apple_refresh.is_some_and(|seq| {
+            self.full_apple_only() && matches!(self.catalog.changes_since(seq), suwop_catalog::Changes::Since(_, rows) if rows.iter().all(|r| r.existing_asset_writes == 0))
+        })
+    }
     #[must_use]
     pub fn with_catalog(catalog: std::sync::Arc<suwop_catalog::Catalog>) -> Self {
         use crate::journal_store::SessionFences;
@@ -1351,6 +1365,7 @@ impl Model {
             immich_archive: crate::immich_archive::ImmichArchiveModel::default(),
             immich_visibility: crate::immich_visibility::ImmichVisibilityModel::default(),
             immich_durable: crate::immich_visibility::DurableOperationModel::default(),
+            apple_refresh: None,
             security_revision: 0,
             ordinary_generation: std::sync::Arc::default(),
             immich_locked: crate::immich_locked::ImmichLockedModel::default(),
@@ -1551,6 +1566,7 @@ impl crux_core::App for Suwop {
 
         let command = Self::reduce(event, model)
             .and(crate::immich_live_writes::ordinary_images::reconcile(model));
+        crate::immich_live_writes::ordinary_runtime::reconcile_gallery(model);
         crate::organization_people::reconcile(model);
 
         command
@@ -1623,12 +1639,25 @@ impl Suwop {
                 let mut allowed = Vec::new();
                 for key in requested {
                     if session.ready
-                        && session.roster.iter().any(|(provider, scope, access)| {
-                            *provider == key.provider
-                                && *scope == key.scope
-                                && *access != ScanAccess::Unavailable
-                        })
+                        && (model
+                            .current_apple_scan_preview()
+                            .is_some_and(|p| p.assets.iter().any(|a| &a.key == key))
+                            || session.roster.iter().any(|(provider, scope, access)| {
+                                *provider == key.provider
+                                    && *scope == key.scope
+                                    && *access != ScanAccess::Unavailable
+                            }))
                         && tx.visible_id(key, session.apple_ok)?.is_some()
+                        && !tx
+                            .fences(std::slice::from_ref(key))?
+                            .iter()
+                            .any(|(_, kind)| {
+                                matches!(
+                                    kind,
+                                    suwop_catalog::fences::FenceKind::LiveHeld
+                                        | suwop_catalog::fences::FenceKind::ImmichVisibility
+                                )
+                            })
                         && tx.asset(key)?.is_some_and(|asset| asset.content_visible())
                     {
                         allowed.push(key.clone());
@@ -1662,7 +1691,7 @@ impl Suwop {
                 false,
             ),
             OrdinaryGeneration::Finished(session) => (
-                true,
+                session.is_some() || !model.additive_refresh(),
                 model.session.as_ref().map(|s| &s.scope) != session.map(|s| &s.scope),
             ),
         };
@@ -1812,6 +1841,7 @@ impl Suwop {
                 error,
                 preview_to_select,
             } => {
+                model.apple_refresh = None;
                 model.ready = ready;
                 model.session = session;
                 model.status = status;
@@ -1823,23 +1853,44 @@ impl Suwop {
                 update_preview_preferences(model, preview_to_select);
                 crate::protection::reconcile(model)
             }
-            Event::AppleChanged => {
-                model
-                    .apple_generation
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                model.access.revoke_albums(Some(Provider::Apple), None);
-                if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
-                    model.error = Some(error);
-                }
-                model.apple_scan_preview = None;
-                model.changed_during_work = model.busy;
-                crate::protection::reconcile(model)
-            }
+            Event::AppleChanged => Self::apple_changed(model),
             _ if model.busy => Command::done(),
             event => Self::start_workflow(event, model),
         }
     }
+    fn apple_changed(model: &mut Model) -> Command<Effect, Event> {
+        model
+            .apple_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        model.access.revoke_albums(Some(Provider::Apple), None);
+        if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
+            model.error = Some(error);
+        }
+        if model.apple_scan_preview.take().is_some()
+            && model
+                .catalog
+                .write(|tx| {
+                    tx.hide_apple_preview()?;
+                    Ok(())
+                })
+                .is_err()
+        {
+            model.access.mark_uncertain();
+        }
+        model.changed_during_work = model.busy;
+        crate::protection::reconcile(model)
+    }
     fn start_workflow(event: Event, model: &mut Model) -> Command<Effect, Event> {
+        // Reject malformed user input before Finished invalidates the open editor.
+        // The write path still validates the full target and each member.
+        if let Event::EditMetadata { edit, .. } = &event
+            && let Err(message) = edit.change()
+        {
+            model.error = Some(message);
+            return Command::done();
+        }
+        model.apple_refresh = (matches!(event, Event::Refresh { .. }) && model.full_apple_only())
+            .then(|| model.catalog.seq());
         model.security_revision = model
             .catalog
             .read(crate::journal_store::live_revision)
@@ -1928,14 +1979,10 @@ fn choose_preview(
     if model.protection.denied.contains(anchor) || model.protection.denied.contains(key) {
         return Err("保護した写真を通常の一覧から表示できません。".into());
     }
-    if anchor == key
-        && crate::immich_live_writes::ordinary_runtime::image_proof(model, anchor).is_some()
-    {
-        return Ok(());
-    }
     let ok = crate::session::SessionSnapshot::from_model(model).apple_ok;
     let enabled = |k: &crate::domain::AssetKey| {
         model.access.access(k.provider, &k.scope) != ScanAccess::Unavailable
+            || crate::immich_live_writes::ordinary_runtime::image_proof(model, k).is_some()
     };
     if !enabled(anchor) || !enabled(key) {
         return Err("写真の可視性を確認してください。".into());

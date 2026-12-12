@@ -7,6 +7,7 @@ struct LibraryDeferredRefreshes {
     var observerAlbums = false
     var albums = false
     var trash = false
+    var afterTrash = false
 }
 
 extension LibraryModel {
@@ -15,12 +16,25 @@ extension LibraryModel {
     }
 
     var pendingEditPastes: [PendingEditPaste] {
-        histories[.editPaste]?.compactMap {
+        history[.editPaste]?.compactMap {
             if case let .editPaste(row) = $0.record {
                 return row
             }
             return nil
         } ?? []
+    }
+
+    func applySelection(_ type: String, _ parameters: [String: JSONValue] = [:]) {
+        var action = parameters
+        action["type"] = .string(type)
+        let id = UUID().uuidString
+        action["id"] = .string(id)
+        let event: [String: JSONValue] = ["type": .string("applySelection"), "action": .object(action)]
+        if type == "hideApple" {
+            sendHide(event, id: id)
+        } else {
+            send(event)
+        }
     }
 
     func toggleFavorite(_ tile: PhotoTile) async {
@@ -72,7 +86,7 @@ extension LibraryModel {
     }
 
     var pendingUploads: [PendingUpload] {
-        histories[.pendingUpload]?.compactMap {
+        history[.pendingUpload]?.compactMap {
             if case let .pendingUpload(row) = $0.record {
                 return row
             }
@@ -81,7 +95,7 @@ extension LibraryModel {
     }
 
     var uploadIntents: [UploadIntent] {
-        histories[.uploadIntent]?.compactMap {
+        history[.uploadIntent]?.compactMap {
             if case let .uploadIntent(row) = $0.record {
                 return row
             }
@@ -133,6 +147,7 @@ extension LibraryModel {
     }
 
     func refreshAfterAppleTrash() {
+        deferredRefreshes.afterTrash = true
         deferredRefreshes.library = true
     }
 

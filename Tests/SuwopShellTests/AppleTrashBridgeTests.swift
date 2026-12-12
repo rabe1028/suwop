@@ -171,7 +171,7 @@ import Testing
     ])))
     let pending = try #require(await runtime.query.appleTrash().first)
     #expect(pending.outcome == .unknown)
-    #expect(pending.assets.map(\.key) == [shell.asset.key])
+    #expect(pending.count == 1)
     #expect(try await runtime.query.receipts(.init(limit: 1)).isEmpty)
     runtime = try RustRuntime(root: root)
     try await shell.handle(
@@ -187,9 +187,10 @@ import Testing
     #expect(!json.contains(shell.asset.name))
     let hidden = try #require(await runtime.query.appleTrash().first)
     #expect(hidden.visibility == .absent && hidden.outcome == .unknown)
-    #expect(hidden.assets.first?.name == "非公開の写真")
-    #expect(hidden.assets.first?.revision.isEmpty == true)
-    #expect(hidden.assets.first?.resources.isEmpty == true)
+    #expect(hidden.names.first == "非公開の写真")
+    let summary = try Wire.encoder().encode(hidden)
+    let fields = try #require(JSONSerialization.jsonObject(with: summary) as? [String: Any])
+    #expect(fields["assets"] == nil)
     shell.absent = false
     #expect(try await runtime.query.gallery().isEmpty)
     try await shell.handle(runtime, runtime.update(.object([
@@ -197,8 +198,7 @@ import Testing
     ])))
     let record = try #require(await runtime.query.appleTrash().first)
     #expect(record.visibility == .absent && record.outcome == .unknown)
-    #expect(record.assets.first?.name == shell.asset.name)
-    #expect(record.assets.first?.revision == shell.asset.revision)
-    #expect(record.assets.first?.resources.first?.name == shell.asset.resources.first?.name)
+    #expect(record.names == [shell.asset.name])
+    #expect(record.count == 1)
     #expect(shell.deletes == 1)
 }

@@ -10,8 +10,8 @@ import SuwopShell
         let root = try await createFolder(prefix, parent: nil, driver: driver)
         let child = try await createFolder(prefix + " child", parent: root, driver: driver)
         _ = try await driver.event("createAlbum", ["provider": .string("apple"), "title": .string(prefix + " album")])
-        guard let album = try await driver.runtimeView().albums.first(where: { $0.album.title == prefix + " album" })?
-            .album
+        guard let album = try await driver.query.albums(.init(limit: 100))
+            .first(where: { $0.title == prefix + " album" })
         else {
             throw SuwopError("Created collection fixture album is missing.")
         }
@@ -40,16 +40,15 @@ import SuwopShell
         try await change(CollectionEdit(action: .move, index: 0, key: album.key), driver: driver)
         try await change(CollectionEdit(action: .move, index: 0, key: album.key, parent: child), driver: driver)
         _ = try await driver.event("refreshAlbums")
-        guard let saved = try await driver.runtimeView().albums.first(where: { $0.album.key == album.key }),
-              saved.album.members == Array(manifest.keys.reversed())
+        guard try await driver.query.albumMembers(.init(key: album.key, limit: 100))
+            .map(\.key) == Array(manifest.keys.reversed())
         else {
             throw SuwopError("Folder move changed the album's photo order.")
         }
         try await change(CollectionEdit(action: .deleteFolder, index: 0, key: root), driver: driver)
-        let view = try await driver.runtimeView()
-        let nodes = view.state.albums.flatMap(\.collections)
+        let nodes = try await collections(driver)
         guard !nodes.contains(where: { [root, child, album.key].contains($0.key) }),
-              !view.albums.contains(where: { $0.album.key == album.key })
+              try await !driver.query.albums(.init(limit: 100)).contains(where: { $0.key == album.key })
         else {
             throw SuwopError("Recursive collection deletion did not remove only its collections.")
         }
@@ -62,13 +61,24 @@ import SuwopShell
         // original hash / timestamp / location / favorite after this phase.
     }
 
+    private static func collections(
+        _ driver: AcceptanceDriver,
+        parent: AlbumKey? = nil
+    ) async throws -> [StoredCollection] {
+        try await driver.query.collectionPage(.init(
+            limit: 100,
+            parent: parent?.albumID,
+            scope: .init(provider: .apple, scope: FixtureLibrary.scope)
+        )).map(\.collection)
+    }
+
     private static func createFolder(
         _ title: String,
         parent: AlbumKey?,
         driver: AcceptanceDriver
     ) async throws -> AlbumKey {
         try await change(CollectionEdit(action: .createFolder, index: 0, parent: parent, title: title), driver: driver)
-        guard let key = try await driver.runtimeView().state.albums.flatMap(\.collections)
+        guard let key = try await collections(driver, parent: parent)
             .first(where: { $0.title == title && $0.kind == .folder })?.key
         else {
             throw SuwopError("Created folder fixture is missing.")

@@ -2,6 +2,8 @@ import CSuwop
 import Foundation
 
 public protocol WindowReading: Sendable {
+    func sectionHint(_ request: PositionOf) async throws -> SectionHint
+    func position(_ request: PositionOf) async throws -> PhotoPosition
     func layout(_ request: GalleryLayout) async throws -> WindowLayout
     func sections(_ request: DateSections) async throws -> SectionPage
     func page(_ request: GalleryPage) async throws -> TilePage
@@ -85,6 +87,10 @@ public final class LibraryQuery: WindowReading {
         try await read(4, request)
     }
 
+    public func sectionHint(_ request: PositionOf) async throws -> SectionHint {
+        try await read(28, request)
+    }
+
     public func position(_ request: PositionOf) async throws -> PhotoPosition {
         try await read(5, request)
     }
@@ -126,6 +132,10 @@ public final class LibraryQuery: WindowReading {
     }
 
     public func journalPage(_ request: JournalPage) async throws -> [JournalEntry] {
+        try await journalWindow(request).rows
+    }
+
+    public func journalWindow(_ request: JournalPage) async throws -> JournalWindow {
         try await read(15, request)
     }
 
@@ -134,6 +144,10 @@ public final class LibraryQuery: WindowReading {
     }
 
     public func trashPage(_ request: TrashPage) async throws -> [TrashRow] {
+        try await trashWindow(request).rows
+    }
+
+    public func trashWindow(_ request: TrashPage) async throws -> TrashWindow {
         try await read(17, request)
     }
 
