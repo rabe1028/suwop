@@ -237,14 +237,14 @@ impl WriteTx<'_> {
             {
                 pk
             } else {
-                let mut fresh = a.clone();
+                let mut fresh = std::borrow::Cow::Borrowed(a);
                 if let Some((pk, _, _)) = old {
                     self.touch_old(pk)?;
                     if mode == Upsert::Scan {
-                        preserve(&load(self.db, pk)?, &mut fresh);
+                        preserve(&load(self.db, pk)?, fresh.to_mut());
                     }
                 }
-                let pk = self.store(scope, &fresh, hash, duplicate)?;
+                let pk = self.store(scope, &fresh, hash, duplicate, old.map(|v| v.0))?;
                 self.recount(pk, &fresh)?;
                 report.changed += 1;
                 pk
@@ -257,10 +257,16 @@ impl WriteTx<'_> {
         }
         Ok(report)
     }
-    fn store(&self, scope: ScopeId, a: &StoredAsset, hash: i64, duplicate: bool) -> Result<i64> {
+    fn store(
+        &self,
+        scope: ScopeId,
+        a: &StoredAsset,
+        hash: i64,
+        duplicate: bool,
+        existing: Option<i64>,
+    ) -> Result<i64> {
         let stack = a.immich_stack_membership.as_ref();
-        let pk = self
-            .db
+        self.db
             .prepare_cached(
                 "INSERT INTO asset(scope_id, native_id, revision, name, captured_at, modified_at,
                  is_favorite, latitude, longitude, inventory_complete, is_offline,
@@ -285,41 +291,42 @@ impl WriteTx<'_> {
                  fingerprints_complete=excluded.fingerprints_complete,
                  content_signature=excluded.content_signature,
                  geo_cell=excluded.geo_cell,
-                 duplicate_in_scan=excluded.duplicate_in_scan
-             RETURNING pk",
+                 duplicate_in_scan=excluded.duplicate_in_scan",
             )?
-            .query_row(
-                params![
-                    scope.0,
-                    a.key.asset_id,
-                    a.revision,
-                    a.name,
-                    a.captured_at,
-                    a.modified_at,
-                    a.is_favorite,
-                    a.latitude,
-                    a.longitude,
-                    a.inventory_complete,
-                    a.is_offline,
-                    serde_json::to_string(&a.deletion_blockers)?,
-                    a.apple_visibility as i64,
-                    a.immich_visibility.map(|v| v as i64),
-                    a.immich_parent_revision,
-                    a.immich_stack.clone() as i64,
-                    stack.map(|s| &s.id),
-                    stack.map(|s| &s.primary_asset_id),
-                    stack.map(|s| s.asset_count.cast_signed()),
-                    hash,
-                    a.fingerprints_complete(),
-                    signature(a),
-                    cell(a),
-                    duplicate
-                ],
-                |r| r.get::<_, i64>(0),
-            )?;
-        self.db
-            .prepare_cached("DELETE FROM asset_resource WHERE asset_pk=?")?
-            .execute([pk])?;
+            .execute(params![
+                scope.0,
+                a.key.asset_id,
+                a.revision,
+                a.name,
+                a.captured_at,
+                a.modified_at,
+                a.is_favorite,
+                a.latitude,
+                a.longitude,
+                a.inventory_complete,
+                a.is_offline,
+                serde_json::to_string(&a.deletion_blockers)?,
+                a.apple_visibility as i64,
+                a.immich_visibility.map(|v| v as i64),
+                a.immich_parent_revision,
+                a.immich_stack.clone() as i64,
+                stack.map(|s| &s.id),
+                stack.map(|s| &s.primary_asset_id),
+                stack.map(|s| s.asset_count.cast_signed()),
+                hash,
+                a.fingerprints_complete(),
+                signature(a),
+                cell(a),
+                duplicate
+            ])?;
+        let pk = if let Some(pk) = existing {
+            self.db
+                .prepare_cached("DELETE FROM asset_resource WHERE asset_pk=?")?
+                .execute([pk])?;
+            pk
+        } else {
+            self.db.last_insert_rowid()
+        };
         let mut insert = self
             .db
             .prepare_cached("INSERT INTO asset_resource VALUES(?,?,?,?,?,?,?,?,?)")?;

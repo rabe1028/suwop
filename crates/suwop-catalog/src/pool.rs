@@ -78,6 +78,8 @@ impl Catalog {
                  cursor INTEGER DEFAULT 0);
              CREATE TEMP TABLE full_access(scope_id INTEGER PRIMARY KEY);",
         )?;
+        let page_bytes: i64 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        db.pragma_update(None, "wal_autocheckpoint", 48 * 1024 * 1024 / page_bytes)?;
         let reader = || {
             configure(
                 Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?,
