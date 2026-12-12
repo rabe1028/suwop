@@ -128,6 +128,27 @@ pub fn valid_id(id: &str) -> Result<(), String> {
         Err("Immich ID が不正です。".into())
     }
 }
+#[derive(Debug)]
+pub struct ListingPages {
+    now: f64,
+    view: Option<&'static str>,
+    page: u32,
+    cursor: Option<String>,
+    seen: BTreeSet<String>,
+}
+impl ListingPages {
+    #[must_use]
+    pub fn new(now: f64) -> Self {
+        Self {
+            now,
+            view: Some("timeline"),
+            page: 1,
+            cursor: None,
+            seen: BTreeSet::new(),
+        }
+    }
+}
+
 impl Session {
     pub fn from_credentials(
         address: &str,
@@ -328,93 +349,80 @@ impl Session {
             asset.adopt_stack(&fresh);
         }
     }
-    pub async fn list(&self, ctx: &Context, now: f64) -> Result<Vec<Asset>, String> {
-        let mut assets = BTreeMap::new();
-        for view in if self.version.uses_cursor() {
-            vec!["all"]
+    pub async fn listing_page(
+        &self,
+        ctx: &Context,
+        listing: &mut ListingPages,
+    ) -> Result<Option<Vec<Asset>>, String> {
+        let Some(view) = listing.view else {
+            return Ok(None);
+        };
+        let page = listing.page;
+        let now = listing.now;
+        if page > 10_000 {
+            return Err("ページ上限に達しました。一覧は未完了です。".into());
+        }
+        let mut body = json!({"size":500,"withExif":true,"withStacked":true});
+        if self.version.uses_cursor() {
+            body["filter"] = json!({"visibility":{"in":["timeline","archive"]},"trashedAt":{"eq":null},"createdAt":{"lte":date_string(now)}});
+            body["orderBy"] = json!({"field":"fileCreatedAt","direction":"desc"});
+            if let Some(c) = &listing.cursor {
+                body["cursor"] = json!(c);
+            }
         } else {
-            vec!["timeline", "archive"]
-        } {
-            let mut page = 1_u32;
-            let mut cursor = None;
-            let mut seen = BTreeSet::new();
-            loop {
-                if page > 10_000 {
-                    return Err("ページ上限に達しました。一覧は未完了です。".into());
-                }
-                let mut body = json!({"size":500,"withExif":true,"withStacked":true});
-                if self.version.uses_cursor() {
-                    body["filter"] = json!({"visibility":{"in":["timeline","archive"]},"trashedAt":{"eq":null},"createdAt":{"lte":date_string(now)}});
-                    body["orderBy"] = json!({"field":"fileCreatedAt","direction":"desc"});
-                    if let Some(c) = &cursor {
-                        body["cursor"] = json!(c);
-                    }
-                } else {
-                    body["page"] = json!(page);
-                    body["order"] = json!("desc");
-                    body["visibility"] = json!(view);
-                    body["withDeleted"] = json!(false);
-                    body["createdBefore"] = json!(date_string(now));
-                }
-                let response: Value = self
-                    .json(ctx, "search/metadata", "POST", Some(body))
-                    .await?;
-                let envelope = response
-                    .get("assets")
-                    .ok_or("一覧の assets がありません。")?;
-                let items: Vec<Asset> = serde_json::from_value(
-                    envelope
-                        .get("items")
-                        .cloned()
-                        .ok_or("一覧の items がありません。")?,
-                )
-                .map_err(|_| "写真一覧の形式が不正です。")?;
-                for a in items {
-                    if a.owner_id == self.user_id
-                        && !a.is_trashed
-                        && a.visibility.as_deref() != Some("locked")
-                    {
-                        assets.insert(a.id.clone(), a);
-                    }
-                }
-                ctx.send_event(crate::app::Event::FetchProgress {
-                    status: format!(
-                        "Immich の一覧を取得中: {} 件（{} ページ）",
-                        assets.len(),
-                        page
-                    ),
-                });
-                let field = if self.version.uses_cursor() {
-                    "nextCursor"
-                } else {
-                    "nextPage"
-                };
-                let token = envelope
-                    .get(field)
-                    .ok_or("ページ情報が欠落しています。完全な一覧として扱いません。")?;
-                if token.is_null() {
-                    break;
-                }
-                let next = token
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .ok_or("ページ情報が不正です。")?;
-                if !seen.insert(next.to_owned()) {
+            body["page"] = json!(page);
+            body["order"] = json!("desc");
+            body["visibility"] = json!(view);
+            body["withDeleted"] = json!(false);
+            body["createdBefore"] = json!(date_string(now));
+        }
+        let mut response: Value = self
+            .json(ctx, "search/metadata", "POST", Some(body))
+            .await?;
+        let envelope = response
+            .get_mut("assets")
+            .ok_or("一覧の assets がありません。")?;
+        let mut items: Vec<Asset> = serde_json::from_value(
+            envelope
+                .get_mut("items")
+                .map(Value::take)
+                .ok_or("一覧の items がありません。")?,
+        )
+        .map_err(|_| "写真一覧の形式が不正です。")?;
+
+        if items.len() > 500 || items.iter().any(|a| a.id.is_empty()) {
+            return Err("写真一覧の形式が不正です。".into());
+        }
+        let field = if self.version.uses_cursor() {
+            "nextCursor"
+        } else {
+            "nextPage"
+        };
+        let token = envelope
+            .get(field)
+            .ok_or("ページ情報が欠落しています。完全な一覧として扱いません。")?;
+        if token.is_null() {
+            listing.view = (view == "timeline" && !self.version.uses_cursor()).then_some("archive");
+            listing.page = 1;
+        } else {
+            let next = token
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("ページ情報が不正です。")?;
+            if self.version.uses_cursor() {
+                if !listing.seen.insert(next.to_owned()) {
                     return Err("ページ情報が循環しています。".into());
                 }
-                if self.version.uses_cursor() {
-                    cursor = Some(next.to_owned());
-                    page += 1;
-                } else {
-                    let number = next.parse::<u32>().map_err(|_| "ページ番号が不正です。")?;
-                    if number <= page {
-                        return Err("ページ番号が不正です。".into());
-                    }
-                    page = number;
-                }
+                listing.cursor = Some(next.to_owned());
+            } else if next.parse::<u32>().ok() != Some(page + 1) {
+                return Err("ページ番号が不正です。".into());
             }
+            listing.page += 1;
         }
-        Ok(assets.into_values().collect())
+        items.retain(|a| {
+            a.owner_id == self.user_id && !a.is_trashed && a.visibility.as_deref() != Some("locked")
+        });
+        Ok(Some(items))
     }
     pub async fn download(
         &self,
@@ -667,15 +675,7 @@ impl Asset {
             }
         }
         if let Some(video) = &self.live_photo_video_id {
-            resources.push(PhotoResource {
-                id: video.clone(),
-                name: companion
-                    .map_or("Live Photo 動画", |c| &c.original_file_name)
-                    .into(),
-                role: ResourceRole::LiveVideo,
-                sha1: companion.and_then(|c| normalize_sha1(Some(&c.checksum))),
-                bytes: companion.and_then(|c| c.exif_info.as_ref()?.file_size_in_byte),
-            });
+            resources.push(Self::live_resource(video, companion));
             blockers.push("Live Photo は関連情報保護のためコピーのみ".into());
         }
         inventory_sidecars(files, &mut resources, &mut blockers);
@@ -713,6 +713,40 @@ impl Asset {
             deletion_blockers: blockers,
         }
     }
+    fn live_resource(video: &str, companion: Option<&Self>) -> PhotoResource {
+        PhotoResource {
+            id: video.into(),
+            name: companion
+                .map_or("Live Photo 動画", |c| &c.original_file_name)
+                .into(),
+            role: ResourceRole::LiveVideo,
+            sha1: companion.and_then(|c| normalize_sha1(Some(&c.checksum))),
+            bytes: companion.and_then(|c| c.exif_info.as_ref()?.file_size_in_byte),
+        }
+    }
+
+    pub(crate) fn complete_live(&self, record: &mut StoredAsset, video: &Self) -> bool {
+        if self.live_photo_video_id.as_ref() != Some(&video.id)
+            || video.owner_id != self.owner_id
+            || video.is_trashed
+            || record.immich_parent_revision.as_deref() != Some(&self.revision(None))
+        {
+            return false;
+        }
+        let Some(resource) = record
+            .resources
+            .iter_mut()
+            .find(|r| r.role == ResourceRole::LiveVideo && r.id == video.id)
+        else {
+            return false;
+        };
+        *resource = Self::live_resource(&video.id, Some(video));
+        record.revision = self.revision(Some(video));
+        record.inventory_complete = true;
+        record.is_offline |= video.is_offline;
+        true
+    }
+
     fn capture_date(&self) -> Option<f64> {
         // Date adjustments update EXIF independently of the original file's
         // timestamp. An invalid advertised adjustment must remain unknown.

@@ -35,6 +35,53 @@ impl Runtime<'_> {
         Ok(())
     }
 
+    pub(super) fn begin_remote(
+        &self,
+        provider: Provider,
+        name: &str,
+    ) -> Result<suwop_catalog::ScanId, String> {
+        let scan = self
+            .catalog
+            .write(|tx| {
+                let scope = tx.scope(provider, name)?;
+                tx.set_full_access(scope, false)?;
+                tx.begin_scan(scope)
+            })
+            .map_err(|_| crate::session::STORAGE_ERROR)?
+            .value;
+        self.access.invalidate_scope(provider, name);
+        Ok(scan)
+    }
+
+    pub(super) fn finish_remote(
+        &self,
+        scan: suwop_catalog::ScanId,
+        provider: Provider,
+        scope: &str,
+        access: crate::domain::ScanAccess,
+        now: f64,
+    ) -> Result<(), String> {
+        self.check_content_generation(&[])?;
+        self.finish_listing(
+            scan,
+            &ScanEnd::Full {
+                access,
+                scanned_at: now,
+                token: None,
+            },
+            false,
+        )
+        .map_err(|_| crate::session::STORAGE_ERROR)?;
+        self.access.grant(&LibrarySnapshot {
+            provider,
+            scope: scope.into(),
+            access,
+            assets: Vec::new(),
+            scanned_at: Some(now),
+        });
+        Ok(())
+    }
+
     pub(super) fn finish_listing(
         &self,
         scan: suwop_catalog::ScanId,

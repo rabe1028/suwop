@@ -2,20 +2,16 @@
 //! asset revision is re-read, so a concurrent change never becomes evidence.
 use futures::future::BoxFuture;
 
-use std::collections::BTreeMap;
-
 use super::{
     AlbumCreator, AlbumEditor, AlbumReader, CatalogListing, CreatedCopies, DeletionOutcome,
-    ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io, ListRequest, Listing,
-    ListingRange, MetadataWrite, OriginalExport, OriginalImport, ReadIo, SourceDeletion,
-    submit_deletion,
+    ExportRequest, FavoriteWrite, ImportRequest, ImportWindow, Io, ListRequest, MetadataWrite,
+    OriginalExport, OriginalImport, ReadIo, SourceDeletion, submit_deletion,
 };
 use crate::{
     albums::{AlbumAction, AlbumEdit, AlbumKey, AlbumPermissions, AlbumSnapshot, StoredAlbum},
     app::{ShellFailure, ShellOperation, io_with_failure},
     domain::{
-        AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle, TransferFile,
-        allow_deletion,
+        AssetKey, Provider, ScanAccess, StoredAsset, TransferBundle, TransferFile, allow_deletion,
     },
     immich::{Asset, Session},
     metadata::MetadataChange,
@@ -25,13 +21,11 @@ use crate::{
 };
 
 /// Hydrate one freshly enumerated owned asset: its sidecar inventory and
-/// stack membership, bound to the operation's access epoch. Shared by the
-/// listing ability and the app refresh's reconciling enumeration.
+/// stack membership, bound to the operation's access epoch.
 pub(crate) async fn hydrate(
     session: &Session,
     io: &ReadIo<'_>,
     asset: &Asset,
-    companion: Option<&Asset>,
 ) -> Result<StoredAsset, String> {
     let files = if session.version.uses_cursor() {
         session.files(io.ctx(), &asset.id).await.ok()
@@ -42,7 +36,7 @@ pub(crate) async fn hydrate(
     let mut hydrated = asset.clone();
     session.hydrate_stack(io.ctx(), &mut hydrated).await;
     io.check(&[])?;
-    Ok(hydrated.record(&session.scope, companion, files.as_deref()))
+    Ok(hydrated.record(&session.scope, None, files.as_deref()))
 }
 
 pub(crate) struct ImmichBackend {
@@ -280,8 +274,6 @@ impl SourceDeletion for ImmichBackend {
     }
 }
 
-/// Enumeration with plain hydration. The app refresh additionally replaces
-/// assets tracked by a saved visibility operation with a fresh read.
 impl CatalogListing for ImmichBackend {
     fn list<'a>(
         &'a self,
@@ -289,28 +281,10 @@ impl CatalogListing for ImmichBackend {
         request: ListRequest,
     ) -> Io<'a, super::ListResult, ShellFailure> {
         Box::pin(async move {
-            let session = &self.session;
-            let assets = session.list(io.ctx(), request.now).await?;
-            let by_id: BTreeMap<_, _> = assets.iter().map(|a| (&a.id, a)).collect();
-            let mut records = Vec::new();
-            for asset in &assets {
-                let companion = asset
-                    .live_photo_video_id
-                    .as_ref()
-                    .and_then(|id| by_id.get(id).copied());
-                records.push(hydrate(session, &io, asset, companion).await?);
-            }
-            Ok(super::ListResult::Complete(Listing {
-                snapshot: LibrarySnapshot {
-                    provider: Provider::Immich,
-                    scope: session.scope.clone(),
-                    assets: records,
-                    access: ScanAccess::Full,
-                    scanned_at: Some(request.now),
-                },
-                range: ListingRange::WholeLibrary,
-                warning: None,
-            }))
+            io.check(&[])?;
+            Ok(super::ListResult::Immich(crate::immich::ListingPages::new(
+                request.now,
+            )))
         })
     }
 }
