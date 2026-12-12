@@ -94,7 +94,7 @@ pub(super) fn resource<'a>(intent: &'a Intent, id: &str) -> Result<&'a Resource,
         .ok_or_else(|| super::INVALID.into())
 }
 
-fn batch_structure(batch: &Batch, ids: &mut BTreeSet<String>) -> Validation {
+pub(crate) fn batch_structure(batch: &Batch, ids: &mut BTreeSet<String>) -> Validation {
     define(ids, &batch.id)?;
     let intent = &batch.intent;
     require(
@@ -348,7 +348,7 @@ fn accepted(
             && receipt.key == resource(&batch.intent, &step.resource_id)?.initial.key,
     )
 }
-fn outcomes(batch: &Batch, ids: &mut BTreeSet<String>) -> Validation {
+pub(crate) fn outcomes(batch: &Batch, ids: &mut BTreeSet<String>) -> Validation {
     let mut stopped = false;
     let mut baseline: Vec<_> = batch
         .intent

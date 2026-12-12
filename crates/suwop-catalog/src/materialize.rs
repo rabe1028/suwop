@@ -249,25 +249,29 @@ impl Dirty {
 }
 #[derive(Debug, Default)]
 pub(crate) struct Inventory {
+    preferred: BTreeSet<i64>,
     pub(crate) snapshots: BTreeMap<(Provider, String), LibrarySnapshot>,
     pub(crate) keys: BTreeMap<AssetKey, (i64, i64, Option<String>)>,
     pub(crate) receipts: Vec<TransferReceipt>,
 }
 impl Inventory {
     pub(crate) fn add(&mut self, db: &Connection, pk: i64) -> Result<()> {
-        let Some((bit, description)) = db
+        let Some((bit, description, preferred)) = db
             .prepare_cached(
-                "SELECT s.bit, a.description
-             FROM asset a
-             JOIN scope s ON s.id=a.scope_id
-             WHERE a.pk=?
-             AND a.eligible",
+                "SELECT s.bit, a.description, EXISTS(SELECT 1
+             FROM preview_preference WHERE asset_pk=a.pk) FROM asset a
+             JOIN scope s ON s.id=a.scope_id WHERE a.pk=? AND a.eligible",
             )?
-            .query_row([pk], |r| Ok((r.get::<_, u32>(0)?, r.get(1)?)))
+            .query_row([pk], |r| {
+                Ok((r.get::<_, u32>(0)?, r.get(1)?, r.get::<_, bool>(2)?))
+            })
             .optional()?
         else {
             return Ok(());
         };
+        if preferred {
+            self.preferred.insert(pk);
+        }
         let a = assets::load(db, pk)?;
         self.keys
             .insert(a.key.clone(), (pk, 1i64 << bit, description));
@@ -298,6 +302,7 @@ impl Inventory {
             .iter()
             .min_by_key(|a| {
                 (
+                    !self.preferred.contains(&self.keys[&a.key].0),
                     std::cmp::Reverse(a.originals().count()),
                     a.key.provider != Provider::Apple,
                     a.immich_stack_membership

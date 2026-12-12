@@ -67,11 +67,12 @@ impl CatalogFixture {
         c.write(|tx| {
             for s in self.snapshots {
                 let scope = tx.scope(s.provider, &s.scope)?;
-                tx.upsert_assets(scope, &s.assets, Upsert::Verified)?;
                 tx.db.execute(
                     "UPDATE scope SET access=?,scanned_at=? WHERE id=?",
                     params![s.access as i64, s.scanned_at, scope.0],
                 )?;
+                tx.upsert_assets(scope, &s.assets, Upsert::Verified)?;
+                tx.set_full_access(scope, s.access == crate::model::ScanAccess::Full)?;
             }
             for r in &self.receipts {
                 tx.fixture_receipt(r)?;
@@ -83,51 +84,21 @@ impl CatalogFixture {
 }
 impl WriteTx<'_> {
     pub fn fixture_receipt(&mut self, r: &TransferReceipt) -> Result<()> {
-        self.dirty.receipt_members(self.db, &r.id)?;
-        let mut insert = self.db.prepare_cached(
-            "INSERT OR REPLACE INTO receipt(id, created_at, phase, intent, destination_provider,
-                 destination_scope, body)
-             VALUES(?,?,?,?,?,?,?)",
-        )?;
-        insert.execute(params![
-            r.id,
-            r.created_at,
-            r.phase as i64,
-            r.intent as i64,
-            r.destination_provider as i64,
-            r.destination_scope,
-            serde_json::to_string(r)?
-        ])?;
-        for (side, group) in [(0, &r.source), (1, &r.destination)] {
-            for a in group {
-                let hashes: Vec<u8> = a
-                    .checksums()
-                    .iter()
-                    .filter_map(|s| assets::checksum(Some(s)))
-                    .flatten()
-                    .collect();
-                self.db
-                    .prepare_cached("INSERT INTO receipt_member VALUES(?,?,?,?,?,?)")?
-                    .execute(params![
-                        r.id,
-                        side,
-                        a.key.provider as i64,
-                        a.key.scope,
-                        a.key.asset_id,
-                        hashes
-                    ])?;
-            }
-        }
-        self.dirty.receipt_members(self.db, &r.id)
+        self.store_receipt(r, 1, self.attempt()?)
     }
     pub fn fixture_block(&mut self, key: &AssetKey, hard: bool, operate: bool) -> Result<()> {
-        let pk = assets::lookup(self.db, key)?.ok_or(StoreError::Invalid)?;
-        self.touch_old(pk)?;
-        self.db.execute(
-            "UPDATE asset SET hard_blocks=?,operate_blocks=? WHERE pk=?",
-            params![hard, operate, pk],
-        )?;
-        self.refresh_eligibility(pk)
+        use crate::fences::{Fence, FenceKind};
+        let kind = if hard {
+            FenceKind::AppProtected
+        } else {
+            FenceKind::TrashPending
+        };
+        let fences = if hard || operate {
+            vec![Fence::new(kind, key)]
+        } else {
+            vec![]
+        };
+        self.replace_fences(&format!("fixture:{}", key.id()), &fences)
     }
 }
 impl ReadTx<'_> {
@@ -212,5 +183,39 @@ impl ReadTx<'_> {
             }
         }
         Ok(rows.next()?.is_none())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum UnknownCommit {
+    Missing,
+    OtherAttempt,
+    Landed,
+}
+impl ReadTx<'_> {
+    pub fn active_count(&self) -> Result<i64> {
+        Ok(self.db.query_row(
+            "SELECT count(*) FROM journal WHERE recovery_phase IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn recovered_count(&self) -> Result<i64> {
+        Ok(self.db.query_row(
+            "SELECT count(*) FROM journal WHERE phase>=?",
+            [crate::journal::RECOVERED],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn recovered_stages(&self) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM receipt
+             WHERE phase=2 OR attempt_id IS NULL OR length(attempt_id)<>16) AND NOT
+             EXISTS(SELECT 1 FROM journal
+             WHERE recovery_phase IS NOT NULL OR attempt_id IS NULL OR
+             length(attempt_id)<>16)",
+            [],
+            |r| r.get(0),
+        )?)
     }
 }

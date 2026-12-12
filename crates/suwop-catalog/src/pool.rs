@@ -20,6 +20,8 @@ struct Writer {
     apple_ok: bool,
     #[cfg(any(test, feature = "test-support"))]
     fault: Option<(usize, CommitError)>,
+    #[cfg(any(test, feature = "test-support"))]
+    unknown: Option<crate::fixture::UnknownCommit>,
 }
 #[derive(Debug)]
 pub struct Catalog {
@@ -74,7 +76,7 @@ impl Catalog {
             "PRAGMA journal_mode=WAL;
              CREATE TEMP TABLE active_scan(scope_id INTEGER PRIMARY KEY, generation INTEGER,
                  cursor INTEGER DEFAULT 0);
-             BEGIN IMMEDIATE; DELETE FROM selection; DELETE FROM scan_seen; COMMIT;",
+             CREATE TEMP TABLE full_access(scope_id INTEGER PRIMARY KEY);",
         )?;
         let reader = || {
             configure(
@@ -83,12 +85,14 @@ impl Catalog {
             )
             .map(Mutex::new)
         };
-        Ok(Self {
+        let mut catalog = Self {
             writer: Mutex::new(Writer {
                 db,
                 apple_ok: false,
                 #[cfg(any(test, feature = "test-support"))]
                 fault: None,
+                #[cfg(any(test, feature = "test-support"))]
+                unknown: None,
             }),
             readers: [reader()?, reader()?, reader()?],
             free: Mutex::new(vec![0, 1, 2]),
@@ -98,7 +102,15 @@ impl Catalog {
             largest: AtomicUsize::default(),
             #[cfg(any(test, feature = "test-support"))]
             temp: None,
-        })
+        };
+        catalog.recover_open()?;
+        catalog.seq.store(0, Ordering::Release);
+        catalog
+            .publication
+            .get_mut()
+            .map_err(|_| StoreError::Storage)?
+            .clear();
+        Ok(catalog)
     }
     pub fn snapshot<T>(&self, f: impl FnOnce(&ReadTx<'_>, ChangeSeq) -> Result<T>) -> Result<T> {
         self.read(|tx| {
@@ -129,6 +141,11 @@ impl Catalog {
         self.writer.lock().map_err(|_| StoreError::Storage)?.fault = Some((n, error));
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unknown_commit(&self, fault: crate::fixture::UnknownCommit) -> Result<()> {
+        self.writer.lock().map_err(|_| StoreError::Storage)?.unknown = Some(fault);
+        Ok(())
+    }
     pub fn write<T>(
         &self,
         f: impl FnOnce(&mut WriteTx<'_>) -> Result<T>,
@@ -143,8 +160,10 @@ impl Catalog {
             dirty: crate::materialize::Dirty::default(),
             changes: ChangeSet::default(),
             apple_ok: w.apple_ok,
+            live: crate::journal::LiveWrites::default(),
         };
         let value = f(&mut tx)?;
+        tx.live.validate()?;
         let size = tx.repair()?;
         let WriteTx {
             changes, apple_ok, ..
@@ -163,6 +182,20 @@ impl Catalog {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(e @ CommitError::Rejected(_)) = fault {
             return Err(e);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        let unknown = w.unknown.take();
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(mode) = unknown {
+            match mode {
+                crate::fixture::UnknownCommit::Missing => {
+                    return Err(CommitError::Unknown(StoreError::Storage));
+                }
+                crate::fixture::UnknownCommit::OtherAttempt => {
+                    sql.execute_batch("UPDATE journal SET attempt_id=randomblob(16); UPDATE receipt SET attempt_id=randomblob(16);").map_err(StoreError::from)?;
+                }
+                crate::fixture::UnknownCommit::Landed => {}
+            }
         }
         let mut history = self.publication.lock().map_err(|_| StoreError::Storage)?;
         if let Err(e) = sql.commit() {
@@ -183,6 +216,10 @@ impl Catalog {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(e) = fault {
             return Err(e);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if unknown.is_some() {
+            return Err(CommitError::Unknown(StoreError::Storage));
         }
         Ok(Committed { value, seq })
     }

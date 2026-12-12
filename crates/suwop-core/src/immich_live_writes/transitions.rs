@@ -31,23 +31,9 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
         .iter()
         .zip(&after.immich_live_operations)
     {
-        require(
-            old.id == new.id
-                && old.format_version == new.format_version
-                && old.intent == new.intent
-                && old.steps.len() == new.steps.len(),
-        )?;
-        for (prior, next) in old.steps.iter().zip(&new.steps) {
-            require(prior.id == next.id && prior.resource_id == next.resource_id)?;
-            if prior.outcome != next.outcome {
-                // Applied/readback must be durable in its OWN transition before
-                // the next Unknown intent is even eligible to be persisted.
-                // Adding an Accepted204 to Unknown counts as an outcome change.
-                outcome_changes += 1;
-                require(outcome_changes <= 1)?;
-                require(super::original_continuation_open(before, &old.id))?;
-                require(outcome(&prior.outcome, &next.outcome))?;
-            }
+        if changed_outcome(old, new)? {
+            outcome_changes += 1;
+            require(outcome_changes <= 1 && super::original_continuation_open(before, &old.id))?;
         }
     }
     if outcome_changes != 0 {
@@ -67,7 +53,29 @@ pub fn validate_transition(before: &SavedLibrary, after: &SavedLibrary) -> Valid
     }
     Ok(())
 }
-fn initial_intent(batch: &Batch) -> Validation {
+pub(crate) fn changed_outcome(old: &Batch, new: &Batch) -> Result<bool, String> {
+    let mut outcome_changes = 0;
+    require(
+        old.id == new.id
+            && old.format_version == new.format_version
+            && old.intent == new.intent
+            && old.steps.len() == new.steps.len(),
+    )?;
+    for (prior, next) in old.steps.iter().zip(&new.steps) {
+        require(prior.id == next.id && prior.resource_id == next.resource_id)?;
+        if prior.outcome != next.outcome {
+            // Applied/readback must be durable in its OWN transition before
+            // the next Unknown intent is even eligible to be persisted.
+            // Adding an Accepted204 to Unknown counts as an outcome change.
+            outcome_changes += 1;
+            require(outcome_changes <= 1)?;
+
+            require(outcome(&prior.outcome, &next.outcome))?;
+        }
+    }
+    Ok(outcome_changes != 0)
+}
+pub(crate) fn initial_intent(batch: &Batch) -> Validation {
     let Some((first, remainder)) = batch.steps.split_first() else {
         return Err(super::INVALID.into());
     };

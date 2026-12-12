@@ -330,7 +330,7 @@ fn old_epoch_resets_and_newer_catalog_survives() -> Test {
     let root = fixture::Temp::new()?;
     let path = root.0.join("catalog.sqlite3");
     let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch("CREATE TABLE legacy(id); PRAGMA user_version=6;")?;
+    db.execute_batch("CREATE TABLE legacy(id); PRAGMA user_version=7;")?;
     drop(db);
     let c = Catalog::open(&root.0)?;
     c.read(|tx| {
@@ -338,13 +338,13 @@ fn old_epoch_resets_and_newer_catalog_survives() -> Test {
         assert_eq!(
             tx.db
                 .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
-            7
+            CATALOG_EPOCH
         );
         Ok(())
     })?;
     drop(c);
     let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch("CREATE TABLE future(id); PRAGMA user_version=8;")?;
+    db.execute_batch("CREATE TABLE future(id); PRAGMA user_version=9;")?;
     drop(db);
     assert!(matches!(
         Catalog::open(&root.0),
@@ -537,5 +537,116 @@ fn distinct_instant_bits_remain_distinct_across_a_rebuild() -> Test {
         );
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn analysis_jobs_and_revisions_rollback_together() -> Test {
+    let c = Catalog::open_temp()?;
+    let mut a = asset(Provider::Immich, 1);
+    let scope=c.write(|tx|{
+ tx.db.execute_batch("INSERT INTO models VALUES('m','{}',NULL,1); INSERT INTO generations VALUES(1,'m','{}',1,'ready',NULL);")?;
+ let scope=tx.scope(a.key.provider,&a.key.scope)?;
+ let scan=tx.begin_scan(scope)?;
+ tx.scan_batch(scan,std::slice::from_ref(&a),&[])?;
+ tx.finish_scan(scan,&ScanEnd::Full{access:ScanAccess::Full,scanned_at:1.,token:None})?;
+ Ok(scope)
+ })?.value;
+    a.revision = "2".into();
+    c.fail_commit(1, CommitError::Rejected(StoreError::Storage))?;
+    assert!(
+        c.write(|tx| tx.upsert_assets(scope, std::slice::from_ref(&a), Upsert::Verified))
+            .is_err()
+    );
+    c.read(|tx| {
+        assert_eq!(tx.asset(&a.key)?.ok_or(StoreError::Invalid)?.revision, "1");
+        assert_eq!(
+            tx.db
+                .query_row("SELECT count(*) FROM jobs", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    })?;
+    c.write(|tx| tx.upsert_assets(scope, std::slice::from_ref(&a), Upsert::Verified))?;
+    c.read(|tx| {
+        assert_eq!(
+            tx.db
+                .query_row("SELECT state FROM jobs WHERE revision='1'", [], |r| r
+                    .get::<_, String>(0))?,
+            "obsolete"
+        );
+        assert_eq!(
+            tx.db
+                .query_row("SELECT state FROM jobs WHERE revision='2'", [], |r| r
+                    .get::<_, String>(0))?,
+            "awaiting"
+        );
+        assert_eq!(
+            tx.db.query_row("SELECT state FROM generations", [], |r| r
+                .get::<_, String>(0))?,
+            "building"
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+#[test]
+fn opening_forgets_preview_and_selection_but_keeps_albums_trash_and_settings() -> Test {
+    let root = fixture::Temp::new()?;
+    let c = Catalog::open(&root.0)?;
+    let mut a = asset(Provider::Apple, 1);
+    a.resources[0].sha1 = Some("a".repeat(40));
+    let mut b = asset(Provider::Immich, 2);
+    b.resources[0].sha1 = Some("a".repeat(40));
+    b.captured_at = Some(9.);
+    let (scope, album) = c
+        .write(|tx| {
+            tx.set_apple_gate(true)?;
+            put(tx, &a)?;
+            put(tx, &b)?;
+            let scope = tx.scope(a.key.provider, &a.key.scope)?;
+            tx.put_album_scope(scope, ScanAccess::Full, &vec!["collection"])?;
+            let album = tx.put_album(scope, "album", 0, "title", &"body")?;
+            tx.put_members(album, 0, &["one".into(), "two".into()])?;
+            tx.put_trash(scope, "item", 0, &"trashed")?;
+            tx.put_kv("setting", &true, None)?;
+            Ok((scope, album))
+        })?
+        .value;
+    c.write(|tx| {
+        let pk = tx.read().asset_pk(&b.key)?;
+        tx.prefer_preview(pk)?;
+        tx.grant_presentation(pk, true)?;
+        tx.select(pk)?;
+        tx.select(tx.read().asset_pk(&a.key)?)?;
+        Ok(())
+    })?;
+    c.read(|tx| {
+        assert!(
+            tx.db
+                .query_row("SELECT sort_instant=9 FROM photo", [], |r| r
+                    .get::<_, bool>(0))?
+        );
+        assert_eq!(
+            tx.db
+                .query_row("SELECT count(*) FROM selection", [], |r| r.get::<_, i64>(0))?,
+            2
+        );
+        Ok(())
+    })?;
+    drop(c);
+    let c = Catalog::open(&root.0)?;
+    c.read(|tx|{
+ assert!(tx.db.query_row("SELECT sort_instant=1 AND NOT EXISTS(SELECT 1 FROM selection) AND NOT EXISTS(SELECT 1 FROM preview_preference) AND NOT EXISTS(SELECT 1 FROM presentation_grant) FROM photo",[],|r|r.get::<_,bool>(0))?);
+ assert_eq!(tx.album::<String>(scope,"album")?,"body");
+ assert_eq!(tx.members(album,0)?,["one","two"]);
+ assert_eq!(tx.trash_page::<String>(scope,0)?,["trashed"]);
+ assert!(tx.kv::<bool>("setting")?.ok_or(StoreError::Invalid)?.value);
+ Ok(())
+ })?;
+    assert_eq!(
+        c.write(|tx| tx.put_kv("setting", &false, None)).err(),
+        Some(CommitError::Rejected(StoreError::Stale))
+    );
     Ok(())
 }
