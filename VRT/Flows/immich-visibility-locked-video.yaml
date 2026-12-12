@@ -1,0 +1,71 @@
+context: immich-visibility-locked-video
+title: A locked video returned to the timeline from the records
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-visibility-fixture, --selected-video-source, --initially-locked]}
+states:
+  gallery:
+    title: Gallery with the video locked
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: visibilityFixtureSource, label: source=locked}
+  confirmation:
+    title: Timeline confirmation for the locked video
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: immichVisibilityConfirmationTitle, label: タイムラインへ変更しますか？}
+        - {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}
+  observed:
+    title: Locked history after the timeline change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, label: "最後に確認した表示先: タイムライン"}
+        - {role: staticText, label: 現在表示できる写真はありません。}
+  gallery-end:
+    title: Gallery with the video on the timeline
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: visibilityFixtureSource, label: source=timeline}
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=1}
+        - {role: staticText, id: visibilityFixtureKind, label: kind=VIDEO}
+      none:
+        - {role: button, id: closeImmichLocked}
+transitions:
+  - from: gallery
+    to: confirmation
+    name: Sign in from the records and choose Timeline
+    do:
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のロック写真}}
+      - {type: {role: textField, id: immichLockedEmail}, text: fixture@example.invalid}
+      - {type: {role: secureTextField, id: immichLockedPassword}, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
+      - {type: {role: secureTextField, id: immichLockedPIN}, text: "135790", secure: true}
+      - wait: {role: button, id: openImmichLocked}
+        expect: [{role: button, id: openImmichLocked, enabled: true}]
+      - {tap: {role: button, id: openImmichLocked, enabled: true}}
+      - {tap: {role: button, id: showImmichTimeline-33333333-3333-4333-8333-333333333333}}
+      - {wait: {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}}
+      - wait: {role: button, id: confirmImmichVisibility, enabled: true}
+        expect:
+          - {role: staticText, id: immichVisibilityConfirmationTitle, label: タイムラインへ変更しますか？}
+          - {role: staticText, id: immichVisibilityDisclosure, label: {contains: 自動で戻りません}}
+          - {role: button, id: confirmImmichVisibility, label: タイムラインへ変更}
+        forbid: [{role: staticText, id: immichVisibilityContinuingAccess}]
+  - from: confirmation
+    to: observed
+    name: Confirm the timeline change
+    do:
+      - {tap: {role: button, id: confirmImmichVisibility}}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+  - from: observed
+    to: gallery-end
+    name: Close the locked history
+    do: [{tap: {role: button, id: closeImmichLocked}}]
