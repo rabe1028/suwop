@@ -15,14 +15,14 @@ pub(super) struct Shell<'a> {
     pub prepares: usize,
     pub publications: usize,
     releases: usize,
-    journal: Value,
+    journal: crate::LiveJournal,
 }
 impl<'a> Shell<'a> {
     pub fn new(
         agent: &'a ureq::Agent,
         fixture: &'a Fixture,
         directory: &'a Path,
-        journal: Value,
+        journal: crate::LiveJournal,
     ) -> Self {
         Self {
             agent,
@@ -128,7 +128,8 @@ impl<'a> Shell<'a> {
         assert!(self.stages.iter().all(|p| !p.exists()));
     }
     pub fn save(&self, label: &str) -> Result<(), String> {
-        let evidence = json!({"label":label,"trace":self.trace,"roles":self.roles,"receivedBytes":self.received,"prepareMocks":self.prepares,"publicationMocks":self.publications,"releaseMocks":self.releases,"journal":self.journal,"forbiddenEffects":self.forbidden,"independentFacts":self.expected,"nativeBoundary":"synthetic storage/prepare/publication/JOIN; no PhotoKit or native capacity claim"});
+        assert_eq!(self.journal.commits(), 0);
+        let evidence = json!({"label":label,"trace":self.trace,"roles":self.roles,"receivedBytes":self.received,"prepareMocks":self.prepares,"publicationMocks":self.publications,"releaseMocks":self.releases,"journal":self.journal.raw()?,"forbiddenEffects":self.forbidden,"independentFacts":self.expected,"nativeBoundary":"synthetic storage/prepare/publication/JOIN; no PhotoKit or native capacity claim"});
         std::fs::write(
             self.directory.join(format!("{label}.json")),
             serde_json::to_vec_pretty(&evidence).map_err(|_| "pair evidence encode")?,

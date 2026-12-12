@@ -1,5 +1,5 @@
 //! Explicit product paired-placement events against isolated, generated provider fixtures.
-//! Actual HTTP/graph/album/full-original evidence; native prompt/JOIN and journal CAS are fixture adapters.
+//! Actual HTTP/graph/album/full-original evidence; native prompt/JOIN are fixture adapters.
 use super::*;
 use crux_core::Core;
 use selected_recovery::Fixture;
@@ -75,7 +75,7 @@ fn real_paired_visibility_lock_restore_preserves_graph_and_originals() -> Result
     write(
         &root,
         "product-trace.json",
-        &json!({"puts":host.puts,"trace":host.trace,"journal":host.raw()?,"nativeBoundary":"synthetic confirmation/JOIN and file CAS; actual provider HTTP, metadata, albums and full original SHA256"}),
+        &json!({"puts":host.puts,"trace":host.trace,"journal":host.raw()?,"nativeBoundary":"synthetic confirmation/JOIN; actual provider HTTP, metadata, albums and full original SHA256"}),
     )?;
     host.run(&core, Event::CloseImmichLocked)?;
     fixture.close(&agent)
@@ -147,7 +147,7 @@ fn old_server_read(
     let historical =
         serde_json::to_value(&state.immich_live_operations).map_err(|_| "historical encode")?;
     let core = crate::seeded_core(TestLibrary {
-        state: state.clone(),
+        state,
         model: suwop_core::app::Model {
             session: Some(fixture.elevated.ordinary.clone()),
             ready: true,
@@ -155,7 +155,7 @@ fn old_server_read(
         },
     });
     assert!(core.view().immich_locked_view.grant_id.is_none());
-    let mut read = PairShell::new(agent, fixture, root, &state)?;
+    let mut read = PairShell::new(agent, fixture, root, core.journal.clone());
     read.run(
         &core,
         Event::RefreshOrdinaryLivePairs {
@@ -423,15 +423,8 @@ fn loss_restart_inspect(
         &serde_json::to_value(&durable).map_err(|_| "lost journal evidence")?,
     )?;
     host.run(core, Event::CloseImmichLocked)?;
-    let restarted = crate::seeded_core(TestLibrary {
-        state: durable.clone(),
-        model: suwop_core::app::Model {
-            session: Some(fixture.elevated.ordinary.clone()),
-            ready: true,
-            ..suwop_core::app::Model::default()
-        },
-    });
-    let mut fresh = PairShell::new(agent, fixture, root, &durable)?;
+    let restarted = host.journal.restart(&fixture.elevated.ordinary, true);
+    let mut fresh = PairShell::new(agent, fixture, root, restarted.journal.clone());
     authenticate(&mut fresh, &restarted, fixture)?;
     assert!(
         fresh.puts.is_empty(),
@@ -488,7 +481,7 @@ fn start<'a>(
     agent: &'a ureq::Agent,
     fixture: &'a Fixture,
     root: &'a Path,
-) -> Result<(Core<TestApp>, PairShell<'a>), String> {
+) -> Result<(crate::LiveCore, PairShell<'a>), String> {
     let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         connection: Some(ConnectionSettings {
@@ -508,14 +501,14 @@ fn start<'a>(
         ..CatalogFixture::default()
     };
     let core = crate::seeded_core(TestLibrary {
-        state: state.clone(),
+        state,
         model: suwop_core::app::Model {
             session: Some(fixture.elevated.ordinary.clone()),
             ready: true,
             ..suwop_core::app::Model::default()
         },
     });
-    let mut host = PairShell::new(agent, fixture, root, &state)?;
+    let mut host = PairShell::new(agent, fixture, root, core.journal.clone());
     authenticate(&mut host, &core, fixture)?;
     host.trace.clear();
     Ok((core, host))

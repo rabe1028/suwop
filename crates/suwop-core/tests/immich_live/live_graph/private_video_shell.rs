@@ -27,7 +27,7 @@ pub(super) struct Shell<'a> {
     pub trace: Vec<String>,
     pub released: Vec<String>,
     pub absent_size: bool,
-    raw: Value,
+    pub journal: crate::LiveJournal,
     leases: BTreeMap<String, Lease>,
 }
 impl<'a> Shell<'a> {
@@ -35,7 +35,7 @@ impl<'a> Shell<'a> {
         agent: &'a ureq::Agent,
         fixture: &'a Fixture,
         directory: &'a Path,
-        raw: Value,
+        journal: crate::LiveJournal,
     ) -> Self {
         Self {
             agent,
@@ -47,15 +47,9 @@ impl<'a> Shell<'a> {
             trace: vec![],
             released: vec![],
             absent_size: false,
-            raw,
+            journal,
             leases: BTreeMap::new(),
         }
-    }
-    pub fn raw(&self) -> &Value {
-        &self.raw
-    }
-    pub fn replace_raw(&mut self, raw: Value) {
-        self.raw = raw;
     }
     pub fn stage_count(&self) -> usize {
         self.leases.len()

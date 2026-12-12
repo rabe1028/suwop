@@ -2,7 +2,7 @@
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{TestApp, TestLibrary},
+    app::TestApp,
     domain::{AssetKey, Provider},
     immich_locked::Secret,
     protection::ProtectionScenePhase,
@@ -54,11 +54,11 @@ fn real_private_video_originals_are_pin_bound_read_only_and_cleanup_drift() -> R
         let request = id(20 + u32::try_from(index).map_err(|_| "video index")?);
         positive(&mut host, &core, selected, &grant, &request)?;
         deny_ordinary(&mut host, &core, selected, &journal)?;
-        assert_eq!(host.raw(), &journal);
+        assert_eq!(&host.journal.raw()?, &journal);
         close(&mut host, &core)?;
         assert_eq!(host.stage_count(), 0);
-        assert_eq!(host.raw(), &journal);
-        write_json(&directory.join("journal-after.json"), host.raw())?;
+        assert_eq!(&host.journal.raw()?, &journal);
+        write_json(&directory.join("journal-after.json"), &host.journal.raw()?)?;
     }
     let after = fixture.observe(&agent, &root, "observer-after-positive")?;
     assert_eq!(baseline, after);
@@ -94,37 +94,22 @@ fn start<'a>(
     agent: &'a ureq::Agent,
     fixture: &'a Fixture,
     directory: &'a Path,
-) -> Result<(Core<TestApp>, Shell<'a>, Value), String> {
+) -> Result<(crate::LiveCore, Shell<'a>, Value), String> {
     let session = &fixture.elevated.ordinary;
     let raw = selected_recovery::legacy(&fixture.key(&fixture.parent), session, "applied")?;
-    let core = Core::new_with(
-        TestApp,
-        TestLibrary {
-            state: suwop_core::app::CatalogFixture::default(),
-            model: suwop_core::app::Model {
-                session: Some(session.clone()),
-                ..suwop_core::app::Model::default()
-            },
+    let core = selected_recovery::seeded_history(session, &raw)?;
+    let mut host = Shell::new(agent, fixture, directory, core.journal.clone());
+    host.run(
+        &core,
+        Event::Initialize {
+            scope: "apple".into(),
         },
+    )?;
+    let journal = host.journal.raw()?;
+    assert_eq!(
+        journal["immichVisibilityOperations"],
+        raw["immichVisibilityOperations"]
     );
-    let mut host = Shell::new(agent, fixture, directory, raw);
-    host.run(
-        &core,
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-    )?;
-    let mut migrated = host.raw().clone();
-    assert_eq!(migrated["schemaVersion"], 12);
-    selected_recovery::register_connection(&mut migrated, session);
-    host.replace_raw(migrated);
-    host.run(
-        &core,
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-    )?;
-    let journal = host.raw().clone();
     write_json(&directory.join("journal-before.json"), &journal)?;
     Ok((core, host, journal))
 }
@@ -237,7 +222,7 @@ fn synthetic_absence(agent: &ureq::Agent, fixture: &Fixture, root: &Path) -> Res
     let grant = id(30);
     authenticate(&mut host, &core, &grant)?;
     positive(&mut host, &core, &fixture.video, &grant, &id(31))?;
-    assert_eq!(host.raw(), &journal);
+    assert_eq!(&host.journal.raw()?, &journal);
     close(&mut host, &core)?;
     write_json(
         &directory.join("scope.json"),
@@ -274,7 +259,7 @@ fn deny_ordinary(
             effect.as_str(),
             "release-video" | "cleanup-or-timer" | "POST auth/session/lock" | "POST auth/logout"
         )));
-        assert_eq!(host.raw(), journal);
+        assert_eq!(&host.journal.raw()?, journal);
         assert!(core.view().immich_locked_view.video.is_none());
         assert_eq!(host.stage_count(), 0);
         write_json(

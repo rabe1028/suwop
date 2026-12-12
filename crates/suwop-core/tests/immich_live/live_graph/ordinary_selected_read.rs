@@ -3,7 +3,7 @@ use super::selected_recovery::Fixture;
 use super::*;
 use crux_core::Core;
 use suwop_core::{
-    app::{TestApp, TestLibrary},
+    app::TestApp,
     domain::{AssetKey, Provider},
     immich_locked::Secret,
     ordinary_selected::OrdinarySelectedImageKind as Kind,
@@ -47,21 +47,11 @@ fn exercise(
     visibility: &str,
 ) -> Result<(), String> {
     let session = &fixture.elevated.ordinary;
-    let core = Core::new_with(
-        TestApp,
-        TestLibrary {
-            state: suwop_core::app::CatalogFixture::default(),
-            model: suwop_core::app::Model {
-                session: Some(session.clone()),
-                ..suwop_core::app::Model::default()
-            },
-        },
-    );
     let raw = super::selected_recovery::legacy(&fixture.key(), session, outcome)?;
-    let mut host = Shell::new(agent, directory, fixture, &raw)?;
+    let core = super::selected_recovery::seeded_history(session, &raw)?;
+    let mut host = Shell::new(agent, directory, fixture, core.journal.clone());
     acquire_locked_observation(&mut host, &core, fixture)?;
     let locked = host.raw()?;
-    assert_eq!(locked["schemaVersion"], 12);
     assert_eq!(locked["immichVisibilityOperations"][0]["outcome"], outcome);
     let mut old_fields = locked["immichVisibilityOperations"][0].clone();
     old_fields
@@ -86,6 +76,7 @@ fn exercise(
         (Kind::Preview, "44444444-4444-4444-8444-444444444444"),
     ] {
         host.trace.clear();
+        let commits = host.journal.commits();
         host.run(&core, image(&fixture.key(), kind, id))?;
         assert!(
             core.view()
@@ -95,7 +86,7 @@ fn exercise(
         );
         host.assert_approved(&core, id)?;
         assert!(host.trace.iter().any(|s| s == "publish-staged"));
-        assert!(!host.trace.iter().any(|s| s == "persist"));
+        assert_eq!(host.journal.commits(), commits);
         assert_journals(&locked, &host.raw()?);
         write(
             directory,
@@ -140,15 +131,6 @@ fn acquire_locked_observation(
             scope: "apple".into(),
         },
     )?;
-    let mut registered = host.raw()?;
-    super::selected_recovery::register_connection(&mut registered, &fixture.elevated.ordinary);
-    host.save(&registered)?;
-    host.run(
-        core,
-        Event::Initialize {
-            scope: "apple".into(),
-        },
-    )?;
     host.phase = Phase::Authenticate;
     host.run(
         core,
@@ -169,6 +151,7 @@ fn acquire_locked_observation(
         },
     )?;
     host.phase = Phase::Inspect;
+    let commits = host.journal.commits();
     host.trace.clear();
     host.run(
         core,
@@ -186,13 +169,9 @@ fn acquire_locked_observation(
         .collect::<Vec<_>>();
     assert_eq!(
         measured,
-        [
-            "GET auth/status",
-            "GET selected-detail",
-            "GET auth/status",
-            "persist"
-        ]
+        ["GET auth/status", "GET selected-detail", "GET auth/status"]
     );
+    assert_eq!(host.journal.commits(), commits + 1);
     let raw = host.raw()?;
     assert_eq!(
         raw["immichVisibilityOperations"][0]["selectedObservation"]["visibility"],
@@ -345,16 +324,7 @@ fn fixture_visibility(agent: &ureq::Agent, fixture: &Fixture) -> Result<String, 
         .ok_or("external visibility missing".into())
 }
 fn reload(host: &mut Shell<'_>, session: &Session, locked: &Value) -> Result<(), String> {
-    let core = Core::new_with(
-        TestApp,
-        TestLibrary {
-            state: suwop_core::app::CatalogFixture::default(),
-            model: suwop_core::app::Model {
-                session: Some(session.clone()),
-                ..suwop_core::app::Model::default()
-            },
-        },
-    );
+    let core = host.journal.restart(session, false);
     host.phase = Phase::Initialize;
     host.run(
         &core,

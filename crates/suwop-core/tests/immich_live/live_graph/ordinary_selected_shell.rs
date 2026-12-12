@@ -22,6 +22,7 @@ pub(super) struct Shell<'a> {
     directory: &'a Path,
     session: &'a Session,
     fixture: &'a Fixture,
+    pub journal: crate::LiveJournal,
     pub phase: Phase,
     pub trace: Vec<String>,
     pub pending: Vec<Effect>,
@@ -33,9 +34,10 @@ impl<'a> Shell<'a> {
         agent: &'a ureq::Agent,
         directory: &'a Path,
         fixture: &'a Fixture,
-        raw: &Value,
-    ) -> Result<Self, String> {
-        let shell = Self {
+        journal: crate::LiveJournal,
+    ) -> Self {
+        Self {
+            journal,
             agent,
             directory,
             session: &fixture.elevated.ordinary,
@@ -45,25 +47,10 @@ impl<'a> Shell<'a> {
             pending: vec![],
             released: vec![],
             stages: BTreeMap::new(),
-        };
-        shell.save(raw)?;
-        Ok(shell)
-    }
-    pub fn save(&self, value: &Value) -> Result<(), String> {
-        let path = self.directory.join("journal.tmp");
-        std::fs::write(
-            &path,
-            serde_json::to_vec(value).map_err(|_| "journal encode")?,
-        )
-        .map_err(|_| "journal write")?;
-        std::fs::rename(path, self.directory.join("journal.json"))
-            .map_err(|_| "journal rename".into())
+        }
     }
     pub fn raw(&self) -> Result<Value, String> {
-        serde_json::from_slice(
-            &std::fs::read(self.directory.join("journal.json")).map_err(|_| "journal read")?,
-        )
-        .map_err(|_| "journal decode".into())
+        self.journal.raw()
     }
     pub fn start(&mut self, core: &Core<TestApp>, event: Event) {
         assert!(self.pending.is_empty());
@@ -144,6 +131,7 @@ impl<'a> Shell<'a> {
         let selected = format!("assets/{}", self.fixture.parent);
         let other = format!("assets/{}", self.fixture.other);
         if self.phase == Phase::Inspect {
+            assert_eq!(self.journal.commits(), 0);
             assert_eq!(request.method, "GET");
             assert!(
                 request

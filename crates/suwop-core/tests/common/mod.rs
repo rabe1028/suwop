@@ -60,3 +60,19 @@ impl ImmichEditFixture for ImageTransform {
         Ok(actions)
     }
 }
+
+pub(super) fn read_journals(
+    c: &suwop_catalog::Catalog,
+    s: &mut suwop_core::app::CatalogFixture,
+) -> Result<(), suwop_catalog::StoreError> {
+    c.read(|tx|{
+        for snapshot in &mut s.snapshots{
+            for a in &mut snapshot.assets{
+                if let Some(current)=tx.asset(&a.key)?{*a=current;}
+            }
+        }
+        macro_rules! read{($($field:ident),*)=>{$(s.$field=tx.journal_page(None,512)?.into_iter().map(|(_,row)|row.value).collect();)*}}
+        read!(protected_entries,apple_visibility_operations,immich_visibility_operations,immich_live_operations,immich_live_unstarted_closures,upload_intents,pending_uploads,pending_edit_pastes,amazon_uploads,metadata_operations,external_imports,pending_trash,pending_apple_trash);
+        Ok(())
+    })
+}

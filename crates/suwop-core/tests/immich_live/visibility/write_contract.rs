@@ -37,10 +37,9 @@ fn real_exact_release_native_image_write_gate_preserves_related_resources() -> R
     let core = live_locked_core(session.clone());
     let mut shell = LiveVisibilityShell {
         agent: &agent,
-        directory: &root,
+        journal: core.journal.clone(),
         writes: 0,
         confirmations: 0,
-        persists: 0,
         elevated_memberships: vec![],
         fresh_observations: vec![],
         fact_requests: BTreeMap::new(),
@@ -112,7 +111,7 @@ fn accepted(
         ),
     )?;
     assert_eq!(shell.writes, 1);
-    let operations = journal(root)?.immich_visibility_operations;
+    let operations = shell.journal.read()?.immich_visibility_operations;
     assert_eq!(operations.len(), 1);
     assert_eq!(operations[0].key, *key);
     assert_eq!(
@@ -121,7 +120,7 @@ fn accepted(
     );
     std::fs::write(
         root.join("product-journal-result.json"),
-        serde_json::to_vec_pretty(&journal(root)?.immich_visibility_operations)
+        serde_json::to_vec_pretty(&shell.journal.read()?.immich_visibility_operations)
             .map_err(|_| "CID journal encode")?,
     )
     .map_err(|_| "CID journal evidence")?;
@@ -143,7 +142,9 @@ fn accepted(
     assert_eq!(shell.writes, 2);
     assert_eq!(shell.confirmations, 2);
     assert!(
-        journal(root)?
+        shell
+            .journal
+            .read()?
             .immich_visibility_operations
             .iter()
             .all(|o| o.outcome == suwop_core::apple_visibility::VisibilityOutcome::Applied)
@@ -177,8 +178,8 @@ fn denied(
         core.view().immich_locked_view.grant_id.as_deref(),
         Some(GRANT)
     );
-    let before = serde_json::to_value(journal(root)?).map_err(|_| "before encode")?;
-    let persists = shell.persists;
+    let before = serde_json::to_value(shell.journal.read()?).map_err(|_| "before encode")?;
+    let persists = shell.journal.commits();
     shell.drain(
         core,
         core.process_event(prepare(
@@ -188,16 +189,22 @@ fn denied(
             GRANT,
         )),
     )?;
-    assert_eq!(shell.persists, persists);
+    assert_eq!(shell.journal.commits(), persists);
     assert_eq!(shell.confirmations, 0);
     assert_eq!(shell.writes, 0);
     assert_eq!(
-        serde_json::to_value(journal(root)?).map_err(|_| "after encode")?,
+        serde_json::to_value(shell.journal.read()?).map_err(|_| "after encode")?,
         before
     );
-    assert!(journal(root)?.immich_visibility_operations.is_empty());
+    assert!(
+        shell
+            .journal
+            .read()?
+            .immich_visibility_operations
+            .is_empty()
+    );
     std::fs::write(root.join("old-version-write-denial.json"), serde_json::to_vec_pretty(&json!({
-        "confirmedVersion":"3.2.4", "confirmations":shell.confirmations, "persistsDuringPrepare":shell.persists-persists,
+        "confirmedVersion":"3.2.4", "confirmations":shell.confirmations, "persistsDuringPrepare":shell.journal.commits()-persists,
         "providerPUTs":shell.writes, "journalUnchanged":true, "dedicatedReadGrantPresent":true
     })).map_err(|_| "denial evidence encode")?).map_err(|_| "denial evidence write")?;
     let access_key = share_key

@@ -2,10 +2,9 @@
 //! staged-file inspection and local storage are fixture adapters; no live user
 //! library, system picker, or `PhotoKit` service is called by this test.
 use super::*;
-use crux_core::Core;
 use sha2::{Digest, Sha256};
 use suwop_core::{
-    app::{TestApp, TestLibrary},
+    app::TestLibrary,
     external_import::{ImportItem, ImportMetadata, ImportPhase, StagedResource},
 };
 
@@ -25,11 +24,11 @@ pub(super) async fn exercise(
             schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
             ..CatalogFixture::default()
         };
-        let core = fixture_core(state.clone(), session);
+        let core = fixture_core(state, session);
         let mut host = Host {
             ctx,
             root: root.clone(),
-            state,
+            journal: core.journal.clone(),
             mutations: vec![],
             lose_upload: false,
             observations: BTreeMap::new(),
@@ -52,19 +51,16 @@ pub(super) async fn exercise(
             }
             Box::pin(reconcile_freshness_refusal(&mut host, session)).await?;
         }
-        let record = host
-            .state
-            .external_imports
-            .last()
-            .ok_or("missing import journal")?
-            .clone();
+        let record = host.last_import()?;
+        assert_eq!(record.id, item.id);
         assert_eq!(record.phase, ImportPhase::Verified);
         assert_eq!(record.created, Some(true));
-        let originals =
+        let (originals, snapshot) =
             snapshot_created_import(&mut host, session, &record.destination_keys).await?;
-        // Fresh process, same durable journal. Same-byte external re-import on
-        // a single image is AlreadyPresent; it must not update existing metadata.
-        let restarted = fixture_core(host.state.clone(), session);
+        // Same-byte re-import must leave existing metadata unchanged.
+        let restarted = host
+            .journal
+            .resume(session, true, std::slice::from_ref(&snapshot));
         host.mutations.clear();
         host.drive(
             &restarted,
@@ -79,11 +75,8 @@ pub(super) async fn exercise(
             },
         )
         .await?;
-        let last = host
-            .state
-            .external_imports
-            .last()
-            .ok_or("reimport journal")?;
+        let last = host.last_import()?;
+        assert_eq!(last.id, format!("reimport-{case}"));
         if item.resources.len() == 1 {
             assert!(restarted.view().error.is_none());
             assert_eq!(last.phase, ImportPhase::AlreadyPresent);
@@ -103,6 +96,7 @@ pub(super) async fn exercise(
                 &mut host,
                 session,
                 &record.destination_keys,
+                &snapshot,
             ))
             .await?;
         }
@@ -115,7 +109,7 @@ async fn snapshot_created_import(
     host: &mut Host<'_>,
     session: &Session,
     keys: &[AssetKey],
-) -> Result<Vec<suwop_core::immich::Asset>, String> {
+) -> Result<(Vec<suwop_core::immich::Asset>, LibrarySnapshot), String> {
     let mut originals = vec![];
     let mut snapshot = vec![];
     for key in keys {
@@ -124,11 +118,15 @@ async fn snapshot_created_import(
         snapshot.push(asset.record(&session.scope, None, Some(&files)));
         originals.push(asset);
     }
-    host.state.snapshots = vec![LibrarySnapshot {
+    let snapshot = LibrarySnapshot {
         assets: snapshot,
         ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), 1_760_000_000.0)
-    }];
-    Ok(originals)
+    };
+    host.journal
+        .catalog
+        .write(|tx| tx.fixture_snapshot(&snapshot))
+        .map_err(|e| e.to_string())?;
+    Ok((originals, snapshot))
 }
 
 // Server extraction jobs may finish after a successful create/readback. Capture
@@ -165,10 +163,13 @@ async fn verify_duplicate_existing(
     host: &mut Host<'_>,
     session: &Session,
     keys: &[AssetKey],
+    snapshot: &LibrarySnapshot,
 ) -> Result<(), String> {
     // Actual Duplicate event must classify the dedup answer as existing,
     // not a new independent copy. The source remains unchanged.
-    let restarted = fixture_core(host.state.clone(), session);
+    let restarted = host
+        .journal
+        .resume(session, true, std::slice::from_ref(snapshot));
     host.mutations.clear();
     host.drive(
         &restarted,
@@ -186,25 +187,13 @@ async fn verify_duplicate_existing(
         "{:?}",
         restarted.view().error
     );
-    assert_eq!(
-        host.state
-            .external_imports
-            .last()
-            .ok_or("duplicate journal")?
-            .phase,
-        ImportPhase::AlreadyPresent
-    );
+    assert_eq!(host.last_import()?.phase, ImportPhase::AlreadyPresent);
     assert!(host.mutations.iter().all(|(method, _)| method != "PUT"));
     Ok(())
 }
 
 async fn reconcile_freshness_refusal(host: &mut Host<'_>, session: &Session) -> Result<(), String> {
-    let record = host
-        .state
-        .external_imports
-        .last()
-        .ok_or("freshness journal missing")?
-        .clone();
+    let record = host.last_import()?;
     assert_eq!(record.phase, ImportPhase::Uncertain);
     assert_eq!(record.created, Some(true));
     assert_ne!(
@@ -212,11 +201,7 @@ async fn reconcile_freshness_refusal(host: &mut Host<'_>, session: &Session) -> 
         [] as [suwop_core::domain::AssetKey; 0]
     );
     let writes = host.mutations.clone();
-    let disk: CatalogFixture = serde_json::from_slice(
-        &std::fs::read(host.root.join("journal.json")).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let restarted = fixture_core(disk, session);
+    let restarted = host.journal.restart(session, true);
     for _ in 0..5 {
         let _: Value =
             suwop_core::app::io(host.ctx, ShellOperation::Wait { milliseconds: 1000 }).await?;
@@ -232,14 +217,7 @@ async fn reconcile_freshness_refusal(host: &mut Host<'_>, session: &Session) -> 
             "read-only recovery must never repeat upload or metadata writes"
         );
         if restarted.view().error.is_none() {
-            assert_eq!(
-                host.state
-                    .external_imports
-                    .last()
-                    .ok_or("reconciled journal missing")?
-                    .phase,
-                ImportPhase::Verified
-            );
+            assert_eq!(host.last_import()?.phase, ImportPhase::Verified);
             host.diagnostics.push(
                 "freshness refusal recovered read-only after restart; no writes replayed".into(),
             );
@@ -262,11 +240,11 @@ async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         ..CatalogFixture::default()
     };
-    let core = fixture_core(state.clone(), session);
+    let core = fixture_core(state, session);
     let mut host = Host {
         ctx,
         root: root.into(),
-        state,
+        journal: core.journal.clone(),
         mutations: vec![],
         lose_upload: true,
         observations: BTreeMap::new(),
@@ -284,43 +262,26 @@ async fn lost_response(ctx: &Context, session: &Session, root: &Path) -> Result<
     .await?;
     assert!(core.view().error.is_some());
     assert_eq!(host.mutations.len(), 1);
-    let saved = host
-        .state
-        .external_imports
-        .last()
-        .ok_or("lost response journal")?
-        .clone();
+    let saved = host.last_import()?;
     assert_eq!(saved.phase, ImportPhase::Uncertain);
     assert_eq!(
         saved.destination_keys,
         [] as [suwop_core::domain::AssetKey; 0]
     );
     assert_eq!(saved.created, None);
-    // A process restart reads the durable journal. No destination ID can be
-    // guessed from a checksum, and inspecting must never upload again.
-    let disk: CatalogFixture = serde_json::from_slice(
-        &std::fs::read(root.join("journal.json")).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let restarted = fixture_core(disk, session);
+    // A lost upload must not infer a destination or replay the write.
+    let restarted = host.journal.restart(session, true);
     host.mutations.clear();
     host.drive(&restarted, Event::InspectImport { id: saved.id })
         .await?;
     assert!(restarted.view().error.is_some());
     assert_eq!(host.mutations, [] as [(String, String); 0]);
-    assert_eq!(
-        host.state
-            .external_imports
-            .last()
-            .ok_or("unknown journal retained")?
-            .phase,
-        ImportPhase::Uncertain
-    );
+    assert_eq!(host.last_import()?.phase, ImportPhase::Uncertain);
     assert!(root.join("lost-response").is_file());
     Ok(())
 }
 
-fn fixture_core(state: CatalogFixture, session: &Session) -> Core<TestApp> {
+fn fixture_core(state: CatalogFixture, session: &Session) -> LiveCore {
     crate::seeded_core(TestLibrary {
         state,
         model: suwop_core::app::Model {
@@ -334,20 +295,36 @@ fn fixture_core(state: CatalogFixture, session: &Session) -> Core<TestApp> {
 struct Host<'a> {
     ctx: &'a Context,
     root: std::path::PathBuf,
-    state: CatalogFixture,
+    journal: LiveJournal,
     mutations: Vec<(String, String)>,
     lose_upload: bool,
     observations: BTreeMap<String, (String, String)>,
     diagnostics: Vec<String>,
 }
 impl Host<'_> {
-    async fn drive(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
+    fn last_import(&self) -> Result<suwop_core::external_import::ImportJournal, String> {
+        self.journal
+            .read()?
+            .external_imports
+            .pop()
+            .ok_or_else(|| "missing import journal".into())
+    }
+    async fn drive(&mut self, core: &LiveCore, event: Event) -> Result<(), String> {
+        let operation = match &event {
+            Event::ImportStaged { id, .. } | Event::Duplicate { id, .. } => Some(id.clone()),
+            _ => None,
+        };
         let mut pending = std::collections::VecDeque::from(core.process_event(event));
         let mut count = 0;
         while let Some(Effect::Io(mut request)) = pending.pop_front() {
             count += 1;
             if count > 1000 {
                 return Err("external import fixture effect budget".into());
+            }
+            if matches!(request.operation, ShellOperation::ImportHttp { .. }) {
+                let current = self.last_import()?;
+                assert_eq!(Some(&current.staging_operation), operation.as_ref());
+                assert_eq!(current.phase, ImportPhase::Submitting);
             }
             let result = self.respond(&request.operation).await;
             if result.is_err() {
@@ -430,12 +407,6 @@ impl Host<'_> {
     async fn respond(&mut self, operation: &ShellOperation) -> Result<Value, String> {
         match operation {
             ShellOperation::ImportHttp { request } => {
-                let current = self
-                    .state
-                    .external_imports
-                    .last()
-                    .ok_or("write without durable journal")?;
-                assert_eq!(current.phase, ImportPhase::Submitting);
                 self.mutations
                     .push((request.method.clone(), request.url.clone()));
                 let value: Value =

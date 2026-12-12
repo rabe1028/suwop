@@ -95,7 +95,7 @@ fn start<'a>(
     agent: &'a ureq::Agent,
     fixture: &'a Fixture,
     directory: &'a Path,
-) -> Result<(Core<TestApp>, Shell<'a>), String> {
+) -> Result<(crate::LiveCore, Shell<'a>), String> {
     let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         connection: Some(ConnectionSettings {
@@ -115,19 +115,14 @@ fn start<'a>(
         ..CatalogFixture::default()
     };
     let core = crate::seeded_core(TestLibrary {
-        state: state.clone(),
+        state,
         model: suwop_core::app::Model {
             session: Some(fixture.elevated.ordinary.clone()),
             ready: true,
             ..suwop_core::app::Model::default()
         },
     });
-    let mut host = Shell::new(
-        agent,
-        fixture,
-        directory,
-        serde_json::to_value(state).map_err(|_| "pair state")?,
-    );
+    let mut host = Shell::new(agent, fixture, directory, core.journal.clone());
     host.run(
         &core,
         Event::SceneChanged {

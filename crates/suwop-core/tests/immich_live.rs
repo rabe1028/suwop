@@ -1034,7 +1034,7 @@ fn real_dedicated_pin_session_locked_read_and_local_close() -> Result<(), String
     std::fs::remove_dir_all(directory).map_err(|e| e.to_string())?;
     Ok(())
 }
-fn live_locked_core(session: Session) -> crux_core::Core<suwop_core::app::TestApp> {
+fn live_locked_core(session: Session) -> LiveCore {
     use suwop_core::app::{ConnectionSettings, TestLibrary};
     let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
@@ -1327,13 +1327,87 @@ mod external_import;
 mod organization_people;
 
 #[expect(clippy::expect_used, reason = "catalog fixture")]
-fn seeded_core(
-    mut library: suwop_core::app::TestLibrary,
-) -> crux_core::Core<suwop_core::app::TestApp> {
+fn seeded_core(mut library: suwop_core::app::TestLibrary) -> LiveCore {
     let rows = std::mem::take(&mut library.state);
     rows.install(&library).expect("seed live catalog");
     for snapshot in &rows.snapshots {
         library.access.grant(snapshot);
     }
-    crux_core::Core::new_with(suwop_core::app::TestApp, library)
+    LiveCore::new(library)
+}
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+struct LiveCore {
+    core: crux_core::Core<suwop_core::app::TestApp>,
+    journal: LiveJournal,
+}
+impl std::ops::Deref for LiveCore {
+    type Target = crux_core::Core<suwop_core::app::TestApp>;
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+impl LiveCore {
+    fn new(library: suwop_core::app::TestLibrary) -> Self {
+        let catalog = library.catalog.clone();
+        let commits = Arc::new(AtomicUsize::new(0));
+        let count = commits.clone();
+        let weak = Arc::downgrade(&catalog);
+        suwop_catalog::fixture::on_journal_commit(move |c, _, _| {
+            if std::ptr::eq(c, weak.as_ptr()) {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        Self {
+            journal: LiveJournal { catalog, commits },
+            core: crux_core::Core::new_with(suwop_core::app::TestApp, library),
+        }
+    }
+}
+#[derive(Clone)]
+struct LiveJournal {
+    catalog: Arc<suwop_catalog::Catalog>,
+    commits: Arc<AtomicUsize>,
+}
+impl LiveJournal {
+    fn commits(&self) -> usize {
+        self.commits.load(Ordering::Relaxed)
+    }
+    fn read(&self) -> Result<CatalogFixture, String> {
+        let mut state = self
+            .catalog
+            .read(|tx| {
+                let mut state = tx.connections::<CatalogFixture>()?;
+                state.schema_version = suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION;
+                state.apple_scope = tx.kv::<String>("apple.scope")?.map_or_default(|r| r.value);
+                state.edit_clipboard = tx.kv("edit.clipboard")?.map(|r| r.value);
+                state.receipts = tx.recent_receipts(None, 512)?;
+                state.receipts.reverse();
+                Ok(state)
+            })
+            .map_err(|e| e.to_string())?;
+        common::read_journals(&self.catalog, &mut state).map_err(|e| e.to_string())?;
+        Ok(state)
+    }
+    fn raw(&self) -> Result<Value, String> {
+        serde_json::to_value(self.read()?).map_err(|_| "journal encode".into())
+    }
+    fn restart(&self, session: &Session, ready: bool) -> LiveCore {
+        self.resume(session, ready, &[])
+    }
+    fn resume(&self, session: &Session, ready: bool, grants: &[LibrarySnapshot]) -> LiveCore {
+        let mut library = suwop_core::app::TestLibrary::with_catalog(self.catalog.clone());
+        library.session = Some(session.clone());
+        library.ready = ready;
+        for snapshot in grants {
+            library.access.grant(snapshot);
+        }
+        LiveCore {
+            core: crux_core::Core::new_with(suwop_core::app::TestApp, library),
+            journal: self.clone(),
+        }
+    }
 }
