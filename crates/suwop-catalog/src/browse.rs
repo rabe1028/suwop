@@ -8,6 +8,7 @@ use std::fmt::Write;
 
 #[derive(Debug, Default)]
 pub struct Criteria {
+    pub album: Option<AlbumWindow>,
     pub apple_ok: bool,
     pub current: u64,
     pub full: u64,
@@ -24,6 +25,7 @@ pub struct Criteria {
 
 #[derive(Debug, Default, Clone)]
 pub struct Seek {
+    pub ordinal: Option<i64>,
     pub instant: Option<f64>,
     pub name: Option<String>,
     pub id: i64,
@@ -31,6 +33,7 @@ pub struct Seek {
 
 #[derive(Debug)]
 pub struct Tile {
+    pub candidate: Option<AssetKey>,
     pub key: AssetKey,
     pub revision: String,
     pub cursor: Seek,
@@ -53,6 +56,15 @@ impl crate::Catalog {
     }
 }
 impl WriteTx<'_> {
+    pub fn set_description(&mut self, key: &AssetKey, text: Option<&str>) -> Result<()> {
+        let pk = assets::lookup(self.db, key)?.ok_or(StoreError::Stale)?;
+        self.touch_old(pk)?;
+        self.db.execute(
+            "UPDATE asset SET description=? WHERE pk=?",
+            params![text, pk],
+        )?;
+        Ok(())
+    }
     fn timeline_zone(&mut self, zone: &str) -> Result<bool> {
         let tz: chrono_tz::Tz = zone.parse().map_err(|_| StoreError::Invalid)?;
         if crate::materialize::zone(self.db)? != tz {
@@ -111,6 +123,7 @@ pub struct Browse<'a> {
     flags: ScopeFlags,
     predicate: String,
     args: Vec<Value>,
+    scanning: bool,
 }
 impl ReadTx<'_> {
     pub fn access_masks(
@@ -193,7 +206,14 @@ impl ReadTx<'_> {
             }
             predicate.push(')');
         }
+        let scanning=!criteria.apple_ok && self.db.query_row("SELECT EXISTS(SELECT 1 FROM scan_seen x JOIN scope s ON s.id=x.scope_id WHERE s.provider=0)",[],|r|r.get::<_,bool>(0))?;
+        if scanning {
+            predicate = format!(
+                "(({predicate}) OR EXISTS(SELECT 1 FROM asset seen JOIN scan_seen x ON x.scope_id=seen.scope_id AND x.asset_pk=seen.pk JOIN scope ss ON ss.id=seen.scope_id WHERE seen.photo_id=photo.id AND ss.provider=0))"
+            );
+        }
         Ok(Browse {
+            scanning,
             tx: self,
             criteria,
             flags,
@@ -204,22 +224,102 @@ impl ReadTx<'_> {
 }
 impl Browse<'_> {
     pub fn counts(&self) -> Result<[u32; 5]> {
-        Ok(self.tx.db.query_row(
+        let mut counts: [u32; 5] = self.tx.db.query_row(
             "SELECT total,favorites,videos,live,raw FROM photo_stat WHERE gated=?",
             [!self.criteria.apple_ok],
             |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]),
-        )?)
+        )?;
+        if self.scanning {
+            let mut stmt=self.tx.db.prepare_cached("SELECT id,ungated_members,ungated_flags FROM photo WHERE EXISTS(SELECT 1 FROM asset a JOIN scan_seen x ON x.asset_pk=a.pk AND x.scope_id=a.scope_id JOIN scope s ON s.id=a.scope_id WHERE a.photo_id=photo.id AND s.provider=0)")?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let Some(p) = self.projected(r.get(0)?)? else {
+                    continue;
+                };
+                counts[0] += u32::from(r.get::<_, u32>(1)? == 0);
+                let old = r.get::<_, i64>(2)?;
+                for (i, bit) in [1, 2, 4, 8].into_iter().enumerate() {
+                    counts[i + 1] += u32::from(old & bit == 0 && p.flags & bit != 0);
+                }
+            }
+        }
+        Ok(counts)
+    }
+    fn projected(&self, id: i64) -> Result<Option<crate::materialize::Photo>> {
+        let db = self.tx.db;
+        let mut inv = crate::materialize::Inventory::default();
+        let mut stmt=db.prepare_cached("SELECT a.pk FROM asset a JOIN scope s ON s.id=a.scope_id WHERE a.photo_id=? AND a.eligible AND (s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk")?;
+        for pk in stmt.query_map([id], |r| r.get(0))? {
+            inv.add(db, pk?)?;
+        }
+        let members = std::mem::take(&mut inv.snapshots)
+            .into_values()
+            .flat_map(|s| s.assets)
+            .collect::<Vec<_>>();
+        if members.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(inv.photo(
+            &members,
+            false,
+            crate::materialize::zone(db)?,
+        )))
+    }
+    fn matches_scan(&self, id: i64, mask: i64) -> Result<bool> {
+        if !self.scanning || mask.cast_unsigned() & self.flags.providers[0] == 0 {
+            return Ok(true);
+        }
+        let Some(p) = self.projected(id)? else {
+            return Ok(false);
+        };
+        let c = &self.criteria;
+        if c.require != 0 && p.flags & i64::from(c.require) == 0
+            || p.flags & i64::from(c.exclude) != 0
+        {
+            return Ok(false);
+        }
+        if let Some(provider) = c.provider
+            && p.mask.cast_unsigned() & self.flags.providers[provider as usize] == 0
+        {
+            return Ok(false);
+        }
+        if let Some((provider, name)) = &c.destination
+            && !self
+                .tx
+                .photo_members(id, false)?
+                .iter()
+                .any(|m| m.asset.key.provider == *provider && m.asset.key.scope == *name)
+        {
+            return Ok(false);
+        }
+        Ok(c.tokens.iter().all(|v| p.text.contains(v)))
     }
 
     pub fn visit(
         &self,
         from: Option<&Seek>,
         inclusive: bool,
+        visit: impl FnMut(Option<i32>, Seek) -> bool,
+    ) -> Result<()> {
+        self.ordered(from, inclusive, false, visit)
+    }
+    pub fn ordered(
+        &self,
+        from: Option<&Seek>,
+        inclusive: bool,
+        reverse: bool,
         mut visit: impl FnMut(Option<i32>, Seek) -> bool,
     ) -> Result<()> {
         let c = &self.criteria;
-        let order = if c.descending { "DESC" } else { "ASC" };
-        let op = match (c.descending, inclusive) {
+        if let Some(AlbumWindow::Members(id)) = c.album {
+            return self.album_visit(id, from, inclusive, reverse, visit);
+        }
+        if matches!(c.album, Some(AlbumWindow::Empty)) {
+            return Ok(());
+        }
+        let desc = c.descending ^ reverse;
+        let order = if desc { "DESC" } else { "ASC" };
+        let op = match (desc, inclusive) {
             (true, true) => "<=",
             (true, false) => "<",
             (false, true) => ">=",
@@ -227,9 +327,10 @@ impl Browse<'_> {
         };
         let grouped = c.by_name && c.divisor > 0;
         let bucket = format!("coalesce(local_day/{},-2147483648)", c.divisor);
-        for dated in [true, false] {
+        for dated in [!reverse, reverse] {
             if c.by_name && !dated
-                || !c.by_name && dated && from.is_some_and(|s| s.instant.is_none())
+                || !c.by_name
+                    && from.is_some_and(|s| dated != s.instant.is_some() && dated != reverse)
             {
                 continue;
             }
@@ -244,7 +345,12 @@ impl Browse<'_> {
                 filter.push_str(" AND sort_instant IS NULL");
                 ("NULL,NULL,NULL", "id")
             };
-            if let Some(s) = from {
+            if let Some(s) = from.filter(|s| c.by_name || dated == s.instant.is_some()) {
+                let op = if matches!(c.album, Some(AlbumWindow::Candidates { .. })) {
+                    if desc { "<=" } else { ">=" }
+                } else {
+                    op
+                };
                 if grouped {
                     let _ = write!(
                         filter,
@@ -275,46 +381,108 @@ impl Browse<'_> {
             } else {
                 sort.replace(',', &format!(" {order},"))
             };
-            let sql = format!(
-                "SELECT {columns},id,scope_mask,presence_class FROM photo WHERE {filter} ORDER BY {sort} {order}"
-            );
-            let mut stmt = self.tx.db.prepare_cached(&sql)?;
-            let mut rows = stmt.query(params_from_iter(args))?;
-            while let Some(r) = rows.next()? {
-                if let Some(allowed) = &c.allowed {
-                    let p = classify(r.get(5)?, r.get(4)?, &self.flags)?;
-                    if !allowed.contains(&p) {
-                        continue;
-                    }
-                }
-                if !visit(
-                    r.get(0)?,
-                    Seek {
-                        instant: r.get(1)?,
-                        name: if c.apple_ok { r.get(2)? } else { None },
-                        id: r.get(3)?,
-                    },
-                ) {
-                    return Ok(());
-                }
+            let sql = if let Some(AlbumWindow::Candidates { album, scope }) = c.album {
+                let member_order = if reverse { "DESC" } else { "ASC" };
+                format!("SELECT {columns},id,scope_mask,presence_class,a.pk FROM photo CROSS JOIN asset a INDEXED BY asset_photo ON a.photo_id=photo.id
+                    WHERE {filter} AND a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m WHERE m.album_id={album} AND m.native_id=a.native_id)
+                    ORDER BY {sort} {order},a.pk {member_order}")
+            } else {
+                format!(
+                    "SELECT {columns},id,scope_mask,presence_class,NULL FROM photo WHERE {filter} ORDER BY {sort} {order}"
+                )
+            };
+            if !self.visit_rows(&sql, args, from, inclusive, reverse, &mut visit)? {
+                break;
             }
         }
         Ok(())
     }
+    fn visit_rows(
+        &self,
+        sql: &str,
+        args: Vec<Value>,
+        from: Option<&Seek>,
+        inclusive: bool,
+        reverse: bool,
+        visit: &mut impl FnMut(Option<i32>, Seek) -> bool,
+    ) -> Result<bool> {
+        let mut stmt = self.tx.db.prepare_cached(sql)?;
+        let mut rows = stmt.query(params_from_iter(args))?;
+        while let Some(r) = rows.next()? {
+            if !self.matches_scan(r.get(3)?, r.get(4)?)? {
+                continue;
+            }
+            if let Some(allowed) = &self.criteria.allowed {
+                let p = self.visible_presence(r.get(3)?, r.get(5)?, r.get(4)?)?;
+                if !allowed.contains(&p) {
+                    continue;
+                }
+            }
+            let seek = Seek {
+                ordinal: r.get(6)?,
+                instant: r.get(1)?,
+                name: if self.criteria.apple_ok {
+                    r.get(2)?
+                } else {
+                    None
+                },
+                id: r.get(3)?,
+            };
+            if let Some(start) = from.filter(|v| v.id == seek.id && seek.ordinal.is_some()) {
+                let n = start.ordinal.ok_or(StoreError::Invalid)?;
+                let pk = seek.ordinal.ok_or(StoreError::Invalid)?;
+                if (if reverse { pk > n } else { pk < n }) || (!inclusive && pk == n) {
+                    continue;
+                }
+            }
+            if !visit(r.get(0)?, seek) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     pub fn tiles(&self, ids: &[i64]) -> Result<Vec<Tile>> {
         let mut stmt=self.tx.db.prepare_cached("SELECT p.sort_instant,p.sort_name,p.flags,p.ungated_flags,p.scope_mask,p.presence_class,p.member_count,p.ungated_members,p.playback,
             a.native_id,a.revision,s.provider,s.name,EXISTS(SELECT 1 FROM selection WHERE asset_pk=a.pk)
-            FROM photo p JOIN asset a ON a.pk=CASE WHEN ?2 THEN p.preview_asset ELSE
-            (SELECT b.pk FROM asset b JOIN scope t ON t.id=b.scope_id WHERE b.photo_id=p.id AND t.provider<>0 ORDER BY b.pk LIMIT 1) END
+            FROM photo p JOIN asset a ON a.pk=coalesce(?2,p.preview_asset)
             JOIN scope s ON s.id=a.scope_id WHERE p.id=?1")?;
         let open = self.criteria.apple_ok;
         let mut result = Vec::with_capacity(ids.len());
         for &id in ids {
-            let mut rows = stmt.query(rusqlite::params![id, open])?;
+            let projected = if open {
+                None
+            } else {
+                let Some(p) = self.projected(id)? else {
+                    continue;
+                };
+                Some(p)
+            };
+            let mut rows =
+                stmt.query(rusqlite::params![id, projected.as_ref().map(|p| p.preview)])?;
             if let Some(r) = rows.next()? {
-                let badges: u8 = r.get(if open { 2 } else { 3 })?;
+                let (badges, members, playback, status) = if let Some(p) = projected {
+                    (
+                        u8::try_from(p.flags).map_err(|_| StoreError::Storage)?,
+                        u32::try_from(p.members.len()).map_err(|_| StoreError::Storage)?,
+                        u8::try_from(p.playback).map_err(|_| StoreError::Storage)?,
+                        classify(
+                            u8::try_from(p.class).map_err(|_| StoreError::Storage)?,
+                            p.mask,
+                            &self.flags,
+                        )?,
+                    )
+                } else {
+                    (
+                        r.get(2)?,
+                        r.get(6)?,
+                        r.get(8)?,
+                        classify(r.get(5)?, r.get(4)?, &self.flags)?,
+                    )
+                };
                 result.push(Tile {
+                    candidate: None,
                     cursor: Seek {
+                        ordinal: None,
                         id,
                         instant: r.get(0)?,
                         name: if open && self.criteria.by_name {
@@ -330,19 +498,353 @@ impl Browse<'_> {
                     },
                     revision: r.get(10)?,
                     badges,
-                    presence: classify(r.get(5)?, r.get(4)?, &self.flags)?,
+                    presence: status,
                     selected: r.get(13)?,
-                    members: r.get(if open { 6 } else { 7 })?,
-                    playback: if open {
-                        r.get(8)?
-                    } else if badges & 4 != 0 {
-                        2
-                    } else {
-                        (badges & 2) >> 1
-                    },
+                    members,
+                    playback,
                 });
             }
         }
         Ok(result)
+    }
+}
+
+use crate::model::StoredAsset;
+use rusqlite::params;
+
+#[derive(Debug, Clone, Copy)]
+pub enum AlbumWindow {
+    Empty,
+    Members(i64),
+    Candidates { album: i64, scope: i64 },
+}
+
+#[derive(Debug)]
+pub struct AlbumRow {
+    pub id: i64,
+    pub scope: i64,
+    pub ordinal: i64,
+    pub title: String,
+    pub native: String,
+    pub provider: Provider,
+    pub name: String,
+    pub permissions: String,
+    pub full: bool,
+}
+
+#[derive(Debug)]
+pub struct Member {
+    pub asset: StoredAsset,
+    pub description: Option<String>,
+    pub operable: bool,
+}
+
+impl ReadTx<'_> {
+    pub fn photo_members(&self, id: i64, open: bool) -> Result<Vec<Member>> {
+        let mut stmt=self.db.prepare_cached("SELECT a.pk,a.description,a.operate_blocks=0 AND NOT a.duplicate_in_scan FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk")?;
+        let mut rows = stmt.query(params![id, open])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(Member {
+                asset: assets::load(self.db, r.get(0)?)?,
+                description: r.get(1)?,
+                operable: r.get(2)?,
+            });
+        }
+        Ok(out)
+    }
+    pub fn visible_id(&self, key: &AssetKey, open: bool) -> Result<Option<i64>> {
+        Ok(self.db.prepare_cached("SELECT a.photo_id FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|r.get(0)).optional()?.flatten())
+    }
+    pub fn scope_rows(&self, open: bool) -> Result<Vec<ScopeRow>> {
+        let mut stmt=self.db.prepare_cached("SELECT s.provider,s.name,s.bit,s.scanned_at,count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0) FROM scope s LEFT JOIN asset a ON a.scope_id=s.id AND a.eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) GROUP BY s.id ORDER BY s.provider,s.name")?;
+        let mut rows = stmt.query([open])?;
+        let mut result = vec![];
+        while let Some(r) = rows.next()? {
+            result.push(ScopeRow {
+                provider: assets::provider(r.get(0)?)?,
+                name: r.get(1)?,
+                bit: r.get(2)?,
+                date: r.get(3)?,
+                count: r.get(4)?,
+                pending: r.get(5)?,
+            });
+        }
+        Ok(result)
+    }
+    pub fn albums_page(
+        &self,
+        open: bool,
+        full: u64,
+        after: (i64, i64),
+        limit: u32,
+        key: Option<(Provider, &str, &str)>,
+        photo: Option<i64>,
+    ) -> Result<Vec<AlbumRow>> {
+        let mut stmt=self.db.prepare_cached("SELECT b.id,b.scope_id,b.ordinal,b.title,b.native_id,s.provider,s.name,coalesce(json_extract(b.body,'$.permissions'),b.body),s.bit,t.access
+ FROM album b JOIN scope s ON b.scope_id=s.id JOIN album_scope t ON t.scope_id=s.id
+ WHERE (? OR s.provider<>0) AND (b.scope_id,b.ordinal)>(?,?) AND (?4 IS NULL OR (s.provider,s.name,b.native_id)=(?4,?5,?6))
+ AND (?7 IS NULL OR EXISTS(SELECT 1 FROM asset a INDEXED BY asset_photo CROSS JOIN album_member m INDEXED BY album_member_asset ON m.native_id=a.native_id AND m.album_id=b.id WHERE a.scope_id=b.scope_id AND a.photo_id=?7))
+ ORDER BY b.scope_id,b.ordinal LIMIT ?8")?;
+        let mut rows = stmt.query(params![
+            open,
+            after.0,
+            after.1,
+            key.map(|v| v.0 as u8),
+            key.map(|v| v.1),
+            key.map(|v| v.2),
+            photo,
+            limit
+        ])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(AlbumRow {
+                id: r.get(0)?,
+                scope: r.get(1)?,
+                ordinal: r.get(2)?,
+                title: r.get(3)?,
+                native: r.get(4)?,
+                provider: assets::provider(r.get(5)?)?,
+                name: r.get(6)?,
+                permissions: r.get(7)?,
+                full: r.get::<_, u8>(9)? == 0 && full & (1 << r.get::<_, u32>(8)?) != 0,
+            });
+        }
+        Ok(out)
+    }
+    pub fn album_stats(&self, id: i64) -> Result<(u32, Option<i64>)> {
+        Ok(self.db.prepare_cached("SELECT count(DISTINCT a.photo_id),a.photo_id,min(m.ordinal) FROM album_member m JOIN album b ON b.id=m.album_id JOIN asset a ON a.scope_id=b.scope_id AND a.native_id=m.native_id WHERE m.album_id=? AND a.photo_id IS NOT NULL")?.query_row([id],|r|Ok((r.get(0)?,r.get(1)?)))?)
+    }
+}
+#[derive(Debug)]
+pub struct ScopeRow {
+    pub provider: Provider,
+    pub name: String,
+    pub bit: u32,
+    pub date: Option<f64>,
+    pub count: u32,
+    pub pending: u32,
+}
+impl Browse<'_> {
+    fn album_visit(
+        &self,
+        id: i64,
+        from: Option<&Seek>,
+        inclusive: bool,
+        reverse: bool,
+        mut visit: impl FnMut(Option<i32>, Seek) -> bool,
+    ) -> Result<()> {
+        let mut args = self.args.clone();
+        let mut predicate = self.predicate.clone();
+        let _ = write!(predicate, " AND m.album_id={id}");
+        if let Some(s) = from {
+            let op = match (reverse, inclusive) {
+                (false, true) => ">=",
+                (false, false) => ">",
+                (true, true) => "<=",
+                (true, false) => "<",
+            };
+            let _ = write!(predicate, " AND m.ordinal {op} ?");
+            args.push(Value::Integer(s.ordinal.ok_or(StoreError::Invalid)?));
+        }
+        let order = if reverse { "DESC" } else { "ASC" };
+        let sql = format!(
+            "SELECT photo.id,m.ordinal,scope_mask,presence_class FROM album_member m JOIN asset a ON a.native_id=m.native_id AND a.scope_id=(SELECT scope_id FROM album WHERE id={id}) JOIN photo ON photo.id=a.photo_id WHERE {predicate} AND NOT EXISTS(SELECT 1 FROM asset other JOIN album_member prior ON prior.native_id=other.native_id AND prior.album_id=m.album_id WHERE other.photo_id=a.photo_id AND other.scope_id=a.scope_id AND prior.ordinal<m.ordinal) ORDER BY m.ordinal {order}"
+        );
+        let mut stmt = self.tx.db.prepare_cached(&sql)?;
+        let mut rows = stmt.query(params_from_iter(args))?;
+        while let Some(r) = rows.next()? {
+            let id = r.get(0)?;
+            if !self.matches_scan(id, r.get(2)?)? {
+                continue;
+            }
+            if let Some(allowed) = &self.criteria.allowed
+                && !allowed.contains(&self.visible_presence(id, r.get(3)?, r.get(2)?)?)
+            {
+                continue;
+            }
+            if !visit(
+                None,
+                Seek {
+                    id,
+                    ordinal: Some(r.get(1)?),
+                    ..Seek::default()
+                },
+            ) {
+                break;
+            }
+        }
+        Ok(())
+    }
+    fn visible_presence(&self, id: i64, code: u8, mask: i64) -> Result<Presence> {
+        let apple = self.flags.providers[0];
+        if self.criteria.apple_ok || mask.cast_unsigned() & apple == 0 {
+            return classify(code, mask, &self.flags);
+        }
+        let p = self.projected(id)?.ok_or(StoreError::Stale)?;
+        classify(
+            u8::try_from(p.class).map_err(|_| StoreError::Storage)?,
+            p.mask,
+            &self.flags,
+        )
+    }
+    pub fn window_tiles(&self, seeks: &[Seek]) -> Result<Vec<Tile>> {
+        let mut tiles = self.tiles(&seeks.iter().map(|s| s.id).collect::<Vec<_>>())?;
+        if tiles.len() != seeks.len() {
+            return Err(StoreError::Stale);
+        }
+        for (tile, seek) in tiles.iter_mut().zip(seeks) {
+            tile.cursor = seek.clone();
+            if matches!(self.criteria.album, Some(AlbumWindow::Candidates { .. })) {
+                tile.candidate =
+                    Some(assets::load(self.tx.db, seek.ordinal.ok_or(StoreError::Invalid)?)?.key);
+            }
+        }
+        Ok(tiles)
+    }
+}
+impl ReadTx<'_> {
+    pub fn scope_headers(&self) -> Result<Vec<ScopeRow>> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT provider,name,bit,scanned_at FROM scope ORDER BY provider,name",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut result = vec![];
+        while let Some(r) = rows.next()? {
+            result.push(ScopeRow {
+                provider: assets::provider(r.get(0)?)?,
+                name: r.get(1)?,
+                bit: r.get(2)?,
+                date: r.get(3)?,
+                count: 0,
+                pending: 0,
+            });
+        }
+        Ok(result)
+    }
+}
+impl ReadTx<'_> {
+    pub fn recent_receipts(
+        &self,
+        after: Option<(f64, &str)>,
+        limit: u32,
+    ) -> Result<Vec<crate::model::TransferReceipt>> {
+        let (date, id) = after.unwrap_or((f64::INFINITY, ""));
+        self.db.prepare_cached("SELECT body FROM receipt WHERE (created_at,id)<(?,?) ORDER BY created_at DESC,id DESC LIMIT ?")?.query_map(params![date,id,limit],|r|r.get::<_,String>(0))?.map(|r|Ok(serde_json::from_str(&r?)?)).collect()
+    }
+    pub fn history<R: crate::journal::JournalRecord>(
+        &self,
+        after: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<(i64, R)>> {
+        self.db.prepare_cached("SELECT ordinal,body FROM journal WHERE family=? AND ordinal<? AND phase>=0 ORDER BY ordinal DESC LIMIT ?")?.query_map(params![R::FAMILY as i64,after.unwrap_or(i64::MAX),limit],|r|Ok((r.get(0)?,r.get::<_,String>(1)?)))?.map(|r|{let (n,body)=r?;Ok((n,serde_json::from_str(&body)?))}).collect()
+    }
+    pub fn history_count(&self, family: crate::journal::JournalFamily) -> Result<u32> {
+        Ok(self.db.query_row(
+            "SELECT count(*) FROM journal WHERE family=? AND phase>=0",
+            [family as i64],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn trash_counts(&self, open: bool) -> Result<Vec<(Provider, String, u32)>> {
+        let mut stmt=self.db.prepare_cached("SELECT provider,name,count(*) FROM trash_item t JOIN scope s ON t.scope_id=s.id WHERE (? OR provider<>0) GROUP BY s.id")?;
+        let mut rows = stmt.query([open])?;
+        let mut result = vec![];
+        while let Some(r) = rows.next()? {
+            result.push((assets::provider(r.get(0)?)?, r.get(1)?, r.get(2)?));
+        }
+        Ok(result)
+    }
+    pub fn trash_rows<T: serde::de::DeserializeOwned>(
+        &self,
+        provider: Provider,
+        name: &str,
+        after: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<(i64, T)>> {
+        self.db.prepare_cached("SELECT ordinal,body FROM trash_item WHERE scope_id=(SELECT id FROM scope WHERE provider=? AND name=?) AND ordinal>? ORDER BY ordinal LIMIT ?")?.query_map(params![provider as u8,name,after.unwrap_or(i64::MIN),limit],|r|Ok((r.get(0)?,r.get::<_,String>(1)?)))?.map(|r|{let (n,body)=r?;Ok((n,serde_json::from_str(&body)?))}).collect()
+    }
+    pub fn semantic(
+        &self,
+        key: &str,
+        vector: &[f32],
+        limit: u32,
+        open: bool,
+    ) -> Result<Vec<(AssetKey, f32, i64)>> {
+        let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if !(1..=100).contains(&limit)
+            || !(1..=4096).contains(&vector.len())
+            || !norm.is_finite()
+            || norm == 0.
+        {
+            return Err(StoreError::Invalid);
+        }
+        let (generation,dims):(i64,u32)=self.db.query_row("SELECT active,json_extract(json,'$.dimensions') FROM models WHERE id=? AND active IS NOT NULL",[key],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let dims = dims as usize;
+        if dims != vector.len() {
+            return Err(StoreError::Invalid);
+        }
+        let unit: Vec<_> = vector.iter().map(|x| x / norm).collect();
+        let mut stmt=self.db.prepare_cached("SELECT j.id,v.scale,v.codes FROM jobs j JOIN index_vectors v ON v.job=j.id AND v.shard=j.shard WHERE j.generation=? AND j.state='done'")?;
+        let mut rows = stmt.query([generation])?;
+        let mut best: Vec<(f32, i64)> = vec![];
+        while let Some(r) = rows.next()? {
+            let bytes = r.get_ref(2)?.as_blob().map_err(|_| StoreError::Storage)?;
+            if bytes.len() != dims {
+                return Err(StoreError::Storage);
+            }
+            let dot = unit
+                .iter()
+                .zip(bytes)
+                .map(|(x, b)| x * f32::from(b.cast_signed()))
+                .sum::<f32>();
+            let distance = 2. - 2. * dot * r.get::<_, f32>(1)?;
+            if !distance.is_finite() {
+                return Err(StoreError::Storage);
+            }
+            let item = (distance, r.get(0)?);
+            let at = best.partition_point(|v| *v < item);
+            if at < limit as usize {
+                best.insert(at, item);
+                best.truncate(limit as usize);
+            }
+        }
+        let mut out = vec![];
+        let mut lookup=self.db.prepare_cached("SELECT s.provider,s.name,a.native_id,a.photo_id FROM jobs j JOIN shards h ON h.id=j.shard CROSS JOIN asset a INDEXED BY asset_analysis ON a.analysis_id=j.asset AND a.revision=j.revision JOIN scope s ON a.scope_id=s.id WHERE j.id=? AND h.state='ready' AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?;
+        for (distance, job) in best {
+            let mut rows = lookup.query(params![job, open])?;
+            if let Some(r) = rows.next()? {
+                out.push((
+                    AssetKey {
+                        provider: assets::provider(r.get(0)?)?,
+                        scope: r.get(1)?,
+                        asset_id: r.get(2)?,
+                    },
+                    distance,
+                    r.get(3)?,
+                ));
+            }
+        }
+        Ok(out)
+    }
+}
+#[cfg(feature = "test-support")]
+impl WriteTx<'_> {
+    pub fn seed_hits(&self, limit: u32) -> Result<()> {
+        self.db.execute_batch(
+            "INSERT INTO models VALUES('fixture','{\"dimensions\":2}',1,1);
+ INSERT INTO generations VALUES(1,'fixture','{}',100,'ready',NULL);
+ INSERT INTO shards VALUES(1,1,'ready');",
+        )?;
+        self.db.execute(
+            "INSERT INTO jobs SELECT pk,1,analysis_id,revision,'done',1,NULL FROM asset
+             WHERE analysis_id IS NOT NULL ORDER BY pk LIMIT ?",
+            [limit],
+        )?;
+        self.db.execute(
+            "INSERT INTO index_vectors SELECT id,1,1.0,X'0100' FROM jobs WHERE generation=1",
+            [],
+        )?;
+        Ok(())
     }
 }

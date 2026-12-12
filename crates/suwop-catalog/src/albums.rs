@@ -8,6 +8,7 @@ impl WriteTx<'_> {
         access: ScanAccess,
         collections: &T,
     ) -> Result<()> {
+        self.changes.album_writes += 1;
         self.db.execute(
             "INSERT OR REPLACE INTO album_scope VALUES(?,?,?)",
             params![scope.0, access as i64, serde_json::to_string(collections)?],
@@ -24,6 +25,7 @@ impl WriteTx<'_> {
         title: &str,
         body: &T,
     ) -> Result<i64> {
+        self.changes.album_writes += 1;
         self.db.execute(
             "INSERT OR REPLACE INTO album(scope_id, native_id, ordinal, title, body)
              VALUES(?, ?, ?, ?, ?)",
@@ -32,6 +34,7 @@ impl WriteTx<'_> {
         Ok(self.db.last_insert_rowid())
     }
     pub fn put_members(&mut self, album: i64, offset: i64, ids: &[String]) -> Result<()> {
+        self.changes.album_writes += 1;
         for (index, id) in ids.iter().enumerate() {
             self.db
                 .prepare_cached("INSERT OR REPLACE INTO album_member VALUES(?,?,?)")?

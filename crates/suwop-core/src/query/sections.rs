@@ -122,7 +122,7 @@ impl PositionOf {
                 index = 0;
             }
             previous = Some(section);
-            if s.id == self.cursor.id {
+            if s.id == self.cursor.id && s.ordinal == self.cursor.ordinal {
                 answer = Some(PhotoPosition {
                     seq,
                     section,
@@ -138,6 +138,9 @@ impl PositionOf {
     fn before(&self, a: &Cursor) -> bool {
         use crate::browser::PhotoSort;
         let b = &self.cursor;
+        if matches!(self.spec.source, Some(super::WindowSource::Album(_))) {
+            return a.ordinal <= b.ordinal;
+        }
         match self.spec.sort {
             PhotoSort::Name => (&a.name, a.id) <= (&b.name, b.id),
             PhotoSort::Newest => (a.instant, a.id) >= (b.instant, b.id),

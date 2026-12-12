@@ -79,6 +79,16 @@ import SwiftUI
         guard model == nil, state == "preparing" else { return }
         do {
             let environment = ProcessInfo.processInfo.environment
+            if let value = environment["SUWOP_QUERY_PROBE"], let count = Int(value) {
+                state = "measuring"
+                do {
+                    try await LibraryQuery.probeQueries(count: count)
+                    exit(0)
+                } catch {
+                    print(error.userFacingMessage)
+                    exit(1)
+                }
+            }
             if let size = environment["SUWOP_CATALOG_BENCH"] {
                 await runCatalogBench(size: size)
             }

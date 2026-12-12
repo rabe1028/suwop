@@ -103,6 +103,8 @@ pub struct LibraryCounts {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Cursor {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<i64>,
     pub id: i64,
     pub instant: Option<f64>,
     pub name: Option<String>,
@@ -139,6 +141,8 @@ pub struct TilePage {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PhotoTile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<AssetKey>,
     pub id: i64,
     pub cursor: Cursor,
     pub preview: PreviewRef,
@@ -187,4 +191,42 @@ pub enum WindowDeltaReply {
     Layout {
         seq: u64,
     },
+}
+mod photo;
+pub use photo::*;
+mod albums;
+pub use albums::*;
+mod search;
+pub use search::*;
+mod selection;
+pub use selection::*;
+mod transfers;
+pub use transfers::*;
+mod trash;
+pub use trash::*;
+mod organization;
+pub use organization::*;
+mod library;
+pub use library::*;
+
+use crate::{
+    albums::{AlbumKey, AlbumPermissions},
+    browser::GalleryDestinationKey,
+    domain::{Provider, StoredAsset, TransferIntent, TransferPhase, TransferReceipt},
+    session::SessionSnapshot,
+};
+use suwop_catalog::ReadTx;
+fn bounded(limit: u32, max: u32) -> Result<()> {
+    if (1..=max).contains(&limit) {
+        Ok(())
+    } else {
+        Err(StoreError::Invalid)
+    }
+}
+fn masks(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<(u64, u64)> {
+    if s.roster.is_empty() {
+        Ok((s.current, s.full))
+    } else {
+        tx.access_masks(&s.roster)
+    }
 }

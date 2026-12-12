@@ -16,6 +16,7 @@ impl From<Seek> for Cursor {
     fn from(s: Seek) -> Self {
         Self {
             id: s.id,
+            ordinal: s.ordinal,
             name: s.name,
             instant: s.instant,
         }
@@ -25,6 +26,7 @@ impl From<&Cursor> for Seek {
     fn from(s: &Cursor) -> Self {
         Self {
             id: s.id,
+            ordinal: s.ordinal,
             name: s.name.clone(),
             instant: s.instant,
         }
@@ -37,6 +39,7 @@ impl From<Tile> for PhotoTile {
         ));
         Self {
             id: t.cursor.id,
+            candidate: t.candidate,
             cursor: t.cursor.into(),
             preview: PreviewRef {
                 key: t.key,
@@ -97,12 +100,10 @@ pub(super) fn browse<'a>(
     if tokens.len() > 64 {
         return Err(StoreError::Invalid);
     }
-    let (current, full) = if session.roster.is_empty() {
-        (session.current, session.full)
-    } else {
-        tx.access_masks(&session.roster)?
-    };
+    let (current, full) = super::masks(tx, session)?;
+    let album = super::albums::resolve(tx, spec.source.as_ref(), full, session.apple_ok)?;
     tx.browse(Criteria {
+        album,
         apple_ok: session.apple_ok,
         current,
         full,
@@ -135,13 +136,13 @@ impl GalleryPage {
             if skip > 0 {
                 skip -= 1;
             } else {
-                ids.push(s.id);
+                ids.push(s);
             }
             ids.len() < self.limit as usize
         })?;
         Ok(TilePage {
             seq,
-            tiles: b.tiles(&ids)?.into_iter().map(Into::into).collect(),
+            tiles: b.window_tiles(&ids)?.into_iter().map(Into::into).collect(),
         })
     }
 }

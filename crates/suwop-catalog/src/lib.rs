@@ -1,5 +1,6 @@
 pub mod browse;
 pub mod model;
+pub mod organization;
 pub mod unify;
 
 mod assets;
