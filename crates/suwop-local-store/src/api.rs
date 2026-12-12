@@ -124,8 +124,8 @@ commands! {
         soft_tokens: u32,
     },
     ValidateEmbeddingInput {
-        expected: Box<suwop_core::domain::StoredAsset>,
-        fresh: Box<suwop_core::domain::StoredAsset>,
+        expected: Box<suwop_catalog::model::StoredAsset>,
+        fresh: Box<suwop_catalog::model::StoredAsset>,
         connection: Option<suwop_core::app::ConnectionSettings>,
     },
     Read,

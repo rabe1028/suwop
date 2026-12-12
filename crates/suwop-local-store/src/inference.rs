@@ -1,9 +1,9 @@
 use crate::{Result, Store, error};
 use rusqlite::{OptionalExtension, params};
+use suwop_catalog::model::{Provider, StoredAsset};
 use suwop_core::{
     analysis::{AnalysisBudget, AnalysisStatus},
     app::ConnectionSettings,
-    domain::{Provider, StoredAsset},
     inference::{self, InferenceSelection, InferenceStatus},
 };
 

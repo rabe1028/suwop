@@ -1,0 +1,16 @@
+[package]
+name = "suwop-catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+schemars = { workspace = true, optional = true }
+
+[features]
+swift-schema = ["dep:schemars"]
+
+[lints]
+workspace = true

@@ -23,5 +23,5 @@ fn error(value: impl std::fmt::Display) -> String {
     value.to_string()
 }
 fn digest(value: impl AsRef<[u8]>) -> String {
-    suwop_core::domain::hex(&Sha256::digest(value.as_ref()))
+    suwop_catalog::model::hex(&Sha256::digest(value.as_ref()))
 }

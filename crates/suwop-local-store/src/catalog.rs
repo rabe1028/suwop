@@ -8,7 +8,8 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use suwop_core::{app::SavedLibrary, domain::StoredAsset};
+use suwop_catalog::model::StoredAsset;
+use suwop_core::app::SavedLibrary;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migration-v1.sql")),
@@ -393,7 +394,7 @@ mod tests {
     /// native embedding source for Amazon, its photos must never become rows.
     #[test]
     fn amazon_assets_never_enter_the_analysis_queue() -> Result<()> {
-        use suwop_core::domain::{
+        use suwop_catalog::model::{
             AppleVisibility, AssetKey, LibrarySnapshot, Provider, ScanAccess,
         };
         let root = tempfile::tempdir().map_err(error)?;

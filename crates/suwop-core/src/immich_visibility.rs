@@ -15,14 +15,7 @@ pub use selected_observation::{
 pub(crate) use selected_observation::{
     SelectedObservationFacts, VerifiedSelectedProjection, selected_facts,
 };
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum ImmichVisibility {
-    Timeline,
-    Archive,
-    Locked,
-}
+pub use suwop_catalog::model::ImmichVisibility;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
