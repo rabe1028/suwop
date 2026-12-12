@@ -133,10 +133,15 @@ fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
         Err(CommitError::Rejected(StoreError::Stale))
     ));
     let rows = page(&c, &s, album_spec(false))?;
+    assert_eq!(
+        rows.tiles[0].candidate.as_ref().map(|k| &k.asset_id),
+        Some(&ids[1])
+    );
     assert_eq!(rows.tiles.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1]);
     assert_eq!(page(&c, &s, album_spec(true))?.tiles.len(), 1);
     c.read(|tx| {
         let albums = Albums {
+            key: None,
             after: None,
             limit: 200,
         }
@@ -488,8 +493,23 @@ fn organization_pages_use_local_anniversaries_and_exact_physical_members() -> Te
     let c = CatalogFixture::new().snapshot(snapshot).build()?;
     c.read(|tx| {
         let s = session();
-        let places = OrganizationPlaces { limit: 100 }.read(tx, &s, 0)?;
+        let places = OrganizationPlaces {
+            after: None,
+            limit: 100,
+        }
+        .read(tx, &s, 0)?;
         assert_eq!(places[0].latitude, Some(35.1));
+        let RecordGroup::Place { cell } = places[0].group else {
+            unreachable!()
+        };
+        assert!(
+            OrganizationPlaces {
+                after: Some(cell),
+                limit: 1
+            }
+            .read(tx, &s, 0)?
+            .is_empty()
+        );
         let duplicates = OrganizationDuplicates {
             limit: 100,
             after: None,
@@ -518,16 +538,19 @@ fn organization_pages_use_local_anniversaries_and_exact_physical_members() -> Te
             assert_ne!(first.member.key, second.member.key);
         }
         assert!(
-            OrganizationPlaces { limit: 100 }
-                .read(
-                    tx,
-                    &SessionSnapshot {
-                        apple_ok: false,
-                        ..session()
-                    },
-                    0
-                )?
-                .is_empty()
+            OrganizationPlaces {
+                after: None,
+                limit: 100
+            }
+            .read(
+                tx,
+                &SessionSnapshot {
+                    apple_ok: false,
+                    ..session()
+                },
+                0
+            )?
+            .is_empty()
         );
         Ok(())
     })?;
@@ -549,7 +572,11 @@ fn page_limits_reject_zero_and_overflow() -> Test {
                 .read(tx, &s, 0)
                 .is_err()
             );
-            assert!(OrganizationPlaces { limit }.read(tx, &s, 0).is_err());
+            assert!(
+                OrganizationPlaces { after: None, limit }
+                    .read(tx, &s, 0)
+                    .is_err()
+            );
             assert!(
                 OrganizationDuplicates { limit, after: None }
                     .read(tx, &s, 0)
@@ -566,7 +593,15 @@ fn page_limits_reject_zero_and_overflow() -> Test {
             );
         }
         for limit in [0, 201] {
-            assert!(Albums { limit, after: None }.read(tx, &s, 0).is_err());
+            assert!(
+                Albums {
+                    key: None,
+                    limit,
+                    after: None
+                }
+                .read(tx, &s, 0)
+                .is_err()
+            );
             assert!(
                 TrashPage {
                     limit,
@@ -681,6 +716,7 @@ fn hierarchy_pages_omit_descendants_and_members_retain_each_physical_copy() -> T
         level.after = Some(one[0].ordinal);
         assert_eq!(level.read(tx, &s, 1)?[0].collection.title, "Two");
         let mut members = AlbumMembers {
+            photo_id: None,
             key: album_key(),
             after: None,
             limit: 1,
@@ -703,5 +739,125 @@ fn hierarchy_pages_omit_descendants_and_members_retain_each_physical_copy() -> T
         assert!(level.read(tx, &s, 43)?.is_empty());
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn collection_navigation_bounds_siblings_and_excludes_nested_children() -> Test {
+    let catalog = CatalogFixture::new().build()?;
+    let nodes = (0..10000)
+        .map(|i| {
+            serde_json::json!({
+                "key": AlbumKey { album_id: i.to_string(), ..album_key() }, "title":"group",
+                "kind":"folder", "children":[album_key()]
+            })
+        })
+        .collect::<Vec<_>>();
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &nodes)
+    })?;
+    catalog.read(|tx| {
+        let mut request = CollectionPage {
+            scope: GalleryDestinationKey {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+            },
+            parent: None,
+            after: None,
+            limit: 101,
+        };
+        let rows = request.read(tx, &session(), 0)?;
+        assert_eq!(rows.len(), 101);
+        assert!(rows.iter().all(|r| r.collection.children.is_empty()));
+        request.after = Some(rows[99].ordinal);
+        let next = request.read(tx, &session(), 0)?;
+        assert_eq!(next.len(), 101);
+        assert_eq!(next[0].ordinal, rows[100].ordinal);
+        request.limit = 201;
+        assert!(request.read(tx, &session(), 0).is_err());
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn album_ordering_seeks_one_overlapping_page_of_physical_members() -> Test {
+    let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
+    snapshot.assets = synthetic::gallery_batch(0, 700);
+    let ids = snapshot
+        .assets
+        .iter()
+        .map(|a| a.key.asset_id.clone())
+        .collect::<Vec<_>>();
+    let catalog = CatalogFixture::new().snapshot(snapshot).build()?;
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &serde_json::json!([]))?;
+        let album = tx.put_album(scope, "a", 0, "album", &AlbumPermissions::default())?;
+        tx.put_members(album, 0, &ids)
+    })?;
+    catalog.read(|tx| {
+        let mut request = AlbumMembers {
+            photo_id: None,
+            key: album_key(),
+            after: None,
+            limit: 101,
+        };
+        let first = request.read(tx, &session(), 0)?;
+        assert_eq!(first.len(), 101);
+        let absent = AlbumKey {
+            album_id: "missing".into(),
+            ..album_key()
+        };
+        assert!(
+            Albums {
+                key: Some(absent),
+                after: None,
+                limit: 1
+            }
+            .read(tx, &session(), 0)?
+            .is_empty()
+        );
+        let selected = AlbumMembers {
+            key: album_key(),
+            photo_id: tx.visible_id(&first[1].key, true)?,
+            after: None,
+            limit: 512,
+        }
+        .read(tx, &session(), 0)?;
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].key.asset_id, ids[1]);
+        request.after = Some(first[98].ordinal);
+        let next = request.read(tx, &session(), 0)?;
+        assert_eq!(next.len(), 101);
+        assert_eq!(next[0].key, first[99].key);
+        assert_eq!(next[1].key, first[100].key);
+        request.limit = 513;
+        assert!(request.read(tx, &session(), 0).is_err());
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn selection_availability_is_constant_size_and_cannot_expand_a_bulk_native_request() -> Test {
+    let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
+    snapshot.assets = synthetic::gallery_batch(0, 10000);
+    let catalog = CatalogFixture::new().snapshot(snapshot).build()?;
+    let s = session();
+    catalog.write(|tx| tx.set_apple_gate(true))?;
+    SelectionWrite::SelectAll {
+        spec: BrowserOptions::default(),
+        seq: catalog.seq().0,
+    }
+    .apply(&catalog, &s)?;
+    let summary = catalog.read(|tx| SelectionSummary {}.read(tx, &s, 0))?;
+    assert_eq!(summary.assets, 10000);
+    assert!(matches!(
+        summary.actions.as_slice(),
+        [SelectionAction::Clear]
+    ));
+    assert!(serde_json::to_vec(&summary)?.len() < 100);
     Ok(())
 }

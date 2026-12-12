@@ -159,13 +159,14 @@ extension ApplePhotosStore {
     nonisolated static func describeAlbum(
         _ album: PHAssetCollection,
         scope: String,
-        full: Bool
+        full: Bool,
+        includeMembers: Bool = true
     ) -> StoredAlbum {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
         options.includeAllBurstAssets = true
         let assets = PHAsset.fetchAssets(in: album, options: options)
-        let keys = (0 ..< assets.count).map {
+        let keys = (0 ..< (includeMembers ? assets.count : 0)).map {
             AssetKey(provider: .apple, scope: scope, assetID: assets.object(at: $0).localIdentifier)
         }
         return StoredAlbum(

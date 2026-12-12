@@ -133,7 +133,23 @@ fn persist(
             JournalChange::Result(row, revision)
         });
     }
-    if let Err(e) = journal.revisions.batch(&journal.catalog, &changes) {
+    let result = journal.revisions.batch(&journal.catalog, &changes);
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
+    let result = {
+        let key = "vrt.visibility.unsettled";
+        let fault = journal.catalog.read(|tx| tx.kv::<bool>(key)).ok().flatten();
+        if let Some(row) = fault.filter(|row| row.value) {
+            let _ = journal
+                .catalog
+                .write(|tx| tx.put_kv(key, &false, Some(row.rev)));
+            Err(suwop_catalog::CommitError::Unknown(
+                suwop_catalog::StoreError::Storage,
+            ))
+        } else {
+            result
+        }
+    };
+    if let Err(e) = result {
         let uncertain = matches!(e, suwop_catalog::CommitError::Unknown(_));
         let proof = (uncertain
             && capability.kind() == super::ImmichVisibilityOperationKind::OrdinaryArchive)

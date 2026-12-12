@@ -3,22 +3,19 @@ import SuwopShell
 import XCTest
 
 @MainActor private final class AmazonConnectionQueueEffects {
-    var firstSave: CheckedContinuation<Void, Never>?
-    var journal: SavedLibrary?
+    var firstScan: CheckedContinuation<Void, Never>?
     var credentialIDs: [String] = []
     private var held = false
 
     func execute(_ operation: ShellOperation) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState": return .null
-        case "persist":
-            journal = try data.decode(SavedLibrary.self)
+        case "appleScan":
             if !held {
                 held = true
-                await withCheckedContinuation { firstSave = $0 }
+                await withCheckedContinuation { firstScan = $0 }
             }
-            return .null
+            return try .from(LibrarySnapshot(provider: .apple, scope: "fixture", assets: [], access: .full))
         case "amazonHttp":
             let request = try data["request"].decode(AmazonRequest.self)
             credentialIDs.append(request.credentialID)
@@ -35,10 +32,13 @@ final class AmazonConnectionQueueTests: XCTestCase {
     @MainActor func testLoginCompletionWaitsForTheActiveWorkflowInsteadOfDiscardingTheCredentialReference(
     ) async throws {
         let effects = AmazonConnectionQueueEffects()
-        let runtime = try RustRuntime()
+        let root = FixtureCatalog.directory()
+        let runtime = try RustRuntime(root: root)
         let model = LibraryModel(runtime: runtime) { try await effects.execute($0) }
         model.send(["type": .string("initialize"), "scope": .string("fixture")])
-        try await waitUntil { effects.firstSave != nil }
+        try await waitUntil { !model.isBusy && model.libraryReady }
+        model.refresh()
+        try await waitUntil { effects.firstScan != nil }
         model.configureAmazon("opaque-fixture-credential")
         XCTAssertEqual(model.pendingConnectionEvents.count, 1)
         XCTAssertEqual(try model.pendingConnectionEvents.first?["type"]?.decode(String.self), "addAmazonConnection")
@@ -47,13 +47,16 @@ final class AmazonConnectionQueueTests: XCTestCase {
             "opaque-fixture-credential"
         )
         XCTAssertTrue(effects.credentialIDs.isEmpty)
-        effects.firstSave?.resume()
-        effects.firstSave = nil
-        try await waitUntil { !model.isBusy && model.view?.state.amazonConnection != nil }
+        effects.firstScan?.resume()
+        effects.firstScan = nil
+        try await waitUntil { !model.isBusy && model.view?.amazonConnection != nil }
         XCTAssertTrue(model.pendingConnectionEvents.isEmpty)
-        XCTAssertEqual(effects.journal?.amazonConnection?.credentialID, "opaque-fixture-credential")
-        XCTAssertEqual(effects.journal?.amazonConnection?.scope, "amazon.co.jp|owner")
-        XCTAssertEqual(effects.journal?.amazonConnections.map(\.credentialID), ["opaque-fixture-credential"])
+        let reopened = try RustRuntime(root: root)
+        _ = try await reopened.update(.object(["type": .string("initialize"), "scope": .string("fixture")]))
+        let saved = try await reopened.view()
+        XCTAssertEqual(saved.amazonConnection?.credentialID, "opaque-fixture-credential")
+        XCTAssertEqual(saved.amazonConnection?.scope, "amazon.co.jp|owner")
+        XCTAssertEqual(saved.amazonConnections.map(\.credentialID), ["opaque-fixture-credential"])
         XCTAssertTrue(effects.credentialIDs.allSatisfy { $0 == "opaque-fixture-credential" })
         XCTAssertNil(model.errorMessage)
     }

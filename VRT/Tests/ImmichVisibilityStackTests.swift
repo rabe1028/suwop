@@ -14,8 +14,8 @@ final class ImmichVisibilityStackTests: XCTestCase {
                 let key = ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)
                 let missing = kind == .unknownStack
                 if visibility == "timeline" {
-                    let ordinary = try await fixture.runtime.view()
-                    let action = try XCTUnwrap(ordinary.immichVisibilityActions.first { $0.key == key })
+                    let ordinary = try await model.fixtureRecord(key)
+                    let action = try XCTUnwrap(ordinary.visibilityAction)
                     assertDisabled(action, missing: missing)
                     XCTAssertEqual(fixture.server.logins, 0)
                     XCTAssertEqual(fixture.server.pinSubmissions, 0)
@@ -24,8 +24,7 @@ final class ImmichVisibilityStackTests: XCTestCase {
                 }
                 try await fixture.open()
                 if visibility == "locked" {
-                    let view = try await fixture.runtime.view()
-                    let entry = try XCTUnwrap(view.immichLockedView.entries?.first)
+                    let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first)
                     assertDisabled(entry.visibilityAction, missing: missing)
                     XCTAssertEqual(entry.asset.immichStack, missing ? .unknown : .stacked)
                 }

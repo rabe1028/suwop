@@ -92,7 +92,10 @@ pub struct ImmichArchiveSummary {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
 pub struct ImmichArchiveView {
+    pub history_next: Option<i64>,
+    pub history_older: bool,
     pub connected: bool,
     #[serde(rename = "sceneID", skip_serializing_if = "Option::is_none")]
     pub scene_id: Option<String>,
@@ -124,6 +127,17 @@ fn allowed(model: &Model, key: &AssetKey) -> bool {
 pub fn view(model: &Model) -> ImmichArchiveView {
     let connected = model.session.is_some();
     let active = model.immich_archive.scene_id.is_some() && connected;
+    let (rows, history_next) = active
+        .then(|| {
+            model.private_page::<crate::immich_visibility::ImmichVisibilityOperation>(
+                model.history_after[1],
+                |o| {
+                    o.kind == ImmichVisibilityOperationKind::OrdinaryArchive
+                        && allowed(model, &o.key)
+                },
+            )
+        })
+        .map_or((None, None), |(rows, next)| (Some(rows), next));
     ImmichArchiveView {
         connected,
         scene_id: if active {
@@ -141,14 +155,10 @@ pub fn view(model: &Model) -> ImmichArchiveView {
         } else {
             None
         },
-        history: active.then(|| {
-            model
-                .recent::<crate::immich_visibility::ImmichVisibilityOperation>()
-                .iter()
-                .filter(|o| {
-                    o.kind == ImmichVisibilityOperationKind::OrdinaryArchive
-                        && allowed(model, &o.key)
-                })
+        history_next,
+        history_older: active && model.history_after[1].is_some(),
+        history: rows.map(|rows| {
+            rows.iter()
                 .filter_map(|o| {
                     Some(ImmichArchiveSummary {
                         record_id: o.id.clone(),

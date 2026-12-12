@@ -2,7 +2,6 @@
 mod acquisition;
 mod cleanup;
 pub use cleanup::CleanupCompletion;
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) use cleanup::projection as cleanup_projection;
 pub(crate) use cleanup::retry as retry_cleanup;
 mod policy;

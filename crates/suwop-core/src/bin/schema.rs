@@ -31,6 +31,7 @@ struct Protocol {
     receipt_summary: suwop_core::query::ReceiptSummary,
     receipt_detail: suwop_core::query::ReceiptDetail,
     receipt_info: suwop_core::query::ReceiptInfo,
+    import_readback: suwop_core::query::ImportReadback,
     journal_page: suwop_core::query::JournalPage,
     journal_entry: suwop_core::query::JournalEntry,
     trash_counts: suwop_core::query::TrashCounts,

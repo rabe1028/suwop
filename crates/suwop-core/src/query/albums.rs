@@ -6,6 +6,7 @@ use super::{
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Albums {
+    pub key: Option<AlbumKey>,
     pub after: Option<AlbumCursor>,
     pub limit: u32,
 }
@@ -92,27 +93,36 @@ impl Albums {
         bounded(self.limit, 200)?;
         let b = gallery::browse(tx, s, &BrowserOptions::default(), Grouping::All)?;
         let after = self.after.as_ref().map_or((0, 0), |v| (v.scope, v.ordinal));
-        tx.albums_page(s.apple_ok, masks(tx, s)?.1, after, self.limit, None, None)?
-            .into_iter()
-            .map(|row| {
-                let (visible_count, id) = tx.album_stats(row.id)?;
-                let cover = b
-                    .tiles(id.as_slice())?
-                    .pop()
-                    .map(|t| PhotoTile::from(t).preview);
-                Ok(AlbumSummary {
-                    cursor: AlbumCursor {
-                        scope: row.scope,
-                        ordinal: row.ordinal,
-                    },
-                    key: key(&row),
-                    title: row.title,
-                    permissions: serde_json::from_str(&row.permissions)?,
-                    visible_count,
-                    full_access: row.full,
-                    cover,
-                })
+        tx.albums_page(
+            s.apple_ok,
+            masks(tx, s)?.1,
+            after,
+            self.limit,
+            self.key
+                .as_ref()
+                .map(|k| (k.provider, k.scope.as_str(), k.album_id.as_str())),
+            None,
+        )?
+        .into_iter()
+        .map(|row| {
+            let (visible_count, id) = tx.album_stats(row.id)?;
+            let cover = b
+                .tiles(id.as_slice())?
+                .pop()
+                .map(|t| PhotoTile::from(t).preview);
+            Ok(AlbumSummary {
+                cursor: AlbumCursor {
+                    scope: row.scope,
+                    ordinal: row.ordinal,
+                },
+                key: key(&row),
+                title: row.title,
+                permissions: serde_json::from_str(&row.permissions)?,
+                visible_count,
+                full_access: row.full,
+                cover,
             })
-            .collect()
+        })
+        .collect()
     }
 }

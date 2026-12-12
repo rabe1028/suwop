@@ -19,7 +19,7 @@ final class VisualRegressionTests: XCTestCase {
         try await capture("gallery-empty-dark", view: GalleryView(model: empty), dark: true)
         try await capture("gallery-empty-large-text", view: GalleryView(model: empty), largeText: true)
         try await capturePopulatedGallery(model: model)
-        let photo = try XCTUnwrap(model.photos.first { $0.assets.contains { $0.key.assetID == "photo-0" } })
+        let photo = try await model.loadFixturePhoto(.init(provider: .apple, scope: "vrt", assetID: "photo-0"))
         let key = try XCTUnwrap(photo.assets.first?.key)
         try await captureViewers(model: model, key: key)
         try await capture("photo-info", view: PhotoInfo(photo: photo, model: model))
@@ -77,17 +77,13 @@ final class VisualRegressionTests: XCTestCase {
     @MainActor private func capturePopulatedGallery(model: LibraryModel) async throws {
         try await capture("gallery", view: GalleryView(model: model), waitForThumbnails: true)
         try await capture("gallery-dark", view: GalleryView(model: model), dark: true, waitForThumbnails: true)
-        let selected = try XCTUnwrap(model.visiblePhotos.first)
+        let selected = try await model.fixtureTile()
         let selectionModel = try SnapshotFixtures.model(selectedPhotoIDs: [selected.id])
+        selectionModel.openGallery(.days)
+        let window = try XCTUnwrap(selectionModel.gallery)
         let selection = NavigationStack {
-            PhotoGrid(
-                model: selectionModel,
-                density: 3,
-                timeline: .days,
-                sort: .newest,
-                selecting: .constant(true),
-                open: { _ in }
-            ).navigationTitle("写真を選択")
+            WindowedPhotoGrid(model: selectionModel, window: window, selecting: true, tap: { _ in })
+                .navigationTitle("写真を選択")
         }
         try await capture("selection", view: selection, waitForThumbnails: true)
     }
@@ -192,7 +188,8 @@ final class VisualRegressionTests: XCTestCase {
             videoModel.immichArchive.close(sceneID: ImmichArchivePhotoFixture.sceneID)
             videoFixture.releaseHeld()
         }
-        let videoKey = try XCTUnwrap(videoModel.photos.first?.assets.first?.key)
+        let video = try await videoModel.loadFixturePhoto()
+        let videoKey = try XCTUnwrap(video.assets.first?.key)
         try await capture("viewer-video", view: PhotoViewer(model: videoModel, key: videoKey), dark: true)
     }
 

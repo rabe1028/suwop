@@ -27,3 +27,13 @@ public struct PhotoViewerCursor: Sendable {
         remember(photo)
     }
 }
+
+public extension LibraryQuery {
+    func successor(of cursor: Cursor, spec: BrowserOptions) async throws -> PhotoTile? {
+        let forward = try await viewerPage(.init(after: 1, before: 0, cursor: cursor, spec: spec))
+        if let next = forward.items.first {
+            return next
+        }
+        return try await viewerPage(.init(after: 0, before: 1, cursor: cursor, spec: spec)).items.last
+    }
+}

@@ -3,6 +3,8 @@ import Foundation
 public struct RuntimeSnapshot: Sendable {
     public let revision: UInt64
     public let view: ShellView
+    public var catalogSeq: Int64 = 0
+    public var query: LibraryQuery?
     public var measuredStart: TimeInterval?
     public var measuredDuration: TimeInterval?
     public var measuredDecodeStart: TimeInterval?
@@ -226,6 +228,10 @@ public actor RustRuntime {
 
     private func makeSnapshot(_ measured: DecodedMeasurement<ShellView>) -> RuntimeSnapshot {
         var result = RuntimeSnapshot(revision: revision, view: measured.value)
+        result.catalogSeq = measured.seq
+        if case let .active(bridge) = state {
+            result.query = bridge.query
+        }
         result.measuredStart = measured.start
         result.measuredDuration = measured.end - measured.start
         result.measuredDecodeStart = measured.decodeStart

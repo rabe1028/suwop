@@ -17,10 +17,7 @@ final class SemanticSearchBackgroundTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try LocalStore(root: root)
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
-        try await store.persist(Wire.decoder().decode(
-            JSONValue.self,
-            from: Data(InteractiveSemanticHost.failedPhoto.utf8)
-        ))
+        _ = try await FixtureCatalog.sample(root: root)
         let search = SemanticSearchModel(
             store: store,
             prepareModel: prepareModel,

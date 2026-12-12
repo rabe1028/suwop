@@ -62,6 +62,8 @@ pub struct JournalEntry {
     pub ordinal: i64,
     pub record: HistoryRecord,
     pub photos_handoff: Option<bool>,
+    pub visibility: Option<crate::apple_visibility::AppleVisibilitySummary>,
+    pub restore: Option<crate::metadata::MetadataRestoreAvailability>,
 }
 impl TransferTargets {
     pub fn read(
@@ -208,11 +210,12 @@ macro_rules! histories {
                                 HistoryRecord::AppleVisibility(row) => Some(row.summary().photos_handoff),
                                 _ => None,
                             };
-                            out.push(JournalEntry { ordinal, record, photos_handoff });
+                            out.push(JournalEntry { ordinal, record, photos_handoff, visibility: None, restore: None });
                             }
                         }
                     }),+
                 }
+                project_history(&mut out);
                 Ok(out)
             }
         }
@@ -232,6 +235,45 @@ histories!(
     Trash(TrashOperation),
     AppleTrash(AppleTrashOperation)
 );
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReadback {
+    pub id: String,
+    pub operation: String,
+    pub keys: Vec<AssetKey>,
+}
+
+impl ImportReadback {
+    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<ImportJournal> {
+        let row = tx
+            .journal::<ImportJournal>(&self.id)?
+            .ok_or(StoreError::Stale)?
+            .value;
+        if row.staging_operation != self.operation
+            || row.destination != Provider::Apple
+            || row.destination_scope != library::roster(tx, s)?.apple_scope
+            || row.phase != crate::external_import::ImportPhase::Submitting
+            || row.created != Some(true)
+            || self.keys.is_empty()
+            || row.destination_keys != self.keys
+            || self
+                .keys
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != self.keys.len()
+        {
+            return Err(StoreError::Stale);
+        }
+        for key in self.keys.iter().chain(&row.source_keys) {
+            if protected(tx, key)? {
+                return Err(StoreError::Stale);
+            }
+        }
+        Ok(row)
+    }
+}
 fn protected(tx: &ReadTx<'_>, key: &AssetKey) -> Result<bool> {
     Ok(tx
         .fences(std::slice::from_ref(key))?
@@ -293,6 +335,39 @@ impl HistoryRecord {
                 Ok(true)
             }
             _ => Ok(true),
+        }
+    }
+}
+
+fn project_history(rows: &mut [JournalEntry]) {
+    let visibility: Vec<_> = rows
+        .iter()
+        .rev()
+        .filter_map(|r| match &r.record {
+            HistoryRecord::AppleVisibility(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .cloned()
+        .collect();
+    let metadata: Vec<_> = rows
+        .iter()
+        .rev()
+        .filter_map(|r| match &r.record {
+            HistoryRecord::Metadata(m) => Some(m.as_ref()),
+            _ => None,
+        })
+        .cloned()
+        .collect();
+    let mut restores = crate::metadata::restore_availability(&metadata)
+        .into_iter()
+        .rev();
+    for row in rows {
+        match &row.record {
+            HistoryRecord::AppleVisibility(v) => {
+                row.visibility = Some(v.summary_with_history(&visibility));
+            }
+            HistoryRecord::Metadata(_) => row.restore = restores.next(),
+            _ => {}
         }
     }
 }

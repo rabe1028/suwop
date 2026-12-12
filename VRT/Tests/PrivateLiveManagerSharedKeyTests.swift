@@ -185,10 +185,10 @@ final class PrivateLiveManagerSharedKeyTests: XCTestCase {
         _ matrix: PrivateLiveManagerMatrix, pending: ImmichLockedLivePending
     ) async throws -> (PrivateVideoConsumerOwner, PrivateVideoConsumerOwner) {
         let model = try XCTUnwrap(matrix.standalone.model), independentModel = try XCTUnwrap(matrix.unrelated.model)
-        let motion = try XCTUnwrap(model.immichLocked.projection?.entries?.first {
+        let motion = try XCTUnwrap(model.immichLocked.listing.page?.entries.first {
             $0.asset.key.assetID == matrix.first.motionID
         })
-        let independent = try XCTUnwrap(independentModel.immichLocked.projection?.entries?.first {
+        let independent = try XCTUnwrap(independentModel.immichLocked.listing.page?.entries.first {
             $0.asset.key.assetID == matrix.first.videoID
         })
         XCTAssertEqual(motion.asset.key, pending.motionKey, "Same real server connection, not merely the same asset ID")

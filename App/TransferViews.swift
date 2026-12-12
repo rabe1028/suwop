@@ -25,7 +25,8 @@ struct PhotoInfo: View {
     }
 
     private var currentPhoto: UnifiedPhoto? {
-        model.photos.first { !$0.assets.allSatisfy { !referenceKeys.contains($0.key) } }
+        guard let detail = model.detail, !referenceKeys.isDisjoint(with: detail.members.map(\.key)) else { return nil }
+        return UnifiedPhoto(assets: detail.members, presence: detail.presence)
     }
 
     private var photo: UnifiedPhoto {
@@ -95,9 +96,9 @@ struct PhotoInfo: View {
         blocked: Bool
     ) -> some View {
         let keys = group.assets.map(\.key)
-        let movable = model.view?.moveSources[photo.id]?.contains(group.key) == true
+        let movable = model.info(photo)?.moveSources.contains(group.key) == true
         let sourcePrefix = showsSource ? "\(model.contextualConnectionTitle(group.key)) から " : ""
-        let targets = (model.view?.transferTargets ?? []).filter {
+        let targets = model.transferTargets.filter {
             $0.connection.map { $0 != group.key } ?? ($0.provider != group.key.provider)
         }
         ForEach(targets, id: \.presentationID) { target in
@@ -213,6 +214,8 @@ struct TransfersView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                HistoryNavigation(model: model, family: .uploadIntent)
+                HistoryNavigation(model: model, family: .pendingUpload)
                 if !model.uploadIntents.isEmpty {
                     Section("結果を確認するアップロード") {
                         ForEach(Array(model.uploadIntents.enumerated()), id: \.offset) { _, upload in
@@ -227,20 +230,27 @@ struct TransfersView: View {
                         }
                     }
                 }
-                ForEach(model.receipts.sorted { $0.createdAt > $1.createdAt }) { receipt in
+                if model.receipts.count == 50, let last = model.receipts.last {
+                    Button("次の転送記録") { Task { await readReceipts(.init(createdAt: last.createdAt, id: last.id)) } }
+                }
+                ForEach(model.receipts, id: \.id) { receipt in
                     Section {
-                        Text(receipt.source.first?.name ?? "写真").font(.headline)
-                        Text(
-                            "\(receipt.source.first?.key.provider.title ?? "転送元") → \(receipt.destinationProvider.title)"
-                        )
+                        Text(receipt.names.first ?? "写真").font(.headline)
                         Text(receipt.createdAt, style: .date).font(.caption).foregroundStyle(.secondary)
                         Text(phase(receipt.phase))
-                        Text("転送元 \(receipt.source.count) アセット / 検証した原本 \(receipt.signatures.count) ファイル")
+                        Text("転送元 \(receipt.sources) アセット / 転送先 \(receipt.destinations) アセット")
                             .font(.caption)
                         if receipt.phase == .copied {
-                            let blockers = model.moveBlockers(receipt)
+                            let blockers = receipt.moveBlockers
                             if blockers.isEmpty {
-                                Button("元を削除して移動を完了", role: .destructive) { pending = receipt }
+                                Button("元を削除して移動を完了", role: .destructive) { Task {
+                                    do {
+                                        let result = try await model.query?.receiptDetail(.init(id: receipt.id))
+                                        if result?.moveBlockers.isEmpty == true {
+                                            pending = result?.receipt
+                                        }
+                                    } catch { model.errorMessage = error.userFacingMessage }
+                                } }
                             } else {
                                 ForEach(blockers, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                             }
@@ -261,6 +271,7 @@ struct TransfersView: View {
                     ContentUnavailableView("転送履歴はまだありません", systemImage: "arrow.left.arrow.right")
                 }
             }
+            .task(id: model.catalogSeq) { await readReceipts(nil) }
             .navigationTitle("転送履歴・移動確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .confirmationDialog(
@@ -284,6 +295,18 @@ struct TransfersView: View {
         #if os(macOS)
         .frame(minWidth: 560, minHeight: 600)
         #endif
+    }
+
+    private func readReceipts(_ after: ReceiptCursor?) async {
+        do {
+            let page = try await model.query?.receipts(.init(after: after, limit: 50))
+            try Task.checkCancellation()
+            model.receipts = page ?? []
+        } catch {
+            if !Task.isCancelled {
+                model.errorMessage = error.userFacingMessage
+            }
+        }
     }
 
     private var hasNoRecords: Bool {

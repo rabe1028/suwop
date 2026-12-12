@@ -126,6 +126,7 @@ public enum Wire {
 }
 
 struct DecodedMeasurement<Value> {
+    let seq: Int64
     let value: Value
     let start: TimeInterval
     let decodeStart: TimeInterval
@@ -174,9 +175,11 @@ public final class CoreBridge {
         let start = ProcessInfo.processInfo.systemUptime
         let output = try Self.invokeData(handle: handle, action: action, input: input)
         let decodeStart = ProcessInfo.processInfo.systemUptime
-        let payload = try Self.decodeEnvelope(Payload.self, from: output, action: action)
+        let reply = try Wire.decoder().decode(BridgeEnvelope<Payload>.self, from: output)
+        let payload = reply.value
         let value = try transform(payload)
         return DecodedMeasurement(
+            seq: reply.seq,
             value: value,
             start: start,
             decodeStart: decodeStart,
@@ -246,7 +249,8 @@ public final class CoreBridge {
 
 private struct BridgeEnvelope<Value: Decodable>: Decodable {
     let value: Value
-    private enum CodingKeys: String, CodingKey { case value, failure, error, inputRejected, runtimeRetired }
+    let seq: Int64
+    private enum CodingKeys: String, CodingKey { case catalogSeq, value, failure, error, inputRejected, runtimeRetired }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -262,6 +266,7 @@ private struct BridgeEnvelope<Value: Decodable>: Decodable {
             }
             throw SuwopError(error)
         }
+        seq = try container.decodeIfPresent(Int64.self, forKey: .catalogSeq) ?? 0
         value = try container.decode(Value.self, forKey: .value)
     }
 }

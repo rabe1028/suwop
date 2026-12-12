@@ -18,10 +18,16 @@ import Foundation
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(80))
             guard let self else { return }
-            pending = nil
-            for window in windows.allObjects {
-                await window.refresh(sinceLayoutBelow: latest)
+            while true {
+                let target = latest
+                for window in windows.allObjects {
+                    await window.refresh(sinceLayoutBelow: target)
+                }
+                if target == latest {
+                    break
+                }
             }
+            pending = nil
         }
     }
 }

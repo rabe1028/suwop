@@ -8,6 +8,7 @@ struct AppleVisibilityView: View {
     var body: some View {
         NavigationStack {
             List {
+                HistoryNavigation(model: model, family: .appleVisibility)
                 Section("Apple Photos で確認・再表示") {
                     Text(Self.photosGuidance)
                     Text("これはこのアプリの操作記録です。Photos の非表示アルバムの内容は表示しません。")

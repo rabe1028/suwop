@@ -1,7 +1,7 @@
 //! Gated presentation summaries; these values never grant an operation.
 use crate::{
-    app::{Gate, Model},
-    domain::{AssetKey, Provider},
+    app::Model,
+    domain::AssetKey,
     immich_live_writes::{Media, ObservedState, Outcome, Placement},
 };
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlacementHistory {
+    pub history_next: Option<i64>,
+    #[serde(default)]
+    pub history_older: bool,
     pub batches: Vec<LivePlacementHistoryBatch>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,12 +58,15 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
     };
     let can_recover = super::recovery::available(model);
     let can_prepare = super::prepare_available(model) && model.live_placement.held.is_empty();
+    let (rows, history_next) = model
+        .private_page::<crate::immich_live_writes::Batch>(model.history_after[2], |batch| {
+            batch.intent.scope == session.scope() && batch.intent.owner_id == session.owner()
+        });
     LivePlacementHistory {
-        batches: crate::journal_store::live(model)
+        history_next,
+        history_older: model.history_after[2].is_some(),
+        batches: rows
             .iter()
-            .filter(|batch| {
-                batch.intent.scope == session.scope() && batch.intent.owner_id == session.owner()
-            })
             .map(|batch| {
                 let retired = model
                     .catalog
@@ -105,11 +111,16 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn candidates(
     model: &Model,
     public: &crate::privacy::PublishedLibrary,
 ) -> Vec<AssetKey> {
-    if !super::prepare_state_available(model) || model.write_gate().blocks(Gate::LockedMembership) {
+    if !super::prepare_state_available(model)
+        || model
+            .write_gate()
+            .blocks(crate::app::Gate::LockedMembership)
+    {
         return vec![];
     }
     let Some(session) = model.session.as_ref() else {
@@ -120,7 +131,7 @@ pub(crate) fn candidates(
         .iter()
         .flat_map(|snapshot| &snapshot.assets)
         .filter(|asset| {
-            asset.key.provider == Provider::Immich
+            asset.key.provider == crate::domain::Provider::Immich
                 && asset.key.scope == session.scope
                 && crate::immich::valid_id(&asset.key.asset_id).is_ok()
                 && asset

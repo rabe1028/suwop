@@ -13,7 +13,6 @@ use crate::{
 use crux_core::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
 use std::{
     collections::BTreeSet,
@@ -50,7 +49,6 @@ enum Phase {
 #[derive(Debug)]
 struct Work {
     owner: Arc<()>,
-    #[cfg(any(test, feature = "test-support"))]
     parent_key: Option<AssetKey>,
     request_id: String,
     phase: Phase,
@@ -85,7 +83,6 @@ struct Original {
     hash: HashResult,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -127,7 +124,6 @@ pub(crate) fn progress(model: &Model) -> Option<OrdinaryLiveReadProgress> {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn actions(model: &Model) -> Vec<OrdinaryLivePairAction> {
     let evaluation = ordinary::Evaluation::new(model);
     let mut rows = BTreeMap::new();
@@ -378,7 +374,6 @@ fn refresh(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effec
     let owner = Arc::new(());
     model.ordinary_live.work = Some(Work {
         owner: owner.clone(),
-        #[cfg(any(test, feature = "test-support"))]
         parent_key: Some(parent.clone()),
         request_id: request.into(),
         phase: Phase::Refreshing,
@@ -446,7 +441,6 @@ fn refresh_all(model: &mut Model, request: &str) -> Command<Effect, Event> {
     let owner = Arc::new(());
     model.ordinary_live.work = Some(Work {
         owner: owner.clone(),
-        #[cfg(any(test, feature = "test-support"))]
         parent_key: None,
         request_id: request.into(),
         phase: Phase::Refreshing,
@@ -526,7 +520,6 @@ fn play(model: &mut Model, parent: &AssetKey, request: &str) -> Command<Effect, 
     let asset = asset.clone();
     model.ordinary_live.work = Some(Work {
         owner: owner.clone(),
-        #[cfg(any(test, feature = "test-support"))]
         parent_key: Some(parent.clone()),
         request_id: request.into(),
         phase: Phase::Acquiring,

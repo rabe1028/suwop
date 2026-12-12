@@ -6,7 +6,7 @@ import XCTest
 /// Actual AppleShell + EffectBatch + Rust local-store cancellation boundary.
 /// Only the HTTP response is injected; no provider, credentials or photo library is opened.
 final class LivePlacementCancellationTests: XCTestCase {
-    @MainActor func testAcceptedReplyCanReadCASReadBackAndJoinCleanupAfterCancellation() async throws {
+    @MainActor func testAcceptedReplyCanCommitReadBackAndJoinCleanupAfterCancellation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("live-cancel-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let shell = try AppleShell(root: root)
@@ -17,7 +17,8 @@ final class LivePlacementCancellationTests: XCTestCase {
             shell.httpTransport = shell.http.execute
             shell.livePlacementConfirmationCurrent = nil
         }
-        try await shell.localStore.persist(.from(SavedLibrary(appleScope: "before-cancel", schemaVersion: 12)))
+        let runtime = try RustRuntime(root: root)
+        probe.runtime = runtime
         let path = root.appendingPathComponent("synthetic-worker.bin")
         try Data([1]).write(to: path)
         let key = AssetKey(provider: .immich, scope: "synthetic-cancellation", assetID: "motion")
@@ -66,10 +67,11 @@ final class LivePlacementCancellationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
         XCTAssertEqual(probe.networkCalls, 1, "Post-cancel HTTP must stop before transport")
         XCTAssertEqual(probe.confirmationCalls, 0, "Post-cancel confirmation must stop before presenter authorization")
-        XCTAssertEqual(probe.resolved, [1, 2, 3, 4, 5, 6, 7])
-        let reopened = try LocalStore(root: root)
-        let restored = try await reopened.readVersioned()
-        XCTAssertEqual(restored["state"]["appleScope"].string, "persisted-after-cancel")
+        XCTAssertEqual(probe.resolved, [1, 5, 6, 7])
+        let reopened = try RustRuntime(root: root)
+        _ = try await reopened.update(.object(["type": .string("initialize"), "scope": .string("other")]))
+        let restored = try await reopened.view()
+        XCTAssertEqual(restored.appleScope, "persisted-after-cancel")
     }
 
     @MainActor private func settled(_ predicate: @escaping @MainActor () -> Bool) async throws {
@@ -86,6 +88,7 @@ final class LivePlacementCancellationTests: XCTestCase {
 @MainActor private final class LiveCancellationProbe {
     let shell: AppleShell
     let context: ContentPresentationContext
+    var runtime: RustRuntime?
     var drainData: JSONValue = .null
     var networkCalls = 0
     var confirmationCalls = 0
@@ -134,20 +137,14 @@ final class LivePlacementCancellationTests: XCTestCase {
             XCTAssertEqual(try value["status"].decode(Int.self), 204)
             withUnsafeCurrentTask { $0?.cancel() }
             cancelledDuringResolve = Task.isCancelled
-            return try [request(2, "readStateVersioned")]
-        case 2:
-            let revision = try XCTUnwrap(value["revision"].string)
-            var saved = try value["state"].decode(SavedLibrary.self)
-            saved.appleScope = "persisted-after-cancel"
-            let persist: JSONValue = try .object(["revision": .string(revision), "state": .from(saved)])
-            return try [request(3, "persistIfCurrent", data: persist)]
-        case 3:
-            XCTAssertTrue(try value.decode(Bool.self))
-            // Deliberately do not treat the write acknowledgement as final evidence:
-            // issue the same durable readback required when a CAS reply is lost.
-            return try [request(4, "readStateVersioned")]
-        case 4:
-            XCTAssertEqual(value["state"]["appleScope"].string, "persisted-after-cancel")
+            let runtime = try XCTUnwrap(runtime)
+            let restored = try await Task.detached {
+                _ = try await runtime.update(.object([
+                    "type": .string("initialize"), "scope": .string("persisted-after-cancel"),
+                ]))
+                return try await runtime.view()
+            }.value
+            XCTAssertEqual(restored.appleScope, "persisted-after-cancel")
             readbackVerified = true
             return try [request(5, "drainCapturedPrivateMediaBatch", data: drainData)]
         case 5:

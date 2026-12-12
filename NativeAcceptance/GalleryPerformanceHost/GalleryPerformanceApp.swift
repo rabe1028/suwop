@@ -17,7 +17,7 @@ import SwiftUI
         WindowGroup {
             VStack(spacing: 0) {
                 if let window = fixture.window {
-                    WindowedPhotoGrid(
+                    PerformancePhotoGrid(
                         window: window,
                         thumbnail: fixture.thumbnail,
                         favorite: fixture.favorite,
@@ -49,7 +49,6 @@ import SwiftUI
     private let registry = WindowRegistry()
     private var cache: [String: UIImage] = [:]
     private var scan: GalleryPerformanceScan?
-    private var publication: AnyCancellable?
     private var report = AppMeasurement()
     private var reportDirectory: URL?
     private let display = DisplayCallbackProbe()
@@ -57,7 +56,6 @@ import SwiftUI
     private let footprint = Footprint()
     private var sampler: Task<Void, Never>?
     private var favoriteAsset: StoredAsset?
-    private var persists = 0
 
     init(launch: GalleryMark?) {
         report.marks["launch"] = launch
@@ -111,11 +109,11 @@ import SwiftUI
                 try await windowScenario(directory, count: count)
                 return
             }
-            try await legacyScenario(store, count: count, scenario: scenario)
+            try await catalogScenario(store, count: count, scenario: scenario)
         } catch { fail(error) }
     }
 
-    private func legacyScenario(_ store: URL, count: Int, scenario: String) async throws {
+    private func catalogScenario(_ store: URL, count: Int, scenario: String) async throws {
         let rasters = GalleryPerformanceRasters()
         if scenario == "ui" || scenario == "scan" {
             scan = try await Task.detached {
@@ -129,7 +127,6 @@ import SwiftUI
 
         let library = try makeLibrary(store, rasters)
         library.configureImageCaches()
-        publication = library.$view.sink { [weak self] in self?.observePublication($0) }
         state = "refreshing"
         model = library
         report.marks["initialize"] = try GalleryMark()
@@ -137,11 +134,26 @@ import SwiftUI
         await library.untilSettled()
         guard library.errorMessage == nil else { throw SuwopError("Initialization failed") }
         report.marks["refresh"] = try GalleryMark()
-        library.refresh()
-        await library.untilSettled()
-        guard library.errorMessage == nil, library.visiblePhotos.count == count, scan == nil else {
+        if scan != nil {
+            library.refresh()
+            await library.untilSettled()
+        }
+        for _ in 0 ..< 3000 {
+            if let total = library.gallery?.layout?.total {
+                if report.firstPublished == nil, total > 0 {
+                    report.firstPublished = ProcessInfo.processInfo.systemUptime
+                    report.firstPublishedPhotos = Int(total)
+                }
+                if total == count {
+                    break
+                }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard library.errorMessage == nil, library.gallery?.layout?.total == Int64(count), scan == nil else {
             throw SuwopError("Catalog did not settle")
         }
+        report.fullPublished = ProcessInfo.processInfo.systemUptime
         report.catalogSettled = ProcessInfo.processInfo.systemUptime
         report.marks["settled"] = try GalleryMark()
         if scenario != "ui" {
@@ -173,10 +185,12 @@ import SwiftUI
     private func flipFavorite() async throws {
         guard let reader, let window, let tile = window.visibleTile else { throw SuwopError("Missing visible tile") }
         let before = window.rowsApplied
+        report.marks["favoriteStart"] = try GalleryMark()
         try await registry.changed(reader.fixtureCommand(248, input: String(tile.id)))
         for _ in 0 ..< 300 {
             if window.rowsApplied > before, let updated = window.visibleTile {
                 if updated.id == tile.id, updated.badges != tile.badges {
+                    report.marks["favoriteEnd"] = try GalleryMark()
                     return
                 }
             }
@@ -216,7 +230,7 @@ import SwiftUI
             try await Task.sleep(for: .milliseconds(10))
         }
         guard GalleryTiles.first != nil else { throw SuwopError("Missing first tile") }
-        report.setup = try CoreBridge().callDecoded(UInt32.max, as: GalleryCounters.self)
+        report.setup = try CoreBridge.utility(UInt32.max, input: .null).decode(GalleryCounters.self)
         report.pageMs = []
         state = "scrolling"
         report.marks["scrollStart"] = try GalleryMark()
@@ -232,7 +246,7 @@ import SwiftUI
     private func makeLibrary(_ store: URL, _ rasters: GalleryPerformanceRasters) throws -> LibraryModel {
         let shell = try AppleShell(root: store)
         return try LibraryModel(
-            runtime: RustRuntime(),
+            runtime: RustRuntime(root: store),
             shell: shell,
             initialAppleAuthorization: .authorized,
             thumbnailEffect: { key, preview in
@@ -260,25 +274,29 @@ import SwiftUI
         }
         report.marks["firstTiles"] = GalleryTiles.first
         if report.scenario == "S2" || report.scenario == "S4" {
-            report.setup = try CoreBridge().callDecoded(UInt32.max, as: GalleryCounters.self)
+            report.setup = try CoreBridge.utility(UInt32.max, input: .null).decode(GalleryCounters.self)
         }
         switch report.scenario {
         case "S2":
-            guard let last = library.visiblePhotos.last else { throw SuwopError("Empty grid") }
             report.marks["scrollStart"] = try GalleryMark()
-            try await GalleryTiles.scroll(to: last.id)
+            try await GalleryTiles.scroll(to: nil)
             report.marks["scrollEnd"] = try GalleryMark()
         case "S4":
-            guard let photo = library.visiblePhotos.first, let asset = photo.assets.first else {
-                throw SuwopError("Empty grid")
-            }
-            let previous = persists
+            guard let query = library.query,
+                  let tile = library.gallery?.visibleTile else { throw SuwopError("Empty grid") }
+            let row = try await query.photoDetail(.init(id: tile.id))
+            guard let asset = row.members.first else { throw SuwopError("Missing favorite source") }
             favoriteAsset = asset
+            let previous = library.catalogSeq
             report.marks["favoriteStart"] = try GalleryMark()
-            library.favorite([photo], value: !asset.isFavorite)
+            library.favorite(row, value: !asset.isFavorite)
             await library.untilSettled()
-            guard library.errorMessage == nil, persists > previous, favoriteAsset == nil,
-                  library.visiblePhotos.first(where: { $0.id == photo.id })?.isFavorite == !asset.isFavorite
+            for _ in 0 ..< 300 where library.gallery?.visibleTile?.badges == tile.badges {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            guard library.errorMessage == nil, library.catalogSeq > previous, favoriteAsset == nil,
+                  let updated = library.gallery?.visibleTile, updated.id == tile.id, updated.badges != tile.badges,
+                  try await query.assetRecord(.init(key: asset.key)).asset?.isFavorite == !asset.isFavorite
             else { throw SuwopError("Favorite did not persist") }
             report.marks["favoriteEnd"] = try GalleryMark()
         case "scan", "S1": break
@@ -291,21 +309,6 @@ import SwiftUI
     ) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState", "persist":
-            if report.scenario == "ui" {
-                return .null
-            }
-            let value = try await shell.execute(operation, context: context)
-            if operation.type == "readState" {
-                if report.scenario != "scan" {
-                    scan = try GalleryPerformanceScan(saved: value, count: report.requestedPhotos)
-                }
-                report.marks["read"] = try GalleryMark()
-            } else {
-                persists += 1
-                report.marks["persist"] = try GalleryMark()
-            }
-            return value
         case "appleFavorite":
             guard var asset = favoriteAsset else { throw SuwopError("Unexpected favorite") }
             favoriteAsset = nil
@@ -323,18 +326,6 @@ import SwiftUI
         }
     }
 
-    private func observePublication(_ view: ViewModel?) {
-        guard let view, !view.browser.photoIDs.isEmpty else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if report.firstPublished == nil {
-            report.firstPublished = now
-            report.firstPublishedPhotos = view.browser.photoIDs.count
-        }
-        if report.fullPublished == nil, view.browser.photoIDs.count == report.requestedPhotos {
-            report.fullPublished = now
-        }
-    }
-
     func finish() async {
         guard let reportDirectory, state == "ready" else { return }
         state = "saving"
@@ -344,7 +335,7 @@ import SwiftUI
             report.marks["firstTiles"] = GalleryTiles.first
             report.marks["end"] = try GalleryMark()
             report.peakFootprint = try max(footprint.maximum(), report.marks.values.map(\.footprint).max() ?? 0)
-            report.counters = try CoreBridge().callDecoded(UInt32.max, as: GalleryCounters.self)
+            report.counters = try CoreBridge.utility(UInt32.max, input: .null).decode(GalleryCounters.self)
             display.stop()
             report.frameProbeCapped = display.capped
             let finished = ProcessInfo.processInfo.systemUptime

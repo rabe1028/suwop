@@ -5,7 +5,7 @@ import UIKit
 @MainActor enum SnapshotLibraryFixture {
     static func model(
         populated: Bool = true,
-        selectedPhotoIDs: [String] = [],
+        selectedPhotoIDs: [Int64] = [],
         editClipboard: EditClipboard? = nil,
         pendingEditPastes: [PendingEditPaste] = []
     ) throws -> LibraryModel {
@@ -16,22 +16,22 @@ import UIKit
             permissions: AlbumPermissions(add: true, delete: true, remove: true, rename: true),
             title: "夏の思い出"
         )
-        let state = SavedLibrary(
-            albums: populated ? [AlbumSnapshot(access: .full, albums: [album], provider: .apple, scope: "vrt")] : [],
-            appleScope: "vrt",
-            editClipboard: editClipboard,
-            pendingEditPastes: pendingEditPastes,
-            schemaVersion: 12,
-            snapshots: [LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)]
-        )
-        let bridge = try CoreBridge()
+        let root = FixtureCatalog.directory()
+        let bridge = try CoreBridge(root: root)
+        let catalog = try FixtureCatalog(root: root, appleScope: "vrt")
+        if let editClipboard {
+            try catalog.put(editClipboard, key: "edit.clipboard")
+        }
+        for paste in pendingEditPastes {
+            guard let id = try String(data: Wire.encoder().encode(paste.key), encoding: .utf8)
+            else { throw CancellationError() }
+            try catalog.insert(paste, id: id, family: 9)
+        }
         let requests = try bridge.call(
             0,
             input: .object(["type": .string("initialize"), "scope": .string("vrt")])
         ).decode([EffectRequest].self)
-        let read = try request(requests, named: "readState")
-        let persist = try request(resolve(bridge, request: read, value: .from(state)), named: "persist")
-        try completePersist(bridge, request: persist)
+        guard requests.isEmpty else { throw CancellationError() }
         let refresh = try bridge.call(0, input: .object([
             "type": .string("refresh"), "permission": .bool(false), "now": .number(1_751_846_400),
         ])).decode([EffectRequest].self)
@@ -47,29 +47,28 @@ import UIKit
             throw SuwopError("Snapshot fixture expected a full scan after the preview")
         }
         let full = LibrarySnapshot(provider: .apple, scope: "vrt", assets: assets, access: .full)
-        let saved = try request(resolve(bridge, request: fullScan, value: .from(full)), named: "persist")
-        try completePersist(bridge, request: saved)
+        guard try resolve(bridge, request: fullScan, value: .from(full)).isEmpty else { throw CancellationError() }
+        let albums = try bridge.call(0, input: .object(["type": .string("refreshAlbums")])).decode([EffectRequest].self)
+        let load = try request(albums, named: "appleAlbums")
+        let list = AlbumSnapshot(access: .full, albums: populated ? [album] : [], provider: .apple, scope: "vrt")
+        guard try resolve(bridge, request: load, value: .from(list)).isEmpty else { throw CancellationError() }
         if !selectedPhotoIDs.isEmpty {
             let effects = try bridge.call(0, input: .object([
-                "type": .string("selectGalleryPhotos"),
-                "photoIDs": .array(selectedPhotoIDs.map(JSONValue.string)),
-                "selected": .bool(true),
+                "type": .string("changeSelection"),
+                "change": .object(["type": .string("select"), "ids": .from(selectedPhotoIDs), "selected": .bool(true)]),
             ])).decode([EffectRequest].self)
             guard effects.isEmpty else {
                 throw SuwopError("Snapshot fixture selection produced unexpected effects")
             }
         }
-        let view = try bridge.call(2).decode(ViewModel.self)
+        let view = try bridge.call(2).decode(ShellView.self)
         guard view.error == nil else {
             throw SuwopError("Snapshot fixture returned a library error")
-        }
-        guard view.photos.count == assets.count, view.previewSources.count == assets.count else {
-            throw SuwopError("Snapshot fixture expected a photo and preview source for each of \(assets.count) assets")
         }
         let images = Dictionary(uniqueKeysWithValues: assets.enumerated().map { index, asset in
             (asset.key, image(index: index))
         })
-        return LibraryModel(snapshotView: view, images: images)
+        return LibraryModel(bridge: bridge, snapshotView: view, images: images)
     }
 
     private static func request(_ effects: [EffectRequest], named expected: String) throws -> EffectRequest {
@@ -77,12 +76,6 @@ import UIKit
             throw SuwopError("Snapshot fixture expected the \(expected) effect")
         }
         return effect
-    }
-
-    private static func completePersist(_ bridge: CoreBridge, request: EffectRequest) throws {
-        guard try resolve(bridge, request: request, value: .null).isEmpty else {
-            throw SuwopError("Snapshot fixture persistence produced unexpected effects")
-        }
     }
 
     static func resolve(

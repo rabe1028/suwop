@@ -8,20 +8,13 @@ extension LibraryModel {
         cache.object(forKey: id)
     }
 
-    func validatePreview(_ id: String, key: AssetKey, generation: UUID) throws {
-        try Task.checkCancellation()
-        guard generation == thumbnailGeneration, view?.previewSources[id] == key else {
-            throw SuwopError("写真の可視性が変わりました。一覧を更新してください。")
-        }
-    }
-
     func selectedPresentation(_ photo: UnifiedPhoto) -> OrdinarySelectedPresentation? {
-        guard let key = view?.previewSources[photo.id] else { return nil }
+        guard let key = displayedSource(photo)?.key else { return nil }
         return ordinarySelected.descriptor(for: key)
     }
 
     func pairedPresentation(_ photo: UnifiedPhoto) -> PairPresentation? {
-        guard let key = view?.previewSources[photo.id] else { return nil }
+        guard let key = displayedSource(photo)?.key else { return nil }
         return ordinaryLivePairImages.descriptor(for: key)
     }
 
@@ -45,128 +38,80 @@ extension LibraryModel {
     }
 
     func preview(_ photo: UnifiedPhoto) async throws -> PlatformImage {
-        try await ordinaryImage(photo, preview: true)
+        guard let source = displayedSource(photo) else { throw CancellationError() }
+        return try await ordinaryImage(source.key, id: previewIdentifier(photo) as NSString, preview: true)
     }
 
-    func thumbnail(_ photo: UnifiedPhoto) async throws -> PlatformImage {
-        try await ordinaryImage(photo, preview: false)
-    }
-
-    /// A grid raster already in memory, revalidated for display. Never fetches.
     func cachedThumbnail(_ photo: UnifiedPhoto) async -> PlatformImage? {
-        try? await validatedImage(photo, preview: false, fetch: false)
+        guard let source = displayedSource(photo) else { return nil }
+        return try? await validatedImage(
+            source.key,
+            id: previewIdentifier(photo) as NSString,
+            preview: false,
+            fetch: false
+        )
     }
 
-    func thumbnailAppeared(_ photo: UnifiedPhoto) {
-        guard let position = presentationIndex?.visiblePositions[photo.id] else { return }
-        // Tiles appear in batches; replan only once the viewport has moved.
-        if let anchor = thumbnailAnchor, abs(position - anchor.position) < 12 {
+    func tileID(_ ref: PreviewRef) -> String {
+        "\(thumbnailGeneration)|\(ref.cacheId)"
+    }
+
+    func thumbnail(_ ref: PreviewRef) async throws -> PlatformImage {
+        try await ordinaryImage(ref.key, id: tileID(ref) as NSString, preview: false)
+    }
+
+    func precache(_ refs: [PreviewRef], start: Bool) {
+        guard let first = refs.first else { return }
+        let owner = first.key.id + "|" + first.cacheId
+        guard start else {
+            thumbnailLoads.release(owner: owner)
             return
         }
-        let forward = thumbnailAnchor.map { position >= $0.position } ?? true
-        thumbnailAnchor = (position, forward)
-        prefetchThumbnails()
-    }
-
-    /// A hidden grid wants no look-ahead; its next tile appearance replans.
-    func gridDisappeared() {
-        thumbnailAnchor = nil
-        thumbnailLoads.release(owner: "grid")
-    }
-
-    /// Progressive loads extend the grid under an unchanged viewport.
-    func prefetchAfterPublish() {
-        if thumbnailAnchor != nil {
-            prefetchThumbnails()
+        let ordinary = refs.filter {
+            ordinarySelected.descriptor(for: $0.key) == nil && ordinaryLivePairImages.descriptor(for: $0.key) == nil
         }
-    }
-
-    /// Loads about 100 grid rasters ahead of the viewport, in scroll order.
-    /// On-screen tiles hold their own loads; this window only covers look-ahead.
-    func prefetchThumbnails() {
-        let rows = visibleRows
-        let position = min(thumbnailAnchor?.position ?? 0, max(rows.count - 1, 0))
-        let forward = thumbnailAnchor?.forward ?? true
-        let ahead = 96
-        let behind = 24
-        let order: [Int] = if forward {
-            Array(position ..< min(rows.count, position + ahead))
-                + (max(0, position - behind) ..< position).reversed()
-        } else {
-            (max(0, position - ahead) ..< min(rows.count, position + 1)).reversed()
-                + Array(min(rows.count, position + 1) ..< min(rows.count, position + 1 + behind))
-        }
-        let photos = order.map { rows[$0].photo }.filter(prefetchable)
-        let ids = photos.map { previewIdentifier($0) as NSString }
-        thumbnailLoads.want(Set(ids), owner: "grid")
-        for (id, photo) in zip(ids, photos) where thumbnails.object(forKey: id) == nil {
-            thumbnailLoads.prefetch(id) { [weak self] in
-                try await self?.store(photo, preview: false)
+        thumbnailLoads.want(Set(ordinary.map { tileID($0) as NSString }), owner: owner)
+        for ref in ordinary {
+            let id = tileID(ref) as NSString
+            if thumbnails.object(forKey: id) == nil {
+                thumbnailLoads.prefetch(id) { [weak self] in
+                    _ = try await self?.validatedImage(ref.key, id: id, preview: false, fetch: true)
+                }
             }
         }
     }
 
-    /// Keeps one viewer's adjacent pages decoded so paging does not wait on the network.
-    func prefetchPreviews(_ pages: PhotoViewerPages, owner: String) {
-        let index = pages.position
-        guard pages.indices.contains(index) else {
-            previewLoads.release(owner: owner)
-            return
-        }
-        let neighbors = [index + 1, index - 1, index + 2].filter(pages.indices.contains).map { pages[$0] }
-            .filter(prefetchable)
-        let ids = neighbors.map { previewIdentifier($0) as NSString }
-        previewLoads.want(Set(ids), owner: owner)
-        for (id, photo) in zip(ids, neighbors) where previews.object(forKey: id) == nil {
-            previewLoads.prefetch(id) { [weak self] in
-                try await self?.store(photo, preview: true)
-            }
-        }
-    }
-
-    func stopPreviewPrefetch(owner: String) {
-        previewLoads.release(owner: owner)
-    }
-
-    private func prefetchable(_ photo: UnifiedPhoto) -> Bool {
-        view?.previewSources[photo.id] != nil && !isReadOnlyPresentation(photo)
-    }
-
-    private func ordinaryImage(_ photo: UnifiedPhoto, preview: Bool) async throws -> PlatformImage {
-        let id = previewIdentifier(photo) as NSString
+    private func ordinaryImage(_ key: AssetKey, id: NSString, preview: Bool) async throws -> PlatformImage {
         if (preview ? previews : thumbnails).object(forKey: id) == nil {
-            // Join a queued look-ahead instead of fetching the same raster twice.
             try await (preview ? previewLoads : thumbnailLoads).consume(id) { [weak self] in
-                try await self?.store(photo, preview: preview)
+                _ = try await self?.validatedImage(key, id: id, preview: preview, fetch: true)
             }
             try Task.checkCancellation()
         }
-        return try await validatedImage(photo, preview: preview, fetch: true)
+        return try await validatedImage(key, id: id, preview: preview, fetch: true)
     }
 
-    private func store(_ photo: UnifiedPhoto, preview: Bool) async throws {
-        _ = try await validatedImage(photo, preview: preview, fetch: true)
-    }
-
-    private func validatedImage(_ photo: UnifiedPhoto, preview: Bool, fetch: Bool) async throws -> PlatformImage {
-        let span = PerformanceTrace.begin(preview ? .previewRequest : .thumbnailRequest)
-        defer { PerformanceTrace.end(span) }
-        guard let key = view?.previewSources[photo.id] else { throw SuwopError("写真の保存先にアクセスできません。") }
+    private func validatedImage(
+        _ key: AssetKey,
+        id: NSString,
+        preview: Bool,
+        fetch: Bool
+    ) async throws -> PlatformImage {
         let context = shell?.beginWorkflow()
         let revision = try await validateOrdinary(key, context: context)
         let generation = thumbnailGeneration
-        let cacheKey = previewIdentifier(photo) as NSString
         let cache = preview ? previews : thumbnails
         let image: PlatformImage
-        if let cached = cachedImage(key, cacheKey, cache) {
+        if let cached = cachedImage(key, id, cache) {
             image = cached
         } else {
             guard fetch else { throw CancellationError() }
             image = try await displayReady(loadThumbnail(key, preview: preview))
         }
         _ = try await validateOrdinary(key, context: context, revision: revision)
-        try validatePreview(photo.id, key: key, generation: generation)
-        cache.setObject(image, forKey: cacheKey, cost: decodedCost(image))
+        try Task.checkCancellation()
+        guard generation == thumbnailGeneration else { throw CancellationError() }
+        cache.setObject(image, forKey: id, cost: decodedCost(image))
         return image
     }
 

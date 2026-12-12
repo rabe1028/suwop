@@ -115,7 +115,8 @@ impl Event {
             },
             Self::Browse { .. }
             | Self::BrowseAlbumCandidates { .. }
-            | Self::ChoosePreview { .. } => EventPolicy {
+            | Self::ChoosePreview { .. }
+            | Self::BrowseHistory { .. } => EventPolicy {
                 invalidates_locked_surface: false,
                 ..EventPolicy::ALLOWED_WHILE_UNCERTAIN
             },

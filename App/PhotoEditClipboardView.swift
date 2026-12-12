@@ -85,6 +85,7 @@ struct EditPasteRecordsView: View {
                     }
                 }
                 Section("貼り付けの確認") {
+                    HistoryNavigation(model: model, family: .editPaste)
                     if model.pendingEditPastes.isEmpty {
                         Text("確認が必要な貼り付けはありません。")
                     }

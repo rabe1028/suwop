@@ -18,6 +18,7 @@ pub struct CollectionRow {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumMembers {
+    pub photo_id: Option<i64>,
     pub key: AlbumKey,
     pub after: Option<i64>,
     pub limit: u32,
@@ -100,7 +101,7 @@ impl AlbumMembers {
             return Ok(vec![]);
         };
         Ok(tx
-            .visible_album_members(row.id, self.after, self.limit)?
+            .visible_album_members(row.id, self.after, self.limit, self.photo_id)?
             .into_iter()
             .map(|(ordinal, asset_id)| AlbumMemberKey {
                 ordinal,

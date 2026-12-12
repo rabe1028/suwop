@@ -173,6 +173,10 @@ public final class LibraryQuery: WindowReading {
         try await read(26, request)
     }
 
+    public func importReadback(_ request: ImportReadback) async throws -> ImportJournal {
+        try await read(27, request)
+    }
+
     public func fixtureCommand(_ action: UInt32, input: String) async throws -> Int64 {
         try await submit { handle in
             guard [247, 248].contains(action), let output = input.withCString({ suwop_call(handle, action, $0) }) else {

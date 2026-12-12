@@ -21,7 +21,6 @@ import XCTest
         ],
         inventoryComplete: true
     )
-    private(set) var journal: SavedLibrary?
     private(set) var scans = 0
     private(set) var writes = 0
     private(set) var favoriteWrites = 0
@@ -76,9 +75,6 @@ import XCTest
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "readState": return .null
-        case "persist": journal = try data.decode(SavedLibrary.self)
-            return .null
         case "appleScan": return try scan(data)
         case "appleTrashInspect": return try .from(AppleTrashInspection(
                 assets: [
@@ -115,22 +111,25 @@ final class AppleTrashCompletionTests: XCTestCase {
     ) async throws {
         for outcome in [TrashCompletionEffects.Outcome.applied, .rejected, .lost] {
             let effects = TrashCompletionEffects(outcome)
-            let runtime = try RustRuntime()
+            let runtime = try RustRuntime(root: FixtureCatalog.directory())
             let model = LibraryModel(runtime: runtime) { try effects.execute($0) }
             effects.model = model
             model.send(["type": .string("initialize"), "scope": .string("completion")])
             try await waitUntil { !model.isBusy && !model.status.isEmpty }
             model.refresh()
             try await waitUntil { effects.scans == 1 && !model.isBusy }
-            let photo = try XCTUnwrap(model.photos.first)
+            let photo = try await model.loadFixturePhoto()
             model.trashOnApple([photo])
             try await waitUntil { effects.scans == 2 && !model.isBusy }
             XCTAssertEqual(effects.order, ["delete", "refresh"])
             XCTAssertEqual(effects.writes, 1)
-            XCTAssertEqual(model.photos.count, outcome == .rejected ? 1 : 0)
-            let view = try await runtime.view()
-            XCTAssertEqual(view.state.snapshots.first?.access, .full)
-            XCTAssertEqual(view.ordinaryContentKeys.contains(effects.asset.key), outcome == .rejected)
+            await model.gallery?.reload()
+            XCTAssertEqual(model.gallery?.layout?.total, outcome == .rejected ? 1 : 0)
+            let summary = try await runtime.query.librarySummary()
+            XCTAssertEqual(summary.appleAccess, .full)
+            let permitted = try await model.ordinaryAccess(effects.asset.key)
+            XCTAssertEqual(permitted, outcome == .rejected)
+            await model.readHistory(.appleTrash)
             if outcome == .applied {
                 XCTAssertNil(model.errorMessage)
             } else {
@@ -140,7 +139,7 @@ final class AppleTrashCompletionTests: XCTestCase {
                 XCTAssertEqual(model.errorMessage, diagnostic)
                 XCTAssertTrue(model.showAppleTrash)
             }
-            XCTAssertEqual(view.state.pendingAppleTrash.count, outcome == .lost ? 1 : 0)
+            XCTAssertEqual(model.pendingAppleTrashOperations.count, outcome == .lost ? 1 : 0)
             print("TRASH_COMPLETION_PASS \(outcome)")
             if outcome == .lost {
                 try await verifyUnknownFence(effects, model: model, runtime: runtime)
@@ -149,10 +148,10 @@ final class AppleTrashCompletionTests: XCTestCase {
     }
 
     @MainActor private func verifyUnknownFence(
-        _ effects: TrashCompletionEffects, model: LibraryModel, runtime: RustRuntime
+        _ effects: TrashCompletionEffects, model: LibraryModel, runtime _: RustRuntime
     ) async throws {
-        let before = try await runtime.view()
-        let pending = try XCTUnwrap(before.state.pendingAppleTrash.first)
+        await model.readHistory(.appleTrash)
+        let pending = try XCTUnwrap(model.pendingAppleTrashOperations.first)
         XCTAssertEqual(pending.outcome, .unknown)
         let favorite: [String: JSONValue] = try [
             "type": .string("setFavorite"), "keys": .from([effects.asset.key]), "value": .bool(false),
@@ -164,26 +163,27 @@ final class AppleTrashCompletionTests: XCTestCase {
         ]
         model.send(favorite)
         try await waitUntil { !model.isBusy && model.errorMessage?.contains("可視性を確認") == true }
-        XCTAssertEqual(model.photos.count, 0)
+        XCTAssertEqual(model.gallery?.layout?.total, 0)
         XCTAssertEqual(effects.favoriteWrites, 0)
 
         // A fresh visible scan permits content access, but cannot resolve a lost delete callback.
         effects.visibleAgain = true
         model.refresh()
         try await waitUntil { effects.scans == 3 && !model.isBusy }
-        XCTAssertEqual(model.photos.count, 1)
-        let refreshed = try await runtime.view()
-        XCTAssertEqual(refreshed.state.pendingAppleTrash.count, 1)
-        XCTAssertEqual(refreshed.state.pendingAppleTrash.first?.id, pending.id)
-        XCTAssertEqual(refreshed.state.pendingAppleTrash.first?.outcome, .unknown)
+        await model.gallery?.reload()
+        XCTAssertEqual(model.gallery?.layout?.total, 1)
+        await model.readHistory(.appleTrash)
+        XCTAssertEqual(model.pendingAppleTrashOperations.count, 1)
+        XCTAssertEqual(model.pendingAppleTrashOperations.first?.id, pending.id)
+        XCTAssertEqual(model.pendingAppleTrashOperations.first?.outcome, .unknown)
         model.send(favorite)
         try await waitUntil { !model.isBusy && model.errorMessage?.contains("削除結果が不明") == true }
         XCTAssertEqual(effects.writes, 1)
         XCTAssertEqual(effects.favoriteWrites, 0)
-        let after = try await runtime.view()
-        XCTAssertEqual(after.state.pendingAppleTrash.count, 1)
-        XCTAssertEqual(after.state.pendingAppleTrash.first?.id, pending.id)
-        XCTAssertEqual(after.state.pendingAppleTrash.first?.outcome, .unknown)
+        await model.readHistory(.appleTrash)
+        XCTAssertEqual(model.pendingAppleTrashOperations.count, 1)
+        XCTAssertEqual(model.pendingAppleTrashOperations.first?.id, pending.id)
+        XCTAssertEqual(model.pendingAppleTrashOperations.first?.outcome, .unknown)
         print("TRASH_UNKNOWN_FENCE_PASS visible_reappearance")
     }
 

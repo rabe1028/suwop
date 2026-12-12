@@ -50,6 +50,11 @@ use crate::{
     browse::{Browse, Seek},
 };
 impl ReadTx<'_> {
+    pub fn selected_providers(&self, open: bool) -> Result<Vec<crate::model::Provider>> {
+        self.db.prepare_cached("SELECT DISTINCT s.provider FROM selection x JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE a.eligible AND a.operate_blocks=0 AND (? OR s.provider<>0)")?
+            .query_map([open], |row| crate::assets::provider(row.get(0)?))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+
     pub fn selection_counts(&self, open: bool) -> Result<(u32, u32)> {
         Ok(self.db.query_row("SELECT count(DISTINCT a.photo_id),count(*) FROM selection x JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE a.eligible AND a.operate_blocks=0 AND (? OR s.provider<>0)",[open],|r|Ok((r.get(0)?,r.get(1)?)))?)
     }

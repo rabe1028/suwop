@@ -25,7 +25,7 @@ struct GalleryView: View {
     @State private var creatingAlbum = false
     @State private var confirmingShare = false
     @AppStorage("galleryDensity") private var density = 3
-    @State private var timeline: TimelineGrouping = .all
+    @State private var timeline: Grouping = .all
 
     init(model: LibraryModel, sceneID: String = UUID().uuidString) {
         self.model = model
@@ -44,10 +44,6 @@ struct GalleryView: View {
             _viewer = State(initialValue: initialViewer)
         }
     #endif
-
-    private var selection: [UnifiedPhoto] {
-        model.selectedGalleryPhotos
-    }
 
     var body: some View {
         presentedGallery
@@ -78,6 +74,7 @@ struct GalleryView: View {
             collections.tabItem { Label("コレクション", systemImage: "square.stack") }.tag(1)
             searchContent.tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
         }
+        .onChange(of: timeline) { _, value in model.openGallery(value) }
         .onChange(of: query) { _, _ in updateBrowse() }
         .onChange(of: filter) { _, _ in updateBrowse() }
         .onChange(of: activeDestination) { _, _ in updateBrowse() }
@@ -144,11 +141,12 @@ struct GalleryView: View {
             .sheet(isPresented: $showImportHistory) {
                 NavigationStack {
                     ImportHistoryView(
-                        records: model.view?.externalImports ?? [],
+                        records: model.importHistory,
                         notices: model.view?.importNotices ?? [],
                         inspect: { model.inspectImport(id: $0) }
                     )
-                    .toolbar { Button("閉じる") { showImportHistory = false } }
+                    HistoryNavigation(model: model, family: .import)
+                        .toolbar { Button("閉じる") { showImportHistory = false } }
                 }
             }
             .sheet(isPresented: $showImport) {
@@ -171,9 +169,11 @@ struct GalleryView: View {
                 Button("原本を照合") { model.indexOriginals() }
             } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }
             .confirmationDialog("原本ファイルを共有", isPresented: $confirmingShare, titleVisibility: .visible) {
-                Button("\(selection.count) 件の原本を共有") { model.share(selection) }
-                Button("現在の内容を共有") { model.shareCurrentImages(selection, removeLocation: false) }
-                Button("位置情報を除いて共有") { model.shareCurrentImages(selection, removeLocation: true) }
+                Button("\(model.selection.photos) 件の原本を共有") { model.applySelection("share") }
+                Button("現在の内容を共有") { model.applySelection("shareCurrentImages", ["removeLocation": .bool(false)]) }
+                    .disabled(!model.selection.actions.contains(.shareCurrent))
+                Button("位置情報を除いて共有") { model.applySelection("shareCurrentImages", ["removeLocation": .bool(true)]) }
+                    .disabled(!model.selection.actions.contains(.shareCurrent))
             } message: { Text("元の形式で共有します。位置情報などのメタデータ、Live Photo の動画、RAW 原本を含みます。") }
     }
 
@@ -199,19 +199,31 @@ struct GalleryView: View {
                         .textFieldStyle(.roundedBorder).padding(.horizontal).padding(.bottom, 8)
                         .accessibilityIdentifier("photoSearch")
                 }
-                if !model.photos.isEmpty {
+                if !(model.browser?.total == 0) {
                     controls
                 }
-                if model.photos.isEmpty, !model.isBusy {
+                if model.browser?.total == 0, !model.isBusy {
                     emptyLibrary
                 } else {
-                    PhotoGrid(
-                        model: model,
-                        density: density,
-                        timeline: timeline,
-                        sort: sort,
-                        selecting: $selecting
-                    ) { viewer = $0 }
+                    if let window = model.gallery {
+                        WindowedPhotoGrid(
+                            model: model,
+                            window: window,
+                            density: density,
+                            selecting: selecting,
+                            beginSelection: { selecting = true },
+                            tap: { tile in
+                                if selecting {
+                                    model.select(tile, selected: !tile.selected)
+                                } else {
+                                    viewer = tile.preview.key
+                                }
+                            }
+                        )
+                        .id(ObjectIdentifier(window))
+                    } else {
+                        ProgressView()
+                    }
                 }
                 footer
             }
@@ -220,8 +232,8 @@ struct GalleryView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     if selecting {
                         Button("すべて選択") {
-                            model.selectGalleryPhotos(model.visiblePhotos.map(\.id), selected: true)
-                        }.disabled(model.visiblePhotos.isEmpty)
+                            model.selectAll()
+                        }.disabled(model.gallery?.layout?.total == 0)
                     }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -230,7 +242,7 @@ struct GalleryView: View {
                         if !selecting {
                             model.clearGallerySelection()
                         }
-                    }.accessibilityIdentifier("selectPhotos").disabled(model.photos.isEmpty)
+                    }.accessibilityIdentifier("selectPhotos").disabled((model.browser?.total == 0))
                     optionsMenu
                 }
             }
@@ -281,7 +293,7 @@ struct GalleryView: View {
             .accessibilityIdentifier("galleryFilter")
             Spacer()
             Picker("日付別表示", selection: $timeline) {
-                ForEach(TimelineGrouping.allCases) { Text($0.title).tag($0) }
+                ForEach(Grouping.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).frame(maxWidth: 230).disabled(sort == .name)
         }.font(.subheadline).padding(.horizontal).padding(.bottom, 10)
     }
@@ -314,31 +326,39 @@ struct GalleryView: View {
         VStack(spacing: 4) {
             if selecting {
                 HStack {
-                    Text("\(selection.count) 件を選択").font(.subheadline)
+                    if let limit = model.libraryInfo?.actionLimit, model.selection.assets > limit {
+                        Text("一度に操作できるのは \(limit) 件までです。")
+                    }
+                    Text("\(model.selection.photos) 件を選択").font(.subheadline)
                         .accessibilityIdentifier("gallerySelectionCount")
                     Spacer()
                     Menu {
                         Button("原本ファイルを共有", systemImage: "square.and.arrow.up") { confirmingShare = true }
-                        Button("お気に入りに追加", systemImage: "heart") { model.favorite(selection, value: true) }
-                        Button("お気に入りから削除", systemImage: "heart.slash") { model.favorite(selection, value: false) }
+                            .disabled(!model.selection.actions.contains(.share))
+                        Button("お気に入りに追加", systemImage: "heart") { model.applySelection(
+                            "favorite",
+                            ["value": .bool(true)]
+                        ) }.disabled(!model.selection.actions.contains(.favorite))
+                        Button("お気に入りから削除", systemImage: "heart.slash") { model.applySelection(
+                            "favorite",
+                            ["value": .bool(false)]
+                        ) }.disabled(!model.selection.actions.contains(.favorite))
                         Button("Apple 側のすべてのコピーに編集をペースト", systemImage: "doc.on.clipboard") {
-                            model.pastePhotoEdits(selection)
-                        }.disabled(model.editClipboard == nil)
-                        Button("選択した Apple 側のすべてのコピーを削除", role: .destructive) { model.trashOnApple(selection) }
-                            .disabled(!selection.contains { $0.assets.contains { $0.key.provider == .apple } })
-                        Button(
-                            "選択した Apple Photos のコピーを非表示（\(model.visibilityHideKeys(in: model.selectedGalleryKeys).count) 件）"
-                        ) {
-                            model.hideOnApple(model.visibilityHideKeys(in: model.selectedGalleryKeys))
-                        }.disabled(model.visibilityHideKeys(in: model.selectedGalleryKeys).isEmpty)
+                            model.applySelection("pasteEdits")
+                        }.disabled(!model.selection.actions.contains(.pasteEdits))
+                        Button("選択した Apple 側のすべてのコピーを削除", role: .destructive) { model.applySelection("trashApple") }
+                            .disabled(!model.selection.actions.contains(.trashApple))
+                        Button("選択した Apple Photos のコピーを非表示") { model.applySelection("hideApple") }
+                            .disabled(!model.selection.actions.contains(.hideApple))
                             .accessibilityIdentifier("hideSelectedApplePhotos")
-                        Button("Immich のゴミ箱に移す", role: .destructive) { model.trashOnImmich(selection) }
-                            .disabled(!selection.contains { $0.providers.contains(.immich) })
+                        Button("Immich のゴミ箱に移す", role: .destructive) { model.applySelection("trashImmich") }
+                            .disabled(!model.selection.actions.contains(.trashImmich))
                         Button("選択を解除") { model.clearGallerySelection() }
                     } label: { Label("選択した写真の操作", systemImage: "ellipsis.circle") }
-                        .disabled(selection.isEmpty || model.isBusy || model.gallerySelectionPending)
+                        .disabled(!model.selection.actions.contains(.clear) || model.isBusy || model
+                            .gallerySelectionPending)
                 }
-            } else if !model.photos.isEmpty, let count = model.galleryPhotoCount {
+            } else if !(model.browser?.total == 0), let count = model.galleryPhotoCount {
                 Text(count).font(.caption).foregroundStyle(.secondary)
             }
             if model.isBusy {
@@ -350,7 +370,9 @@ struct GalleryView: View {
             }
         }.padding(10)
     }
+}
 
+extension GalleryView {
     private func updateBrowse() {
         model.browse(BrowserOptions(
             destination: activeDestination,
@@ -365,7 +387,7 @@ struct GalleryView: View {
 
 private extension GalleryView {
     var destinations: [GalleryDestination] {
-        model.view?.galleryDestinations ?? []
+        model.libraryInfo?.destinations ?? []
     }
 
     var activeDestination: GalleryDestinationKey? {

@@ -13,15 +13,13 @@ struct CollectionBrowserView: View {
     @State private var order: [AlbumKey] = []
     @State private var ordering = false
 
-    private var node: StoredCollection? {
-        model.collections.first { $0.key == parent }
-    }
-
+    var node: StoredCollection?
+    @State private var page: [CollectionRow] = []
+    @State private var after: Int64?
+    @State private var start: Int64 = 0
+    @State private var hasNext = false
     private var nodes: [StoredCollection] {
-        if let node {
-            return node.children.compactMap { key in model.collections.first { $0.key == key } }
-        }
-        return model.collections.filter { $0.key.provider == provider && $0.parent == nil }
+        page.map(\.collection)
     }
 
     var body: some View {
@@ -36,7 +34,8 @@ struct CollectionBrowserView: View {
                     Button("コレクションの順序を変更") { order = nodes.filter { $0.kind == .album || $0.kind == .folder }.map(\.key)
                         ordering = true
                     }
-                    .disabled(model.isBusy).accessibilityIdentifier("reorderCollections")
+                    .disabled(model.isBusy || page.count < 2)
+                    .accessibilityIdentifier("reorderCollections")
                 }
                 if let node {
                     CollectionCapabilitiesView(model: model, node: node)
@@ -51,9 +50,9 @@ struct CollectionBrowserView: View {
             ForEach(nodes, id: \.key) { item in
                 NavigationLink {
                     if item.kind == .folder {
-                        CollectionBrowserView(model: model, provider: provider, parent: item.key)
+                        CollectionBrowserView(model: model, provider: provider, parent: item.key, node: item)
                     } else {
-                        AlbumDetailView(model: model, key: item.key)
+                        AlbumDetailView(model: model, key: item.key, collection: item)
                     }
                 } label: { Label(
                     item.title,
@@ -61,8 +60,37 @@ struct CollectionBrowserView: View {
                         .kind == .shared ? "person.2" : "rectangle.stack"
                 ) }
             }
+            if after != nil {
+                Button("最初に戻る") { after = nil
+                    start = 0
+                }
+            }
+            if hasNext {
+                Button("次のコレクション") {
+                    start += Int64(nodes.dropLast().filter { $0.kind == .album || $0.kind == .folder }.count)
+                    after = page.dropLast().last?.ordinal
+                }
+            }
             if let error = model.errorMessage {
                 Text(error).foregroundStyle(.red)
+            }
+        }
+        .task(id: "\(model.catalogSeq)-\(after ?? -1)") {
+            guard let scope = model.view?.appleScope, let query = model.query else { return }
+            do {
+                let result = try await query.collectionPage(.init(
+                    after: after,
+                    limit: 101,
+                    parent: parent?.albumID,
+                    scope: .init(provider: provider, scope: scope)
+                ))
+                try Task.checkCancellation()
+                page = Array(result.prefix(100))
+                hasNext = result.count > 100
+            } catch {
+                if !Task.isCancelled {
+                    model.errorMessage = error.userFacingMessage
+                }
             }
         }
         .navigationTitle(node?.title ?? "フォルダーとアルバム")
@@ -93,7 +121,7 @@ struct CollectionBrowserView: View {
         NavigationStack {
             List {
                 ForEach(order, id: \.self) { key in
-                    Text(model.collections.first(where: { $0.key == key })?.title ?? "コレクション")
+                    Text(nodes.first(where: { $0.key == key })?.title ?? "コレクション")
                 }.onMove { order.move(fromOffsets: $0, toOffset: $1) }
             }
             #if os(iOS)
@@ -104,7 +132,7 @@ struct CollectionBrowserView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("保存") {
                     model.editCollection(
                         provider: provider,
-                        edit: CollectionEdit(action: .reorderChildren, collections: order, index: 0, parent: parent)
+                        edit: CollectionEdit(action: .reorderChildren, collections: order, index: start, parent: parent)
                     )
                     ordering = false
                 }.disabled(model.isBusy) }
@@ -132,17 +160,45 @@ struct CollectionMoveView: View {
     let key: AlbumKey
     @Environment(\.dismiss) private var dismiss
     @State private var parent: AlbumKey?
+    @State private var folders: [CollectionRow] = []
+    @State private var after: Int64?
+    @State private var hasNext = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Picker("移動先", selection: $parent) {
-                    Text("最上位").tag(AlbumKey?.none)
-                    ForEach(
-                        model.collections.filter { $0.key.provider == key.provider && $0.kind == .folder },
-                        id: \.key
-                    ) {
-                        Text($0.title).tag(Optional($0.key))
+                Button("最上位") { parent = nil
+                    after = nil
+                }
+                Section("移動先") {
+                    ForEach(folders, id: \.collection.key) { row in
+                        if row.collection.kind == .folder, row.collection.key != key {
+                            Button(row.collection.title) {
+                                parent = row.collection.key
+                                after = nil
+                            }
+                        }
+                    }
+                    if hasNext {
+                        Button("次のフォルダー") { after = folders.last?.ordinal }
+                    }
+                }
+                .task(id: [String(model.catalogSeq), parent?.albumID ?? "", String(after ?? -1)]) {
+                    guard let query = model.query else { return }
+                    do {
+                        let page = try await query.collectionPage(.init(
+                            after: after,
+                            limit: 101,
+                            parent: parent?.albumID,
+                            scope: .init(provider: key.provider, scope: key.scope)
+                        ))
+                        try Task.checkCancellation()
+                        folders = Array(page.prefix(100))
+                        hasNext = page.count > 100
+                    } catch {
+                        if !Task.isCancelled {
+                            model.errorMessage = error.userFacingMessage
+                        }
                     }
                 }
                 Text("移動先の階層と権限を再確認して保存します。自身や子フォルダーへの移動はできません。")
@@ -195,29 +251,65 @@ struct AlbumOrderingView: View {
     @ObservedObject var model: LibraryModel
     let key: AlbumKey
     @State private var order: [AssetKey] = []
+    @State private var after: Int64?
+    @State private var next: Int64?
+    @State private var start: Int64 = 0
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
+                if after != nil {
+                    Button("最初に戻る") { after = nil }
+                }
+                if let next {
+                    Button("次の写真") { after = next }
+                }
                 ForEach(order, id: \.self) { key in
-                    Text(model.photos.flatMap(\.assets).first(where: { $0.key == key })?.name ?? "写真")
+                    AlbumMemberLabel(model: model, key: key)
                 }.onMove { order.move(fromOffsets: $0, toOffset: $1) }
             }
             #if os(iOS)
             .environment(\.editMode, .constant(.active))
             #endif
             .navigationTitle("写真の順序")
-            .onAppear { order = model.albums.first(where: { $0.album.key == key })?.album.members ?? [] }
+            .task(id: [model.catalogSeq, after ?? -1]) {
+                order = []
+                next = nil
+                guard let query = model.query else { return }
+                do {
+                    let page = try await query.albumMembers(.init(after: after, key: key, limit: 101))
+                    try Task.checkCancellation()
+                    start = page.first?.ordinal ?? 0
+                    order = page.prefix(100).map(\.key)
+                    next = page.count > 100 ? page[98].ordinal : nil
+                } catch {
+                    if !Task.isCancelled {
+                        model.errorMessage = error.userFacingMessage
+                    }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("保存") {
                     model.editCollection(
                         provider: key.provider,
-                        edit: CollectionEdit(action: .reorderPhotos, index: 0, key: key, photos: order)
+                        edit: CollectionEdit(action: .reorderPhotos, index: start, key: key, photos: order)
                     )
                     dismiss()
-                }.disabled(model.isBusy) }
+                }.disabled(model.isBusy || order.isEmpty) }
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
             }
+        }
+    }
+}
+
+private struct AlbumMemberLabel: View {
+    @ObservedObject var model: LibraryModel
+    let key: AssetKey
+    @State private var title = "写真"
+
+    var body: some View {
+        Text(title).task(id: model.catalogSeq) {
+            title = await (try? model.query?.assetRecord(.init(key: key)).asset?.name) ?? "写真"
         }
     }
 }

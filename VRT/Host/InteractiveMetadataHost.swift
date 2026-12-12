@@ -32,30 +32,15 @@ import SwiftUI
         failure = nil
         model = nil
         do { try await start(restarting: restarting) } catch {
-            failure = error.localizedDescription
-            print("METADATA_FIXTURE_FAILED: \(error.localizedDescription)")
+            failure = error.userFacingMessage
+            print("METADATA_FIXTURE_FAILED: \(error.userFacingMessage)")
         }
     }
 
     private func start(restarting: Bool) async throws {
         let native = try AppleShell(root: root)
         shell = native
-        if !restarting {
-            let saved = SavedLibrary(
-                appleScope: asset.key.scope,
-                schemaVersion: 12,
-                snapshots: [
-                    LibrarySnapshot(
-                        provider: .apple,
-                        scope: asset.key.scope,
-                        assets: [asset],
-                        access: .full
-                    ),
-                ]
-            )
-            try await native.localStore.persist(.from(saved))
-        }
-        let runtime = try RustRuntime()
+        let runtime = try RustRuntime(root: root)
         let library = LibraryModel(runtime: runtime, shell: native) { [weak self] operation, context in
             guard let self else { throw CancellationError() }
             return try await execute(operation, context: context, shell: native)
@@ -77,10 +62,10 @@ import SwiftUI
             throw SuwopError(error)
         }
         library.publish(snapshot)
-        guard let photo = library.photos.first,
+        guard let photo = try? await library.loadFixturePhoto(),
               let target = library.metadataTargets(photo).first,
               target.keys == [asset.key], target.disabledReason == nil,
-              snapshot.view.ordinaryContentKeys.contains(asset.key)
+              try await runtime.query.assetRecord(.init(key: asset.key)).asset != nil
         else { throw SuwopError("Core refresh did not admit the generated ordinary metadata target.") }
         model = library
     }
@@ -118,8 +103,9 @@ import SwiftUI
             else { throw CancellationError() }
             try context.requireCurrent(sourceKeys: [asset.key])
             _ = try await shell.ordinaryContent.validate(keys: [asset.key], context: context)
-            let disk = try await shell.localStore.readVersioned()["state"].decode(SavedLibrary.self)
-            guard disk.metadataOperations.last?.outcome == .submittedUnknown else {
+            guard let row = try await shell.runtime?.query.journalPage(.init(family: .metadata, limit: 1)).first,
+                  case let .metadata(record) = row.record, record.outcome == .submittedUnknown
+            else {
                 throw SuwopError("Native mutation did not have durable intent")
             }
             let change = member.change
@@ -161,16 +147,17 @@ private struct MetadataAcceptanceContent: View {
     @ObservedObject var model: LibraryModel
     var body: some View {
         VStack {
-            if let photo = model.photos.first, let target = model.metadataTargets(photo).first {
+            if let photo = model.fixturePhoto, let target = model.metadataTargets(photo).first {
                 PhotoMetadataEditor(target: target, model: model, placeSearch: { _ in
                     let item = MKMapItem(location: CLLocation(latitude: 35.6812, longitude: 139.7671), address: nil)
                     item.name = "生成した場所"
                     return [item]
                 })
             }
-            Text("Coreの通常写真と保存先を確認済み").accessibilityIdentifier("metadataFixtureReady")
+            Text("Coreの通常写真と保存先を確認済み").task(id: model.catalogSeq) { await model.readHistory(.metadata) }
+                .accessibilityIdentifier("metadataFixtureReady")
             Text("nativeWrites=\(fixture.writes)").accessibilityIdentifier("metadataNativeWrites")
-            Text(model.view?.metadataOperations.last?.after.first?.values.description ?? "")
+            Text(model.metadataHistory.first?.after.first?.values.description ?? "")
                 .accessibilityIdentifier("metadataPersistedDescription")
             Button("永続記録から再起動") {
                 Task { await fixture.prepare(restarting: true) }

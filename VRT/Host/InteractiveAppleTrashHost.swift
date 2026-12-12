@@ -4,6 +4,8 @@ import SwiftUI
 @MainActor struct InteractiveAppleTrashHost: View {
     @State private var model: LibraryModel?
 
+    @State private var photo: UnifiedPhoto?
+
     init() {
         _model = State(initialValue: try? Self.fixture(
             busy: VRTLaunch.arguments.contains("--busy"),
@@ -28,28 +30,28 @@ import SwiftUI
                 content
             }
         }
+        .task(id: model.map(ObjectIdentifier.init)) { photo = try? await model?.loadFixturePhoto() }
         .environment(\.dynamicTypeSize, VRTLaunch.arguments.contains("--large-text") ? .accessibility3 : .large)
     }
 
     @ViewBuilder private var content: some View {
         if let model, VRTLaunch.arguments.contains("--pending") {
             AppleTrashView(model: model)
-        } else if let model, let photo = model.photos.first {
+        } else if let model, let photo {
             PhotoInfo(photo: photo, model: model)
         } else {
             Text("Fixture failed")
         }
     }
 
-    private static func pendingState(_ asset: StoredAsset) -> SavedLibrary {
-        let operation = AppleTrashOperation(
+    private static func pendingState(_ asset: StoredAsset) -> AppleTrashOperation {
+        AppleTrashOperation(
             assets: [asset],
             id: "33333333-3333-4333-8333-333333333333",
             outcome: .unknown,
             scope: "fixture",
             visibility: .absent
         )
-        return SavedLibrary(appleScope: "fixture", pendingAppleTrash: [operation], schemaVersion: 12)
     }
 
     private static func fixture(busy: Bool, multiple: Bool) throws -> LibraryModel {
@@ -69,15 +71,18 @@ import SwiftUI
             ],
             inventoryComplete: true
         )
-        let bridge = try CoreBridge()
+        let root = FixtureCatalog.directory()
+        let bridge = try CoreBridge(root: root)
+        if VRTLaunch.arguments.contains("--pending") {
+            let catalog = try FixtureCatalog(root: root, appleScope: "fixture")
+            let operation = pendingState(asset)
+            try catalog.insert(operation, id: operation.id, family: 13)
+            try catalog.fence(asset.key, kind: 5, owner: "j13:" + operation.id)
+        }
         var effects = try bridge.call(0, input: .object([
             "type": .string("initialize"), "scope": .string("fixture"),
         ])).decode([EffectRequest].self)
-        while let effect = effects.first {
-            let pendingRead = effect.effect["Io"]?.type == "readState" && VRTLaunch.arguments.contains("--pending")
-            let value: JSONValue = pendingRead ? try .from(pendingState(asset)) : .null
-            effects = try resolve(bridge, effect, value: value)
-        }
+        guard effects.isEmpty else { throw CancellationError() }
         var assets = [asset]
         if multiple {
             var copy = asset
@@ -93,9 +98,9 @@ import SwiftUI
                 try .from(LibrarySnapshot(provider: .apple, scope: "fixture", assets: assets, access: .full)) : .null
             effects = try resolve(bridge, effect, value: value)
         }
-        var view = try bridge.call(2).decode(ViewModel.self)
+        var view = try bridge.call(2).decode(ShellView.self)
         view.busy = busy
-        return LibraryModel(snapshotView: view, images: [:])
+        return LibraryModel(bridge: bridge, snapshotView: view, images: [:])
     }
 
     private static func resolve(

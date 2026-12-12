@@ -21,6 +21,9 @@ struct ImmichArchiveViewScreen: View {
                             .buttonStyle(.borderless).disabled(!view.canRecover || session.busy)
                             .accessibilityIdentifier("recoverImmichArchiveState")
                     }
+                    PrivateHistoryNavigation(older: view.historyOlder, next: view.historyNext) {
+                        session.history(PrivateHistoryNavigation.event("archive", after: $0), sceneID: sceneID)
+                    }
                     ForEach(view.history ?? [], id: \.recordID) { record in
                         VStack(alignment: .leading, spacing: 8) {
                             Text("\(record.from.title) → \(record.to.title)").font(.headline)

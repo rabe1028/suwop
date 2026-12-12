@@ -259,7 +259,7 @@ final class NativePresentationVisibilityTests: XCTestCase {
     }
 
     @MainActor private func makeEpochWithRustPolicy() async throws -> ContentPresentationEpoch {
-        let runtime = try RustRuntime()
+        let runtime = try RustRuntime(root: FixtureCatalog.directory())
         let view = try await runtime.view()
         return ContentPresentationEpoch(independentProviders: Set(view.contentChangeIndependentProviders))
     }

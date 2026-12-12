@@ -18,32 +18,32 @@ final class ImmichVisibilityRosterTests: XCTestCase {
             fixture.holdConfirmation = true
             fixture.prepare(destination)
             try await fixture.settle { fixture.heldConfirmation != nil }
-            XCTAssertEqual(session.view(for: scene)?.entries?.count, 1)
+            XCTAssertEqual(session.listing.page?.entries.count, 1)
             XCTAssertEqual(session.view(for: scene)?.image?.requestID, access.requestID)
             fixture.acceptConfirmation = false
             fixture.holdConfirmation = false
             fixture.heldConfirmation?.resume()
             fixture.heldConfirmation = nil
             try await fixture.settle { !session.visibility.busy }
-            XCTAssertEqual(session.view(for: scene)?.entries?.count, 1)
+            XCTAssertEqual(session.listing.page?.entries.count, 1)
             XCTAssertEqual(session.view(for: scene)?.image?.requestID, access.requestID)
             XCTAssertEqual(fixture.server.mutationAttempts, 0)
             fixture.acceptConfirmation = true
-            fixture.holdPersist = true
+            fixture.holdQueuedVisibilityPUT = true
             fixture.prepare(destination)
-            try await fixture.settle { fixture.heldPersist != nil }
-            XCTAssertTrue(session.view(for: scene)?.entries?.isEmpty == true)
+            try await fixture.settle { fixture.heldQueuedVisibilityPUT != nil }
+            XCTAssertTrue(session.listing.page?.entries.isEmpty == true)
             XCTAssertNil(session.view(for: scene)?.image)
             try await assertUnreadable(access, fixture: fixture)
             XCTAssertEqual(fixture.server.mutationAttempts, 0)
-            fixture.holdPersist = false
-            fixture.heldPersist?.resume()
-            fixture.heldPersist = nil
+            fixture.holdQueuedVisibilityPUT = false
+            fixture.heldQueuedVisibilityPUT?.resume()
+            fixture.heldQueuedVisibilityPUT = nil
             try await fixture.settle {
                 !session.visibility.busy && fixture.journal.immichVisibilityOperations.first?.outcome == .applied
             }
             XCTAssertEqual(session.view(for: scene)?.grantID, grant)
-            XCTAssertTrue(session.view(for: scene)?.entries?.isEmpty == true)
+            XCTAssertTrue(session.listing.page?.entries.isEmpty == true)
             XCTAssertNil(session.view(for: scene)?.image)
             try await assertNoImageEffect(fixture)
             XCTAssertEqual(fixture.lockedReads, 1, "An unlocked old entry must not start another raster fetch")
@@ -59,25 +59,27 @@ final class ImmichVisibilityRosterTests: XCTestCase {
         defer { model.immichLocked.close()
             fixture.releaseHeld()
         }
-        let before = try await fixture.runtime.view()
-        let original = try XCTUnwrap(before.photos.flatMap(\.assets).first)
+        let photo = try await model.loadFixturePhoto()
+        let original = try XCTUnwrap(photo.assets.first)
         try await fixture.open()
         let scene = ImmichLockedFixtureData.sceneID
         let grant = try XCTUnwrap(model.immichLocked.view(for: scene)?.grantID)
-        fixture.holdPersist = true
+        fixture.holdQueuedVisibilityPUT = true
+        fixture.holdSubmittedVisibilityResponse = true
         fixture.prepare(.locked)
-        try await fixture.settle { fixture.heldPersist != nil }
-        fixture.heldPersist?.resume()
-        fixture.heldPersist = nil
-        try await fixture.settle { fixture.server.mutations == 1 && fixture.heldPersist != nil }
-        XCTAssertTrue(model.immichLocked.view(for: scene)?.entries?.isEmpty == true)
-        fixture.holdPersist = false
-        fixture.heldPersist?.resume()
-        fixture.heldPersist = nil
+        try await fixture.settle { fixture.heldQueuedVisibilityPUT != nil }
+        fixture.heldQueuedVisibilityPUT?.resume()
+        fixture.heldQueuedVisibilityPUT = nil
+        fixture.holdQueuedVisibilityPUT = false
+        try await fixture.settle { fixture.server.mutations == 1 && fixture.heldSubmittedVisibilityResponse != nil }
+        XCTAssertTrue(model.immichLocked.listing.page?.entries.isEmpty == true)
+        fixture.holdSubmittedVisibilityResponse = false
+        fixture.heldSubmittedVisibilityResponse?.resume()
+        fixture.heldSubmittedVisibilityResponse = nil
         try await fixture.settle {
-            !model.immichLocked.visibility.busy && model.immichLocked.view(for: scene)?.entries?.count == 1
+            !model.immichLocked.visibility.busy && model.immichLocked.listing.page?.entries.count == 1
         }
-        let entry = try XCTUnwrap(model.immichLocked.view(for: scene)?.entries?.first)
+        let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first)
         XCTAssertEqual(entry.asset.key, original.key)
         XCTAssertNotEqual(entry.asset.revision, original.revision, "Roster must use the post-write exact fresh record")
         XCTAssertTrue(entry.visibilityAction.canShowTimeline && entry.visibilityAction.canShowArchive)
@@ -101,7 +103,7 @@ final class ImmichVisibilityRosterTests: XCTestCase {
             .settle { !model.immichLocked.visibility.busy && fixture.journal.immichVisibilityOperations.count == 1 }
         let record = try XCTUnwrap(fixture.journal.immichVisibilityOperations.first)
         let scene = ImmichLockedFixtureData.sceneID
-        XCTAssertTrue(model.immichLocked.view(for: scene)?.entries?.isEmpty == true)
+        XCTAssertTrue(model.immichLocked.listing.page?.entries.isEmpty == true)
         try await assertNoImageEffect(fixture)
         XCTAssertEqual(fixture.lockedReads, 0)
         let writes = fixture.writes
@@ -110,18 +112,18 @@ final class ImmichVisibilityRosterTests: XCTestCase {
         try await fixture.settle {
             !model.immichLocked.busy && fixture.server.routes.filter { $0 == "POST search/metadata" }.count > searches
         }
-        XCTAssertTrue(model.immichLocked.view(for: scene)?.entries?.isEmpty == true)
+        XCTAssertTrue(model.immichLocked.listing.page?.entries.isEmpty == true)
         XCTAssertNil(model.immichLocked.view(for: scene)?.image)
         XCTAssertEqual(fixture.writes, writes)
         XCTAssertNil(fixture.journal.immichVisibilityOperations.first?.observation)
         fixture.server.fault = .unavailableInspection
         model.immichLocked.visibility.inspect(recordID: record.id, sceneID: scene)
         try await fixture.settle { !model.immichLocked.visibility.busy }
-        XCTAssertTrue(model.immichLocked.view(for: scene)?.entries?.isEmpty == true)
+        XCTAssertTrue(model.immichLocked.listing.page?.entries.isEmpty == true)
         fixture.server.fault = .none
         model.immichLocked.visibility.inspect(recordID: record.id, sceneID: scene)
         try await fixture.settle {
-            !model.immichLocked.visibility.busy && model.immichLocked.view(for: scene)?.entries?.count == 1
+            !model.immichLocked.visibility.busy && model.immichLocked.listing.page?.entries.count == 1
         }
         XCTAssertEqual(fixture.journal.immichVisibilityOperations.first?.outcome, .unknown)
         XCTAssertEqual(fixture.journal.immichVisibilityOperations.first?.observation, .locked)
@@ -137,23 +139,25 @@ final class ImmichVisibilityRosterTests: XCTestCase {
             fixture.releaseHeld()
         }
         try await fixture.open()
-        fixture.holdPersist = true
+        fixture.holdQueuedVisibilityPUT = true
+        fixture.holdSubmittedVisibilityResponse = true
         fixture.prepare(.locked)
-        try await fixture.settle { fixture.heldPersist != nil }
-        fixture.heldPersist?.resume()
-        fixture.heldPersist = nil
-        try await fixture.settle { fixture.server.mutations == 1 && fixture.heldPersist != nil }
+        try await fixture.settle { fixture.heldQueuedVisibilityPUT != nil }
+        fixture.heldQueuedVisibilityPUT?.resume()
+        fixture.heldQueuedVisibilityPUT = nil
+        fixture.holdQueuedVisibilityPUT = false
+        try await fixture.settle { fixture.server.mutations == 1 && fixture.heldSubmittedVisibilityResponse != nil }
         model.immichLocked.close()
         XCTAssertNil(model.immichLocked.view(for: ImmichLockedFixtureData.sceneID))
-        fixture.holdPersist = false
-        fixture.heldPersist?.resume()
-        fixture.heldPersist = nil
+        fixture.holdSubmittedVisibilityResponse = false
+        fixture.heldSubmittedVisibilityResponse?.resume()
+        fixture.heldSubmittedVisibilityResponse = nil
         try await fixture.settle {
             !model.immichLocked.visibility.busy && model.immichLocked.projection?.state == .locked
         }
         let view = try await fixture.runtime.view()
         XCTAssertEqual(view.immichLockedView.state, .locked)
-        XCTAssertNil(view.immichLockedView.entries)
+        XCTAssertNil(model.immichLocked.listing.page)
         XCTAssertNil(view.immichLockedView.image)
         XCTAssertEqual(fixture.shell.immichLockedAccess.stagingCount, 0)
         XCTAssertEqual(fixture.lockedReads, 0)

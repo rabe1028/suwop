@@ -9,6 +9,8 @@ pub struct LibrarySummary {}
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
+    pub action_limit: u32,
+    pub apple_access: ScanAccess,
     pub destinations: Vec<crate::browser::GalleryDestination>,
     pub pending_apple_count: u32,
     pub scopes: Vec<ScopeCount>,
@@ -32,6 +34,7 @@ pub struct AssetRecord {
 pub struct AssetReply {
     pub asset: Option<StoredAsset>,
     pub visibility_action: Option<crate::immich_visibility::ImmichVisibilityActionHint>,
+    pub live_candidate: bool,
     pub archive_action: Option<crate::immich_archive::ImmichArchiveActionHint>,
 }
 use crate::{
@@ -77,6 +80,11 @@ pub(super) fn roster(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<PublishedLi
 impl LibrarySummary {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<LibraryInfo> {
         let mut library = roster(tx, s)?;
+        let apple_access = library
+            .snapshots
+            .iter()
+            .find(|r| r.provider == Provider::Apple && r.scope == library.apple_scope)
+            .map_or(ScanAccess::Unavailable, |r| r.access);
         let mut pending_apple_count = 0;
         let scopes = tx
             .scope_rows(s.apple_ok)?
@@ -104,6 +112,8 @@ impl LibrarySummary {
             })
             .collect();
         Ok(LibraryInfo {
+            action_limit: crate::gallery_selection::ACTION_LIMIT,
+            apple_access,
             destinations: crate::browser::gallery_destinations(&library),
             pending_apple_count,
             scopes,
@@ -142,9 +152,18 @@ impl AssetRecord {
         let archive_action = remote
             .filter(|_| current.is_some())
             .map(|a| crate::immich_archive::archive_hint(a, s.gate.archive_available));
+        let live_candidate = s.gate.live_available
+            && current.is_some()
+            && remote.is_some_and(|a| {
+                crate::immich::valid_id(&a.key.asset_id).is_ok()
+                    && a.resources
+                        .iter()
+                        .any(|r| r.role == crate::domain::ResourceRole::LiveVideo)
+            });
         Ok(AssetReply {
             asset,
             visibility_action,
+            live_candidate,
             archive_action,
         })
     }

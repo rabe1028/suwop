@@ -80,7 +80,7 @@ final class PrivateLiveDisplayDeadlineTests: XCTestCase {
         defer { window.close() }
         do {
             let model = try await fixture.start()
-            let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first {
+            let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first {
                 $0.asset.key.assetID == ImmichVisibilityFixtureData.sourceID
             })
             model.immichLocked.liveSelection.start(

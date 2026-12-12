@@ -9,10 +9,11 @@ use std::{
 use suwop_core::{
     query::{
         AlbumMembers, Albums, AssetRecord, Catalog, CollectionPage, DateSections, GalleryLayout,
-        GalleryPage, JournalPage, LibrarySummary, OrganizationDuplicates, OrganizationPlaces,
-        OrganizationRecollections, OrganizationRecords, PhotoDetail, PhotoTiles, PositionOf,
-        ReceiptDetail, Receipts, SelectionSummary, SemanticHits, StoreError, TransferTargets,
-        TrashPage, TrashSummary, ViewerAnchor, ViewerPage, WindowDelta,
+        GalleryPage, ImportReadback, JournalPage, LibrarySummary, OrganizationDuplicates,
+        OrganizationPlaces, OrganizationRecollections, OrganizationRecords, PhotoDetail,
+        PhotoTiles, PositionOf, ReceiptDetail, Receipts, SelectionSummary, SemanticHits,
+        StoreError, TransferTargets, TrashPage, TrashSummary, ViewerAnchor, ViewerPage,
+        WindowDelta,
     },
     session::SessionSnapshot,
 };
@@ -78,6 +79,7 @@ impl Reader {
                 24 => read!(CollectionPage),
                 25 => read!(AlbumMembers),
                 26 => read!(ViewerAnchor),
+                27 => read!(ImportReadback),
                 _ => Err(StoreError::Invalid),
             }
         })
@@ -163,7 +165,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(26))
+            .entry(1000 + kind.min(27))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -345,8 +347,8 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(27), 0);
-        for kind in 1..=26 {
+        assert_eq!(crate::input_limits::query_bytes(28), 0);
+        for kind in 1..=27 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));

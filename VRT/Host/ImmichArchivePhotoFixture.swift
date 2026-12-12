@@ -11,12 +11,13 @@ import SuwopShell
     let server: ImmichArchiveFixtureServer
     let appleAssets: [StoredAsset]
     private(set) var model: LibraryModel?
-    private(set) var journal: SavedLibrary
-    private var rawJournal: JSONValue
-    private(set) var failedPersist: JSONValue?
-    private(set) var persistenceReadback: JSONValue?
-    private(set) var readStateAttempts = 0
-    @Published private(set) var writes = 0
+    private(set) var journal: FixtureCatalog
+    private(set) var beforeIntent: [String]?
+    private var initialWrites = 0
+    var writes: Int {
+        journal.writes - initialWrites
+    }
+
     @Published private(set) var confirmationRequests = 0
     private(set) var confirmations: [ImmichArchivePrompt] = []
     private(set) var issuedPUTs: [HttpRequest] = []
@@ -26,10 +27,32 @@ import SuwopShell
     var accept = true
     var holdConfirmation = false
     var heldConfirmation: CheckedContinuation<Void, Never>?
-    var persistFault = PersistFault.none
-    var unavailableReadState = false
-    var holdPersist = false
-    var heldPersist: CheckedContinuation<Void, Never>?
+    var persistFault = PersistFault.none {
+        didSet {
+            do {
+                beforeIntent = try journal.contents()
+                try journal.execute("DROP TRIGGER IF EXISTS block_intent")
+                let condition: String
+                switch persistFault {
+                case .beforeWrite: condition = "1"
+
+                default: return
+                }
+                try journal
+                    .execute("CREATE TRIGGER block_intent BEFORE INSERT ON journal WHEN NEW.family=6 AND " + condition +
+                        " BEGIN SELECT RAISE(ABORT,'fixture'); END")
+            } catch { preconditionFailure("Fixture trigger unavailable") }
+        }
+    }
+
+    var unavailableReadState = false {
+        didSet {
+            do { try journal.put(unavailableReadState, key: "vrt.visibility.unsettled") } catch {
+                preconditionFailure("Fixture settlement fault unavailable")
+            }
+        }
+    }
+
     var holdQueuedPUT = false
     var heldQueuedPUT: CheckedContinuation<Void, Never>?
     var holdSubmittedResponse = false
@@ -42,21 +65,25 @@ import SuwopShell
         liveParent: Bool = false,
         appleCopy: Bool = false,
         protectedSource: Bool = false,
-        persisted: SavedLibrary? = nil,
+        persisted: FixtureCatalog? = nil,
         sharedServer: ImmichArchiveFixtureServer? = nil
     ) throws {
-        runtime = try RustRuntime()
-        shell = try AppleShell()
+        let root = persisted?.root ?? FixtureCatalog.directory()
+        runtime = try RustRuntime(root: root)
+        shell = try AppleShell(root: root)
         server = try sharedServer ?? ImmichArchiveFixtureServer(
             visibility: visibility,
             video: video,
             liveParent: liveParent
         )
         appleAssets = appleCopy ? [ImmichVisibilityFixtureData.appleCopy()] : []
-        journal = persisted ?? SavedLibrary(
+        journal = try persisted ?? FixtureCatalog(
+            root: root,
             appleScope: ImmichVisibilityFixtureData.appleScope,
             connection: ConnectionSettings(
-                address: ImmichArchiveFixtureServer.endpoint, allowHTTP: false, credentialID: "ordinary-archive-key"
+                address: ImmichArchiveFixtureServer.endpoint,
+                allowHTTP: false,
+                credentialID: "ordinary-archive-key"
             ),
             immichConnections: [
                 ImmichConnection(
@@ -70,13 +97,12 @@ import SuwopShell
                 ),
             ],
             protectedEntries: protectedSource ? [
-                PersistentProtectedEntry(
-                    id: "77777777-7777-4777-8777-777777777777", key: ImmichArchiveFixtureServer.key
+                FixtureProtection(
+                    id: "77777777-7777-4777-8777-777777777777",
+                    key: ImmichArchiveFixtureServer.key
                 ),
-            ] : [],
-            schemaVersion: 12
+            ] : []
         )
-        rawJournal = try .from(journal)
     }
 
     func start() async throws -> LibraryModel {
@@ -95,7 +121,7 @@ import SuwopShell
         library.refresh()
         try await settle { !library.isBusy }
         model = library
-        writes = 0
+        initialWrites = journal.writes
         library.immichArchive.sceneChanged(sceneID: Self.sceneID, phase: .active)
         library.immichArchive.open(sceneID: Self.sceneID)
         try await settle { !library.immichArchive.busy && library.immichArchive.view(for: Self.sceneID) != nil }
@@ -139,15 +165,6 @@ import SuwopShell
 
     func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         switch operation.type {
-        case "readState":
-            readStateAttempts += 1
-            persistenceReadback = nil
-            if unavailableReadState {
-                throw SuwopError("Synthetic unavailable ordinary archive storage")
-            }
-            persistenceReadback = rawJournal
-            return rawJournal
-        case "persist": return try await persist(operation.data ?? .null)
         case "readCredential": return .string(ImmichArchiveFixtureServer.apiKey)
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple, scope: journal.appleScope, assets: appleAssets, access: .full
@@ -158,23 +175,6 @@ import SuwopShell
         case "http": return try await http(operation, context: context)
         default: return try await shell.execute(operation, context: context)
         }
-    }
-
-    private func persist(_ raw: JSONValue) async throws -> JSONValue {
-        if persistFault == .beforeWrite {
-            failedPersist = raw
-            throw SuwopError("Synthetic pre-write ordinary archive failure")
-        }
-        journal = try raw.decode(SavedLibrary.self)
-        rawJournal = raw
-        writes += 1
-        if holdPersist {
-            await withCheckedContinuation { heldPersist = $0 }
-        }
-        if persistFault == .afterWrite {
-            throw SuwopError("Synthetic archive write acknowledgement loss")
-        }
-        return .null
     }
 
     private func http(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
@@ -224,8 +224,6 @@ import SuwopShell
     func releaseHeld() {
         heldConfirmation?.resume()
         heldConfirmation = nil
-        heldPersist?.resume()
-        heldPersist = nil
         heldQueuedPUT?.resume()
         heldQueuedPUT = nil
         heldSubmittedResponse?.resume()

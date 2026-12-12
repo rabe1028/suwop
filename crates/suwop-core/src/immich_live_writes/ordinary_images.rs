@@ -146,7 +146,6 @@ pub fn ticket_issued(model: &Model, ticket: &PairImageTicket, phase: PairImagePh
         && same_ticket(&work.ticket, ticket)
         && current(model, work, &super::ordinary::Evaluation::new(model))
 }
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn pending(model: &Model) -> Vec<PairImagePending> {
     let evaluation = super::ordinary::Evaluation::new(model);
     model
@@ -163,7 +162,6 @@ pub(crate) fn pending(model: &Model) -> Vec<PairImagePending> {
         })
         .collect()
 }
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn images(model: &Model) -> Vec<PairImageAccess> {
     let evaluation = super::ordinary::Evaluation::new(model);
     model

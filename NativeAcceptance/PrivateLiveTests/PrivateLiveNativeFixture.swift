@@ -9,7 +9,8 @@ import SuwopShell
     let server: ImmichVisibilityFixtureServer
     let transport: PrivateVideoHTTPServer
     let sceneID = ImmichLockedFixtureData.sceneID
-    private var saved = SavedLibrary(appleScope: "private-live-native", schemaVersion: 12)
+    private let catalogRoot = FixtureCatalog.directory()
+    private let appleScope = "private-live-native"
     private var projection: ImmichLockedView?
     private var timers: [UUID: Task<Void, Never>] = [:]
     private var requestID: String?
@@ -31,7 +32,7 @@ import SuwopShell
     private let motionID = "66666666-6666-4666-8666-666666666666"
 
     init(bundle: Bundle) throws {
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: catalogRoot)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("native-live-\(UUID().uuidString)")
         manager = try ImmichLockedLiveNativeAccess(files: PrivateLiveFiles(root: root), consumers: .init())
         let parent = try Self.bytes("synthetic-still", suffix: "jpg", bundle: bundle)
@@ -62,15 +63,21 @@ import SuwopShell
         try await transport.start()
         trace("start-transport-after")
         guard let endpoint = transport.endpoint else { throw CancellationError() }
-        saved.connection = .init(address: endpoint, allowHTTP: true, credentialID: "native-live-key")
-        saved.immichConnections = [
+        let connection = ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "native-live-key")
+        let connections = [
             ImmichConnection(
                 scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
                 settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "native-live-key"),
                 version: Version(major: 2, minor: 0, patch: 0)
             ),
         ]
-        try await send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
+        _ = try FixtureCatalog(
+            root: catalogRoot,
+            appleScope: appleScope,
+            connection: connection,
+            immichConnections: connections
+        )
+        try await send(["type": .string("initialize"), "scope": .string(appleScope)])
         try await send(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)])
         manager.activate(sceneID: sceneID)
         try await send([
@@ -88,7 +95,8 @@ import SuwopShell
     }
 
     func acquire() async throws -> ImmichLockedLivePublication {
-        guard let grant = projection?.grantID, let entry = projection?.entries?.first else { throw CancellationError() }
+        guard let projection, let grant = projection.grantID,
+              let entry = try await runtime.lockedPage(projection)?.entries.first else { throw CancellationError() }
         let inspection = UUID().uuidString
         try await send([
             "type": .string("inspectImmichLiveResources"), "parentKey": .from(entry.asset.key),
@@ -182,10 +190,11 @@ import SuwopShell
         case .video(.release): return .null
         case .video, nil: break
         }
+        return try await executeOrdinary(operation, data: data)
+    }
+
+    private func executeOrdinary(_ operation: ShellOperation, data: JSONValue) async throws -> JSONValue {
         switch operation.type {
-        case "readState": return try .from(saved)
-        case "persist": saved = try data.decode(SavedLibrary.self)
-            return .null
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
         case "http":
             var request = try data.decode(HttpRequest.self)
@@ -195,7 +204,7 @@ import SuwopShell
             return try .from(server.execute(request))
         case "appleScan": return try .from(LibrarySnapshot(
                 provider: .apple,
-                scope: saved.appleScope,
+                scope: appleScope,
                 assets: [],
                 access: .full
             ))

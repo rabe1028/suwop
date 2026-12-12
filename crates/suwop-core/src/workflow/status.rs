@@ -148,6 +148,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::BrowseOrganizationPeople
         | Event::OrganizationPeopleFinished { .. }
         | Event::EndOrganizationBrowse
+        | Event::BrowseHistory { .. }
         | Event::BrowseOrganization { .. }
         | Event::Browse { .. }
         | Event::AppleChanged

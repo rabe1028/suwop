@@ -16,10 +16,17 @@ import SuwopShell
     @Published private(set) var connecting = false
     @Published private(set) var busy = false
     @Published private(set) var livePlacementCleanup: LivePlacementCleanup?
-    @Published private(set) var livePlacementHistory = LivePlacementHistory()
+    @Published private(set) var livePlacementHistory = LivePlacementHistory(historyOlder: false)
     @Published private(set) var ordinaryLiveProgress: OrdinaryLiveReadProgress?
     @Published private(set) var ordinaryLiveActions: [OrdinaryLivePairAction] = []
     @Published private(set) var privateMediaCleanup: [PrivateMediaCleanupView] = []
+    let listing = LockedListing()
+
+    func loadPage(after: Int64) {
+        guard let runtime, let projection, !shielded else { return }
+        listing.load(projection, runtime: runtime, after: after)
+    }
+
     private let commands = SessionCommandLane()
     private var runtime: RustRuntime?
     private var shell: AppleShell?
@@ -243,12 +250,18 @@ import SuwopShell
         if projection?.state == .open && !mayRender {
             shield()
         }
+        let changed = projection?.generation != fresh.generation || projection?.grantID != fresh.grantID
+        if changed || !mayRender {
+            listing.clear()
+        }
         projection = fresh.state == .open && !mayRender ? nil : fresh
         shielded = !mayRender
+        loadPage(after: listing.offset)
         shell?.immichLockedVideoAccess.receive(fresh)
         shell?.immichLockedLiveAccess.receive(fresh)
         livePlacementCleanup = snapshot.view.livePlacementCleanup
-        livePlacementHistory = mayRender ? snapshot.view.livePlacementHistory : LivePlacementHistory()
+        livePlacementHistory = mayRender ? snapshot.view
+            .livePlacementHistory : LivePlacementHistory(historyOlder: false)
         ordinaryLiveActions = snapshot.view.ordinaryLiveActions
         ordinaryLiveProgress = snapshot.view.ordinaryLiveProgress
         error = ownerSceneID == nil ? nil : fresh.error
@@ -259,7 +272,8 @@ import SuwopShell
     }
 
     private func shield(preservePending: Bool = false) {
-        livePlacementHistory = LivePlacementHistory()
+        listing.clear()
+        livePlacementHistory = LivePlacementHistory(historyOlder: false)
         if !preservePending {
             pendingPairLock = nil
         }

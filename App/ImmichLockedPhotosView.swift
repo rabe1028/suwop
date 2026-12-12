@@ -190,10 +190,19 @@ struct ImmichLockedPhotosView: View {
                 }
             }
             Section("ロックされた写真") {
-                if view.entries?.isEmpty == true {
+                if let failure = session.listing.failure {
+                    Text(failure)
+                }
+                if session.listing.offset > 0 {
+                    Button("先頭") { session.loadPage(after: 0) }
+                }
+                if session.listing.page?.entries.isEmpty == true {
                     Text("現在表示できる写真はありません。")
                 }
-                ForEach(view.entries ?? [], id: \.id) { entry in
+                if let next = session.listing.page?.next {
+                    Button("次の写真") { session.loadPage(after: next) }
+                }
+                ForEach(session.listing.page?.entries ?? [], id: \.id) { entry in
                     VStack(alignment: .leading, spacing: 10) {
                         Text(entry.asset.name).font(.headline)
                         pairedDestinations(entry)
@@ -226,6 +235,12 @@ struct ImmichLockedPhotosView: View {
             ImmichVisibilityHistoryView(presentation: session.visibility, sceneID: sceneID)
             // After the existing visibility history, so adding the Live sections does
             // not move earlier rows or their accessibility reachability.
+            PrivateHistoryNavigation(
+                older: session.livePlacementHistory.historyOlder,
+                next: session.livePlacementHistory.historyNext
+            ) {
+                session.send(PrivateHistoryNavigation.event("live", after: $0))
+            }
             placementHistory
             if let error = session.error {
                 Text(error).foregroundStyle(.red)

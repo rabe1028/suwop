@@ -15,7 +15,6 @@ use std::sync::{
 };
 mod durable;
 pub(crate) mod executor;
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod history;
 mod prepare;
 pub(crate) mod recovery;
@@ -240,7 +239,7 @@ fn placement_idle(model: &Model) -> bool {
     !model.busy && model.live_placement.work.is_none() && model.live_placement.recovery.is_none()
 }
 
-fn prepare_state_available(model: &Model) -> bool {
+pub(crate) fn prepare_state_available(model: &Model) -> bool {
     model.ready && !model.write_gate().blocks(Gate::LivePlacementPrepare)
 }
 

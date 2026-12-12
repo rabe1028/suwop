@@ -28,6 +28,7 @@ import Observation
     @ObservationIgnored private var wanted: [Page] = []
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loading = false
+    @ObservationIgnored private var pendingSeq: Int64 = -1
     @ObservationIgnored private var extending = false
     public static let columns = 4
 
@@ -43,25 +44,51 @@ import Observation
         self.measured = measured
     }
 
+    public private(set) var width = 4
+    public var grouping: Grouping {
+        request.grouping
+    }
+
+    public func resize(_ columns: Int) {
+        guard columns > 0, width != columns else { return }
+        width = columns
+        if layout != nil {
+            Task { await reload() }
+        }
+    }
+
+    public func row(for cursor: Cursor, query: LibraryQuery?) async -> Int? {
+        guard let query, let position = try? await query.position(.init(
+            cursor: cursor,
+            grouping: grouping,
+            spec: request.spec
+        )),
+            position.seq == layout?.seq, let band = bands.first(where: { $0.section.key == position.section })
+        else { return nil }
+        return band.id + 1 + Int(position.index) / width
+    }
+
     public var rowCount: Int {
         let loaded = bands.last?.end ?? 0
         guard after != nil, let layout else { return loaded }
         let remaining = Int(layout.total) - bands.reduce(0) { $0 + Int($1.section.count) }
-        return loaded + (remaining + 3) / 4 + Int(layout.sections) - bands.count
+        return loaded + (remaining + width - 1) / width + Int(layout.sections) - bands.count
     }
 
     public func band(at row: Int) -> Band? {
         bands.last { $0.id <= row && row < $0.end }
     }
 
-    private func page(at row: Int) -> Page? {
+    private func page(at row: Int, column: Int = 0) -> Page? {
         guard let band = band(at: row), row > band.id else { return nil }
-        return Page(band: band.id, offset: (row - band.id - 1) / 64 * 256)
+        let index = (row - band.id - 1) * width + column
+        guard index < band.section.count else { return nil }
+        return Page(band: band.id, offset: index / 256 * 256)
     }
 
     public func tile(row: Int, column: Int) -> PhotoTile? {
-        guard let key = page(at: row), let tiles = pages[key] else { return nil }
-        let index = (row - key.band - 1) * 4 + column - key.offset
+        guard let key = page(at: row, column: column), let tiles = pages[key] else { return nil }
+        let index = (row - key.band - 1) * width + column - key.offset
         return tiles.indices.contains(index) ? tiles[index] : nil
     }
 
@@ -77,15 +104,25 @@ import Observation
     private func append(_ page: SectionPage) {
         for section in page.sections {
             let start = bands.last?.end ?? 0
-            bands.append(Band(id: start, section: section, end: start + 1 + (Int(section.count) + 3) / 4))
+            bands.append(Band(id: start, section: section, end: start + 1 + (Int(section.count) + width - 1) / width))
         }
         after = page.next
+    }
+
+    public func close() {
+        generation += 1
+        clearPages()
+        layout = nil
+        bands = []
+        after = nil
+        visible = []
     }
 
     public func reload() async {
         guard !loading else { return }
         loading = true
         generation += 1
+        let version = generation
         defer { loading = false }
         do {
             while !Task.isCancelled {
@@ -95,7 +132,8 @@ import Observation
                     limit: 16,
                     spec: request.spec
                 ))
-                guard result.seq == first.seq else { continue }
+                guard generation == version else { return }
+                guard result.seq == first.seq, result.seq >= pendingSeq else { continue }
                 clearPages()
                 layout = result
                 bands = []
@@ -142,8 +180,10 @@ import Observation
         approach(last)
         var next: [Page] = []
         for row in visible + [last + 1, last + 64, first - 1, first - 64] {
-            if let key = page(at: row), !next.contains(key) {
-                next.append(key)
+            for column in 0 ..< width {
+                if let key = page(at: row, column: column), !next.contains(key) {
+                    next.append(key)
+                }
             }
         }
         wanted = Array(next.prefix(16))
@@ -195,8 +235,18 @@ import Observation
         }
     }
 
+    private var isGallery: Bool {
+        if request.spec.source == nil {
+            return true
+        }
+        if case .gallery = request.spec.source {
+            return true
+        }
+        return false
+    }
+
     private func distance(_ key: Page) -> Int {
-        abs(key.band + key.offset / 4 - (visible.first ?? 0))
+        abs(key.band + key.offset / width - (visible.first ?? 0))
     }
 
     private func remove(_ key: Page) {
@@ -214,8 +264,12 @@ import Observation
     }
 
     func refresh(sinceLayoutBelow seq: Int64) async {
+        if loading {
+            pendingSeq = max(pendingSeq, seq)
+            return
+        }
         guard let since = layout?.seq, since < seq else { return }
-        let keys = Set(visible.compactMap { page(at: $0) })
+        let keys = Set(visible.flatMap { row in (0 ..< width).compactMap { page(at: row, column: $0) } })
         let ids = keys.flatMap { pages[$0]?.map(\.id) ?? [] }
         guard ids.count <= 512 else { await reload()
             return
@@ -229,25 +283,29 @@ import Observation
             case let .unchanged(change): layout?.seq = change.seq
             case .layout: await reload()
             case let .rows(change):
-                guard change.removed.isEmpty else { await reload()
-                    return
-                }
-                generation += 1
-                fetching.removeAll()
-                let updates = Dictionary(uniqueKeysWithValues: change.tiles.map { ($0.id, $0) })
-                for key in Array(pages.keys) {
-                    guard keys.contains(key), let old = pages[key] else { remove(key)
-                        continue
-                    }
-                    let patched = old.map { updates[$0.id] ?? $0 }
-                    remove(key)
-                    pages[key] = patched
-                    precache(patched.map(\.preview), true)
-                }
-                layout?.seq = change.seq
-                rowsApplied += 1
-                schedule()
+                await patch(change, keys: keys)
             }
         } catch { failure = error.userFacingMessage }
+    }
+
+    private func patch(_ change: WindowDeltaReplyRowsData, keys: Set<Page>) async {
+        guard change.removed.isEmpty, isGallery else { await reload()
+            return
+        }
+        generation += 1
+        fetching.removeAll()
+        let updates = Dictionary(uniqueKeysWithValues: change.tiles.map { ($0.id, $0) })
+        for key in Array(pages.keys) {
+            guard keys.contains(key), let old = pages[key] else { remove(key)
+                continue
+            }
+            let patched = old.map { updates[$0.id] ?? $0 }
+            remove(key)
+            pages[key] = patched
+            precache(patched.map(\.preview), true)
+        }
+        layout?.seq = change.seq
+        rowsApplied += 1
+        schedule()
     }
 }

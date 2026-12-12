@@ -10,7 +10,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         defer { model.immichLocked.close()
             fixture.releaseHeld()
         }
-        let photo = try XCTUnwrap(model.photos.first)
+        let photo = try await model.loadFixturePhoto()
         let asset = try XCTUnwrap(photo.assets.first { $0.key.provider == .immich })
         let job = EmbeddingJob(
             asset: asset,
@@ -77,13 +77,18 @@ final class ImmichVisibilityGuardTests: XCTestCase {
             }
         }
         XCTAssertEqual(fixture.server.routes.count, routesBeforeQueued)
-        let after = try await fixture.runtime.view()
         let apple = try XCTUnwrap(fixture.appleAssets.first)
-        XCTAssertFalse(after.ordinaryContentKeys.contains(key))
-        XCTAssertTrue(after.ordinaryContentKeys.contains(apple.key))
-        let visible = try XCTUnwrap(model.photos.first { $0.assets.contains { $0.key.assetID == apple.key.assetID } })
+        do {
+            let permitted = try await model.ordinaryAccess(key)
+            XCTAssertFalse(permitted)
+        }
+        do {
+            let permitted = try await model.ordinaryAccess(apple.key)
+            XCTAssertTrue(permitted)
+        }
+        let visible = try await model.loadFixturePhoto(apple.key)
         XCTAssertFalse(visible.assets.contains { $0.key.assetID == key.assetID })
-        _ = try await model.thumbnail(visible)
+        _ = try await model.thumbnail(model.fixtureTile().preview)
         XCTAssertEqual(fixture.ordinaryReads, 1)
     }
 
@@ -94,7 +99,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
             defer { model.immichLocked.close()
                 fixture.releaseHeld()
             }
-            let photo = try XCTUnwrap(model.photos.first)
+            let photo = try await model.fixtureTile().preview
             try await fixture.open()
             if cached {
                 _ = try await model.thumbnail(photo)
@@ -124,7 +129,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
             } catch {
                 XCTAssertEqual(fixture.ordinaryReads, 1, "Refused cache read must not fetch new private bytes")
             }
-            XCTAssertTrue(model.photos.isEmpty)
+            XCTAssertTrue(model.gallery?.layout?.total == 0)
         }
     }
 
@@ -135,9 +140,8 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         let newOwner = "22222222-2222-4222-8222-222222222222"
         let newKey = AssetKey(provider: .immich, scope: endpoint + "#" + newOwner, assetID: oldKey.assetID)
         let oldCredential = try XCTUnwrap(fixture.journal.connection?.credentialID)
-        let secretA = ImmichArchiveFixtureServer.apiKey
         let secretB = "ORDINARY-ACCOUNT-B-SYNTHETIC-API-KEY"
-        var credentials = [oldCredential: secretA]
+        var credentials = [oldCredential: ImmichArchiveFixtureServer.apiKey]
         try routeAccountRequests(fixture, newOwner: newOwner, newSecret: secretB)
         defer { fixture.shell.httpTransport = fixture.shell.http.execute }
 
@@ -174,7 +178,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
                 case "removeCredential":
                     try credentials.removeValue(forKey: data["account"].decode(String.self))
                     return .null
-                case "readState", "persist", "http", "appleScan":
+                case "http", "appleScan":
                     return try await fixture.execute(operation, context: context)
                 default:
                     throw SuwopError("Unexpected synthetic account effect: \(operation.type)")
@@ -184,10 +188,12 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         model.send(["type": .string("initialize"), "scope": .string(fixture.journal.appleScope)])
         try await fixture.settle { !model.isBusy && model.libraryReady }
         model.refresh()
-        try await fixture.settle { !model.isBusy && model.publishedAssetKeys == [oldKey] }
-        let photoA = try XCTUnwrap(model.photos.first)
-        let cacheA = model.previewIdentifier(photoA) as NSString
-        let late = Task { try await model.thumbnail(photoA) }
+        try await fixture.settle { !model.isBusy }
+        let oldKeyPhoto = try await model.loadFixturePhoto()
+        XCTAssertEqual(oldKeyPhoto.assets.map(\.key), [oldKey])
+        let refA = try await model.fixtureTile().preview
+        let cacheA = model.previewIdentifier(oldKeyPhoto) as NSString
+        let late = Task { try await model.thumbnail(refA) }
         defer {
             late.cancel()
             releaseA?.resume()
@@ -195,13 +201,11 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         try await fixture.settle { releaseA != nil }
 
         model.configure(address: endpoint, apiKey: secretB, allowHTTP: false)
-        try await fixture.settle { !model.isBusy && model.publishedAssetKeys == [newKey] }
-        let saved = try XCTUnwrap(fixture.journal.connection)
-        XCTAssertEqual(saved.address, endpoint)
-        XCTAssertEqual(credentials, [saved.credentialID: secretB])
-        XCTAssertEqual(fixture.journal.snapshots.filter { $0.provider == .immich }.map(\.scope), [newKey.scope])
-        let photoB = try XCTUnwrap(model.photos.first)
-        let beforeRelease = try await model.thumbnail(photoB)
+        try await fixture.settle { !model.isBusy }
+        let newKeyPhoto = try await model.loadFixturePhoto()
+        XCTAssertEqual(newKeyPhoto.assets.map(\.key), [newKey])
+        try await assertReplacement(fixture, model: model, credentials: credentials, secretB: secretB, newKey: newKey)
+        let beforeRelease = try await model.thumbnail(model.fixtureTile().preview)
         XCTAssertEqual(beforeRelease.size, rasterB.size)
 
         let resume = try XCTUnwrap(releaseA)
@@ -210,9 +214,25 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         try await assertOrdinaryAccountReadRefused(late, key: oldKey, runtime: fixture.runtime)
         XCTAssertTrue(returnedA)
         XCTAssertNil(model.thumbnails.object(forKey: cacheA))
-        let drawableB = await model.cachedThumbnail(photoB)
+        let drawableB = await model.cachedThumbnail(newKeyPhoto)
         XCTAssertEqual(drawableB?.size, rasterB.size)
-        XCTAssertEqual(model.publishedAssetKeys, [newKey])
+        let final = try await model.loadFixturePhoto()
+        XCTAssertEqual(final.assets.map(\.key), [newKey])
+    }
+
+    @MainActor private func assertReplacement(
+        _ fixture: ImmichArchivePhotoFixture,
+        model: LibraryModel,
+        credentials: [String: String],
+        secretB: String,
+        newKey: AssetKey
+    ) async throws {
+        let endpoint = ImmichArchiveFixtureServer.endpoint
+        let saved = try XCTUnwrap(fixture.journal.connection)
+        XCTAssertEqual(saved.address, endpoint)
+        XCTAssertEqual(credentials, [saved.credentialID: secretB])
+        let scopes = try await model.query?.librarySummary().scopes
+        XCTAssertEqual(scopes?.filter { $0.key.provider == .immich }.map(\.key.scope), [newKey.scope])
     }
 
     @MainActor private func renderAccountRaster() -> UIImage {
@@ -227,8 +247,8 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         _ fixture: ImmichArchivePhotoFixture, newOwner: String, newSecret: String
     ) throws {
         let serverA = fixture.server
-        let serverB = try ImmichArchiveFixtureServer(owner: newOwner)
         let secretA = ImmichArchiveFixtureServer.apiKey
+        let serverB = try ImmichArchiveFixtureServer(owner: newOwner)
         fixture.shell.httpTransport = { request, submission in
             try submission?.submit {}
             let secret = request.headers["x-api-key"]
@@ -272,7 +292,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
         try await fixture
             .settle { model.immichLocked.visibility.recoveryRequired && !model.immichLocked.visibility.busy }
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
-        let saved = try Wire.encoder().encode(fixture.journal)
+        let saved = try fixture.journal.contents()
         let writes = fixture.writes
         for event in try [
             JSONValue.object(["type": .string("refresh"), "permission": .bool(false), "now": .number(1)]),
@@ -286,7 +306,7 @@ final class ImmichVisibilityGuardTests: XCTestCase {
             let effects = try await fixture.runtime.update(event)
             _ = try await fixture.drainDeniedCleanup(effects)
         }
-        XCTAssertEqual(try Wire.encoder().encode(fixture.journal), saved)
+        XCTAssertEqual(try fixture.journal.contents(), saved)
         XCTAssertEqual(fixture.writes, writes)
         fixture.unavailableReadState = false
         fixture.persistFault = .none

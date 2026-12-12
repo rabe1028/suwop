@@ -216,22 +216,6 @@ impl Runtime<'_> {
                             members.push(k.clone());
                         }
                     }
-                } else {
-                    loop {
-                        let page = tx.members(
-                            row.id,
-                            i64::try_from(members.len()).map_err(|_| StoreError::Invalid)?,
-                        )?;
-                        let more = page.len() == 512;
-                        members.extend(page.into_iter().map(|asset_id| crate::domain::AssetKey {
-                            provider: key.provider,
-                            scope: key.scope.clone(),
-                            asset_id,
-                        }));
-                        if !more {
-                            break;
-                        }
-                    }
                 }
                 Ok(Some(crate::albums::StoredAlbum {
                     key: key.clone(),

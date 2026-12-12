@@ -18,6 +18,9 @@ struct ImmichVisibilityHistoryView: View {
                         .buttonStyle(.borderless).disabled(!view.canRecover || presentation.busy)
                         .accessibilityIdentifier("recoverImmichVisibilityState")
                 }
+                PrivateHistoryNavigation(older: view.historyOlder, next: view.historyNext) {
+                    presentation.sendEvent?(PrivateHistoryNavigation.event("visibility", after: $0))
+                }
                 ForEach(view.history ?? [], id: \.recordID) { record in
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(record.from.title) → \(record.to.title)").font(.headline)

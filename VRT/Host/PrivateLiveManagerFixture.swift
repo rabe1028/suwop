@@ -11,14 +11,17 @@ import SuwopShell
     let root: URL
     private let ownsTransport: Bool
     let timers = ImmichLockedTimerBarrier()
-    private var saved: SavedLibrary
     private(set) var model: LibraryModel?
     private(set) var effects: [String] = []
     private(set) var failures: [String] = []
     private(set) var videoInspectionFailures = 0
     private(set) var preparationFileObservations: [[String: String]] = []
     private(set) var deliveryFailures: [String] = []
-    private(set) var persistedWrites = 0
+    private var catalog: FixtureCatalog?
+    var persistedWrites: Int {
+        catalog?.writes ?? 0
+    }
+
     private var presentedInitialAuthenticationForm = false
 
     var initialAuthenticationFields: ImmichLockedPhotosView.FixtureAuthenticationFields? {
@@ -57,7 +60,6 @@ import SuwopShell
         videoUnlink: (@Sendable (URL) throws -> Void)? = nil,
         availableBytes: @escaping @Sendable (PrivateVideoVolume.Measurement) throws -> Int64 = { $0.availableBytes }
     ) throws {
-        runtime = try RustRuntime()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("live-manager-\(UUID().uuidString)")
         let videoFiles: PrivateVideoFiles = if let videoUnlink {
             try PrivateVideoFiles(
@@ -69,7 +71,10 @@ import SuwopShell
         } else {
             try PrivateVideoFiles(root: root.appendingPathExtension("video"))
         }
-        shell = try AppleShell(immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles))
+        shell = try AppleShell(
+            root: FixtureCatalog.directory(),
+            immichLockedVideoAccess: ImmichLockedVideoNativeAccess(files: videoFiles)
+        )
         if let unlink {
             shell.immichLockedLiveAccess.storedFiles = try PrivateLiveFiles(
                 testingRoot: root, ledger: .shared, availableBytes: availableBytes, unlink: unlink
@@ -119,7 +124,7 @@ import SuwopShell
         transport.memberBytes[secondParentID] = parent
         transport.memberBytes[imageID] = parent
         transport.memberBytes[videoID] = motion
-        saved = SavedLibrary(appleScope: ImmichVisibilityFixtureData.appleScope, schemaVersion: 12)
+        runtime = try RustRuntime(root: shell.root)
     }
 
     private static func bytes(_ name: String, _ suffix: String) throws -> Data {
@@ -138,14 +143,18 @@ import SuwopShell
             try await transport.start()
         }
         guard let endpoint = transport.endpoint else { throw CancellationError() }
-        saved.connection = .init(address: endpoint, allowHTTP: true, credentialID: "live-fixture-key")
-        saved.immichConnections = [
-            ImmichConnection(
-                scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
-                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "live-fixture-key"),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ]
+        catalog = try FixtureCatalog(
+            root: shell.root,
+            appleScope: ImmichVisibilityFixtureData.appleScope,
+            connection: .init(address: endpoint, allowHTTP: true, credentialID: "live-fixture-key"),
+            immichConnections: [
+                ImmichConnection(
+                    scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
+                    settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "live-fixture-key"),
+                    version: Version(major: 2, minor: 0, patch: 0)
+                ),
+            ]
+        )
         shell.httpTransport = { [self] request, submission in
             try submission?.submit {}
             guard request.url.hasPrefix(endpoint + "/") else { throw CancellationError() }
@@ -159,13 +168,9 @@ import SuwopShell
             let result: JSONValue
             do {
                 switch op.type {
-                case "readState": result = try .from(saved)
-                case "persist": persistedWrites += 1
-                    saved = try (op.data ?? .null).decode(SavedLibrary.self)
-                    result = .null
                 case "readCredential": result = .string(ImmichLockedFixtureData.ordinaryAPIKey)
                 case "appleScan": result = try .from(LibrarySnapshot(
-                        provider: .apple, scope: saved.appleScope, assets: [], access: .full
+                        provider: .apple, scope: ImmichVisibilityFixtureData.appleScope, assets: [], access: .full
                     ))
                 default:
                     try observePreparationFiles(op)
@@ -184,7 +189,7 @@ import SuwopShell
         })
         library.immichLocked.waitForTimer = { [timers] in await timers.wait($0) }
         model = library
-        library.send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
+        library.send(["type": .string("initialize"), "scope": .string(ImmichVisibilityFixtureData.appleScope)])
         try await settle { library.view != nil && !library.isBusy }
         library.refresh()
         try await settle { !library.isBusy && library.canTransfer }
@@ -196,8 +201,10 @@ import SuwopShell
             password: ImmichLockedFixtureData.password,
             pinCode: ImmichLockedFixtureData.pin
         )
-        try await settle { library.immichLocked.view(for: ImmichLockedFixtureData.sceneID)?.state == .open
-            && !library.immichLocked.busy
+        try await settle {
+            library.immichLocked.listing.page != nil && library.immichLocked.view(for: ImmichLockedFixtureData.sceneID)?
+                .state == .open
+                && !library.immichLocked.busy
         }
         return library
     }
@@ -245,7 +252,7 @@ import SuwopShell
     }
 
     func request(parentID: String = ImmichVisibilityFixtureData.sourceID) async throws {
-        guard let model, let entry = model.immichLocked.projection?.entries?.first(where: {
+        guard let model, let entry = model.immichLocked.listing.page?.entries.first(where: {
             $0.asset.key.assetID == parentID
         }),
             let grant = model.immichLocked.projection?.grantID else { throw CancellationError() }

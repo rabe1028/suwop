@@ -16,59 +16,35 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
-    var snapshots: [LibrarySnapshot] {
-        view?.state.snapshots ?? []
-    }
-
     func redactErrorAfterAccessChange() {
         if errorMessage != nil {
             errorMessage = "写真へのアクセスが変わりました。処理結果を確認してください。"
         }
     }
 
-    var receipts: [TransferReceipt] {
-        view?.state.receipts ?? []
-    }
-
-    var photos: [UnifiedPhoto] {
-        view?.photos ?? []
-    }
-
-    var visiblePhotos: [UnifiedPhoto] {
-        presentationIndex?.visiblePhotos ?? []
+    var browser: LibraryCounts? {
+        gallery?.layout?.counts
     }
 
     var galleryPhotoCount: String? {
-        if view?.appleScanPreview == true {
-            return "取得済みの写真・ビデオ \(visiblePhotos.count) 枚"
-        }
-        if isBusy, photos.isEmpty {
-            return nil
-        }
-        return "\(visiblePhotos.count) 枚の写真・ビデオ"
+        guard let total = gallery?.layout?.total else { return nil }
+        return view?.appleScanPreview == true ? "取得済みの写真・ビデオ \(total) 枚" : "\(total) 枚の写真・ビデオ"
     }
 
-    var visibleRows: [LibraryPresentationIndex.Row] {
-        presentationIndex?.visibleRows ?? []
-    }
-
-    var photoIDs: [String] {
-        presentationIndex?.photoIDs ?? []
-    }
-
-    var publishedAssetKeys: Set<AssetKey> {
-        Set(photos.flatMap { $0.assets.map(\.key) })
+    func info(_ photo: UnifiedPhoto) -> SuwopShell.PhotoInfo? {
+        guard let detail, detail.members.map(\.key) == photo.assets.map(\.key) else { return nil }
+        return detail
     }
 
     func playbackKind(_ photo: UnifiedPhoto) -> PlaybackKind? {
-        pairedPresentation(photo) != nil ? .live : view?.media[photo.id]
+        pairedPresentation(photo) != nil ? .live : info(photo)?.media
     }
 
     func metadataTargets(_ photo: UnifiedPhoto) -> [MetadataTarget] {
-        view?.metadataTargets[photo.id] ?? []
+        info(photo)?.metadataTargets ?? []
     }
 
     func editingTargets(_ photo: UnifiedPhoto) -> [EditingTarget] {
-        view?.editingTargets[photo.id] ?? []
+        info(photo)?.editingTargets ?? []
     }
 }

@@ -170,6 +170,8 @@ targets:
     sources:
       - path: App
         excludes: [SuwopApp.swift]
+      - path: VRT/Host/FixtureCatalog.swift
+      - path: VRT/Host/FixtureQueries.swift
       - path: VRT/Host/InteractiveSemanticHost.swift
       - path: VRT/Host/VRTLaunch.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
@@ -677,6 +679,7 @@ targets:
       - path: VRT/Host/ImmichVisibilityFixtureServer.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/PrivateLiveRenderedMotion.swift
       - path: NativeAcceptance/PrivateLiveTests
       - path: Tests/fixtures/native_live_motion/media/synthetic-still.jpg
@@ -739,6 +742,7 @@ targets:
       - path: VRT/Host/ImmichVisibilityFixtureServer.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/PrivateLiveRenderedMotion.swift
       - path: NativeAcceptance/PrivateLiveTests/PrivateLiveNativeFixture.swift
       - path: NativeAcceptance/PrivateLiveTests/PrivateLiveTestWindow.swift
@@ -774,6 +778,7 @@ targets:
     sources:
       - path: NativeAcceptance/PrivateLiveUIProbeTests
       - path: NativeAcceptance/PrivateLiveUIProbeShared
+      - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/PrivateLiveRenderedMotion.swift
     dependencies:
       - target: SuwopPrivateLiveUIProbeHost
