@@ -138,6 +138,12 @@ shard=${6:-}
 count=${7:-}
 paths=""
 make_plan() {
+    if [[ -n "${SUWOP_FLOWREVIEW_PLANS:-}${SUWOP_FLOWREVIEW_PLAN_KEY:-}" ]]; then
+        paths="$(uv run --no-project python -m scripts.vrt.flowreview_ci use-plan \
+            "${SUWOP_FLOWREVIEW_PLANS:?}" "${SUWOP_FLOWREVIEW_PLAN_KEY:?}" \
+            "$flows" "$context" "$profile" "$shard" "$count" "$plan")"
+        return
+    fi
     cargo run --locked --quiet --manifest-path tools/flowreview/Cargo.toml -- \
         plan "$flows" ${context:+--context "$context"} --profile "$profile" > "$plan" || return
     if [[ -n "$shard" ]]; then

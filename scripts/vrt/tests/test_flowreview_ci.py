@@ -14,9 +14,11 @@ from scripts.vrt.flowreview_ci import (
     main,
     merge_traces,
     plan_base,
+    prepare_plans,
     review_pairs,
     shard_counts,
     shard_matrix,
+    use_plan,
 )
 from scripts.vrt.flowreview_inputs import APP, RUNNER
 
@@ -59,6 +61,44 @@ class FlowReviewWorkflowTest(TestCase):
             config.write_text('{"profile":0}')
             with self.assertRaisesRegex(ValueError, "invalid shard count for profile profile"):
                 shard_counts(config)
+
+    def test_precomputed_plan_is_bound_to_flow_inputs_and_shard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            flows = root / "Flows"
+            flows.mkdir()
+            profiles = flows / "profiles.yaml"
+            profiles.write_text("fixture")
+            bundle = root / "bundle"
+            output = root / "plan.json"
+            plan, first, second = b"{}\n", b'["p01"]\n', b'["p02"]\n'
+            with (
+                patch("scripts.vrt.flowreview_ci.FLOWS", flows),
+                patch("scripts.vrt.flowreview_ci.fingerprint", return_value="checkout"),
+                patch(
+                    "scripts.vrt.flowreview_ci.flowreview_output", side_effect=(plan, first, second)
+                ) as run,
+                patch("builtins.print") as print_result,
+            ):
+                rows = prepare_plans({"phone": 2}, bundle)
+                self.assertEqual(
+                    [args.args[0] for args in run.call_args_list], ["plan", "shard", "shard"]
+                )
+                key = rows[0]["plan_key"]
+                use_plan(bundle, key, flows, "", "phone", 1, 2, output)
+                print_result.assert_called_once_with(first.decode().strip())
+                self.assertEqual(output.read_bytes(), plan)
+                for shard, count in ((2, 2), (1, 3)):
+                    with self.assertRaisesRegex(ValueError, "path selection differs"):
+                        use_plan(bundle, key, flows, "", "phone", shard, count, output)
+                selected = bundle / "phone" / "shard-1.json"
+                selected.write_bytes(second)
+                with self.assertRaisesRegex(ValueError, "path selection differs"):
+                    use_plan(bundle, key, flows, "", "phone", 1, 2, output)
+                selected.write_bytes(first)
+                profiles.write_text("changed")
+                with self.assertRaisesRegex(ValueError, "expected flows"):
+                    use_plan(bundle, key, flows, "", "phone", 1, 2, output)
 
     def test_base_rust_cache_matches_ios_test_build(self):
         build, base = job("ios-test-build"), job("flow-base")
