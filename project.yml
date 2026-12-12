@@ -279,6 +279,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.window-mac
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_GALLERY_PERFORMANCE'
     scheme: {}
+  SuwopCorePerformanceHost:
+    type: application
+    platform: iOS
+    deploymentTarget: '27.0'
+    sources: [NativeAcceptance/GalleryPerformanceHost/CatalogBench.swift]
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.gallery-performance
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_CORE_BENCH'
+        TARGETED_DEVICE_FAMILY: '1'
+    scheme: {}
   SuwopGalleryPerformanceHost:
     type: application
     platform: iOS

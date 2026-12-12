@@ -52,6 +52,8 @@ fn configure(db: Connection, kib: i64) -> Result<Connection> {
     )?;
     db.pragma_update(None, "cache_size", -kib)?;
     db.set_prepared_statement_cache_capacity(64);
+    #[cfg(feature = "test-support")]
+    crate::fixture::trace_open(&db);
     Ok(db)
 }
 impl Catalog {
@@ -275,6 +277,18 @@ impl Drop for Temp {
     }
 }
 impl Catalog {
+    #[cfg(feature = "test-support")]
+    pub fn flush_fixture(&self) -> Result<()> {
+        let writer = self.writer.lock().map_err(|_| StoreError::Storage)?;
+        let busy: i64 = writer
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy != 0 {
+            return Err(StoreError::Storage);
+        }
+        Ok(())
+    }
+
     pub fn open_temp() -> Result<Arc<Self>> {
         let root = Temp::new()?;
         let mut c = Self::connect(&root.0)?;

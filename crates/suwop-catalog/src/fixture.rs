@@ -297,3 +297,43 @@ pub(crate) fn unsettled(c: &Catalog, f: i64) -> bool {
         false
     })
 }
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static ASSET_ROWS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn trace_open(db: &rusqlite::Connection) {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    if ASSET_ROWS.get().is_some() {
+        db.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_ROW,
+            Some(|event| {
+                if let TraceEvent::Row(stmt) = event
+                    && let Some(count) = ASSET_ROWS.get()
+                    && stmt
+                        .sql()
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|word| word.eq_ignore_ascii_case("asset"))
+                {
+                    ASSET_ROWS.set(Some(count + 1));
+                }
+            }),
+        );
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn trace_asset_rows<T>(open: impl FnOnce() -> T) -> (T, u64) {
+    ASSET_ROWS.set(Some(0));
+    let result = open();
+    (result, ASSET_ROWS.take().unwrap_or_default())
+}
+
+pub fn with_temp_root<T, E: From<StoreError>>(
+    run: impl FnOnce(&std::path::Path) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    let root = crate::pool::Temp::new()?;
+    run(&root.0)
+}
