@@ -38,7 +38,6 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
         }],
         ..CatalogFixture::default()
     };
-    let raw = serde_json::to_value(&state).map_err(|_| "live plan state")?;
     let core = crate::seeded_core(suwop_core::app::TestLibrary {
         state,
         model: suwop_core::app::Model {
@@ -47,9 +46,10 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
             ..suwop_core::app::Model::default()
         },
     });
-    let mut shell = RecoveryShell::new(&agent, &root, session, &raw)?;
+    let mut shell = RecoveryShell::new(&agent, session, core.journal.clone());
     shell.authenticate(&core, &fixture.email, GRANT)?;
     let before = shell.raw()?;
+    let commits = shell.journal.commits();
     setup_visibility(&agent, &fixture, &fixture.other, "locked")?;
     for motion_visibility in ["hidden", "locked"] {
         setup_visibility(&agent, &fixture, &fixture.motion, motion_visibility)?;
@@ -82,12 +82,13 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
                 .any(|p| p.key.asset_id == fixture.other)
         );
         assert_eq!(shell.raw()?, before);
+        assert_eq!(shell.journal.commits(), commits);
         assert_eq!(observe(&agent, &fixture)?, resources_before);
         assert!(
             !shell
                 .trace
                 .iter()
-                .any(|s| s.contains("persist") || s.contains("PUT") || s.contains("original"))
+                .any(|s| s.contains("PUT") || s.contains("original"))
         );
         evidence(
             &format!("live-resource-plan-{motion_visibility}"),

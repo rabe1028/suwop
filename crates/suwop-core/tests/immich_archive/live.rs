@@ -6,7 +6,7 @@ use crux_core::{Command, Core};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use suwop_core::{
-    app::{CatalogFixture, Context, Effect, Event, ShellOperation, TestApp},
+    app::{Context, Effect, Event, ShellOperation, TestApp},
     domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
     immich::{self, HttpResponse, Session},
     immich_archive::ImmichArchiveDestination,
@@ -106,7 +106,14 @@ fn ordinary_roundtrip(media: FixtureMedia) -> Result<(), String> {
         asset_id: id,
     };
     let core = super::live_locked_core(session.clone());
-    let mut shell = ordinary_shell(&agent, &directory, &session, &key, media)?;
+    let mut shell = ordinary_shell(
+        core.journal.clone(),
+        &agent,
+        &directory,
+        &session,
+        &key,
+        media,
+    )?;
     activate_archive(&mut shell, &core)?;
     refresh_initial_hint(&mut shell, &core, &session, &key)?;
     for (index, to) in [
@@ -138,7 +145,7 @@ fn ordinary_roundtrip(media: FixtureMedia) -> Result<(), String> {
         )?;
         assert_eq!(shell.writes, index + 1);
         assert!(!core.view().ordinary_content_keys.contains(&key));
-        let state = read_state(&directory)?;
+        let state = shell.journal.read()?;
         let operation = state
             .immich_visibility_operations
             .last()
@@ -192,7 +199,9 @@ fn refresh_initial_hint(
     assert_eq!(shell.writes, 0);
     assert_eq!(shell.confirmations, 0);
     assert!(
-        read_state(shell.directory)?
+        shell
+            .journal
+            .read()?
             .immich_visibility_operations
             .is_empty()
     );
@@ -206,6 +215,7 @@ fn refresh_initial_hint(
     )
 }
 fn ordinary_shell<'a>(
+    journal: crate::LiveJournal,
     agent: &'a ureq::Agent,
     directory: &'a Path,
     session: &Session,
@@ -230,7 +240,7 @@ fn ordinary_shell<'a>(
     };
     Ok(ArchiveShell {
         agent,
-        directory,
+        journal,
         writes: 0,
         confirmations: 0,
         auth_requests: 0,
@@ -254,7 +264,7 @@ fn finish_roundtrip(
     assert_eq!(shell.auth_requests, 0);
     assert_eq!(shell.child_reads, 0);
     assert_eq!(shell.writes, 2);
-    let journal = serde_json::to_string(&read_state(directory)?).map_err(|_| "journal")?;
+    let journal = serde_json::to_string(&shell.journal.read()?).map_err(|_| "journal")?;
     assert!(!journal.contains("password"));
     assert!(!journal.contains("pinCode"));
     if matches!(media, FixtureMedia::LinkedMotion) {
@@ -373,9 +383,8 @@ fn recover_scan_revision_race(
         assert_eq!(trace["updatedAtInstantMatch"], false);
         let writes = shell.writes;
         let confirmations = shell.confirmations;
-        let journal =
-            serde_json::to_value(read_state(shell.directory)?.immich_visibility_operations)
-                .map_err(|_| "pre-refresh journal")?;
+        let journal = serde_json::to_value(shell.journal.read()?.immich_visibility_operations)
+            .map_err(|_| "pre-refresh journal")?;
         // The disabled hint does not create an intent. Only read-only settling
         // and one explicit Refresh may reestablish a usable catalog revision.
         super::visibility::wait_for_stable_asset(
@@ -394,7 +403,7 @@ fn recover_scan_revision_race(
         assert_eq!(shell.writes, writes);
         assert_eq!(shell.confirmations, confirmations);
         assert_eq!(
-            serde_json::to_value(read_state(shell.directory)?.immich_visibility_operations)
+            serde_json::to_value(shell.journal.read()?.immich_visibility_operations)
                 .map_err(|_| "post-refresh journal")?,
             journal
         );
@@ -466,10 +475,6 @@ fn now() -> Result<f64, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .map_err(|e| e.to_string())
-}
-fn read_state(directory: &Path) -> Result<CatalogFixture, String> {
-    serde_json::from_slice(&std::fs::read(directory.join("state.json")).map_err(|e| e.to_string())?)
-        .map_err(|_| "state decode".into())
 }
 // Raw metadata stays transient in this fixture; only fixed labels and booleans
 // enter the assertion trace. Never emit IDs, names, checksums, revisions or headers.
@@ -662,7 +667,7 @@ fn stack_shape(asset: &Value) -> &'static str {
 }
 struct ArchiveShell<'a> {
     agent: &'a ureq::Agent,
-    directory: &'a Path,
+    journal: crate::LiveJournal,
     writes: usize,
     confirmations: usize,
     auth_requests: usize,
@@ -679,11 +684,7 @@ impl ArchiveShell<'_> {
             _ => None,
         };
         let before_capture = (self.confirmations, self.writes);
-        let disk_before_capture = capture_key
-            .as_ref()
-            .map(|_| std::fs::read(self.directory.join("state.json")))
-            .transpose()
-            .map_err(|e| e.to_string())?;
+        let commits = self.journal.commits();
         let mut effects = core.process_event(event);
         if let Some(selected) = capture_key {
             for effect in &effects {
@@ -693,12 +694,7 @@ impl ArchiveShell<'_> {
                 );
             }
             assert_eq!((self.confirmations, self.writes), before_capture);
-        }
-        if let Some(before) = disk_before_capture {
-            assert_eq!(
-                std::fs::read(self.directory.join("state.json")).map_err(|e| e.to_string())?,
-                before
-            );
+            assert_eq!(self.journal.commits(), commits);
         }
         while !effects.is_empty() {
             let Effect::Io(mut effect) = effects.remove(0);
@@ -749,7 +745,8 @@ impl ArchiveShell<'_> {
                         Some(permit)
                     );
                     assert!(
-                        read_state(self.directory)?
+                        self.journal
+                            .read()?
                             .immich_visibility_operations
                             .iter()
                             .any(|o| o.id == permit.operation_id

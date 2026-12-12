@@ -237,6 +237,9 @@ fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRow
     for s in state.snapshots {
         access.grant(&s);
     }
+    for album in &state.albums {
+        access.grant_albums(album);
+    }
     let grants = access.clone();
     let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
         if fail_save {

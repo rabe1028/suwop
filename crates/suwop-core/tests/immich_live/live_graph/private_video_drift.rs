@@ -39,7 +39,7 @@ pub(super) fn exercise(agent: &ureq::Agent, fixture: &Fixture, root: &Path) -> R
         host.drain(&core)?;
         assert!(core.view().immich_locked_view.video.is_none());
         assert_eq!(host.stage_count(), 0);
-        assert_eq!(host.raw(), &journal);
+        assert_eq!(&host.journal.raw()?, &journal);
         let reads = host
             .trace
             .iter()

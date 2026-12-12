@@ -78,10 +78,9 @@ fn exercise_selected(
     let core = crate::live_locked_core(fixture.session());
     let mut shell = LiveVisibilityShell {
         agent,
-        directory: &directory,
+        journal: core.journal.clone(),
         writes: 0,
         confirmations: 0,
-        persists: 0,
         elevated_memberships: vec![],
         fresh_observations: vec![],
         fact_requests: BTreeMap::new(),
@@ -105,7 +104,7 @@ fn exercise_selected(
             suwop_core::immich_visibility::ImmichVisibilityWriteAvailability::Unsupported
         }
     );
-    let initial_persists = shell.persists;
+    let initial_persists = shell.journal.commits();
     if supported {
         assert_eq!(
             std::env::var("IMMICH_VERSION").map_err(|_| "release")?,
@@ -123,7 +122,9 @@ fn exercise_selected(
                 shell.writes,
                 usize::try_from(number).map_err(|_| "write count")?
             );
-            let outcome = journal(&directory)?
+            let outcome = shell
+                .journal
+                .read()?
                 .immich_visibility_operations
                 .last()
                 .ok_or("C2 video journal")?
@@ -162,7 +163,7 @@ fn exercise_selected(
         )?;
         assert_eq!(shell.writes, 0);
         assert_eq!(shell.confirmations, 0);
-        assert_eq!(shell.persists, initial_persists);
+        assert_eq!(shell.journal.commits(), initial_persists);
         let after = fixture.observe(agent, &directory, "unsupported-after", None)?;
         assert_eq!(before, after);
     }

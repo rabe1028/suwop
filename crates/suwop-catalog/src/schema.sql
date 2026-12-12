@@ -11,7 +11,7 @@ CREATE TABLE scope (
 );
 
 CREATE TABLE asset (
-	pk INTEGER PRIMARY KEY,
+	pk INTEGER PRIMARY KEY AUTOINCREMENT,
 	scope_id INTEGER NOT NULL REFERENCES scope(id) ON DELETE CASCADE,
 	native_id TEXT NOT NULL,
 	revision TEXT NOT NULL,
@@ -42,7 +42,6 @@ CREATE TABLE asset (
 CREATE INDEX asset_scope ON asset(scope_id, pk);
 CREATE INDEX asset_photo ON asset(photo_id) WHERE photo_id IS NOT NULL;
 CREATE INDEX asset_stack ON asset(scope_id, stack_id) WHERE stack_id IS NOT NULL;
-CREATE INDEX asset_unindexed ON asset(scope_id, pk) WHERE fingerprints_complete = 0;
 CREATE INDEX asset_signature ON asset(content_signature) WHERE content_signature IS NOT NULL;
 CREATE INDEX asset_geo ON asset(geo_cell) WHERE geo_cell IS NOT NULL;
 CREATE INDEX asset_captured ON asset(captured_at) WHERE captured_at IS NOT NULL;
@@ -189,7 +188,7 @@ CREATE TABLE embedding_vectors (
 CREATE INDEX jobs_shard ON jobs(shard,state);
 CREATE TABLE inference_runs (model TEXT PRIMARY KEY REFERENCES models(id), state TEXT NOT NULL, budget INTEGER NOT NULL, error TEXT);
 CREATE TABLE inference_selection (id INTEGER PRIMARY KEY CHECK(id=1), model TEXT NOT NULL);
-CREATE TABLE analysis_asset_keys (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE analysis_asset_keys (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE INDEX jobs_asset_revision ON jobs(asset,revision);
 CREATE TABLE index_vectors (
  job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,

@@ -1,8 +1,7 @@
 //! Real generated fixture HTTP; prompt-independent metadata uses actual Core events.
 use super::*;
-use crux_core::Core;
 use suwop_core::{
-    app::{TestApp, TestLibrary},
+    app::TestLibrary,
     domain::{LibrarySnapshot, Provider},
     metadata::{MetadataEdit, MetadataOutcome},
 };
@@ -43,7 +42,7 @@ pub(super) async fn exercise(ctx: &Context, session: &Session, id: &str) -> Resu
     super::wait_metadata_queues(ctx, session).await?;
     let recorded =
         serde_json::to_value(&journal.metadata_operations[0]).map_err(|error| error.to_string())?;
-    let restarted = metadata_core(journal.clone(), session);
+    let restarted = core.journal.resume(session, true, &journal.snapshots);
     let reads = drive(
         ctx,
         &restarted,
@@ -82,7 +81,14 @@ pub(super) async fn exercise(ctx: &Context, session: &Session, id: &str) -> Resu
         journal.metadata_operations[1].after[0].values.description,
         journal.metadata_operations[0].before[0].values.description
     );
-    Box::pin(exercise_date_location(ctx, &mut journal, &key, session)).await?;
+    Box::pin(exercise_date_location(
+        ctx,
+        &core.journal,
+        &mut journal,
+        &key,
+        session,
+    ))
+    .await?;
     let observed = session.asset(ctx, id).await?;
     assert_eq!(asset.id, observed.id);
     assert_eq!(asset.checksum, observed.checksum);
@@ -117,7 +123,7 @@ async fn prepare_metadata_fixture(
     }
     Ok(asset)
 }
-fn metadata_core(state: CatalogFixture, session: &Session) -> Core<TestApp> {
+fn metadata_core(state: CatalogFixture, session: &Session) -> LiveCore {
     crate::seeded_core(TestLibrary {
         state,
         model: suwop_core::app::Model {
@@ -139,7 +145,7 @@ fn metadata_state(stored: suwop_core::domain::StoredAsset, session: &Session) ->
 }
 async fn drive(
     ctx: &Context,
-    core: &Core<TestApp>,
+    core: &LiveCore,
     journal: &mut CatalogFixture,
     event: Event,
 ) -> Result<usize, String> {
@@ -153,6 +159,10 @@ async fn drive(
         Event::RestoreMetadata { .. } => "restore",
         _ => "other",
     };
+    let write_id = match &event {
+        Event::EditMetadata { id, .. } | Event::RestoreMetadata { id, .. } => Some(id.clone()),
+        _ => None,
+    };
     let mut requests = core.process_event(event);
     let mut puts = 0;
     while !requests.is_empty() {
@@ -160,13 +170,13 @@ async fn drive(
         let value = match &request.operation {
             ShellOperation::Http(http) => {
                 if http.method == "PUT" {
-                    assert_eq!(
-                        journal
-                            .metadata_operations
-                            .last()
-                            .map(|record| record.outcome),
-                        Some(MetadataOutcome::SubmittedUnknown)
-                    );
+                    let state = core.journal.read()?;
+                    let row = state
+                        .metadata_operations
+                        .last()
+                        .ok_or("missing metadata stage")?;
+                    assert_eq!(Some(&row.id), write_id.as_ref());
+                    assert_eq!(row.outcome, MetadataOutcome::SubmittedUnknown);
                     puts += 1;
                 }
                 suwop_core::app::io::<Value>(ctx, ShellOperation::Http(http.clone())).await
@@ -200,6 +210,7 @@ async fn drive(
     if let Some(error) = core.view().error {
         return Err(format!("metadata fixture {event_kind:?} refused: {error}"));
     }
+    common::read_journals(&core.journal.catalog, journal).map_err(|e| e.to_string())?;
     Ok(puts)
 }
 
@@ -228,6 +239,7 @@ fn verify_inspected_witness(record: &Value) -> Result<(), String> {
 
 async fn exercise_date_location(
     ctx: &Context,
+    store: &LiveJournal,
     journal: &mut CatalogFixture,
     key: &AssetKey,
     session: &Session,
@@ -258,7 +270,7 @@ async fn exercise_date_location(
         ),
     ];
     for (id, edit) in changes {
-        let active = metadata_core(journal.clone(), session);
+        let active = store.resume(session, true, &journal.snapshots);
         let core = &active;
         let writes = drive(
             ctx,
@@ -314,7 +326,7 @@ async fn exercise_date_location(
         )
         .map_err(|error| error.to_string())?;
         verify_inspected_witness(&record)?;
-        let restarted = metadata_core(journal.clone(), session);
+        let restarted = store.resume(session, true, &journal.snapshots);
         verify_undo(ctx, &restarted, journal, session, id).await?;
     }
     Ok(())
@@ -322,7 +334,7 @@ async fn exercise_date_location(
 
 async fn verify_undo(
     ctx: &Context,
-    core: &Core<TestApp>,
+    core: &LiveCore,
     journal: &mut CatalogFixture,
     session: &Session,
     operation: &str,

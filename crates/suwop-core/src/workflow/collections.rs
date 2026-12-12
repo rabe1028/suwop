@@ -29,7 +29,7 @@ impl Runtime<'_> {
                     let row = tx
                         .albums_page(
                             true,
-                            u64::MAX,
+                            suwop_catalog::browse::AlbumAccess::CANONICAL,
                             (0, 0),
                             1,
                             Some((provider, scope, &key.album_id)),

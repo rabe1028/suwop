@@ -60,6 +60,7 @@ impl Runtime<'_> {
                     Ok(())
                 })
                 .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+            self.access.grant_albums(&snapshot);
             Ok(())
         });
         match result {
@@ -77,6 +78,7 @@ impl Runtime<'_> {
                 .then(|| self.active_immich_scope().ok().flatten())
                 .flatten()
         });
+        self.access.revoke_albums(Some(provider), scope.as_deref());
         if self
             .catalog
             .write(|tx| tx.invalidate_albums(provider, scope.as_deref()))
@@ -98,6 +100,9 @@ impl Runtime<'_> {
             .album_reader(provider)
             .ok_or_else(|| registry.missing(provider, Ability::AlbumRead))?;
         let snapshot = albums.read_albums(self.read_io()).await?;
+        if provider == Provider::Apple {
+            self.read_io().check_apple()?;
+        }
         validate_snapshot(&snapshot, provider, albums.album_scope())?;
         Ok(snapshot)
     }
@@ -196,7 +201,7 @@ impl Runtime<'_> {
                 let Some(row) = tx
                     .albums_page(
                         true,
-                        u64::MAX,
+                        suwop_catalog::browse::AlbumAccess::CANONICAL,
                         (0, 0),
                         1,
                         Some((key.provider, &key.scope, &key.album_id)),

@@ -1,4 +1,4 @@
-//! Real provider transport; confirmation, native JOIN and atomic JSON CAS are labelled fixture adapters.
+//! Real provider transport; confirmation, native JOIN are labelled fixture adapters.
 use super::*;
 use suwop_core::immich_live_writes::Outcome;
 use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
@@ -12,6 +12,7 @@ pub(super) struct PairShell<'a> {
     pub agent: &'a ureq::Agent,
     pub fixture: &'a Fixture,
     pub directory: &'a Path,
+    pub journal: crate::LiveJournal,
     pub puts: Vec<String>,
     pub trace: Vec<String>,
     pub confirmations: usize,
@@ -29,9 +30,10 @@ impl<'a> PairShell<'a> {
         agent: &'a ureq::Agent,
         fixture: &'a Fixture,
         directory: &'a Path,
-        state: &CatalogFixture,
-    ) -> Result<Self, String> {
-        let host = Self {
+        journal: crate::LiveJournal,
+    ) -> Self {
+        Self {
+            journal,
             agent,
             fixture,
             directory,
@@ -46,25 +48,10 @@ impl<'a> PairShell<'a> {
             plays: 0,
             ends: 0,
             lose_response_at: None,
-        };
-        host.save(state)?;
-        Ok(host)
-    }
-    fn save(&self, state: &CatalogFixture) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(state).map_err(|_| "pair journal encode")?;
-        std::fs::write(self.directory.join("journal.tmp"), bytes)
-            .map_err(|_| "pair journal write")?;
-        std::fs::rename(
-            self.directory.join("journal.tmp"),
-            self.directory.join("journal.json"),
-        )
-        .map_err(|_| "pair journal rename".into())
+        }
     }
     pub fn raw(&self) -> Result<CatalogFixture, String> {
-        serde_json::from_slice(
-            &std::fs::read(self.directory.join("journal.json")).map_err(|_| "pair journal read")?,
-        )
-        .map_err(|_| "pair journal decode".into())
+        self.journal.read()
     }
     pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
         let mut pending = std::collections::VecDeque::from(core.process_event(event));

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 use suwop_core::{
-    app::{CatalogFixture, Context, Effect, Event, ShellOperation, TestApp},
+    app::{Context, Effect, Event, ShellOperation, TestApp},
     domain::{AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, TransferFile},
     immich::{self, HttpRequest, HttpResponse, Session},
     immich_locked::Secret,
@@ -44,10 +44,9 @@ fn real_immich_single_image_visibility_removes_two_owned_albums_and_never_restor
     let core = live_locked_core(session.clone());
     let mut shell = LiveVisibilityShell {
         agent: &agent,
-        directory: &directory,
+        journal: core.journal.clone(),
         writes: 0,
         confirmations: 0,
-        persists: 0,
         elevated_memberships: vec![],
         fresh_observations: vec![],
         fact_requests: BTreeMap::new(),
@@ -96,7 +95,7 @@ fn real_immich_single_image_visibility_removes_two_owned_albums_and_never_restor
     assert_eq!(shell.writes, 4);
     verify_stacked_hints(&mut shell, &core, &session, &directory)?;
     assert!(
-        !serde_json::to_string(&journal(&directory)?.immich_visibility_operations)
+        !serde_json::to_string(&shell.journal.read()?.immich_visibility_operations)
             .map_err(|_| "journal encode")?
             .contains("visibility-fixture.png")
     );
@@ -168,12 +167,6 @@ fn prepare(key: &AssetKey, id: &str, to: ImmichVisibility, grant: &str) -> Event
         scene_id: SCENE.into(),
     }
 }
-fn journal(directory: &Path) -> Result<CatalogFixture, String> {
-    serde_json::from_slice(
-        &std::fs::read(directory.join("journal.json")).map_err(|e| e.to_string())?,
-    )
-    .map_err(|_| "journal decode".into())
-}
 fn album_contains(
     agent: &ureq::Agent,
     session: &Session,
@@ -214,10 +207,9 @@ fn verify_original(
 }
 struct LiveVisibilityShell<'a> {
     agent: &'a ureq::Agent,
-    directory: &'a Path,
+    journal: crate::LiveJournal,
     writes: usize,
     confirmations: usize,
-    persists: usize,
     elevated_memberships: Vec<Vec<String>>,
     fresh_observations: Vec<(String, String)>,
     fact_requests: BTreeMap<String, HttpRequest>,
@@ -250,7 +242,7 @@ impl LiveVisibilityShell<'_> {
             Event::PrepareImmichVisibility { key, .. } => Some(key.clone()),
             _ => None,
         };
-        let before_capture = (self.confirmations, self.writes, self.persists);
+        let before_capture = (self.confirmations, self.writes, self.journal.commits());
         let effects = core.process_event(event);
         if let Some(selected) = capture_key {
             for effect in &effects {
@@ -260,13 +252,15 @@ impl LiveVisibilityShell<'_> {
                 );
             }
             assert_eq!(
-                (self.confirmations, self.writes, self.persists),
+                (self.confirmations, self.writes, self.journal.commits()),
                 before_capture
             );
         }
         self.drain(core, effects)?;
         if let Some(id) = prepare_id
-            && !journal(self.directory)?
+            && !self
+                .journal
+                .read()?
                 .immich_visibility_operations
                 .iter()
                 .any(|o| o.id == id)
@@ -312,19 +306,16 @@ impl LiveVisibilityShell<'_> {
             assert_eq!(grant.grant_id.as_deref(), Some(permit.grant_id.as_str()));
             assert_eq!(grant.scene_id.as_deref(), Some(permit.scene_id.as_str()));
             assert_eq!(grant.generation, permit.generation);
-            assert!(
-                journal(self.directory)?
-                    .immich_visibility_operations
-                    .iter()
-                    .any(|o| o.id == permit.operation_id
-                        && o.outcome == suwop_core::apple_visibility::VisibilityOutcome::Unknown)
-            );
-            let canonical = journal(self.directory)?;
+            let canonical = self.journal.read()?;
             let operation = canonical
                 .immich_visibility_operations
                 .iter()
                 .find(|o| o.id == permit.operation_id)
                 .ok_or("exact C2 operation")?;
+            assert_eq!(
+                operation.outcome,
+                suwop_core::apple_visibility::VisibilityOutcome::Unknown
+            );
             assert_eq!(request.method, "PUT");
             assert_eq!(
                 request.url,
@@ -630,7 +621,9 @@ fn verify_cycles(
         assert_roster(core, key, current_grant, false)?;
         assert!(!core.view().ordinary_content_keys.contains(key));
         assert!(
-            journal(directory)?
+            shell
+                .journal
+                .read()?
                 .immich_visibility_operations
                 .iter()
                 .all(|o| o.observation == Some(to))
