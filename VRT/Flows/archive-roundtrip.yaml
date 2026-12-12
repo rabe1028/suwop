@@ -1,0 +1,187 @@
+context: archive-roundtrip
+title: Archive and timeline changes that need no PIN and keep both albums
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-archive-fixture]}
+states:
+  gallery:
+    title: Gallery before any visibility change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: archiveFixtureAttempts, label: attempts=0}
+        - {role: staticText, id: archiveFixtureSource, label: source=timeline}
+  archive-confirmation:
+    title: Archive confirmation for the displayed source
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: immichArchiveConfirmationTitle, label: アーカイブへ変更しますか？}
+        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+    forbid:
+      - {role: secureTextField, id: immichLockedPIN}
+      - {role: secureTextField, id: immichLockedPassword}
+      - {role: button, id: authenticateProtectedPhotos}
+  archive-history:
+    title: Archive record after the archive change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: closeImmichArchive}
+        - {role: staticText, label: 表示先を変更しました。}
+        - {role: staticText, label: "最後に確認した表示先: アーカイブ"}
+      # Not a check the test made: the second round's row keeps this screen apart.
+      none: [{role: staticText, label: アーカイブ → タイムライン}]
+    forbid:
+      - {role: button, id: {prefix: inspectImmichVisibility-}}
+      - {role: secureTextField, id: immichLockedPIN}
+      - {role: secureTextField, id: immichLockedPassword}
+      - {role: button, id: authenticateProtectedPhotos}
+  gallery-archived:
+    title: Gallery after the archive change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: archiveFixtureAttempts, label: attempts=1}
+        - {role: staticText, id: archiveFixtureSource, label: source=archive}
+        - {role: staticText, id: archiveFixtureAuthentication, label: auth=0}
+        - {role: staticText, id: archiveFixtureDeviceAuth, label: device=0}
+        - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
+        - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
+  timeline-confirmation:
+    title: Timeline confirmation for the displayed source
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: immichArchiveConfirmationTitle, label: タイムラインへ変更しますか？}
+        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+    forbid:
+      - {role: secureTextField, id: immichLockedPIN}
+      - {role: secureTextField, id: immichLockedPassword}
+      - {role: button, id: authenticateProtectedPhotos}
+  timeline-history:
+    title: Archive record after the timeline change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: closeImmichArchive}
+        - {role: staticText, label: 表示先を変更しました。}
+        - {role: staticText, label: "最後に確認した表示先: タイムライン"}
+    forbid:
+      - {role: button, id: {prefix: inspectImmichVisibility-}}
+      - {role: secureTextField, id: immichLockedPIN}
+      - {role: secureTextField, id: immichLockedPassword}
+      - {role: button, id: authenticateProtectedPhotos}
+  gallery-timeline:
+    title: Gallery after the timeline change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: archiveFixtureAttempts, label: attempts=2}
+        - {role: staticText, id: archiveFixtureSource, label: source=timeline}
+        - {role: staticText, id: archiveFixtureAuthentication, label: auth=0}
+        - {role: staticText, id: archiveFixtureDeviceAuth, label: device=0}
+        - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
+        - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
+transitions:
+  - from: gallery
+    to: archive-confirmation
+    name: Choose Archive from the viewer menu
+    do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: アーカイブ}}]
+      - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
+      - wait: {role: button, id: confirmImmichArchive, enabled: true}
+        expect: [{role: button, id: confirmImmichArchive, label: アーカイブへ変更}]
+        forbid:
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: secureTextField, id: immichLockedPassword}
+          - {role: button, id: authenticateProtectedPhotos}
+  - from: archive-confirmation
+    to: archive-history
+    name: Confirm the archive change, refresh and open the record
+    do:
+      - {tap: {role: button, id: confirmImmichArchive}}
+      - {wait: {role: button, id: confirmImmichArchive}, present: false}
+      - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
+      - {tap: {role: button, label: 写真を閉じる}}
+      - {wait: {role: button, id: galleryOptions}}
+      - {wait: {role: staticText, id: archiveFixtureBusy, label: busy=0}}
+      - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {wait: {role: button, label: 一覧を更新, enabled: true}}
+      - {tap: {role: button, label: 一覧を更新}}
+      - {wait: {role: staticText, id: archiveFixtureScans, label: scans=2}}
+      - {wait: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のアーカイブ変更記録}}
+      - {wait: {role: button, id: closeImmichArchive}}
+      - wait: {role: staticText, label: 表示先を変更しました。}
+        expect: [{role: staticText, label: "最後に確認した表示先: アーカイブ"}]
+        forbid:
+          - {role: button, id: {prefix: inspectImmichVisibility-}}
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: secureTextField, id: immichLockedPassword}
+          - {role: button, id: authenticateProtectedPhotos}
+  - from: archive-history
+    to: gallery-archived
+    name: Close the archive record
+    do: [{tap: {role: button, id: closeImmichArchive}}]
+  - from: gallery-archived
+    to: timeline-confirmation
+    name: Choose Timeline from the viewer menu
+    do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: タイムライン}}]
+      - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
+      - wait: {role: button, id: confirmImmichArchive, enabled: true}
+        expect: [{role: button, id: confirmImmichArchive, label: タイムラインへ変更}]
+        forbid:
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: secureTextField, id: immichLockedPassword}
+          - {role: button, id: authenticateProtectedPhotos}
+  - from: timeline-confirmation
+    to: timeline-history
+    name: Confirm the timeline change, refresh and open the record
+    do:
+      - {tap: {role: button, id: confirmImmichArchive}}
+      - {wait: {role: button, id: confirmImmichArchive}, present: false}
+      - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
+      - {tap: {role: button, label: 写真を閉じる}}
+      - {wait: {role: button, id: galleryOptions}}
+      - {wait: {role: staticText, id: archiveFixtureBusy, label: busy=0}}
+      - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=2}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {wait: {role: button, label: 一覧を更新, enabled: true}}
+      - {tap: {role: button, label: 一覧を更新}}
+      - {wait: {role: staticText, id: archiveFixtureScans, label: scans=3}}
+      - {wait: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のアーカイブ変更記録}}
+      - {wait: {role: button, id: closeImmichArchive}}
+      - wait: {role: staticText, label: 表示先を変更しました。}
+        expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]
+        forbid:
+          - {role: button, id: {prefix: inspectImmichVisibility-}}
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: secureTextField, id: immichLockedPassword}
+          - {role: button, id: authenticateProtectedPhotos}
+  - from: timeline-history
+    to: gallery-timeline
+    name: Close the archive record after the timeline change
+    do: [{tap: {role: button, id: closeImmichArchive}}]

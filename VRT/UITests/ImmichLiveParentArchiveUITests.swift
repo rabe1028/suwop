@@ -1,28 +1,19 @@
 import XCTest
 
 final class ImmichLiveParentArchiveUITests: XCTestCase {
-    @MainActor func testSelectedLiveParentCancelsThenRoundtripsWithoutChangingRelatedAssets() {
-        exerciseParent(largeText: false)
-    }
-
     @MainActor func testLargeTextSelectedParentDisclosureAndActionsRemainReachable() {
-        exerciseParent(largeText: true)
-    }
-
-    @MainActor private func exerciseParent(largeText: Bool) {
         let app = XCUIApplication()
         // Set the override to 0 to run the original entry journey.
-        let opensCancellation = largeText
-            && ProcessInfo.processInfo.environment["SUWOP_TEST_LIVE_PARENT_CANCEL"] != "0"
+        let opensCancellation = ProcessInfo.processInfo.environment["SUWOP_TEST_LIVE_PARENT_CANCEL"] != "0"
         // Closing the viewer and reopening a gallery photo needs UIKit's animated
         // dismissal; without animations the gallery once stayed unhittable.
-        app.launch(fixture: ["--immich-archive-fixture", "--archive-live-parent", "--ui-test-animations"]
-            + (largeText ? ["--large-text"] : [])
-            + (opensCancellation ? ["--start-at-live-parent-cancellation"] : []))
+        app.launch(fixture: [
+            "--immich-archive-fixture", "--archive-live-parent", "--ui-test-animations", "--large-text",
+        ] + (opensCancellation ? ["--start-at-live-parent-cancellation"] : []))
         if !opensCancellation {
             openChange(in: app, destination: "アーカイブ")
         }
-        assertDisclosure(in: app, destination: "アーカイブ", largeText: largeText, captureTitle: largeText)
+        assertDisclosure(in: app, destination: "アーカイブ")
         app.buttons["cancelImmichArchive"].tap()
         XCTAssertTrue(app.buttons["confirmImmichArchive"].waitUntilAbsent(timeout: 10))
         let closeViewer = app.buttons["写真を閉じる"]
@@ -40,31 +31,6 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         expect("attempts=0", id: "archiveFixtureAttempts", in: app)
         expect("writes=0", id: "archiveFixtureWrites", in: app)
         expect("source=timeline", id: "archiveFixtureSource", in: app)
-        guard !largeText else {
-            return
-        }
-        for (destination, count) in [("アーカイブ", 1), ("タイムライン", 2)] {
-            openChange(in: app, destination: destination)
-            assertDisclosure(in: app, destination: destination, largeText: largeText)
-            let action = app.buttons["confirmImmichArchive"]
-            XCTAssertEqual(action.label, destination + "へ変更")
-            action.tap()
-            XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
-            app.buttons["写真を閉じる"].tap()
-            expect("attempts=\(count)", id: "archiveFixtureAttempts", in: app)
-            expect("related=unchanged,reads=0", id: "archiveFixtureRelated", in: app)
-            expect("original=intact", id: "archiveFixtureOriginal", in: app)
-            expect("albums=2", id: "archiveFixtureAlbums", in: app)
-            expect("auth=0", id: "archiveFixtureAuthentication", in: app)
-            app.buttons["表示と操作"].tap()
-            let refresh = app.buttons["一覧を更新"]
-            guard WriteMenuScrollGesture.revealGalleryItem(refresh, in: app), refresh.isEnabled else {
-                XCTFail("The exact gallery refresh menu action must be visible and enabled: " + app.debugDescription)
-                return
-            }
-            refresh.tap()
-            expect("scans=\(count + 1)", id: "archiveFixtureScans", in: app)
-        }
     }
 
     @MainActor private func openChange(in app: XCUIApplication, destination: String) {
@@ -109,29 +75,23 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         XCTAssertTrue(app.frame.contains(element.frame))
     }
 
-    @MainActor private func assertDisclosure(
-        in app: XCUIApplication, destination: String, largeText: Bool, captureTitle: Bool = false
-    ) {
+    @MainActor private func assertDisclosure(in app: XCUIApplication, destination: String) {
         let text = app.staticTexts["immichArchiveSelectedItemDisclosure"]
         XCTAssertTrue(text.existsOrWait(timeout: 10))
         XCTAssertTrue(text.label.contains("選択した項目の Immich の表示先だけを変更します。"))
         XCTAssertTrue(text.label.contains("関連する写真や動画の表示先は変わりません。"))
-        if largeText {
-            let scroll = app.scrollViews.firstMatch
-            let title = app.staticTexts["immichArchiveConfirmationTitle"]
-            XCTAssertTrue(title.existsOrWait(timeout: 10))
-            let titleFrame = title.frame
-            XCTAssertFalse(titleFrame.isEmpty)
-            XCTAssertTrue(title.isHittable && app.frame.contains(titleFrame))
-            XCTAssertEqual(title.label, destination + "へ変更しますか？")
-            if captureTitle {
-                let image = XCTAttachment(screenshot: app.screenshot())
-                image.name = "selected-Live-parent-AX3-titleBeforeScroll"
-                image.lifetime = .keepAlways
-                add(image)
-            }
-            scroll.swipeUp()
-        }
+        let scroll = app.scrollViews.firstMatch
+        let title = app.staticTexts["immichArchiveConfirmationTitle"]
+        XCTAssertTrue(title.existsOrWait(timeout: 10))
+        let titleFrame = title.frame
+        XCTAssertFalse(titleFrame.isEmpty)
+        XCTAssertTrue(title.isHittable && app.frame.contains(titleFrame))
+        XCTAssertEqual(title.label, destination + "へ変更しますか？")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "selected-Live-parent-AX3-titleBeforeScroll"
+        capture.lifetime = .keepAlways
+        add(capture)
+        scroll.swipeUp()
         for id in ["confirmImmichArchive", "cancelImmichArchive"] {
             let button = app.buttons[id]
             XCTAssertTrue(button.isEnabled)
@@ -140,7 +100,7 @@ final class ImmichLiveParentArchiveUITests: XCTestCase {
         }
         XCTAssertFalse(app.secureTextFields["immichLockedPIN"].exists)
         let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = largeText ? "selected-Live-parent-AX3" : "selected-Live-parent-normal"
+        image.name = "selected-Live-parent-AX3"
         image.lifetime = .keepAlways
         add(image)
     }

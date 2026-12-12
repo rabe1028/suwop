@@ -1,0 +1,111 @@
+context: archive-lost-reply
+title: An archive change whose reply is lost stays inspect-only
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-archive-fixture, --lost-archive-response]}
+states:
+  gallery:
+    title: Gallery before the archive change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: archiveFixtureAttempts, label: attempts=0}
+        - {role: staticText, id: archiveFixtureWrites, label: writes=0}
+  confirmation:
+    title: Archive confirmation for the displayed source
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: immichArchiveConfirmationTitle, label: アーカイブへ変更しますか？}
+        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+  uncertain:
+    title: Archive record with an unknown outcome
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: closeImmichArchive}
+        - {role: staticText, label: 変更結果を確認できません。再実行せず、現在の状態を確認してください。}
+        - {role: button, id: {prefix: inspectImmichArchive-}}
+      # Not a check the test made: the record carries no observation until Inspect runs.
+      none: [{role: staticText, label: {prefix: "最後に確認した表示先: "}}]
+    forbid: [{role: button, id: confirmImmichArchive}]
+  inspected:
+    title: Archive record after inspecting the current state
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: closeImmichArchive}
+        - {role: staticText, label: 変更結果を確認できません。再実行せず、現在の状態を確認してください。}
+        - {role: staticText, label: "最後に確認した表示先: アーカイブ"}
+    forbid:
+      - {role: button, id: confirmImmichArchive}
+      - {role: secureTextField, id: immichLockedPIN}
+      - {role: secureTextField, id: immichLockedPassword}
+      - {role: button, id: authenticateProtectedPhotos}
+  gallery-end:
+    title: Gallery after one attempt and no replay
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: archiveFixtureAttempts, label: attempts=1}
+        - {role: staticText, id: archiveFixtureAuthentication, label: auth=0}
+        - {role: staticText, id: archiveFixtureDeviceAuth, label: device=0}
+        - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
+        - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
+transitions:
+  - from: gallery
+    to: confirmation
+    name: Choose Archive from the viewer menu
+    do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: アーカイブ}}]
+      - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
+      - wait: {role: button, id: confirmImmichArchive, enabled: true}
+        expect: [{role: button, id: confirmImmichArchive, label: アーカイブへ変更}]
+  - from: confirmation
+    to: uncertain
+    name: Confirm the change and open the record
+    do:
+      - {tap: {role: button, id: confirmImmichArchive}}
+      - {wait: {role: button, id: confirmImmichArchive}, present: false}
+      - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
+      - {tap: {role: button, label: 写真を閉じる}}
+      - {wait: {role: button, id: galleryOptions}}
+      - {wait: {role: staticText, id: archiveFixtureBusy, label: busy=0}}
+      - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のアーカイブ変更記録}}
+      - {wait: {role: button, id: closeImmichArchive}}
+      - wait: {role: staticText, label: 変更結果を確認できません。再実行せず、現在の状態を確認してください。}
+        expect: [{role: button, id: {prefix: inspectImmichArchive-}}]
+        forbid: [{role: button, id: confirmImmichArchive}]
+  - from: uncertain
+    to: inspected
+    name: Inspect the current state
+    do:
+      - {tap: {role: button, id: {prefix: inspectImmichArchive-}}}
+      - wait: {role: staticText, label: "最後に確認した表示先: アーカイブ"}
+        expect: [{role: staticText, label: 変更結果を確認できません。再実行せず、現在の状態を確認してください。}]
+        forbid:
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: secureTextField, id: immichLockedPassword}
+          - {role: button, id: authenticateProtectedPhotos}
+  - from: inspected
+    to: gallery-end
+    name: Close the record and refresh the gallery
+    do:
+      - {tap: {role: button, id: closeImmichArchive}}
+      - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {wait: {role: button, label: 一覧を更新, enabled: true}}
+      - {tap: {role: button, label: 一覧を更新}}
+      - {wait: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
