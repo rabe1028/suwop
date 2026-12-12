@@ -18,3 +18,14 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[features]
+test-support = ["suwop-core/test-support"]
+
+[[bin]]
+name = "v6_fixture"
+required-features = ["test-support"]
+
+[[bin]]
+name = "closure_census"
+required-features = ["test-support"]

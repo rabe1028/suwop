@@ -28,6 +28,21 @@ pub struct Store {
     pub(crate) db: Connection,
 }
 impl Store {
+    #[cfg(feature = "test-support")]
+    pub fn read_v6(path: &Path) -> Result<SavedLibrary> {
+        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(io_error)?;
+        let tx = db.transaction().map_err(io_error)?;
+        let version: i64 = tx
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(io_error)?;
+        if version != 6 {
+            return Err(UNSUPPORTED_CATALOG_VERSION.into());
+        }
+        let (journal, _) = current(&tx)?.ok_or("Missing catalog state")?;
+        catalog_rows::read(&tx, &journal)
+    }
+
     pub fn open(root: &Path) -> Result<Self> {
         Self::open_impl(root, true)
     }
