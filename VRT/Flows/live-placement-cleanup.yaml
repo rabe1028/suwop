@@ -1,0 +1,38 @@
+context: live-placement-cleanup
+title: Placement capture cleanup retry
+language: ja
+isolated: true
+entries:
+  retryable: {launch: [--live-placement-cleanup-fixture]}
+states:
+  retryable:
+    title: A failed cleanup that can be retried
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {role: button, id: retryLivePlacementCleanup}
+        - {role: staticText, id: livePlacementCleanupSyntheticCallback, label: NONE}
+    forbid: [{role: button, id: cancelOrdinaryLiveRead}]
+    expect:
+      - {role: button, id: retryLivePlacementCleanup, enabled: true, hittable: true}
+      - {role: staticText, id: livePlacementCleanupNoResume, label: {contains: 写真の変更操作は再開しません}}
+  retried:
+    title: Only the retained capture was forwarded
+    only: {language: ja, text_size: AX3}
+    identify:
+      all: [{role: staticText, id: livePlacementCleanupSyntheticCallback, label: synthetic-retained-capture}]
+    expect:
+      - {role: button, id: retryLivePlacementCleanup, enabled: false}
+      - {role: staticText, id: livePlacementCleanupStatus, label: {contains: 終了処理を行っています}}
+transitions:
+  - from: retryable
+    to: retried
+    name: Retry the cleanup
+    do:
+      - {tap: {role: button, id: retryLivePlacementCleanup, enabled: true, hittable: true}}
+      - wait: {role: staticText, id: livePlacementCleanupSyntheticCallback, label: NONE}
+        present: false
+        expect:
+          - {role: staticText, id: livePlacementCleanupSyntheticCallback, label: synthetic-retained-capture}
+          - {role: button, id: retryLivePlacementCleanup, enabled: false}
+          - {role: staticText, id: livePlacementCleanupStatus, label: {contains: 終了処理を行っています}}

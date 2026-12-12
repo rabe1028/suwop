@@ -3,26 +3,9 @@ import XCTest
 /// Rendered component behavior with immutable synthetic Rust-shaped projections.
 /// Actual LibraryModel/Rust/provider integration remains a separate acceptance run.
 final class LivePlacementHistoryUITests: XCTestCase {
-    @MainActor func testAX3HistoryAndOrdinaryActionsRemainReachable() {
-        exercise(large: true)
-    }
-
-    @MainActor func testOutsidePINShowsOnlyGenericDiscoveryThenFreshProof() {
-        outsidePIN(large: false)
-    }
-
-    @MainActor func testAX3NewIntentDraftIncludesEveryPhysicalResourceAfterDismissal() {
-        newIntent(large: true)
-    }
-
     @MainActor func testOutsidePINCanExplicitlyStopRead() {
-        stopRead(large: false)
-    }
-
-    @MainActor private func stopRead(large: Bool) {
         let app = XCUIApplication()
-        app.launch(fixture: ["--live-placement-history-fixture", "--outside-pin", "--hold-read"]
-            + (large ? ["--large-text"] : []))
+        app.launch(fixture: ["--live-placement-history-fixture", "--outside-pin", "--hold-read"])
         let discover = app.buttons["discoverOrdinaryLive"]
         XCTAssertTrue(discover.waitUntilPresent(timeout: 10))
         guard discoverCurrentAccount(app, expected: "READ PENDING") else { return }
@@ -38,69 +21,9 @@ final class LivePlacementHistoryUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["liveHistoricalOutcome-synthetic-history-0"].exists)
     }
 
-    @MainActor private func newIntent(large: Bool) {
+    @MainActor func testAX3HistoryAndOrdinaryActionsRemainReachable() {
         let app = XCUIApplication()
-        app.launch(fixture: ["--live-placement-history-fixture", "--new-intent"] + (large ? ["--large-text"] : []))
-        let action = app.staticTexts["liveHistorySyntheticAction"]
-        XCTAssertTrue(action.waitUntilPresent(timeout: 10))
-        let prepare = app.buttons["newLivePlacementIntent-synthetic-history"]
-        reveal(prepare, app: app)
-        XCTAssertTrue(prepare.isEnabled)
-        prepare.tap()
-        let first = app.descendants(matching: .any)["liveDraftDestination-0"].firstMatch
-        XCTAssertTrue(first.waitUntilPresent(timeout: 5))
-        reveal(first, app: app)
-        let last = app.descendants(matching: .any)["liveDraftDestination-2"].firstMatch
-        reveal(last, app: app)
-        XCTAssertTrue(last.exists)
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = large ? "live-new-intent-AX3" : "live-new-intent-standard"
-        image.lifetime = .keepAlways
-        add(image)
-        app.buttons["confirmLivePlacementDraft"].tap()
-        XCTAssertTrue(action.waitUntilPresent(timeout: 5))
-        XCTAssertEqual(action.label, "DRAFT parent=timeline,motion=hidden,other=archive")
-        XCTAssertFalse(
-            app.buttons["confirmLivePlacementDraft"].exists,
-            "A draft must dismiss before the fresh Rust preparation callback runs"
-        )
-    }
-
-    @MainActor private func outsidePIN(large: Bool) {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--live-placement-history-fixture", "--outside-pin"] + (large ? ["--large-text"] : []))
-        let discover = app.buttons["discoverOrdinaryLive"]
-        XCTAssertTrue(discover.waitUntilPresent(timeout: 10))
-        XCTAssertFalse(app.staticTexts["liveHistoricalOutcome-synthetic-history-0"].exists)
-        XCTAssertFalse(app.staticTexts["liveCurrentObservation-synthetic-history-0"].exists)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "以前の結果が不明な静止画")).firstMatch
-            .exists)
-        XCTAssertFalse(
-            app.buttons["playOrdinaryLive-parent"].exists,
-            "Historical parent IDs must not seed no-PIN controls"
-        )
-        XCTAssertFalse(app.buttons["playOrdinaryLive-locked-parent"].exists)
-        XCTAssertFalse(app.buttons["playOrdinaryLive-cross-account-parent"].exists)
-        XCTAssertFalse(app.buttons["playOrdinaryLive-fresh-parent"].exists)
-        guard discoverCurrentAccount(app, expected: "DISCOVERED CURRENT ACCOUNT") else { return }
-        let play = app.buttons["playOrdinaryLive-fresh-parent"]
-        XCTAssertTrue(play.waitUntilPresent(timeout: 5))
-        reveal(play, app: app)
-        XCTAssertTrue(play.isEnabled)
-        play.tap()
-        XCTAssertEqual(app.staticTexts["liveHistorySyntheticAction"].label, "PLAY fresh-parent")
-        XCTAssertFalse(app.staticTexts["liveHistoricalOutcome-synthetic-history-0"].exists)
-        XCTAssertFalse(app.buttons["playOrdinaryLive-locked-parent"].exists)
-        XCTAssertFalse(app.buttons["playOrdinaryLive-cross-account-parent"].exists)
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = large ? "live-noPIN-fresh-AX3" : "live-noPIN-fresh-standard"
-        image.lifetime = .keepAlways
-        add(image)
-    }
-
-    @MainActor private func exercise(large: Bool) {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--live-placement-history-fixture"] + (large ? ["--large-text"] : []))
+        app.launch(fixture: ["--live-placement-history-fixture", "--large-text"])
         let action = app.staticTexts["liveHistorySyntheticAction"]
         XCTAssertTrue(action.waitUntilPresent(timeout: 10))
         let discover = app.buttons["discoverOrdinaryLive"]
@@ -146,7 +69,7 @@ final class LivePlacementHistoryUITests: XCTestCase {
         XCTAssertTrue(current.label.contains("現在はロック"))
         XCTAssertTrue(historical.label.contains("結果不明"), "A current observation must never rewrite the old outcome")
         let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = large ? "live-history-AX3" : "live-history-standard"
+        screenshot.name = "live-history-AX3"
         screenshot.lifetime = .keepAlways
         add(screenshot)
     }

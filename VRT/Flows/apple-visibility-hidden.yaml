@@ -1,0 +1,29 @@
+context: apple-visibility-hidden
+title: Info drops names, location and resources once hidden
+language: ja
+isolated: true
+entries:
+  info: {launch: [--visibility-fixture]}
+states:
+  info:
+    title: Info for a visible Apple photo
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, label: {contains: PRIVATE-}}
+        - {role: staticText, label: {contains: "37.12345"}}
+      none: [{role: staticText, label: 写真を表示できません}]
+  hidden:
+    title: Info after the Apple source is hidden
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: staticText, label: 写真を表示できません}]
+    forbid:
+      - {role: staticText, label: {contains: PRIVATE-}}
+      - {role: staticText, label: {contains: "37.12345"}}
+      - {role: button, label: Apple Photos から削除}
+transitions:
+  - from: info
+    to: hidden
+    name: Hide the Apple source
+    do: [{tap: {role: button, id: visibilityHideFixture}}]

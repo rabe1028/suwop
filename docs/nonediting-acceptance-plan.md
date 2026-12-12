@@ -86,9 +86,10 @@ partial merges retire their keys before a later split can resurrect them. A
 user's explicit group click may select all its current members. Search and sort
 do not discard still-authorized selection. The Swift command queue preserves
 rapid toggles and blocks selected actions until the queue settles.
-`GallerySelectionUITests` exercises the actual view and generated favorite effect
-keys across search, sort, merge/split and revocation. Execution status belongs to
-its source-bound receipt; visible badges alone are not operation-key evidence.
+The `gallery-selection` flow exercises the actual view and generated favorite
+effect keys across filtering, sort, merge/split and revocation. Execution status
+belongs to its source-bound receipt; visible badges alone are not operation-key
+evidence.
 
 ## Immich provider account changes
 

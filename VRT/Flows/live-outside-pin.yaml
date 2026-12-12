@@ -1,0 +1,56 @@
+context: live-outside-pin
+title: Live Photo discovery without the PIN surface
+language: ja
+isolated: true
+entries:
+  discovery: {launch: [--live-placement-history-fixture, --outside-pin]}
+states:
+  discovery:
+    title: Generic discovery only
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: discoverOrdinaryLive, label: 読み取れる Live Photo を確認}
+        - {role: staticText, id: liveHistorySyntheticAction, label: READY}
+    forbid:
+      - {role: staticText, id: liveHistoricalOutcome-synthetic-history-0}
+      - {role: staticText, id: liveCurrentObservation-synthetic-history-0}
+      - {role: staticText, label: {contains: 以前の結果が不明な静止画}}
+      - {role: button, id: playOrdinaryLive-parent}
+      - {role: button, id: playOrdinaryLive-locked-parent}
+      - {role: button, id: playOrdinaryLive-cross-account-parent}
+      - {role: button, id: playOrdinaryLive-fresh-parent}
+  discovered:
+    title: A fresh proof for the current account
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: liveHistorySyntheticAction, label: DISCOVERED CURRENT ACCOUNT}
+        - {role: button, id: playOrdinaryLive-fresh-parent}
+    expect: [{role: button, id: playOrdinaryLive-fresh-parent, enabled: true}]
+  played:
+    title: The fresh proof played
+    only: {language: en, text_size: L}
+    identify:
+      all: [{role: staticText, id: liveHistorySyntheticAction, label: PLAY fresh-parent}]
+    forbid:
+      - {role: staticText, id: liveHistoricalOutcome-synthetic-history-0}
+      - {role: button, id: playOrdinaryLive-locked-parent}
+      - {role: button, id: playOrdinaryLive-cross-account-parent}
+transitions:
+  - from: discovery
+    to: discovered
+    name: Discover readable Live Photos
+    do: [{tap: {role: button, id: discoverOrdinaryLive, label: 読み取れる Live Photo を確認, hittable: true}}]
+  - from: discovered
+    to: played
+    name: Play the fresh proof
+    do:
+      - {tap: {role: button, id: playOrdinaryLive-fresh-parent, enabled: true}}
+      - wait: {role: staticText, id: liveHistorySyntheticAction, label: DISCOVERED CURRENT ACCOUNT}
+        present: false
+        expect: [{role: staticText, id: liveHistorySyntheticAction, label: PLAY fresh-parent}]
+        forbid:
+          - {role: staticText, id: liveHistoricalOutcome-synthetic-history-0}
+          - {role: button, id: playOrdinaryLive-locked-parent}
+          - {role: button, id: playOrdinaryLive-cross-account-parent}

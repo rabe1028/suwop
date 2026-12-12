@@ -21,9 +21,9 @@ from scripts.vrt.vrt_test_inventory import (
 )
 
 UI_SHARDS = 3
-# Keep each organization/selection acceptance class together in one owned lane.
+# Keep the organization acceptance class together in one owned lane.
 # Other tests continue to balance against their estimated load; no runner changes.
-PINNED_UI_CLASSES = {"OrganizationUITests": 0, "GallerySelectionUITests": 1}
+PINNED_UI_CLASSES = {"OrganizationUITests": 0}
 FLOW_REVIEW_UI_CLASS = "SuwopVRTUI/FlowReviewRunner"
 SCOPES = {
     "host-snapshots": "SuwopVRT",

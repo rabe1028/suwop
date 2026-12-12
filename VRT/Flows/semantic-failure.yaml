@@ -50,4 +50,7 @@ transitions:
   - from: failed
     to: excluded
     name: Exclude the unreadable photo
-    do: [{tap: {role: button, id: excludeFailedInference}}]
+    do:
+      - {tap: {role: button, id: excludeFailedInference}}
+      - wait: {role: staticText, id: skippedInferenceCount}
+        forbid: [{role: button, id: excludeFailedInference}]

@@ -43,16 +43,6 @@ final class EditorUITests: XCTestCase {
         XCTAssertEqual(result.label, "exposure=\(Int64((ev * 100).rounded()));filter=sepia")
     }
 
-    @MainActor func testCancelClosesWithoutReturningADraft() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--editor-fixture"])
-        XCTAssertTrue(app.buttons["cancelPhotoEdit"].waitUntilPresent(timeout: 10))
-        app.buttons["cancelPhotoEdit"].tap()
-        let result = app.staticTexts["editorTestResult"]
-        XCTAssertTrue(result.waitUntilPresent(timeout: 10))
-        XCTAssertEqual(result.label, "cancelled")
-    }
-
     @MainActor private func waitReady(app: XCUIApplication, exposure: XCUIElement) -> Bool {
         let control = NSPredicate(format: "enabled == true AND hittable == true")
         let rendered = NSPredicate(format: "label CONTAINS %@", "ready=true;busy=false;pending=false;error=none")

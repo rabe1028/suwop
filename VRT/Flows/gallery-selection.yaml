@@ -1,0 +1,209 @@
+context: gallery-selection
+title: Gallery selection across catalog transitions
+language: ja
+isolated: true
+entries:
+  library: {launch: [--organization-fixture, --gallery-selection-transitions]}
+states:
+  library:
+    title: Two separate originals
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, id: photo-a}]
+      none: [{role: staticText, id: gallerySelectionCount}]
+    forbid:
+      - {role: staticText, id: fixtureNativeContentSize, label: pending}
+      - {role: staticText, id: fixtureNativeContentSize, label: AX3}
+    expect:
+      - {role: staticText, id: fixtureNativeContentSize, label: large}
+      - {role: button, id: selectPhotos, label: 選択}
+  selected-a:
+    title: The first photo selected
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: button, id: photo-a, selected: true}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+      none: [{role: staticText, id: fixtureNativeContentSize, value: {contains: "full="}}]
+  merged-first:
+    title: The originals merged, selection dropped
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "1:merged:full=1:preview=0"}
+        - {role: button, id: photo-a, selected: false}
+        - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
+      none: [{role: button, id: photo-b}]
+  split-first:
+    title: The originals split again, nothing selected
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: button, id: photo-a, selected: false}
+        - {role: button, id: photo-b, selected: false}
+        - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
+  split-selected:
+    title: The first split photo selected
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: button, id: photo-a, selected: true}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+        - {role: staticText, id: fixtureFavoriteWrites, label: "0"}
+  split-favorited:
+    title: Only the selected physical member was favorited
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: button, id: photo-b}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+        - {role: staticText, id: fixtureFavoriteKeys, label: a}
+        - {role: staticText, id: fixtureFavoriteWrites, label: "1"}
+  favorites-filter:
+    title: The favorites filter keeps the physical selection
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: button, id: photo-a, selected: true}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+        - {role: staticText, id: fixtureFavoriteWrites, label: "1"}
+      none: [{role: button, id: photo-b}]
+  name-sorted:
+    title: Reordered rows keep the same physical selection
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "2:split:full=1:preview=0"}
+        - {role: button, id: photo-a, selected: true}
+        - {role: button, id: photo-b, selected: false}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+        - {role: staticText, id: fixtureFavoriteKeys, label: a}
+        - {role: staticText, id: fixtureFavoriteWrites, label: "2"}
+  merged-second:
+    title: Merged again, selection dropped
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1:preview=0"}
+        - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
+      none: [{role: button, id: photo-b}]
+  merged-selected:
+    title: The merged row selected
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1:preview=0"}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+        - {role: staticText, id: fixtureFavoriteWrites, label: "2"}
+  merged-favorited:
+    title: An explicit action covers every current physical member
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "3:merged:full=1:preview=0"}
+        - {role: staticText, id: gallerySelectionCount, label: 1 件を選択}
+        - {role: staticText, id: fixtureFavoriteKeys, label: "a,b"}
+        - {role: staticText, id: fixtureFavoriteWrites, label: "3"}
+  split-second:
+    title: Splitting keeps both physical members selected
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "4:split:full=1:preview=0"}
+        - {role: button, id: photo-a, selected: true}
+        - {role: button, id: photo-b, selected: true}
+        - {role: staticText, id: gallerySelectionCount, label: 2 件を選択}
+  revoked:
+    title: Revoked access drops the selection
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "5:revoked:full=1:preview=0"}
+        - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
+      none: [{role: button, id: photo-a}]
+  restored:
+    title: Restored access previews before the full catalog
+    only: {language: ja, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: fixtureNativeContentSize, value: "6:separate:full=1:preview=1"}
+        - {role: button, id: photo-a, selected: false}
+        - {role: button, id: photo-b, selected: false}
+        - {role: staticText, id: gallerySelectionCount, label: 0 件を選択}
+transitions:
+  - from: library
+    to: selected-a
+    name: Select the first photo
+    do:
+      - {tap: {role: button, id: selectPhotos, label: 選択}}
+      - {tap: {role: button, id: photo-a}}
+  - from: selected-a
+    to: merged-first
+    name: Merge the originals
+    do: [{tap: {role: button, id: fixtureAdvanceSelectionInventory, enabled: true}}]
+  - from: merged-first
+    to: split-first
+    name: Split the originals
+    do: [{tap: {role: button, id: fixtureAdvanceSelectionInventory, enabled: true}}]
+  - from: split-first
+    to: split-selected
+    name: Select the first photo again
+    do: [{tap: {role: button, id: photo-a}}]
+  - from: split-selected
+    to: split-favorited
+    name: Add the selection to favorites
+    do:
+      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
+      - {tap: {role: button, label: お気に入りに追加}}
+  - from: split-favorited
+    to: favorites-filter
+    name: Show only favorites
+    do:
+      - {tap: {role: button, id: galleryFilter}}
+      - {tap: {role: button, label: お気に入り}}
+  - from: favorites-filter
+    to: name-sorted
+    name: Show everything sorted by name and favorite again
+    do:
+      - {tap: {role: button, id: galleryFilter}}
+      - {tap: {role: button, label: すべて}}
+      - {wait: {role: button, id: photo-b}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, label: 名前順}}
+      - {wait: {role: staticText, id: gallerySelectionCount, label: 1 件を選択}}
+      - {wait: {role: button, id: photo-a, selected: true}}
+      - {wait: {role: button, id: photo-b, selected: false}}
+      - wait: {role: staticText, id: fixtureFavoriteWrites}
+        expect: [{role: staticText, id: fixtureFavoriteWrites, label: "1"}]
+      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
+      - {tap: {role: button, label: お気に入りに追加}}
+  - from: name-sorted
+    to: merged-second
+    name: Merge the originals again
+    do: [{tap: {role: button, id: fixtureAdvanceSelectionInventory, enabled: true}}]
+  - from: merged-second
+    to: merged-selected
+    name: Select the merged row
+    do: [{tap: {role: button, id: photo-a}}]
+  - from: merged-selected
+    to: merged-favorited
+    name: Favorite every current member
+    do:
+      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
+      - {tap: {role: button, label: お気に入りに追加}}
+  - from: merged-favorited
+    to: split-second
+    name: Split the originals once more
+    do: [{tap: {role: button, id: fixtureAdvanceSelectionInventory, enabled: true}}]
+  - from: split-second
+    to: revoked
+    name: Revoke access
+    do: [{tap: {role: button, id: fixtureAdvanceSelectionInventory, enabled: true}}]
+  - from: revoked
+    to: restored
+    name: Restore access
+    do: [{tap: {role: button, id: fixtureAdvanceSelectionInventory, enabled: true}}]
