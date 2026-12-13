@@ -58,6 +58,9 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, enabled: false}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        present: false
+        forbid: [{role: button, id: confirmImmichArchive}]
       - {back: true}
       - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
       - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=1"}}
@@ -84,6 +87,9 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, enabled: false}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        present: false
+        forbid: [{role: button, id: confirmImmichArchive}]
       - {back: true}
       - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
       - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=0"}}

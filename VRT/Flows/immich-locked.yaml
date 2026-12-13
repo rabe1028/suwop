@@ -79,6 +79,7 @@ transitions:
       - {type: {role: textField, id: immichLockedEmail}, text: fixture@example.invalid}
       - {type: {role: secureTextField, id: immichLockedPassword}, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
       - {type: {role: secureTextField, id: immichLockedPIN}, text: "135790", secure: true}
+      - {wait: {role: button, id: openImmichLocked, hittable: true}}
       - wait: {role: button, id: openImmichLocked}
         expect: [{role: button, id: openImmichLocked, enabled: true}]
       - {tap: {role: button, id: openImmichLocked, enabled: true}}

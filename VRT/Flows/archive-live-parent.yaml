@@ -146,10 +146,12 @@ transitions:
              label: {contains: 関連する写真や動画の表示先は変わりません。}}
           - {role: button, id: confirmImmichArchive, enabled: true, label: アーカイブへ変更}
           - {role: button, id: cancelImmichArchive, enabled: true}
-        forbid: [{role: secureTextField, id: immichLockedPIN}]
-      - {wait: {role: button, id: confirmImmichArchive, enabled: true, hittable: true}}
+        forbid:
+          - {role: secureTextField, id: immichLockedPIN}
+          - {role: button, id: confirmImmichArchive, label: タイムラインへ変更}
+      - {wait: {role: button, id: confirmImmichArchive, label: アーカイブへ変更, enabled: true, hittable: true}}
       - {wait: {role: button, id: cancelImmichArchive, enabled: true, hittable: true}}
-      - {tap: {role: button, id: confirmImmichArchive}}
+      - {tap: {role: button, id: confirmImmichArchive, label: アーカイブへ変更}}
       - {wait: {role: button, id: confirmImmichArchive}, present: false}
       - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
       - {tap: {role: button, label: 写真を閉じる}}

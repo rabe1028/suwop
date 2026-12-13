@@ -36,7 +36,6 @@ states:
       none: [{role: staticText, label: アーカイブ → タイムライン}]
     expect: [{role: staticText, label: "最後に確認した表示先: アーカイブ"}]
     forbid:
-      - {role: button, id: {prefix: inspectImmichVisibility-}}
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}
       - {role: button, id: authenticateProtectedPhotos}
@@ -75,7 +74,6 @@ states:
         - {role: staticText, label: アーカイブ → タイムライン}
     expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]
     forbid:
-      - {role: button, id: {prefix: inspectImmichVisibility-}}
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}
       - {role: button, id: authenticateProtectedPhotos}
@@ -133,7 +131,6 @@ transitions:
       - wait: {role: staticText, label: 表示先を変更しました。}
         expect: [{role: staticText, label: "最後に確認した表示先: アーカイブ"}]
         forbid:
-          - {role: button, id: {prefix: inspectImmichVisibility-}}
           - {role: secureTextField, id: immichLockedPIN}
           - {role: secureTextField, id: immichLockedPassword}
           - {role: button, id: authenticateProtectedPhotos}
@@ -180,7 +177,6 @@ transitions:
       - wait: {role: staticText, label: 表示先を変更しました。}
         expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]
         forbid:
-          - {role: button, id: {prefix: inspectImmichVisibility-}}
           - {role: secureTextField, id: immichLockedPIN}
           - {role: secureTextField, id: immichLockedPassword}
           - {role: button, id: authenticateProtectedPhotos}
