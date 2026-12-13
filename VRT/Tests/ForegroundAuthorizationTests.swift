@@ -158,6 +158,28 @@ final class AppleScanPreviewTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    @MainActor func testInitialFullGrantDuringPermissionRequestPublishesOnceWithoutCancellation() async throws {
+        let fixture = try ForegroundAuthorizationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = try await fixture.start(authorization: .notDetermined, initiallyStarted: false)
+        model.start()
+        try await waitUntil { model.settled }
+        fixture.holdScan = true
+        model.refresh(requestPermission: true)
+        try await waitUntil { fixture.heldScan != nil }
+        let scan = try XCTUnwrap(fixture.heldScan)
+        fixture.authorization = .authorized
+        model.reconcileAppleAuthorization(.authorized)
+        XCTAssertEqual(model.gallery?.layout?.total, 0)
+        fixture.heldScan = nil
+        fixture.holdScan = false
+        scan.resume(returning: fixture.snapshot(.full))
+        try await waitUntil { model.settled }
+        XCTAssertEqual(fixture.scans, 2)
+        XCTAssertEqual(model.gallery?.layout?.total, 1)
+        XCTAssertNil(model.errorMessage)
+    }
+
     @MainActor func testColdStartCountDistinguishesWaitingPreviewAndFilteredResults() async throws {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

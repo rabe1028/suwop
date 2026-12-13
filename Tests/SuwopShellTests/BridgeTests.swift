@@ -8,7 +8,6 @@ import Testing
     let requests = try bridge.call(0, input: event).decode([EffectRequest].self)
     #expect(requests.isEmpty)
     let view = try bridge.call(2).decode(ShellView.self)
-    #expect(view.schemaVersion == 12)
     #expect(view.libraryReadiness == .ready)
     #expect(view.contentChangeIndependentProviders == [.immich])
     #expect(view.appleScope == "test-library")
@@ -19,7 +18,6 @@ import Testing
     let bridge = try CoreBridge(root: testCatalogRoot())
     #expect(throws: SuwopError.self) { try bridge.call(0, input: .string("invalid")) }
     let view = try bridge.call(2).decode(ShellView.self)
-    #expect(view.schemaVersion == 0)
     #expect(view.libraryReadiness == .notReady)
 }
 

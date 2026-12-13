@@ -13,21 +13,9 @@ sha2.workspace = true
 rusqlite = { version = "=0.40.1", features = ["bundled"] }
 
 [dev-dependencies]
-suwop-local-store = { path = ".", features = ["test-support"] }
+suwop-core = { path = "../suwop-core", version = "0.1.0", features = ["test-support"] }
 rusqlite = { version = "=0.40.1", features = ["trace"] }
 tempfile = "3"
 
 [lints]
 workspace = true
-
-[features]
-perf = []
-test-support = ["suwop-core/test-support"]
-
-[[bin]]
-name = "v6_fixture"
-required-features = ["test-support"]
-
-[[bin]]
-name = "closure_census"
-required-features = ["test-support"]

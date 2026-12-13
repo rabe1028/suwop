@@ -3,13 +3,20 @@ use crate::{
     model::{AssetKey, Provider},
 };
 use rusqlite::params;
+use sha2::{Digest, Sha256};
 impl WriteTx<'_> {
     pub(crate) fn project(&self, pk: i64, key: &AssetKey) -> Result<()> {
         if key.provider == Provider::Amazon {
             return Ok(());
         }
         let json = serde_json::to_string(key)?;
-        let id = format!("{pk:016x}");
+        // A limited scan can remove and later reinsert the same native key.
+        // Use the stable identity for exclusions, jobs and shard ownership.
+        let id = crate::model::hex(&Sha256::digest(json.as_bytes()));
+        let previous: Option<String> = self
+            .db
+            .prepare_cached("SELECT analysis_id FROM asset WHERE pk=?")?
+            .query_row([pk], |row| row.get(0))?;
         self.db
             .prepare_cached(
                 "UPDATE asset
@@ -26,6 +33,9 @@ impl WriteTx<'_> {
              FROM asset WHERE pk=? AND analysis_id IS NOT NULL",
             )?
             .execute(params![json, pk])?;
+        if let Some(previous) = previous.filter(|old| *old != id) {
+            self.obsolete(&previous)?;
+        }
         self.obsolete(&id)?;
         self.db
             .prepare_cached(

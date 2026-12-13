@@ -42,7 +42,7 @@ fn real_legacy_image_inspect_records_linked_selected_state_without_replay() -> R
     Ok(())
 }
 pub(super) fn seeded_history(session: &Session, input: &Value) -> Result<crate::LiveCore, String> {
-    let mut state = suwop_core::v6::migrate(input.clone())?;
+    let mut state = suwop_core::app::CatalogFixture::decode_archive(input.clone())?;
     assert_eq!(state.schema_version, 12);
     let settings = ConnectionSettings {
         address: session.endpoint.clone(),

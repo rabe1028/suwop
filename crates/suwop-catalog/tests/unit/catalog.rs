@@ -480,6 +480,41 @@ fn scan_sweeps_are_bounded_and_only_the_last_batch_advances_the_token() -> Test 
 }
 
 #[test]
+fn only_apple_scan_membership_is_visible_to_readers() -> Test {
+    let catalog = Catalog::open_temp()?;
+    for provider in [Provider::Immich, Provider::Amazon, Provider::Apple] {
+        let a = asset(provider, 1);
+        let scope = catalog.write(|tx| tx.scope(provider, &a.key.scope))?.value;
+        let scan = catalog.write(|tx| tx.begin_scan(scope))?.value;
+        catalog.write(|tx| tx.scan_batch(scan, std::slice::from_ref(&a), &[]))?;
+        assert!(catalog.write(|tx| tx.scan_seen(scan, "1"))?.value);
+        let public = catalog.read(|tx| {
+            Ok(tx
+                .db
+                .query_row("SELECT EXISTS(SELECT 1 FROM scan_seen)", [], |row| {
+                    row.get::<_, bool>(0)
+                })?)
+        })?;
+        assert_eq!(public, provider == Provider::Apple);
+        catalog.write(|tx| tx.cancel_scan(scan))?;
+        let next = catalog.write(|tx| tx.begin_scan(scope))?.value;
+        assert!(!catalog.write(|tx| tx.scan_seen(next, "1"))?.value);
+        catalog.write(|tx| {
+            tx.finish_scan(
+                next,
+                &ScanEnd::Full {
+                    access: ScanAccess::Full,
+                    scanned_at: 1.,
+                    token: None,
+                },
+            )
+        })?;
+        assert!(catalog.read(|tx| tx.asset(&a.key))?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn unchanged_full_scan_commits_no_photo_changes() -> Test {
     for provider in [Provider::Apple, Provider::Immich] {
         let c = Catalog::open_temp()?;

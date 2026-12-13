@@ -10,7 +10,7 @@ import SwiftUI
         Group {
             if let fixture {
                 VStack {
-                    ArchiveBusyMenu(model: fixture.model)
+                    ArchiveBusyMenu(model: fixture.model, hint: fixture.hint)
                     ArchiveBusyControls(fixture: fixture)
                 }
             } else {
@@ -22,7 +22,7 @@ import SwiftUI
 
 @MainActor private struct ArchiveBusyMenu: View {
     @ObservedObject var model: LibraryModel
-    @State private var hint: ImmichArchiveActionHint?
+    let hint: ImmichArchiveActionHint?
 
     var body: some View {
         Menu("表示先の操作") {
@@ -33,15 +33,13 @@ import SwiftUI
                 sceneID: ImmichArchivePhotoFixture.sceneID
             )
         }.accessibilityIdentifier("archiveBusyMenu")
-            .task(id: model.catalogSeq) {
-                hint = try? await model.query?.assetRecord(.init(key: ImmichArchiveFixtureServer.key)).archiveAction
-            }
     }
 }
 
 @MainActor private final class ArchiveBusyFixture: ObservableObject {
     let fixture: ImmichArchivePhotoFixture
     let model: LibraryModel
+    let hint: ImmichArchiveActionHint?
     @Published private(set) var registrations = 0
     @Published private(set) var held = false
     private var holdCommand = false
@@ -51,7 +49,11 @@ import SwiftUI
     init() async throws {
         let created = try ImmichArchivePhotoFixture()
         fixture = created
-        model = try await created.start()
+        let library = try await created.start()
+        model = library
+        // Exercise a menu already loaded before the command starts. During
+        // refresh the remote roster is unavailable for new record queries.
+        hint = try await library.query?.assetRecord(.init(key: ImmichArchiveFixtureServer.key)).archiveAction
         model.immichArchive.beforeCommand = { [weak self] in
             guard let self else { return }
             registrations += 1
@@ -113,7 +115,6 @@ import SwiftUI
 
 @MainActor private struct ArchiveBusyTelemetry: View {
     @ObservedObject var model: LibraryModel
-    @State private var hint: ImmichArchiveActionHint?
     @ObservedObject var session: ImmichArchiveSession
 
     var body: some View {

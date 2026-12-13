@@ -41,6 +41,7 @@ import SwiftUI
     private var photoObservation: PhotoObserverRegistration?
     private var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
     private var appleAuthorizationBarriers: Set<UUID> = []
+    private var requestingInitialAppleAccess = false
     @Published private(set) var work: Task<Void, Never>?
     @Published private(set) var observerWork: [Task<Void, Never>] = []
     private var browseWork: Task<Void, Never>?
@@ -140,14 +141,10 @@ import SwiftUI
             protection.executeEffect = sessionExecutor
             immichLocked.executeEffect = sessionExecutor
             immichArchive.executeEffect = sessionExecutor
-            self.executeEffect = { operation, context in
-                guard let context else { throw CancellationError() }
-                return try await executeEffect(operation, context)
-            }
+            installEffectExecutor(executeEffect)
             started = initiallyStarted
             configurePrivateSessions(runtime: runtime, shell: shell)
             if let observeNativePhotoChanges {
-                installEffectExecutor(executeEffect)
                 photoObservation = PhotoObserverRegistration(model: self, recordChange: observeNativePhotoChanges)
             }
         }
@@ -198,6 +195,14 @@ import SwiftUI
         guard started else {
             // The initial scene callback can precede .task/start(). No content
             // has been published; initialize must load persistence before scan.
+            appleAuthorization = current
+            return
+        }
+        // The first Full grant can activate the scene before AppleScanOpen
+        // returns. There is no prior grant to revoke and that request is
+        // already fetching the newly authorized inventory.
+        let firstGrant = appleAuthorization == .notDetermined && current == .authorized
+        if requestingInitialAppleAccess, firstGrant, appleAuthorizationBarriers.isEmpty {
             appleAuthorization = current
             return
         }
@@ -261,34 +266,9 @@ import SwiftUI
 }
 
 extension LibraryModel {
-    func select(_ tile: PhotoTile, selected: Bool) {
-        queueGallerySelection([
-            "type": .string("changeSelection"),
-            "change": .object([
-                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
-            ]),
-        ])
-    }
-
-    func selectAll() {
-        guard let spec = galleryRequest?.spec, let seq = gallery?.layout?.seq else { return }
-        do {
-            try queueGallerySelection([
-                "type": .string("changeSelection"),
-                "change": .object([
-                    "type": .string("selectAll"), "spec": .from(spec), "seq": .number(Double(seq)),
-                ]),
-            ])
-        } catch { errorMessage = error.userFacingMessage }
-    }
-
-    func clearGallerySelection() {
-        queueGallerySelection(["type": .string("clearGallerySelection")])
-    }
-
     /// Selection is ephemeral Core state, not a native operation. Preserve rapid
     /// clicks in order instead of dropping them through the workflow busy guard.
-    private func queueGallerySelection(_ event: [String: JSONValue]) {
+    func queueGallerySelection(_ event: [String: JSONValue]) {
         guard runtimeRecovery == .idle, let runtime else { return }
         gallerySelectionPending = true
         let previous = gallerySelectionWork
@@ -460,8 +440,13 @@ private extension LibraryModel {
     ) {
         executeEffect = { [weak self] operation, context in
             guard let context else { throw CancellationError() }
+            let initial = self?.appleAuthorization == .notDetermined
+            if operation.type == "appleScanOpen", initial, case .bool(true)? = operation.data?["permission"] {
+                self?.requestingInitialAppleAccess = true
+            }
             defer {
                 if operation.type == "appleScanOpen", let self {
+                    requestingInitialAppleAccess = false
                     self.appleAuthorization = self.photoObservation?
                         .synchronizeAfterScan(previousAuthorization: self.appleAuthorization)
                         ?? self.appleAuthorization

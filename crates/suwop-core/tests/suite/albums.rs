@@ -295,7 +295,7 @@ fn same_named_albums_remain_separate_and_unavailable_snapshots_are_read_only() -
     assert_eq!(views.len(), 2);
     assert_ne!(views[0].album.key, views[1].album.key);
     assert!(views.iter().any(|a| !a.album.permissions.delete));
-    let state = suwop_core::v6::migrate(
+    let state = suwop_core::app::CatalogFixture::decode_archive(
         json!({"schemaVersion":2,"appleScope":"apple","snapshots":[],"receipts":[]}),
     )?;
     assert!(state.albums.is_empty());

@@ -13,45 +13,8 @@ pub(crate) fn enqueue_latest(tx: &Transaction<'_>) -> Result<()> {
     reopen_ready_generations(tx)
 }
 
-#[cfg(feature = "test-support")]
-pub(crate) fn enqueue_changed(tx: &Transaction<'_>, changed_ids: &str) -> Result<()> {
-    tx.execute(
-        "INSERT OR IGNORE INTO jobs(generation,asset,revision,state)
-         SELECT m.latest,a.id,a.revision,'awaiting'
-         FROM models m CROSS JOIN json_each(?1) c CROSS JOIN assets a ON a.id=c.value
-         WHERE NOT EXISTS (SELECT 1 FROM jobs j WHERE j.generation=m.latest AND j.asset=a.id AND j.revision=a.revision)
-         ORDER BY m.rowid,a.rowid",
-        [changed_ids],
-    ).map_err(error)?;
-    tx.execute(
-        "UPDATE jobs SET state='awaiting',shard=NULL,reason=NULL WHERE state='obsolete'
-         AND (generation,asset,revision) IN (
-             SELECT m.latest,a.id,a.revision FROM models m
-             CROSS JOIN json_each(?1) c CROSS JOIN assets a ON a.id=c.value
-         )",
-        [changed_ids],
-    )
-    .map_err(error)?;
-    Ok(())
-}
-
 pub(crate) fn reopen_ready_generations(tx: &Transaction<'_>) -> Result<()> {
     tx.execute("UPDATE generations SET state='building' WHERE state='ready' AND EXISTS (SELECT 1 FROM jobs j WHERE j.generation=generations.id AND j.state IN ('awaiting','queued'))", []).map_err(error)?;
-    Ok(())
-}
-
-#[cfg(feature = "test-support")]
-pub(crate) fn obsolete_changed(
-    tx: &Transaction<'_>,
-    changed_ids: &str,
-    removed_ids: &str,
-) -> Result<()> {
-    tx.execute(
-        "UPDATE jobs SET state='obsolete' WHERE state NOT IN ('obsolete','skipped')
-         AND asset IN (SELECT value FROM json_each(?1) UNION ALL SELECT value FROM json_each(?2))
-         AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.id=jobs.asset AND a.revision=jobs.revision)",
-        params![changed_ids, removed_ids],
-    ).map_err(error)?;
     Ok(())
 }
 
@@ -138,43 +101,19 @@ impl Store {
             return Err("Embedding request limit must be 1..32".into());
         }
         let model = self.model(key)?;
-        if let Some(catalog) = &self.catalog {
-            return Ok(catalog
-                .read(|tx| tx.pending_embeddings(key, limit))
-                .map_err(error)?
-                .into_iter()
-                .map(|(id, generation, asset)| EmbeddingJob {
-                    id: id.to_string(),
-                    model_key: key.into(),
-                    generation,
-                    model: model.clone(),
-                    asset,
-                })
-                .collect());
-        }
-        let rows: u32 = self.db.query_row("SELECT g.batch_rows FROM models m JOIN generations g ON g.id=m.latest WHERE m.id=?1",[key],|r|r.get(0)).map_err(error)?;
-        let limit = limit.min(rows);
-        let mut query = self.db.prepare("SELECT j.id,j.generation,a.json FROM jobs j JOIN assets a ON a.id=j.asset AND a.revision=j.revision JOIN models m ON m.latest=j.generation JOIN generations g ON g.id=j.generation WHERE m.id=?1 AND j.state='awaiting' AND g.state='building' ORDER BY j.id LIMIT ?2").map_err(error)?;
-        let rows = query
-            .query_map(params![key, limit], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .map_err(error)?;
-        rows.map(|r| {
-            let (id, generation, asset) = r.map_err(error)?;
-            Ok(EmbeddingJob {
+        let catalog = self.catalog.as_ref().ok_or("Analysis requires a catalog")?;
+        Ok(catalog
+            .read(|tx| tx.pending_embeddings(key, limit))
+            .map_err(error)?
+            .into_iter()
+            .map(|(id, generation, asset)| EmbeddingJob {
                 id: id.to_string(),
                 model_key: key.into(),
                 generation,
                 model: model.clone(),
-                asset: serde_json::from_str(&asset).map_err(error)?,
+                asset,
             })
-        })
-        .collect()
+            .collect())
     }
     /// Idempotent outbox delivery. Stale results cannot be attached to a new revision.
     pub fn submit(&mut self, key: &str, vectors: &[EmbeddingInput]) -> Result<()> {

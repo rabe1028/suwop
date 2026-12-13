@@ -67,6 +67,27 @@ fn authorize_video(
     );
     Ok(())
 }
+fn revalidate_video_access(
+    shell: &mut LiveVisibilityShell<'_>,
+    core: &Core<TestApp>,
+) -> Result<(), String> {
+    // This synchronous shell acknowledges timers without running them.
+    // The four queue waits and graph reads can outlast a 30s lease.
+    // Revalidate against the server before each subsequent operation.
+    shell.run(
+        core,
+        Event::RefreshImmichLocked {
+            grant_id: GRANT.into(),
+            scene_id: SCENE.into(),
+        },
+    )?;
+    assert_eq!(
+        core.view().immich_locked_view.state,
+        suwop_core::immich_locked::ImmichLockedState::Open
+    );
+    Ok(())
+}
+
 fn exercise_selected(
     agent: &ureq::Agent,
     fixture: &Fixture,
@@ -116,6 +137,9 @@ fn exercise_selected(
             (3, ImmichVisibility::Locked, "relock"),
             (4, ImmichVisibility::Archive, "archive"),
         ] {
+            if number > 1 {
+                revalidate_video_access(&mut shell, &core)?;
+            }
             let id = format!("{number:08x}-6666-4666-8666-666666666666");
             shell.run(&core, request(&key, &id, destination))?;
             assert_eq!(

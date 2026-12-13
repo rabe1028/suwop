@@ -15,6 +15,7 @@ serde.workspace = true
 schemars = { workspace = true, optional = true }
 
 [features]
+perf = []
 test-support = ["rusqlite/trace"]
 swift-schema = ["dep:schemars"]
 

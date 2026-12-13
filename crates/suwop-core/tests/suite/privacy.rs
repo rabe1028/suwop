@@ -9,7 +9,6 @@ use suwop_core::{
     },
     immich::{PendingUpload, Session, UploadIntent, UploadPhase, Version},
     trash::{AppleTrashOperation, AppleTrashOutcome},
-    v6::migrate,
 };
 
 fn asset(provider: Provider, visibility: AppleVisibility) -> StoredAsset {
@@ -450,7 +449,7 @@ fn schema_migration_keeps_evidence_and_marks_missing_visibility_unknown()
             .as_object_mut()
             .ok_or("receipt")?
             .remove("appleVisibility");
-        let migrated = migrate(old)?;
+        let migrated = CatalogFixture::decode_archive(old)?;
         assert_eq!(
             migrated.schema_version,
             suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -476,12 +475,12 @@ fn schema_migration_keeps_evidence_and_marks_missing_visibility_unknown()
             Some(if version == 1 { 978_307_300.0 } else { 100.0 })
         );
     }
-    let roundtrip = migrate(serde_json::to_value(&canonical)?)?;
+    let roundtrip = CatalogFixture::decode_archive(serde_json::to_value(&canonical)?)?;
     assert_eq!(
         serde_json::to_value(roundtrip)?,
         serde_json::to_value(canonical)?
     );
-    assert!(migrate(json!({"schemaVersion":99})).is_err());
+    assert!(CatalogFixture::decode_archive(json!({"schemaVersion":99})).is_err());
     Ok(())
 }
 #[test]
@@ -516,7 +515,7 @@ fn old_upload_intent_evidence_matches_fresh_visible_source_but_not_modified_orig
         .as_object_mut()
         .ok_or("source")?
         .remove("appleVisibility");
-    let migrated = migrate(raw)?;
+    let migrated = CatalogFixture::decode_archive(raw)?;
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,

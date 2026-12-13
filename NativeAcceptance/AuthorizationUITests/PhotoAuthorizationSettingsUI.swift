@@ -56,19 +56,21 @@ import XCTest
     private func openFixtureFromAppsList(_ settings: XCUIApplication, fixtureHeader: XCUIElement) throws {
         let appsLabels = ["Apps", "アプリ"]
         let appsHeader = settings.navigationBars.matching(settingsLabels(appsLabels)).firstMatch
-        let fixtureRow = settings.cells.matching(NSPredicate(format: "label CONTAINS %@", fixtureName)).firstMatch
+        // iOS 27.2 presents an app as a button, alongside the XCTest runner.
+        // Match the exact bundle before opening this fixture’s permissions.
+        let fixtureRow = settings.buttons.matching(identifier: bundleID).firstMatch
         for attempt in 1 ... 3 {
             if !appsHeader.exists {
                 try tapSettingsRow(settings, labels: appsLabels, title: "Settings Apps row", maximumSwipes: 6)
             }
             guard appsHeader.waitForExistence(timeout: 5) else { continue }
-            for _ in 0 ... 8 where !fixtureRow.isHittable {
+            for _ in 0 ... 8 {
                 if fixtureRow.waitForExistence(timeout: 2), fixtureRow.isHittable {
                     break
                 }
                 settings.swipeUp()
             }
-            if fixtureRow.isHittable {
+            if fixtureRow.exists, fixtureRow.isHittable {
                 fixtureRow.tap()
                 if fixtureHeader.waitForExistence(timeout: 5) {
                     return

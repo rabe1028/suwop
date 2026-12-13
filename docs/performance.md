@@ -61,10 +61,19 @@ same 50,000-key dataset and checks that progress does not invalidate the gallery
 limit and native-effect barriers. Local benchmark gains are not whole-sync gains.
 Run the normal correctness and VRT gates as well.
 
-The pre-fix live baseline and profiles are in ignored
-`.tools/verification/large-library-native/`. Full catalog snapshots still exist
-at publication boundaries; use the `snapshot` and `publish` spans to assess their
-remaining cost before changing the Rust/native projection contract.
+## SQLite catalog acceptance
+
+Use the [device scenarios and thresholds](sqlite-catalog/design.md#9-done-predicate)
+with the exact build, operating system, library size and access level recorded.
+The ordinary query response limit is 256 KiB. Apple scan pages carry at most
+256 records and the bridge limits each page reply to 512 KiB. The benchmark
+generates one page at a time. The perf build samples SQLite commits in
+`suwop-catalog` at the writer connection.
+
+Default builds run full streamed scans pending the [PhotoKit device spike](https://github.com/rabe1028/suwop/pull/267).
+Measure the `apple-history` feature separately. An unchanged-token launch
+must avoid `AppleScanOpen`. A simulator pass does not establish S1, S8 or S9
+on the target phone or Mac. Retain five runs per scenario and report the spread.
 
 ## Generated native Gallery benchmark
 

@@ -782,7 +782,6 @@ targets:
     sources:
       - path: NativeAcceptance/PrivateLiveUIProbeTests
       - path: NativeAcceptance/PrivateLiveUIProbeShared
-      - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/PrivateLiveRenderedMotion.swift
     dependencies:
       - target: SuwopPrivateLiveUIProbeHost

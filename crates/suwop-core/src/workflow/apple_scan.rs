@@ -17,6 +17,23 @@ struct Batch {
 
 const MAX_CHANGES: u32 = 10_000;
 
+pub(super) enum ScanError {
+    Superseded,
+    Failed(String),
+}
+
+impl From<String> for ScanError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for ScanError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.to_owned())
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Changes {
@@ -61,7 +78,7 @@ impl Runtime<'_> {
         }
     }
 
-    pub(super) async fn stream_apple(&self, permission: bool, now: f64) -> Result<(), String> {
+    pub(super) async fn stream_apple(&self, permission: bool, now: f64) -> Result<(), ScanError> {
         match self.apple_changes().await? {
             Changes::Unchanged => {
                 self.check_scan_generation()?;
@@ -96,10 +113,14 @@ impl Runtime<'_> {
             .ok_or_else(|| registry.missing(Provider::Apple, Ability::Listing))?;
         let first = match backend
             .list(self.read_io(), ListRequest { permission, now })
-            .await?
+            .await
+            .map_err(String::from)?
         {
             ListResult::Deferred => {
-                return self.access.revoke(&self.catalog, Some(Provider::Apple));
+                return self
+                    .access
+                    .revoke(&self.catalog, Some(Provider::Apple))
+                    .map_err(Into::into);
             }
             ListResult::Apple(first) => first,
             _ => return Err(STORAGE_ERROR.into()),
@@ -108,12 +129,15 @@ impl Runtime<'_> {
         // reconciles existing selections atomically. There is no provisional
         // read window. Never carry selection across a permission change.
         if first.scan.is_none() && first.page.access == ScanAccess::Unavailable {
-            return self.access.revoke(&self.catalog, Some(Provider::Apple));
+            return self
+                .access
+                .revoke(&self.catalog, Some(Provider::Apple))
+                .map_err(Into::into);
         }
         self.ingest_apple(first, now, false).await
     }
 
-    async fn ingest_apple(&self, first: ApplePage, now: f64, delta: bool) -> Result<(), String> {
+    async fn ingest_apple(&self, first: ApplePage, now: f64, delta: bool) -> Result<(), ScanError> {
         let mut started = None;
         let handle = first.scan.clone();
         let mut result = self.consume_apple(first, now, delta, &mut started).await;
@@ -128,7 +152,7 @@ impl Runtime<'_> {
             )
             .await;
             if let Err(error) = closed {
-                result = Err(error);
+                result = Err(error.into());
             }
         }
         self.ctx
@@ -150,9 +174,11 @@ impl Runtime<'_> {
         committed
     }
 
-    fn check_scan_generation(&self) -> Result<(), String> {
-        self.read_io().check_apple()?;
-        self.check_ordinary_generation()
+    fn check_scan_generation(&self) -> Result<(), ScanError> {
+        self.check_ordinary_generation()?;
+        self.read_io()
+            .check_apple()
+            .map_err(|_| ScanError::Superseded)
     }
 
     async fn consume_apple(
@@ -161,7 +187,7 @@ impl Runtime<'_> {
         now: f64,
         delta: bool,
         started: &mut Option<ScanId>,
-    ) -> Result<(super::LibrarySnapshot, ScanEnd), String> {
+    ) -> Result<(super::LibrarySnapshot, ScanEnd), ScanError> {
         let ApplePage {
             mut page,
             scan: handle,
@@ -180,14 +206,18 @@ impl Runtime<'_> {
         {
             return Err(STORAGE_ERROR.into());
         }
-        if !delta && (handle.is_some() || page.access != ScanAccess::Full) {
+        if handle.is_some() || page.access != ScanAccess::Full {
             self.access.revoke(&self.catalog, Some(Provider::Apple))?;
         }
         let scan = self
             .catalog
             .write(|tx| {
                 let scope = tx.scope(Provider::Apple, &page.scope)?;
-                tx.begin_scan(scope)
+                if delta {
+                    tx.begin_scan(scope)
+                } else {
+                    tx.begin_apple_full_scan(scope)
+                }
             })
             .map_err(|_| STORAGE_ERROR)?
             .value;
@@ -222,13 +252,15 @@ impl Runtime<'_> {
             {
                 return Err(STORAGE_ERROR.into());
             }
-            self.apply_apple_batch(scan, &page.scope, &mut batch)?;
+            self.apply_apple_batch(scan, &page.scope, &mut batch, delta)?;
             if batch.done {
                 break;
             }
-            self.ctx.send_event(Event::AppleScanProgress {
-                generations: Some((self.started_generation, self.started_ordinary_generation)),
-            });
+            if !delta {
+                self.ctx.send_event(Event::AppleScanProgress {
+                    generations: Some((self.started_generation, self.started_ordinary_generation)),
+                });
+            }
             self.ctx.send_event(Event::FetchProgress {
                 status: format!("Apple Photos の一覧を確認中: {count} 件"),
             });
@@ -252,6 +284,7 @@ impl Runtime<'_> {
         scan: ScanId,
         scope: &str,
         batch: &mut Batch,
+        delta: bool,
     ) -> Result<(), String> {
         self.catalog
             .write(|tx| {
@@ -276,10 +309,15 @@ impl Runtime<'_> {
                         }
                     }
                 }
-                if !batch.absent.is_empty() {
+                if delta {
+                    // A delta cannot prove a full inventory. Keep its rows
+                    // out of the provisional full-scan visibility set.
                     tx.scan_batch(scan, &[], &batch.absent)?;
+                    let scope = tx.scope(Provider::Apple, scope)?;
+                    tx.upsert_assets(scope, &batch.assets, suwop_catalog::Upsert::Scan)
+                } else {
+                    tx.scan_batch(scan, &batch.assets, &[])
                 }
-                tx.scan_batch(scan, &batch.assets, &[])
             })
             .map_err(|_| STORAGE_ERROR)?;
         Ok(())

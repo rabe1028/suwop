@@ -1,22 +1,14 @@
-//! Local metadata transactions and a separately scheduled, rebuildable vector index.
+//! Separately scheduled analysis workers and a rebuildable vector index.
+mod analysis_store;
 mod api;
-mod catalog;
-#[cfg(feature = "test-support")]
-mod catalog_assets;
-#[cfg(feature = "test-support")]
-mod catalog_rows;
 mod engine;
 mod inference;
 mod inference_jobs;
 mod jobs;
-#[cfg(feature = "test-support")]
-mod presence;
-#[cfg(all(test, feature = "test-support"))]
-mod save_measurement;
 mod worker;
 
+pub use analysis_store::Store;
 pub use api::{Command, Request, dispatch};
-pub use catalog::Store;
 pub use inference::InferenceAdmission;
 pub use worker::wake;
 

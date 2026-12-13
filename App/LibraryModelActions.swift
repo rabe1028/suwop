@@ -11,6 +11,31 @@ struct LibraryDeferredRefreshes {
 }
 
 extension LibraryModel {
+    func select(_ tile: PhotoTile, selected: Bool) {
+        queueGallerySelection([
+            "type": .string("changeSelection"),
+            "change": .object([
+                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
+            ]),
+        ])
+    }
+
+    func selectAll() {
+        guard let spec = galleryRequest?.spec, let seq = gallery?.layout?.seq else { return }
+        do {
+            try queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object([
+                    "type": .string("selectAll"), "spec": .from(spec), "seq": .number(Double(seq)),
+                ]),
+            ])
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func clearGallerySelection() {
+        queueGallerySelection(["type": .string("clearGallerySelection")])
+    }
+
     var editClipboard: EditClipboard? {
         view?.editClipboard
     }

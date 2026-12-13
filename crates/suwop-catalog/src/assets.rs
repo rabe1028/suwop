@@ -139,6 +139,18 @@ pub(crate) fn load(db: &Connection, pk: i64) -> Result<StoredAsset> {
     Ok(a)
 }
 impl ReadTx<'_> {
+    /// Authorize the exact revision and read its Immich settings from one
+    /// snapshot. Replacing credentials must invalidate pending native reads.
+    pub fn analysis_connection(&self, key: &AssetKey, revision: &str) -> Result<Option<String>> {
+        self.db.prepare_cached(
+            "SELECT (SELECT json_extract(body,'$.settings') FROM connection WHERE kind=0 AND id=s.name)
+             FROM scope s JOIN asset a ON a.scope_id=s.id
+             WHERE s.provider=?1 AND s.name=?2 AND a.native_id=?3 AND a.revision=?4
+               AND a.analysis_id IS NOT NULL"
+        )?.query_row(params![key.provider as i64, key.scope, key.asset_id, revision], |row| row.get(0))
+            .optional()?.ok_or(StoreError::Stale)
+    }
+
     pub fn pending_embeddings(
         &self,
         model: &str,
@@ -225,10 +237,12 @@ impl WriteTx<'_> {
         mode: Upsert,
         scan: bool,
     ) -> Result<UpsertReport> {
-        let (p, name): (Provider, String) = self
+        let (p, name, unavailable): (Provider, String, bool) = self
             .db
-            .prepare_cached("SELECT provider,name FROM scope WHERE id=?")?
-            .query_row([scope.0], |r| Ok((provider(r.get(0)?)?, r.get(1)?)))?;
+            .prepare_cached("SELECT provider,name,access=2 FROM scope WHERE id=?")?
+            .query_row([scope.0], |r| {
+                Ok((provider(r.get(0)?)?, r.get(1)?, r.get(2)?))
+            })?;
         let mut report = UpsertReport::default();
         for a in assets {
             if a.key.provider != p || a.key.scope != name {
@@ -258,6 +272,9 @@ impl WriteTx<'_> {
                 && h == hash
                 && d == duplicate
             {
+                if scan && unavailable {
+                    self.project(pk, &a.key)?;
+                }
                 pk
             } else {
                 let mut fresh = std::borrow::Cow::Borrowed(a);
@@ -274,7 +291,11 @@ impl WriteTx<'_> {
             };
             if scan {
                 self.db
-                    .prepare_cached("INSERT OR IGNORE INTO scan_seen VALUES(?,?)")?
+                    .prepare_cached(if p == Provider::Apple {
+                        "INSERT OR IGNORE INTO scan_seen VALUES(?,?)"
+                    } else {
+                        "INSERT OR IGNORE INTO remote_seen VALUES(?,?)"
+                    })?
                     .execute([scope.0, pk])?;
             }
         }
@@ -413,6 +434,9 @@ impl WriteTx<'_> {
              WHERE pk=?1)
              AND asset_pk=?1",
             )?
+            .execute([pk])?;
+        self.db
+            .prepare_cached("DELETE FROM remote_seen WHERE asset_pk=?")?
             .execute([pk])?;
         let id: Option<String> = self
             .db

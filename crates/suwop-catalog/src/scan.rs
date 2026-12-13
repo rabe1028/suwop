@@ -66,6 +66,16 @@ impl WriteTx<'_> {
         self.changes.scopes_changed = true;
         Ok(ScopeId(self.db.last_insert_rowid()))
     }
+    /// A partial replacement (especially a limited one) can no longer be
+    /// replayed from the previous full inventory's token after a crash.
+    pub fn begin_apple_full_scan(&mut self, scope: ScopeId) -> Result<ScanId> {
+        self.db.execute(
+            "UPDATE scope SET change_token=NULL WHERE id=? AND provider=? AND change_token IS NOT NULL",
+            params![scope.0, Provider::Apple as i64],
+        )?;
+        self.begin_scan(scope)
+    }
+
     pub fn begin_scan(&mut self, scope: ScopeId) -> Result<ScanId> {
         static NEXT: AtomicI64 = AtomicI64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -84,6 +94,8 @@ impl WriteTx<'_> {
         Ok(ScanId(scope, id))
     }
     fn clear_scan_rows(&self, scope: i64) -> Result<()> {
+        self.db
+            .execute("DELETE FROM remote_seen WHERE scope_id=?", [scope])?;
         self.db
             .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
         if self
@@ -123,8 +135,9 @@ impl WriteTx<'_> {
         Ok(self
             .db
             .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM asset a JOIN scan_seen x
-            ON x.scope_id=a.scope_id AND x.asset_pk=a.pk WHERE a.scope_id=? AND a.native_id=?)",
+                "SELECT EXISTS(SELECT 1 FROM asset a WHERE a.scope_id=? AND a.native_id=?
+             AND (EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)
+             OR EXISTS(SELECT 1 FROM remote_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)))",
             )?
             .query_row(params![scan.0.0, id], |r| r.get(0))?)
     }
@@ -220,7 +233,9 @@ impl WriteTx<'_> {
              AND NOT EXISTS(SELECT 1
              FROM scan_seen
              WHERE scope_id=a.scope_id
-             AND asset_pk=a.pk) ORDER BY pk LIMIT 513",
+             AND asset_pk=a.pk)
+             AND NOT EXISTS(SELECT 1 FROM remote_seen
+             WHERE scope_id=a.scope_id AND asset_pk=a.pk) ORDER BY pk LIMIT 513",
                     )?
                     .query_map([scope, cursor], |r| r.get(0))?
                     .collect::<rusqlite::Result<Vec<i64>>>()?;

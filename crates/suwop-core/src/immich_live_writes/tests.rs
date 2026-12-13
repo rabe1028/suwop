@@ -482,7 +482,7 @@ fn schema_one_through_eight_migrate_without_inventing_group_or_changing_old_jour
 -> Result<(), String> {
     for version in 1..=8 {
         let input = json!({"schemaVersion":version,"appleScope":"apple","connection":null,"snapshots":[],"receipts":[],"immichVisibilityOperations":[]});
-        let migrated = crate::v6::migrate(input)?;
+        let migrated = crate::app::CatalogFixture::decode_archive(input)?;
         assert_eq!(migrated.schema_version, super::CURRENT_SCHEMA_VERSION);
         assert_eq!(
             migrated.immich_live_operations,
@@ -502,7 +502,7 @@ fn legacy_version_rejects_nonnull_new_fields_even_empty_before_deserialization()
         for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
             let mut input = json!({"schemaVersion":version,"appleScope":"apple","connection":null});
             input[field] = json!([]);
-            assert!(crate::v6::migrate(input.clone()).is_err());
+            assert!(crate::app::CatalogFixture::decode_archive(input.clone()).is_err());
             assert_eq!(input["schemaVersion"], version);
         }
     }
@@ -513,22 +513,22 @@ fn strict_current_schema_and_unknown_future_formats_fail_without_defaulting_to_n
 -> Result<(), String> {
     let state = state(batch(false, 0)?);
     let raw = serde_json::to_value(&state).map_err(|e| e.to_string())?;
-    crate::v6::migrate(raw.clone())?;
+    crate::app::CatalogFixture::decode_archive(raw.clone())?;
     for field in ["immichLiveOperations", "immichLiveUnstartedClosures"] {
         let mut missing = raw.clone();
         missing.as_object_mut().ok_or("state")?.remove(field);
-        assert!(crate::v6::migrate(missing).is_err());
+        assert!(crate::app::CatalogFixture::decode_archive(missing).is_err());
     }
     let mut malformed = raw.clone();
     malformed["immichLiveOperations"][0]["steps"][0]["outcome"] =
         json!({"type":"futureSubmittedState"});
-    assert!(crate::v6::migrate(malformed).is_err());
+    assert!(crate::app::CatalogFixture::decode_archive(malformed).is_err());
     let mut future = raw.clone();
     future["schemaVersion"] = json!(super::CURRENT_SCHEMA_VERSION + 1);
-    assert!(crate::v6::migrate(future).is_err());
+    assert!(crate::app::CatalogFixture::decode_archive(future).is_err());
     let mut future = raw;
     future["immichLiveOperations"][0]["formatVersion"] = json!(2);
-    assert!(crate::v6::migrate(future).is_err());
+    assert!(crate::app::CatalogFixture::decode_archive(future).is_err());
     Ok(())
 }
 
@@ -622,7 +622,9 @@ fn keep_current_is_exact_no_write_closure_and_later_unknown_cannot_corrupt_it_or
     assert_eq!(state.immich_live_operations[0], original);
     state.immich_live_operations.push(batch(true, 1_000)?);
     super::validate_library(&state)?;
-    let loaded = crate::v6::migrate(serde_json::to_value(&state).map_err(|e| e.to_string())?)?;
+    let loaded = crate::app::CatalogFixture::decode_archive(
+        serde_json::to_value(&state).map_err(|e| e.to_string())?,
+    )?;
     assert_eq!(loaded.immich_live_unstarted_closures[0], closure);
     assert_eq!(
         super::holds(&loaded)[1].reason,
@@ -752,7 +754,9 @@ fn read_only_drift_denial_and_unobserved_members_roundtrip_without_authority_or_
         },
     ];
     let library = state(b);
-    let loaded = crate::v6::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
+    let loaded = crate::app::CatalogFixture::decode_archive(
+        serde_json::to_value(&library).map_err(|e| e.to_string())?,
+    )?;
     let after = &loaded.immich_live_operations[0];
     assert_eq!(after.intent, original.intent);
     assert_eq!(after.steps, original.steps);
@@ -860,7 +864,9 @@ fn keep_current_adopts_different_observed_placement_without_claiming_old_destina
     motion.albums = vec![id(8_002)];
     closure.digest = super::closure_digest(&closure)?;
     library.immich_live_unstarted_closures.push(closure.clone());
-    let loaded = crate::v6::migrate(serde_json::to_value(&library).map_err(|e| e.to_string())?)?;
+    let loaded = crate::app::CatalogFixture::decode_archive(
+        serde_json::to_value(&library).map_err(|e| e.to_string())?,
+    )?;
     assert_eq!(loaded.immich_live_operations[0], original);
     assert_eq!(loaded.immich_live_unstarted_closures[0], closure);
     // P2 is not automatically closed when the shared M remainder is closed.
@@ -1067,7 +1073,7 @@ fn schema_eight_migration_preserves_nonempty_legacy_visibility_journal() -> Resu
         "immichVisibilityOperations": [operation], "snapshots": [], "receipts": []
     });
     let old = raw["immichVisibilityOperations"].clone();
-    let migrated = crate::v6::migrate(raw)?;
+    let migrated = crate::app::CatalogFixture::decode_archive(raw)?;
     assert_eq!(
         serde_json::to_value(&migrated.immich_visibility_operations).map_err(|e| e.to_string())?,
         old

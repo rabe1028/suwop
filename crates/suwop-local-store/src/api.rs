@@ -1,4 +1,6 @@
-use crate::{InferenceAdmission, Result, Store, catalog::UNSUPPORTED_CATALOG_VERSION, error};
+use crate::{
+    InferenceAdmission, Result, Store, analysis_store::UNSUPPORTED_CATALOG_VERSION, error,
+};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 use std::path::Path;
@@ -161,7 +163,7 @@ commands! {
     },
 }
 pub fn dispatch(request: Request) -> Result<Value> {
-    let mut store = Store::open_analysis(Path::new(&request.root)).map_err(|message| {
+    let mut store = Store::open(Path::new(&request.root)).map_err(|message| {
         if message == UNSUPPORTED_CATALOG_VERSION {
             message
         } else {

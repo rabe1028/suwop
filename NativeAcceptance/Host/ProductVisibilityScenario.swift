@@ -106,7 +106,7 @@ import SuwopShell
     }
 
     private static func verifyJournal(_ driver: AcceptanceDriver, fixture: Fixture) async throws {
-        guard try await driver.runtimeView().schemaVersion == 12,
+        guard try await driver.runtimeView().libraryReadiness == .ready,
               let entry = try await driver.history(.appleVisibility)
               .first(where: { $0.visibility?.id == fixture.id.uuidString }),
               case let .appleVisibility(record) = entry.record,

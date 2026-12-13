@@ -1463,7 +1463,6 @@ pub struct ShellView {
     pub error: Option<String>,
     pub server_version: Option<String>,
     pub can_transfer: bool,
-    pub schema_version: u32,
     pub apple_scope: String,
     pub connection: Option<ConnectionSettings>,
     pub immich_connections: Vec<crate::connections::ImmichConnection>,
@@ -1515,11 +1514,6 @@ impl Suwop {
             organization_reference: model.organization_reference.clone(),
             people: crate::organization_people::view(model),
             browser: model.browser.clone(),
-            schema_version: if model.ready {
-                crate::immich_live_writes::CURRENT_SCHEMA_VERSION
-            } else {
-                0
-            },
             edit_clipboard,
             private_content_revision: ordinary_revision(
                 model.session.as_ref().map(|s| s.scope.as_str()),

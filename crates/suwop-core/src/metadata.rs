@@ -2,8 +2,10 @@ mod restore;
 pub(crate) use restore::availability_for;
 pub use restore::{MetadataRestoreAvailability, restore_availability, restore_edits};
 pub mod fixed_zone;
+#[cfg(any(test, feature = "test-support"))]
 mod migration;
-pub use migration::migrate_journal;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use migration::migrate_journal;
 mod extended;
 pub mod time_zone;
 pub use extended::{

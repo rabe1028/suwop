@@ -15,6 +15,7 @@ struct AppleHistoryPage {
         self.scope = scope
         var latest: PHPersistentChangeToken?
         var touched = Set<String>()
+        var deletions = Set<String>()
         for change in try library.fetchPersistentChanges(since: token) {
             try Task.checkCancellation()
             let details = try change.changeDetails(for: .asset)
@@ -28,12 +29,15 @@ struct AppleHistoryPage {
                     guard touched.count <= limit else { throw CancellationError() }
                 }
             }
+            deletions.formUnion(details.deletedLocalIdentifiers)
             latest = change.changeToken
         }
         guard let latest else { throw CancellationError() }
         self.token = try NSKeyedArchiver.archivedData(withRootObject: latest, requiringSecureCoding: true)
             .base64EncodedString()
-        identifiers = touched.sorted()
+        // Process removals before inserts. A later reinsert of the same
+        // identifier is resolved by the current non-hidden fetch below.
+        identifiers = deletions.sorted() + touched.subtracting(deletions).sorted()
     }
 
     mutating func next(_ limit: Int) throws -> JSONValue {

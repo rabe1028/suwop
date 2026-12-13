@@ -158,8 +158,9 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func realizedObservationFrame(_ element: XCUIElement) -> CGRect? {
-        guard element.exists else { return nil }
-        let frame = element.frame
+        // The refreshed list can recycle the row between exists and frame.
+        // Leave it unresolved for the next seek if it disappears.
+        guard element.exists, let frame = try? element.snapshot().frame else { return nil }
         return frame.isEmpty ? nil : frame
     }
 

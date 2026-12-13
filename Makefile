@@ -29,6 +29,7 @@ lint-common:
 	env shellcheck $$(git ls-files 'scripts/*.sh') .githooks/*
 	env actionlint
 	uv run --no-project python -m scripts.repo.check_architecture
+	uv run --no-project python -m scripts.repo.check_catalog_structure
 	@if [ "$${SUWOP_CLEAN_CHECK:-0}" = "1" ]; then cargo clean; fi
 	bash scripts/codegen/check-generated.sh
 

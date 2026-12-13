@@ -757,7 +757,11 @@ impl Runtime<'_> {
         });
         if let Err(error) = self.stream_apple(permission, now).await {
             self.invalidate(Provider::Apple);
-            errors.push(error);
+            // The observer already queued a fresh scan. An obsolete read
+            // must not leave a persistent failure alert on the new gallery.
+            if let apple_scan::ScanError::Failed(message) = error {
+                errors.push(message);
+            }
         }
         if self.roster.connection.is_some()
             || self.session.is_some()

@@ -291,7 +291,7 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
             let mut calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;
             return serde_json::to_vec(&json!({
                 "calls": std::mem::take(&mut *calls),
-                "commitMs": suwop_local_store::Store::take_commit_ms()
+                "commitMs": suwop_catalog::Catalog::take_commit_ms()
             }))
             .map_err(|_| BRIDGE_FAILURE.to_owned().into());
         }

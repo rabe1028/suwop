@@ -754,7 +754,7 @@ fn move_event() -> Event {
 fn restored_upload(shell: &Shell) -> Result<TestCore, String> {
     let state = shell.journal.as_ref().ok_or("no saved upload journal")?;
     let raw = serde_json::to_value(state).map_err(|e| e.to_string())?;
-    let restored = suwop_core::v6::migrate(raw)?;
+    let restored = suwop_core::app::CatalogFixture::decode_archive(raw)?;
     let catalog = shell.catalog.clone().ok_or("catalog")?;
     catalog.recover_open().map_err(|e| e.to_string())?;
     Ok(TestCore::resume(
@@ -1308,6 +1308,31 @@ fn resolve_scan(
 }
 
 #[cfg(feature = "apple-history")]
+fn interrupt_limited_scan(
+    core: &TestCore,
+    shell: &mut Shell,
+    open: &mut [Effect],
+) -> Result<(), String> {
+    let [Effect::Io(request)] = open else {
+        return Err("missing fallback".into());
+    };
+    let mut limited = shell.handle(request.operation.clone())?;
+    limited["access"] = json!("limited");
+    limited["scan"] = json!("partial");
+    let mut page = resolve_scan(core, open, limited)?;
+    core.process_event(Event::AppleChanged);
+    let close = resolve_scan(core, &mut page, json!({"assets":[],"done":true}))?;
+    shell.drain(core, close)?;
+    assert!(
+        core.catalog
+            .read(|tx| tx.apple_change_token("apple"))
+            .map_err(|e| e.to_string())?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "apple-history")]
 #[test]
 fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
     let core = core();
@@ -1332,7 +1357,7 @@ fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
     listing["token"] = json!("start");
     shell.drain(&core, resolve_scan(&core, &mut open, listing)?)?;
     assert_eq!(token()?, b"start");
-    for mode in ["unchanged", "cancel", "delta", "fallback"] {
+    for mode in ["unchanged", "cancel", "fault", "delta", "fallback"] {
         core.process_event(Event::AppleChanged);
         assert!(!core.view().ordinary_content_keys.contains(&key));
         let mut effects = core.process_event(refresh());
@@ -1342,7 +1367,12 @@ fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
             if since == if mode == "fallback" {"after"} else {"start"}))
         );
         if mode == "fallback" {
-            let next = resolve_scan(&core, &mut effects, json!({"type":"fullRequired"}))?;
+            let mut next = resolve_scan(&core, &mut effects, json!({"type":"fullRequired"}))?;
+            assert!(
+                matches!(next.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanOpen{..}))
+            );
+            interrupt_limited_scan(&core, &mut shell, &mut next)?;
+            let next = core.process_event(refresh());
             assert!(
                 matches!(next.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanOpen{..}))
             );
@@ -1364,20 +1394,32 @@ fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
         assert!(
             matches!(next.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanNext{..}))
         );
+        let mut added = shell.source.assets[0].clone();
+        added.key.asset_id = "changed".into();
         let mut close = resolve_scan(
             &core,
             &mut next,
-            json!({"assets":[],"absent":[key.asset_id],"done":true}),
+            json!({"assets":[added],"absent":[key.asset_id],"done":true}),
         )?;
+        assert!(
+            !core
+                .catalog
+                .read(|tx| tx.can_present(&added.key, false))
+                .map_err(|e| e.to_string())?
+        );
         assert_eq!(token()?, b"start");
         assert!(
             matches!(close.as_slice(), [Effect::Io(req)] if matches!(req.operation, ShellOperation::AppleScanClose{..}))
         );
         if mode == "cancel" {
             core.process_event(Event::AppleChanged);
+        } else if mode == "fault" {
+            core.catalog
+                .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+                .map_err(|e| e.to_string())?;
         }
         shell.drain(&core, resolve_scan(&core, &mut close, Value::Null)?)?;
-        assert_eq!(token()?, if mode == "cancel" { b"start" } else { b"after" });
+        assert_eq!(token()?, if mode == "delta" { b"after" } else { b"start" });
         assert!(!core.view().ordinary_content_keys.contains(&key));
     }
     Ok(())
@@ -1494,6 +1536,11 @@ fn apple_stream_shows_seen_assets_and_closes_before_granting_access() -> Result<
         }
         shell.drain(&core, next)?;
         let current = core.view();
+        if changed {
+            assert!(current.error.is_none(), "{:?}", current.error);
+        } else if failure.is_some() {
+            assert!(current.error.is_some());
+        }
         let persisted = current
             .state
             .snapshots
@@ -1780,7 +1827,7 @@ fn adjusted_gps_is_sent_to_immich_and_reverified() -> Result<(), String> {
 }
 #[test]
 fn schema_migration_preserves_dates_and_disables_legacy_deletion() -> Result<(), String> {
-    let state = suwop_core::v6::migrate(
+    let state = suwop_core::app::CatalogFixture::decode_archive(
         json!({"schemaVersion":1,"appleScope":"old","connection":null,"snapshots":[],"receipts":[]}),
     )?;
     assert_eq!(
@@ -1788,7 +1835,7 @@ fn schema_migration_preserves_dates_and_disables_legacy_deletion() -> Result<(),
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
     );
     assert_eq!(state.apple_scope, "old");
-    assert!(suwop_core::v6::migrate(json!({"schemaVersion":99})).is_err());
+    assert!(suwop_core::app::CatalogFixture::decode_archive(json!({"schemaVersion":99})).is_err());
     Ok(())
 }
 
@@ -2305,7 +2352,7 @@ fn schema2_upload_journals_resume_after_fresh_visible_scan_without_new_post() ->
                     .remove("appleVisibility");
             }
         }
-        let migrated = suwop_core::v6::migrate(old)?;
+        let migrated = suwop_core::app::CatalogFixture::decode_archive(old)?;
         for source in migrated
             .pending_uploads
             .iter()
@@ -2694,7 +2741,7 @@ fn migrated_legacy_receipts_never_authorize_deletion() -> Result<(), String> {
         for receipt in raw["receipts"].as_array_mut().ok_or("receipts")? {
             receipt.as_object_mut().ok_or("receipt")?.remove("intent");
         }
-        let restored = core_from_state(suwop_core::v6::migrate(raw)?);
+        let restored = core_from_state(suwop_core::app::CatalogFixture::decode_archive(raw)?);
         assert_eq!(restored.receipt("receipt")?.intent, TransferIntent::Copy);
         shell.run(&restored, move_event())?;
         assert!(restored.view().error.is_some());

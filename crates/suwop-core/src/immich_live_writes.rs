@@ -54,8 +54,10 @@ mod fixture;
 #[cfg(any(test, feature = "test-support"))]
 pub use fixture::{original_continuation_open, validate_library, validate_transition};
 
+#[cfg(any(test, feature = "test-support"))]
 pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 /// First catalog version that stores the Live journal arrays (9 is the Amazon catalog).
+#[cfg(any(test, feature = "test-support"))]
 pub const LIVE_JOURNAL_SCHEMA_VERSION: u32 = 10;
 const INVALID: &str = "Live Photo の変更記録が不正です。既存ファイルは変更しません。";
 type Validation = Result<(), String>;

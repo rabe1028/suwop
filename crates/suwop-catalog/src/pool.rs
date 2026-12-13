@@ -56,7 +56,18 @@ fn configure(db: Connection, kib: i64) -> Result<Connection> {
     crate::fixture::trace_open(&db);
     Ok(db)
 }
+#[cfg(feature = "perf")]
+static COMMIT_MS: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+
 impl Catalog {
+    #[cfg(feature = "perf")]
+    #[must_use]
+    pub fn take_commit_ms() -> Vec<f64> {
+        COMMIT_MS
+            .lock()
+            .map_or_else(|_| Vec::new(), |mut samples| std::mem::take(&mut *samples))
+    }
+
     /// On iOS the native owner supplies a completeUntilFirstUserAuthentication directory.
     pub fn open(root: &Path) -> Result<Arc<Self>> {
         std::fs::create_dir_all(root)?;
@@ -73,8 +84,13 @@ impl Catalog {
     pub(crate) fn connect(root: &Path) -> Result<Self> {
         let path = root.join("catalog.sqlite3");
         let db = configure(epoch::open(&path)?, 8192)?;
+        // Only Apple previews need cross-connection visibility. Remote
+        // membership belongs to the writer and must not grow the catalog WAL.
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
+             PRAGMA temp_store=FILE;
+             CREATE TEMP TABLE remote_seen(scope_id INTEGER NOT NULL, asset_pk INTEGER PRIMARY KEY);
+             CREATE INDEX temp.remote_by_scope ON remote_seen(scope_id);
              CREATE TEMP TABLE active_scan(scope_id INTEGER PRIMARY KEY, generation INTEGER,
                  cursor INTEGER DEFAULT 0);
              CREATE TEMP TABLE full_access(scope_id INTEGER PRIMARY KEY);",
@@ -200,6 +216,8 @@ impl Catalog {
             }
         }
         let mut history = self.publication.lock().map_err(|_| StoreError::Storage)?;
+        #[cfg(feature = "perf")]
+        let start = std::time::Instant::now();
         if let Err(e) = sql.commit() {
             if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(CommitError::Rejected(StoreError::Invalid));
@@ -207,6 +225,10 @@ impl Catalog {
             history.clear();
             self.seq.fetch_add(1, Ordering::Release);
             return Err(CommitError::Unknown(StoreError::Storage));
+        }
+        #[cfg(feature = "perf")]
+        if let Ok(mut samples) = COMMIT_MS.lock() {
+            samples.push(start.elapsed().as_secs_f64() * 1000.);
         }
         w.apple_ok = apple_ok;
         self.largest.fetch_max(size, Ordering::Relaxed);

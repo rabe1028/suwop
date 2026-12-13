@@ -22,7 +22,7 @@ workspace = true
 
 [features]
 apple-history = ["suwop-core/apple-history"]
-perf = ["suwop-local-store/perf", "suwop-core/test-support", "dep:suwop-catalog"]
+perf = ["suwop-catalog/perf", "suwop-core/test-support", "dep:suwop-catalog"]
 test-support = ["perf"]
 
 [dependencies.suwop-catalog]

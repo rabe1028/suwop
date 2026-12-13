@@ -64,6 +64,10 @@ actor AppleScanCursor {
         else { return .object(["type": .string("fullRequired")]) }
         let library = PHPhotoLibrary.shared()
         if library.currentChangeToken == token {
+            try Task.checkCancellation()
+            guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
+                return .object(["type": .string("fullRequired")])
+            }
             return .object(["type": .string("unchanged")])
         }
         guard let page = try? AppleHistoryPage(library: library, scope: scope, token: token, limit: maxChanges) else {

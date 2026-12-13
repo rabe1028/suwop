@@ -81,7 +81,7 @@ fn v11_catalog_migrates_carrying_amazon_clearing_immich_and_keeping_catalogs() -
         scope('a'),
         1.0,
     ));
-    let migrated = suwop_core::v6::migrate(v11(&old)?)?;
+    let migrated = suwop_core::app::CatalogFixture::decode_archive(v11(&old)?)?;
     assert_eq!(migrated.schema_version, 12);
     assert!(migrated.connection.is_none());
     assert!(migrated.immich_connections.is_empty());
@@ -101,7 +101,7 @@ fn v11_catalog_without_connections_migrates_to_empty_rosters() -> Result<(), Str
     let mut old = library();
     old.connection = None;
     old.amazon_connection = None;
-    let migrated = suwop_core::v6::migrate(v11(&old)?)?;
+    let migrated = suwop_core::app::CatalogFixture::decode_archive(v11(&old)?)?;
     assert!(migrated.amazon_connections.is_empty());
     assert!(migrated.immich_connections.is_empty());
     Ok(())
@@ -118,7 +118,7 @@ fn rosters_and_names_round_trip_through_json_and_migration() -> Result<(), Strin
         name: "Family".into(),
     });
     let raw = serde_json::to_value(&saved).map_err(|e| e.to_string())?;
-    let restored = suwop_core::v6::migrate(raw.clone())?;
+    let restored = suwop_core::app::CatalogFixture::decode_archive(raw.clone())?;
     assert_eq!(
         serde_json::to_value(&restored).map_err(|e| e.to_string())?,
         raw
@@ -201,9 +201,14 @@ fn roster_invariants_are_enforced_on_load() -> Result<(), String> {
         let mut saved = library();
         corrupt(&mut saved);
         let raw = serde_json::to_value(&saved).map_err(|e| e.to_string())?;
-        assert!(suwop_core::v6::migrate(raw).is_err(), "{name}");
+        assert!(
+            suwop_core::app::CatalogFixture::decode_archive(raw).is_err(),
+            "{name}"
+        );
     }
-    suwop_core::v6::migrate(serde_json::to_value(library()).map_err(|e| e.to_string())?)?;
+    suwop_core::app::CatalogFixture::decode_archive(
+        serde_json::to_value(library()).map_err(|e| e.to_string())?,
+    )?;
     Ok(())
 }
 
@@ -212,7 +217,9 @@ fn an_inactive_roster_without_an_active_account_is_valid() -> Result<(), String>
     let mut saved = library();
     saved.connection = None;
     saved.amazon_connection = None;
-    suwop_core::v6::migrate(serde_json::to_value(saved).map_err(|e| e.to_string())?)?;
+    suwop_core::app::CatalogFixture::decode_archive(
+        serde_json::to_value(saved).map_err(|e| e.to_string())?,
+    )?;
     Ok(())
 }
 
