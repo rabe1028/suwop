@@ -1,7 +1,9 @@
 import json
 import re
+import subprocess
 import tempfile
 from pathlib import Path
+from textwrap import dedent
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import call, patch
@@ -101,11 +103,12 @@ class FlowReviewWorkflowTest(TestCase):
                     use_plan(bundle, key, flows, "", "phone", 1, 2, output)
 
     def test_base_rust_cache_matches_ios_test_build(self):
-        build, base = job("ios-test-build"), job("flow-base")
+        build, base = job("ios-test-build"), job("flow-base-build")
         for setting, pattern in (
             ("CARGO_INCREMENTAL", r"(?m)^      CARGO_INCREMENTAL: (.+)$"),
             ("CARGO_PROFILE_DEV_DEBUG", r"(?m)^      CARGO_PROFILE_DEV_DEBUG: (.+)$"),
             ("rust-cache-key", r"(?m)^          rust-cache-key: (.+)$"),
+            ("apple-compiler-cache", r"(?m)^          apple-compiler-cache: (.+)$"),
         ):
             with self.subTest(setting=setting):
                 build_value = re.search(pattern, build)
@@ -113,6 +116,122 @@ class FlowReviewWorkflowTest(TestCase):
                 self.assertIsNotNone(build_value)
                 self.assertIsNotNone(base_value)
                 self.assertEqual(build_value[1], base_value[1])
+
+    def test_base_build_and_shards_run_only_for_missing_shards(self):
+        build, shard = job("flow-base-build"), job("flow-base")
+        missing = "needs.flow-base-plan.outputs.missing"
+        has_missing = f"{missing} != '' && {missing} != '[]'"
+        self.assertIn("    name: Flow base build\n", build)
+        self.assertIn("    needs: flow-base-plan\n", build)
+        self.assertIn(f"    if: {has_missing}\n", build)
+        self.assertIn("    needs: [flow-base-plan, flow-base-build, ios-test-build]\n", shard)
+        self.assertIn(
+            "    if: >-\n"
+            "      !cancelled() && needs.flow-base-build.result == 'success' &&\n"
+            "      needs.flow-base-build.outputs.simulator-artifact-id != '' &&\n"
+            "      needs.ios-test-build.result == 'success' &&\n"
+            f"      {has_missing}\n",
+            shard,
+        )
+        for body in (build, shard):
+            self.assertIn("    continue-on-error: true\n", body)
+            self.assertIn("    timeout-minutes: 15\n", body)
+            self.assertIn("ref: ${{ needs.flow-base-plan.outputs.base-sha }}", body)
+        self.assertNotIn("flow-base", job("ios-vrt-gate"))
+
+    def test_base_plan_is_enabled_for_same_repository_app_pull_requests(self):
+        self.assertIn(
+            "    if: >-\n"
+            "      !cancelled() && github.event_name == 'pull_request' &&\n"
+            "      github.event.pull_request.head.repo.full_name == github.repository &&\n"
+            "      (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')\n",
+            job("flow-base-plan"),
+        )
+
+    def test_base_shards_download_and_unpack_the_base_build_artifact(self):
+        build, shard = job("flow-base-build"), job("flow-base")
+        self.assertIn("run: exec bash scripts/vrt/flowreview-base.sh base", build)
+        self.assertIn(
+            'tar -czf "$RUNNER_TEMP/simulator-products.tgz"'
+            " -C base/DerivedData/SimulatorProducts/current .",
+            build,
+        )
+        self.assertIn(
+            "name: flow-base-simulator-products-${{ github.run_id }}-${{ github.run_attempt }}",
+            build,
+        )
+        self.assertIn(
+            "simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}", build
+        )
+        self.assertIn("id: retain-products\n", build)
+        self.assertRegex(
+            shard,
+            r"uses: actions/download-artifact@[0-9a-f]{40}[^\n]*\n"
+            r"        with:\n"
+            r"          artifact-ids: \$\{\{ needs\.flow-base-build\.outputs"
+            r"\.simulator-artifact-id }}",
+        )
+        self.assertIn(
+            "SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci",
+            shard,
+        )
+        self.assertIn(
+            'tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"', shard
+        )
+        self.assertIn(
+            "bash scripts/vrt/flowreview-capture.sh DerivedData/FlowBase VRT/Flows", shard
+        )
+        for build_tool in ("rust-cache-key", "apple-compiler-cache", "xcodegen"):
+            self.assertNotIn(build_tool, shard)
+
+    def test_base_products_are_retained_for_the_rerun_window(self):
+        build = job("flow-base-build").split("id: retain-products\n", 1)[1]
+        self.assertIn("          retention-days: 30\n", build)
+
+    def test_base_products_download_failure_explains_which_job_to_rerun(self):
+        shard = job("flow-base")
+        self.assertIn("id: download-base-products\n        continue-on-error: true\n", shard)
+        recovery = re.search(
+            r"(?m)^      - name: Require the base simulator products\n"
+            r"        if: \$\{\{ !cancelled\(\) && "
+            r"steps\.download-base-products\.outcome == 'failure' }}\n"
+            r"        run: \|\n((?:          .+\n)+)"
+            r"      - name: Unpack base simulator test products",
+            shard,
+        )
+        self.assertIsNotNone(recovery)
+        result = subprocess.run(  # noqa: S603
+            ["/bin/bash", "-c", dedent(recovery[1])],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::", result.stdout)
+        self.assertIn("Re-run Flow base build and its dependents.", result.stdout)
+
+    def test_base_shard_matrix_and_plans_both_come_from_ios_test_build(self):
+        build, shard = job("ios-test-build"), job("flow-base")
+        self.assertIn("flow-shards: ${{ steps.flow-matrix.outputs.shards }}", build)
+        self.assertIn(
+            "flow-plans-artifact-id: ${{ steps.retain-flow-plans.outputs.artifact-id }}", build
+        )
+        self.assertIn("id: retain-flow-plans\n", build)
+        self.assertIn("--plans DerivedData/SimulatorProducts/current/flow-plans", build)
+        self.assertIn("path: DerivedData/SimulatorProducts/current/flow-plans/\n", build)
+        self.assertRegex(
+            build,
+            r"path: DerivedData/SimulatorProducts/current/flow-plans/\n"
+            r"          if-no-files-found: error\n          retention-days: 30",
+        )
+        self.assertIn("include: ${{ fromJSON(needs.ios-test-build.outputs.flow-shards) }}", shard)
+        self.assertIn(
+            "artifact-ids: ${{ needs.ios-test-build.outputs.flow-plans-artifact-id }}", shard
+        )
+        self.assertIn("path: ${{ env.SUWOP_FLOWREVIEW_PLANS }}", shard)
+        self.assertIn("SUWOP_FLOWREVIEW_PLAN_KEY: ${{ matrix.plan_key }}", shard)
+        self.assertIn('"${SUWOP_FLOWREVIEW_PLAN_KEY:?Missing precomputed Flow plan key}"', shard)
+        self.assertIn("path: DerivedData/FlowBase\n", shard)
 
 
 class FlowReviewVerifiedTest(TestCase):
@@ -127,6 +246,7 @@ class FlowReviewVerifiedTest(TestCase):
         ]
         self.other = [
             {"name": "Flow base plan", "conclusion": "success"},
+            {"name": "Flow base build", "conclusion": "failure"},
             {
                 "name": self.head[-1]["name"].replace("Flow ", "Flow base ", 1),
                 "conclusion": "success",

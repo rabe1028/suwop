@@ -344,6 +344,7 @@ jobs:
     outputs:
       simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
       flow-shards: ${{ steps.flow-matrix.outputs.shards }}
+      flow-plans-artifact-id: ${{ steps.retain-flow-plans.outputs.artifact-id }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
@@ -396,6 +397,17 @@ jobs:
         run: |
           uv run --no-project python -B -m scripts.vrt.flowreview_ci matrix \
             --plans DerivedData/SimulatorProducts/current/flow-plans
+      # Not the head simulator tarball: base only needs its plans and shard paths.
+      - name: Retain the shared Flow plans for base
+        id: retain-flow-plans
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-plans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: DerivedData/SimulatorProducts/current/flow-plans/
+          if-no-files-found: error
+          retention-days: 30
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
         run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C DerivedData/SimulatorProducts/current .
@@ -664,10 +676,7 @@ jobs:
   flow-base-plan:
     name: Flow base plan
     needs: changes
-    # Not before the shared base build in #270: a cache-miss base shard at the 37-arrival cap projects 936 s, past its 15-minute timeout.
-    # Not `if: false`: actionlint rejects a constant condition, and the predicate below is what returns with #270.
     if: >-
-      false &&
       !cancelled() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
@@ -730,26 +739,20 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  flow-base:
-    name: Flow base ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
+  flow-base-build:
+    name: Flow base build
     needs: flow-base-plan
     if: needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
-    # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
     continue-on-error: true
     runs-on: xcode-27
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.flow-base-plan.outputs.missing) }}
+    outputs:
+      simulator-artifact-id: ${{ steps.retain-products.outputs.artifact-id }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       MISE_AUTO_INSTALL: 'false'
-      PROFILE: ${{ matrix.profile }}
-      SHARD: ${{ matrix.shard }}
-      SHARD_COUNT: ${{ matrix.count }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -759,7 +762,7 @@ jobs:
         with:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
           apple-compiler-cache: 'true'
-          mise-tools: uv github:MobAI-App/simslim xcodegen
+          mise-tools: uv xcodegen
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.flow-base-plan.outputs.base-sha }}
@@ -768,9 +771,95 @@ jobs:
       # Not rust-cache's workspaces: another target path never matches the entries main saved.
       - name: Give base the restored Rust target
         run: if [[ -d target ]]; then mv target base/target; fi
-      - name: Capture the base from source
+      - name: Build base simulator tests
+        env:
+          SUWOP_DEFER_PHOTOKIT: '1'
+        run: exec bash scripts/vrt/flowreview-base.sh base
+      - name: Pack base simulator test products
+        run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C base/DerivedData/SimulatorProducts/current .
+      - name: Retain base simulator test products
+        id: retain-products
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-base-simulator-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simulator-products.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  flow-base:
+    name: Flow base ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
+    needs: [flow-base-plan, flow-base-build, ios-test-build]
+    if: >-
+      !cancelled() && needs.flow-base-build.result == 'success' &&
+      needs.flow-base-build.outputs.simulator-artifact-id != '' &&
+      needs.ios-test-build.result == 'success' &&
+      needs.flow-base-plan.outputs.missing != '' && needs.flow-base-plan.outputs.missing != '[]'
+    # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
+    continue-on-error: true
+    runs-on: xcode-27
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.ios-test-build.outputs.flow-shards) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MISE_AUTO_INSTALL: 'false'
+      SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
+      SUWOP_FLOWREVIEW_PLANS: ${{ github.workspace }}/DerivedData/FlowPlans
+      PROFILE: ${{ matrix.profile }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ matrix.count }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: uv github:MobAI-App/simslim
+          save-cache: 'false'
+      # Not an unignored checkout path: it would change head's plan fingerprint.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.flow-base-plan.outputs.base-sha }}
+          path: DerivedData/FlowBase
+          persist-credentials: false
+      - name: Download the producer's base simulator test products
+        id: download-base-products
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.flow-base-build.outputs.simulator-artifact-id }}
+          path: ${{ runner.temp }}
+      - name: Require the base simulator products
+        if: ${{ !cancelled() && steps.download-base-products.outcome == 'failure' }}
         run: |
-          bash scripts/vrt/flowreview-capture.sh base VRT/Flows '' "$PROFILE" \
+          echo '::error::Could not download base simulator products. Re-run Flow base build and its dependents.'
+          exit 1
+      - name: Unpack base simulator test products
+        run: |
+          mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
+          tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
+      - name: Require the head build's Flow plan artifact ID
+        env:
+          FLOW_PLANS_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.flow-plans-artifact-id }}
+        run: |
+          if [[ ! "$FLOW_PLANS_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Missing Flow plan artifact ID. Re-run iOS test build and its dependents.'
+            exit 1
+          fi
+      - name: Download the head build's Flow plans
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.ios-test-build.outputs.flow-plans-artifact-id }}
+          path: ${{ env.SUWOP_FLOWREVIEW_PLANS }}
+      - name: Capture base from the test build
+        env:
+          SUWOP_FLOWREVIEW_PLAN_KEY: ${{ matrix.plan_key }}
+        run: |
+          : "${SUWOP_FLOWREVIEW_PLAN_KEY:?Missing precomputed Flow plan key}"
+          bash scripts/vrt/flowreview-capture.sh DerivedData/FlowBase VRT/Flows '' "$PROFILE" \
             "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -787,7 +876,7 @@ jobs:
           name: flow-logs-base-${{ matrix.profile }}-${{ matrix.shard }}
           path: |
             DerivedData/FlowReviewArtifacts/
-            base/DerivedData/FlowReviewArtifacts/
+            DerivedData/FlowBase/DerivedData/FlowReviewArtifacts/
           if-no-files-found: warn
           overwrite: true
           retention-days: 7
