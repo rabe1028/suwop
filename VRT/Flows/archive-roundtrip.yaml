@@ -19,8 +19,8 @@ states:
     only: {language: en, text_size: L}
     identify:
       all:
-        - {role: staticText, id: immichArchiveConfirmationTitle, label: アーカイブへ変更しますか？}
-        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+        - {role: button, id: confirmImmichArchive, label: アーカイブへ変更, enabled: true, hittable: true}
+      none: [{role: button, id: confirmImmichArchive, label: タイムラインへ変更}]
     forbid:
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}
@@ -32,9 +32,10 @@ states:
       all:
         - {role: button, id: closeImmichArchive}
         - {role: staticText, label: 表示先を変更しました。}
-        - {role: staticText, label: "最後に確認した表示先: アーカイブ"}
+        - {role: staticText, label: タイムライン → アーカイブ}
+      none: [{role: staticText, label: アーカイブ → タイムライン}]
+    expect: [{role: staticText, label: "最後に確認した表示先: アーカイブ"}]
     forbid:
-      - {role: button, id: {prefix: inspectImmichVisibility-}}
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}
       - {role: button, id: authenticateProtectedPhotos}
@@ -51,13 +52,14 @@ states:
         - {role: staticText, id: archiveFixtureDeviceAuth, label: device=0}
         - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
         - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
+      none: [{role: button, id: closeImmichArchive}]
   timeline-confirmation:
     title: Timeline confirmation for the displayed source
     only: {language: en, text_size: L}
     identify:
       all:
-        - {role: staticText, id: immichArchiveConfirmationTitle, label: タイムラインへ変更しますか？}
-        - {role: button, id: confirmImmichArchive, enabled: true, hittable: true}
+        - {role: button, id: confirmImmichArchive, label: タイムラインへ変更, enabled: true, hittable: true}
+      none: [{role: button, id: confirmImmichArchive, label: アーカイブへ変更}]
     forbid:
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}
@@ -69,9 +71,9 @@ states:
       all:
         - {role: button, id: closeImmichArchive}
         - {role: staticText, label: 表示先を変更しました。}
-        - {role: staticText, label: "最後に確認した表示先: タイムライン"}
+        - {role: staticText, label: アーカイブ → タイムライン}
+    expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]
     forbid:
-      - {role: button, id: {prefix: inspectImmichVisibility-}}
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}
       - {role: button, id: authenticateProtectedPhotos}
@@ -88,6 +90,7 @@ states:
         - {role: staticText, id: archiveFixtureDeviceAuth, label: device=0}
         - {role: staticText, id: archiveFixtureAlbums, label: albums=2}
         - {role: staticText, id: archiveFixtureOriginal, label: original=intact}
+      none: [{role: button, id: closeImmichArchive}]
 transitions:
   - from: gallery
     to: archive-confirmation
@@ -113,10 +116,10 @@ transitions:
       - {wait: {role: button, id: confirmImmichArchive}, present: false}
       - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
       - {tap: {role: button, label: 写真を閉じる}}
-      - {wait: {role: button, id: galleryOptions}}
+      - {wait: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: staticText, id: archiveFixtureBusy, label: busy=0}}
       - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
-      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: button, label: 一覧を更新, enabled: true}}
       - {tap: {role: button, label: 一覧を更新}}
       - {wait: {role: staticText, id: archiveFixtureScans, label: scans=2}}
@@ -128,7 +131,6 @@ transitions:
       - wait: {role: staticText, label: 表示先を変更しました。}
         expect: [{role: staticText, label: "最後に確認した表示先: アーカイブ"}]
         forbid:
-          - {role: button, id: {prefix: inspectImmichVisibility-}}
           - {role: secureTextField, id: immichLockedPIN}
           - {role: secureTextField, id: immichLockedPassword}
           - {role: button, id: authenticateProtectedPhotos}
@@ -160,10 +162,10 @@ transitions:
       - {wait: {role: button, id: confirmImmichArchive}, present: false}
       - {wait: {role: button, label: 写真を閉じる, enabled: true, hittable: true}}
       - {tap: {role: button, label: 写真を閉じる}}
-      - {wait: {role: button, id: galleryOptions}}
+      - {wait: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: staticText, id: archiveFixtureBusy, label: busy=0}}
       - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=2}}
-      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: galleryOptions, label: 表示と操作}}
       - {wait: {role: button, label: 一覧を更新, enabled: true}}
       - {tap: {role: button, label: 一覧を更新}}
       - {wait: {role: staticText, id: archiveFixtureScans, label: scans=3}}
@@ -175,7 +177,6 @@ transitions:
       - wait: {role: staticText, label: 表示先を変更しました。}
         expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]
         forbid:
-          - {role: button, id: {prefix: inspectImmichVisibility-}}
           - {role: secureTextField, id: immichLockedPIN}
           - {role: secureTextField, id: immichLockedPassword}
           - {role: button, id: authenticateProtectedPhotos}

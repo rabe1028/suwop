@@ -268,7 +268,7 @@ fn rejects_shards_from_different_app_revisions() {
 
 #[test]
 fn check_names_the_over_cap_shard_and_passes_after_adding_one() {
-    let flows = Flows::with(&[("branch.yaml", &branches(16))]);
+    let flows = Flows::with(&[("branch.yaml", &branches(19))]);
     let config = flows.file("counts.json");
     let check = |counts: &str, config: &Path| {
         fs::write(config, counts).unwrap();
@@ -282,12 +282,12 @@ fn check_names_the_over_cap_shard_and_passes_after_adding_one() {
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
-        error.contains("Flow phone 1/1 has 32 planned arrivals (cap 25). Add a shard."),
+        error.contains("Flow phone 1/1 has 38 planned arrivals (cap 37). Add a shard."),
         "{error}"
     );
     let output = check(r#"{"mac": 2, "phone": 2}"#, &config);
     success(&output);
     assert!(
-        String::from_utf8_lossy(&output.stdout).contains("Flow phone 2/2: 16 planned arrivals")
+        String::from_utf8_lossy(&output.stdout).contains("Flow phone 2/2: 18 planned arrivals")
     );
 }

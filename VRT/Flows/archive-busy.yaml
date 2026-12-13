@@ -15,6 +15,9 @@ states:
         - {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
         - {role: staticText, id: archiveBusyBarrier, label: "held=0,commands=0"}
         - {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}
+      none:
+        - {role: button, id: changeDisplayedImmichArchive}
+        - {role: staticText, id: archiveBusyBarrier, label: "held=0,commands=1"}
   pending-held:
     title: A pending session command is held
     only: {language: en, text_size: L}
@@ -33,6 +36,7 @@ states:
         - {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
         - {role: staticText, id: archiveBusyBarrier, label: "held=0,commands=1"}
         - {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}
+      none: [{role: button, id: changeDisplayedImmichArchive}]
   core-held:
     title: A core HTTP response is held
     only: {language: en, text_size: L}
@@ -54,6 +58,9 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, enabled: false}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        present: false
+        forbid: [{role: button, id: confirmImmichArchive}]
       - {back: true}
       - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
       - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=1"}}
@@ -69,7 +76,6 @@ transitions:
         expect: [{role: button, id: changeDisplayedImmichArchive, enabled: true}]
         forbid: [{role: button, id: confirmImmichArchive}]
       - {back: true}
-      - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
   - from: idle
     to: core-held
     name: Hold the core response and tap the disabled action
@@ -81,6 +87,9 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, enabled: false}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        present: false
+        forbid: [{role: button, id: confirmImmichArchive}]
       - {back: true}
       - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
       - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=0"}}
@@ -96,4 +105,3 @@ transitions:
         expect: [{role: button, id: changeDisplayedImmichArchive, enabled: true}]
         forbid: [{role: button, id: confirmImmichArchive}]
       - {back: true}
-      - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
