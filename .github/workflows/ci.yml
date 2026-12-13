@@ -393,7 +393,6 @@ jobs:
         run: make simulator-products
       - name: Prepare the Flow plans and shard matrix
         id: flow-matrix
-        if: github.event_name == 'workflow_dispatch'
         run: |
           uv run --no-project python -B -m scripts.vrt.flowreview_ci matrix \
             --plans DerivedData/SimulatorProducts/current/flow-plans
@@ -515,8 +514,7 @@ jobs:
   flow-head:
     name: Flow ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
     needs: ios-test-build
-    # Not on pull requests or main while XCUITests move to flows: the extra macOS jobs exhaust the runners.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.ios-test-build.result == 'success' }}
+    if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 15
     strategy:
@@ -666,8 +664,8 @@ jobs:
   flow-base-plan:
     name: Flow base plan
     needs: changes
-    # Not while XCUITests move to flows: base only feeds pull request review, and Flow lanes run only on dispatch.
-    # Not `if: false`: actionlint rejects a constant condition, and the predicate below is what returns after the migration.
+    # Not before the shared base build in #270: a cache-miss base shard at the 37-arrival cap projects 936 s, past its 15-minute timeout.
+    # Not `if: false`: actionlint rejects a constant condition, and the predicate below is what returns with #270.
     if: >-
       false &&
       !cancelled() && github.event_name == 'pull_request' &&
@@ -902,13 +900,10 @@ jobs:
       - name: Require passing Simulator lanes
         run: test "$SIMULATOR_RESULT" = success
       - name: Require passing Flow head lanes
-        if: github.event_name == 'workflow_dispatch'
         run: test "$FLOW_HEAD_RESULT" = success
       - name: Require verified whole-profile Flow traces
-        if: github.event_name == 'workflow_dispatch'
         run: test "$FLOW_MERGE_RESULT" = success
       - name: Verify every Flow head job succeeded
-        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
