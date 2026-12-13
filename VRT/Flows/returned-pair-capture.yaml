@@ -39,6 +39,8 @@ states:
         - {role: button, id: galleryOptions, enabled: true, hittable: true}
         - {role: image, id: ordinaryLivePairThumbnail}
         - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}
+      none:
+        - {role: navigationBar, id: Live Photo の通常再生}
   gallery-revoked:
     title: Gallery after the lock lifecycle retired the raster
     only: {language: en, text_size: L}
@@ -66,6 +68,7 @@ transitions:
     name: Play the ordinary Live pair
     do:
       - {tap: {role: button, id: {prefix: playOrdinaryLive-}}}
+      - {wait: {role: button, id: cancelOrdinaryLiveRead, hittable: true}}
       - wait: {role: button, id: cancelOrdinaryLiveRead}
         expect: [{role: button, id: cancelOrdinaryLiveRead, enabled: true}]
   - from: reading

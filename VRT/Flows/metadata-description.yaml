@@ -57,10 +57,15 @@ transitions:
     do:
       - {tap: {role: button, label: 説明}}
       - {wait: {role: button, label: 説明, selected: true}}
-      - {wait: {role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}}
+      - {wait: {role: staticText, id: metadataDescriptionScope, hittable: true}}
+      - wait: {role: staticText, id: metadataDescriptionScope}
+        expect: [{role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}]
       - {type: {role: textView, id: metadataDescription}, text: generated caption}
       - {swipe: down, on: {role: staticText, label: {contains: 原本ファイルのEXIF}}}
-      - {wait: {role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}}
+      - {wait: {role: keyboard}, present: false}
+      - {wait: {role: staticText, id: metadataDescriptionScope, hittable: true}}
+      - wait: {role: staticText, id: metadataDescriptionScope}
+        expect: [{role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}]
       - {wait: {role: button, id: saveMetadata, hittable: true}}
       - {tap: {role: button, id: saveMetadata}}
       - wait: {role: staticText, id: metadataPersistedDescription, label: generated caption}

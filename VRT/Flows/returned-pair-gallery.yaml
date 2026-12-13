@@ -23,6 +23,8 @@ states:
         - {role: image, id: ordinaryLivePairThumbnail}
         - {role: staticText, id: returnedPairPixels, label: {contains: preview}}
         - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}
+      none:
+        - {role: staticText, id: returnedPairNativeEvidence, label: {contains: appleDecoded=true}}
   apple-source:
     title: Viewer showing the selected Apple copy
     only: {language: ja, text_size: AX3}

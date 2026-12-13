@@ -46,7 +46,8 @@ transitions:
       - {wait: {role: navigationBar, id: 非表示変更と再表示案内}}
       - {wait: {role: button, id: {prefix: appleVisibilityInspect-}}}
       - {tap: {role: button, id: {prefix: appleVisibilityInspect-}}}
-      - wait: {role: staticText, id: {prefix: appleVisibilityHandoff-}}
+      - {wait: {role: button, id: {prefix: appleVisibilityUnhide-}, hittable: true}}
+      - wait: {role: button, id: {prefix: appleVisibilityUnhide-}}
         expect:
           - {role: staticText, label: {contains: Apple Photos で認証}}
           - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: false}

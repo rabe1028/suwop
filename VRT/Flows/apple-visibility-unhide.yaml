@@ -24,6 +24,7 @@ states:
       none:
         - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: true}
         - {role: staticText, label: 再表示しました。}
+        - {role: button, label: Apple Photos で非表示}
     forbid:
       - {role: staticText, label: {contains: PRIVATE-PRODUCT}}
   inspected:
@@ -35,8 +36,11 @@ states:
         - {role: staticText, id: {prefix: appleVisibilityOutcome-},
            label: {contains: 変更結果を確認できません}}
         - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: true, hittable: true}
+      none:
+        - {role: staticText, label: 再表示しました。}
+        - {role: button, label: Apple Photos で非表示}
   unhidden:
-    title: Both records kept after the new unhide operation
+    title: History after a successful unhide operation
     only: {language: en, text_size: L}
     identify:
       all:
@@ -46,6 +50,7 @@ states:
         - {role: staticText, id: {prefix: appleVisibilityOutcome-}, label: 再表示しました。}
       none:
         - {role: button, label: Apple Photos で再表示}
+        - {role: button, label: Apple Photos で非表示}
         - {role: button, id: hideSelectedApplePhotos}
 transitions:
   - from: gallery

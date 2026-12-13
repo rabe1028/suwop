@@ -3,6 +3,7 @@
   "seconds": {
     "SuwopVRTUI/AppleTrashUITests/testPendingVisibilityActionIsReachableAtAccessibilityTextSize": 13,
     "SuwopVRTUI/AppleVisibilityActionsUITests/testHideConfirmationCancellationKeepsPhotoAndCreatesNoHistory": 37,
+    "SuwopVRTUI/AppleVisibilityActionsUITests/testUnknownHistoryAllowsExplicitInspectionAndNewUnhideOperation": 16,
     "SuwopVRTUI/AppleVisibilityUITests/testOpenMetadataSheetClosesAfterItsAppleSourceIsExcluded": 3,
     "SuwopVRTUI/EditCopyUITests/testExcludeCategoriesAndCopyOnlyGeometry": 6,
     "SuwopVRTUI/EditorUITests/testSliderUndoRedoFilterAndConfirmedDraft": 6,
@@ -25,6 +26,7 @@
     "SuwopVRTUI/LivePlacementHistoryUITests/testAX3HistoryAndOrdinaryActionsRemainReachable": 15,
     "SuwopVRTUI/LivePlacementHistoryUITests/testOutsidePINCanExplicitlyStopRead": 2,
     "SuwopVRTUI/MetadataParityUITests/testDSTGapIsRefusedAndGeneratedPlaceCanBeSaved": 60,
+    "SuwopVRTUI/MetadataParityUITests/testDescriptionLocalUndoAndRestart": 14,
     "SuwopVRTUI/OrdinarySelectedUITests/testLargeTextReadOnlyOriginalKeepsPreviewAndCloseReachable": 4,
     "SuwopVRTUI/OrdinarySelectedUITests/testReadOnlyOriginalRendersWithoutGrantingOperations": 3,
     "SuwopVRTUI/OrganizationUITests/testAX3ActualOrganizationNavigationAndRevocation": 32,
