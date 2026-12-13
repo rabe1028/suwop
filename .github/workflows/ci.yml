@@ -360,9 +360,6 @@ jobs:
           rust-cache-key: ${{ runner.os }}-${{ runner.arch }}-simulator-apple-products
           apple-compiler-cache: 'true'
           mise-tools: uv xcodegen
-      - name: Expand the Flow shard matrix
-        id: flow-matrix
-        run: uv run --no-project python -B -m scripts.vrt.flowreview_ci matrix
       - name: Configure Swift cache
         id: swift-cache
         shell: bash
@@ -394,6 +391,12 @@ jobs:
           SUWOP_DEFER_PHOTOKIT: '1'
           SUWOP_SIMULATOR_RUST_REUSE: '1'
         run: make simulator-products
+      - name: Prepare the Flow plans and shard matrix
+        id: flow-matrix
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          uv run --no-project python -B -m scripts.vrt.flowreview_ci matrix \
+            --plans DerivedData/SimulatorProducts/current/flow-plans
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
         run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C DerivedData/SimulatorProducts/current .
@@ -552,7 +555,11 @@ jobs:
           mkdir -p "$SUWOP_SIMULATOR_PRODUCTS"
           tar -xzf "$RUNNER_TEMP/simulator-products.tgz" -C "$SUWOP_SIMULATOR_PRODUCTS"
       - name: Capture head from the test build
+        env:
+          SUWOP_FLOWREVIEW_PLAN_KEY: ${{ matrix.plan_key }}
         run: |
+          : "${SUWOP_FLOWREVIEW_PLAN_KEY:?Missing precomputed Flow plan key}"
+          export SUWOP_FLOWREVIEW_PLANS="$SUWOP_SIMULATOR_PRODUCTS/flow-plans"
           bash scripts/vrt/flowreview-capture.sh . VRT/Flows '' "$PROFILE" \
             "$FLOW_TRACES/$PROFILE/$SHARD" "$SHARD" "$SHARD_COUNT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
