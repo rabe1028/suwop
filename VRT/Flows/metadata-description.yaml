@@ -61,6 +61,7 @@ transitions:
       - wait: {role: staticText, id: metadataDescriptionScope}
         expect: [{role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}]
       - {type: {role: textView, id: metadataDescription}, text: generated caption}
+      - {wait: {role: keyboard}}
       - {swipe: down, on: {role: staticText, label: {contains: 原本ファイルのEXIF}}}
       - {wait: {role: keyboard}, present: false}
       - {wait: {role: staticText, id: metadataDescriptionScope, hittable: true}}
