@@ -257,6 +257,8 @@ During the base capture suspension, `iOS test build` computes one plan per profi
 
 `make check` now caps shards at 37 planned arrivals. In dispatch run 48958766787, the slowest head job took 573 s, including 35 s of planning and 349 s to capture 24 arrivals. Removing the planning phase leaves `573 − 349 − 35 = 189 s` of fixed work. At the measured capture rate, the cap projects `189 + 37 × (349 ÷ 24) ≈ 727 s`, about 53 s below 13 minutes and 173 s below 15 minutes. The smallest accepted split is two English shards with 36 and 37 arrivals, two Japanese shards with 29 and 26, and one AX3 Japanese shard with 20.
 
+Dispatch run 48972035302 measured this split. The slowest job, English 1/2 with 36 arrivals, took 607 s: under 1 s to load its plan, 100 s to prepare the simulator and 423 s to capture. The five Flow jobs took 2,130 s together, against 2,784 s for the seven jobs of run 48958766787. Capture cost per arrival ranged from 7.2 s to 11.8 s across shards, because shards differ in how many of their arrivals are launches. The margin therefore rests on these two runs, not on a per-arrival constant.
+
 | Contract | Test | Local revert |
 | --- | --- | --- |
 | Whole paths balance by arrivals and retain plan order. | `splits_whole_paths_by_arrivals_in_stable_plan_order` | Skip longest-first sorting or always assign to the first shard |
