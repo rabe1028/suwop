@@ -184,9 +184,29 @@ class FlowReviewWorkflowTest(TestCase):
         for build_tool in ("rust-cache-key", "apple-compiler-cache", "xcodegen"):
             self.assertNotIn(build_tool, shard)
 
-    def test_base_products_are_retained_for_the_rerun_window(self):
-        build = job("flow-base-build").split("id: retain-products\n", 1)[1]
-        self.assertIn("          retention-days: 30\n", build)
+    def test_base_build_artifacts_expire_with_the_review_inputs(self):
+        def retention(job_name, after):
+            body = job(job_name).split(after, 1)[1]
+            return re.search(r"retention-days: (\d+)", body)[1]
+
+        review_inputs = {
+            retention("flow-head-merge", "name: flow-head\n"),
+            retention("flow-base-plan", "name: flow-base-restored\n"),
+            retention("flow-base", "name: flow-base-capture-"),
+            retention("flow-review", "name: flow-review\n"),
+        }
+        self.assertEqual(len(review_inputs), 1)
+        self.assertEqual(retention("flow-base-build", "id: retain-products\n"), *review_inputs)
+        self.assertEqual(retention("ios-test-build", "id: retain-flow-plans\n"), *review_inputs)
+
+    def test_review_survives_a_base_build_that_uploaded_no_shards(self):
+        review = job("flow-review")
+        self.assertIn(
+            "      - name: Download newly captured base traces\n"
+            "        if: needs.flow-base-plan.outputs.missing != '[]'\n"
+            "        continue-on-error: true\n",
+            review,
+        )
 
     def test_base_products_download_failure_explains_which_job_to_rerun(self):
         shard = job("flow-base")
@@ -208,7 +228,7 @@ class FlowReviewWorkflowTest(TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("::error::", result.stdout)
-        self.assertIn("Re-run Flow base build and its dependents.", result.stdout)
+        self.assertIn("Re-run Flow base build and its dependents", result.stdout)
 
     def test_base_shard_matrix_and_plans_both_come_from_ios_test_build(self):
         build, shard = job("ios-test-build"), job("flow-base")
@@ -222,7 +242,7 @@ class FlowReviewWorkflowTest(TestCase):
         self.assertRegex(
             build,
             r"path: DerivedData/SimulatorProducts/current/flow-plans/\n"
-            r"          if-no-files-found: error\n          retention-days: 30",
+            r"          if-no-files-found: error\n          retention-days: 14",
         )
         self.assertIn("include: ${{ fromJSON(needs.ios-test-build.outputs.flow-shards) }}", shard)
         self.assertIn(
