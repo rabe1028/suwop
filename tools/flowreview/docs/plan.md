@@ -525,8 +525,8 @@ The migration's batches have landed, so the Flow lanes return to app-scope pull 
 
 The migration moved 34 tests and removed 395 s of recorded UI test time. The Flow lanes grew from 45 to 196 planned arrivals, and the dispatch used about 22% more macOS runner time than the cited push. Skipped jobs count as zero. The two runs differ in event and commit, so read the difference as an estimate for an app-scope run, not a budget. `VRT + PhotoKit` took 1,069 s and `Apple verify` 943 s in the same run; both run outside this change.
 
-- [ ] Hosted: this pull request's own run captures head in every Flow shard, and the VRT gate requires them.
-- [ ] Hosted: the first push to main after this change saves base in `Flow base save`.
+- [x] Hosted: this pull request's own run captures head in every Flow shard, and the VRT gate requires them. Pull request run 49082248302 for #287 passed all seven Flow shards, the slowest in 424 s, then `Flow head merge`. The VRT gate ran and passed its three Flow steps on the `pull_request` event.
+- [x] Hosted: the first push to main after this change saves base in `Flow base save`. Push run 49084971982 at `ac1bdc67` passed all seven Flow shards, the slowest in 494 s, and `Flow base save` verified the settled set and saved it.
 
 ## PR 21. Build base products once
 
