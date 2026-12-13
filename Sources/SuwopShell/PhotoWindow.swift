@@ -25,6 +25,7 @@ import Observation
     private let measured: @MainActor (Double) -> Void
     @ObservationIgnored private var after: Cursor?
     @ObservationIgnored private var visible: [Int] = []
+    @ObservationIgnored private var warming: [Page: [PreviewRef]] = [:]
     @ObservationIgnored private var fetching = Set<Page>()
     @ObservationIgnored private var wanted: [Page] = []
     @ObservationIgnored private var generation = 0
@@ -202,7 +203,11 @@ import Observation
     }
 
     private func schedule() {
-        guard let first = visible.first, let last = visible.last else { return }
+        updatePrecache()
+        guard let first = visible.first, let last = visible.last else {
+            wanted = []
+            return
+        }
         approach(last)
         var next: [Page] = []
         for row in visible + [last + 1, last + 64, first - 1, first - 64] {
@@ -251,7 +256,7 @@ import Observation
                     remove(victim)
                 }
                 pages[key] = page.tiles
-                precache(page.tiles.map(\.preview), true)
+                updatePrecache()
             }
             pump()
         } catch {
@@ -275,9 +280,43 @@ import Observation
         abs(key.band + key.offset / width - (visible.first ?? 0))
     }
 
+    /// Keep the metadata page cache independent of native image demand.
+    /// Reuse overlapping 32-tile blocks as the viewport moves.
+    private func updatePrecache() {
+        var needed = Set<Page>()
+        if let first = visible.first, let last = visible.last {
+            for row in visible + [first - 1, last + 1, last + 2] {
+                guard let band = band(at: row), row > band.id else { continue }
+                let start = (row - band.id - 1) * width
+                let end = min(start + width, Int(band.section.count))
+                for offset in stride(from: start / 32 * 32, to: end, by: 32) {
+                    needed.insert(Page(band: band.id, offset: offset))
+                }
+            }
+        }
+        for block in Array(warming.keys) where !needed.contains(block) {
+            release(block)
+        }
+        for block in needed where warming[block] == nil {
+            let page = Page(band: block.band, offset: block.offset / 256 * 256)
+            guard let tiles = pages[page] else { continue }
+            let refs = tiles.dropFirst(block.offset - page.offset).prefix(32).map(\.preview)
+            guard !refs.isEmpty else { continue }
+            warming[block] = refs
+            precache(refs, true)
+        }
+    }
+
+    private func release(_ block: Page) {
+        if let refs = warming.removeValue(forKey: block) {
+            precache(refs, false)
+        }
+    }
+
     private func remove(_ key: Page) {
-        if let tiles = pages.removeValue(forKey: key) {
-            precache(tiles.map(\.preview), false)
+        pages[key] = nil
+        for block in Array(warming.keys) where block.band == key.band && block.offset / 256 == key.offset / 256 {
+            release(block)
         }
     }
 
@@ -328,7 +367,6 @@ import Observation
             let patched = old.map { updates[$0.id] ?? $0 }
             remove(key)
             pages[key] = patched
-            precache(patched.map(\.preview), true)
         }
         layout?.seq = change.seq
         rowsApplied += 1

@@ -91,9 +91,19 @@ extension LibraryModel {
     }
 
     func makeWindow(_ request: GalleryLayout, reader: LibraryQuery) -> PhotoWindow {
-        let window = PhotoWindow(query: reader, request: request, preloadFirstRow: false) { [weak self] refs, start in
-            self?.precache(refs, start: start)
-        }
+        let window = PhotoWindow(
+            query: reader,
+            request: request,
+            preloadFirstRow: false,
+            precache: { [weak self] refs, start in
+                self?.precache(refs, start: start)
+            },
+            measured: { milliseconds in
+                let seconds = milliseconds / 1000
+                let start = ProcessInfo.processInfo.systemUptime - seconds
+                PerformanceTrace.measured(.galleryPage, start: start, duration: seconds)
+            }
+        )
         registry.register(window)
         return window
     }

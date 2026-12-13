@@ -141,7 +141,13 @@ def measurement(app, trace):
         metrics["gallery_page_p95_ms"] = pages[math.ceil(0.95 * len(pages)) - 1]
         metrics["layout_sections_ms"] = (times["sections"] - times["layoutStart"]) * 1000
         components["galleryPage"] = max(pages)
-    elif scenario != "S2":
+    elif scenario == "S2":
+        page = phases.get("galleryPage")
+        if not page:
+            raise ValueError("Missing gallery page timings while scrolling")
+        metrics["gallery_page_p95_ms"] = page["p95_ms"]
+        components["galleryPage"] = page["max_ms"]
+    else:
         if not commits or any(not math.isfinite(ms) or ms < 0 for ms in commits):
             raise ValueError("Missing or invalid FULL commit timing")
         metrics["full_commit_ms"] = commits[-1]

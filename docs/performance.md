@@ -82,6 +82,11 @@ The self-driven generated catalog run (`bash scripts/perf/gallery-performance.sh
 It checks the persisted synthetic token on S1, S2 and S4 and rejects a full
 rescan. An imported benchmark store must have the matching generated token.
 This measures the Rust path and provides no evidence about PhotoKit history.
+S2 measures end-to-end page queries during the scroll, including the wait
+to resume on the main actor. The ungrouped grid creates only rows around
+the viewport, using the known tile size to represent offscreen space.
+Variable-height date groups keep scroll targets. Native image look-ahead
+uses 32-tile blocks around the viewport within the cached metadata pages.
 The UI benchmark below uses the default full-scan path.
 
 ## Generated native Gallery benchmark

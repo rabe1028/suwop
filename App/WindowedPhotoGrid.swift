@@ -133,6 +133,7 @@
         var beginSelection: (() -> Void)?
         let tap: (PhotoTile) -> Void
         @State private var current = 0
+        @State private var position = ScrollPosition(edge: .top)
         #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
             @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
         #endif
@@ -143,14 +144,21 @@
                 let edge = max(1, (geometry.size.width + 2) / CGFloat(count) - 2)
                 ScrollViewReader { reader in
                     ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(0 ..< window.rowCount, id: \.self) { row in
-                                line(row, edge: edge).id(row)
-                            }
-                        }.scrollTargetLayout()
+                        if window.grouping == .all {
+                            uniformRows(edge: edge, height: geometry.size.height)
+                        } else {
+                            LazyVStack(spacing: 2) {
+                                ForEach(0 ..< window.rowCount, id: \.self) { row in
+                                    line(row, edge: edge).id(row)
+                                }
+                            }.scrollTargetLayout()
+                        }
                     }
+                    .scrollPosition($position)
                     .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { rows in
-                        window.show(rows)
+                        if window.grouping != .all {
+                            window.show(rows)
+                        }
                     }
                     .onScrollGeometryChange(for: Int.self) { max(0, Int($0.visibleRect.minY / (edge + 2)))
                     } action: { _, row in
@@ -164,10 +172,12 @@
                             let row = await window.row(for: cursor)
                             guard window === model.gallery, model.galleryReturn?.id == cursor.id else { return }
                             if let row {
-                                reader.scrollTo(
-                                    row,
-                                    anchor: .center
-                                )
+                                if window.grouping == .all {
+                                    let top = CGFloat(row - 1) * (edge + 2)
+                                    position.scrollTo(y: max(0, top - (geometry.size.height - edge) / 2))
+                                } else {
+                                    reader.scrollTo(row, anchor: .center)
+                                }
                             }
                             model.galleryReturn = nil
                         }
@@ -182,7 +192,13 @@
                             Slider(
                                 value: Binding(
                                     get: { Double(min(current, window.rowCount - 1)) },
-                                    set: { reader.scrollTo(Int($0), anchor: .top) }
+                                    set: { value in
+                                        if window.grouping == .all {
+                                            position.scrollTo(y: value.rounded(.down) * (edge + 2))
+                                        } else {
+                                            reader.scrollTo(Int(value), anchor: .top)
+                                        }
+                                    }
                                 ),
                                 in: 0 ... Double(max(
                                     1,
@@ -201,6 +217,29 @@
                         }
                     }
                 }
+            }
+        }
+
+        /// Row zero is an empty section header in the ungrouped grid. Represent
+        /// the remaining offscreen rows with space, without a scroll target per row.
+        private func uniformRows(edge: CGFloat, height: CGFloat) -> some View {
+            let stride = edge + 2
+            let total = max(0, window.rowCount - 1)
+            let capacity = max(1, Int((height / stride).rounded(.up)))
+            let first = min(current, max(0, total - capacity))
+            let end = min(total, first + capacity + 1)
+            let visible = (first + 1) ..< (end + 1)
+            return VStack(spacing: 0) {
+                Color.clear.frame(height: CGFloat(first) * stride)
+                VStack(spacing: 2) {
+                    ForEach(visible, id: \.self) { row in
+                        line(row, edge: edge)
+                    }
+                }
+                Color.clear.frame(height: CGFloat(total - end) * stride)
+            }
+            .onChange(of: visible, initial: true) { _, rows in
+                window.show(Array(rows))
             }
         }
 

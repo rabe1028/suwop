@@ -125,6 +125,19 @@ class GalleryMeasurementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 performance_report.measurement(self.app | change, self.trace)
 
+    def test_scroll_requires_gallery_page_timings_during_the_scroll(self):
+        self.app.update(scenario="S2", setup=self.app["counters"])
+        marks = self.app["marks"]
+        marks.update(scrollStart=marks["settled"], scrollEnd=marks["end"])
+        events = self.trace["traceEvents"]
+        events.append(dict(name="mainActorDelay", ts=7.1e6, dur=1000, pid=7, ph="X"))
+        events.append(dict(name="galleryPage", ts=3e6, dur=12000, pid=7, ph="X"))
+        with self.assertRaisesRegex(ValueError, "gallery page"):
+            performance_report.measurement(self.app, self.trace)
+        events.append(dict(name="galleryPage", ts=7.5e6, dur=8000, pid=7, ph="X"))
+        metrics = performance_report.measurement(self.app, self.trace)["metrics"]
+        self.assertEqual(metrics["gallery_page_p95_ms"], 8)
+
     def test_only_delays_before_first_tiles_count_for_startup(self):
         row = performance_report.measurement(self.app, self.trace)
         self.assertEqual(row["limiter"], "snapshotDecode")

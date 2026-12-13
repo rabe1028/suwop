@@ -8,7 +8,7 @@ import SuwopShell
     enum Phase: String {
         case http, nativeEffect, resolve, snapshot, publish, refresh, mainActorDelay, previewImage, thumbnail
         case previewRequest, thumbnailRequest, imageAuthority, snapshotRuntime, snapshotBridge, snapshotDecode
-        case snapshotPrepare
+        case snapshotPrepare, galleryPage
         #if SUWOP_GALLERY_PERFORMANCE
             case displayCallbackInterval, galleryPerformanceEnd
         #endif

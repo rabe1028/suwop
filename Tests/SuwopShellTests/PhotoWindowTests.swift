@@ -115,6 +115,42 @@ private actor WindowSource: WindowReading {
         #expect(precached)
     }
 
+    @Test func thumbnailDemandFollowsVisibleRowsEvenWhenOldPagesStayCached() async throws {
+        var active = Set<String>()
+        var peak = 0
+        let window = PhotoWindow(
+            query: WindowSource(stale: false),
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "", sort: .newest)),
+            preloadFirstRow: false,
+            precache: { refs, start in
+                let ids = refs.map(\.cacheId)
+                if start {
+                    active.formUnion(ids)
+                    peak = max(peak, active.count)
+                } else {
+                    active.subtract(ids)
+                }
+            }
+        )
+        await window.reload()
+        window.show([64, 65])
+        _ = try await loaded(window, row: 64)
+        _ = try await loaded(window, row: 65)
+        #expect(active.isSuperset(of: ["252", "256"]))
+        window.show([1025])
+        _ = try await loaded(window, row: 1025)
+        #expect(active.contains("4096"))
+        #expect(!active.contains("252"))
+        #expect(window.tile(row: 64, column: 0) != nil)
+        #expect(peak <= 64)
+        window.show([])
+        #expect(active.isEmpty)
+        window.show([1025])
+        #expect(active.contains("4096"))
+        window.close()
+        #expect(active.isEmpty)
+    }
+
     @Test func registryRoutesEachDeltaToItsWindow() async throws {
         let registry = WindowRegistry()
         let windows = ["unchanged", "rows", "layout"].map { text in
