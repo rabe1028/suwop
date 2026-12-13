@@ -41,6 +41,7 @@ RUNNER = (
     "tools/flowreview/src/",
     "tools/flowreview/tests/",
     "tools/flowreview/viewer/",
+    "scripts/vrt/flowreview-base.sh",
     "scripts/vrt/flowreview-capture.sh",
     "scripts/vrt/flowreview_ci.py",
     "scripts/vrt/flowreview_inputs.py",

@@ -253,7 +253,7 @@ The runner hashes the full version 1 plan and takes a separate list of path IDs.
 
 The original cap of 25 planned arrivals covered a base cache miss. On run 48896135970 the AX3 Japanese base shard built from source and took 624 s for 15 arrivals. Its head shard captured the same 15 arrivals in 213 s, leaving an estimated 411 s outside arrivals and 14.2 s per arrival.
 
-During the base capture suspension, `iOS test build` computes one plan per profile and the path selection for each shard on dispatch. The shard checks the downloaded plan and path selection against a matrix key that binds them to the checkout, Flow inputs, profile, shard index and count. Local captures can still plan on demand.
+During the base capture suspension, `iOS test build` started computing one plan per profile and the path selection for each head shard on dispatch. PR 21 reuses those files on both sides. The shard checks the downloaded plan and path selection against a matrix key that binds them to the checkout, Flow inputs, profile, shard index and count. Local captures can still plan on demand.
 
 `make check` now caps shards at 37 planned arrivals. In dispatch run 48958766787, the slowest head job took 573 s, including 35 s of planning and 349 s to capture 24 arrivals. Removing the planning phase leaves `573 − 349 − 35 = 189 s` of fixed work. At the measured capture rate, the cap projects `189 + 37 × (349 ÷ 24) ≈ 727 s`, about 53 s below 13 minutes and 173 s below 15 minutes. The smallest accepted split is two English shards with 36 and 37 arrivals, two Japanese shards with 29 and 26, and one AX3 Japanese shard with 20.
 
@@ -514,7 +514,7 @@ Eight historical controls removed one predicate at a time, on mutated products a
 
 ## PR 20. Flow lanes back on pull requests and main
 
-The migration's batches have landed, so the Flow lanes return to app-scope pull requests and pushes to main, and the VRT gate requires their shards and merge on every event. Pushes to main save settled head traces as base again. Base planning, base capture and review stay suspended until #270 builds base products once: a cache-miss base shard at the 37-arrival cap projects 936 s, past its 15-minute timeout.
+The migration's batches have landed, so the Flow lanes return to app-scope pull requests and pushes to main, and the VRT gate requires their shards and merge on every event. Pushes to main save settled head traces as base again. This change left base planning, base capture and review suspended. A cache-miss shard building from source projected 936 s at 37 arrivals, beyond its 15-minute timeout. PR 21 lifts that suspension by building base products once.
 
 | macOS runner time | Before the migration: push to main, run 48890117809 at `1dfb2bb3` | After: dispatch, run 49077502018 at `cc68b3ea` |
 | --- | --- | --- |
@@ -525,5 +525,26 @@ The migration's batches have landed, so the Flow lanes return to app-scope pull 
 
 The migration moved 34 tests and removed 395 s of recorded UI test time. The Flow lanes grew from 45 to 196 planned arrivals, and the dispatch used about 22% more macOS runner time than the cited push. Skipped jobs count as zero. The two runs differ in event and commit, so read the difference as an estimate for an app-scope run, not a budget. `VRT + PhotoKit` took 1,069 s and `Apple verify` 943 s in the same run; both run outside this change.
 
-- [ ] Hosted: this pull request's own run captures head in every Flow shard, and the VRT gate requires them.
-- [ ] Hosted: the first push to main after this change saves base in `Flow base save`.
+- [x] Hosted: this pull request's own run captures head in every Flow shard, and the VRT gate requires them. Pull request run 49082248302 for #287 passed all seven Flow shards, the slowest in 424 s, then `Flow head merge`. The VRT gate ran and passed its three Flow steps on the `pull_request` event.
+- [x] Hosted: the first push to main after this change saves base in `Flow base save`. Push run 49084971982 at `ac1bdc67` passed all seven Flow shards, the slowest in 494 s, and `Flow base save` verified the settled set and saved it.
+
+## PR 21. Build base products once
+
+`Flow base plan` runs again on same-repository app-scope pull requests. Unchanged app inputs and valid cache hits skip base build and capture. On a miss, `Flow base build` checks out the merge's first parent and runs base's `make simulator-products` with head's runner and UI tests overlaid. It uses the Rust and compiler caches and Cargo settings from `iOS test build`. The build wrapper forwards cancellation to the build group and shields checkout restoration from HUP, INT and TERM.
+
+Each base shard downloads the producer's simulator tarball by ID and verifies the manifest against the base checkout with the same overlay installed. It runs the prebuilt capture path. The base product and plan artifacts are kept for 14 days, as long as the merged head, restored base, base capture and review artifacts they feed. A failed products or plans download tells the operator which job to rerun with its dependents, or every job once the run is 14 days old. If no base shard uploads, review still runs, reports the missing pair and publishes the head traces. A failed build without products skips base capture. The VRT gate still depends on the head lanes, and main pushes still save settled head traces through `Flow base save`.
+
+The base planner decides whether a complete set is missing. Both capture matrices and path selections come from the existing head plan preparation, using `VRT/flow-shards.json` as the one count per profile. The base shards fetch the head build's small, separately retained plan artifact by ID and verify the same `plan_key` used by head. The migration splits are unchanged: default English 4, default Japanese 2, AX3 Japanese 1.
+
+| Run and lane | Measured at the recorded arrival count | Projection at 37 arrivals |
+| --- | --- | --- |
+| 49077502018, slowest head, default English 1/4 | 558 s total, 382 s capture, 30 arrivals | `(558 − 382) + 37 × (382 ÷ 30) ≈ 647 s` |
+| 48896135970, AX3 Japanese, source base and corresponding head | 624 s base total with 73 s Rust and 364 s build/capture. Head captured 15 arrivals in 213 s. | Prebuilt base: `(624 − 73 − 364) + 37 × (213 ÷ 15) + 5.4 ≈ 718 s` |
+| 48902992134, AX3 Japanese, source base and corresponding prebuilt head | 738 s base total with 90 s Rust and 390 s build/capture. Head took 414 s total, including 216 s capture for 15 arrivals. | Prebuilt base: `(738 − 90 − 390) + 37 × (216 ÷ 15) + 5.4 ≈ 796 s` |
+
+The AX3 projections keep the old base's measured time outside Rust and build/capture, substitute the observed head capture rate, and add 5.4 s for a comparable simulator artifact download measured on English 1/4 in run 49077502018. They retain old setup costs. The actual base artifact transfer, extraction and separate plan download have yet to be measured. The highest projection leaves about 104 s before 900 s, so the cap stays at 37. At #270's earlier cap of 25, the slower source base projected `738 + (25 − 15) × 14.4 = 882 s`. The same run projected 558 s for prebuilt head and 618 s for prebuilt base before artifact transfer and setup savings. Those figures are historical projections.
+
+- [x] Local tests cover the base planning condition, optional producer, producer artifact IDs, rerun retention and download error, shared plan selection, prebuilt base capture and manifest rejection for foreign and stale products.
+- [x] Standalone wrapper tests cover a failing build, signal forwarding to the build group, and checkout restoration interrupted by HUP, INT and TERM.
+- [ ] Hosted: exercise a miss, a hit, a shard-only rerun, and a push to main. Verify the expected producer and shard jobs, review pairing, base save, and the independent VRT gate.
+- [ ] Hosted: record the base build, download, unpack and capture times, the slowest prebuilt head and base totals and arrival counts, and the review critical path including queue time. Confirm each Flow job stays under 15 minutes.
