@@ -81,17 +81,18 @@ import SuwopShell
         events.append(TraceEvent(name: phase.rawValue, ts: start * 1_000_000, dur: duration * 1_000_000))
     }
 
-    static func startMonitoring() {
+    static func startMonitoring(intervalMS: Int = 250) {
         guard monitor == nil else { return }
         monitor = Task {
             var ticks = 0
             while !Task.isCancelled {
-                let expected = ProcessInfo.processInfo.systemUptime + 0.25
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                let expected = ProcessInfo.processInfo.systemUptime + Double(intervalMS) / 1000
+                do { try await Task.sleep(for: .milliseconds(intervalMS)) } catch { return }
                 let delay = max(0, ProcessInfo.processInfo.systemUptime - expected)
                 record(.mainActorDelay, start: expected, duration: delay)
                 ticks += 1
-                if ticks % 40 == 0 {
+                if ticks * intervalMS >= 10000 {
+                    ticks = 0
                     export()
                 }
             }

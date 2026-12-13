@@ -42,6 +42,8 @@ the view; `publish` measures the latter. Compare these nested intervals to locat
 waiting versus processing. `snapshotBridge` covers the synchronous Rust call and
 FFI output copy (including the Rust registry lock wait); `snapshotDecode` covers typed Swift JSON decoding. Both use the
 same monotonic clock as `snapshotRuntime`, without exporting catalog contents.
+`snapshotPrepare` measures the wait for window refreshes and summary queries
+after publication.
 Trace exports are written in capture order. Use
 `--max-snapshot-runtime-p95-ms` for a scenario-specific full snapshot latency gate;
 a fast component alone cannot satisfy it.
@@ -75,6 +77,13 @@ Measure the `apple-history` feature separately. An unchanged-token launch
 must avoid `AppleScanOpen`. A simulator pass does not establish S1, S8 or S9
 on the target phone or Mac. Retain five runs per scenario and report the spread.
 
+The self-driven generated catalog run (`bash scripts/perf/gallery-performance.sh
+--runs 1 10000`) opts into `apple-history` for the benchmark executable only.
+It checks the persisted synthetic token on S1, S2 and S4 and rejects a full
+rescan. An imported benchmark store must have the matching generated token.
+This measures the Rust path and provides no evidence about PhotoKit history.
+The UI benchmark below uses the default full-scan path.
+
 ## Generated native Gallery benchmark
 
 From a Suwop checkout with the pinned tools, Xcode and Simulator runtime in
@@ -96,12 +105,13 @@ in a fresh process on the same Simulator. Run it without competing
 builds or Simulator tests for results intended for comparison.
 
 The app generates distinct Apple-provider records with fixed capture dates
-and prepares 32-record Limited and full native scan replies. The fixture
+and streams a full scan with 32 records initially and up to 256 per page. The fixture
 generates two in-memory rasters. It feeds those replies through the existing
 native effect seams into the real `RustRuntime`, `LibraryModel`, and
-`GalleryView`. PhotoKit, Immich, credentials, network, and on-disk catalog
-persistence are outside this scenario. Catalog persistence is acknowledged in
-memory. Swift image preparation and app-owned cache limits are active.
+`GalleryView`. PhotoKit, Immich, credentials and network are outside this
+scenario. The app writes to a dedicated on-disk SQLite catalog. Every page
+commits and updates the progress count. The grid refreshes after the first
+page, whenever the visible inventory roughly doubles and at completion. Swift image preparation and app-owned cache limits are active.
 The shared synthetic raster per image size makes pixel verification
 reproducible and limits the workload represented by the image pipeline.
 

@@ -121,9 +121,15 @@ final class GalleryPerformanceUITests: XCTestCase {
         // Record only after the compositor screenshot contains the expected image color.
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while ProcessInfo.processInfo.systemUptime < deadline {
-            if element.exists, element.isHittable {
+            // During a page replacement XCTest can find the button before it has
+            // an activation point. Check actual pixels here and hit-test the settled grid.
+            if element.exists {
                 let screen = app.frame
                 let frame = element.frame.intersection(screen)
+                guard !frame.isEmpty else {
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+                    continue
+                }
                 let screenshot = app.screenshot()
                 let observed = ProcessInfo.processInfo.systemUptime
                 if let image = screenshot.image.cgImage, rasterMatches(image, color, frame: frame, screen: screen) {

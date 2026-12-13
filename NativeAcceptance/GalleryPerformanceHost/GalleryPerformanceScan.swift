@@ -4,6 +4,10 @@ import UIKit
 /// Generated values only. Generate one page at a time, like the native provider.
 struct GalleryPerformanceScan: Sendable {
     static let scope = "gallery-performance"
+    static func token(_ count: Int) -> String {
+        "generated-v1-\(count)"
+    }
+
     let count: Int
     private var offset = 0
 
@@ -32,6 +36,7 @@ struct GalleryPerformanceScan: Sendable {
             guard case var .object(fields) = try JSONValue.from(page) else { throw CancellationError() }
             if end < count {
                 fields["scan"] = .string("generated")
+                fields["token"] = .string(Self.token(count))
             }
             return .object(fields)
         }

@@ -397,7 +397,9 @@ extension LibraryModel {
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
         try await publish(runtime.snapshot())
+        let preparation = PerformanceTrace.begin(.snapshotPrepare)
         await refreshReads?.value
+        PerformanceTrace.end(preparation)
         effectViewVersion = version
     }
 

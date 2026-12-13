@@ -84,6 +84,8 @@ extension LibraryModel {
     }
 
     private func ordinaryImage(_ key: AssetKey, id: NSString, preview: Bool) async throws -> PlatformImage {
+        let span = PerformanceTrace.begin(preview ? .previewRequest : .thumbnailRequest)
+        defer { PerformanceTrace.end(span) }
         if (preview ? previews : thumbnails).object(forKey: id) == nil {
             try await (preview ? previewLoads : thumbnailLoads).consume(id) { [weak self] in
                 _ = try await self?.validatedImage(key, id: id, preview: preview, fetch: true)

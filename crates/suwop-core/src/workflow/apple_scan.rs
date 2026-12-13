@@ -17,6 +17,25 @@ struct Batch {
 
 const MAX_CHANGES: u32 = 10_000;
 
+/// Rebuilding the provisional layout visits every visible row. Publish the
+/// first page immediately and grow the interval with the visible collection.
+/// Every page still updates `scan_seen` and the count. Close, failures and
+/// authority changes invalidate the view independently of this schedule.
+#[derive(Default)]
+struct PreviewSchedule {
+    next: usize,
+}
+
+impl PreviewSchedule {
+    fn due(&mut self, count: usize) -> bool {
+        if count < self.next {
+            return false;
+        }
+        self.next = count.saturating_mul(2);
+        true
+    }
+}
+
 pub(super) enum ScanError {
     Superseded,
     Failed(String),
@@ -228,6 +247,7 @@ impl Runtime<'_> {
             done: handle.is_none(),
         });
         let mut count = 0usize;
+        let mut previews = PreviewSchedule::default();
         loop {
             let mut batch = if let Some(first) = first_batch.take() {
                 first
@@ -256,7 +276,7 @@ impl Runtime<'_> {
             if batch.done {
                 break;
             }
-            if !delta {
+            if !delta && previews.due(count) {
                 self.ctx.send_event(Event::AppleScanProgress {
                     generations: Some((self.started_generation, self.started_ordinary_generation)),
                 });
@@ -321,5 +341,26 @@ impl Runtime<'_> {
             })
             .map_err(|_| STORAGE_ERROR)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PreviewSchedule;
+
+    #[test]
+    fn provisional_layout_work_is_linear_even_for_short_pages() {
+        for stride in [1, 47, 256] {
+            let mut schedule = PreviewSchedule::default();
+            assert!(schedule.due(32));
+            let mut visits = 32;
+            for n in (32 + stride..100_000).step_by(stride) {
+                if schedule.due(n) {
+                    visits += n;
+                    assert!(visits < 2 * n);
+                }
+            }
+            assert!(visits >= 50_000);
+        }
     }
 }

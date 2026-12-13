@@ -73,7 +73,7 @@ class GalleryMeasurementTests(unittest.TestCase):
             "initialize",
             "read",
             "refresh",
-            "fullScan",
+            "unchanged",
             "firstTiles",
             "persist",
             "settled",
@@ -144,6 +144,18 @@ class GalleryMeasurementTests(unittest.TestCase):
                 )
         del self.app["marks"]["firstTiles"]
         with self.assertRaisesRegex(ValueError, "firstTiles"):
+            performance_report.measurement(self.app, self.trace)
+
+    def test_warm_catalog_requires_unchanged_token_and_refuses_a_full_scan(self):
+        marks = self.app["marks"]
+        marks["fullScan"] = marks["unchanged"]
+        with self.assertRaisesRegex(ValueError, "full scan"):
+            performance_report.measurement(self.app, self.trace)
+        del marks["unchanged"]
+        self.app["scenario"] = "scan"
+        performance_report.measurement(self.app, self.trace)
+        del marks["persist"]
+        with self.assertRaisesRegex(ValueError, "persist"):
             performance_report.measurement(self.app, self.trace)
 
     def test_favorite_requires_a_commit_after_setup(self):

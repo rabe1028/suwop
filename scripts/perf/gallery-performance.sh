@@ -143,8 +143,14 @@ CORE_BUILD_STARTED=1
 mkdir -p Generated/RustHeaders/CSuwop
 cp Sources/CSuwop/include/{module.modulemap,suwop.h} Generated/RustHeaders/CSuwop/
 SDKROOT="$(xcrun --sdk "$SDK" --show-sdk-path)"
+FEATURES=perf
+# Only the self-driven synthetic benchmark can attest that its generated data is unchanged.
+if [[ "$SELF_DRIVEN" == 1 && "$WINDOWED" == 0 && "$SCHEME" == SuwopGalleryPerformance ]]; then
+    FEATURES=perf,apple-history
+fi
+printf '%s\n' "$FEATURES" > "$ARTIFACTS/features.txt"
 stage rust env SDKROOT="$SDKROOT" IPHONEOS_DEPLOYMENT_TARGET=27.0 cargo build -p suwop-ffi \
-    --features perf --target "$TARGET" --locked --release --offline
+    --features "$FEATURES" --target "$TARGET" --locked --release --offline
 stage package xcodebuild -create-xcframework -library "target/$TARGET/release/libsuwop_ffi.a" \
     -headers Generated/RustHeaders -output "$CORE"
 stage project xcodegen generate

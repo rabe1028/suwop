@@ -120,7 +120,7 @@ import SwiftUI
         }
         report.fixtureEnd = ProcessInfo.processInfo.systemUptime
         report.scenarioStart = ProcessInfo.processInfo.systemUptime
-        PerformanceTrace.startMonitoring()
+        PerformanceTrace.startMonitoring(intervalMS: scenario == "ui" ? 250 : 5)
         display.start()
 
         let library = try makeLibrary(store, rasters)
@@ -131,23 +131,20 @@ import SwiftUI
         library.send(["type": .string("initialize"), "scope": .string(GalleryPerformanceScan.scope)])
         await library.untilSettled()
         guard library.errorMessage == nil else { throw SuwopError("Initialization failed") }
+        report.marks["read"] = try GalleryMark()
         report.marks["refresh"] = try GalleryMark()
-        if scan != nil {
-            library.refresh()
-            await library.untilSettled()
+        library.refresh()
+        await library.untilSettled()
+        if scenario == "scan" {
+            report.marks["persist"] = try GalleryMark()
         }
         for _ in 0 ..< 3000 {
-            if let total = library.gallery?.layout?.total {
-                if report.firstPublished == nil, total > 0 {
-                    report.firstPublished = ProcessInfo.processInfo.systemUptime
-                    report.firstPublishedPhotos = Int(total)
-                }
-                if total == count {
-                    break
-                }
+            if library.gallery?.layout?.total == Int64(count) {
+                break
             }
             try await Task.sleep(for: .milliseconds(10))
         }
+        recordPublication()
         guard library.errorMessage == nil, library.gallery?.layout?.total == Int64(count), scan == nil else {
             throw SuwopError("Catalog did not settle")
         }
@@ -161,6 +158,12 @@ import SwiftUI
         } else {
             state = "ready"
         }
+    }
+
+    private func recordPublication() {
+        guard report.firstPublished == nil, let total = model?.gallery?.layout?.total, total > 0 else { return }
+        report.firstPublished = ProcessInfo.processInfo.systemUptime
+        report.firstPublishedPhotos = Int(total)
     }
 
     func thumbnail(_ preview: PreviewRef) -> Image? {
@@ -263,14 +266,23 @@ import SwiftUI
         sampler?.cancel()
         state = "Failed: \(error.userFacingMessage)"
         guard let reportDirectory else { return }
-        try? Data("{}".utf8).write(to: reportDirectory.appendingPathComponent("app.json"), options: .atomic)
+        let failure = reportDirectory.appendingPathComponent("app.json")
+        try? JSONEncoder().encode(["error": state]).write(to: failure, options: .atomic)
+    }
+
+    private func awaitFirstTiles() async throws {
+        for _ in 0 ..< 1800 {
+            if GalleryTiles.first != nil {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        guard GalleryTiles.first != nil else { throw SuwopError("First tiles unavailable") }
+        report.marks["firstTiles"] = GalleryTiles.first
     }
 
     private func drive(_ library: LibraryModel) async throws {
-        while GalleryTiles.first == nil {
-            try await Task.sleep(for: .milliseconds(16))
-        }
-        report.marks["firstTiles"] = GalleryTiles.first
+        try await awaitFirstTiles()
         if report.scenario == "S2" || report.scenario == "S4" {
             report.setup = try CoreBridge.utility(UInt32.max, input: .null).decode(GalleryCounters.self)
         }
@@ -296,6 +308,7 @@ import SwiftUI
                   let updated = library.gallery?.visibleTile, updated.id == tile.id, updated.badges != tile.badges,
                   try await query.assetRecord(.init(key: asset.key)).asset?.isFavorite == !asset.isFavorite
             else { throw SuwopError("Favorite did not persist") }
+            report.marks["persist"] = try GalleryMark()
             report.marks["favoriteEnd"] = try GalleryMark()
         case "scan", "S1": break
         default: throw SuwopError("Unknown scenario")
@@ -307,6 +320,12 @@ import SwiftUI
     ) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
+        case "appleChanges":
+            guard scan == nil, data["scope"].string == GalleryPerformanceScan.scope,
+                  data["since"].string == GalleryPerformanceScan.token(report.requestedPhotos)
+            else { throw SuwopError("Expected the generated catalog's change token") }
+            report.marks["unchanged"] = try GalleryMark()
+            return .object(["type": .string("unchanged")])
         case "appleFavorite":
             guard var asset = favoriteAsset else { throw SuwopError("Unexpected favorite") }
             favoriteAsset = nil
@@ -316,6 +335,9 @@ import SwiftUI
             let first = operation.type == "appleScanOpen"
             if first {
                 report.marks["fullScan"] = try GalleryMark()
+            } else {
+                // The previous page's publication completes before the next native effect.
+                recordPublication()
             }
             guard let page = try scan?.page(first: first, limit: data["limit"].decode(Int.self)) else {
                 throw SuwopError("Unexpected repeat scan")

@@ -64,14 +64,17 @@ def measurement(app, trace):
         "initialize",
         "read",
         "refresh",
-        "fullScan",
-        "persist",
+        "fullScan" if scenario == "scan" else "unchanged",
         "firstTiles",
         "settled",
         "end",
         start,
         end,
     }
+    if scenario in ("scan", "S4"):
+        required.add("persist")
+    if scenario in ("S1", "S2", "S4") and "fullScan" in marks:
+        raise ValueError("Unexpected full scan of the generated catalog")
     if windowed:
         required = {"launch", "layoutStart", "sections", "firstTiles", start, end, "end"}
         if app["rowsApplied"] < 1 or not app["scrollPageMs"] or app["frameProbeCapped"]:
@@ -79,10 +82,11 @@ def measurement(app, trace):
     if not required <= marks.keys():
         raise ValueError(f"Missing marks: {sorted(required - marks.keys())}")
     times = {key: mark["time"] for key, mark in marks.items()}
-    order = ["launch", "initialize", "read", "refresh", "fullScan", "settled", "end"]
+    check = "fullScan" if scenario == "scan" else "unchanged"
+    order = ["launch", "initialize", "read", "refresh", check, "settled", "end"]
     if scenario == "S4":
         order[-1:] = [start, "persist", end, "end"]
-    else:
+    elif scenario == "scan":
         order.insert(5, "persist")
     if scenario == "S2":
         order[-1:] = [start, end, "end"]
