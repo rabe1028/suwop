@@ -1,0 +1,53 @@
+context: apple-visibility-unavailable
+title: An unavailable hidden Apple target offers Photos guidance and disables Unhide
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--visibility-actions-fixture, --hidden-unavailable]}
+states:
+  gallery:
+    title: Gallery before the hide
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: selectPhotos, enabled: true}
+        - {role: button, id: photo-private-physical-id}
+  handoff:
+    title: Photos guidance for a hidden target this app cannot read
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: 非表示変更と再表示案内}
+        - {role: staticText, id: {prefix: appleVisibilityHandoff-}}
+        - {role: staticText, label: {contains: Apple Photos で認証}}
+        - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: false, hittable: true}
+      none:
+        - {role: button, label: Apple Photos で非表示}
+        - {role: button, id: hideSelectedApplePhotos}
+    forbid:
+      - {role: staticText, label: {contains: PRIVATE-PRODUCT}}
+transitions:
+  - from: gallery
+    to: handoff
+    name: Confirm Hide and inspect the unavailable hidden target
+    do:
+      - {tap: {role: button, id: selectPhotos}}
+      - {wait: {role: button, id: photo-private-physical-id, hittable: true}}
+      - {tap: {role: button, id: photo-private-physical-id}}
+      - wait: {role: button, label: 選択した写真の操作}
+        expect: [{role: button, label: 選択した写真の操作, enabled: true}]
+      - {tap: {role: button, label: 選択した写真の操作}}
+      - {tap: {role: button, id: hideSelectedApplePhotos}}
+      - {wait: {role: button, label: Apple Photos で非表示}}
+      - {wait: {role: button, label: Apple Photos で非表示, enabled: true, hittable: true}}
+      - {tap: {role: button, label: Apple Photos で非表示}}
+      - {wait: {role: button, label: Apple Photos で非表示}, present: false}
+      - {wait: {role: navigationBar, id: 非表示変更と再表示案内}}
+      - {wait: {role: button, id: {prefix: appleVisibilityInspect-}}}
+      - {tap: {role: button, id: {prefix: appleVisibilityInspect-}}}
+      - wait: {role: staticText, id: {prefix: appleVisibilityHandoff-}}
+        expect:
+          - {role: staticText, label: {contains: Apple Photos で認証}}
+          - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: false}
+        forbid: [{role: staticText, label: {contains: PRIVATE-PRODUCT}}]

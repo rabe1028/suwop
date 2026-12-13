@@ -1,0 +1,79 @@
+context: returned-pair-gallery
+title: A returned Live Photo pair previewed, played and replaced by its Apple copy
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--returned-live-pair-fixture]}
+states:
+  gallery:
+    title: Gallery with the returned pair thumbnail
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: image, id: ordinaryLivePairThumbnail}
+        - {role: staticText, id: returnedPairPixels, label: {contains: thumbnail}}
+        - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=0}}
+  gallery-played:
+    title: Gallery after the original Live Photo played and its preview was released
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: image, id: ordinaryLivePairThumbnail}
+        - {role: staticText, id: returnedPairPixels, label: {contains: preview}}
+        - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}
+  apple-source:
+    title: Viewer showing the selected Apple copy
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {role: image, id: photoPreview, label: VISIBLE-APPLE-COPY.JPG}
+        - {role: button, label: 写真を閉じる}
+      none:
+        - {role: image, id: ordinaryLivePairPreview}
+  gallery-apple-decoded:
+    title: Gallery after the Apple copy was decoded
+    only: {language: ja, text_size: AX3}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: returnedPairNativeEvidence, label: {contains: appleDecoded=true}}
+      none:
+        - {role: image, id: photoPreview}
+        - {role: button, label: 写真を閉じる}
+        - {role: button, id: previewSource}
+transitions:
+  - from: gallery
+    to: gallery-played
+    name: Preview the pair, play its original and return
+    do:
+      - {tap: {role: image, id: ordinaryLivePairThumbnail}}
+      - {wait: {role: image, id: ordinaryLivePairPreview}}
+      - {tap: {role: button, id: playDisplayedOrdinaryLivePair}}
+      - wait: {role: button, label: 再生を閉じる}
+        expect: [{label: Live Photo の原本}]
+      - {tap: {role: button, label: 再生を閉じる}}
+      - {wait: {role: button, label: 再生を閉じる}, present: false}
+      - {tap: {role: button, label: 写真を閉じる}}
+      - {wait: {role: staticText, id: returnedPairPixels, label: {contains: preview}}}
+      - {wait: {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}}
+  - from: gallery-played
+    to: apple-source
+    name: Choose the Apple copy as the preview source
+    do:
+      - {tap: {role: image, id: ordinaryLivePairThumbnail}}
+      - {tap: {role: button, id: previewSource}}
+      - {tap: {role: button, label: {contains: VISIBLE-APPLE-COPY.JPG}}}
+      - wait: {role: image, id: ordinaryLivePairPreview}
+        present: false
+        forbid: [{role: button, id: playDisplayedOrdinaryLivePair}]
+      - wait: {role: image, id: photoPreview}
+        expect: [{role: image, id: photoPreview, label: VISIBLE-APPLE-COPY.JPG}]
+  - from: apple-source
+    to: gallery-apple-decoded
+    name: Close the Apple copy
+    do:
+      - {tap: {role: button, label: 写真を閉じる}}
+      - wait: {role: staticText, id: returnedPairNativeEvidence}
+        expect: [{role: staticText, id: returnedPairNativeEvidence, label: {contains: appleDecoded=true}}]

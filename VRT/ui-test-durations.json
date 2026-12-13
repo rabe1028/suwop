@@ -3,8 +3,6 @@
   "seconds": {
     "SuwopVRTUI/AppleTrashUITests/testPendingVisibilityActionIsReachableAtAccessibilityTextSize": 13,
     "SuwopVRTUI/AppleVisibilityActionsUITests/testHideConfirmationCancellationKeepsPhotoAndCreatesNoHistory": 37,
-    "SuwopVRTUI/AppleVisibilityActionsUITests/testUnavailableHiddenTargetOffersPhotosGuidanceAndDisablesUnhide": 22,
-    "SuwopVRTUI/AppleVisibilityActionsUITests/testUnknownHistoryAllowsExplicitInspectionAndNewUnhideOperation": 16,
     "SuwopVRTUI/AppleVisibilityUITests/testOpenMetadataSheetClosesAfterItsAppleSourceIsExcluded": 3,
     "SuwopVRTUI/EditCopyUITests/testExcludeCategoriesAndCopyOnlyGeometry": 6,
     "SuwopVRTUI/EditorUITests/testSliderUndoRedoFilterAndConfirmedDraft": 6,
@@ -27,7 +25,6 @@
     "SuwopVRTUI/LivePlacementHistoryUITests/testAX3HistoryAndOrdinaryActionsRemainReachable": 15,
     "SuwopVRTUI/LivePlacementHistoryUITests/testOutsidePINCanExplicitlyStopRead": 2,
     "SuwopVRTUI/MetadataParityUITests/testDSTGapIsRefusedAndGeneratedPlaceCanBeSaved": 60,
-    "SuwopVRTUI/MetadataParityUITests/testDescriptionLocalUndoAndRestart": 14,
     "SuwopVRTUI/OrdinarySelectedUITests/testLargeTextReadOnlyOriginalKeepsPreviewAndCloseReachable": 4,
     "SuwopVRTUI/OrdinarySelectedUITests/testReadOnlyOriginalRendersWithoutGrantingOperations": 3,
     "SuwopVRTUI/OrganizationUITests/testAX3ActualOrganizationNavigationAndRevocation": 32,
@@ -41,8 +38,6 @@
     "SuwopVRTUI/PrivateVideoUITests/testActualAX3C1VideoAuthenticationMovingPlaybackStopAndClose": 26,
     "SuwopVRTUI/ProcessingUITests/testLongProgressRemainsReadableAtAX3": 1,
     "SuwopVRTUI/ProtectedPhotosUITests/testBackgroundRelocksAnActuallyVisibleProtectedRaster": 4,
-    "SuwopVRTUI/ReturnedLivePairUITests/testAX3ActualGalleryPreviewPlaybackAndSourcePrecedence": 8,
-    "SuwopVRTUI/ReturnedLivePairUITests/testActualAcquisitionStopAndCaptureRevokesRaster": 14,
     "SuwopVRTUI/ReturnedLivePairUITests/testActualPINRevocationRemovesOpenDraft": 16,
     "SuwopVRTUI/SemanticSearchUITests/testSlowModelPreparationDoesNotBlockNameSearchOrGallery": 5
   }

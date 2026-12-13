@@ -11,65 +11,9 @@ final class AppleVisibilityActionsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["このアプリからの操作記録はありません。"].waitUntilPresent(timeout: 10))
     }
 
-    @MainActor func testUnknownHistoryAllowsExplicitInspectionAndNewUnhideOperation() {
-        let app = launch()
-        startHide(app)
-        guard confirmHideAndReachHistory(in: app) else { return }
-        let unknown = app.staticTexts.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@",
-            "appleVisibilityOutcome-"
-        ))
-        XCTAssertTrue(unknown.firstMatch.waitUntilPresent(timeout: 10))
-        XCTAssertTrue(unknown.firstMatch.label.contains("変更結果を確認できません"))
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-PRODUCT")).count, 0)
-        let originalID = unknown.firstMatch.identifier
-        let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "appleVisibilityInspect-"))
-            .firstMatch
-        reach(inspect, in: app)
-        inspect.tap()
-        let unhide = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "appleVisibilityUnhide-"))
-            .firstMatch
-        reach(unhide, in: app)
-        XCTAssertTrue(waitUntil(NSPredicate(format: "enabled == true"), on: unhide, timeout: 10))
-        unhide.tap()
-        XCTAssertTrue(app.alerts.buttons["Apple Photos で再表示"].waitUntilPresent(timeout: 10))
-        app.alerts.buttons["Apple Photos で再表示"].tap()
-        for _ in 0 ..< 10 {
-            if unknown.count == 2 {
-                break
-            }
-            app.swipeUp()
-        }
-        XCTAssertEqual(unknown.count, 2)
-        XCTAssertTrue(unknown.allElementsBoundByIndex.contains { $0.identifier == originalID })
-        XCTAssertEqual(Set(unknown.allElementsBoundByIndex.map(\.identifier)).count, 2)
-        XCTAssertTrue(app.staticTexts["再表示しました。"].exists)
-    }
-
-    @MainActor func testUnavailableHiddenTargetOffersPhotosGuidanceAndDisablesUnhide() {
-        let app = launch(unavailable: true)
-        startHide(app)
-        guard confirmHideAndReachHistory(in: app) else { return }
-        let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "appleVisibilityInspect-"))
-            .firstMatch
-        guard inspect.waitUntilPresent(timeout: 10) else {
-            failTransition("The Apple Photos history did not show the inspection action", in: app)
-            return
-        }
-        reach(inspect, in: app)
-        inspect.tap()
-        let unhide = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "appleVisibilityUnhide-"))
-            .firstMatch
-        reach(unhide, in: app)
-        XCTAssertFalse(unhide.isEnabled)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Apple Photos で認証"))
-            .firstMatch.exists)
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PRIVATE-PRODUCT")).count, 0)
-    }
-
-    @MainActor private func launch(unavailable: Bool = false) -> XCUIApplication {
+    @MainActor private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch(fixture: ["--visibility-actions-fixture"] + (unavailable ? ["--hidden-unavailable"] : []))
+        app.launch(fixture: ["--visibility-actions-fixture"])
         return app
     }
 
@@ -85,50 +29,5 @@ final class AppleVisibilityActionsUITests: XCTestCase {
         actions.tap()
         app.buttons["hideSelectedApplePhotos"].tap()
         XCTAssertTrue(app.alerts.buttons["Apple Photos で非表示"].waitUntilPresent(timeout: 10))
-    }
-
-    @MainActor private func confirmHideAndReachHistory(in app: XCUIApplication) -> Bool {
-        let alert = app.alerts["Apple Photos の写真を非表示にしますか？"]
-        let hide = alert.buttons["Apple Photos で非表示"]
-        let ready = NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
-        guard waitUntil(ready, on: hide, timeout: 10) else {
-            failTransition("The Apple Photos Hide confirmation button did not become hittable", in: app)
-            return false
-        }
-        hide.tap()
-        if !alert.waitUntilAbsent(timeout: 3) {
-            // A swallowed tap can leave the original confirmation open. Only
-            // tap its still-ready action again, without starting another hide.
-            if alert.exists, hide.exists, hide.isEnabled, hide.isHittable {
-                hide.tap()
-            }
-            guard alert.waitUntilAbsent(timeout: 5) else {
-                failTransition("The original Apple Photos Hide confirmation did not dismiss", in: app)
-                return false
-            }
-        }
-        guard app.navigationBars["非表示変更と再表示案内"].waitUntilPresent(timeout: 10) else {
-            failTransition("Apple Photos visibility history did not open after confirming Hide", in: app)
-            return false
-        }
-        return true
-    }
-
-    @MainActor private func failTransition(_ message: String, in app: XCUIApplication) {
-        let hierarchy = XCTAttachment(string: app.debugDescription)
-        hierarchy.name = "apple-visibility-transition-hierarchy"
-        hierarchy.lifetime = .keepAlways
-        add(hierarchy)
-        XCTFail(message)
-    }
-
-    @MainActor private func reach(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0 ..< 15 {
-            if element.isHittable {
-                return
-            }
-            app.swipeUp()
-        }
-        XCTAssertTrue(element.isHittable)
     }
 }

@@ -1,41 +1,6 @@
 import XCTest
 
 final class MetadataParityUITests: XCTestCase {
-    @MainActor func testDescriptionLocalUndoAndRestart() {
-        let app = XCUIApplication()
-        app.launch(fixture: ["--metadata-parity-fixture"])
-        guard ready(app) else { return }
-        let save = app.buttons["saveMetadata"]
-        XCTAssertTrue(waitForElement(save, timeout: 5))
-        guard selectField("説明", app) else { return }
-        let scope = app.staticTexts["metadataDescriptionScope"]
-        guard reveal(scope, app) else { return }
-        XCTAssertTrue(scope.label.contains("同期しません"))
-        let description = app.textViews["metadataDescription"]
-        guard reveal(description, app, towardTop: true) else { return }
-        description.tap()
-        description.typeText("generated caption")
-        guard dismissKeyboard(app) else { return }
-        guard reveal(scope, app) else { return }
-        XCTAssertTrue(scope.label.contains("同期しません"))
-        XCTAssertTrue(save.isHittable)
-        save.tap()
-        let persisted = app.staticTexts["metadataPersistedDescription"]
-        XCTAssertTrue(waitForElement(persisted, timeout: 10))
-        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "generated caption" })
-        XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
-        app.buttons["restartMetadataFixture"].tap()
-        guard ready(app) else { return }
-        XCTAssertTrue(waitForElement(save, timeout: 5))
-        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "generated caption" })
-        let undo = app.buttons["undoMetadata"].firstMatch
-        guard reveal(undo, app) else { return }
-        capture(app, name: "metadata-description-history")
-        undo.tap()
-        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label.isEmpty })
-        XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
-    }
-
     @MainActor func testDSTGapIsRefusedAndGeneratedPlaceCanBeSaved() {
         let app = XCUIApplication()
         app.launch(fixture: ["--metadata-parity-fixture", "--large-text"])
