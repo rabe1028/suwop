@@ -1,0 +1,91 @@
+context: metadata-description
+title: A local description survives a restart and its undo writes nothing natively
+language: ja
+isolated: true
+entries:
+  editor: {launch: [--metadata-parity-fixture]}
+states:
+  editor:
+    title: Metadata editor with no change record
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: metadataFixtureReady}
+        - {role: button, id: saveMetadata}
+        - {role: button, label: 日時, selected: true}
+      none:
+        - {role: button, id: inspectMetadata}
+        - {role: staticText, id: metadataPersistedDescription, label: generated caption}
+  saved:
+    title: Description saved locally
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: metadataFixtureReady}
+        - {role: button, id: saveMetadata}
+        - {role: button, label: 説明, selected: true}
+        - {role: staticText, id: metadataPersistedDescription, label: generated caption}
+    expect:
+      - {role: staticText, id: metadataNativeWrites, label: nativeWrites=0}
+  restarted:
+    title: Description restored from the durable record
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: metadataFixtureReady}
+        - {role: button, id: saveMetadata}
+        - {role: button, label: 日時, selected: true}
+        - {role: staticText, id: metadataPersistedDescription, label: generated caption}
+  undone:
+    title: Description undone without a native write
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: staticText, id: metadataFixtureReady}
+        - {role: button, id: saveMetadata}
+        - {role: button, label: 日時, selected: true}
+        - {role: button, id: inspectMetadata}
+        - {role: staticText, id: metadataPersistedDescription}
+      none:
+        - {role: staticText, id: metadataPersistedDescription, label: generated caption}
+    expect:
+      - {role: staticText, id: metadataNativeWrites, label: nativeWrites=0}
+transitions:
+  - from: editor
+    to: saved
+    name: Write a local description and save it
+    do:
+      - {tap: {role: button, label: 説明}}
+      - {wait: {role: button, label: 説明, selected: true}}
+      - {wait: {role: staticText, id: metadataDescriptionScope, hittable: true}}
+      - wait: {role: staticText, id: metadataDescriptionScope}
+        expect: [{role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}]
+      - {type: {role: textView, id: metadataDescription}, text: generated caption}
+      - {wait: {role: keyboard}}
+      - {swipe: down, on: {role: staticText, label: {contains: 原本ファイルのEXIF}}}
+      - {wait: {role: keyboard}, present: false}
+      - {wait: {role: staticText, id: metadataDescriptionScope, hittable: true}}
+      - wait: {role: staticText, id: metadataDescriptionScope}
+        expect: [{role: staticText, id: metadataDescriptionScope, label: {contains: 同期しません}}]
+      - {wait: {role: button, id: saveMetadata, hittable: true}}
+      - {tap: {role: button, id: saveMetadata}}
+      - wait: {role: staticText, id: metadataPersistedDescription, label: generated caption}
+        expect: [{role: staticText, id: metadataNativeWrites, label: nativeWrites=0}]
+  - from: saved
+    to: restarted
+    name: Restart the fixture from its durable record
+    do:
+      - {tap: {role: button, id: restartMetadataFixture}}
+      - {wait: {role: staticText, id: metadataFixtureReady}}
+      - {wait: {role: button, id: saveMetadata}}
+      - {wait: {role: staticText, id: metadataPersistedDescription, label: generated caption}}
+  - from: restarted
+    to: undone
+    name: Undo the description change
+    do:
+      - {tap: {role: button, id: undoMetadata}}
+      - wait: {role: staticText, id: metadataPersistedDescription, label: generated caption}
+        present: false
+        expect:
+          - {role: staticText, id: metadataPersistedDescription}
+          - {role: staticText, id: metadataNativeWrites, label: nativeWrites=0}

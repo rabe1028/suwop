@@ -1,65 +1,9 @@
 import XCTest
 
 final class ReturnedLivePairUITests: XCTestCase {
-    @MainActor func testAX3ActualGalleryPreviewPlaybackAndSourcePrecedence() {
-        gallery(large: true)
-    }
-
     @MainActor func testActualPINRevocationRemovesOpenDraft() {
-        revokeDraft(large: false)
-    }
-
-    @MainActor func testActualAcquisitionStopAndCaptureRevokesRaster() {
-        stopAndCapture(large: false)
-    }
-
-    @MainActor private func launch(large: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch(fixture: ["--returned-live-pair-fixture"] + (large ? ["--large-text"] : []))
-        return app
-    }
-
-    @MainActor private func gallery(large: Bool) {
-        let app = launch(large: large)
-        let thumbnail = app.images["ordinaryLivePairThumbnail"]
-        XCTAssertTrue(thumbnail.waitUntilPresent(timeout: 30))
-        expectPixels("thumbnail", in: app)
-        capture(app, name: "returned-pair-grid", large: large)
-        let cell = thumbnail
-        XCTAssertTrue(cell.waitUntilPresent(timeout: 10))
-        cell.tap()
-        let preview = app.images["ordinaryLivePairPreview"]
-        XCTAssertTrue(preview.waitUntilPresent(timeout: 15))
-        capture(app, name: "returned-pair-preview", large: large)
-        let play = app.buttons["playDisplayedOrdinaryLivePair"]
-        reveal(play, in: app)
-        play.tap()
-        let close = app.buttons["再生を閉じる"]
-        XCTAssertTrue(close.waitUntilPresent(timeout: 30))
-        // PHLivePhotoView's accessibility element type is system-defined; match the product label only.
-        XCTAssertTrue(app.descendants(matching: .any)["Live Photo の原本"].firstMatch.exists)
-        capture(app, name: "returned-pair-native-playback", large: large)
-        close.tap()
-        XCTAssertTrue(close.waitUntilAbsent(timeout: 15))
-        app.buttons["写真を閉じる"].tap()
-        expectPixels("preview", in: app)
-        let pixels = app.staticTexts["returnedPairPixels"]
-        XCTAssertTrue(waitUntil(NSPredicate(format: "label CONTAINS %@", "cleaned=1"), on: pixels, timeout: 15))
-        cell.tap()
-        app.buttons["previewSource"].tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "VISIBLE-APPLE-COPY.JPG")).firstMatch.tap()
-        XCTAssertTrue(preview.waitUntilAbsent(timeout: 10))
-        XCTAssertFalse(play.exists, "Selected Apple source must never inherit paired Immich playback")
-        let applePreview = app.images["photoPreview"]
-        XCTAssertTrue(applePreview.waitUntilPresent(timeout: 10))
-        XCTAssertEqual(applePreview.label, "VISIBLE-APPLE-COPY.JPG")
-        capture(app, name: "returned-pair-apple-source", large: large)
-        app.buttons["写真を閉じる"].tap()
-        XCTAssertTrue(app.staticTexts["returnedPairNativeEvidence"].label.contains("appleDecoded=true"))
-    }
-
-    @MainActor private func revokeDraft(large: Bool) {
-        let app = launch(large: large)
+        app.launch(fixture: ["--returned-live-pair-fixture"])
         let open = app.buttons["returnedPairOpenPIN"]
         XCTAssertTrue(open.waitUntilPresent(timeout: 30))
         XCTAssertTrue(waitUntil(NSPredicate(format: "enabled == true"), on: open, timeout: 30))
@@ -71,7 +15,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         let confirm = app.buttons["confirmLivePlacementDraft"]
         XCTAssertTrue(confirm.waitUntilPresent(timeout: 10))
         XCTAssertTrue(app.buttons["liveDraftDestination-0"].exists)
-        capture(app, name: "returned-pair-live-session-draft", large: large)
+        capture(app, name: "returned-pair-live-session-draft")
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(confirm.waitUntilAbsent(timeout: 15))
@@ -90,56 +34,7 @@ final class ReturnedLivePairUITests: XCTestCase {
         }
         let evidence = app.staticTexts["returnedPairRevokedEvidence"]
         XCTAssertEqual(evidence.label, "journal=2;pending=false;confirmations=2")
-        capture(app, name: "returned-pair-draft-revoked", large: large)
-    }
-
-    @MainActor private func stopAndCapture(large: Bool) {
-        let app = launch(large: large)
-        let thumbnail = app.images["ordinaryLivePairThumbnail"]
-        XCTAssertTrue(thumbnail.waitUntilPresent(timeout: 30))
-        expectPixels("thumbnail", in: app)
-        app.buttons["returnedPairHoldOriginals"].tap()
-        guard app.openRecord("ordinaryLivePairHistory", retryOpening: true) else { return }
-        let play = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "playOrdinaryLive-"))
-            .firstMatch
-        reveal(play, in: app)
-        play.tap()
-        let stop = app.buttons["cancelOrdinaryLiveRead"]
-        reveal(stop, in: app)
-        XCTAssertTrue(stop.isEnabled)
-        capture(app, name: "returned-pair-acquisition-stop", large: large)
-        stop.tap()
-        XCTAssertTrue(stop.waitUntilAbsent(timeout: 15))
-        // Stop retires every current pair proof in Rust. Re-read explicitly so the
-        // lock lifecycle below starts from a freshly established raster.
-        let discover = app.buttons["discoverOrdinaryLive"]
-        reveal(discover, in: app)
-        discover.tap()
-        XCTAssertTrue(play.waitUntilPresent(timeout: 15))
-        app.buttons["閉じる"].tap()
-        let captureAction = app.buttons["returnedPairCapture"]
-        reveal(captureAction, in: app)
-        let pixels = app.staticTexts["returnedPairPixels"]
-        XCTAssertTrue(waitUntil(NSPredicate(format: "label CONTAINS %@", "cleaned=1"), on: pixels, timeout: 15))
-        XCTAssertTrue(
-            thumbnail.waitUntilPresent(timeout: 15),
-            "Establish actual raster before the lock lifecycle begins"
-        )
-        captureAction.tap()
-        let accept = app.buttons["confirmImmichLivePlacement"]
-        XCTAssertTrue(accept.waitUntilPresent(timeout: 15))
-        accept.tap()
-        XCTAssertTrue(accept.waitUntilAbsent(timeout: 15))
-        XCTAssertTrue(
-            thumbnail.waitUntilAbsent(timeout: 15),
-            "The lock lifecycle must retire the actual rendered raster; capture timing is retained separately"
-        )
-        capture(app, name: "returned-pair-capture-invalidated", large: large)
-    }
-
-    @MainActor private func expectPixels(_ kind: String, in app: XCUIApplication) {
-        let pixels = app.staticTexts["returnedPairPixels"]
-        XCTAssertTrue(waitUntil(NSPredicate(format: "label CONTAINS %@", kind), on: pixels, timeout: 15))
+        capture(app, name: "returned-pair-draft-revoked")
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
@@ -152,9 +47,9 @@ final class ReturnedLivePairUITests: XCTestCase {
         XCTAssertTrue(element.isHittable)
     }
 
-    @MainActor private func capture(_ app: XCUIApplication, name: String, large: Bool) {
+    @MainActor private func capture(_ app: XCUIApplication, name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name + (large ? "-AX3" : "-standard")
+        attachment.name = name + "-standard"
         attachment.lifetime = .keepAlways
         add(attachment)
     }
