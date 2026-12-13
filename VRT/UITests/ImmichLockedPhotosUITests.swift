@@ -5,37 +5,6 @@ final class ImmichLockedPhotosUITests: XCTestCase {
     private let password = "C1-ONLY-SYNTHETIC-PASSWORD"
     private let pin = "135790"
 
-    @MainActor func testActualGalleryEntryServerAuthenticationPreviewAndCloseNeverExposeOrdinaryContent() {
-        let app = launch()
-        guard openFromGallery(app) else { return }
-        assertPrivateContentAbsent(app)
-        submit(app)
-        let preview = app.buttons["immichLockedPreview-33333333-3333-4333-8333-333333333333"]
-        XCTAssertTrue(preview.existsOrWait(timeout: 10))
-        XCTAssertFalse(
-            app.buttons["immichLockedLiveCheck-33333333-3333-4333-8333-333333333333"].exists,
-            "An explicitly unlinked still must not offer Live check/play"
-        )
-        XCTAssertTrue(app.staticTexts["PRIVATE-LOCKED.JPG"].exists)
-        XCTAssertFalse(app.staticTexts["APP-PROTECTED-MUST-NOT-APPEAR.JPG"].exists)
-        XCTAssertFalse(app.buttons["immichLockedPreview-66666666-6666-4666-8666-666666666666"].exists)
-        preview.tap()
-        XCTAssertTrue(app.images["immichLockedRaster"].existsOrWait(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
-        XCTAssertTrue(app.buttons["表示と操作"].existsOrWait(timeout: 10))
-        assertPrivateContentAbsent(app)
-        expectLabel("writes=0", element: app.staticTexts["lockedFixtureWrites"])
-        expectLabel("reads=1", element: app.staticTexts["lockedFixtureReads"])
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "photo-")).count, 0)
-        guard openFromGallery(app) else { return }
-        XCTAssertFalse(app.buttons["openImmichLocked"].isEnabled)
-        assertPrivateContentAbsent(app)
-    }
-
-    @MainActor func testWrongPINPublishesNoContentAndClearsAllSubmittedFields() {
-        verifyFailure(password: password, pin: "000000")
-    }
-
     @MainActor func testBackgroundRelocksOpenedServerSessionAndDoesNotReuseItsRaster() {
         let app = launch()
         guard openFromGallery(app) else { return }
@@ -51,15 +20,16 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         XCTAssertFalse(app.buttons["openImmichLocked"].isEnabled)
     }
 
-    @MainActor private func verifyFailure(password: String, pin: String) {
+    @MainActor func testWrongPINPublishesNoContentAndClearsAllSubmittedFields() {
         let app = launch()
         guard openFromGallery(app) else { return }
-        submit(app, password: password, pin: pin)
+        submit(app, pin: "000000")
         XCTAssertTrue(app.staticTexts["ロックされた写真を確認できません。接続・パスワード認証・PIN を確認してください。"]
             .existsOrWait(timeout: 10))
         let login = app.buttons["openImmichLocked"]
         XCTAssertTrue(login.existsOrWait(timeout: 10))
         XCTAssertFalse(login.isEnabled)
+        // Not a flow check: a snapshot reports no value for an empty field, only the live element does.
         XCTAssertEqual(app.textFields["immichLockedEmail"].value as? String, "メールアドレス")
         XCTAssertEqual(app.secureTextFields["immichLockedPassword"].value as? String, "パスワード")
         XCTAssertEqual(app.secureTextFields["immichLockedPIN"].value as? String, "Immich の PIN")
@@ -82,9 +52,9 @@ final class ImmichLockedPhotosUITests: XCTestCase {
         return opened
     }
 
-    @MainActor private func submit(_ app: XCUIApplication, password: String? = nil, pin: String? = nil) {
+    @MainActor private func submit(_ app: XCUIApplication, pin: String? = nil) {
         app.textFields["immichLockedEmail"].typeTextWhenFocused(email)
-        app.secureTextFields["immichLockedPassword"].typeTextWhenFocused(password ?? self.password)
+        app.secureTextFields["immichLockedPassword"].typeTextWhenFocused(password)
         app.secureTextFields["immichLockedPIN"].typeTextWhenFocused(pin ?? self.pin)
         let login = app.buttons["openImmichLocked"]
         for _ in 0 ..< 5 {

@@ -1,0 +1,107 @@
+context: archive-busy
+title: The archive menu action while a command or a response is held
+language: ja
+isolated: true
+entries:
+  idle: {launch: [--archive-busy-fixture]}
+states:
+  idle:
+    title: Fixture at rest with nothing held
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: archiveBusyMenu, enabled: true, hittable: true}
+        - {role: button, id: holdArchivePending}
+        - {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        - {role: staticText, id: archiveBusyBarrier, label: "held=0,commands=0"}
+        - {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}
+      none:
+        - {role: button, id: changeDisplayedImmichArchive}
+        - {role: staticText, id: archiveBusyBarrier, label: "held=0,commands=1"}
+  pending-held:
+    title: A pending session command is held
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: archiveBusyMenu, enabled: true, hittable: true}
+        - {role: staticText, id: archiveBusyState, label: "core=0,session=1"}
+        - {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=1"}
+        - {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}
+  pending-ready:
+    title: The released session command left the action usable
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: archiveBusyMenu, enabled: true, hittable: true}
+        - {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        - {role: staticText, id: archiveBusyBarrier, label: "held=0,commands=1"}
+        - {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}
+      none: [{role: button, id: changeDisplayedImmichArchive}]
+  core-held:
+    title: A core HTTP response is held
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: archiveBusyMenu, enabled: true, hittable: true}
+        - {role: staticText, id: archiveBusyState, label: "core=1,session=1"}
+        - {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=0"}
+        - {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}
+transitions:
+  - from: idle
+    to: pending-held
+    name: Hold the pending command and tap the disabled action
+    do:
+      - {tap: {role: button, id: holdArchivePending}}
+      - {wait: {role: staticText, id: archiveBusyState, label: "core=0,session=1"}}
+      - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=1"}}
+      - {tap: {role: button, id: archiveBusyMenu}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, enabled: false}]
+      - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        present: false
+        forbid: [{role: button, id: confirmImmichArchive}]
+      - {back: true}
+      - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
+      - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=1"}}
+      - {wait: {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}}
+  - from: pending-held
+    to: pending-ready
+    name: Release the pending command and reopen the menu
+    do:
+      - {tap: {role: button, id: releaseArchiveBusy}}
+      - {wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}}
+      - {tap: {role: button, id: archiveBusyMenu}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, enabled: true}]
+        forbid: [{role: button, id: confirmImmichArchive}]
+      - {back: true}
+  - from: idle
+    to: core-held
+    name: Hold the core response and tap the disabled action
+    do:
+      - {tap: {role: button, id: holdArchiveCore}}
+      - {wait: {role: staticText, id: archiveBusyState, label: "core=1,session=1"}}
+      - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=0"}}
+      - {tap: {role: button, id: archiveBusyMenu}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, enabled: false}]
+      - {tap: {role: button, id: changeDisplayedImmichArchive}}
+      - wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}
+        present: false
+        forbid: [{role: button, id: confirmImmichArchive}]
+      - {back: true}
+      - {wait: {role: button, id: changeDisplayedImmichArchive}, present: false}
+      - {wait: {role: staticText, id: archiveBusyBarrier, label: "held=1,commands=0"}}
+      - {wait: {role: staticText, id: archiveBusyWrites, label: "writes=0,puts=0"}}
+  - from: core-held
+    to: idle
+    name: Release the core response and reopen the menu
+    do:
+      - {tap: {role: button, id: releaseArchiveBusy}}
+      - {wait: {role: staticText, id: archiveBusyState, label: "core=0,session=0"}}
+      - {tap: {role: button, id: archiveBusyMenu}}
+      - wait: {role: button, id: changeDisplayedImmichArchive}
+        expect: [{role: button, id: changeDisplayedImmichArchive, enabled: true}]
+        forbid: [{role: button, id: confirmImmichArchive}]
+      - {back: true}

@@ -1,0 +1,122 @@
+context: immich-locked
+title: Immich locked photos opened from the gallery records
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-locked-fixture]}
+states:
+  gallery:
+    title: Gallery before any Immich session
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: lockedFixtureWrites, label: writes=0}
+        - {role: staticText, id: lockedFixtureReads, label: reads=0}
+  listing:
+    title: Locked photos listed for the opened session
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, label: PRIVATE-LOCKED.JPG}
+      # Not a check the test made: the raster renders only after the preview tap.
+      none: [{role: image, id: immichLockedRaster}]
+    forbid:
+      - {role: button, id: immichLockedLiveCheck-33333333-3333-4333-8333-333333333333}
+      - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+      - {role: button, id: immichLockedPreview-66666666-6666-4666-8666-666666666666}
+  previewing:
+    title: The locked photo displayed in the sheet
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: image, id: immichLockedRaster}
+        - {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+    forbid:
+      - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+      - {role: button, id: immichLockedPreview-66666666-6666-4666-8666-666666666666}
+  gallery-after:
+    title: Gallery after closing the session
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: lockedFixtureWrites, label: writes=0}
+        - {role: staticText, id: lockedFixtureReads, label: reads=1}
+      none: [{role: button, id: closeImmichLocked}]
+    forbid:
+      - {role: staticText, label: {contains: PRIVATE-LOCKED}}
+      - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+      - {role: image, id: immichLockedRaster}
+      - {role: button, id: {prefix: photo-}}
+  signin-again:
+    title: The authentication form after the session was closed
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: textField, id: immichLockedEmail}
+        - {role: button, id: openImmichLocked, enabled: false}
+      # Not a check the test made: it keeps a stale failure banner from classifying here.
+      none: [{role: staticText, label: ロックされた写真を確認できません。接続・パスワード認証・PIN を確認してください。}]
+    forbid:
+      - {role: staticText, label: {contains: PRIVATE-LOCKED}}
+      - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+      - {role: image, id: immichLockedRaster}
+transitions:
+  - from: gallery
+    to: listing
+    name: Open the records and authenticate
+    do:
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のロック写真}}
+      - wait: {role: textField, id: immichLockedEmail}
+        forbid:
+          - {role: staticText, label: {contains: PRIVATE-LOCKED}}
+          - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+          - {role: image, id: immichLockedRaster}
+      - {type: {role: textField, id: immichLockedEmail}, text: fixture@example.invalid}
+      - {type: {role: secureTextField, id: immichLockedPassword}, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
+      - {type: {role: secureTextField, id: immichLockedPIN}, text: "135790", secure: true}
+      - {wait: {role: button, id: openImmichLocked, hittable: true}}
+      - wait: {role: button, id: openImmichLocked}
+        expect: [{role: button, id: openImmichLocked, enabled: true}]
+      - {tap: {role: button, id: openImmichLocked, enabled: true}}
+      - wait: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        expect: [{role: staticText, label: PRIVATE-LOCKED.JPG}]
+        forbid:
+          - {role: button, id: immichLockedLiveCheck-33333333-3333-4333-8333-333333333333}
+          - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+          - {role: button, id: immichLockedPreview-66666666-6666-4666-8666-666666666666}
+  - from: listing
+    to: previewing
+    name: Display the locked photo
+    do: [{tap: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}}]
+  - from: previewing
+    to: gallery-after
+    name: Close the session
+    do:
+      - {tap: {role: button, id: closeImmichLocked}}
+      - wait: {role: button, id: galleryOptions, label: 表示と操作}
+        forbid:
+          - {role: staticText, label: {contains: PRIVATE-LOCKED}}
+          - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+          - {role: image, id: immichLockedRaster}
+      - {wait: {role: staticText, id: lockedFixtureWrites, label: writes=0}}
+      - wait: {role: staticText, id: lockedFixtureReads, label: reads=1}
+        forbid:
+          - {role: button, id: {prefix: photo-}}
+  - from: gallery-after
+    to: signin-again
+    name: Reopen the records after the session closed
+    do:
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Immich のロック写真}}
+      - wait: {role: textField, id: immichLockedEmail}
+        expect: [{role: button, id: openImmichLocked, enabled: false}]
+        forbid:
+          - {role: staticText, label: {contains: PRIVATE-LOCKED}}
+          - {role: staticText, label: APP-PROTECTED-MUST-NOT-APPEAR.JPG}
+          - {role: image, id: immichLockedRaster}

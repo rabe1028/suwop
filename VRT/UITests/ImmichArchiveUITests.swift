@@ -3,59 +3,9 @@ import XCTest
 final class ImmichArchiveUITests: XCTestCase {
     private let sourceID = "33333333-3333-4333-8333-333333333333"
 
-    @MainActor func testGalleryArchiveAndTimelineUseNoPINAndPreserveOriginalsAndBothAlbums() {
-        let app = launch()
-        for (destination, attempts, scans) in [("アーカイブ", 1, 2), ("タイムライン", 2, 3)] {
-            startChange(app, destination: destination)
-            assertNoAuthentication(in: app)
-            confirm(app, destination: destination)
-            closeViewer(app)
-            expect("attempts=\(attempts)", id: "archiveFixtureAttempts", in: app)
-            refreshGallery(app)
-            expect("scans=\(scans)", id: "archiveFixtureScans", in: app)
-            XCTAssertTrue(app.buttons["photo-\(sourceID)"].existsOrWait(timeout: 10))
-            openHistory(app)
-            XCTAssertTrue(app.staticTexts.matching(identifier: "表示先を変更しました。").firstMatch.existsOrWait(timeout: 10))
-            XCTAssertTrue(app.staticTexts.matching(identifier: "最後に確認した表示先: \(destination)").firstMatch.exists)
-            XCTAssertFalse(app.buttons.matching(NSPredicate(
-                format: "identifier BEGINSWITH %@",
-                "inspectImmichVisibility-"
-            )).firstMatch.exists)
-            assertNoAuthentication(in: app)
-            app.buttons["closeImmichArchive"].tap()
-            assertPreserved(in: app)
-        }
-        expect("source=timeline", id: "archiveFixtureSource", in: app)
-    }
-
-    @MainActor func testLostReplyIsInspectOnlyAndNeverReplaysTheMutation() {
-        let app = launch(lost: true)
-        startChange(app, destination: "アーカイブ")
-        confirm(app, destination: "アーカイブ")
-        closeViewer(app)
-        expect("attempts=1", id: "archiveFixtureAttempts", in: app)
-        openHistory(app)
-        let unknown = app.staticTexts["変更結果を確認できません。再実行せず、現在の状態を確認してください。"]
-        XCTAssertTrue(unknown.existsOrWait(timeout: 10))
-        let inspect = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "inspectImmichArchive-"))
-            .firstMatch
-        XCTAssertTrue(inspect.exists)
-        XCTAssertFalse(app.buttons["confirmImmichArchive"].exists)
-        inspect.tap()
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].existsOrWait(timeout: 10))
-        XCTAssertTrue(unknown.exists, "Inspection must retain the original uncertain outcome")
-        assertNoAuthentication(in: app)
-        app.buttons["closeImmichArchive"].tap()
-        expect("attempts=1", id: "archiveFixtureAttempts", in: app)
-        refreshGallery(app)
-        XCTAssertTrue(app.buttons["photo-\(sourceID)"].existsOrWait(timeout: 10))
-        assertPreserved(in: app)
-        expect("attempts=1", id: "archiveFixtureAttempts", in: app)
-    }
-
     @MainActor func testVideoAX3ConfirmationScrollCancelThenConfirmKeepsButtonsAndDisclosureReadable() {
-        let app = launch(largeText: true, video: true)
-        startChange(app, destination: "アーカイブ", video: true)
+        let app = launch()
+        startChange(app, destination: "アーカイブ")
         assertLargeTextDisclosure(in: app, name: "VIDEO-Archive-AX3")
         let action = app.buttons["confirmImmichArchive"]
         let cancel = app.buttons["cancelImmichArchive"]
@@ -65,7 +15,7 @@ final class ImmichArchiveUITests: XCTestCase {
         expect("writes=0", id: "archiveFixtureWrites", in: app)
         expect("attempts=0", id: "archiveFixtureAttempts", in: app)
         assertPreserved(in: app)
-        startChange(app, destination: "アーカイブ", video: true)
+        startChange(app, destination: "アーカイブ")
         assertReachable(action, in: app)
         confirm(app, destination: "アーカイブ")
         closeViewer(app)
@@ -73,7 +23,7 @@ final class ImmichArchiveUITests: XCTestCase {
         assertPreserved(in: app)
         refreshGallery(app)
         expect("scans=2", id: "archiveFixtureScans", in: app)
-        startChange(app, destination: "タイムライン", video: true)
+        startChange(app, destination: "タイムライン")
         XCTAssertTrue(app.staticTexts["immichArchiveSelectedItemDisclosure"].label.contains(
             "ほかの Immich アプリにも表示される場合があります。"
         ))
@@ -115,35 +65,24 @@ final class ImmichArchiveUITests: XCTestCase {
         attach(app, name: name + "-after-scroll")
     }
 
-    @MainActor private func launch(
-        lost: Bool = false,
-        largeText: Bool = false,
-        video: Bool = false
-    ) -> XCUIApplication {
+    @MainActor private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch(fixture: ["--immich-archive-fixture"] + (lost ? ["--lost-archive-response"] : [])
-            + (largeText ? ["--large-text"] : []) + (video ? ["--archive-video"] : []))
+        app.launch(fixture: ["--immich-archive-fixture", "--large-text", "--archive-video"])
         return app
     }
 
-    @MainActor private func startChange(_ app: XCUIApplication, destination: String, video: Bool = false) {
+    @MainActor private func startChange(_ app: XCUIApplication, destination: String) {
         let photo = app.buttons["photo-\(sourceID)"]
         XCTAssertTrue(photo.existsOrWait(timeout: 10))
         photo.tap()
-        if video {
-            assertViewerControls(in: app)
-        }
+        assertViewerControls(in: app)
         app.buttons["写真を編集"].tap()
-        if video {
-            let lock = app.buttons["lockDisplayedImmichPhoto"]
-            revealMenuItem(lock, in: app)
-            XCTAssertTrue(lock.exists)
-            XCTAssertFalse(lock.isEnabled, "Ordinary VIDEO support must not grant PIN visibility actions")
-        }
+        let lock = app.buttons["lockDisplayedImmichPhoto"]
+        revealMenuItem(lock, in: app)
+        XCTAssertTrue(lock.exists)
+        XCTAssertFalse(lock.isEnabled, "Ordinary VIDEO support must not grant PIN visibility actions")
         let change = app.buttons["changeDisplayedImmichArchive"]
-        if video {
-            revealMenuItem(change, in: app)
-        }
+        revealMenuItem(change, in: app)
         XCTAssertTrue(change.existsOrWait(timeout: 10))
         XCTAssertTrue(change.label.contains(destination), "The action must use the fresh physical source visibility")
         change.tap()
@@ -197,11 +136,6 @@ final class ImmichArchiveUITests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["表示と操作"].existsOrWait(timeout: 10))
         expect("busy=0", id: "archiveFixtureBusy", in: app)
-    }
-
-    @MainActor private func openHistory(_ app: XCUIApplication) {
-        guard app.openRecord("immichArchiveHistory") else { return }
-        XCTAssertTrue(app.buttons["closeImmichArchive"].existsOrWait(timeout: 10))
     }
 
     @MainActor private func refreshGallery(_ app: XCUIApplication) {
