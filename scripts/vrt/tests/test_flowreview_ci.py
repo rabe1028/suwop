@@ -230,6 +230,28 @@ class FlowReviewWorkflowTest(TestCase):
         self.assertIn("::error::", result.stdout)
         self.assertIn("Re-run Flow base build and its dependents", result.stdout)
 
+    def test_base_plans_download_failure_explains_which_jobs_to_rerun(self):
+        shard = job("flow-base")
+        self.assertIn("id: download-flow-plans\n        continue-on-error: true\n", shard)
+        recovery = re.search(
+            r"(?m)^      - name: Require the head build's Flow plans\n"
+            r"        if: \$\{\{ !cancelled\(\) && "
+            r"steps\.download-flow-plans\.outcome == 'failure' }}\n"
+            r"        run: \|\n((?:          .+\n)+)"
+            r"      - name: Capture base from the test build",
+            shard,
+        )
+        self.assertIsNotNone(recovery)
+        result = subprocess.run(  # noqa: S603
+            ["/bin/bash", "-c", dedent(recovery[1])],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::", result.stdout)
+        self.assertIn("or all jobs once the run is 14 days old", result.stdout)
+
     def test_base_shard_matrix_and_plans_both_come_from_ios_test_build(self):
         build, shard = job("ios-test-build"), job("flow-base")
         self.assertIn("flow-shards: ${{ steps.flow-matrix.outputs.shards }}", build)

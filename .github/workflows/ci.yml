@@ -852,10 +852,17 @@ jobs:
             exit 1
           fi
       - name: Download the head build's Flow plans
+        id: download-flow-plans
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.ios-test-build.outputs.flow-plans-artifact-id }}
           path: ${{ env.SUWOP_FLOWREVIEW_PLANS }}
+      - name: Require the head build's Flow plans
+        if: ${{ !cancelled() && steps.download-flow-plans.outcome == 'failure' }}
+        run: |
+          echo '::error::Could not download the Flow plans. Re-run iOS test build and its dependents, or all jobs once the run is 14 days old.'
+          exit 1
       - name: Capture base from the test build
         env:
           SUWOP_FLOWREVIEW_PLAN_KEY: ${{ matrix.plan_key }}
