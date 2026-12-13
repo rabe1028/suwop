@@ -516,14 +516,14 @@ Eight historical controls removed one predicate at a time, on mutated products a
 
 The migration's batches have landed, so the Flow lanes return to app-scope pull requests and pushes to main, and the VRT gate requires their shards and merge on every event. Pushes to main save settled head traces as base again. Base planning, base capture and review stay suspended until #270 builds base products once: a cache-miss base shard at the 37-arrival cap projects 936 s, past its 15-minute timeout.
 
-| macOS runner time | Before the migration (run 48890117809) | After (run 49077502018) |
+| macOS runner time | Before the migration: push to main, run 48890117809 at `1dfb2bb3` | After: dispatch, run 49077502018 at `cc68b3ea` |
 | --- | --- | --- |
-| Flow lanes | 1,166 s in 3 jobs | 2,941 s in 7 jobs |
+| Flow lanes | 1,167 s in 3 jobs | 2,942 s in 7 jobs |
 | iOS UI lanes | 2,197 s, slowest 762 s | 1,668 s, slowest 612 s |
 | Other macOS jobs | 2,308 s | 2,319 s |
-| Total | 5,671 s | 6,928 s |
+| Total | 5,672 s | 6,929 s |
 
-The migration moved 34 tests and removed 395 s of recorded UI test time. The Flow lanes grew from 45 to 196 planned arrivals, so an app-scope run uses about 22% more macOS runner time than before the migration. `VRT + PhotoKit` took 1,069 s and `Apple verify` 943 s in the same run; both run outside this change.
+The migration moved 34 tests and removed 395 s of recorded UI test time. The Flow lanes grew from 45 to 196 planned arrivals, and the dispatch used about 22% more macOS runner time than the cited push. Skipped jobs count as zero. The two runs differ in event and commit, so read the difference as an estimate for an app-scope run, not a budget. `VRT + PhotoKit` took 1,069 s and `Apple verify` 943 s in the same run; both run outside this change.
 
 - [ ] Hosted: this pull request's own run captures head in every Flow shard, and the VRT gate requires them.
 - [ ] Hosted: the first push to main after this change saves base in `Flow base save`.
