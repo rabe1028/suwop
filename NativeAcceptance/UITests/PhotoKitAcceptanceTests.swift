@@ -213,21 +213,35 @@ final class PhotoKitAcceptanceTests: XCTestCase {
     }
 
     @MainActor private func answerNativeDeletion(_ app: XCUIApplication, cancel: Bool) -> Bool {
-        let labels = cancel ? ["Don’t Allow", "Don't Allow", "許可しない"] : ["Delete", "削除"]
-        let predicate = NSPredicate(format: "label IN %@", labels)
+        let title = NSPredicate(format: "label CONTAINS %@", "SuwopPhotoKitHost")
+        let deletion = NSPredicate(format: "label IN %@", ["Delete", "削除"])
+        let refusal = NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow", "許可しない"])
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let buttons = [app, springboard].map { $0.buttons.matching(predicate).firstMatch }
-        var ready: XCUIElement?
-        // PhotoKit can ask from either surface. Give them the existing combined
-        // budget and check both before waiting again.
+        let alerts = [app, springboard].map { $0.alerts.containing(title).firstMatch }
+        var attempts = 0
+        var nextAttempt = TimeInterval.zero
+        // A newly presented PhotoKit alert can swallow a tap. Only retry
+        // refusal, and only while the host's deletion alert is still present.
         if wait(timeout: 10, until: {
-            ready = buttons.first { $0.exists && $0.isHittable }
-            return ready != nil
-        }), let ready {
-            ready.tap()
+            guard let alert = alerts.first(where: {
+                $0.exists && $0.buttons.matching(deletion).firstMatch.exists &&
+                    $0.buttons.matching(refusal).firstMatch.exists
+            }) else { return attempts > 0 }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard attempts < 2, now >= nextAttempt else { return false }
+            let button = alert.buttons.matching(cancel ? refusal : deletion).firstMatch
+            guard button.isEnabled, button.isHittable else { return false }
+            button.tap()
+            if !cancel {
+                return true
+            }
+            attempts += 1
+            nextAttempt = now + 3
+            return false
+        }) {
             return true
         }
-        XCTFail("Missing native deletion confirmation: \(labels)")
+        XCTFail("Native deletion confirmation did not complete (cancel=\(cancel)).")
         print(app.debugDescription)
         print(springboard.debugDescription)
         return false
