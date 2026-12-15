@@ -23,7 +23,9 @@ extension ImmichVisibilityUITests {
         let size = largeText ? "AX3" : "normal"
         attachObservationScreenshot(app, name: "selected-original-operation-\(size)-before")
         let writes = app.staticTexts["visibilityFixtureWrites"]
-        expect("writes=2", element: writes)
+        // The source became linked. The unverified result leaves the original
+        // unknown intent unchanged, so SQLite has only the insert so far.
+        expect("writes=1", element: writes)
 
         let inspectPrefix = "inspectImmichVisibility-"
         let inspect = list.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", inspectPrefix)).firstMatch
@@ -38,7 +40,7 @@ extension ImmichVisibilityUITests {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)).tap()
 
-        guard waitUntil(NSPredicate(format: "label == %@", "writes=3"), on: writes, timeout: 10) else {
+        guard waitUntil(NSPredicate(format: "label == %@", "writes=2"), on: writes, timeout: 10) else {
             attachObservationScreenshot(app, name: "selected-original-inspection-\(size)-unsaved")
             XCTFail("One inspection should save one observation for the existing operation")
             return
@@ -156,8 +158,9 @@ extension ImmichVisibilityUITests {
     }
 
     @MainActor private func realizedObservationFrame(_ element: XCUIElement) -> CGRect? {
-        guard element.exists else { return nil }
-        let frame = element.frame
+        // The refreshed list can recycle the row between exists and frame.
+        // Leave it unresolved for the next seek if it disappears.
+        guard element.exists, let frame = try? element.snapshot().frame else { return nil }
         return frame.isEmpty ? nil : frame
     }
 

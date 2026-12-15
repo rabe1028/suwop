@@ -85,6 +85,7 @@ struct EditPasteRecordsView: View {
                     }
                 }
                 Section("貼り付けの確認") {
+                    HistoryNavigation(model: model, family: .editPaste)
                     if model.pendingEditPastes.isEmpty {
                         Text("確認が必要な貼り付けはありません。")
                     }
@@ -103,6 +104,9 @@ struct EditPasteRecordsView: View {
                 if let error = model.errorMessage {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
+            }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.editPaste)
             }
             .navigationTitle("編集のコピーと確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }

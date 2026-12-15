@@ -89,9 +89,9 @@ import SuwopShell
         manifest: FixtureManifest,
         evidence: inout Evidence
     ) async throws {
-        let view = try await driver.runtime.view()
+        let view = try await driver.runtime.importRecords()
         for operation in evidence.successful {
-            let records = view.externalImports.filter { $0.stagingOperation == operation }
+            let records = view.filter { $0.stagingOperation == operation }
             guard records.count == 1, records[0].phase == .verified,
                   records[0].destinationKeys.allSatisfy(evidence.created.contains)
             else {
@@ -132,9 +132,9 @@ import SuwopShell
         manifest: FixtureManifest,
         evidence: inout Evidence
     ) async throws {
-        let view = try await driver.runtime.view()
+        let view = try await driver.runtime.importRecords()
         guard let operation = evidence.lost,
-              let record = view.externalImports.first(where: { $0.stagingOperation == operation }),
+              let record = view.first(where: { $0.stagingOperation == operation }),
               record.phase == .uncertain, record.created == nil, driver.created.isEmpty
         else {
             throw SuwopError("Unknown import was retried or reclassified after restart.")
@@ -164,7 +164,10 @@ import SuwopShell
     }
 
     private static func recordVerified(
-        _ view: ViewModel, operation: String, originals: [AssetKey], evidence: inout Evidence
+        _ view: (error: String?, externalImports: [ImportJournal]),
+        operation: String,
+        originals: [AssetKey],
+        evidence: inout Evidence
     ) throws {
         let records = view.externalImports.filter { $0.stagingOperation == operation }
         guard records.count == 1, records[0].phase == .verified, records[0].created == true,

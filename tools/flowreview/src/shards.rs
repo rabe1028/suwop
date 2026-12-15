@@ -14,7 +14,9 @@ use std::iter;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-const ARRIVAL_CAP: usize = 37;
+// The CI capture budget is 25 minutes per runner. See docs/design.md
+// for the arrival and setup estimates behind this limit.
+const ARRIVAL_CAP: usize = 60;
 
 #[derive(Deserialize)]
 struct PathWeight {

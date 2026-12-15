@@ -2,7 +2,8 @@
 mod acquisition;
 mod cleanup;
 pub use cleanup::CleanupCompletion;
-pub(crate) use cleanup::{projection as cleanup_projection, retry as retry_cleanup};
+pub(crate) use cleanup::projection as cleanup_projection;
+pub(crate) use cleanup::retry as retry_cleanup;
 mod policy;
 mod renewal;
 use super::{
@@ -157,8 +158,8 @@ fn pending_current(model: &Model, pending: &ImmichLockedVideoPending) -> bool {
             a.current_capability().is_ok()
         }) && open
             .entries
-            .iter()
-            .any(|e| e.asset.key == pending.key && e.asset.revision == a.revision)
+            .get(&pending.key.asset_id)
+            .is_some_and(|e| e.asset.key == pending.key && e.asset.revision == a.revision)
     }) && !model.write_gate().blocks(crate::app::Gate::LockedMedia)
         && current(model)
         && epoch(&model.immich_locked) == pending.generation
@@ -167,8 +168,8 @@ fn pending_current(model: &Model, pending: &ImmichLockedVideoPending) -> bool {
         && !denied(model, &pending.key)
         && open
             .entries
-            .iter()
-            .any(|e| e.id == pending.entry_id && e.asset.key == pending.key)
+            .get(&pending.key.asset_id)
+            .is_some_and(|e| e.id == pending.entry_id && e.asset.key == pending.key)
         && model
             .immich_locked
             .video

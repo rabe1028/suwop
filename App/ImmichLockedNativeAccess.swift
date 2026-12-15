@@ -12,6 +12,7 @@ import SuwopShell
     private let submissionGate: NativeSubmissionGate
     private var sceneID: String?
     private var phase: ProtectionScenePhase = .background
+    private var runtime: RustRuntime?
     private var currentView: (@MainActor () async throws -> ImmichLockedView)?
     var beforeRead: (@MainActor () async throws -> Void)?
     #if SUWOP_VRT
@@ -37,6 +38,7 @@ import SuwopShell
     }
 
     func configure(runtime: RustRuntime) {
+        self.runtime = runtime
         configure(view: { try await runtime.snapshot().view.immichLockedView })
     }
 
@@ -173,11 +175,10 @@ import SuwopShell
         guard phase == .active, sceneID == binding.sceneID, let currentView else { throw CancellationError() }
         let captured = raster.epoch
         let view = try await currentView()
+        let entry = try await runtime?.lockedEntry(view, id: binding.scope.entryID)
         guard raster.epoch == captured, view.state == .open, view.sceneID == binding.sceneID,
               view.grantID == binding.scope.grantID, view.generation == binding.generation,
-              view.entries?.contains(where: {
-                  $0.id == binding.scope.entryID && $0.asset.key == binding.key && $0.asset.revision == binding.revision
-              }) == true
+              entry?.asset.key == binding.key, entry?.asset.revision == binding.revision
         else { throw CancellationError() }
         return view
     }

@@ -3,7 +3,7 @@ use super::super::renewal;
 use super::*;
 use std::time::{Duration, Instant};
 
-fn acquiring_model() -> Result<Model, String> {
+fn acquiring_model() -> Result<crate::app::TestLibrary, String> {
     let mut model = approved_model()?;
     model.immich_locked.video.access = None;
     let acquisition = model.immich_locked.video.binding.clone().ok_or("binding")?;
@@ -14,7 +14,7 @@ fn acquiring_model() -> Result<Model, String> {
     );
     Ok(model)
 }
-fn ticket(model: &Model) -> Result<ImmichLockedVideoTicket, String> {
+fn ticket(model: &crate::app::TestLibrary) -> Result<ImmichLockedVideoTicket, String> {
     model
         .immich_locked
         .video
@@ -23,7 +23,7 @@ fn ticket(model: &Model) -> Result<ImmichLockedVideoTicket, String> {
         .clone()
         .ok_or_else(|| "ticket".into())
 }
-fn candidate(model: &mut Model) -> Result<ImmichLockedVideoTicket, String> {
+fn candidate(model: &mut crate::app::TestLibrary) -> Result<ImmichLockedVideoTicket, String> {
     let heartbeat = renewal::heartbeat(model).ok_or("heartbeat")?;
     let deadline = model
         .immich_locked
@@ -37,7 +37,7 @@ fn candidate(model: &mut Model) -> Result<ImmichLockedVideoTicket, String> {
     let _ = renewal::renew(model, Some(heartbeat), deadline);
     ticket(model)
 }
-fn acknowledge(model: &mut Model, ticket: &ImmichLockedVideoTicket) {
+fn acknowledge(model: &mut crate::app::TestLibrary, ticket: &ImmichLockedVideoTicket) {
     let id = ticket.acquisition_lease.lease_id;
     let _ = update(
         Event::ImmichLockedVideoRenewalAcknowledged {
@@ -55,7 +55,7 @@ fn acknowledge(model: &mut Model, ticket: &ImmichLockedVideoTicket) {
         model,
     );
 }
-fn expire(model: &mut Model, id: u64) {
+fn expire(model: &mut crate::app::TestLibrary, id: u64) {
     let _ = update(
         Event::ExpireImmichLockedVideoAcquisition {
             scene_id: SCENE.into(),
@@ -260,7 +260,7 @@ fn acquisition_expiry_never_stops_an_approved_display_lease() -> Result<(), Stri
 }
 
 pub(super) fn pause(
-    core: &Core<Suwop>,
+    core: &Core<TestApp>,
     shell: &mut Shell,
     mut effects: Vec<Effect>,
     target: fn(&ShellOperation) -> bool,
@@ -335,7 +335,7 @@ fn read_completed_during_ack_wait_rechecks_fresh_metadata_after_ack_before_prepa
         .open_mut()
         .ok_or("open session")?
         .lease_deadline = Instant::now() + Duration::from_secs(20);
-    let core = Core::new_with(Suwop, initial);
+    let core = Core::new_with(TestApp, initial);
     let mut shell = Shell::new(raw());
     let read = pause(&core, &mut shell, core.process_event(request()), |op| {
         matches!(op, ShellOperation::ReadImmichLockedVideo { .. })
@@ -494,7 +494,7 @@ fn prepared_completion_held_for_ack_requires_new_post_ack_identity_proof() -> Re
         .open_mut()
         .ok_or("open session")?
         .lease_deadline = Instant::now() + Duration::from_secs(20);
-    let core = Core::new_with(Suwop, initial);
+    let core = Core::new_with(TestApp, initial);
     let mut shell = Shell::new(raw());
     let prepared = pause(&core, &mut shell, core.process_event(request()), |op| {
         matches!(op, ShellOperation::PrepareImmichLockedVideo { .. })
@@ -560,7 +560,7 @@ fn queued_initial_read_survives_renewal_without_initial_schedule_delivery_or_tic
         .open_mut()
         .ok_or("open session")?
         .lease_deadline = Instant::now() + Duration::from_secs(20);
-    let core = Core::new_with(Suwop, initial);
+    let core = Core::new_with(TestApp, initial);
     let mut shell = Shell::new(raw());
     let mut effects = core.process_event(request());
     let mut read = None;

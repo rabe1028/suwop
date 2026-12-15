@@ -3,6 +3,38 @@ import SuwopShell
 import XCTest
 
 final class ImmichSelectedObservationTests: XCTestCase {
+    @MainActor func testLinkDuringLostReplyPersistsOnlyIntentThenOneExplicitObservation() async throws {
+        let fixture = try ImmichVisibilityPhotoFixture()
+        let model = try await fixture.start()
+        defer { model.immichLocked.close()
+            fixture.releaseHeld()
+        }
+        try await fixture.open()
+        fixture.server.fault = .lostMutationReply
+        fixture.server.configurationAfterMutation = .live
+        fixture.prepare(.locked)
+        let visibility = model.immichLocked.visibility
+        try await fixture.settle {
+            !visibility.busy && fixture.journal.immichVisibilityOperations.count == 1
+        }
+        let intent = try XCTUnwrap(fixture.journal.immichVisibilityOperations.first)
+        XCTAssertEqual(intent.outcome, .unknown)
+        XCTAssertNil(intent.selectedObservation)
+        XCTAssertEqual(fixture.writes, 1)
+        visibility.inspect(recordID: intent.id, sceneID: ImmichLockedFixtureData.sceneID)
+        try await fixture.settle {
+            !visibility.busy && fixture.journal.immichVisibilityOperations.first?.selectedObservation != nil
+        }
+        let rows = fixture.journal.immichVisibilityOperations
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.id, intent.id)
+        XCTAssertEqual(rows.first?.outcome, .unknown)
+        XCTAssertEqual(rows.first?.selectedObservation?.configuration, .linked)
+        XCTAssertEqual(rows.first?.selectedObservation?.visibility, .locked)
+        XCTAssertEqual(fixture.writes, 2)
+        XCTAssertEqual(fixture.server.mutationAttempts, 1)
+    }
+
     @MainActor func testExplicitInspectReportsTheSelectedOriginalWithoutRewritingAnUnknownOperation() async throws {
         let fixture = try ImmichVisibilityPhotoFixture()
         let model = try await fixture.start()

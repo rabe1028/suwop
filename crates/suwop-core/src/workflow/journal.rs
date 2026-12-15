@@ -1,14 +1,7 @@
-//! The common journal runner. A [`JournalChange`] is applied to the in-memory
-//! library, saved, and only then acknowledged as a [`DurableStage`]. A failed
-//! save restores the touched journal, so an unsent stage can never become a
-//! phantom fence through a later unrelated save. Only this module can create
-//! a [`DurableStage`], and it authorizes exactly one submission whose plan
-//! equals the saved data. Access epochs are still checked separately at the
-//! native boundary; a durable stage is not access authority.
 use super::Runtime;
 use crate::{
     amazon::{UploadRecord, UploadRecordPhase},
-    domain::{AssetKey, FileSignature, StoredAsset, TransferPhase, TransferReceipt},
+    domain::{AssetKey, FileSignature, StoredAsset},
     immich::{PendingUpload, UploadIntent, UploadPhase},
     provider::{ImportWindow, Io},
 };
@@ -16,15 +9,6 @@ use crate::{
 /// The exact saved data one stage authorizes, compared structurally.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StageBinding {
-    /// The complete saved `Copying` receipt, before any destination write.
-    Copying(TransferReceipt),
-    /// The complete saved `DeletingSource` receipt, before native deletion.
-    DeletingSource(TransferReceipt),
-    /// Any later receipt phase; it authorizes no write.
-    Receipt {
-        id: String,
-        phase: TransferPhase,
-    },
     /// The Amazon record saved before its single POST.
     AmazonUpload(UploadRecord),
     AmazonResult {
@@ -77,8 +61,6 @@ impl DurableStage {
 
 #[derive(Debug)]
 pub(crate) enum JournalChange {
-    /// A receipt produced by the lifecycle reducer, inserted or replaced by ID.
-    Receipt(TransferReceipt),
     AmazonUpload(UploadRecord),
     /// Definite non-storage: remove exactly this unsent-or-refused record.
     AmazonRelease(UploadRecord),
@@ -103,14 +85,6 @@ pub(crate) enum JournalChange {
 impl JournalChange {
     fn binding(&self) -> StageBinding {
         match self {
-            Self::Receipt(receipt) => match receipt.phase {
-                TransferPhase::Copying => StageBinding::Copying(receipt.clone()),
-                TransferPhase::DeletingSource => StageBinding::DeletingSource(receipt.clone()),
-                phase => StageBinding::Receipt {
-                    id: receipt.id.clone(),
-                    phase,
-                },
-            },
             Self::AmazonUpload(record) => StageBinding::AmazonUpload(record.clone()),
             Self::AmazonRelease(record) | Self::AmazonVerified(record) => {
                 StageBinding::AmazonResult {
@@ -137,16 +111,6 @@ impl JournalChange {
     }
 }
 
-/// The touched journal before a change, restored if the save fails.
-enum Undo {
-    Receipts(Vec<TransferReceipt>),
-    Amazon(Vec<UploadRecord>),
-    Immich {
-        intents: Vec<UploadIntent>,
-        pending: Vec<PendingUpload>,
-    },
-}
-
 /// The one saved Amazon record equal to `record` in the expected phase.
 fn amazon_position(
     records: &[UploadRecord],
@@ -166,122 +130,70 @@ fn amazon_position(
 }
 
 impl Runtime<'_> {
-    fn apply_journal(&mut self, change: JournalChange) -> Result<Undo, String> {
-        let state = &mut self.state;
+    pub(super) fn persist_stage(&mut self, change: JournalChange) -> Result<DurableStage, String> {
+        use crate::journal_store::{ERROR, failure};
+        let binding = change.binding();
+        let rows = &mut self.records.amazon_uploads;
+        let intents = &mut self.records.upload_intents;
+        let copies = &mut self.records.pending_uploads;
+        let fail = |e| failure(&self.access, e);
+        let c = &self.catalog;
+        let rev = &mut self.revisions;
         match change {
-            JournalChange::Receipt(receipt) => {
-                let undo = Undo::Receipts(state.receipts.clone());
-                if let Some(saved) = state.receipts.iter_mut().find(|r| r.id == receipt.id) {
-                    *saved = receipt;
-                } else {
-                    state.receipts.push(receipt);
-                }
-                Ok(undo)
+            JournalChange::AmazonUpload(r) => {
+                rev.save(c, &r, true, &[]).map_err(fail)?;
+                rows.push(r);
             }
-            JournalChange::AmazonUpload(record) => {
-                if record.phase() != UploadRecordPhase::Submitting
-                    || state.amazon_uploads.contains(&record)
-                {
-                    return Err(
-                        "Amazon Photosの転送記録が重複しています。書込みは開始しません。".into(),
-                    );
-                }
-                let undo = Undo::Amazon(state.amazon_uploads.clone());
-                state.amazon_uploads.push(record);
-                Ok(undo)
+            JournalChange::AmazonRelease(r) => {
+                let i = amazon_position(rows, &r, UploadRecordPhase::Submitting)?;
+                rev.remove(c, &r, &[]).map_err(fail)?;
+                rows.remove(i);
             }
-            JournalChange::AmazonRelease(record) => {
-                let index = amazon_position(
-                    &state.amazon_uploads,
-                    &record,
-                    UploadRecordPhase::Submitting,
-                )?;
-                let undo = Undo::Amazon(state.amazon_uploads.clone());
-                state.amazon_uploads.remove(index);
-                Ok(undo)
+            JournalChange::AmazonCreated {
+                mut record,
+                node_id,
+            } => {
+                let i = amazon_position(rows, &record, UploadRecordPhase::Submitting)?;
+                record.node_id = Some(node_id);
+                rev.save(c, &record, false, &[]).map_err(fail)?;
+                rows[i] = record;
             }
-            JournalChange::AmazonCreated { record, node_id } => {
-                let index = amazon_position(
-                    &state.amazon_uploads,
-                    &record,
-                    UploadRecordPhase::Submitting,
-                )?;
-                let undo = Undo::Amazon(state.amazon_uploads.clone());
-                state.amazon_uploads[index].node_id = Some(node_id);
-                Ok(undo)
+            JournalChange::AmazonVerified(mut r) => {
+                let i = amazon_position(rows, &r, UploadRecordPhase::Created)?;
+                r.verified = true;
+                rev.save(c, &r, false, &[]).map_err(fail)?;
+                rows[i] = r;
             }
-            JournalChange::AmazonVerified(record) => {
-                let index =
-                    amazon_position(&state.amazon_uploads, &record, UploadRecordPhase::Created)?;
-                let undo = Undo::Amazon(state.amazon_uploads.clone());
-                state.amazon_uploads[index].verified = true;
-                Ok(undo)
-            }
-            change => self.apply_immich_journal(change),
-        }
-    }
-
-    fn apply_immich_journal(&mut self, change: JournalChange) -> Result<Undo, String> {
-        let state = &mut self.state;
-        let undo = Undo::Immich {
-            intents: state.upload_intents.clone(),
-            pending: state.pending_uploads.clone(),
-        };
-        match change {
-            JournalChange::ImmichIntent(intent) => {
-                if state.upload_intents.iter().any(|p| p.token == intent.token) {
-                    return Err("アップロードの固有 ID が重複しています。".into());
-                }
-                state.upload_intents.push(intent);
+            JournalChange::ImmichIntent(r) => {
+                rev.save(c, &r, true, &[]).map_err(fail)?;
+                intents.push(r);
             }
             JournalChange::ImmichIntentRemoved { scope, token } => {
-                state
-                    .upload_intents
-                    .retain(|p| p.scope != scope || p.token != token);
+                let i = intents
+                    .iter()
+                    .position(|r| r.token == token && r.scope == scope)
+                    .ok_or(ERROR)?;
+                rev.remove(c, &intents[i], &[]).map_err(fail)?;
+                intents.remove(i);
             }
             JournalChange::ImmichIntentPromoted { token, pending } => {
-                state.upload_intents.retain(|p| p.token != token);
-                state.pending_uploads.push(pending);
+                let i = intents.iter().position(|r| r.token == token).ok_or(ERROR)?;
+                rev.promote(c, &intents[i], &pending).map_err(fail)?;
+                intents.remove(i);
+                copies.push(pending);
             }
             JournalChange::ImmichMetadataStarted(key) => {
-                let entry = state
-                    .pending_uploads
-                    .iter_mut()
-                    .find(|p| p.key == key)
-                    .ok_or("作成済みコピーの記録がありません。")?;
-                entry.phase = UploadPhase::MetadataStarted;
+                let entry = copies.iter_mut().find(|r| r.key == key).ok_or(ERROR)?;
+                let mut next = entry.clone();
+                next.phase = UploadPhase::MetadataStarted;
+                rev.save(c, &next, true, &[]).map_err(fail)?;
+                *entry = next;
             }
             JournalChange::ImmichPendingRemoved(key) => {
-                state.pending_uploads.retain(|p| p.key != key);
+                let i = copies.iter().position(|r| r.key == key).ok_or(ERROR)?;
+                rev.remove(c, &copies[i], &[]).map_err(fail)?;
+                copies.remove(i);
             }
-            _ => return Err("転送記録の変更が不正です。".into()),
-        }
-        Ok(undo)
-    }
-
-    fn undo_journal(&mut self, undo: Undo) {
-        match undo {
-            Undo::Receipts(receipts) => self.state.receipts = receipts,
-            Undo::Amazon(records) => self.state.amazon_uploads = records,
-            Undo::Immich { intents, pending } => {
-                self.state.upload_intents = intents;
-                self.state.pending_uploads = pending;
-            }
-        }
-    }
-
-    /// Apply one journal change and wait for its durable save. The returned
-    /// stage is the only authority for the write that the change precedes.
-    pub(super) async fn persist_stage(
-        &mut self,
-        change: JournalChange,
-    ) -> Result<DurableStage, String> {
-        let binding = change.binding();
-        let undo = self.apply_journal(change)?;
-        if let Err(error) = self.persist().await {
-            // No write was issued; memory must match the durable journal.
-            self.undo_journal(undo);
-            return Err(error);
         }
         Ok(DurableStage { binding })
     }
@@ -289,24 +201,19 @@ impl Runtime<'_> {
 
 impl ImportWindow for Runtime<'_> {
     fn upload_intents(&self) -> Vec<UploadIntent> {
-        self.state.upload_intents.clone()
+        self.records.upload_intents.clone()
     }
 
     fn pending_uploads(&self) -> Vec<PendingUpload> {
-        self.state.pending_uploads.clone()
+        self.records.pending_uploads.clone()
     }
 
     fn amazon_uploads(&self) -> Vec<UploadRecord> {
-        self.state.amazon_uploads.clone()
+        self.records.amazon_uploads.clone()
     }
 
     fn cataloged(&self, key: &AssetKey) -> Option<StoredAsset> {
-        self.state
-            .snapshots
-            .iter()
-            .flat_map(|s| &s.assets)
-            .find(|a| a.key == *key)
-            .cloned()
+        self.catalog.read(|tx| tx.asset(key)).ok().flatten()
     }
 
     fn work_directory(&self, name: &str) -> Result<String, String> {
@@ -331,14 +238,14 @@ impl ImportWindow for Runtime<'_> {
     }
 
     fn stage(&mut self, change: JournalChange) -> Io<'_, DurableStage> {
-        Box::pin(self.persist_stage(change))
+        Box::pin(async move { self.persist_stage(change) })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Provider, TransferIntent};
+    use crate::domain::{Provider, TransferIntent, TransferPhase, TransferReceipt};
 
     fn receipt(id: &str, phase: TransferPhase) -> TransferReceipt {
         TransferReceipt {
@@ -355,22 +262,20 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_stage_authorizes_only_its_own_complete_plan() {
-        let saved = receipt("receipt", TransferPhase::DeletingSource);
-        let expected = StageBinding::DeletingSource(saved.clone());
-        let mut changed = saved.clone();
-        changed.destination_scope = "another".into();
-        for other in [
-            StageBinding::DeletingSource(receipt("another", TransferPhase::DeletingSource)),
-            StageBinding::DeletingSource(changed),
-            StageBinding::Copying(receipt("receipt", TransferPhase::Copying)),
-        ] {
-            let stage = DurableStage { binding: other };
-            assert!(stage.authorize(&expected).is_err());
-        }
-        let stage = DurableStage {
-            binding: JournalChange::Receipt(saved).binding(),
-        };
-        assert!(stage.authorize(&expected).is_ok());
+    fn a_saved_stage_authorizes_only_its_own_complete_plan()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let c = suwop_catalog::Catalog::open_temp()?;
+        let mut saved = receipt("receipt", TransferPhase::Copying);
+        saved.source.push(serde_json::from_value(serde_json::json!({
+            "key":{"provider":"apple","scope":"apple","assetID":"a"},"name":"a","revision":"1","resources":[],"isFavorite":false,"inventoryComplete":true,"isOffline":false,"deletionBlockers":[]
+        }))?);
+        saved.signatures.insert(FileSignature {
+            sha256: "a".repeat(64),
+            bytes: 1,
+        });
+        let stage = c.persist_receipt(&saved, None)?;
+        saved.destination_scope = "another".into();
+        assert!(stage.authorize_receipt(&saved).is_err());
+        Ok(())
     }
 }

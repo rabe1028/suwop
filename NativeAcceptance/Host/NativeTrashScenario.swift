@@ -18,17 +18,18 @@ import SuwopShell
                 ["keys": .from([manifest.keys[0]]), "id": .string(UUID().uuidString)],
                 allowError: true
             )
-            guard view.error != nil, view.state.pendingAppleTrash.isEmpty,
+            let trash = try await driver.trash()
+            guard view.error != nil, trash.isEmpty,
                   try ApplePhotosStore(scope: FixtureLibrary.scope).inspectTrash([manifest.keys[0]]).assets.count == 1
             else {
                 throw SuwopError("Native cancelled deletion was applied or left uncertainty.")
             }
         case "trash":
-            let view = try await driver.event(
+            _ = try await driver.event(
                 "trashApple",
                 ["keys": .from([manifest.keys[0]]), "id": .string(UUID().uuidString)]
             )
-            guard view.state.pendingAppleTrash.isEmpty else { throw SuwopError("Confirmed deletion did not finalize.") }
+            guard try await driver.trash().isEmpty else { throw SuwopError("Confirmed deletion did not finalize.") }
             try verifyAbsent(manifest.keys[0])
         case "trash-lost":
             driver.loseNextTrashResponse = true
@@ -37,8 +38,9 @@ import SuwopShell
                 ["keys": .from([manifest.keys[1]]), "id": .string(UUID().uuidString)],
                 allowError: true
             )
-            guard view.error != nil, view.state.pendingAppleTrash.count == 1,
-                  view.state.pendingAppleTrash[0].outcome == .unknown
+            let trash = try await driver.trash()
+            guard view.error != nil, trash.count == 1,
+                  trash[0].outcome == .unknown
             else { throw SuwopError("Lost deletion response did not persist unknown intent.") }
             try verifyAbsent(manifest.keys[1])
         case "trash-inspect": try await inspect(driver, manifest)
@@ -47,11 +49,12 @@ import SuwopShell
     }
 
     private static func inspect(_ driver: AcceptanceDriver, _ manifest: FixtureManifest) async throws {
-        let before = try await driver.runtimeView()
-        guard let operation = before.state.pendingAppleTrash.first
+        let before = try await driver.trash()
+        guard let operation = before.first
         else { throw SuwopError("Unknown deletion lost across restart.") }
-        let view = try await driver.event("resolveAppleTrash", ["id": .string(operation.id)])
-        guard view.state.pendingAppleTrash.count == 1, view.state.pendingAppleTrash[0].visibility == .absent,
+        _ = try await driver.event("resolveAppleTrash", ["id": .string(operation.id)])
+        let trash = try await driver.trash()
+        guard trash.count == 1, trash[0].visibility == .absent,
               !driver.effects.contains("appleTrashApply")
         else { throw SuwopError("Visibility inspection cleared uncertainty or replayed deletion.") }
         try verifyAbsent(manifest.keys[0])

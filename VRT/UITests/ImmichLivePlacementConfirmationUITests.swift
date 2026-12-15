@@ -25,33 +25,17 @@ final class ImmichLivePlacementConfirmationUITests: XCTestCase {
         XCTAssertTrue(first.label.contains("自動で戻りません"))
         let motion = app.descendants(matching: .any)["immichLivePlacementMember-2"].firstMatch
         let last = app.descendants(matching: .any)["immichLivePlacementMember-32"].firstMatch
-        for _ in 0 ..< 12 {
-            if motion.isHittable {
-                break
-            }
-            app.scrollViews.firstMatch.swipeUp()
-        }
+        app.scrollViews.firstMatch.scrollBatch(to: motion)
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         XCTAssertTrue(motion.isHittable, "The shared physical motion must be observed")
         XCTAssertTrue(motion.label.contains("モーション動画"))
         XCTAssertTrue(motion.label.contains("変更不要"))
         capture(app, name: largeText ? "live-placement-AX3-motion" : "live-placement-standard-motion")
-        app.scrollViews.firstMatch.flingToward(last)
-        for _ in 0 ..< 45 {
-            if last.isHittable {
-                break
-            }
-            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
-        }
+        app.scrollViews.firstMatch.scrollBatch(to: last)
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         XCTAssertTrue(last.isHittable, "The final physical member must be reachable at AX3")
         XCTAssertTrue(last.label.contains("追加の静止画 30"))
-        for _ in 0 ..< 40 {
-            if app.staticTexts["immichLivePlacementContinuingAccess"].isHittable {
-                break
-            }
-            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
-        }
+        app.scrollViews.firstMatch.scrollBatch(to: app.staticTexts["immichLivePlacementContinuingAccess"])
         XCTAssertTrue(app.staticTexts["immichLivePlacementContinuingAccess"].isHittable)
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         capture(app, name: largeText ? "live-placement-AX3-bottom" : "live-placement-standard-bottom")

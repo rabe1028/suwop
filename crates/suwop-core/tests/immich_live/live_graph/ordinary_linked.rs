@@ -91,7 +91,7 @@ pub(in super::super) fn verify_ordinary_linked(
     let mut command = Command::<Effect, Event>::new(move |ctx| async move {
         let result = verify(&ctx, ordinary, &directory).await;
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),

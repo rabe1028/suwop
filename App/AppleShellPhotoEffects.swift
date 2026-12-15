@@ -37,20 +37,32 @@ extension AppleShell {
             }
             _ = try await ordinaryContent.validate(keys: [asset.key], context: context)
             return result
-        case .appleScan:
-            let store = try appleStore(scope: requiredString(data, "scope"))
-            let previewLimit = try data["previewLimit"].decode(Int?.self)
-            let result = try await store.scanForRefresh(
-                requestPermission: data["permission"].decode(Bool.self),
-                previewLimit: previewLimit
+        case .appleChanges:
+            let scope = try requiredString(data, "scope")
+            return try await appleStore(scope: scope).scans.changes(
+                scope: scope, since: requiredString(data, "since"), maxChanges: data["maxChanges"].decode(Int.self)
             )
-            if previewLimit != nil, let result {
-                return try .object(["preview": .from(result)])
-            }
-            return try .from(result)
+        case .appleScanOpen:
+            let store = try appleStore(scope: requiredString(data, "scope"))
+            return try await store.scanForRefresh(
+                requestPermission: data["permission"].decode(Bool.self), limit: data["limit"].decode(Int.self)
+            )
+        case .appleScanNext, .appleScanClose:
+            return try await advanceScan(type, data: data)
         case let .library(type):
             return try await basicPhotoEffect(type, data: data)
         }
+    }
+
+    private func advanceScan(_ type: AppleShellRoute.Photo, data: JSONValue) async throws -> JSONValue {
+        let scope = try requiredString(data, "scope")
+        guard let apple, apple.scope == scope else { throw CancellationError() }
+        let id = try requiredString(data, "scan")
+        if type == .appleScanClose {
+            try await apple.scans.close(id)
+            return .null
+        }
+        return try await apple.scans.next(id, limit: data["limit"].decode(Int.self))
     }
 
     private func metadataEffect(

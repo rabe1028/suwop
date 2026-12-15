@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+suwop-catalog = { path = "../suwop-catalog", version = "0.1.0" }
 suwop-core = { path = "../suwop-core", version = "0.1.0" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -12,6 +13,7 @@ sha2.workspace = true
 rusqlite = { version = "=0.40.1", features = ["bundled"] }
 
 [dev-dependencies]
+suwop-core = { path = "../suwop-core", version = "0.1.0", features = ["test-support"] }
 rusqlite = { version = "=0.40.1", features = ["trace"] }
 tempfile = "3"
 

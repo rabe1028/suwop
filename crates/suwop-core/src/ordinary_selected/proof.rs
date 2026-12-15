@@ -1,5 +1,5 @@
 use crate::{
-    app::{Gate, Model, SavedLibrary},
+    app::{Gate, Model},
     domain::{AssetKey, Provider, ResourceRole, StoredAsset},
     immich::Session,
     immich_visibility::{
@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use serde_json::Value;
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct VerifiedPresentation {
     pub proof_id: String,
     pub asset: StoredAsset,
@@ -21,7 +21,7 @@ pub(crate) struct VerifiedPresentation {
 impl VerifiedPresentation {
     pub(crate) fn from_fresh(
         raw: &Value,
-        state: &SavedLibrary,
+        catalog: &suwop_catalog::Catalog,
         session: &Session,
         generation: u64,
     ) -> Result<Self, String> {
@@ -30,15 +30,9 @@ impl VerifiedPresentation {
             scope: session.scope.clone(),
             asset_id: raw["id"].as_str().ok_or("写真を確認できません。")?.into(),
         };
-        if crate::immich_live_writes::fences(state, &key) {
-            return Err("Live Photo の変更記録を確認してください。".into());
-        }
-        let records = state
-            .immich_visibility_operations
-            .iter()
-            .filter(|o| o.key == key)
-            .cloned()
-            .collect::<Vec<_>>();
+        let records = catalog
+            .read(|tx| records(tx, &key))
+            .map_err(|_| "確認記録がありません。")?;
         let original = records
             .iter()
             .find(|o| {
@@ -114,38 +108,16 @@ impl VerifiedPresentation {
             generation,
         })
     }
-    pub(crate) fn same_records(&self, state: &SavedLibrary) -> bool {
-        if crate::immich_live_writes::fences(state, &self.asset.key) {
-            return false;
-        }
-        let records = state
-            .immich_visibility_operations
-            .iter()
-            .filter(|o| o.key == self.asset.key)
-            .collect::<Vec<_>>();
-        serde_json::to_value(records).ok() == serde_json::to_value(&self.records).ok()
-            && !state
-                .protected_entries
-                .iter()
-                .any(|e| e.key == self.asset.key)
-    }
-    pub(crate) fn matches_state(&self, state: &SavedLibrary) -> bool {
-        let records = state
-            .immich_visibility_operations
-            .iter()
-            .filter(|o| o.key == self.asset.key)
-            .collect::<Vec<_>>();
-        serde_json::to_value(records).ok() == serde_json::to_value(&self.records).ok()
-            && !state
-                .protected_entries
-                .iter()
-                .any(|e| e.key == self.asset.key)
-            && state.snapshots.iter().any(|s| {
-                s.scope == self.scope
-                    && s.provider == Provider::Immich
-                    && s.access == crate::domain::ScanAccess::Full
-                    && s.assets.iter().any(|a| a == &self.asset)
-            })
+    fn matches_catalog(&self, model: &Model) -> bool {
+        model.access.access(Provider::Immich, &self.scope) == crate::domain::ScanAccess::Full
+            && model
+                .catalog
+                .read(|tx| {
+                    Ok(tx.asset(&self.asset.key)?.as_ref() == Some(&self.asset)
+                        && serde_json::to_value(records(tx, &self.asset.key)?)?
+                            == serde_json::to_value(&self.records)?)
+                })
+                .unwrap_or(false)
     }
     pub(crate) fn verify_raw(&self, raw: &Value) -> Result<(), String> {
         let original = self
@@ -167,7 +139,7 @@ impl VerifiedPresentation {
             .session
             .as_ref()
             .is_some_and(|s| s.scope == self.scope && s.user_id == self.owner)
-            && self.matches_state(&model.state)
+            && self.matches_catalog(model)
             && !model.write_gate().blocks(Gate::OrdinarySelected)
             && !model.protection.denied.contains(&self.asset.key)
             && !model.immich_visibility.denied.contains(&self.asset.key)
@@ -176,4 +148,20 @@ impl VerifiedPresentation {
                 .load(std::sync::atomic::Ordering::SeqCst)
                 == self.generation
     }
+}
+
+fn records(
+    tx: &suwop_catalog::ReadTx<'_>,
+    key: &AssetKey,
+) -> Result<Vec<ImmichVisibilityOperation>, suwop_catalog::StoreError> {
+    use suwop_catalog::fences::FenceKind::{AppProtected, LiveHeld};
+    if tx
+        .fences(std::slice::from_ref(key))?
+        .iter()
+        .any(|(_, k)| matches!(k, AppProtected | LiveHeld))
+    {
+        return Err(suwop_catalog::StoreError::Invalid);
+    }
+    crate::journal_store::Revisions::default()
+        .select(tx, |o: &ImmichVisibilityOperation| o.key == *key)
 }

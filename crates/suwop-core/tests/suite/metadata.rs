@@ -1,8 +1,8 @@
+use super::common::TestCore;
 use super::common::{ID, SHA, asset as fixture_asset, snapshot};
-use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile, TransferIntent, TransferPhase,
@@ -150,10 +150,10 @@ fn metadata_requires_one_complete_provider_group_and_full_current_access() -> Re
     Ok(())
 }
 
-fn fixture_state(provider: Provider, access: ScanAccess) -> SavedLibrary {
+fn fixture_state(provider: Provider, access: ScanAccess) -> CatalogFixture {
     let local = asset(Provider::Apple);
     let remote = asset(Provider::Immich);
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![snapshot(asset(provider), access)],
@@ -168,31 +168,54 @@ fn fixture_state(provider: Provider, access: ScanAccess) -> SavedLibrary {
             destination_scope: "remote".into(),
             signatures: std::collections::BTreeSet::new(),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(provider: Provider, access: ScanAccess) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+fn core(provider: Provider, access: ScanAccess) -> TestCore {
+    TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state: fixture_state(provider, access),
-            session: (provider == Provider::Immich).then(|| Session {
-                ordinary_content_guard: None,
-                ordinary_content_context: None,
-                endpoint: "https://server/api".into(),
-                key: "test".into(),
-                scope: "remote".into(),
-                user_id: USER.into(),
-                version: Version {
-                    major: 3,
-                    minor: 2,
-                    patch: 4,
-                },
-            }),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                session: (provider == Provider::Immich).then(|| Session {
+                    ordinary_content_guard: None,
+                    ordinary_content_context: None,
+                    endpoint: "https://server/api".into(),
+                    key: "test".into(),
+                    scope: "remote".into(),
+                    user_id: USER.into(),
+                    version: Version {
+                        major: 3,
+                        minor: 2,
+                        patch: 4,
+                    },
+                }),
+                ..suwop_core::app::Model::default()
+            },
         },
     )
+}
+
+#[test]
+fn invalid_metadata_input_keeps_the_editor_revision_without_effects() {
+    let core = core(Provider::Apple, ScanAccess::Full);
+    let revision = core.view().private_content_revision;
+    let effects = core.process_event(Event::EditMetadata {
+        id: "invalid-date".into(),
+        keys: vec![asset(Provider::Apple).key],
+        edit: MetadataEdit::CapturedAt {
+            local: "2024-03-10T02:30:00".into(),
+            zone: "America/New_York".into(),
+            occurrence: None,
+        },
+    });
+    assert!(effects.is_empty());
+    let view = core.view();
+    assert!(view.error.is_some_and(|e| e.contains("存在しない現地日時")));
+    assert!(!view.busy);
+    assert_eq!(view.private_content_revision, revision);
+    assert!(view.metadata_operations.is_empty());
 }
 
 #[derive(Clone, Copy, Default)]
@@ -218,7 +241,7 @@ enum Fault {
 struct Native {
     writes: usize,
     persists: usize,
-    saved: Option<SavedLibrary>,
+    saved: Option<CatalogFixture>,
     fault: Fault,
     input: Option<MetadataInput>,
     apple_asset: Option<StoredAsset>,
@@ -232,7 +255,7 @@ impl Native {
                 serde_json::to_value([before]).map_err(|e| e.to_string())
             }
             ShellOperation::AppleMetadataBatchVerified { members } => self.apply_apple(members),
-            ShellOperation::AppleScan { scope, .. } => {
+            ShellOperation::AppleScanOpen { scope, .. } => {
                 assert_eq!(scope, "apple");
                 let input = self.input.as_ref().ok_or("missing input")?;
                 let record = self.apple_record(&normalize(input)?);
@@ -243,22 +266,6 @@ impl Native {
                 .map_err(|e| e.to_string())
             }
             ShellOperation::Wait { .. } => Ok(Value::Null),
-            ShellOperation::ReadStateVersioned => {
-                Ok(json!({"revision":"fixture-only","state":self.saved}))
-            }
-            ShellOperation::Persist(state) => {
-                self.persists += 1;
-                if matches!(self.fault, Fault::Persist)
-                    && state.metadata_operations.last().is_some_and(|op| {
-                        op.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
-                    })
-                {
-                    Err("journal failed".into())
-                } else {
-                    self.saved = Some(state.clone());
-                    Ok(Value::Null)
-                }
-            }
             ShellOperation::Http(request) => {
                 assert_eq!(
                     request.headers.get("x-api-key").map(String::as_str),
@@ -374,11 +381,14 @@ impl Native {
     }
 }
 fn run(
-    core: &Core<Suwop>,
+    core: &TestCore,
     native: &mut Native,
     provider: Provider,
     input: MetadataInput,
 ) -> Result<(), String> {
+    if matches!(native.fault, Fault::Persist) {
+        core.reject(suwop_catalog::journal::JournalFamily::Metadata, 2);
+    }
     let edit = match input.action {
         MetadataAction::SetCapturedAt => {
             let zone = input.time_zone.clone().ok_or("missing zone")?;
@@ -404,8 +414,23 @@ fn run(
         edit,
         id: "00000000-0000-4000-8000-000000000001".into(),
     });
-    while !requests.is_empty() {
+    loop {
+        for snapshot in core.commits() {
+            native.saved = Some(snapshot);
+            native.persists += 1;
+        }
+        if requests.is_empty() {
+            break;
+        }
         let Effect::Io(mut request) = requests.remove(0);
+        if matches!(
+            request.operation,
+            ShellOperation::AppleMetadataBatchVerified { .. }
+        ) {
+            core.require_stage::<suwop_core::metadata::MetadataRecord>(|r| {
+                r.outcome == suwop_core::metadata::MetadataOutcome::SubmittedUnknown
+            });
+        }
         let response = match native.handle(&request.operation) {
             Ok(value) => ShellResponse {
                 value: Some(value),
@@ -483,14 +508,7 @@ fn uncertain_incomplete_or_unpersisted_native_metadata_disables_writes_without_r
         };
         run(&core, &mut native, Provider::Apple, date_input())?;
         assert_eq!(native.writes, 1);
-        assert_eq!(
-            native.persists,
-            if matches!(fault, Fault::Persist) {
-                2
-            } else {
-                1
-            }
-        );
+        assert_eq!(native.persists, 1);
         assert!(core.view().error.is_some());
         let saved = native.saved.as_ref().ok_or("missing durable intent")?;
         assert_eq!(
@@ -518,12 +536,14 @@ fn metadata_and_normal_refresh_preserve_unified_identity_but_not_the_old_deletio
     state
         .snapshots
         .push(snapshot(asset(Provider::Immich), ScanAccess::Full));
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+    let core = TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(core.view().photos.len(), 1);
@@ -646,12 +666,14 @@ fn metadata_keeps_known_partial_original_matches_without_inventing_unknown_hashe
     state
         .snapshots
         .push(snapshot(asset(Provider::Immich), ScanAccess::Full));
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+    let core = TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(core.view().photos.len(), 1);
@@ -771,7 +793,7 @@ enum PreflightFault {
 }
 struct DurableMetadataNative {
     current: StoredAsset,
-    disk: Option<SavedLibrary>,
+    disk: Option<CatalogFixture>,
     writes: usize,
     fail_write: bool,
     fail_final_save: bool,
@@ -842,51 +864,26 @@ impl DurableMetadataNative {
 
                 serde_json::to_value(vec![self.current.clone()]).map_err(|error| error.to_string())
             }
-            ShellOperation::Persist(state) => {
-                if self.preflight == Some(PreflightFault::ClosureSaveFailure)
-                    && state.metadata_operations.last().is_some_and(|record| {
-                        record.outcome == suwop_core::metadata::MetadataOutcome::NotApplied
-                    })
-                {
-                    return Err("cannot prove durable no-submission".into());
-                }
-                if self.fail_final_save
-                    && state.metadata_operations.last().is_some_and(|record| {
-                        record.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
-                    })
-                {
-                    return Err("disk failure".into());
-                }
-                if let Some(previous) = &self.disk {
-                    suwop_core::metadata::validate_record_transition(
-                        &previous.metadata_operations,
-                        &state.metadata_operations,
-                    )?;
-                }
-                self.disk = Some(state.clone());
-                if self.lose_final_ack
-                    && state.metadata_operations.last().is_some_and(|record| {
-                        record.outcome == suwop_core::metadata::MetadataOutcome::VerifiedApplied
-                    })
-                {
-                    return Err("lost persistence acknowledgement".into());
-                }
-                Ok(Value::Null)
-            }
-            ShellOperation::ReadStateVersioned => {
-                Ok(json!({"revision":"fixture-only","state":self.disk}))
-            }
             _ => Err("unexpected metadata I/O".into()),
         }
     }
 }
 fn run_durable_metadata(
-    core: &Core<Suwop>,
+    core: &TestCore,
     native: &mut DurableMetadataNative,
     event: Event,
 ) -> Result<(), String> {
+    if native.fail_final_save || native.preflight == Some(PreflightFault::ClosureSaveFailure) {
+        core.reject(suwop_catalog::journal::JournalFamily::Metadata, 2);
+    }
     let mut requests = core.process_event(event);
-    while !requests.is_empty() {
+    loop {
+        for snapshot in core.commits() {
+            native.disk = Some(snapshot);
+        }
+        if requests.is_empty() {
+            break;
+        }
         let Effect::Io(mut request) = requests.remove(0);
         let response = match native.handle(&request.operation) {
             Ok(value) => ShellResponse {
@@ -898,6 +895,17 @@ fn run_durable_metadata(
                 error: Some(error.into()),
             },
         };
+        // Arm the lost acknowledgement after the native write. Preflight
+        // transactions must not consume a fault intended for the final save.
+        if native.lose_final_ack && native.writes != 0 {
+            native.lose_final_ack = false;
+            core.catalog
+                .fail_commit(
+                    1,
+                    suwop_catalog::CommitError::Unknown(suwop_catalog::StoreError::Storage),
+                )
+                .map_err(|e| e.to_string())?;
+        }
         requests.extend(
             core.resolve(&mut request, response)
                 .map_err(|error| error.to_string())?,
@@ -923,7 +931,7 @@ fn durable_apple_description_is_local_and_undo_survives_restart() -> Result<(), 
             id: id.into(),
         },
     )?;
-    assert!(core.view().error.is_none());
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
     assert_eq!(native.writes, 0);
     let saved = native.disk.clone().ok_or("missing durable state")?;
     assert_eq!(
@@ -934,12 +942,14 @@ fn durable_apple_description_is_local_and_undo_survives_restart() -> Result<(), 
         suwop_core::metadata::description_for(&native.current.key, &saved.metadata_operations),
         Some("Tokyo station 東京")
     );
-    let restarted = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+    let restarted = TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state: saved,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     run_durable_metadata(
@@ -1049,16 +1059,14 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
         .iter()
         .map(|record| record.key.clone())
         .collect::<Vec<_>>();
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
-            state,
-            ..Model::default()
-        },
-    );
+    let mut library = TestLibrary {
+        state,
+        ..TestLibrary::default()
+    };
+    library.ready = true;
+    let core = TestCore::new_with(TestApp, library);
 
-    let mut disk: Option<SavedLibrary> = None;
+    let mut disk: Option<CatalogFixture> = None;
     let mut writes = 0;
     let operation = "88888888-8888-4888-8888-888888888888";
     for event in [
@@ -1078,7 +1086,13 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
         },
     ] {
         let mut effects = core.process_event(event);
-        while !effects.is_empty() {
+        loop {
+            for row in core.commits() {
+                disk = Some(row);
+            }
+            if effects.is_empty() {
+                break;
+            }
             let Effect::Io(mut effect) = effects.remove(0);
             let value = match &effect.operation {
                 ShellOperation::AppleMetadataObserve { keys } => serde_json::to_value(
@@ -1090,12 +1104,10 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
                 )
                 .map_err(|error| error.to_string())?,
                 ShellOperation::AppleMetadataBatchVerified { members } => {
-                    assert!(disk.as_ref().is_some_and(|state| {
-                        state.metadata_operations.last().is_some_and(|record| {
-                            record.outcome
-                                == suwop_core::metadata::MetadataOutcome::SubmittedUnknown
-                        })
-                    }));
+                    core.require_stage::<suwop_core::metadata::MetadataRecord>(|r| {
+                        r.keys == keys
+                            && r.outcome == suwop_core::metadata::MetadataOutcome::SubmittedUnknown
+                    });
                     for member in members {
                         let item = &member.before;
                         let change = &member.change;
@@ -1118,10 +1130,6 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
                             .collect::<Vec<_>>(),
                     )
                     .map_err(|error| error.to_string())?
-                }
-                ShellOperation::Persist(state) => {
-                    disk = Some(state.clone());
-                    Value::Null
                 }
                 _ => return Err("unexpected multi-member metadata operation".into()),
             };
@@ -1310,13 +1318,29 @@ fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<
         (ImmichArchive, false),
         (ImmichLivePlacement, false),
     ] {
-        let mut model = Model {
-            ready: true,
+        let mut model = TestLibrary {
             state: state.clone(),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         };
+        model.access.grant(&state.snapshots[0]);
+        model
+            .catalog
+            .write(|tx| {
+                let scope = tx.scope(Provider::Apple, "apple")?;
+                tx.upsert_assets(
+                    scope,
+                    &state.snapshots[0].assets,
+                    suwop_catalog::Upsert::Verified,
+                )?;
+                tx.set_apple_gate(true)?;
+                tx.fixture_journal(&state.metadata_operations[0])
+            })
+            .map_err(|e| e.to_string())?;
         model.set_persistence_uncertain(reason, true);
-        let view = Suwop.view(&model);
+        let view = TestApp.view(&model);
         let target = view
             .metadata_targets
             .values()
@@ -1359,7 +1383,7 @@ fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<
                 original: true,
             },
         ] {
-            let _command = Suwop.update(event, &mut model);
+            let _command = TestApp.update(event, &mut model);
             assert_eq!(model.busy, !denied, "{reason:?}");
             model.busy = false;
         }
@@ -1393,12 +1417,14 @@ fn immich_missing_original_location_is_explained_before_undo_and_never_submitted
     assert_eq!(available[0].undo_reason, available[0].original_reason);
     let mut state = fixture_state(Provider::Immich, ScanAccess::Full);
     state.metadata_operations = vec![record.clone()];
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+    let core = TestCore::new_with(
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     for original in [false, true] {
@@ -1421,7 +1447,7 @@ fn immich_missing_original_location_is_explained_before_undo_and_never_submitted
     Ok(())
 }
 
-fn distinct_date_fixture() -> Result<(SavedLibrary, [StoredAsset; 2]), String> {
+fn distinct_date_fixture() -> Result<(CatalogFixture, [StoredAsset; 2]), String> {
     let mut first = asset(Provider::Apple);
     first.captured_at = Some(10.0);
     let mut second = first.clone();
@@ -1438,20 +1464,27 @@ fn distinct_date_fixture() -> Result<(SavedLibrary, [StoredAsset; 2]), String> {
 fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catalog()
 -> Result<(), String> {
     use suwop_core::metadata::{MetadataEdit, MetadataOutcome};
-    for count in [1, 2] {
+    for count in [1, 2, 501] {
         let (mut state, records) = distinct_date_fixture()?;
         let mut records = records.into_iter().take(count).collect::<Vec<_>>();
+        for index in records.len()..count {
+            let mut member = records[0].clone();
+            member.key.asset_id = format!("member-{index}");
+            records.push(member);
+        }
         state.snapshots[0].assets = records.clone();
         let keys = records.iter().map(|a| a.key.clone()).collect::<Vec<_>>();
-        let core = Core::new_with(
-            Suwop,
-            Model {
-                ready: true,
+        let core = TestCore::new_with(
+            TestApp,
+            TestLibrary {
                 state,
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    ready: true,
+                    ..suwop_core::app::Model::default()
+                },
             },
         );
-        let mut disk: Option<SavedLibrary> = None;
+        let mut disk: Option<CatalogFixture> = None;
         let mut batches = 0;
         let mut requests = core.process_event(Event::EditMetadata {
             keys: keys.clone(),
@@ -1462,26 +1495,35 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
             },
             id: "11112222-3333-4444-8555-666677778888".into(),
         });
-        while !requests.is_empty() {
+        loop {
+            for row in core.commits() {
+                disk = Some(row);
+            }
+            if requests.is_empty() {
+                break;
+            }
             let Effect::Io(mut request) = requests.remove(0);
             let value = match &request.operation {
                 ShellOperation::AppleMetadataObserve { .. } if batches == 0 => serde_json::to_value(&records).map_err(|e| e.to_string())?,
                 ShellOperation::AppleMetadataBatchVerified { members } => {
-                    assert_eq!(members.len(), count);
+                    assert_eq!(members.len(), (count - batches * 500).min(500));
                     assert_eq!(disk.as_ref().and_then(|s| s.metadata_operations.last()).map(|r| r.outcome), Some(MetadataOutcome::SubmittedUnknown));
+                    let mut changed = Vec::new();
                     for member in members {
                         let asset = records.iter_mut().find(|a| a.key == member.before.key).ok_or("missing member")?;
                         assert_eq!(asset.revision, member.before.revision);
                         asset.captured_at = member.change.captured_at;
                         asset.revision = "native-committed".into();
+                        changed.push(asset.clone());
                     }
                     batches += 1;
                     // This is the actual Core event sent by LibraryModel's
                     // PhotoObserver callback before the native result arrives.
-                    assert!(core.process_event(Event::AppleChanged).is_empty());
-                    serde_json::to_value(&records).map_err(|e| e.to_string())?
+                    if batches == count.div_ceil(500) {
+                        assert!(core.process_event(Event::AppleChanged).is_empty());
+                    }
+                    serde_json::to_value(&changed).map_err(|e| e.to_string())?
                 }
-                ShellOperation::Persist(state) => { disk = Some(state.clone()); Value::Null }
                 _ => return Err("observer must not trigger a stale-context post-write observation or extra write".into()),
             };
             requests.extend(
@@ -1495,9 +1537,10 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
                 .map_err(|e| e.to_string())?,
             );
         }
-        assert_eq!(batches, 1);
+        assert_eq!(batches, count.div_ceil(500));
         assert!(core.view().error.is_none(), "{:?}", core.view().error);
         let saved = disk.ok_or("missing durable readback")?;
+        assert_eq!(saved.metadata_operations.len(), 2);
         let record = saved.metadata_operations.last().ok_or("missing record")?;
         assert_eq!(record.outcome, MetadataOutcome::VerifiedApplied);
         assert_eq!(record.after.len(), count);
@@ -1511,3 +1554,32 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
 
 #[path = "metadata/intent.rs"]
 mod intent_persistence;
+
+#[test]
+fn metadata_admission_uses_catalog_members_without_a_projection() -> Result<(), String> {
+    let c = TestCore::catalog_only(TestLibrary {
+        state: fixture_state(Provider::Apple, ScanAccess::Full),
+        model: suwop_core::app::Model {
+            ..suwop_core::app::Model::default()
+        },
+    });
+    let mut native = DurableMetadataNative::new();
+    let keys = vec![native.current.key.clone()];
+    run_durable_metadata(
+        &c,
+        &mut native,
+        Event::EditMetadata {
+            keys,
+            edit: suwop_core::metadata::MetadataEdit::Description {
+                text: "note".into(),
+            },
+            id: "33333333-3333-4333-8333-333333333333".into(),
+        },
+    )?;
+    assert!(c.view().error.is_none());
+    assert_eq!(
+        native.disk.ok_or("journal")?.metadata_operations[0].outcome,
+        suwop_core::metadata::MetadataOutcome::VerifiedApplied
+    );
+    Ok(())
+}

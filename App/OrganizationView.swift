@@ -8,63 +8,89 @@ struct OrganizationBrowserView: View {
     let sceneID: String
     @State private var reviewing: OrganizationMember?
 
+    @State private var placeAfter: Int64?
+    @State private var duplicateAfter: String?
+    @State private var places: [RecordGroupSummary] = []
+    @State private var dates: [RecordGroupSummary] = []
+    @State private var duplicates: [RecordGroupSummary] = []
+    @State private var reference: OrganizationDate?
+
+    private func load() async {
+        guard let query = model.query else { return }
+        let calendar = Calendar(identifier: .gregorian)
+        let today = Date()
+        let date = OrganizationDate(
+            day: Int64(calendar.component(.day, from: today)),
+            month: Int64(calendar.component(.month, from: today)),
+            timeZone: calendar.timeZone.identifier,
+            year: Int64(calendar.component(.year, from: today))
+        )
+        do {
+            let locations = try await query.organizationPlaces(.init(after: placeAfter, limit: 100))
+            let years = try await query.organizationRecollections(.init(reference: date))
+            let copies = try await query.organizationDuplicates(.init(after: duplicateAfter, limit: 100))
+            try Task.checkCancellation()
+            reference = date
+            places = locations
+            dates = years
+            duplicates = copies
+        } catch {
+            if !Task.isCancelled {
+                model.errorMessage = error.userFacingMessage
+            }
+        }
+    }
+
     var body: some View {
         List {
-            if let organization = model.view?.organization {
-                if let error = organization.error {
-                    Section { Text(error).foregroundStyle(.secondary) }
-                }
-                if organization.truncated {
-                    Section { Text("表示上限に達しました。一部のグループ・写真を表示しています。") }
-                }
-                peopleSection(organization.people)
-                Section {
-                    Text("位置情報を近い座標でまとめています。地名や施設の特定は行いません。")
-                        .foregroundStyle(.secondary)
-                    ForEach(organization.places, id: \.id) { place in
-                        NavigationLink {
-                            members(.place(place.id))
-                        } label: {
-                            groupLabel(coordinate(place.latitude, place.longitude), count: place.members.count)
-                        }.accessibilityIdentifier("organizationPlace-\(place.id)")
-                    }
-                    if organization.places.isEmpty {
-                        Text("位置情報のある写真はありません")
-                    }
-                } header: { Label("撮影場所", systemImage: "mappin.and.ellipse") }
-                Section {
-                    if let reference = organization.referenceDate {
-                        Text("\(reference.month)月\(reference.day)日 · \(reference.timeZone)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(organization.recollections, id: \.year) { recollection in
-                        NavigationLink {
-                            members(.recollection(recollection.year))
-                        } label: {
-                            groupLabel("\(recollection.year)年", count: recollection.members.count)
-                        }.accessibilityIdentifier("organizationRecollection-\(recollection.year)")
-                    }
-                    if organization.recollections.isEmpty {
-                        Text("過去の同じ日に撮影した写真はありません")
-                    }
-                } header: { Label("この日の思い出", systemImage: "calendar") }
-                Section {
-                    Text("登録された原本情報が一致するコピーです。写真の編集・説明・アルバムなどは異なる場合があります。ここでは確認だけ行い、削除・統合は行いません。")
-                        .foregroundStyle(.secondary)
-                    ForEach(organization.duplicates, id: \.id) { duplicate in
-                        NavigationLink {
-                            members(.duplicate(duplicate.id))
-                        } label: {
-                            groupLabel(duplicate.members.first?.name ?? "一致する原本", count: duplicate.members.count)
-                        }.accessibilityIdentifier("organizationDuplicate-\(duplicate.id)")
-                    }
-                    if organization.duplicates.isEmpty {
-                        Text("登録された原本情報が一致するコピーはありません")
-                    }
-                } header: { Label("重複コピーの確認", systemImage: "doc.on.doc") }
-            } else {
-                Text("整理情報を読み込んでいます")
+            if let people = model.view?.people {
+                peopleSection(people)
             }
+            Section {
+                Text("位置情報を近い座標でまとめています。地名や施設の特定は行いません。")
+                    .foregroundStyle(.secondary)
+                ForEach(places, id: \.identifier) { row in
+                    if let latitude = row.latitude, let longitude = row.longitude {
+                        link(row, title: coordinate(latitude, longitude), prefix: "organizationPlace")
+                    }
+                }
+                if placeAfter != nil {
+                    Button("最初に戻る") { placeAfter = nil }
+                }
+                if places.count == 100, case let .place(cell) = places.last?.group {
+                    Button("次の撮影場所") { placeAfter = cell.cell }
+                }
+                if places.isEmpty {
+                    Text("位置情報のある写真はありません")
+                }
+            } header: { Label("撮影場所", systemImage: "mappin.and.ellipse") }
+            Section {
+                if let reference {
+                    Text("\(reference.month)月\(reference.day)日 · \(reference.timeZone)").font(.caption)
+                }
+                ForEach(dates, id: \.identifier) { row in
+                    link(row, title: "\(row.identifier)年", prefix: "organizationRecollection")
+                }
+                if dates.isEmpty {
+                    Text("過去の同じ日に撮影した写真はありません")
+                }
+            } header: { Label("この日の思い出", systemImage: "calendar") }
+            Section {
+                Text("登録された原本情報が一致するコピーです。写真の編集・説明・アルバムなどは異なる場合があります。ここでは確認だけ行い、削除・統合は行いません。")
+                    .foregroundStyle(.secondary)
+                ForEach(duplicates, id: \.identifier) { row in
+                    link(row, title: "一致する原本", prefix: "organizationDuplicate")
+                }
+                if duplicateAfter != nil {
+                    Button("最初に戻る") { duplicateAfter = nil }
+                }
+                if duplicates.count == 100, case let .duplicate(group) = duplicates.last?.group {
+                    Button("次の重複コピー") { duplicateAfter = group.signature }
+                }
+                if duplicates.isEmpty {
+                    Text("登録された原本情報が一致するコピーはありません")
+                }
+            } header: { Label("重複コピーの確認", systemImage: "doc.on.doc") }
             Section("検索について") {
                 Text("写真の内容の検索は「検索」タブで、対応モデルを利用できる場合に使えます。人物の分類は Immich が提供する情報を読み込みます。端末上での顔認識は行いません。")
                     .foregroundStyle(.secondary)
@@ -72,6 +98,7 @@ struct OrganizationBrowserView: View {
         }
         .navigationTitle("見つける")
         .accessibilityIdentifier("organizationBrowser")
+        .task(id: "\(model.catalogSeq)|\(placeAfter ?? .min)|\(duplicateAfter ?? "")") { await load() }
         .task {
             guard !Task.isCancelled else { return }
             model.refreshOrganization()
@@ -97,7 +124,7 @@ struct OrganizationBrowserView: View {
                 .foregroundStyle(.secondary)
             Button(people.loading ? "人物情報を読み込み中…" : "Immich の人物を読み込む", systemImage: "person.crop.rectangle.stack") {
                 model.browseOrganizationPeople()
-            }.disabled(model.isBusy || people.loading || model.view?.organization.referenceDate == nil)
+            }.disabled(model.isBusy || people.loading || reference == nil)
                 .accessibilityIdentifier("organizationLoadPeople")
             if let error = people.error {
                 Text(error).foregroundStyle(.secondary).accessibilityIdentifier("organizationPeopleError")
@@ -127,6 +154,11 @@ struct OrganizationBrowserView: View {
         } header: { Label("Immich の人物", systemImage: "person.2") }
     }
 
+    private func link(_ row: RecordGroupSummary, title: String, prefix: String) -> some View {
+        NavigationLink { members(.group(row, title)) } label: { groupLabel(title, count: Int(row.count)) }
+            .accessibilityIdentifier("\(prefix)-\(row.identifier)")
+    }
+
     private func coordinate(_ latitude: Double, _ longitude: Double) -> String {
         "緯度 \(latitude.formatted(.number.precision(.fractionLength(2))))、経度 \(longitude.formatted(.number.precision(.fractionLength(2))))"
     }
@@ -152,29 +184,50 @@ private struct OrganizationMembersView: View {
     let reference: OrganizationGroupReference
     let review: (OrganizationMember) -> Void
 
+    @State private var rows: [RecordEntry] = []
+    @State private var after: Int64?
+
+    private var members: [OrganizationMember] {
+        switch reference {
+        case .group: rows.map(\.member)
+        case .person: reference.person(in: model.view?.people)?.members ?? []
+        }
+    }
+
+    private var title: String {
+        switch reference {
+        case let .group(_, label): label
+        case .person: reference.person(in: model.view?.people)?.name ?? "写真"
+        }
+    }
+
     var body: some View {
-        let group = reference.resolve(in: model.view?.organization)
-        let members = group?.members.filter { model.organizationMemberIsCurrent($0) } ?? []
         List {
             if members.isEmpty {
                 OrganizationUnavailableContent(title: "このグループを表示できません")
             } else {
-                if let place = group?.place {
+                if case let .group(place, _) = reference, let lat = place.latitude, let lon = place.longitude {
                     Section {
                         Map(initialPosition: .region(MKCoordinateRegion(
-                            center: CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude),
+                            center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
                             span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
                         )), interactionModes: []) {
                             Marker("おおよその撮影エリア", coordinate: CLLocationCoordinate2D(
-                                latitude: place.latitude, longitude: place.longitude
+                                latitude: lat, longitude: lon
                             ))
                         }
                         .frame(height: 200)
-                        .accessibilityLabel("おおよその撮影エリア。\(group?.title ?? "")")
+                        .accessibilityLabel("おおよその撮影エリア。\(title)")
                         .accessibilityIdentifier("organizationPlaceMap")
                         Text("マーカーは近い座標でまとめたエリアの代表位置です。個々の写真の正確な撮影地点を示しません。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                }
+                if after != nil {
+                    Button("先頭") { after = nil }
+                }
+                if rows.count == 100 {
+                    Button("次の写真") { after = rows.last?.ordinal }
                 }
                 ForEach(Array(members.enumerated()), id: \.offset) { _, member in
                     memberButton(member)
@@ -182,17 +235,33 @@ private struct OrganizationMembersView: View {
             }
         }
         .accessibilityIdentifier("organizationMembers")
-        .navigationTitle(members.isEmpty ? "写真" : group?.title ?? "写真")
+        .navigationTitle(members.isEmpty ? "写真" : title)
+        .task(id: "\(model.catalogSeq)|\(after ?? -1)") {
+            guard case let .group(group, _) = reference, let query = model.query else { return }
+            rows = []
+            do {
+                let page = try await query.organizationRecords(.init(after: after, group: group.group, limit: 100))
+                try Task.checkCancellation()
+                rows = page
+            } catch {
+                if !Task.isCancelled {
+                    model.errorMessage = error.userFacingMessage
+                }
+            }
+        }
     }
 
     private func memberButton(_ member: OrganizationMember) -> some View {
         Button {
-            guard model.organizationMemberIsCurrent(member),
-                  let photo = model.photos.first(where: { $0.assets.contains { $0.key == member.key } })
-            else { return }
-            model.choosePreview(photo, key: member.key) { _ in
-                guard model.organizationMemberIsCurrent(member) else { return }
-                review(member)
+            Task {
+                guard await model.organizationMemberIsCurrent(member), let runtime = model.runtime else { return }
+                do {
+                    let snapshot = try await runtime.choosePreview(anchor: member.key, key: member.key)
+                    model.publish(snapshot)
+                    if snapshot.view.error == nil, await model.organizationMemberIsCurrent(member) {
+                        review(member)
+                    }
+                } catch { model.errorMessage = error.userFacingMessage }
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -225,24 +294,23 @@ private struct OrganizationMemberReview: View {
     let sceneID: String
     @Environment(\.dismiss) private var dismiss
 
-    private var valid: Bool {
-        model.organizationMemberIsCurrent(member)
-            && model.photos.contains { photo in
-                photo.assets.contains { $0.key == member.key }
-                    && model.displayedSource(photo)?.key == member.key
-            }
-    }
+    @State private var valid = false
 
     var body: some View {
-        if valid {
-            PhotoViewer(model: model, key: member.key, sceneID: sceneID, organizationReview: true)
-        } else {
-            ScrollView {
-                VStack(spacing: 16) {
-                    OrganizationUnavailableContent(title: "このコピーを表示できません")
-                    Button("閉じる") { dismiss() }
-                }.padding()
+        Group {
+            if valid {
+                PhotoViewer(model: model, key: member.key, sceneID: sceneID, organizationReview: true)
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        OrganizationUnavailableContent(title: "このコピーを表示できません")
+                        Button("閉じる") { dismiss() }
+                    }.padding()
+                }
             }
+        }
+        .task(id: model.catalogSeq) {
+            valid = await model.organizationMemberIsCurrent(member)
         }
     }
 }

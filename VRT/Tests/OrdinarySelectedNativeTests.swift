@@ -73,8 +73,10 @@ final class OrdinarySelectedNativeTests: XCTestCase {
         fixture.visibility.server.additionalRecords[key.assetID] = .object(record)
         model.refresh()
         try await fixture.visibility.settle {
-            !model.isBusy && model.view?.ordinaryContentKeys.contains(key) == true
+            !model.isBusy
         }
+        let allowedtrue = try await model.ordinaryAccess(key)
+        XCTAssertEqual(allowedtrue, true)
         let oldRevision = model.view?.privateContentRevision
         let context = fixture.visibility.shell.beginWorkflow()
         XCTAssertTrue(context.permits())
@@ -82,11 +84,14 @@ final class OrdinarySelectedNativeTests: XCTestCase {
         fixture.visibility.server.additionalRecords[key.assetID] = .object(record)
         model.refresh()
         try await fixture.visibility.settle {
-            !model.isBusy && model.view?.ordinaryContentKeys.contains(key) == false
+            !model.isBusy
         }
+        let allowedfalse = try await model.ordinaryAccess(key)
+        XCTAssertEqual(allowedfalse, false)
         XCTAssertNotEqual(model.view?.privateContentRevision, oldRevision)
         XCTAssertFalse(context.permits(), "Ordinary source removal/security refresh must still revoke old operations")
-        XCTAssertFalse(model.photos.contains { $0.assets.contains { $0.key == key } })
+        let removed = try await model.fixtureRecord(key)
+        XCTAssertNil(removed.asset)
     }
 
     @MainActor func testReplayAdmissionRejectionLeavesDescriptorCurrentWithoutProducingAccess() async throws {

@@ -72,9 +72,7 @@ struct SemanticSearchView: View {
                 }
                 Section("候補") {
                     ForEach(search.hits, id: \.asset) { hit in
-                        if let photo = matchingPhoto(hit) {
-                            SemanticResultRow(library: library, photo: photo) { open(hit.asset) }
-                        }
+                        SemanticResultRow(library: library, photo: hit.tile) { open(hit.asset) }
                     }
                 }
             }
@@ -82,17 +80,11 @@ struct SemanticSearchView: View {
         }
         .onChange(of: search.dimensions) { _, _ in Task { await search.selectDimensions() } }
     }
-
-    private func matchingPhoto(_ hit: SimilarityHit) -> UnifiedPhoto? {
-        library.photos.first { photo in
-            photo.assets.contains { $0.key == hit.asset && $0.revision == hit.revision }
-        }
-    }
 }
 
 private struct SemanticResultRow: View {
     @ObservedObject var library: LibraryModel
-    let photo: UnifiedPhoto
+    let photo: PhotoTile
     let open: () -> Void
     @State private var image: PlatformImage?
 
@@ -107,9 +99,9 @@ private struct SemanticResultRow: View {
                     }
                 }
                 .frame(width: 64, height: 64).clipped()
-                Text(photo.assets.first?.name ?? "写真").lineLimit(2)
+                Text(photo.presence.title).lineLimit(2)
             }
         }
-        .task(id: photo.assets.first?.revision) { image = try? await library.thumbnail(photo) }
+        .task(id: library.tileID(photo.preview)) { image = try? await library.thumbnail(photo.preview) }
     }
 }

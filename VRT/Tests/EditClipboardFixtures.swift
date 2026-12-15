@@ -14,7 +14,7 @@ extension SnapshotFixtures {
             transform: editor.state.transform
         )
         let base = try model()
-        let photo = try XCTUnwrap(base.photos.first { $0.assets.contains { $0.key.assetID == "photo-0" } })
+        let photo = try await base.loadFixturePhoto(clipboard.sourceKey)
         let asset = try XCTUnwrap(photo.assets.first)
         let resource = try XCTUnwrap(asset.resources.first)
         let payload = try JSONEncoder().encode(JSONValue.object([

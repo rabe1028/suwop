@@ -32,7 +32,10 @@ final class MetadataParityUITests: XCTestCase {
         guard reveal(undo, app) else { return }
         capture(app, name: "metadata-description-history")
         undo.tap()
-        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label.isEmpty })
+        guard waitUntilUI(timeout: 10, condition: { persisted.exists && persisted.label == "restored=" }) else {
+            XCTFail("Missing verified undo: \(app.debugDescription)")
+            return
+        }
         XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
     }
 
@@ -168,38 +171,46 @@ final class MetadataParityUITests: XCTestCase {
             guard !viewport.isEmpty else { XCTFail("Metadata Form has no visible viewport")
                 return false
             }
-            let target = element.exists ? element.frame : .zero
+            let target = realizedFrame(element)
             if !target.isEmpty, viewport.contains(target), element.isHittable {
                 return true
             }
             // isHittable can be true for a cell scrolled beneath the translucent
             // navigation bar. Position the entire target below the bar first.
             let downward = target.isEmpty ? towardTop : target.minY < viewport.minY
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(
-                dx: viewport.maxX - 4,
-                dy: viewport.minY + viewport.height * (downward ? 0.2 : 0.8)
-            ))
-            let end = origin.withOffset(CGVector(
-                dx: viewport.maxX - 4,
-                dy: viewport.minY + viewport.height * (downward ? 0.8 : 0.2)
-            ))
-            start.press(forDuration: 0.05, thenDragTo: end)
-            let settled = element.waitUntilPresent(timeout: 0.3) && element.isHittable
-            if settled, formViewport(form, app).contains(element.frame) {
-                return true
+            let hidden = downward ? viewport.minY - target.minY : target.maxY - viewport.maxY
+            let distance = target.isEmpty ? viewport.height / 2 : min(viewport.height / 2, max(52, hidden + 24))
+            let y = downward ? viewport.minY + 24 : viewport.maxY - 24
+            // Stay clear of the scroll indicator at the trailing edge.
+            let origin = form.coordinate(withNormalizedOffset: .zero)
+            let startY = y - form.frame.minY
+            let start = origin.withOffset(CGVector(dx: 8, dy: startY))
+            let end = origin.withOffset(CGVector(dx: 8, dy: downward ? startY + distance : startY - distance))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            if element.waitUntilPresent(timeout: 0.3) {
+                let settled = realizedFrame(element)
+                if !settled.isEmpty, formViewport(form, app).contains(settled), element.isHittable {
+                    return true
+                }
             }
         }
         XCTFail("Metadata Form did not reveal \(element): \(app.debugDescription)")
         return false
     }
 
+    /// A Form can recycle a row between the existence check and frame lookup
+    /// during a keyboard transition. A failed snapshot means we need to scroll.
+    @MainActor private func realizedFrame(_ element: XCUIElement) -> CGRect {
+        guard element.exists else { return .zero }
+        return (try? element.snapshot().frame) ?? .zero
+    }
+
     @MainActor private func formViewport(_ form: XCUIElement, _ app: XCUIApplication) -> CGRect {
         let frame = form.frame.intersection(app.frame)
         let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame).filter { $0.intersects(frame) }
         let top = max(frame.minY, bars.map(\.maxY).max() ?? frame.minY)
-        let keyboard = app.keyboards.firstMatch
-        let bottom = keyboard.exists ? min(frame.maxY, keyboard.frame.minY) : frame.maxY
+        let keyboard = realizedFrame(app.keyboards.firstMatch)
+        let bottom = !keyboard.isEmpty && keyboard.intersects(frame) ? keyboard.minY : frame.maxY
         guard bottom > top else { return .zero }
         return CGRect(x: frame.minX, y: top, width: frame.width, height: bottom - top).insetBy(dx: 12, dy: 12)
     }
@@ -209,15 +220,20 @@ final class MetadataParityUITests: XCTestCase {
     }
 
     @MainActor private func dismissKeyboard(_ app: XCUIApplication) -> Bool {
-        guard app.keyboards.firstMatch.exists else { return true }
+        // A hardware keyboard can leave an offscreen keyboard in the AX tree.
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists else { return true }
         let form = app.collectionViews.firstMatch
         guard waitForElement(form, timeout: 5) else { XCTFail("Metadata Form is missing")
             return false
         }
-        let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.4))
-        let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.9))
+        let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.4))
+        let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65))
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
-        guard app.keyboards.firstMatch.waitUntilAbsent(timeout: 5) else {
+        guard waitUntilUI(timeout: 5, condition: {
+            let frame = self.realizedFrame(keyboard)
+            return frame.isEmpty || !frame.intersects(app.frame)
+        }) else {
             XCTFail("Metadata keyboard remained after Form dismissal gesture: \(app.debugDescription)")
             return false
         }

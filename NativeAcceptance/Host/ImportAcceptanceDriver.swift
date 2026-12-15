@@ -9,12 +9,18 @@ import SuwopShell
     var loseCreationResponse = false
 
     init(allowed: [AssetKey]) throws {
-        runtime = try RustRuntime()
         shell = try AppleShell()
+        runtime = try RustRuntime(root: shell.root)
+        shell.runtime = runtime
+        shell.ordinaryContent.configure(runtime: runtime)
         self.allowed = allowed
     }
 
-    func event(_ type: String, _ payload: [String: JSONValue], allowError: Bool = false) async throws -> ViewModel {
+    func event(
+        _ type: String,
+        _ payload: [String: JSONValue],
+        allowError: Bool = false
+    ) async throws -> (error: String?, externalImports: [ImportJournal]) {
         var event = payload
         event["type"] = .string(type)
         var requests = try await runtime.update(.object(event))
@@ -51,7 +57,7 @@ import SuwopShell
         if !allowError, let error = view.error {
             throw SuwopError(error)
         }
-        return view
+        return try await (view.error, runtime.importRecords())
     }
 
     private func fence(_ operation: ShellOperation) throws {
@@ -61,12 +67,23 @@ import SuwopShell
                   keys.allSatisfy(allowed.contains) else { throw SuwopError("Refusing non-fixture export.") }
         }
         let allowedEffects: Set = [
-            "readState", "persist", "readStateVersioned", "persistIfCurrent", "appleScan", "appleExport",
+            "appleChanges", "appleScanOpen", "appleScanNext", "appleScanClose", "appleExport",
             "workspace", "cleanup", "hashFile", "stageImportFiles", "resolveImportResource", "releaseImportStaging",
             "appleImportStaged", "appleImportReadback",
         ]
         guard allowedEffects.contains(operation.type) else {
             throw SuwopError("Refusing non-import effect: \(operation.type)")
+        }
+    }
+}
+
+extension RustRuntime {
+    func importRecords() async throws -> [ImportJournal] {
+        try await query.journalPage(.init(family: .import, limit: 25)).reversed().compactMap {
+            if case let .import(row) = $0.record {
+                return row
+            }
+            return nil
         }
     }
 }

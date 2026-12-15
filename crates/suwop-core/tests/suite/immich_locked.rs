@@ -5,8 +5,8 @@ use suwop_core::staged_image::{
 };
 use suwop_core::{
     app::{
-        ConnectionSettings, Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse,
-        Suwop,
+        CatalogFixture, ConnectionSettings, Effect, Event, ShellOperation, ShellResponse, TestApp,
+        TestLibrary,
     },
     domain::{AssetKey, Provider},
     immich::{Session, Version},
@@ -20,7 +20,10 @@ const OWNER: &str = "44444444-4444-4444-8444-444444444444";
 fn asset() -> Value {
     json!({"id":ASSET,"ownerId":OWNER,"type":"IMAGE","originalFileName":"PRIVATE-LOCKED.jpg","checksum":"a".repeat(40),"fileCreatedAt":"2026-01-01T00:00:00Z","fileModifiedAt":"2026-01-01T00:00:00Z","updatedAt":"revision1","isFavorite":false,"isOffline":false,"isTrashed":false,"visibility":"locked","isExternal":false,"stack":null})
 }
-fn core(protected: bool) -> Core<Suwop> {
+fn core(protected: bool) -> super::common::TestCore {
+    super::common::TestCore::catalog_only(fixture(protected))
+}
+fn fixture(protected: bool) -> TestLibrary {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -34,7 +37,7 @@ fn core(protected: bool) -> Core<Suwop> {
             patch: 4,
         },
     };
-    let state = SavedLibrary {
+    let mut state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         connection: Some(ConnectionSettings {
@@ -54,17 +57,25 @@ fn core(protected: bool) -> Core<Suwop> {
         } else {
             vec![]
         },
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    Core::new_with(
-        Suwop,
-        Model {
-            state,
+    if let Some(settings) = state.connection.clone() {
+        state
+            .immich_connections
+            .push(suwop_core::connections::ImmichConnection {
+                scope: session.scope.clone(),
+                settings,
+                version: session.version.clone(),
+            });
+    }
+    TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             session: Some(session),
             ready: true,
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    )
+    }
 }
 fn open(id: &str) -> Event {
     Event::OpenImmichLocked {
@@ -219,7 +230,7 @@ impl Shell {
             _ => Err("unexpected ordinary/native mutation".into()),
         }
     }
-    fn run(&mut self, c: &Core<Suwop>, event: Event) -> Result<(), String> {
+    fn run(&mut self, c: &Core<TestApp>, event: Event) -> Result<(), String> {
         if matches!(event, Event::OpenImmichLocked { .. }) {
             self.drain(
                 c,
@@ -232,7 +243,7 @@ impl Shell {
         }
         self.drain(c, c.process_event(event))
     }
-    fn drain(&mut self, c: &Core<Suwop>, mut effects: Vec<Effect>) -> Result<(), String> {
+    fn drain(&mut self, c: &Core<TestApp>, mut effects: Vec<Effect>) -> Result<(), String> {
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
             let response = match self.respond(&request.operation) {
@@ -561,7 +572,12 @@ fn inactive_scene_rejects_queued_open_without_credentials_or_server_side_session
 
 #[test]
 fn locked_library_over_one_hundred_pages_is_complete_and_remains_ephemeral() -> Result<(), String> {
-    let c = core(false);
+    use crux_core::App;
+    use suwop_core::{app::Suwop, immich_locked::page};
+    let mut c = fixture(false);
+    c.catalog
+        .write(|tx| tx.put_connections(&c.state))
+        .map_err(|_| "catalog")?;
     let pages=(0..101).map(|page| {
         let items=(0..if page==100 {1}else{100}).map(|item|{let mut asset=asset();asset["id"]=json!(format!("{:08x}-1111-4111-8111-111111111111",page*100+item+1));asset}).collect::<Vec<_>>();
         json!({"assets":{"items":items,"nextCursor":if page==100 {Value::Null}else{json!(format!("cursor-{}",page+1))}}})
@@ -570,33 +586,50 @@ fn locked_library_over_one_hundred_pages_is_complete_and_remains_ephemeral() -> 
         pages: Some(pages),
         ..Shell::default()
     };
-    s.run(&c, open(GRANT))?;
-    let view = c.view();
-    assert_eq!(view.immich_locked_view.state, ImmichLockedState::Open);
-    assert_eq!(
-        view.immich_locked_view
-            .entries
-            .as_ref()
-            .ok_or("no complete list")?
-            .len(),
-        10_001
-    );
+    let mut events = vec![
+        open(GRANT),
+        Event::SceneChanged {
+            subsystem: suwop_core::app::SceneSubsystem::ImmichLocked,
+            scene_id: SCENE.into(),
+            phase: suwop_core::protection::ProtectionScenePhase::Active,
+        },
+    ];
+    while let Some(event) = events.pop() {
+        let mut command = Suwop.update(event, &mut c);
+        while !command.is_done() {
+            for Effect::Io(mut req) in command.effects().collect::<Vec<_>>() {
+                req.resolve(response(s.respond(&req.operation)))
+                    .map_err(|_| "resolve")?;
+            }
+            events.extend(command.events());
+        }
+    }
+    let shell = Suwop.view(&c);
+    let locked = &shell.immich_locked_view;
+    assert_eq!(locked.state, ImmichLockedState::Open);
+    assert!(locked.entries.is_none());
+    let mut after = 0;
+    let mut count = 0;
+    loop {
+        let request=serde_json::from_value(json!({"scene":SCENE,"grant":GRANT,"generation":locked.generation,"lease":locked.lease_id,"after":after})).map_err(|_|"request")?;
+        let rows = page(&c, &request).ok_or("missing page")?;
+        assert!(rows.entries.len() <= 128);
+        for entry in rows.entries {
+            count += 1;
+            assert_eq!(entry.id, format!("{count:08x}-1111-4111-8111-111111111111"));
+        }
+        let Some(next) = rows.next else { break };
+        assert!(next > after);
+        after = next;
+    }
+    assert_eq!(count, 10_001);
+    let view = TestApp.view(&c);
     assert_eq!(
         s.paths
             .iter()
             .filter(|p| p.as_str() == "search/metadata")
             .count(),
         101
-    );
-    assert_eq!(
-        view.immich_locked_view
-            .entries
-            .as_ref()
-            .ok_or("no complete list")?
-            .last()
-            .ok_or("missing final asset")?
-            .id,
-        format!("{:08x}-1111-4111-8111-111111111111", 10_001)
     );
     assert!(view.state.snapshots.is_empty());
     assert!(view.photos.is_empty());

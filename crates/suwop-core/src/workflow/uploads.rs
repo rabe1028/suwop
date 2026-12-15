@@ -7,21 +7,20 @@ use crate::{
 impl Runtime<'_> {
     pub(super) async fn forget_upload_record(&mut self, key: &AssetKey) -> Result<String, String> {
         let record = self
-            .state
+            .records
             .pending_uploads
             .iter()
             .find(|p| p.key == *key && key.provider == Provider::Immich)
             .ok_or("解除する未完了コピーの記録がありません。")?;
         let prompt = crate::immich::UploadForgetPrompt {
             key: key.clone(),
-            name: crate::privacy::public_asset_name(&self.state, &record.source),
+            name: self.display_name(Some(&record.source.key), &record.source.name),
         };
         let confirmed: bool = io(self.ctx, ShellOperation::ConfirmForgetUpload { prompt }).await?;
         if !confirmed {
             return Ok("再開記録の解除をキャンセルしました。".into());
         }
-        self.persist_stage(JournalChange::ImmichPendingRemoved(key.clone()))
-            .await?;
+        self.persist_stage(JournalChange::ImmichPendingRemoved(key.clone()))?;
         Ok("このコピーの再開記録を解除しました。写真と転送履歴は変更していません。元の写真からコピーを選ぶと新しく確認します。".into())
     }
 }
@@ -30,7 +29,7 @@ impl Runtime<'_> {
 mod selected_read_resume_tests {
     use super::*;
     use crate::{
-        app::{Effect, Event, SavedLibrary},
+        app::{CatalogFixture, Effect, Event},
         domain::{
             AppleVisibility, FileSignature, LibrarySnapshot, PhotoResource, ResourceRole,
             ScanAccess, StoredAsset, TransferFile,
@@ -73,18 +72,18 @@ mod selected_read_resume_tests {
             deletion_blockers: vec![],
         }
     }
-    #[test]
-    fn fenced_resume_destination_is_rejected_before_any_io_while_apple_source_remains_operable() {
-        let source = apple_source();
-        let key = AssetKey {
-            provider: Provider::Immich,
-            scope: "remote".into(),
-            asset_id: "33333333-3333-4333-8333-333333333333".into(),
-        };
-        let mut state = SavedLibrary {
+    fn transfer_file(pending: &PendingUpload) -> TransferFile {
+        TransferFile {
+            resource: pending.resource.clone(),
+            path: "/fixture/source.jpg".into(),
+            signature: pending.signature.clone(),
+        }
+    }
+    fn fenced_state(source: &StoredAsset, key: &AssetKey) -> CatalogFixture {
+        let mut state = CatalogFixture {
             schema_version: crate::immich_live_writes::CURRENT_SCHEMA_VERSION,
             apple_scope: "apple".into(),
-            ..SavedLibrary::default()
+            ..CatalogFixture::default()
         };
         state.snapshots.push(LibrarySnapshot {
             provider: Provider::Apple,
@@ -108,6 +107,17 @@ mod selected_read_resume_tests {
                 album_membership_observation: AlbumMembershipObservation::NotChecked,
                 selected_observation: None,
             });
+        state
+    }
+    #[test]
+    fn fenced_resume_destination_is_rejected_before_any_io_while_apple_source_remains_operable() {
+        let source = apple_source();
+        let key = AssetKey {
+            provider: Provider::Immich,
+            scope: "remote".into(),
+            asset_id: "33333333-3333-4333-8333-333333333333".into(),
+        };
+        let state = fenced_state(&source, &key);
         let session = Session {
             ordinary_content_guard: None,
             ordinary_content_context: None,
@@ -132,17 +142,22 @@ mod selected_read_resume_tests {
             live_id: None,
             phase: UploadPhase::MetadataPending,
         };
-        let file = TransferFile {
-            resource: pending.resource.clone(),
-            path: "/fixture/source.jpg".into(),
-            signature: pending.signature.clone(),
-        };
+        let file = transfer_file(&pending);
         let completed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed = completed.clone();
         let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
+            let catalog = crate::session::temporary_catalog();
+            let access = crate::session::SessionAccess::default();
+            crate::session::seed(&catalog, &access, &state);
             let mut runtime = Runtime {
-                refresh_persist_issued: false,
-                ordinary_selected: vec![],
+                roster: crate::workflow::roster::Roster::fixture(),
+                revisions: crate::journal_store::Revisions::default(),
+                catalog,
+                access,
+                refresh: crate::workflow::RefreshStatus::Pending,
+                records: Box::default(),
+                owned_metadata: None,
+                ordinary_selected: std::sync::Arc::default(),
                 denied_content: std::collections::BTreeSet::new(),
                 ordinary_generation: std::sync::Arc::default(),
                 started_ordinary_generation: 0,
@@ -153,7 +168,7 @@ mod selected_read_resume_tests {
                 reversion_started: false,
                 preferred_preview: None,
                 ctx: &ctx,
-                state,
+                ready: true,
                 session: Some(session.clone()),
                 workspace: None,
                 editing_token: None,
@@ -164,10 +179,13 @@ mod selected_read_resume_tests {
                 runtime.check_keys(std::slice::from_ref(&source.key)),
                 Ok(Provider::Apple)
             );
-            let backend = ImmichBackend::new(session);
             let io = runtime.read_io();
-            let result = backend.resume_upload(&io, &mut runtime, &file, &pending);
-            assert!(result.await.is_err());
+            assert!(
+                ImmichBackend::new(session)
+                    .resume_upload(&io, &mut runtime, &file, &pending)
+                    .await
+                    .is_err()
+            );
             observed.store(true, std::sync::atomic::Ordering::SeqCst);
         });
         assert_eq!(command.effects().count(), 0);

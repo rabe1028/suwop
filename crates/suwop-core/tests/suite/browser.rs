@@ -179,15 +179,14 @@ fn merged_favorites_count_once_and_ids_match_the_swift_bridge() {
 #[test]
 fn browsing_remains_available_while_native_work_is_running() {
     use crux_core::Core;
-    use suwop_core::app::{Event, Model, SavedLibrary, Suwop};
+    use suwop_core::app::{CatalogFixture, Event, TestApp, TestLibrary};
     use suwop_core::domain::{LibrarySnapshot, ScanAccess};
     let item = photo("a", None, ResourceRole::Image, true);
     let id = photo_id(&item);
     let core = Core::new_with(
-        Suwop,
-        Model {
-            busy: true,
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "library".into(),
                 snapshots: vec![LibrarySnapshot {
@@ -197,9 +196,12 @@ fn browsing_remains_available_while_native_work_is_running() {
                     access: ScanAccess::Full,
                     scanned_at: None,
                 }],
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
+            model: suwop_core::app::Model {
+                busy: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert!(
@@ -220,7 +222,7 @@ fn provider_filter_selects_projected_members_without_changing_verified_presence(
 -> Result<(), serde_json::Error> {
     use crux_core::Core;
     use serde_json::json;
-    use suwop_core::app::{Event, Model, SavedLibrary, Suwop};
+    use suwop_core::app::{CatalogFixture, Event, TestApp, TestLibrary};
     use suwop_core::domain::{AppleVisibility, LibrarySnapshot, ScanAccess};
 
     let make_asset = |id, provider, captured_at, fingerprint: Option<&str>| {
@@ -258,9 +260,9 @@ fn provider_filter_selects_projected_members_without_changing_verified_presence(
         ),
     ];
     let core = Core::new_with(
-        Suwop,
-        Model {
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "library".into(),
                 snapshots: [
@@ -276,9 +278,11 @@ fn provider_filter_selects_projected_members_without_changing_verified_presence(
                     scanned_at: Some(50.0),
                 })
                 .collect(),
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     let pending = "apple|library|pending";
@@ -324,17 +328,19 @@ fn destinations_of(
     snapshots: Vec<suwop_core::domain::LibrarySnapshot>,
 ) -> Vec<(Provider, String, Option<String>)> {
     use crux_core::Core;
-    use suwop_core::app::{Model, SavedLibrary, Suwop};
+    use suwop_core::app::{CatalogFixture, TestApp, TestLibrary};
     let core = Core::new_with(
-        Suwop,
-        Model {
-            state: SavedLibrary {
+        TestApp,
+        TestLibrary {
+            state: CatalogFixture {
                 schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
                 apple_scope: "library".into(),
                 snapshots,
-                ..SavedLibrary::default()
+                ..CatalogFixture::default()
             },
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     core.view()

@@ -1,14 +1,24 @@
 import SuwopShell
 import UIKit
 
-/// Generated values only. Build the replies before timing the real refresh.
+/// Generated values only. Generate one page at a time, like the native provider.
 struct GalleryPerformanceScan: Sendable {
     static let scope = "gallery-performance"
-    let preview: JSONValue
-    let full: JSONValue
+    static func token(_ count: Int) -> String {
+        "generated-v1-\(count)"
+    }
 
-    nonisolated init(count: Int) throws {
-        let assets = (0 ..< count).reversed().map { index in
+    let count: Int
+    private var offset = 0
+
+    nonisolated init(count: Int) {
+        self.count = count
+    }
+
+    mutating func page(first: Bool, limit: Int) throws -> JSONValue {
+        let end = min(count, offset + (first ? min(limit, 32) : limit))
+        let assets = (offset ..< end).map { position in
+            let index = count - 1 - position
             let id = String(index)
             let name = "\(index < 3 ? "q-match" : "generated")-\(id).jpg"
             return StoredAsset(
@@ -20,14 +30,17 @@ struct GalleryPerformanceScan: Sendable {
                 resources: [PhotoResource(id: "original", name: name, role: .image)]
             )
         }
-        let previewSnapshot = LibrarySnapshot(
-            provider: .apple,
-            scope: Self.scope,
-            assets: Array(assets.prefix(32)),
-            access: .limited
-        )
-        preview = try .object(["preview": .from(previewSnapshot)])
-        full = try .from(LibrarySnapshot(provider: .apple, scope: Self.scope, assets: assets, access: .full))
+        offset = end
+        if first {
+            let page = LibrarySnapshot(provider: .apple, scope: Self.scope, assets: assets, access: .full)
+            guard case var .object(fields) = try JSONValue.from(page) else { throw CancellationError() }
+            if end < count {
+                fields["scan"] = .string("generated")
+                fields["token"] = .string(Self.token(count))
+            }
+            return .object(fields)
+        }
+        return try .object(["assets": .from(assets), "done": .bool(end == count)])
     }
 }
 

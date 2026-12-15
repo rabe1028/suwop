@@ -3,7 +3,7 @@ import SuwopShell
 import XCTest
 
 extension SnapshotFixtures {
-    @MainActor static func appleVisibilityModel(observed: Bool = false) throws -> LibraryModel {
+    @MainActor static func appleVisibilityModel(observed: Bool = false) async throws -> LibraryModel {
         let target = VisibilityTarget(
             key: AssetKey(provider: .apple, scope: "vrt", assetID: "private-target"),
             observation: observed ? .observedHidden : nil,
@@ -16,23 +16,12 @@ extension SnapshotFixtures {
             scope: "vrt",
             targets: [target]
         )
-        let state = SavedLibrary(appleScope: "vrt", appleVisibilityOperations: [operation], schemaVersion: 12)
-        let bridge = try CoreBridge()
-        let read = try XCTUnwrap(bridge.call(0, input: .object([
-            "type": .string("initialize"), "scope": .string("vrt"),
-        ])).decode([EffectRequest].self).first)
-        let requests = try bridge.call(1, input: .object([
-            "id": .number(Double(read.id)),
-            "response": .object(["value": .from(state), "error": .null]),
-        ])).decode([EffectRequest].self)
-        let persist = try XCTUnwrap(requests.first)
-        XCTAssertEqual(persist.effect["Io"]?.type, "persist")
-        _ = try bridge.call(1, input: .object([
-            "id": .number(Double(persist.id)),
-            "response": .object(["value": .null, "error": .null]),
-        ]))
-        let view = try bridge.call(2).decode(ViewModel.self)
-        XCTAssertEqual(view.state.appleVisibilityOperations.first?.canUnhide, observed)
-        return LibraryModel(snapshotView: view, images: [:])
+        let model = try seeded { catalog in
+            try catalog.insert(operation, id: operation.id, family: 8)
+            try catalog.fence(target.key, kind: 3, owner: "j8:" + operation.id)
+        }
+        await model.readHistory(.appleVisibility)
+        XCTAssertEqual(model.appleVisibilityOperations.first?.canUnhide, observed)
+        return model
     }
 }

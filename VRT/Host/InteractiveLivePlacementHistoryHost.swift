@@ -143,7 +143,7 @@ struct InteractiveLivePlacementHistoryHost: View {
                 retired: draftMode,
                 supersedesStepIDs: []
             ),
-        ])
+        ], historyOlder: false)
     }
 
     private func key(_ id: String) -> AssetKey {

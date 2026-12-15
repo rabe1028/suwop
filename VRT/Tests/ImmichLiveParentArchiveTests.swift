@@ -12,17 +12,15 @@ final class ImmichLiveParentArchiveTests: XCTestCase {
         let related = try Wire.encoder().encode(JSONValue.array(fixture.server.relatedRecords))
         let albums = fixture.server.albumMembers
         for destination in [ImmichArchiveDestination.archive, .timeline] {
-            let view = try await fixture.runtime.view()
-            let source = try XCTUnwrap(view.state.snapshots.flatMap(\.assets).first {
-                $0.key == ImmichArchiveFixtureServer.key
-            })
+            let reply = try await model.fixtureRecord(ImmichArchiveFixtureServer.key)
+            let source = try XCTUnwrap(reply.asset)
             XCTAssertFalse(
                 source.inventoryComplete,
                 "Placement must not promote a relation placeholder to complete inventory"
             )
             XCTAssertEqual(source.resources.first { $0.role == .liveVideo }?.id, ImmichArchiveFixtureServer.childID)
-            XCTAssertEqual(view.immichArchiveActions.first { $0.key == source.key }?.to, destination)
-            XCTAssertFalse(view.immichVisibilityActions.first { $0.key == source.key }?.canLock ?? true)
+            XCTAssertEqual(reply.archiveAction?.to, destination)
+            XCTAssertFalse(reply.visibilityAction?.canLock ?? true)
             fixture.prepare(destination)
             try await fixture
                 .settle {

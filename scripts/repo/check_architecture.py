@@ -43,8 +43,28 @@ METHOD_EXCEPTIONS = {
 }
 
 
+def exposes_rusqlite(source: str) -> bool:
+    source = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', "", source, flags=re.DOTALL)
+    names = {"rusqlite"}
+    for imports in re.findall(r"\buse\s+(?:::)?rusqlite\b([^;]*);", source):
+        for item in imports.replace("}", "").split(","):
+            if name := re.search(r"(\w+)\s*$", item):
+                names.add(name[1])
+    sqlite = re.compile(r"\b(?:" + "|".join(names) + r")\b")
+    variants = r"(?:enum|trait)\b[^{]*\{(?:[^{}]|\{[^{}]*\})*\}"
+    field = r"\w+\s*:\s*(?:[^,;{}<>]|<[^;{}]*>)*"
+    declarations = re.findall(rf"\bpub\s+(?:{variants}|{field}|[^;{{}}]*)", source)
+    return any(sqlite.search(declaration) for declaration in declarations)
+
+
 def violations(root: Path) -> list[str]:
     errors = []
+    manifest = root / "crates/suwop-core/Cargo.toml"
+    if manifest.exists() and re.search(r"\brusqlite\b", manifest.read_text()):
+        errors.append(f"{manifest.relative_to(root)}: core must not depend on rusqlite")
+    for path in sorted((root / "crates/suwop-catalog/src").rglob("*.rs")):
+        if exposes_rusqlite(path.read_text()):
+            errors.append(f"{path.relative_to(root)}: catalog exposes rusqlite")
     for directory in ("App", "Sources/SuwopShell"):
         for path in sorted((root / directory).rglob("*.swift")):
             if "Generated" in path.parts:

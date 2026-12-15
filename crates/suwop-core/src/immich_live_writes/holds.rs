@@ -1,5 +1,5 @@
 use super::{Outcome, references};
-use crate::{app::SavedLibrary, domain::AssetKey};
+use crate::{app::CatalogFixture, domain::AssetKey};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,8 @@ pub struct LiveHold {
     pub reason: LiveHoldReason,
 }
 #[must_use]
-pub fn holds(state: &SavedLibrary) -> Vec<LiveHold> {
+pub fn holds(state: &CatalogFixture) -> Vec<LiveHold> {
+    let live = state.into();
     let invalid = super::validate_library(state).is_err();
     state
         .immich_live_operations
@@ -33,7 +34,7 @@ pub fn holds(state: &SavedLibrary) -> Vec<LiveHold> {
             {
                 LiveHoldReason::UncertainSubmission
             } else if batch.steps.iter().any(|s| {
-                matches!(s.outcome, Outcome::NotStarted) && !references::closed(state, batch, s)
+                matches!(s.outcome, Outcome::NotStarted) && !references::closed(&live, batch, s)
             }) {
                 LiveHoldReason::UnstartedRemainder
             } else {
@@ -53,7 +54,7 @@ pub fn holds(state: &SavedLibrary) -> Vec<LiveHold> {
         .collect()
 }
 #[must_use]
-pub fn fences(state: &SavedLibrary, key: &AssetKey) -> bool {
+pub fn fences(state: &CatalogFixture, key: &AssetKey) -> bool {
     // No implicit fresh context exists in this schema-only unit. Neither
     // latest observations nor a different successful batch releases this hold.
     state
@@ -61,16 +62,11 @@ pub fn fences(state: &SavedLibrary, key: &AssetKey) -> bool {
         .iter()
         .any(|b| b.intent.resources.iter().any(|r| r.initial.key == *key))
 }
-pub(crate) fn held_keys(state: &SavedLibrary) -> BTreeSet<AssetKey> {
+pub(crate) fn held_keys(state: &CatalogFixture) -> BTreeSet<AssetKey> {
     state
         .immich_live_operations
         .iter()
         .flat_map(|b| &b.intent.resources)
         .map(|r| r.initial.key.clone())
         .collect()
-}
-pub(crate) fn security_differs(before: &SavedLibrary, after: &SavedLibrary) -> bool {
-    before.immich_live_operations != after.immich_live_operations
-        || before.immich_live_unstarted_closures != after.immich_live_unstarted_closures
-        || before.immich_live_legacy_reconciliations != after.immich_live_legacy_reconciliations
 }

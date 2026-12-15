@@ -1,8 +1,8 @@
 use super::common;
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -73,11 +73,11 @@ fn bundle(asset: StoredAsset, directory: &str) -> TransferBundle {
         assets: vec![asset],
     }
 }
-fn fixture_state(access: ScanAccess, scope: &str) -> SavedLibrary {
+fn fixture_state(access: ScanAccess, scope: &str) -> CatalogFixture {
     let mut remote = asset();
     remote.key.provider = Provider::Immich;
     remote.key.scope = "remote".into();
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: scope.into(),
         snapshots: vec![
@@ -96,16 +96,18 @@ fn fixture_state(access: ScanAccess, scope: &str) -> SavedLibrary {
                 scanned_at: None,
             },
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(access: ScanAccess, scope: &str) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+fn core(access: ScanAccess, scope: &str) -> TestCore {
+    super::common::seeded_test_core(
+        TestApp,
+        TestLibrary {
             state: fixture_state(access, scope),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -234,13 +236,6 @@ impl Native {
                 }
                 Ok(Value::Null)
             }
-            ShellOperation::Persist(_) => {
-                self.operations.push("persist");
-                if matches!(self.fault, Fault::Persist) {
-                    return Err("journal failed".into());
-                }
-                Ok(Value::Null)
-            }
             _ => Err("unexpected editing effect".into()),
         }
     }
@@ -255,7 +250,7 @@ impl Native {
         }
         serde_json::to_value(result).map_err(|e| e.to_string())
     }
-    fn run(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore) -> Result<(), String> {
         let mut requests = core.process_event(Event::EditImage {
             key: asset().key,
             id: ID.into(),
@@ -313,7 +308,6 @@ fn verified_edit_keeps_unified_originals_metadata_and_fresh_revision() -> Result
             "editor",
             "save",
             "export",
-            "persist",
             "close",
             "cleanup"
         ]
@@ -327,13 +321,15 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
     let mut other = asset();
     other.key.asset_id = "other-copy".into();
     state.snapshots[0].assets.push(other.clone());
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
-            state,
-            preview_preferences: vec![other.key.clone()],
-            ..Model::default()
+    let core = super::common::seeded_test_core(
+        TestApp,
+        TestLibrary {
+            state: state.clone(),
+            model: suwop_core::app::Model {
+                ready: true,
+                catalog: super::common::preview_catalog(&state, &other.key.clone()),
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     assert_eq!(
@@ -353,6 +349,9 @@ fn successful_edit_switches_the_preview_from_an_independent_copy_to_the_saved_on
 fn cancellation_and_invalid_drafts_never_write_and_close_before_cleanup() -> Result<(), String> {
     for fault in [Fault::Cancel, Fault::BadDraft, Fault::BadInput] {
         let core = core(ScanAccess::Full, "apple");
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert_eq!(native.writes, 0);
@@ -395,6 +394,9 @@ fn unknown_or_failed_edits_disable_writes_and_never_retry() -> Result<(), String
         Fault::Persist,
     ] {
         let core = core(ScanAccess::Full, "apple");
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert!(core.view().error.is_some());
@@ -419,6 +421,9 @@ fn unknown_or_failed_edits_disable_writes_and_never_retry() -> Result<(), String
 fn editor_release_or_cleanup_failure_remains_visible() -> Result<(), String> {
     for fault in [Fault::Close, Fault::Cleanup] {
         let core = core(ScanAccess::Full, "apple");
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert!(core.view().error.is_some());
@@ -467,5 +472,26 @@ fn raw_jpeg_original_set_must_keep_each_role_name_hash_and_length() -> Result<()
         }
         assert!(verify_edited_originals(&before, &bad).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn verified_edit_replaces_the_catalog_record_without_a_projection() -> Result<(), String> {
+    let c = super::common::TestCore::catalog_only(TestLibrary {
+        state: fixture_state(ScanAccess::Full, "apple"),
+        model: suwop_core::app::Model {
+            ..suwop_core::app::Model::default()
+        },
+    });
+    let mut native = Native::new(Fault::None);
+    native.run(&c)?;
+    assert!(c.view().error.is_none());
+    assert_eq!(native.writes, 1);
+    let saved = c
+        .catalog
+        .read(|tx| tx.asset(&asset().key))
+        .map_err(|_| "catalog")?
+        .ok_or("missing")?;
+    assert_eq!(saved.revision, "edited");
     Ok(())
 }

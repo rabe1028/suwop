@@ -60,7 +60,10 @@ final class AppleVisibilityActionsUITests: XCTestCase {
         XCTAssertTrue(waitUntil(NSPredicate(format: "hittable == true"), on: photo, timeout: 10))
         photo.tap()
         let actions = app.buttons["選択した写真の操作"]
-        XCTAssertTrue(actions.isEnabled, "Gallery photo selection must enable the real product action menu.")
+        XCTAssertTrue(
+            actions.waitUntilReady(timeout: 10),
+            "Gallery photo selection must enable the real product action menu."
+        )
         actions.tap()
         app.buttons["hideSelectedApplePhotos"].tap()
         XCTAssertTrue(app.alerts.buttons["Apple Photos で非表示"].waitUntilPresent(timeout: 10))

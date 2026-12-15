@@ -60,9 +60,8 @@ transitions:
       - {tap: {role: button, id: selectPhotos}}
       - {wait: {role: button, id: photo-private-physical-id, hittable: true}}
       - {tap: {role: button, id: photo-private-physical-id}}
-      - wait: {role: button, label: 選択した写真の操作}
-        expect: [{role: button, label: 選択した写真の操作, enabled: true}]
-      - {tap: {role: button, label: 選択した写真の操作}}
+      - {wait: {role: button, label: 選択した写真の操作, enabled: true, hittable: true}}
+      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
       - {tap: {role: button, id: hideSelectedApplePhotos}}
       - {wait: {role: button, label: Apple Photos で非表示}}
       - {wait: {role: button, label: Apple Photos で非表示, enabled: true, hittable: true}}

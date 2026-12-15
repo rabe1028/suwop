@@ -1,7 +1,5 @@
 #[path = "fixtures/catalog.rs"]
 mod catalog_fixture;
-#[path = "fixtures/v5.rs"]
-mod v5;
 
 use catalog_fixture::{model, state};
 use std::{
@@ -10,195 +8,113 @@ use std::{
 };
 use suwop_core::{
     analysis::{AnalysisBudget, EmbeddingInput},
-    app::SavedLibrary,
-    domain::{AssetKey, PhotoResource, Provider, ResourceRole, ScanAccess},
+    app::CatalogFixture,
+    domain::{AssetKey, Provider, ScanAccess},
 };
 use suwop_local_store::{Command, Request, Store, dispatch, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
-fn observe_asset_writes(root: &Path) -> rusqlite::Result<rusqlite::Connection> {
+fn seed(root: &Path, state: &CatalogFixture) -> Result {
+    use suwop_catalog::{Catalog, ScanEnd};
+    let db = Catalog::open(root)?;
+    db.write(|tx| {
+        tx.put_connections(state)?;
+        for snapshot in &state.snapshots {
+            let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
+            if snapshot.access == ScanAccess::Unavailable {
+                tx.fixture_snapshot(snapshot)?;
+                continue;
+            }
+            let Some(scanned_at) = snapshot.scanned_at else {
+                continue;
+            };
+            let scan = tx.begin_scan(scope)?;
+            for batch in snapshot.assets.chunks(256) {
+                tx.scan_batch(scan, batch, &[])?;
+            }
+            let end = ScanEnd::Full {
+                access: snapshot.access,
+                scanned_at,
+                token: None,
+            };
+            while !tx.finish_scan(scan, &end)?.finished {}
+        }
+        for row in &state.protected_entries {
+            if tx
+                .read()
+                .journal::<suwop_core::protection::PersistentProtectedEntry>(&row.id)?
+                .is_none()
+            {
+                tx.fixture_journal(row)?;
+            }
+        }
+        for row in &state.immich_visibility_operations {
+            tx.fixture_journal(row)?;
+        }
+        for row in &state.immich_live_operations {
+            tx.fixture_journal(row)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn asset_count(root: &Path) -> rusqlite::Result<i64> {
     let db = rusqlite::Connection::open(root.join("catalog.sqlite3"))?;
-    db.execute_batch(
-        "CREATE TABLE asset_writes(operation TEXT, asset_id TEXT);
-         CREATE TRIGGER asset_insert AFTER INSERT ON assets BEGIN
-           INSERT INTO asset_writes VALUES('insert', json_extract(new.json,'$.key.assetID'));
-         END;
-         CREATE TRIGGER asset_update AFTER UPDATE ON assets BEGIN
-           INSERT INTO asset_writes VALUES('update', json_extract(new.json,'$.key.assetID'));
-         END;
-         CREATE TRIGGER asset_delete AFTER DELETE ON assets BEGIN
-           INSERT INTO asset_writes VALUES('delete', json_extract(old.json,'$.key.assetID'));
-         END;",
-    )?;
-    Ok(db)
+    db.query_row("SELECT count(*) FROM asset", [], |r| r.get(0))
 }
 
 #[test]
-fn persist_unchanged_library_does_not_write_asset_rows() -> Result {
-    const ASSET_COUNT: u32 = 10_000;
+fn analysis_identity_survives_a_limited_scan_and_reinsertion() -> Result {
     let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    let library = state(ASSET_COUNT);
-    store.persist(&library)?;
-    let db = observe_asset_writes(root.path())?;
-    assert_eq!(
-        db.query_row("SELECT count(*) FROM assets", [], |r| r.get::<_, u32>(0))?,
-        ASSET_COUNT
-    );
-    store.persist(&library)?;
-    let writes: u32 = db.query_row("SELECT count(*) FROM asset_writes", [], |r| r.get(0))?;
-    assert_eq!(writes, 0, "re-persisted {ASSET_COUNT} unchanged assets");
-    Ok(())
-}
-
-#[test]
-fn persist_unchanged_library_does_not_write_jobs() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    store.register(&model(), &AnalysisBudget::default())?;
-    let mut library = state(2);
-    store.persist(&library)?;
-    library.snapshots[0].assets[0].revision = "2".into();
-    store.persist(&library)?;
-
+    let store = Store::open(root.path())?;
+    let full = state(1);
+    let original = &full.snapshots[0].assets[0];
+    seed(root.path(), &full)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch(
-        "CREATE TABLE job_writes(job INTEGER);
-         CREATE TRIGGER job_insert AFTER INSERT ON jobs BEGIN
-           INSERT INTO job_writes VALUES(new.id);
-         END;
-         CREATE TRIGGER job_update AFTER UPDATE ON jobs BEGIN
-           INSERT INTO job_writes VALUES(new.id);
-         END;
-         CREATE TRIGGER job_delete AFTER DELETE ON jobs BEGIN
-           INSERT INTO job_writes VALUES(old.id);
-         END;",
-    )?;
-    let sequence = || {
-        db.query_row(
-            "SELECT seq FROM sqlite_sequence WHERE name='jobs'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
+    let identity = || {
+        db.query_row("SELECT pk, analysis_id FROM asset", [], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
     };
-    let before = sequence()?;
-    store.persist(&library)?;
-    let writes: i64 = db.query_row("SELECT count(*) FROM job_writes", [], |r| r.get(0))?;
-    assert_eq!(
-        (writes, sequence()? - before),
-        (0, 0),
-        "job writes and IDs consumed"
-    );
-    Ok(())
-}
-
-#[test]
-fn persist_queues_changed_new_and_returning_assets() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    let key = store.register(&model(), &AnalysisBudget::default())?;
-    let mut library = state(3);
-    store.persist(&library)?;
-    let before = store.pending(&key, 3)?;
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    assert_eq!(store.status()?[0].state, "ready");
-
-    let mut limited = library.clone();
+    let (pk, id) = identity()?;
+    store.validate_embedding_input(original, original, None)?;
+    let mut limited = state(0);
     limited.snapshots[0].access = ScanAccess::Limited;
-    limited.snapshots[0].assets.remove(1);
-    store.persist(&limited)?;
-    assert!(store.pending(&key, 3)?.is_empty());
-
-    let assets = &mut library.snapshots[0].assets;
-    assets[0].revision = "2".into();
-    assets.push(state(4).snapshots.remove(0).assets.remove(3));
-    store.persist(&library)?;
-    let pending = store.pending(&key, 32)?;
-    assert_eq!(
-        pending
-            .iter()
-            .map(|j| (j.asset.key.asset_id.as_str(), j.asset.revision.as_str()))
-            .collect::<Vec<_>>(),
-        [("1", "1"), ("0", "2"), ("3", "1")]
+    seed(root.path(), &limited)?;
+    assert!(
+        store
+            .validate_embedding_input(original, original, None)
+            .is_err()
     );
-    assert_eq!(pending[0].id, before[1].id);
+    seed(root.path(), &full)?;
+    let (reinserted, current) = identity()?;
+    assert_ne!(pk, reinserted);
+    assert_eq!(id, current);
+    let mut foreign = original.clone();
+    foreign.key.scope = "other".into();
+    assert!(
+        store
+            .validate_embedding_input(&foreign, &foreign, None)
+            .is_err()
+    );
+    store.validate_embedding_input(original, original, None)?;
     Ok(())
 }
 
 #[test]
-fn persist_unchanged_duplicate_projections_keeps_last_without_writing() -> Result {
+fn amazon_assets_never_enter_the_analysis_queue() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
     let mut library = state(1);
-    let snapshot = &mut library.snapshots[0];
-    snapshot.provider = Provider::Immich;
-    snapshot.assets[0].key.provider = Provider::Immich;
-    let mut last = snapshot.assets[0].clone();
-    last.name = "last.jpg".into();
-    snapshot.assets.push(last.clone());
-    store.persist(&library)?;
-    let db = observe_asset_writes(root.path())?;
-    store.persist(&library)?;
-    let json: String = db.query_row("SELECT json FROM assets", [], |r| r.get(0))?;
-    assert_eq!(json, serde_json::to_string(&last)?);
-    assert_eq!(
-        db.query_row("SELECT count(*) FROM asset_writes", [], |r| r
-            .get::<_, u32>(0))?,
-        0
-    );
-    Ok(())
-}
-
-#[test]
-fn persist_updates_only_changed_asset_rows() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    let mut library = state(2);
-    library.snapshots[0].assets[0]
-        .resources
-        .push(PhotoResource {
-            id: "original".into(),
-            name: "0.jpg".into(),
-            role: ResourceRole::Image,
-            sha1: None,
-            bytes: Some(3),
-        });
-    store.persist(&library)?;
-    let model = store.register(&model(), &AnalysisBudget::default())?;
-    let db = observe_asset_writes(root.path())?;
-    let writes = || {
-        db.prepare("SELECT operation,asset_id FROM asset_writes ORDER BY operation,asset_id")?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()
-    };
-
-    let asset = &mut library.snapshots[0].assets[0];
-    asset.resources[0].sha1 = Some("a".repeat(40));
-    store.persist(&library)?;
-    assert_eq!(writes()?, [("update".into(), "0".into())]);
-    let jobs = store.pending(&model, 2)?;
-    let asset = &library.snapshots[0].assets[0];
-    let job = jobs
-        .iter()
-        .find(|job| job.asset.key == asset.key)
-        .ok_or("missing job")?;
-    assert_eq!(job.asset, *asset);
-    assert_eq!(job.asset.revision, "1");
-
-    db.execute("DELETE FROM asset_writes", [])?;
-    library.snapshots[0].assets.remove(0);
-    store.persist(&library)?;
-    assert_eq!(writes()?, [("delete".into(), "0".into())]);
-    assert_eq!(
-        db.query_row("SELECT state FROM jobs WHERE id=?1", [&job.id], |r| r
-            .get::<_, String>(0))?,
-        "obsolete"
-    );
-    let keys = db
-        .prepare("SELECT json_extract(json,'$.assetID') FROM analysis_asset_keys")?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    assert_eq!(keys, ["1"]);
+    let mut amazon = library.snapshots[0].clone();
+    amazon.provider = Provider::Amazon;
+    amazon.assets[0].key.provider = Provider::Amazon;
+    library.snapshots.push(amazon);
+    seed(root.path(), &library)?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    let jobs = store.pending(&key, 32)?;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].asset.key.provider, Provider::Apple);
     Ok(())
 }
 
@@ -220,32 +136,10 @@ fn supply(store: &mut Store, key: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 #[test]
-fn metadata_does_not_touch_analysis_and_migration_retains_legacy() -> Result {
-    let root = tempfile::tempdir()?;
-    std::fs::write(root.path().join("analysis"), b"not a directory")?;
-    let original = state(3);
-    std::fs::write(
-        root.path().join("library-v1.json"),
-        serde_json::to_vec(&original)?,
-    )?;
-    let mut store = Store::open(root.path())?;
-    let restored = store.read()?.ok_or("missing state")?;
-    assert_eq!(restored.snapshots[0].assets.len(), 3);
-    assert!(root.path().join("library-v1.json").exists());
-    store.persist(&state(4))?;
-    assert_eq!(
-        store.read()?.ok_or("missing state")?.snapshots[0]
-            .assets
-            .len(),
-        4
-    );
-    Ok(())
-}
-#[test]
 fn model_identity_budget_and_stale_results() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(2))?;
+    seed(root.path(), &state(2))?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     let mut other = model();
     other.version = "2".into();
@@ -283,7 +177,7 @@ fn model_identity_budget_and_stale_results() -> Result {
     );
     let mut changed = state(2);
     changed.snapshots[0].assets[0].revision = "2".into();
-    store.persist(&changed)?;
+    seed(root.path(), &changed)?;
     let changed_id = jobs
         .iter()
         .find(|j| j.asset.key.asset_id == "0")
@@ -311,7 +205,7 @@ fn model_identity_budget_and_stale_results() -> Result {
 fn index_resume_rebuild_publication_and_pruning() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(70))?;
+    seed(root.path(), &state(70))?;
     let budget = AnalysisBudget {
         max_batch_rows: 32,
         ..AnalysisBudget::default()
@@ -367,13 +261,13 @@ fn index_resume_rebuild_publication_and_pruning() -> Result {
         0
     );
     assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 5)?.len(), 5);
-    store.persist(&state(71))?;
+    seed(root.path(), &state(71))?;
     while store.step()? {}
     assert_eq!(store.pending(&key, 32)?.len(), 1);
     supply(&mut store, &key)?;
     while store.step()? {}
     assert_eq!(store.status()?[0].indexed, 71);
-    store.persist(&state(0))?;
+    seed(root.path(), &state(0))?;
     assert!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 5)?.is_empty());
     Ok(())
 }
@@ -382,7 +276,7 @@ fn index_resume_rebuild_publication_and_pruning() -> Result {
 fn interrupted_publication_replays_only_unfinished_shard() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(70))?;
+    seed(root.path(), &state(70))?;
     let budget = AnalysisBudget {
         max_batch_rows: 32,
         ..AnalysisBudget::default()
@@ -416,7 +310,7 @@ fn interrupted_publication_replays_only_unfinished_shard() -> Result {
 #[test]
 fn metadata_commit_does_not_wait_for_analysis_lock() -> Result {
     let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
+    let _store = Store::open(root.path())?;
     let lock = std::fs::File::options()
         .create(true)
         .truncate(false)
@@ -424,13 +318,8 @@ fn metadata_commit_does_not_wait_for_analysis_lock() -> Result {
         .write(true)
         .open(root.path().join("analysis.lock"))?;
     lock.lock()?;
-    store.persist(&state(2))?;
-    assert_eq!(
-        store.read()?.ok_or("missing state")?.snapshots[0]
-            .assets
-            .len(),
-        2
-    );
+    seed(root.path(), &state(2))?;
+    assert_eq!(asset_count(root.path())?, 2);
     Ok(())
 }
 
@@ -438,7 +327,7 @@ fn metadata_commit_does_not_wait_for_analysis_lock() -> Result {
 fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(2))?;
+    seed(root.path(), &state(2))?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
@@ -468,13 +357,8 @@ fn index_write_failure_pauses_only_analysis_and_can_resume() -> Result {
         store.status()?[0].error.as_deref(),
         Some("Analysis worker step failed")
     );
-    store.persist(&state(3))?;
-    assert_eq!(
-        store.read()?.ok_or("missing state")?.snapshots[0]
-            .assets
-            .len(),
-        3
-    );
+    seed(root.path(), &state(3))?;
+    assert_eq!(asset_count(root.path())?, 3);
     db.execute_batch("DROP TRIGGER fail_index;")?;
     store.pause(&key, false)?;
     supply(&mut store, &key)?;
@@ -505,7 +389,7 @@ fn wait_for_worker(
 fn background_step_failure_is_visible_without_replaying_jobs() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(1))?;
+    seed(root.path(), &state(1))?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
@@ -536,7 +420,8 @@ fn background_open_failure_is_visible_in_status() -> Result {
     let mut store = Store::open(root.path())?;
     store.register(&model(), &AnalysisBudget::default())?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    db.execute_batch("ALTER TABLE pending_cleanup RENAME TO withheld_cleanup;")?;
+    let epoch: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    db.pragma_update(None, "user_version", 999)?;
 
     wake(root.path())?;
     wait_for_worker(&store, |status| {
@@ -549,9 +434,9 @@ fn background_open_failure_is_visible_in_status() -> Result {
         })
         .err()
         .as_deref(),
-        Some("Local catalog could not be opened")
+        Some("Unsupported local catalog version")
     );
-    db.execute_batch("ALTER TABLE withheld_cleanup RENAME TO pending_cleanup;")?;
+    db.pragma_update(None, "user_version", epoch)?;
     wake(root.path())?;
     wait_for_worker(&store, |status| {
         status.state == "ready" && status.error.is_none()
@@ -559,28 +444,14 @@ fn background_open_failure_is_visible_in_status() -> Result {
 }
 
 #[test]
-fn unsupported_legacy_version_never_becomes_canonical() -> Result {
-    let root = tempfile::tempdir()?;
-    let bytes = br#"{"schemaVersion":999,"appleScope":"future"}"#;
-    std::fs::write(root.path().join("library-v1.json"), bytes)?;
-    let mut store = Store::open(root.path())?;
-    assert!(store.read().is_err());
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    let count: i64 = db.query_row("SELECT count(*) FROM library_state", [], |r| r.get(0))?;
-    assert_eq!(count, 0);
-    assert_eq!(std::fs::read(root.path().join("library-v1.json"))?, bytes);
-    Ok(())
-}
-
-#[test]
 fn sqlite_catalog_rejects_future_version_without_modification() -> Result {
     let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    store.persist(&state(1))?;
+    let store = Store::open(root.path())?;
+    seed(root.path(), &state(1))?;
     drop(store);
     let catalog = root.path().join("catalog.sqlite3");
     let db = rusqlite::Connection::open(&catalog)?;
-    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=7;")?;
+    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=999;")?;
     let before = std::fs::read(&catalog)?;
 
     assert_eq!(
@@ -589,7 +460,7 @@ fn sqlite_catalog_rejects_future_version_without_modification() -> Result {
     );
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        7
+        999
     );
     assert_eq!(
         db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))?,
@@ -603,7 +474,9 @@ fn sqlite_catalog_rejects_future_version_without_modification() -> Result {
 fn full_width_vectors_are_sharded_under_the_admission_limit() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(1025))?;
+    seed(root.path(), &state(1025))?;
+    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
+    let baseline: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0))?;
     let mut config = model();
     config.dimensions = 512;
     let budget = AnalysisBudget::default();
@@ -632,7 +505,7 @@ fn full_width_vectors_are_sharded_under_the_admission_limit() -> Result {
     assert_eq!(remaining, 0);
     assert_eq!(free, 0);
     assert!(
-        after < before / 2,
+        after - baseline < (before - baseline) / 2,
         "Completed vectors must release their pages"
     );
     let sizes = db
@@ -648,7 +521,7 @@ fn full_width_vectors_are_sharded_under_the_admission_limit() -> Result {
 fn explicitly_skipped_media_does_not_block_publication() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(2))?;
+    seed(root.path(), &state(2))?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     let jobs = store.pending(&key, 2)?;
     store.skip(&key, &jobs[0].id, "unsupported media")?;
@@ -664,7 +537,7 @@ fn explicitly_skipped_media_does_not_block_publication() -> Result {
 fn models_and_revisions_never_mix_in_search() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(3))?;
+    seed(root.path(), &state(3))?;
     let first = store.register(&model(), &AnalysisBudget::default())?;
     let mut second_model = model();
     second_model.version = "2".into();
@@ -700,7 +573,7 @@ fn models_and_revisions_never_mix_in_search() -> Result {
     );
     let mut changed = state(3);
     changed.snapshots[0].assets[0].revision = "new".into();
-    store.persist(&changed)?;
+    seed(root.path(), &changed)?;
     let hits = store.search(&first, &[1.0, 0.0, 0.0, 0.0], 3)?;
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().all(|h| h.asset.asset_id != "0"));
@@ -708,53 +581,10 @@ fn models_and_revisions_never_mix_in_search() -> Result {
 }
 
 #[test]
-fn v1_migration_preserves_queued_vectors_and_library() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    store.persist(&state(3))?;
-    let key = store.register(&model(), &AnalysisBudget::default())?;
-    supply(&mut store, &key)?;
-    drop(store);
-    // Convert this populated fixture back to the original v1 layout.
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    restore_blob(&db, Some(&serde_json::to_string(&state(3))?))?;
-    db.execute_batch(
-        "ALTER TABLE jobs ADD COLUMN vector BLOB;
-        UPDATE jobs SET vector=(SELECT vector FROM embedding_vectors WHERE job=jobs.id);
-        DROP TABLE embedding_vectors; PRAGMA user_version=1;",
-    )?;
-    let mut store = Store::open(root.path())?;
-    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    assert_eq!(version, 6);
-    assert_eq!(
-        store.read()?.ok_or("missing library")?.snapshots[0]
-            .assets
-            .len(),
-        3
-    );
-    assert_eq!(store.status()?[0].queued_vectors, 3);
-    while store.step()? {}
-    assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 3)?.len(), 3);
-    // Also exercise an untouched v1 catalog without incremental vacuum enabled.
-    let empty = tempfile::tempdir()?;
-    let legacy = rusqlite::Connection::open(empty.path().join("catalog.sqlite3"))?;
-    legacy.execute_batch(include_str!("../src/migration-v1.sql"))?;
-    let mut migrated = Store::open(empty.path())?;
-    migrated.persist(&state(1))?;
-    assert_eq!(
-        migrated.read()?.ok_or("missing library")?.snapshots[0]
-            .assets
-            .len(),
-        1
-    );
-    Ok(())
-}
-
-#[test]
 fn missing_queued_payload_is_never_published() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(2))?;
+    seed(root.path(), &state(2))?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
@@ -774,7 +604,7 @@ fn missing_queued_payload_is_never_published() -> Result {
 fn inference_pauses_durably_and_restarts_only_unfinished_photos() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(2))?;
+    seed(root.path(), &state(2))?;
     let initial = store.configure_inference(256, 1024 << 20)?;
     let key = initial.model_key;
     let jobs = store.pending(&key, 1)?;
@@ -855,7 +685,7 @@ fn protected_and_hidden_photos_never_enter_analysis_and_stale_results_fail() -> 
             id: "abababab-0000-4000-8000-000000000000".into(),
             key: library.snapshots[0].assets[2].key.clone(),
         });
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     let jobs = store.pending(&key, 32)?;
     assert_eq!(jobs.len(), 1);
@@ -868,7 +698,7 @@ fn protected_and_hidden_photos_never_enter_analysis_and_stale_results_fail() -> 
             .is_err()
     );
     library.snapshots[0].assets[0].apple_visibility = suwop_core::domain::AppleVisibility::Hidden;
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert!(
         store
             .submit(
@@ -893,7 +723,7 @@ fn protected_and_hidden_photos_never_enter_analysis_and_stale_results_fail() -> 
 fn inference_input_resolves_the_exact_registered_account_independently_of_active_selection()
 -> Result {
     let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
+    let store = Store::open(root.path())?;
     let mut library = state(1);
     let settings = suwop_core::app::ConnectionSettings {
         address: "https://photos.example/api".into(),
@@ -926,7 +756,7 @@ fn inference_input_resolves_the_exact_registered_account_independently_of_active
             version,
         },
     ];
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     store.validate_embedding_input(&asset, &asset, Some(&settings))?;
     assert!(
         store
@@ -935,7 +765,7 @@ fn inference_input_resolves_the_exact_registered_account_independently_of_active
     );
     library.immich_connections[0].scope =
         "https://photos.example/api#22222222-2222-4222-8222-222222222222".into();
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert!(
         store
             .validate_embedding_input(&asset, &asset, Some(&settings))
@@ -947,7 +777,7 @@ fn inference_input_resolves_the_exact_registered_account_independently_of_active
 #[test]
 fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result {
     let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
+    let store = Store::open(root.path())?;
     let mut library = state(1);
     let connection = suwop_core::app::ConnectionSettings {
         address: "https://photos.example/api".into(),
@@ -972,7 +802,7 @@ fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result 
     library.snapshots[0].assets[0].key.provider = Provider::Immich;
     library.snapshots[0].assets[0].key.scope = "https://photos.example/api#user".into();
     let asset = library.snapshots[0].assets[0].clone();
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert!(
         store
             .validate_embedding_input(&asset, &asset, None)
@@ -983,7 +813,7 @@ fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result 
     replacement.credential_id = "new-account".into();
     library.connection = Some(replacement.clone());
     library.immich_connections = roster(&replacement);
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert!(
         store
             .validate_embedding_input(&asset, &asset, Some(&connection))
@@ -992,7 +822,7 @@ fn inference_input_binds_the_current_server_and_credential_snapshot() -> Result 
     replacement.address = "https://other.example/api".into();
     library.connection = Some(replacement.clone());
     library.immich_connections = roster(&replacement);
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert!(
         store
             .validate_embedding_input(&asset, &asset, Some(&replacement))
@@ -1036,14 +866,14 @@ fn unavailable_immich_snapshot_revokes_analysis_until_freshly_available() -> Res
     let mut library = state(1);
     library.snapshots[0].provider = Provider::Immich;
     library.snapshots[0].assets[0].key.provider = Provider::Immich;
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     let job = store.pending(&key, 1)?.remove(0);
     supply(&mut store, &key)?;
     while store.step()? {}
     assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 1)?.len(), 1);
     library.snapshots[0].access = ScanAccess::Unavailable;
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert!(store.pending(&key, 1)?.is_empty());
     assert!(
         store
@@ -1063,7 +893,7 @@ fn unavailable_immich_snapshot_revokes_analysis_until_freshly_available() -> Res
             .is_err()
     );
     library.snapshots[0].access = ScanAccess::Full;
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     assert_eq!(store.pending(&key, 1)?.len(), 1);
     supply(&mut store, &key)?;
     while store.step()? {}
@@ -1088,10 +918,9 @@ fn selected_inference_survives_reopen_without_generation_guessing_or_resuming() 
     let selected = store.select_inference(256)?;
     assert_eq!(selected.inference.ok_or("missing journal")?.state, "paused");
     drop(store);
-    // Upgrade an older catalog with multiple journals without guessing its preference.
+    // No selected model must leave both journals unchanged.
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    restore_blob(&db, None)?;
-    db.execute_batch("DROP TABLE inference_selection; PRAGMA user_version=2;")?;
+    db.execute_batch("DELETE FROM inference_selection;")?;
     drop(db);
     let store = Store::open(root.path())?;
     assert!(store.selected_inference()?.is_none());
@@ -1140,7 +969,7 @@ fn selecting_unconfigured_model_does_not_enqueue_or_resume_work() -> Result {
 fn failed_photo_recovery_survives_restart_and_preserves_originals() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(2))?;
+    seed(root.path(), &state(2))?;
     let key = store.configure_inference(256, 1536 << 20)?.model_key;
     let failed = store.pending(&key, 1)?[0].id.clone();
     assert!(store.fail_inference_job(&key, &failed, "Cannot decode")?);
@@ -1168,12 +997,7 @@ fn failed_photo_recovery_survives_restart_and_preserves_originals() -> Result {
     assert_eq!(status.indexed, 1);
     assert_eq!(status.skipped, 1);
     assert!(status.active_generation.is_some());
-    assert_eq!(
-        store.read()?.ok_or("missing catalog")?.snapshots[0]
-            .assets
-            .len(),
-        2
-    );
+    assert_eq!(asset_count(root.path())?, 2);
     store.rebuild(&key, &AnalysisBudget::default())?;
     assert_eq!(store.pending(&key, 32)?.len(), 2);
     Ok(())
@@ -1183,7 +1007,7 @@ fn failed_photo_recovery_survives_restart_and_preserves_originals() -> Result {
 fn failed_photo_actions_reject_other_models_and_stale_revisions() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(1))?;
+    seed(root.path(), &state(1))?;
     let first = store.configure_inference(256, 1536 << 20)?.model_key;
     let second = store.configure_inference(512, 1536 << 20)?.model_key;
     let job = store.pending(&first, 1)?[0].id.clone();
@@ -1197,7 +1021,7 @@ fn failed_photo_actions_reject_other_models_and_stale_revisions() -> Result {
     assert!(store.skip_failed_inference(&first, &job, 1).is_err());
     let mut revised = state(1);
     revised.snapshots[0].assets[0].revision = "2".into();
-    store.persist(&revised)?;
+    seed(root.path(), &revised)?;
     assert!(
         store
             .inference_status(&first)?
@@ -1233,7 +1057,7 @@ fn immich_lock_intent_revokes_analysis_jobs_and_published_hits() -> Result {
     catalog.snapshots[0].provider = Provider::Immich;
     catalog.snapshots[0].assets[0].key.provider = Provider::Immich;
     catalog.snapshots[0].assets[0].key.asset_id = "cccccccc-0000-4000-8000-000000000000".into();
-    store.persist(&catalog)?;
+    seed(root.path(), &catalog)?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     while store.step()? {}
@@ -1245,7 +1069,7 @@ fn immich_lock_intent_revokes_analysis_jobs_and_published_hits() -> Result {
             "id":"dddddddd-0000-4000-8000-000000000000", "scope":"test", "key":asset.key, "witnessDigest":"a".repeat(64),
             "from":"timeline", "to":"locked", "outcome":"unknown"
         }))?);
-    store.persist(&catalog)?;
+    seed(root.path(), &catalog)?;
     assert!(store.pending(&key, 32)?.is_empty());
     assert!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.is_empty());
     assert!(
@@ -1261,7 +1085,7 @@ fn returning_assets_reclaim_detached_active_shards_one_at_a_time() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
     let library = state(65);
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     let budget = AnalysisBudget {
         max_batch_rows: 32,
         ..AnalysisBudget::default()
@@ -1276,8 +1100,8 @@ fn returning_assets_reclaim_detached_active_shards_one_at_a_time() -> Result {
     for _ in 0..3 {
         let mut absent = library.clone();
         absent.snapshots[0].access = ScanAccess::Unavailable;
-        store.persist(&absent)?;
-        store.persist(&library)?;
+        seed(root.path(), &absent)?;
+        seed(root.path(), &library)?;
         let old = db
             .prepare("SELECT id,generation FROM shards ORDER BY id")?
             .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
@@ -1313,22 +1137,22 @@ fn detached_cleanup_preserves_shared_shards_and_reclaims_detached_vectors() -> R
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
     let library = state(2);
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     while store.step()? {}
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
     let mut partial = library.clone();
     partial.snapshots[0].assets.remove(0);
-    store.persist(&partial)?;
-    store.persist(&library)?;
+    seed(root.path(), &partial)?;
+    seed(root.path(), &library)?;
     while store.step()? {}
     assert_eq!(store.prune()?, 0);
     assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.len(), 1);
     let mut absent = library.clone();
     absent.snapshots[0].access = ScanAccess::Unavailable;
-    store.persist(&absent)?;
-    store.persist(&library)?;
+    seed(root.path(), &absent)?;
+    seed(root.path(), &library)?;
     drop(store);
     let mut store = Store::open(root.path())?;
     assert_eq!(store.prune()?, 1);
@@ -1353,7 +1177,7 @@ fn confirmed_removal_detaches_shards_after_unavailable_and_limited_scans() -> Re
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
     let library = state(2);
-    store.persist(&library)?;
+    seed(root.path(), &library)?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     supply(&mut store, &key)?;
     while store.step()? {}
@@ -1361,7 +1185,7 @@ fn confirmed_removal_detaches_shards_after_unavailable_and_limited_scans() -> Re
         let mut uncertain = library.clone();
         uncertain.snapshots[0].access = access;
         uncertain.snapshots[0].assets.clear();
-        store.persist(&uncertain)?;
+        seed(root.path(), &uncertain)?;
         assert_eq!(store.prune()?, 0);
         drop(store);
         store = Store::open(root.path())?;
@@ -1370,17 +1194,13 @@ fn confirmed_removal_detaches_shards_after_unavailable_and_limited_scans() -> Re
     missing.snapshots[0].assets.clear();
     let mut unstamped = missing.clone();
     unstamped.snapshots[0].scanned_at = None;
-    store.persist(&unstamped)?;
+    seed(root.path(), &unstamped)?;
     assert_eq!(store.prune()?, 0);
     let mut other = missing.clone();
     other.snapshots[0].scope = "different-source".into();
-    store.persist(&other)?;
+    seed(root.path(), &other)?;
     assert_eq!(store.prune()?, 0);
-    let mut ambiguous = missing.clone();
-    ambiguous.snapshots.push(missing.snapshots[0].clone());
-    store.persist(&ambiguous)?;
-    assert_eq!(store.prune()?, 0);
-    store.persist(&missing)?;
+    seed(root.path(), &missing)?;
     assert!(store.step()?);
     assert_eq!(store.prune()?, 0);
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
@@ -1406,60 +1226,20 @@ fn confirmed_removal_detaches_shards_after_unavailable_and_limited_scans() -> Re
 }
 
 #[test]
-fn v3_migration_retains_identity_for_later_confirmed_revision_removal() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    let mut library = state(1);
-    store.persist(&library)?;
-    let key = store.register(&model(), &AnalysisBudget::default())?;
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    drop(store);
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    restore_blob(&db, Some(&serde_json::to_string(&library)?))?;
-    db.execute_batch(
-        "DROP TABLE analysis_asset_keys; DROP INDEX jobs_asset_revision; PRAGMA user_version=3;",
-    )?;
-    let mut store = Store::open(root.path())?;
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        6
-    );
-    assert_eq!(
-        db.query_row("SELECT count(*) FROM analysis_asset_keys", [], |r| r
-            .get::<_, i64>(0))?,
-        1
-    );
-    // The v5 step requires published vectors to be supplied again.
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.len(), 1);
-    library.snapshots[0].assets[0].revision = "new".into();
-    store.persist(&library)?;
-    assert_eq!(store.prune()?, 1);
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    let hits = store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?;
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].revision, "new");
-    Ok(())
-}
-
-#[test]
 fn explicit_exclusions_survive_visibility_refresh_until_revision_or_rebuild() -> Result {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;
-    store.persist(&state(1))?;
+    seed(root.path(), &state(1))?;
     let key = store.register(&model(), &AnalysisBudget::default())?;
     let job = store.pending(&key, 1)?.remove(0);
     store.skip(&key, &job.id, "unsupported media")?;
     for access in [ScanAccess::Unavailable, ScanAccess::Limited] {
         let mut hidden = state(0);
         hidden.snapshots[0].access = access;
-        store.persist(&hidden)?;
+        seed(root.path(), &hidden)?;
         drop(store);
         store = Store::open(root.path())?;
-        store.persist(&state(1))?;
+        seed(root.path(), &state(1))?;
         assert!(store.pending(&key, 1)?.is_empty());
         assert_eq!(store.status()?[0].skipped, 1);
     }
@@ -1470,7 +1250,7 @@ fn explicit_exclusions_survive_visibility_refresh_until_revision_or_rebuild() ->
     assert_eq!(reason, "unsupported media");
     let mut changed = state(1);
     changed.snapshots[0].assets[0].revision = "2".into();
-    store.persist(&changed)?;
+    seed(root.path(), &changed)?;
     assert_eq!(store.pending(&key, 1)?[0].asset.revision, "2");
     store.rebuild(&key, &AnalysisBudget::default())?;
     assert_eq!(store.pending(&key, 1)?.len(), 1);
@@ -1480,7 +1260,7 @@ fn explicit_exclusions_survive_visibility_refresh_until_revision_or_rebuild() ->
 
 fn live_wire_library(
     index: usize,
-) -> std::result::Result<SavedLibrary, Box<dyn std::error::Error>> {
+) -> std::result::Result<CatalogFixture, Box<dyn std::error::Error>> {
     let corpus: serde_json::Value = serde_json::from_str(include_str!(
         "../../suwop-core/tests/fixtures/live-journal-wire.json"
     ))?;
@@ -1488,397 +1268,6 @@ fn live_wire_library(
         corpus["validStates"][index]["library"].clone(),
     )?)
 }
-
-#[test]
-fn old_sqlite_row_migrates_once_then_versioned_read_cas_and_restart_preserve_state() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut legacy = serde_json::to_value(state(2))?;
-    legacy["schemaVersion"] = serde_json::json!(8);
-    for field in [
-        "immichLiveOperations",
-        "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
-        "metadataOperations",
-        "externalImports",
-    ] {
-        legacy.as_object_mut().ok_or("object")?.remove(field);
-    }
-    let raw = serde_json::to_string(&legacy)?;
-    let db = v5::write_blob(root.path(), &raw)?;
-    let mut second = Store::open(root.path())?;
-    let versioned = second.read_versioned()?;
-    let mut migrated = versioned.state.ok_or("state")?;
-    assert_eq!(
-        migrated.schema_version,
-        suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
-    );
-    assert_eq!(second.read_versioned()?.revision, versioned.revision);
-    assert_eq!(
-        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        6
-    );
-    migrated.snapshots[0].scanned_at = Some(123.0);
-    assert!(second.persist_if_current(&versioned.revision, &migrated)?);
-    assert!(!second.persist_if_current(&versioned.revision, &migrated)?);
-    drop(second);
-    let mut restarted = Store::open(root.path())?;
-    assert_eq!(
-        restarted.read()?.ok_or("state")?.snapshots[0].scanned_at,
-        Some(123.0)
-    );
-    Ok(())
-}
-
-#[test]
-fn v4_migration_requests_vectors_again_and_reclaims_lance_files() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    store.persist(&state(3))?;
-    let budget = AnalysisBudget {
-        max_batch_rows: 2,
-        ..AnalysisBudget::default()
-    };
-    let key = store.register(&model(), &budget)?;
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    assert!(store.status()?[0].active_generation.is_some());
-    drop(store);
-    // Rebuild the v4 layout: published vectors existed only in former Lance files.
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    restore_blob(&db, Some(&serde_json::to_string(&state(3))?))?;
-    db.execute_batch("DROP TABLE index_vectors; PRAGMA user_version=4;")?;
-    std::fs::create_dir_all(root.path().join("analysis").join("g1_s1.lance"))?;
-    let mut store = Store::open(root.path())?;
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        6
-    );
-    assert_eq!(std::fs::read_dir(root.path().join("analysis"))?.count(), 0);
-    let status = &store.status()?[0];
-    assert_eq!(status.indexed, 0);
-    assert_eq!(status.awaiting_embeddings, 3);
-    assert!(status.active_generation.is_none());
-    assert!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 3).is_err());
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 3)?.len(), 3);
-    assert_eq!(store.prune()?, 0);
-    Ok(())
-}
-
-#[test]
-fn sqlite_catalog_rolls_back_failed_v5_migration() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    store.persist(&state(1))?;
-    let key = store.register(&model(), &AnalysisBudget::default())?;
-    supply(&mut store, &key)?;
-    while store.step()? {}
-    drop(store);
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    restore_blob(&db, Some(&serde_json::to_string(&state(1))?))?;
-    db.execute_batch(
-        "DROP TABLE index_vectors;
-         DROP TABLE pending_cleanup;
-         PRAGMA user_version=4;
-         CREATE TRIGGER fail_v5 BEFORE UPDATE OF active ON models BEGIN
-             SELECT RAISE(ABORT, 'injected v5 migration failure');
-         END;",
-    )?;
-
-    assert_eq!(
-        Store::open(root.path()).err().as_deref(),
-        Some("Local catalog could not be accessed")
-    );
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        4
-    );
-    let published_jobs: i64 = db.query_row(
-        "SELECT count(*) FROM jobs j JOIN shards s ON s.id=j.shard
-         JOIN generations g ON g.id=j.generation JOIN models m ON m.id=g.model
-         WHERE j.state='done' AND s.state='ready' AND g.state='ready' AND m.active=g.id",
-        [],
-        |r| r.get(0),
-    )?;
-    assert_eq!(published_jobs, 1);
-    let has_index_vectors: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='index_vectors')",
-        [],
-        |r| r.get(0),
-    )?;
-    assert!(!has_index_vectors);
-    Ok(())
-}
-
-#[test]
-fn independent_writers_cas_and_stale_plain_persist_never_erase_live_history_or_outbox() -> Result {
-    for cas_first in [false, true] {
-        let root = tempfile::tempdir()?;
-        let mut first = Store::open(root.path())?;
-        let mut second = Store::open(root.path())?;
-        first.persist(&state(2))?;
-        let model_key = first.register(&model(), &AnalysisBudget::default())?;
-        let versioned = first.read_versioned()?;
-        let mut desired = versioned.state.ok_or("state")?;
-        desired.immich_live_operations = live_wire_library(0)?.immich_live_operations;
-        if cas_first {
-            assert!(first.persist_if_current(&versioned.revision, &desired)?);
-            let before = serde_json::to_value(first.pending(&model_key, 32)?)?;
-            assert!(second.persist(&state(0)).is_err());
-            assert_eq!(
-                serde_json::to_value(first.pending(&model_key, 32)?)?,
-                before
-            );
-            assert_eq!(
-                first.read()?.ok_or("state")?.immich_live_operations,
-                desired.immich_live_operations
-            );
-        } else {
-            second.persist(&state(3))?;
-            let before = serde_json::to_value(second.pending(&model_key, 32)?)?;
-            assert!(!first.persist_if_current(&versioned.revision, &desired)?);
-            assert_eq!(
-                serde_json::to_value(second.pending(&model_key, 32)?)?,
-                before
-            );
-            assert_eq!(
-                second.read()?.ok_or("state")?.immich_live_operations,
-                [] as [suwop_core::immich_live_writes::Batch; 0]
-            );
-            assert_eq!(second.read()?.ok_or("state")?.snapshots[0].assets.len(), 3);
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn all_storage_writers_preserve_applied_and_unstarted_closure_history() -> Result {
-    use suwop_core::immich_live_writes as live;
-    let root = tempfile::tempdir()?;
-    let mut first = Store::open(root.path())?;
-    let mut second = Store::open(root.path())?;
-    let unknown = live_wire_library(0)?;
-    first.persist(&unknown)?;
-    let applied = live_wire_library(3)?;
-    first.persist(&applied)?;
-    assert!(second.persist(&unknown).is_err());
-    let mut closed = applied.clone();
-    let batch = &closed.immich_live_operations[0];
-    let live::Outcome::Applied { verified_post, .. } = &batch.steps[0].outcome else {
-        return Err("applied".into());
-    };
-    let mut closure = live::UnstartedClosure {
-        format_version: 1,
-        id: "abcdefab-0000-4000-8000-000000000000".into(),
-        references: vec![live::StepRef {
-            batch_id: batch.id.clone(),
-            step_id: batch.steps[1].id.clone(),
-            intent_digest: batch.intent.digest.clone(),
-            retired_outcomes_digest: live::retired_outcomes_digest(batch)?,
-        }],
-        current_graph: verified_post.resources.clone(),
-        digest: String::new(),
-    };
-    closure.digest = live::closure_digest(&closure)?;
-    closed.immich_live_unstarted_closures.push(closure);
-    let current = first.read_versioned()?;
-    assert!(first.persist_if_current(&current.revision, &closed)?);
-    assert!(second.persist(&applied).is_err());
-    let durable = second.read()?.ok_or("state")?;
-    assert_eq!(
-        durable.immich_live_operations,
-        applied.immich_live_operations
-    );
-    assert_eq!(
-        durable.immich_live_unstarted_closures,
-        closed.immich_live_unstarted_closures
-    );
-    let imported_root = tempfile::tempdir()?;
-    let legacy_file = imported_root.path().join("library-v1.json");
-    let original = serde_json::to_vec(&closed)?;
-    std::fs::write(&legacy_file, &original)?;
-    let mut imported = Store::open(imported_root.path())?;
-    let restored = imported.read()?.ok_or("imported state")?;
-    assert_eq!(
-        restored.immich_live_operations,
-        closed.immich_live_operations
-    );
-    assert_eq!(
-        restored.immich_live_unstarted_closures,
-        closed.immich_live_unstarted_closures
-    );
-    assert_eq!(std::fs::read(legacy_file)?, original);
-    Ok(())
-}
-
-#[test]
-fn lance_file_cleanup_is_retried_until_it_completes() -> Result {
-    use std::os::unix::fs::PermissionsExt;
-    let root = tempfile::tempdir()?;
-    drop(Store::open(root.path())?);
-    let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
-    let pending = |db: &rusqlite::Connection| -> rusqlite::Result<i64> {
-        db.query_row("SELECT count(*) FROM pending_cleanup", [], |r| r.get(0))
-    };
-    // A fresh catalog never touches `analysis/`, which the native adapter owns.
-    let analysis = root.path().join("analysis");
-    std::fs::create_dir_all(analysis.join("fresh"))?;
-    drop(Store::open(root.path())?);
-    assert!(analysis.join("fresh").exists());
-    // Simulate termination after the schema-5 commit but before reclamation, with
-    // one entry that cannot be removed yet.
-    db.execute("INSERT INTO pending_cleanup VALUES('lance-files')", [])?;
-    let locked = analysis.join("g1_s1.lance");
-    std::fs::create_dir_all(&locked)?;
-    std::fs::write(locked.join("data"), b"vectors")?;
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500))?;
-    drop(Store::open(root.path())?);
-    assert_eq!(pending(&db)?, 1);
-    assert!(locked.exists());
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700))?;
-    drop(Store::open(root.path())?);
-    assert_eq!(pending(&db)?, 0);
-    assert_eq!(std::fs::read_dir(&analysis)?.count(), 0);
-    Ok(())
-}
-
-#[test]
-fn former_litert_files_are_removed_and_other_model_files_kept() -> Result {
-    let root = tempfile::tempdir()?;
-    let models = root.path().join("models");
-    std::fs::create_dir_all(&models)?;
-    let model = "embeddinggemma-2-text-vision-440m.litertlm";
-    let owned = [
-        model.to_owned(),
-        "embeddinggemma-2.installing".to_owned(),
-        format!("{model}_1792777662_387710976.vision_encoder.xnnpack_cache"),
-    ];
-    for name in owned.iter().chain(
-        [
-            "inference.lock".to_owned(),
-            "other.xnnpack_cache".to_owned(),
-        ]
-        .iter(),
-    ) {
-        std::fs::write(models.join(name), b"fixture")?;
-    }
-    drop(Store::open(root.path())?);
-    for name in &owned {
-        assert!(!models.join(name).exists(), "{name} kept");
-    }
-    assert!(models.join("inference.lock").exists());
-    assert!(models.join("other.xnnpack_cache").exists());
-    Ok(())
-}
-
-/// An upstream Amazon (schema 9) row: Amazon fields, no Live journal fields.
-fn amazon_v9_row(
-    library: &SavedLibrary,
-) -> std::result::Result<String, Box<dyn std::error::Error>> {
-    let mut raw = serde_json::to_value(library)?;
-    raw["schemaVersion"] = serde_json::json!(9);
-    let object = raw.as_object_mut().ok_or("object")?;
-    for field in [
-        "immichLiveOperations",
-        "immichLiveUnstartedClosures",
-        "immichLiveLegacyReconciliations",
-        "metadataOperations",
-        "externalImports",
-    ] {
-        object.remove(field).ok_or("live field")?;
-    }
-    Ok(serde_json::to_string(&raw)?)
-}
-fn with_amazon(mut library: SavedLibrary) -> std::result::Result<SavedLibrary, String> {
-    let mut connection = suwop_core::amazon::Connection::provisional("amazon-credential")?;
-    connection.owner_id = "owner".into();
-    connection.scope = "amazon.co.jp|owner".into();
-    connection.root_id = "root".into();
-    library.amazon_connection = Some(connection);
-    Ok(library)
-}
-
-#[test]
-fn amazon_schema_nine_row_reads_as_current_schema_and_cas_upgrades_it() -> Result {
-    let root = tempfile::tempdir()?;
-    let amazon = with_amazon(state(2))?;
-    let raw = amazon_v9_row(&amazon)?;
-    let db = v5::write_blob(root.path(), &raw)?;
-    let mut second = Store::open(root.path())?;
-    let versioned = second.read_versioned()?;
-    let mut migrated = versioned.state.ok_or("state")?;
-    assert_eq!(
-        migrated.schema_version,
-        suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
-    );
-    assert_eq!(
-        serde_json::to_value(&migrated.amazon_connection)?,
-        serde_json::to_value(&amazon.amazon_connection)?
-    );
-    assert_eq!(
-        migrated.immich_live_operations,
-        [] as [suwop_core::immich_live_writes::Batch; 0]
-    );
-    assert!(migrated.metadata_operations.is_empty());
-    assert_eq!(
-        migrated.external_imports,
-        [] as [suwop_core::external_import::ImportJournal; 0]
-    );
-    let row = |db: &rusqlite::Connection| -> rusqlite::Result<String> {
-        db.query_row("SELECT journal FROM library_state WHERE id=1", [], |r| {
-            r.get(0)
-        })
-    };
-    let before = row(&db)?;
-    assert_eq!(second.read_versioned()?.revision, versioned.revision);
-    assert_eq!(row(&db)?, before);
-    migrated.immich_live_operations = live_wire_library(0)?.immich_live_operations;
-    assert!(second.persist_if_current(&versioned.revision, &migrated)?);
-    let stored: serde_json::Value = serde_json::from_str(&row(&db)?)?;
-    assert_eq!(
-        stored["schemaVersion"],
-        suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
-    );
-    assert_eq!(
-        stored["amazonConnection"],
-        serde_json::to_value(&amazon.amazon_connection)?
-    );
-    assert_ne!(
-        stored["immichLiveOperations"].as_array().ok_or("ops")?,
-        &Vec::<serde_json::Value>::new()
-    );
-    // The schema-9 token is stale now; it cannot overwrite the Live journal.
-    assert!(!second.persist_if_current(&versioned.revision, &with_amazon(state(2))?)?);
-    Ok(())
-}
-
-#[test]
-fn schema_nine_row_with_live_fields_is_rejected_and_left_unchanged() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut raw: serde_json::Value =
-        serde_json::from_str(&amazon_v9_row(&with_amazon(state(2))?)?)?;
-    raw["immichLiveOperations"] =
-        serde_json::to_value(live_wire_library(0)?.immich_live_operations)?;
-    let raw = serde_json::to_string(&raw)?;
-    let db = v5::write_blob(root.path(), &raw)?;
-    assert!(Store::open(root.path()).is_err());
-    assert_eq!(
-        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        5
-    );
-    assert!(!db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='catalog_rows')",
-        [],
-        |row| row.get::<_, bool>(0)
-    )?);
-    let untouched: String = db.query_row("SELECT json FROM library_state WHERE id=1", [], |r| {
-        r.get(0)
-    })?;
-    assert_eq!(untouched, raw);
-    Ok(())
-}
-
 #[test]
 fn live_held_immich_original_never_enters_analysis() -> Result {
     let held = live_wire_library(0)?.immich_live_operations[0]
@@ -1904,7 +1293,7 @@ fn live_held_immich_original_never_enters_analysis() -> Result {
         if journal {
             library.immich_live_operations = live_wire_library(0)?.immich_live_operations;
         }
-        store.persist(&library)?;
+        seed(root.path(), &library)?;
         let key = store.register(&model(), &AnalysisBudget::default())?;
         Ok(store
             .pending(&key, 32)?
@@ -1917,45 +1306,5 @@ fn live_held_immich_original_never_enters_analysis() -> Result {
     assert!(with_journal.contains(&"0000ffff-0000-4000-8000-000000000000".to_string()));
     // Control: the same original is analysed once no Live record holds it.
     assert!(analysed(false)?.contains(&held.asset_id));
-    Ok(())
-}
-
-#[test]
-fn persisting_a_connection_roster_violation_is_rejected_and_keeps_the_stored_row() -> Result {
-    let root = tempfile::tempdir()?;
-    let mut store = Store::open(root.path())?;
-    let mut library = state(1);
-    store.persist(&library)?;
-    let before = store.read_versioned()?.revision;
-    library.connection = Some(suwop_core::app::ConnectionSettings {
-        address: "https://photos.example/api".into(),
-        credential_id: "unregistered".into(),
-        allow_http: false,
-    });
-    assert!(store.persist(&library).is_err());
-    assert!(store.persist_if_current(&before, &library).is_err());
-    assert_eq!(store.read_versioned()?.revision, before);
-    assert!(
-        store
-            .read()?
-            .is_some_and(|saved| saved.connection.is_none())
-    );
-    Ok(())
-}
-
-fn restore_blob(db: &rusqlite::Connection, raw: Option<&str>) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "DROP TRIGGER retire_detached_analysis_key;
-         DROP TRIGGER retire_deleted_analysis_key;
-         DROP INDEX jobs_retained_obsolete;
-         DROP TABLE snapshot_assets;
-         DROP TABLE catalog_rows;
-         ALTER TABLE library_state DROP COLUMN revision;
-         ALTER TABLE library_state RENAME COLUMN journal TO json;
-         PRAGMA user_version=5;",
-    )?;
-    if let Some(raw) = raw {
-        db.execute("UPDATE library_state SET json=?1 WHERE id=1", [raw])?;
-    }
     Ok(())
 }

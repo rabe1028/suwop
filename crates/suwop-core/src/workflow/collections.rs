@@ -6,6 +6,61 @@ use crate::{
 };
 
 impl Runtime<'_> {
+    fn collection_snapshot(
+        &self,
+        provider: Provider,
+        scope: &str,
+        edit: &CollectionEdit,
+    ) -> Result<AlbumSnapshot, String> {
+        let (access, collections) = self
+            .catalog
+            .read(|tx| tx.album_scope(tx.album_scope_id(provider, scope)?))
+            .map_err(|_| crate::session::STORAGE_ERROR)?;
+        let mut albums = Vec::new();
+        if edit.action == CollectionAction::ReorderPhotos
+            && let Some(key) = &edit.key
+            && key.provider == provider
+            && key.scope == scope
+            && let Some(mut album) = self.stored_album(key, true, None)?
+        {
+            album.members = self
+                .catalog
+                .read(|tx| {
+                    let row = tx
+                        .albums_page(
+                            true,
+                            suwop_catalog::browse::AlbumAccess::CANONICAL,
+                            (0, 0),
+                            1,
+                            Some((provider, scope, &key.album_id)),
+                            None,
+                        )?
+                        .pop()
+                        .ok_or(suwop_catalog::StoreError::Stale)?;
+                    let start = i64::try_from(edit.index)
+                        .map_err(|_| suwop_catalog::StoreError::Invalid)?;
+                    Ok(tx
+                        .members(row.id, start)?
+                        .into_iter()
+                        .take(100)
+                        .map(|asset_id| crate::domain::AssetKey {
+                            provider,
+                            scope: scope.to_owned(),
+                            asset_id,
+                        })
+                        .collect())
+                })
+                .map_err(|_| crate::session::STORAGE_ERROR)?;
+            albums.push(album);
+        }
+        Ok(AlbumSnapshot {
+            provider,
+            scope: scope.into(),
+            access,
+            collections,
+            albums,
+        })
+    }
     pub(super) async fn edit_collection(
         &mut self,
         provider: Provider,
@@ -16,13 +71,10 @@ impl Runtime<'_> {
         let scope = self
             .current_album_scope(provider)
             .ok_or("保存先のアカウントを確認できません。")?;
-        let before = self
-            .state
-            .albums
-            .iter()
-            .find(|s| s.provider == provider && s.scope == scope && s.access == ScanAccess::Full)
-            .cloned()
-            .ok_or("保存先のコレクションを確認できません。")?;
+        let before = self.collection_snapshot(provider, &scope, edit)?;
+        if before.access != ScanAccess::Full {
+            return Err("保存先のコレクションを確認できません。".into());
+        }
         validate_collection_edit(&before, edit)?;
         if !edit.photos.is_empty() {
             self.check_keys(&edit.photos)?;
@@ -36,19 +88,13 @@ impl Runtime<'_> {
         self.invalidate_albums(provider);
         result?;
         self.reload_albums(provider).await?;
-        let after = self
-            .state
-            .albums
-            .iter()
-            .find(|s| s.provider == provider && s.scope == scope)
-            .ok_or("再取得できません。")?;
-        if !verify_collection_change(&before, after, edit) {
+        let after = self.collection_snapshot(provider, &scope, edit)?;
+        if !verify_collection_change(&before, &after, edit) {
             self.invalidate_albums(provider);
             return Err(
                 "コレクションの変更結果を確認できません。再送せず一覧を更新してください。".into(),
             );
         }
-        self.persist().await?;
         Ok("コレクションを変更しました。写真の原本は保持しています。".into())
     }
 }
@@ -94,7 +140,9 @@ pub(crate) fn verify_collection_change(
                 && siblings(after, edit.parent.as_ref()).get(edit.index) == edit.key.as_ref()
         }
         CollectionAction::ReorderChildren => {
-            siblings(after, edit.parent.as_ref()) == edit.collections
+            siblings(after, edit.parent.as_ref())
+                .get(edit.index..edit.index.saturating_add(edit.collections.len()))
+                == Some(edit.collections.as_slice())
         }
         CollectionAction::ReorderPhotos => edit.key.as_ref().is_some_and(|key| {
             after

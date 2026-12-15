@@ -1,4 +1,4 @@
-use super::{Event, SavedLibrary, SceneSubsystem, Session};
+use super::{Event, SceneSubsystem, Session};
 use crate::staged_image::StagedImageAuthority;
 use crate::{domain::AssetKey, immich_live_writes::LiveResourceDestination};
 
@@ -7,7 +7,7 @@ pub(super) enum OrdinaryGeneration<'a> {
     Keep,
     Advance,
     ConnectionChange,
-    CompareProgress(&'a SavedLibrary),
+    CompareProgress,
     Finished(Option<&'a Session>),
 }
 
@@ -105,8 +105,8 @@ impl Event {
                 ordinary_generation: OrdinaryGeneration::Advance,
                 ..EventPolicy::STANDARD
             },
-            Self::Progress { state, .. } => EventPolicy {
-                ordinary_generation: OrdinaryGeneration::CompareProgress(state),
+            Self::Progress { .. } => EventPolicy {
+                ordinary_generation: OrdinaryGeneration::CompareProgress,
                 ..EventPolicy::ALLOWED_WHILE_UNCERTAIN
             },
             Self::Finished { session, .. } => EventPolicy {
@@ -115,15 +115,17 @@ impl Event {
             },
             Self::Browse { .. }
             | Self::BrowseAlbumCandidates { .. }
-            | Self::ChoosePreview { .. } => EventPolicy {
+            | Self::ChoosePreview { .. }
+            | Self::BrowseHistory { .. } => EventPolicy {
                 invalidates_locked_surface: false,
                 ..EventPolicy::ALLOWED_WHILE_UNCERTAIN
             },
             Self::BrowseOrganization { .. }
             | Self::EndOrganizationBrowse
             | Self::AppleChanged
+            | Self::AppleHistoryChanged
             | Self::FetchProgress { .. }
-            | Self::AppleScanPreview { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
+            | Self::AppleScanProgress { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
             Self::SceneChanged { subsystem, .. } => match subsystem {
                 SceneSubsystem::Protected => EventPolicy {
                     invalidates_locked_surface: false,
@@ -298,6 +300,8 @@ impl Event {
             | Self::ResolveTrash { .. }
             | Self::ToggleGalleryPhoto { .. }
             | Self::SelectGalleryPhotos { .. }
+            | Self::ApplySelection { .. }
+            | Self::ChangeSelection { .. }
             | Self::ClearGallerySelection
             | Self::BrowseOrganizationPeople
             | Self::OrganizationPeopleFinished { .. }

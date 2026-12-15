@@ -185,7 +185,7 @@ fn unknown_response_is_not_recovered_by_guessing_an_existing_checksum() -> Resul
 #[test]
 fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -> Result<(), String>
 {
-    use crate::app::{Event, Model, PersistenceUncertainty, SavedLibrary, Suwop};
+    use crate::app::{Event, Model, PersistenceUncertainty, Suwop};
     use PersistenceUncertainty::{
         ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
     };
@@ -194,19 +194,27 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
     record.phase = ImportPhase::Uncertain;
     record.destination_keys = vec![key("unscanned-new-id")];
     record.created = Some(true);
-    let mut model = Model {
-        ready: true,
-        state: SavedLibrary {
-            apple_scope: "library".into(),
-            external_imports: vec![record],
-            ..SavedLibrary::default()
-        },
-        ..Model::default()
+    let fixture = |scope: &str, record: &ImportJournal| -> Result<Model, String> {
+        let catalog = suwop_catalog::fixture::CatalogFixture::new()
+            .build()
+            .map_err(|_| "catalog")?;
+        catalog
+            .write(|tx| {
+                tx.put_kv("apple.scope", &scope, None)?;
+                tx.fixture_journal(record)
+            })
+            .map_err(|e| e.to_string())?;
+        let mut model = Model::with_catalog(catalog);
+        model.ready = true;
+        Ok(model)
     };
+    let mut model = fixture("library", &record)?;
     let view = Suwop.view(&model);
-    assert_eq!(
-        view.external_imports,
-        [] as [crate::external_import::ImportJournal; 0]
+    assert!(
+        serde_json::to_value(&view)
+            .map_err(|e| e.to_string())?
+            .get("externalImports")
+            .is_none()
     );
     assert_eq!(view.import_notices.len(), 1);
     assert!(view.import_notices[0].can_inspect);
@@ -235,12 +243,12 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
         model.busy = false;
         model.set_persistence_uncertain(reason, false);
     }
-    model.state.apple_scope = "other-account".into();
-    assert!(Suwop.view(&model).import_notices.is_empty());
-    model.state.apple_scope = "library".into();
-    model.state.external_imports[0].purpose = ImportPurpose::DuplicateOriginal;
-    model.state.external_imports[0].source_keys = vec![key("not-ordinary-source")];
-    assert!(Suwop.view(&model).import_notices.is_empty());
+    let other = fixture("other-account", &record)?;
+    assert!(Suwop.view(&other).import_notices.is_empty());
+    record.purpose = ImportPurpose::DuplicateOriginal;
+    record.source_keys = vec![key("not-ordinary-source")];
+    let missing = fixture("library", &record)?;
+    assert!(Suwop.view(&missing).import_notices.is_empty());
     Ok(())
 }
 

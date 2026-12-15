@@ -5,7 +5,7 @@
 `crates/suwop-core` の `Suwop` は Crux の `App` を実装します。Swift から Event を受け、Rust の Model を更新し、ViewModel と ShellOperation の effect を返します。Swift は effect の入出力を実行して応答を Rust に戻します。状態の判断と操作の順序は Rust にあります。
 
 - `domain.rs`: 同一性、RAW/JPEG の多重度、保存状態、削除条件、PhotoKit 入出力計画。
-- `workflow.rs`: 接続、走査、照合、コピー、移動、履歴保存、旧形式の移行。
+- `workflow.rs`: 接続、走査、照合、コピー、移動、履歴保存。
 - `sharing.rs` / `workflow/sharing.rs`: 共有元の選択、原本の検証、共有ファイルの名前と作業領域の寿命。
 - `metadata.rs` / `workflow/metadata.rs`: 保存先ごとの日時・位置情報、入力・権限の検証、保存結果の再取得。
 - `editing/` / `workflow/editing.rs` / `workflow/reversion.rs`: 整数の編集幾何、開始状態と履歴、保存先・調整データ・保存結果の検証、編集の破棄確認、native session と作業領域の寿命。
@@ -34,6 +34,20 @@ PoC では Crux の `JsonFfiFormat` を小さな C ABI で公開します。Rust
 
 `StoredAsset` は各サービス上の一枚、`PhotoResource` は原本・補助リソース、`UnifiedPhoto` は同じ原本を持つ写真をまとめた表示単位です。ファイル名や撮影日では同一判定しません。SHA-1 は Immich の互換照合用、削除前の原本検証は SHA-256 とバイト長です。RAW、JPEG、動画は個数も比較します。未照合、権限制限、オフラインを「片側に存在しない」証拠として扱いません。
 
+## SQLite カタログ
+
+`suwop-catalog` が SQLite の起動処理・同一性判定・表示用の索引・操作記録・変更通知を管理します。
+同じ保存先を開く画面は書き込み接続を共有します。画面ごとにカーソルと表示範囲を持ち、変更番号を用いて必要なページを取り直します。
+`suwop-local-store` は同じデータベースの解析専用テーブルを更新します。写真の変更と解析ジョブの登録は同一トランザクションで確定します。
+
+Immich と Amazon の走査で確認済みの ID は書き込み接続の一時テーブルで管理し、接続を閉じると破棄します。Apple の確認済み ID は、他の接続からも読み込み途中の写真を表示できるようにカタログ内に記録します。
+
+Apple Photos の全件走査では、`AppleScanOpen` が最初のページを返します。残りがある間は `AppleScanNext` で最大256件ずつ渡し、終了時はキャンセル後でも `AppleScanClose` で解放します。初回や権限変更後は、その走査で確認した写真だけを順に表示します。全件走査の最後に未確認の行を整理し、完了した範囲にだけ操作を許可します。
+
+Apple 向けの `suwop-ffi` では `apple-history` を標準で有効にしています。完全アクセスで保存済みトークンがあるとき、`AppleChanges` で差分を照会します。更新対象のうち非表示を除いた取得結果にない ID はカタログから外します。変更が1万件を超える場合、履歴が取得できない場合、制限付きアクセスでは全件走査に戻ります。全件走査の開始時に以前のトークンを無効化します。差分の適用中は以前のトークンを保持し、最後の確定時だけ進めます。同じ完全アクセスのまま通知が届いた場合は、差分の照会中も検証済みの一覧を保持します。権限の変化や全件走査への切り替え時には表示を制限します。
+
+開発版の世代番号は `suwop-catalog/src/epoch.rs` にあります。古い世代ではカタログを再作成し、接続・保護・操作履歴を引き継ぎません。新しい世代の読み込みは拒否します。検証用の保存先は実データと分離してください。
+
 ## 移動と永続化
 
 1. 転送元の全原本をエクスポートし、実バイトの署名を記録。
@@ -45,7 +59,8 @@ PoC では Crux の `JsonFfiFormat` を小さな C ABI で公開します。Rust
 7. `deletingSource` の保存成功後だけゴミ箱操作を実行。
 8. 成功は `moved`、応答が不明なら `deletionUncertain`。終端状態は再試行しない。
 
-保存形式の `schemaVersion` は [`CURRENT_SCHEMA_VERSION`](../crates/suwop-core/src/immich_live_writes.rs) で定義し、日時は UNIX 秒です。旧 schemaVersion 1 の Apple 基準日時を変換し、意図が記録されていない旧履歴は全て Copy にします。不正または未来の形式は処理を停止し、元ファイルを上書きしません。
+日時は UNIX 秒で記録します。Move の意図が明示されていない履歴では原本を削除できません。
+
 
 独立 asset が同じバイト列を持つ場合、編集・補助データ、Live Photo、バースト、External Library、未確認の保存種別、sidecar がある場合はコピーのみです。Immich の公開 API に `isExternal` がない場合は `libraryId` を確認します。フィールド欠落と明示的な null を区別し、欠落を内部保存の証拠にしません。
 

@@ -52,7 +52,7 @@ import SwiftUI
                         throw SuwopError("Synthetic raster unavailable")
                     }
                 }
-                guard let photo = model.photos.first(where: { $0.assets.contains(where: { $0.key == created.key }) })
+                guard let photo = try? await model.loadFixturePhoto(created.key)
                 else {
                     throw SuwopError("Synthetic selected photo missing")
                 }

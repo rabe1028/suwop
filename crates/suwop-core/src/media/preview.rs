@@ -51,9 +51,16 @@ impl<'a> PreviewAccess<'a> {
 
     /// Every connected account of the published roster may supply a preview.
     #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_connections(
         library: &'a PublishedLibrary,
         session: Option<&Session>,
+    ) -> Self {
+        Self::for_roster(library, session.map(|v| (v.scope.as_str(), &v.version)))
+    }
+    pub(crate) fn for_roster(
+        library: &'a PublishedLibrary,
+        session: Option<(&str, &crate::immich::Version)>,
     ) -> Self {
         let mut versions: BTreeMap<_, _> = library
             .immich_connections
@@ -61,12 +68,12 @@ impl<'a> PreviewAccess<'a> {
             .map(|c| (c.scope.clone(), c.version.description()))
             .collect();
         if let Some(session) = session {
-            versions.insert(session.scope.clone(), session.version.description());
+            versions.insert(session.0.to_owned(), session.1.description());
         }
         let usable = |snapshot: &LibrarySnapshot| match snapshot.provider {
             Provider::Apple => snapshot.scope == library.apple_scope,
             Provider::Immich => {
-                session.is_some_and(|s| s.scope == snapshot.scope)
+                session.is_some_and(|s| s.0 == snapshot.scope)
                     || library
                         .immich_connections
                         .iter()
@@ -158,15 +165,4 @@ pub fn selected_preview(choices: &[PreviewChoice]) -> Option<AssetKey> {
         .iter()
         .find(|choice| choice.selected && choice.disabled_reason.is_none())
         .map(|choice| choice.key.clone())
-}
-
-/// Preferences follow the physical stored photo through catalog regrouping.
-/// A later merge of two groups uses the most recently selected member.
-pub(crate) fn remember_preview(
-    preferences: &mut Vec<AssetKey>,
-    photo: &UnifiedPhoto,
-    key: AssetKey,
-) {
-    preferences.retain(|old| !photo.assets.iter().any(|a| a.key == *old));
-    preferences.push(key);
 }

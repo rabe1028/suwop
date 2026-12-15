@@ -8,7 +8,7 @@ import SuwopShell
     enum Phase: String {
         case http, nativeEffect, resolve, snapshot, publish, refresh, mainActorDelay, previewImage, thumbnail
         case previewRequest, thumbnailRequest, imageAuthority, snapshotRuntime, snapshotBridge, snapshotDecode
-        case snapshotPrepare
+        case snapshotPrepare, galleryPage
         #if SUWOP_GALLERY_PERFORMANCE
             case displayCallbackInterval, galleryPerformanceEnd
         #endif
@@ -39,14 +39,7 @@ import SuwopShell
 
     static func recordSnapshot(_ snapshot: RuntimeSnapshot) {
         guard let start = snapshot.measuredStart, let duration = snapshot.measuredDuration else { return }
-        // Include the presentation work moved off MainActor in total runtime;
-        // report it separately so it cannot disappear from the comparison.
-        measured(.snapshotRuntime, start: start, duration: max(duration, snapshot.preparationEnd - start))
-        measured(
-            .snapshotPrepare,
-            start: snapshot.preparationStart,
-            duration: snapshot.preparationEnd - snapshot.preparationStart
-        )
+        measured(.snapshotRuntime, start: start, duration: duration)
         if let decodeStart = snapshot.measuredDecodeStart, let end = snapshot.measuredEnd {
             measured(.snapshotBridge, start: start, duration: decodeStart - start)
             measured(.snapshotDecode, start: decodeStart, duration: end - decodeStart)
@@ -88,17 +81,18 @@ import SuwopShell
         events.append(TraceEvent(name: phase.rawValue, ts: start * 1_000_000, dur: duration * 1_000_000))
     }
 
-    static func startMonitoring() {
+    static func startMonitoring(intervalMS: Int = 250) {
         guard monitor == nil else { return }
         monitor = Task {
             var ticks = 0
             while !Task.isCancelled {
-                let expected = ProcessInfo.processInfo.systemUptime + 0.25
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                let expected = ProcessInfo.processInfo.systemUptime + Double(intervalMS) / 1000
+                do { try await Task.sleep(for: .milliseconds(intervalMS)) } catch { return }
                 let delay = max(0, ProcessInfo.processInfo.systemUptime - expected)
                 record(.mainActorDelay, start: expected, duration: delay)
                 ticks += 1
-                if ticks % 40 == 0 {
+                if ticks * intervalMS >= 10000 {
+                    ticks = 0
                     export()
                 }
             }

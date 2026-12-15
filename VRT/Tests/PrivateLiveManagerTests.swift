@@ -40,7 +40,7 @@ final class PrivateLiveManagerTests: XCTestCase {
             let model = try await fixture.start()
             try await fixture.open()
             fixture.shell.presentVisibilityConfirmation = { _, _ in true }
-            let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first)
+            let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first)
             XCTAssertTrue(fixture.shell.immichLockedLiveAccess.owners.isEmpty)
             model.immichLocked.visibility.prepare(
                 key: entry.asset.key, to: .archive, sceneID: ImmichLockedFixtureData.sceneID
@@ -245,7 +245,7 @@ final class PrivateLiveManagerTests: XCTestCase {
             let operation = manager.operation(owner)
             defer { manager.finish(operation, owner: owner) }
             let key = video ? fixture.videoID : fixture.imageID
-            let entry = try XCTUnwrap(model.immichLocked.projection?.entries?.first { $0.asset.key.assetID == key })
+            let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first { $0.asset.key.assetID == key })
             let failed = expectation(description: "Actual replacement effect fails closed before original read")
             fixture.after = { _, _ in }
             if video {

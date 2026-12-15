@@ -22,7 +22,6 @@ pub(super) fn begin(
 ) -> Command<crate::app::Effect, Event> {
     if model.busy
         || !model.ready
-        || model.state.schema_version != crate::immich_live_writes::CURRENT_SCHEMA_VERSION
         || model.write_gate().blocks(Gate::LiveResources)
         || read_denied(model, &key)
         || !uuid(&request_id)
@@ -36,23 +35,10 @@ pub(super) fn begin(
     if key.provider != Provider::Immich || key.scope != session.scope() {
         return Command::done();
     }
-    let mut blocked: std::collections::BTreeSet<AssetKey> = model
-        .protection
-        .denied
-        .iter()
-        .chain(model.immich_visibility.denied.iter())
-        .cloned()
-        .chain(model.state.protected_entries.iter().map(|e| e.key.clone()))
-        .collect();
-    for operation in &model.state.immich_visibility_operations {
-        if read_denied(model, &operation.key) {
-            blocked.insert(operation.key.clone());
-        }
-    }
     let state = &mut model.immich_live_resources;
     let expected = state.epoch.fetch_add(1, Ordering::SeqCst) + 1;
     let authority = Authority {
-        blocked,
+        catalog: model.catalog.clone(),
         session,
         epoch: state.epoch.clone(),
         expected,
@@ -96,7 +82,7 @@ async fn pair(
         asset_id: id.into(),
         ..key.clone()
     };
-    if a.blocked.contains(&motion_key) {
+    if a.denied(&motion_key) {
         return Err(ERROR.into());
     }
     let motion = a.json(ctx, &format!("assets/{id}"), None).await?;
@@ -229,7 +215,7 @@ fn candidate(
         asset_id: id.into(),
         ..targets[0].key.clone()
     };
-    if a.blocked.contains(&key) {
+    if a.denied(&key) {
         return Err(CandidateFailure::Protected);
     }
     let revision = item["updatedAt"]

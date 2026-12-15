@@ -18,14 +18,7 @@ pub struct TransferTarget {
     pub accepts_move: bool,
 }
 
-pub(crate) fn project(
-    library: &PublishedLibrary,
-    photos: &[UnifiedPhoto],
-    gallery: &[GalleryDestination],
-) -> (
-    Vec<TransferTarget>,
-    BTreeMap<String, Vec<GalleryDestinationKey>>,
-) {
+fn configured(library: &PublishedLibrary) -> BTreeMap<GalleryDestinationKey, bool> {
     let mut configured = BTreeMap::new();
     for connection in &library.immich_connections {
         configured.insert(
@@ -56,6 +49,13 @@ pub(crate) fn project(
             true,
         );
     }
+    configured
+}
+pub(crate) fn move_sources(
+    library: &PublishedLibrary,
+    photos: &[UnifiedPhoto],
+) -> BTreeMap<String, Vec<GalleryDestinationKey>> {
+    let configured = configured(library);
     let move_connections: Vec<_> = configured
         .iter()
         .filter(|(_, allows_move)| **allows_move)
@@ -83,6 +83,17 @@ pub(crate) fn project(
             }
         }
     }
+    move_sources
+}
+pub(crate) fn project(
+    library: &PublishedLibrary,
+    photos: &[UnifiedPhoto],
+    gallery: &[GalleryDestination],
+) -> (
+    Vec<TransferTarget>,
+    BTreeMap<String, Vec<GalleryDestinationKey>>,
+) {
+    let mut configured = configured(library);
     let registered: BTreeSet<_> = configured.keys().map(|key| key.provider).collect();
     let ordered = gallery
         .iter()
@@ -119,7 +130,7 @@ pub(crate) fn project(
                 }),
         )
         .collect();
-    (targets, move_sources)
+    (targets, move_sources(library, photos))
 }
 
 #[cfg(test)]

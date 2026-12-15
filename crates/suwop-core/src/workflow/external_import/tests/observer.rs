@@ -14,16 +14,14 @@ fn creation_notification_completes_exact_item_but_cancels_unsubmitted_remainder(
             let mut runtime = runtime(&ctx);
             runtime.apple_generation = apple_runtime;
             runtime.ordinary_generation = ordinary_runtime;
-            runtime
-                .state
-                .snapshots
-                .push(crate::domain::LibrarySnapshot {
-                    provider: Provider::Apple,
-                    scope: "apple".into(),
-                    assets: vec![],
-                    access: crate::domain::ScanAccess::Full,
-                    scanned_at: Some(1.0),
-                });
+            let mut snapshot = crate::domain::LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                assets: vec![],
+                access: crate::domain::ScanAccess::Full,
+                scanned_at: Some(1.0),
+            };
+            runtime.access.grant(&snapshot);
             let mut second = item();
             second.id = "second".into();
             second.resources[0].token = "second-token".into();
@@ -31,7 +29,20 @@ fn creation_notification_completes_exact_item_but_cancels_unsubmitted_remainder(
                 .import_staged("operation", Provider::Apple, vec![item(), second], 1.0)
                 .await;
             if let Ok(mut sink) = sink.lock() {
-                *sink = Some((result, runtime.state));
+                snapshot.access = runtime.access.access(Provider::Apple, "apple");
+                for r in &runtime.records.external_imports {
+                    for k in &r.destination_keys {
+                        if let Ok(Some(a)) = runtime.catalog.read(|tx| tx.asset(k)) {
+                            snapshot.assets.push(a);
+                        }
+                    }
+                }
+                let state = CatalogFixture {
+                    snapshots: vec![snapshot],
+                    external_imports: runtime.records.external_imports,
+                    ..Default::default()
+                };
+                *sink = Some((result, state));
             }
         });
         let key = AssetKey {
@@ -50,7 +61,7 @@ fn creation_notification_completes_exact_item_but_cancels_unsubmitted_remainder(
                 let value = match &effect.operation {
                     ShellOperation::ResolveImportResource { .. } => json!("/fixture"),
                     ShellOperation::Workspace { .. } => json!("/fixture-workspace"),
-                    ShellOperation::Persist(_) | ShellOperation::ReleaseImportStaging { .. } => {
+                    ShellOperation::ReleaseImportStaging { .. } => {
                         json!(null)
                     }
                     ShellOperation::AppleImportStaged { .. } => {
@@ -99,7 +110,7 @@ fn completion_bundle(key: &AssetKey) -> serde_json::Value {
     json!({"assets":[{"key":key,"appleVisibility":"visible","name":"photo.png","revision":"new","resources":[resource],"isFavorite":false,"inventoryComplete":true,"isOffline":false,"deletionBlockers":[]}],"files":[{"resource":resource,"path":"/fixture","signature":{"sha256":"a".repeat(64),"bytes":4}}]})
 }
 
-fn assert_completion(state: &SavedLibrary, key: &AssetKey, revoke: bool) {
+fn assert_completion(state: &CatalogFixture, key: &AssetKey, revoke: bool) {
     assert_eq!(
         state.external_imports[0].phase,
         if revoke {

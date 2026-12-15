@@ -8,6 +8,7 @@ struct AppleVisibilityView: View {
     var body: some View {
         NavigationStack {
             List {
+                HistoryNavigation(model: model, family: .appleVisibility)
                 Section("Apple Photos で確認・再表示") {
                     Text(Self.photosGuidance)
                     Text("これはこのアプリの操作記録です。Photos の非表示アルバムの内容は表示しません。")
@@ -35,6 +36,9 @@ struct AppleVisibilityView: View {
                 if !model.status.isEmpty {
                     Text(model.status).font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.appleVisibility)
             }
             .navigationTitle("非表示変更と再表示案内")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }

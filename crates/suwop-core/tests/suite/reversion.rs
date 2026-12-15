@@ -1,8 +1,8 @@
 use super::common;
-use crux_core::Core;
+use super::common::TestCore;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset, TransferBundle, TransferFile,
@@ -49,11 +49,11 @@ fn asset() -> StoredAsset {
     }
 }
 
-fn state() -> SavedLibrary {
+fn state() -> CatalogFixture {
     let mut remote = asset();
     remote.key.provider = Provider::Immich;
     remote.key.scope = "remote".into();
-    SavedLibrary {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "library".into(),
         snapshots: vec![
@@ -72,17 +72,20 @@ fn state() -> SavedLibrary {
                 scanned_at: None,
             },
         ],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
-fn core(state: SavedLibrary) -> Core<Suwop> {
-    Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
-            preview_preferences: vec![state.snapshots[1].assets[0].key.clone()],
+fn core(state: CatalogFixture) -> super::common::TestCore {
+    let catalog = super::common::preview_catalog(&state, &state.snapshots[1].assets[0].key);
+    super::common::seeded_test_core(
+        TestApp,
+        TestLibrary {
             state,
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                catalog,
+                ..suwop_core::app::Model::default()
+            },
         },
     )
 }
@@ -194,13 +197,6 @@ impl Native {
                 })
                 .map_err(|e| e.to_string())
             }
-            ShellOperation::Persist(_) => {
-                self.operations.push("persist");
-                if matches!(self.fault, Fault::Persist) {
-                    return Err("persistence failed".into());
-                }
-                Ok(Value::Null)
-            }
             ShellOperation::Cleanup { path } => {
                 assert_eq!(path, "/tmp/reversion");
                 self.operations.push("cleanup");
@@ -241,14 +237,14 @@ impl Native {
         }
         result
     }
-    fn run(&mut self, core: &Core<Suwop>) -> Result<(), String> {
+    fn run(&mut self, core: &TestCore) -> Result<(), String> {
         self.run_with(core, |_, _| {})
     }
 
     fn run_with(
         &mut self,
-        core: &Core<Suwop>,
-        after_effect: impl Fn(&Core<Suwop>, &ShellOperation),
+        core: &TestCore,
+        after_effect: impl Fn(&TestCore, &ShellOperation),
     ) -> Result<(), String> {
         let mut requests = core.process_event(Event::RevertImage {
             key: asset().key,
@@ -299,7 +295,6 @@ fn explicit_reversion_discards_foreign_edits_but_preserves_raw_jpeg_and_metadata
             "workspace",
             "export",
             "revert",
-            "persist",
             "cleanup"
         ]
     );
@@ -332,6 +327,9 @@ fn explicit_reversion_discards_foreign_edits_but_preserves_raw_jpeg_and_metadata
 fn declining_or_cancelling_confirmation_does_not_download_or_write() -> Result<(), String> {
     for fault in [Fault::Cancel, Fault::LostConfirmation] {
         let core = core(state());
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert_eq!(native.writes, 0);
@@ -351,6 +349,9 @@ fn unavailable_or_changed_native_edits_stop_before_consent_or_write() -> Result<
         Fault::StaleExport,
     ] {
         let core = core(state());
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert!(core.view().error.is_some());
@@ -382,6 +383,9 @@ fn unknown_reversions_and_failed_integrity_checks_disable_writes_without_retryin
         Fault::Persist,
     ] {
         let core = core(state());
+        if matches!(fault, Fault::Persist) {
+            core.reject_next_commit()?;
+        }
         let mut native = Native::new(fault);
         native.run(&core)?;
         assert!(core.view().error.is_some());
@@ -460,15 +464,17 @@ fn completed_reversion_survives_apple_change_without_reopening_the_catalog() -> 
         if matches!(operation, ShellOperation::AppleRevert { .. }) {
             assert!(core.process_event(Event::AppleChanged).is_empty());
         }
-        if let ShellOperation::Persist(persisted) = operation {
-            assert_eq!(persisted.snapshots[0].access, ScanAccess::Unavailable);
-            assert_eq!(persisted.snapshots[0].assets[0].revision, "original again");
-        }
     })?;
     let view = core.view();
     assert_eq!(native.writes, 1);
     assert_eq!(view.error, None);
     assert_eq!(view.status, "この保存先の写真を原本へ戻しました。");
+    let fresh = core
+        .catalog
+        .read(|tx| tx.asset(&state().snapshots[0].assets[0].key))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing asset")?;
+    assert_eq!(fresh.revision, "original again");
     assert_eq!(view.state.snapshots[0].access, ScanAccess::Unavailable);
     Ok(())
 }

@@ -1,41 +1,36 @@
 # Local catalog and model-specific vector indexes
 
 The application persists metadata to `Application Support/Suwop/catalog.sqlite3`.
-`AppleShell` executes this effect through `LocalStore` on a dedicated native queue;
-Rust owns transactions, migration, model identity, job state and publication.
-A metadata commit does **not** wait for an embedding or acquire the analysis lock. SQLite WAL uses FULL synchronization. The legacy `library-v1.json`
-is imported transactionally on first read and retained as a recovery copy. After
-migration the SQLite database is canonical; editing the old JSON has no effect.
+Rust opens the catalog through `suwop-catalog` and commits asset and outbox
+changes together. SQLite uses WAL and FULL synchronization. Workers use
+separate connections for analysis writes. Metadata commits do not acquire the
+analysis lock. A development build recreates an older catalog, losing settings,
+protection and journals. It refuses a newer catalog. Use disposable roots for tests.
 Back up SQLite using its online backup mechanism (or close the app and copy the
-DB together with any WAL); copying just a live database file is not sufficient.
-On iOS the catalog directory and existing database, sidecars and legacy JSON use
+DB together with any WAL). A live database file alone can miss committed changes.
+On iOS the catalog directory and existing database and sidecars use
 `completeUntilFirstUserAuthentication`. New SQLite files inherit the directory's
 protection, so analysis can run while locked after the first unlock.
 
 The native adapter excludes only the `models/` and `analysis/` directories from
 Apple device/iCloud backups, including existing installations. The catalog and
 its WAL remain eligible, so index vectors (about `dimensions + 4` bytes per photo)
-are part of catalog backups. `analysis/` held the former Lance files; schema 5
-empties it during migration and keeps the directory and its backup attribute.
+are part of catalog backups.
 After restoring a backup without the model, download it again; **Rebuild**
 recreates the index from the preserved catalog and original sources.
 
 ## Data separation
 
-- `library_state` preserves the existing Rust application journal, including Move
-  receipts and uncertain deletion phases. `assets` projects current metadata for
-  analysis. This first migration retains the full state JSON, so asset metadata is
-  currently duplicated in the projection; it does not duplicate original files.
-  The existing 16 MiB bridge and full-catalog serialization still limit metadata
-  scale; paged catalog operations are a separate follow-up.
+- The catalog keeps operation records in `journal` and transfer receipts in
+  `receipt`. The indexed `asset.analysis_id` links eligible rows to jobs.
+  Workers load a bounded batch of source records through the catalog. The
+  current provider, scope, native identifier, revision, eligibility and connection
+  are checked together before the native adapter can use an inference input.
 - SQLite `models`, `generations`, `jobs` and `shards` form a durable outbox. A job
   identifies a provider/scope/asset, its revision and its model generation.
   Temporary vector bytes live in `embedding_vectors`, separate from durable job
-  history, and are deleted in the transaction that publishes their shard. Schema 2
-  migrates schema 1 payloads without changing job or shard identities. New catalogs
-  use incremental vacuum; the worker reclaims at most 256 free pages per idle
-  checkpoint. Existing schema 1 catalogs retain their vacuum mode and reuse free
-  pages: migration does not force a full, blocking database rewrite.
+  history, and are deleted in the transaction that publishes their shard.
+  The worker reclaims up to 256 free pages per idle checkpoint.
 - Model identity hashes name, immutable version, preprocessing, rendition and
   dimension count. Record preprocessing/token budget/quantization in that identity.
   Original and retouched images must use different rendition identities.
@@ -102,8 +97,7 @@ vectors are released by pruning. There is no automatic original-file deletion.
 
 C ABI utility action 15 accepts `{ "root": "<private absolute directory>",
 "command": { "type": "..." } }`. `SuwopShell.LocalStore.call` schedules this API
-outside Swift's cooperative executor. Read and persist have dedicated methods.
-Commands use camelCase fields:
+outside Swift's cooperative executor. Action 15 accepts analysis commands with camelCase fields.
 
 | Command | Fields | Result |
 |---|---|---|
@@ -131,13 +125,7 @@ in the catalog until their shard or generation is pruned. SQLite uses
 does not erase old WAL frames, freelist pages or backups. Hiding an asset is not
 secure erasure. Similarity results are candidates and never authorize deletion.
 
-## Recovery and evidence
-
-The earlier uncommitted worktree disappeared during disk cleanup. This foundation
-was recovered from source-writing tool history onto current main, then tested again.
-Earlier measurement links from that worktree were unavailable and are not evidence
-for this patch. Current reproducible results and limitations are recorded in
-[the 256/512 comparison](embeddinggemma2.md).
+## Reclaiming derived data
 
 The idle worker also reclaims a manifest-owned shard in an active/latest generation
 once no jobs reference it. This handles same-revision photos returning after a
@@ -146,27 +134,8 @@ Cleanup shares the analysis lock with publication, drops at most one shard per
 checkpoint, and removes its vectors and manifest entry together. A shard with any
 job reference is retained.
 
-Schema 4 retains a compact `analysis_asset_keys` identity map independently of the
-current visible asset projection. It is backfilled from available schema-3 asset
-rows during migration. A full, timestamped, unambiguous inventory for the same
-provider/scope can detach obsolete jobs for removed or superseded revisions;
-limited, unavailable, unstamped or missing sources cannot. Identity survives those
-uncertain scans and process restarts, so a later confirmed removal can release the
-shard. Keys with neither a current asset nor a referenced shard are removed during
-the next catalog commit. This is derived-data retention policy, never original-deletion authority.
-Older already-obsolete jobs whose identity was lost before schema 4 remain
-conservative and are reclaimed with their generation on an explicit rebuild.
-
-## Schema 5: vectors in the catalog
-
-Schema 5 replaces the Lance index with `index_vectors` and removes the `lancedb`,
-Arrow and Tokio dependency tree (about 355 of the 480 Rust crates in the iOS build;
-it also no longer needs `protoc`). Published vectors existed only in Lance files,
-which this version cannot read, so migration returns those jobs to `awaiting`,
-drops their shards, clears each model's active generation and retires non-latest
-generations. Photos must be embedded again before search is available; staged
-vectors of unpublished shards are kept. Migration records a `pending_cleanup` marker;
-each open then empties `analysis/` (keeping the directory) and clears the marker only
-after every entry is removed, so an interrupted or failed cleanup is retried. New
-catalogs never touch `analysis/`. Schema 5 catalogs are not readable by earlier versions.
-
+`analysis_asset_keys` retains source identity for obsolete jobs that still
+reference a shard. A complete, timestamped scan for the matching scope can
+detach those references after removal or a revision change. A limited scan
+cannot confirm removal. Reclaiming derived data never authorizes deletion of a
+photo original. Published vectors are stored in `index_vectors`.

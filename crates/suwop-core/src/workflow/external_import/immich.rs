@@ -65,14 +65,14 @@ impl Runtime<'_> {
         Ok(())
     }
 
-    async fn save_import_partial(
+    fn save_import_partial(
         &mut self,
         record: &ImportJournal,
         keys: &[AssetKey],
         created: bool,
     ) -> Result<(), String> {
         let mut partial = self
-            .state
+            .records
             .external_imports
             .iter()
             .find(|entry| entry.id == record.id)
@@ -80,7 +80,7 @@ impl Runtime<'_> {
             .ok_or("取り込み記録がありません。")?;
         partial.destination_keys = keys.to_vec();
         partial.created = Some(created);
-        self.save_import(partial).await?;
+        self.save_import(partial)?;
         Ok(())
     }
 
@@ -145,8 +145,7 @@ impl Runtime<'_> {
             }
             keys.push(key.clone());
             // Preserve known IDs before readback or any subsequent pair write.
-            self.save_import_partial(record, &keys, all_created && created)
-                .await?;
+            self.save_import_partial(record, &keys, all_created && created)?;
             all_created &= created;
             if !created && resources.len() > 1 {
                 // An existing child must not be relinked/stacked by importing a

@@ -42,6 +42,8 @@ the view; `publish` measures the latter. Compare these nested intervals to locat
 waiting versus processing. `snapshotBridge` covers the synchronous Rust call and
 FFI output copy (including the Rust registry lock wait); `snapshotDecode` covers typed Swift JSON decoding. Both use the
 same monotonic clock as `snapshotRuntime`, without exporting catalog contents.
+`snapshotPrepare` measures the wait for window refreshes and summary queries
+after publication.
 Trace exports are written in capture order. Use
 `--max-snapshot-runtime-p95-ms` for a scenario-specific full snapshot latency gate;
 a fast component alone cannot satisfy it.
@@ -61,10 +63,31 @@ same 50,000-key dataset and checks that progress does not invalidate the gallery
 limit and native-effect barriers. Local benchmark gains are not whole-sync gains.
 Run the normal correctness and VRT gates as well.
 
-The pre-fix live baseline and profiles are in ignored
-`.tools/verification/large-library-native/`. Full catalog snapshots still exist
-at publication boundaries; use the `snapshot` and `publish` spans to assess their
-remaining cost before changing the Rust/native projection contract.
+## SQLite catalog acceptance
+
+Use the [device scenarios and thresholds](sqlite-catalog/design.md#9-done-predicate)
+with the exact build, operating system, library size and access level recorded.
+The ordinary query response limit is 256 KiB. Apple scan pages carry at most
+256 records and the bridge limits each page reply to 512 KiB. The benchmark
+generates one page at a time. The perf build samples SQLite commits in
+`suwop-catalog` at the writer connection.
+
+Apple builds enable `apple-history` by default in `suwop-ffi`. Use
+`cargo build -p suwop-ffi --no-default-features` to compare full scans. An unchanged-token launch
+must avoid `AppleScanOpen`. A simulator pass does not establish S1, S8 or S9
+on the target phone or Mac. Retain five runs per scenario and report the spread.
+
+The self-driven generated catalog run (`bash scripts/perf/gallery-performance.sh
+--runs 1 10000`) also enables `apple-history` explicitly.
+It checks the persisted synthetic token on S1, S2 and S4 and rejects a full
+rescan. An imported benchmark store must have the matching generated token.
+This measures the Rust path and provides no evidence about PhotoKit history.
+S2 measures end-to-end page queries during the scroll, including the wait
+to resume on the main actor. The ungrouped grid creates only rows around
+the viewport, using the known tile size to represent offscreen space.
+Variable-height date groups keep scroll targets. Native image look-ahead
+uses 32-tile blocks around the viewport within the cached metadata pages.
+The UI benchmark below uses the default full-scan path.
 
 ## Generated native Gallery benchmark
 
@@ -87,12 +110,13 @@ in a fresh process on the same Simulator. Run it without competing
 builds or Simulator tests for results intended for comparison.
 
 The app generates distinct Apple-provider records with fixed capture dates
-and prepares 32-record Limited and full native scan replies. The fixture
+and streams a full scan with 32 records initially and up to 256 per page. The fixture
 generates two in-memory rasters. It feeds those replies through the existing
 native effect seams into the real `RustRuntime`, `LibraryModel`, and
-`GalleryView`. PhotoKit, Immich, credentials, network, and on-disk catalog
-persistence are outside this scenario. Catalog persistence is acknowledged in
-memory. Swift image preparation and app-owned cache limits are active.
+`GalleryView`. PhotoKit, Immich, credentials and network are outside this
+scenario. The app writes to a dedicated on-disk SQLite catalog. Every page
+commits and updates the progress count. The grid refreshes after the first
+page, whenever the visible inventory roughly doubles and at completion. Swift image preparation and app-owned cache limits are active.
 The shared synthetic raster per image size makes pixel verification
 reproducible and limits the workload represented by the image pipeline.
 

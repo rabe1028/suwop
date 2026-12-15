@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from scripts.repo.check_architecture import violations
+from scripts.repo.check_architecture import ROOT, violations
 
 
 class ArchitectureTest(TestCase):
@@ -43,3 +43,37 @@ class ArchitectureTest(TestCase):
                     "HTTP method literal comparisons must live in suwop-core"
                 ],
             )
+
+    def test_core_manifest_excludes_rusqlite(self):
+        relative = Path("crates/suwop-core/Cargo.toml")
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            probe = root / relative
+            probe.parent.mkdir(parents=True)
+            probe.write_text(
+                (ROOT / relative).read_text() + '\n[dependencies.db]\npackage = "rusqlite"\n'
+            )
+            self.assertEqual(violations(root), [f"{relative}: core must not depend on rusqlite"])
+
+    def test_catalog_keeps_sqlite_types_private(self):
+        relative = Path("crates/suwop-catalog/src/lib.rs")
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            probe = root / relative
+            probe.parent.mkdir(parents=True)
+            source = (ROOT / relative).read_text() + "\nuse rusqlite::Connection as Db;\n"
+            probe.write_text(source + "pub fn open() { let _ = Db::open_in_memory(); }")
+            self.assertEqual(violations(root), [])
+            for item in (
+                "pub use rusqlite::Connection;",
+                "pub fn open(\n) -> rusqlite::Result<Db> { todo!() }",
+                "pub struct Store { pub db: Db }",
+                "pub enum Error { Database(rusqlite::Error) }",
+                "pub type Database = Db;",
+            ):
+                with self.subTest(item=item):
+                    probe.write_text(source + item)
+                    self.assertEqual(violations(root), [f"{relative}: catalog exposes rusqlite"])
+
+    def test_repository_respects_architecture(self):
+        self.assertEqual(violations(ROOT), [])

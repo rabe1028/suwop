@@ -9,22 +9,25 @@ final class ImmichVisibilityWriteContractTests: XCTestCase {
         defer { model.immichLocked.close()
             fixture.releaseHeld()
         }
-        let initial = try XCTUnwrap(model.view?.immichVisibilityActions.first)
+        let key = ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)
+        let first = try await model.fixtureRecord(key)
+        let initial = try XCTUnwrap(first.visibilityAction)
         XCTAssertEqual(initial.writeAvailability, .verificationRequired)
         XCTAssertFalse(initial.canLock)
         XCTAssertEqual(fixture.server.logins, 0)
         XCTAssertEqual(fixture.writes, 0)
         try await fixture.open()
-        let verified = try XCTUnwrap(model.view?.immichVisibilityActions.first)
+        let second = try await model.fixtureRecord(key)
+        let verified = try XCTUnwrap(second.visibilityAction)
         XCTAssertEqual(verified.writeAvailability, .supported)
         XCTAssertTrue(verified.canLock)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
         XCTAssertTrue(fixture.confirmations.isEmpty)
         model.immichLocked.close()
-        try await fixture.settle {
-            model.view?.immichVisibilityActions.first?.writeAvailability == .verificationRequired
-        }
-        XCTAssertFalse(model.view?.immichVisibilityActions.first?.canLock ?? true)
+        try await fixture.settle { !model.immichLocked.visibility.busy && !model.immichLocked.busy }
+        let current = try await model.fixtureRecord(key).visibilityAction
+        XCTAssertEqual(current?.writeAvailability, .verificationRequired)
+        XCTAssertFalse(current?.canLock ?? true)
     }
 
     @MainActor func testFreshDowngradeDisablesThePreviouslySupportedActionWithoutClosingReading() async throws {
@@ -36,16 +39,17 @@ final class ImmichVisibilityWriteContractTests: XCTestCase {
         try await fixture.open()
         let scene = ImmichLockedFixtureData.sceneID
         let grant = try XCTUnwrap(model.immichLocked.view(for: scene)?.grantID)
-        XCTAssertEqual(model.view?.immichVisibilityActions.first?.writeAvailability, .supported)
+        let key = ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)
+        let supported = try await model.fixtureRecord(key)
+        XCTAssertEqual(supported.visibilityAction?.writeAvailability, .supported)
         fixture.server.serverVersion = .object([
             "major": .number(3), "minor": .number(2), "patch": .number(4), "prerelease": .null,
         ])
         fixture.prepare(.locked)
-        try await fixture.settle {
-            !model.immichLocked.visibility.busy &&
-                model.view?.immichVisibilityActions.first?.writeAvailability == .unsupported
-        }
-        XCTAssertFalse(model.view?.immichVisibilityActions.first?.canLock ?? true)
+        try await fixture.settle { !model.immichLocked.visibility.busy && !model.immichLocked.busy }
+        let current = try await model.fixtureRecord(key).visibilityAction
+        XCTAssertEqual(current?.writeAvailability, .unsupported)
+        XCTAssertFalse(current?.canLock ?? true)
         XCTAssertEqual(model.immichLocked.view(for: scene)?.grantID, grant)
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(fixture.server.mutationAttempts, 0)
@@ -81,9 +85,9 @@ final class ImmichVisibilityWriteContractTests: XCTestCase {
         let scene = ImmichLockedFixtureData.sceneID
         model.immichLocked.refresh(sceneID: scene)
         try await fixture.settle {
-            !model.immichLocked.busy && model.immichLocked.view(for: scene)?.entries?.isEmpty == false
+            !model.immichLocked.busy && model.immichLocked.listing.page?.entries.isEmpty == false
         }
-        let entry = try XCTUnwrap(model.immichLocked.view(for: scene)?.entries?.first)
+        let entry = try XCTUnwrap(model.immichLocked.listing.page?.entries.first)
         XCTAssertEqual(entry.visibilityAction.writeAvailability, .unsupported)
         XCTAssertFalse(entry.visibilityAction.canShowArchive || entry.visibilityAction.canShowTimeline)
         model.immichLocked.requestImage(entryID: entry.id, sceneID: scene)

@@ -68,8 +68,7 @@ import SuwopShell
             guard fixture.hideOutcome == .notStarted,
                   let asset = fixture.original.assets.first,
                   asset.key == fixture.key,
-                  try await driver.runtimeView().photos
-                  .contains(where: { $0.assets.contains { $0.key == fixture.key } })
+                  try await driver.visible(fixture.key)
             else { throw SuwopError("New visibility fixture is not visible before the external change.") }
             try await change(true, fixture: fixture)
         case "visibility-hidden":
@@ -165,9 +164,8 @@ import SuwopShell
     }
 
     private static func verifyRejectedReads(_ driver: AcceptanceDriver, fixture: Fixture) async throws {
-        let view = try await driver.runtimeView()
-        guard !view.photos.contains(where: { $0.assets.contains { $0.key == fixture.key } }),
-              !view.state.snapshots.flatMap(\.assets).contains(where: { $0.key == fixture.key })
+        guard try await !driver.visible(fixture.key),
+              try await driver.query.assetRecord(.init(key: fixture.key)).asset == nil
         else { throw SuwopError("Hidden fixture leaked through the production scan / projection.") }
         if let native = try inspect(fixture, scope: FixtureLibrary.scope), !native.isHidden {
             throw SuwopError("Fixture no longer hidden during rejection acceptance.")
@@ -205,10 +203,10 @@ import SuwopShell
         else {
             throw SuwopError("Unhide was not acknowledged and read back.")
         }
-        let view = try await driver.event(
+        _ = try await driver.event(
             "refresh", ["permission": .bool(false), "now": .number(Date().timeIntervalSince1970)]
         )
-        guard view.photos.contains(where: { $0.assets.contains { $0.key == fixture.key } }) else {
+        guard try await driver.visible(fixture.key) else {
             throw SuwopError("Unhidden fixture did not recover in the production projection.")
         }
         let store = ApplePhotosStore(scope: FixtureLibrary.scope)

@@ -126,6 +126,7 @@ public enum Wire {
 }
 
 struct DecodedMeasurement<Value> {
+    let seq: Int64
     let value: Value
     let start: TimeInterval
     let decodeStart: TimeInterval
@@ -134,10 +135,13 @@ struct DecodedMeasurement<Value> {
 
 /// Every instance is confined to its actor. Rust additionally serializes calls to its registry.
 public final class CoreBridge {
-    private let handle: UInt64
-    public init() throws {
-        handle = suwop_new()
-        guard handle != 0 else { throw SuwopError("Rust コアを初期化できません。") }
+    public let query: LibraryQuery
+    private var handle: UInt64 {
+        query.handle
+    }
+
+    public init(root: URL) throws {
+        query = try LibraryQuery(root: root, ownsHandle: false)
     }
 
     deinit { suwop_drop(handle) }
@@ -171,9 +175,11 @@ public final class CoreBridge {
         let start = ProcessInfo.processInfo.systemUptime
         let output = try Self.invokeData(handle: handle, action: action, input: input)
         let decodeStart = ProcessInfo.processInfo.systemUptime
-        let payload = try Self.decodeEnvelope(Payload.self, from: output, action: action)
+        let reply = try Wire.decoder().decode(BridgeEnvelope<Payload>.self, from: output)
+        let payload = reply.value
         let value = try transform(payload)
         return DecodedMeasurement(
+            seq: reply.seq,
             value: value,
             start: start,
             decodeStart: decodeStart,
@@ -243,7 +249,8 @@ public final class CoreBridge {
 
 private struct BridgeEnvelope<Value: Decodable>: Decodable {
     let value: Value
-    private enum CodingKeys: String, CodingKey { case value, failure, error, inputRejected, runtimeRetired }
+    let seq: Int64
+    private enum CodingKeys: String, CodingKey { case catalogSeq, value, failure, error, inputRejected, runtimeRetired }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -259,6 +266,7 @@ private struct BridgeEnvelope<Value: Decodable>: Decodable {
             }
             throw SuwopError(error)
         }
+        seq = try container.decodeIfPresent(Int64.self, forKey: .catalogSeq) ?? 0
         value = try container.decode(Value.self, forKey: .value)
     }
 }
@@ -301,5 +309,16 @@ public struct ShellOperation: Decodable, Sendable {
             }
             try Task.checkCancellation()
         }
+    }
+}
+
+public extension CoreBridge {
+    func lockedPage(_ session: ImmichLockedView, after: Int64 = 0) throws -> LockedPage? {
+        guard let grant = session.grantID, let scene = session.sceneID else { return nil }
+        return try call(28, input: .object([
+            "grant": .string(grant), "scene": .string(scene),
+            "generation": .from(session.generation), "lease": .from(session.leaseID),
+            "after": .from(after),
+        ])).decode(LockedPage?.self)
     }
 }

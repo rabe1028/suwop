@@ -93,7 +93,7 @@ struct Work {
     proof: VerifiedPair,
     access: Option<PairImageAccess>,
     publishing: bool,
-    related: Vec<(AssetKey, String)>,
+    related: Arc<suwop_catalog::session::Rows>,
 }
 #[derive(Debug, Clone)]
 pub struct Completion {
@@ -283,7 +283,9 @@ fn request(
         return Command::done();
     }
     let cleanup = retire(model, superseded);
-    let related = ordinary_runtime::image_related_proofs(model, &ticket.presentation);
+    let Some(related) = ordinary_runtime::image_related_proofs(model, &ticket.presentation) else {
+        return cleanup;
+    };
     let owner = Arc::new(());
     model.ordinary_live_images.active.insert(
         ticket.owner_id.clone(),

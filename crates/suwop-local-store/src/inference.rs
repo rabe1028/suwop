@@ -1,9 +1,9 @@
 use crate::{Result, Store, error};
 use rusqlite::{OptionalExtension, params};
+use suwop_catalog::model::{Provider, StoredAsset};
 use suwop_core::{
     analysis::{AnalysisBudget, AnalysisStatus},
     app::ConnectionSettings,
-    domain::{Provider, StoredAsset},
     inference::{self, InferenceSelection, InferenceStatus},
 };
 
@@ -78,13 +78,12 @@ impl Store {
     ) -> Result<()> {
         // Source eligibility and connection are read in one SQLite snapshot. A UI
         // snapshot can lag a completed catalog commit during a server/account switch.
-        let current: Option<Option<String>> = self.db.query_row(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM json_each(l.journal,'$.immichConnections')) THEN (SELECT json_extract(c.value,'$.settings') FROM json_each(l.journal,'$.immichConnections') c WHERE json_extract(c.value,'$.scope')=?3) ELSE json_extract(l.journal,'$.connection') END FROM assets a JOIN library_state l ON l.id=1 WHERE a.id=?1 AND a.revision=?2",
-            params![crate::catalog::asset_id(expected)?, expected.revision, expected.key.scope], |row| row.get(0),
-        ).optional().map_err(error)?;
-        let Some(stored_connection) = current else {
-            return Err("Photo is no longer available for inference".into());
-        };
+        let stored_connection = self
+            .catalog
+            .as_ref()
+            .ok_or("Analysis requires a catalog")?
+            .read(|tx| tx.analysis_connection(&expected.key, &expected.revision))
+            .map_err(|_| "Photo is no longer available for inference")?;
         if expected.key != fresh.key
             || expected.revision != fresh.revision
             || !fresh.content_visible()

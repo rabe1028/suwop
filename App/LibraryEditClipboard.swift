@@ -31,16 +31,6 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
-    func pastePhotoEdits(_ photos: [UnifiedPhoto]) {
-        do {
-            try send([
-                "type": .string("pasteSelectedPhotoEdits"),
-                "anchors": .from(photos.compactMap { $0.assets.first?.key }),
-                "id": .string(UUID().uuidString),
-            ])
-        } catch { errorMessage = error.userFacingMessage }
-    }
-
     func resolveEditPaste(_ key: AssetKey) {
         do {
             try send([

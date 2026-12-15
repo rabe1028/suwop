@@ -4,9 +4,25 @@ import SuwopShell
 import SwiftUI
 
 @MainActor final class LibraryModel: ObservableObject {
-    @Published private(set) var view: ViewModel?
+    @Published private(set) var view: ShellView?
     let progress = LibraryProgress()
-    private(set) var presentationIndex: LibraryPresentationIndex?
+    @Published var query: LibraryQuery?
+    @Published var catalogSeq: Int64 = -1
+    @Published var gallery: PhotoWindow?
+    @Published var selection = SelectionCounts(assets: 0, photos: 0)
+    @Published var libraryInfo: LibraryInfo?
+    @Published var albums: [AlbumSummary] = []
+    @Published var receipts: [ReceiptSummary] = []
+    @Published var transferTargets: [TransferTarget] = []
+    @Published var history = LibraryHistory()
+    var historyRequests: [HistoryFamily: UUID] = [:]
+    var trashRequest: UUID?
+    @Published var detail: SuwopShell.PhotoInfo?
+    @Published var galleryReturn: Cursor?
+    var registry = WindowRegistry()
+    var refreshReads: Task<Void, Never>?
+    var galleryRequest: GalleryLayout?
+    var grouping: Grouping = .all
     private var effectViewVersion: String?
     @Published var errorMessage: String?
     @Published private(set) var runtimeRecovery = LibraryRuntimeRecovery.idle
@@ -22,9 +38,12 @@ import SwiftUI
     private(set) var shell: AppleShell?
     @Published private(set) var semanticSearch: SemanticSearchModel?
     private var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext?) async throws -> JSONValue)?
-    private var photoObservation: PhotoObserverRegistration?
-    private var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
+    private(set) var photoObservation: PhotoObserverRegistration?
+    private(set) var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
     private var appleAuthorizationBarriers: Set<UUID> = []
+    private var requestingInitialAppleAccess = false
+    private var pendingFullSignal = false
+    private var checkingHistory = false
     @Published private(set) var work: Task<Void, Never>?
     @Published private(set) var observerWork: [Task<Void, Never>] = []
     private var browseWork: Task<Void, Never>?
@@ -34,9 +53,8 @@ import SwiftUI
     private var gallerySelectionSequence: UInt64 = 0
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
+    var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
-    private var publishedPresentation: LibraryPresentationRevision?
-    private var timelineSectionCache = TimelineSectionCache()
     private(set) var started = false
     var pendingInitialization = false
     var deferredRefreshes = LibraryDeferredRefreshes()
@@ -46,7 +64,6 @@ import SwiftUI
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
     let previewLoads = ImageLoadQueue(width: 3)
-    var thumbnailAnchor: (position: Int, forward: Bool)?
     let protection = ProtectedLibrarySession()
     let immichLocked = ImmichLockedLibrarySession()
     let immichArchive = ImmichArchiveSession()
@@ -60,17 +77,32 @@ import SwiftUI
         -> String? = validateShellImageRevision
     var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster
 
-    private var previousPresentation: @MainActor (LibraryModel) throws -> LibraryPresentationRevision? = {
-        $0.publishedPresentation
-    }
-
     #if SUWOP_VRT
+        private var fixtureBridge: CoreBridge?
+
+        init(bridge: CoreBridge, snapshotView: ShellView, images: [AssetKey: PlatformImage]) {
+            fixtureBridge = bridge
+            started = true
+            cachedImage = { key, _, _ in images[key] }
+            validateImageRevision = { _, _, _, revision in revision }
+            fetchThumbnail = { _, key, _ in
+                guard let image = images[key] else { throw CancellationError() }
+                return image
+            }
+            var snapshot = RuntimeSnapshot(revision: 0, view: snapshotView)
+            snapshot.query = bridge.query
+            publish(snapshot)
+        }
+
         init(
             runtime: RustRuntime,
+            semanticSearch: SemanticSearchModel? = nil,
             thumbnailEffect: (@MainActor (AssetKey, Bool) async throws -> PlatformImage)? = nil,
             executeEffect: @escaping @MainActor (ShellOperation) async throws -> JSONValue
         ) {
             self.runtime = runtime
+            self.semanticSearch = semanticSearch
+            semanticSearch?.library = self
             self.executeEffect = { operation, _ in try await executeEffect(operation) }
             if let thumbnailEffect {
                 fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
@@ -80,21 +112,6 @@ import SwiftUI
                     keys: [key], expectedRevision: revision, requiresPublishedKey: true
                 )
             }
-            started = true
-        }
-
-        init(snapshotView: ViewModel, images: [AssetKey: PlatformImage], semanticSearch: SemanticSearchModel? = nil) {
-            view = snapshotView
-            presentationIndex = LibraryPresentationIndex(view: snapshotView)
-            cachedImage = { key, id, cache in images[key] ?? cache.object(forKey: id) }
-            validateImageRevision = { model, key, _, _ in
-                guard images[key] != nil else { throw CancellationError() }
-                return model.view?.privateContentRevision
-            }
-            previousPresentation = { model in
-                try model.publishedPresentation ?? model.view.map { try LibraryPresentationRevision(fixture: $0) }
-            }
-            self.semanticSearch = semanticSearch
             started = true
         }
 
@@ -114,6 +131,7 @@ import SwiftUI
         ) {
             self.runtime = runtime
             self.shell = shell
+            shell.runtime = runtime
             appleAuthorization = initialAppleAuthorization
             if let thumbnailEffect {
                 fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
@@ -125,14 +143,10 @@ import SwiftUI
             protection.executeEffect = sessionExecutor
             immichLocked.executeEffect = sessionExecutor
             immichArchive.executeEffect = sessionExecutor
-            self.executeEffect = { operation, context in
-                guard let context else { throw CancellationError() }
-                return try await executeEffect(operation, context)
-            }
+            installEffectExecutor(executeEffect)
             started = initiallyStarted
             configurePrivateSessions(runtime: runtime, shell: shell)
             if let observeNativePhotoChanges {
-                installEffectExecutor(executeEffect)
                 photoObservation = PhotoObserverRegistration(model: self, recordChange: observeNativePhotoChanges)
             }
         }
@@ -149,10 +163,11 @@ import SwiftUI
             }
         #endif
         do {
-            runtime = try RustRuntime { [weak self] revision, error in
+            let nativeShell = try AppleShell()
+            runtime = try RustRuntime(root: nativeShell.root) { [weak self] revision, error in
                 Task { @MainActor in await self?.recoverRuntime(after: revision, error: error) }
             }
-            let nativeShell = try AppleShell()
+            nativeShell.runtime = runtime
             shell = nativeShell
             semanticSearch = .connected(to: nativeShell, library: self)
             installEffectExecutor { operation, context in
@@ -166,34 +181,28 @@ import SwiftUI
         configureImageCaches()
     }
 
-    /// PhotoKit notifications may be delayed while the app is suspended. Check
-    /// permission before foreground interaction can reuse an earlier presentation.
-    func sceneBecameActive() {
-        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        reconcileAppleAuthorization(current)
-        photoObservation?.synchronize(for: current)
-    }
-
-    /// The value is supplied separately so acceptance can exercise transitions
-    /// without changing the host or the user's Photos authorization.
     func reconcileAppleAuthorization(_ current: PHAuthorizationStatus) {
         guard started else {
-            // The initial scene callback can precede .task/start(). No content
-            // has been published; initialize must load persistence before scan.
+            // Initialize must load persistence before the first scan.
             appleAuthorization = current
             return
         }
-        // Limited membership can change while suspended without changing this
-        // enum or delivering PHChange before foreground interaction resumes.
+        // The initial Full scan can outlive the grant dialog.
+        let firstGrant = appleAuthorization == .notDetermined && current == .authorized
+        if requestingInitialAppleAccess, firstGrant, appleAuthorizationBarriers.isEmpty {
+            appleAuthorization = current
+            return
+        }
+        // Limited membership can change without a PHChange or an authorization transition.
         guard current == .limited || current != appleAuthorization || !appleAuthorizationBarriers.isEmpty
         else { return }
         photoLibraryChanged(assetsChanged: true, authorization: current)
     }
 
-    /// The production PhotoObserver callback path, shared with ordering regressions.
     func photoLibraryChanged(
         assetsChanged: Bool, authorization: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     ) {
+        let sameFull = authorization == .authorized && appleAuthorization == .authorized
         appleAuthorization = authorization
         guard assetsChanged else {
             if albumsRequested {
@@ -201,9 +210,13 @@ import SwiftUI
             }
             return
         }
-        // Limited membership may change without an authorization enum change.
-        // Suspend every asset notification, including the foreground handoff.
-        if let token = shell?.presentationEpoch.suspendContentAdmission() {
+        // The foreground signal already schedules a refresh. A PHChange arriving
+        // before it starts shares that check, but still retires presentations.
+        let continuousFullAccess = sameFull && appleAuthorizationBarriers.isEmpty
+        deferredRefreshes.history = continuousFullAccess && checkingHistory
+        let joinsPending = sameFull && pendingFullSignal && observerWork.last?.isCancelled == false
+        let signal = !deferredRefreshes.history && !joinsPending
+        if signal, let token = shell?.presentationEpoch.suspendContentAdmission() {
             appleAuthorizationBarriers.insert(token)
         }
         if protection.ownerSceneID != nil {
@@ -212,7 +225,9 @@ import SwiftUI
         shell?.invalidateContentPresentations()
         invalidateThumbnails()
         redactErrorAfterAccessChange()
-        notifyPhotoChange()
+        if signal {
+            notifyPhotoChange(history: continuousFullAccess)
+        }
     }
 
     func refreshAlbums(preservingError: Bool = true) {
@@ -241,26 +256,12 @@ import SwiftUI
             }
         }
     }
+}
 
-    func selectGalleryPhotos(_ photoIDs: [String], selected: Bool) {
-        queueGallerySelection([
-            "type": .string("selectGalleryPhotos"),
-            "photoIDs": .array(photoIDs.map(JSONValue.string)),
-            "selected": .bool(selected),
-        ])
-    }
-
-    func toggleGalleryPhoto(_ photoID: String) {
-        queueGallerySelection(["type": .string("toggleGalleryPhoto"), "photoID": .string(photoID)])
-    }
-
-    func clearGallerySelection() {
-        queueGallerySelection(["type": .string("clearGallerySelection")])
-    }
-
+extension LibraryModel {
     /// Selection is ephemeral Core state, not a native operation. Preserve rapid
     /// clicks in order instead of dropping them through the workflow busy guard.
-    private func queueGallerySelection(_ event: [String: JSONValue]) {
+    func queueGallerySelection(_ event: [String: JSONValue]) {
         guard runtimeRecovery == .idle, let runtime else { return }
         gallerySelectionPending = true
         let previous = gallerySelectionWork
@@ -298,7 +299,7 @@ import SwiftUI
             do {
                 try Task.checkCancellation()
                 let requests = try await runtime.update(.object(event))
-                try await publish(runtime.presentationSnapshot())
+                try await publish(runtime.snapshot())
                 if !requests.isEmpty {
                     try await resolveRequests(requests, context: shell?.beginWorkflow())
                 }
@@ -350,20 +351,33 @@ import SwiftUI
             completion?(false)
             return
         }
+        preservingDiagnostic = preservingError && (
+            event["type"]?.string != "refresh" || libraryInfo?.appleAccess == .unavailable ||
+                deferredRefreshes.afterTrash
+        )
+        deferredRefreshes.afterTrash = false
         if !preservingError {
             errorMessage = nil
         }
-        // Native observation and Rust generations count different events. Capture
-        // the shell context once before runtime.update or the first suspension.
+        // Cover the interval before Rust returns the first refresh effect.
+        checkingHistory = event["type"]?.string == "refresh" && libraryInfo?.appleAccess == .full
         let presentationContext = shell?.beginWorkflow()
         work = Task {
             defer {
+                checkingHistory = false
+                preservingDiagnostic = false
                 work = nil
                 resumeDeferredWork()
             }
             do {
-                let requests = try await runtime.update(.object(event))
-                try await readView()
+                let requests = try await beginEvent(event, runtime: runtime)
+                checkingHistory = requests.count == 1 && requests.first?.effect["Io"]?.type == "appleChanges"
+                if !requests.isEmpty, !checkingHistory {
+                    if deferredRefreshes.history {
+                        photoLibraryChanged(assetsChanged: true, authorization: appleAuthorization)
+                    }
+                    try await readView()
+                }
                 try await resolveRequests(requests, context: presentationContext)
                 completion?(view?.error == nil)
             } catch {
@@ -377,18 +391,15 @@ import SwiftUI
 }
 
 extension LibraryModel {
-    func timelineSections(grouping: TimelineGrouping, sort: PhotoSort) -> [TimelineSection] {
-        timelineSectionCache.sections(revision: publishedRevision, grouping: grouping, sort: sort, rows: visibleRows) {
-            displayedSource($0.photo)?.capturedAt
-        }
-    }
-
     private func readView() async throws {
         guard let runtime else { return }
         let version = try await runtime.progress().version // First: a racing change forces another read.
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
-        try await publish(runtime.presentationSnapshot())
+        try await publish(runtime.snapshot())
+        let preparation = PerformanceTrace.begin(.snapshotPrepare)
+        await refreshReads?.value
+        PerformanceTrace.end(preparation)
         effectViewVersion = version
     }
 
@@ -397,26 +408,23 @@ extension LibraryModel {
         PerformanceTrace.recordSnapshot(snapshot)
         let span = PerformanceTrace.begin(.publish)
         defer { PerformanceTrace.end(span) }
-        // Best-effort background retirement: keep a copy until every session
-        // receives the new snapshot. Other owners may still release on MainActor.
-        let retiredView = view
-        let retiredIndex = presentationIndex
-        let retiredPresentation = publishedPresentation
-        defer {
-            Task.detached(priority: .utility) {
-                withExtendedLifetime((retiredView, retiredIndex, retiredPresentation)) {}
-            }
-        }
         publishedRevision = snapshot.revision
         shell?.presentationEpoch.independentProviders = Set(snapshot.view.contentChangeIndependentProviders)
         progress.value = nil
-        applyInvalidations(from: snapshot.presentationRevision)
-        publishedPresentation = snapshot.presentationRevision
+        if view?.privateContentRevision != snapshot.view.privateContentRevision {
+            shell?.invalidateContentPresentations()
+            invalidateThumbnails()
+            if !preservingDiagnostic {
+                redactErrorAfterAccessChange()
+            }
+            detail = nil
+        }
+        if view?.protectedView.generation != snapshot.view.protectedView.generation {
+            shell?.invalidateProtectedPresentations()
+        }
         ordinaryLivePairImages.receive(snapshot)
-        presentationIndex = snapshot.presentationIndex
-        timelineSectionCache = TimelineSectionCache()
         view = snapshot.view
-        prefetchAfterPublish()
+        updateWindows(snapshot)
         protection.receive(snapshot)
         immichLocked.receive(snapshot)
         immichArchive.receive(snapshot)
@@ -424,30 +432,6 @@ extension LibraryModel {
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
         if let failure = view?.error, errorMessage == nil {
             errorMessage = failure
-        }
-    }
-
-    private func applyInvalidations(from current: LibraryPresentationRevision?) {
-        do {
-            guard let current else { throw CancellationError() }
-            let changes = try current.invalidations(since: previousPresentation(self))
-            if changes.protectedContent {
-                shell?.invalidateProtectedPresentations()
-            }
-            if changes.ordinaryContent {
-                shell?.invalidateContentPresentations()
-            }
-            if changes.thumbnails {
-                invalidateThumbnails()
-            }
-            if changes.redactError {
-                redactErrorAfterAccessChange()
-            }
-        } catch {
-            shell?.invalidateProtectedPresentations()
-            shell?.invalidateContentPresentations()
-            invalidateThumbnails()
-            redactErrorAfterAccessChange()
         }
     }
 }
@@ -458,8 +442,16 @@ private extension LibraryModel {
     ) {
         executeEffect = { [weak self] operation, context in
             guard let context else { throw CancellationError() }
+            if operation.type != "appleChanges", operation.type != "appleScanNext" {
+                self?.checkingHistory = false
+            }
+            let initial = self?.appleAuthorization == .notDetermined
+            if operation.type == "appleScanOpen", initial, case .bool(true)? = operation.data?["permission"] {
+                self?.requestingInitialAppleAccess = true
+            }
             defer {
-                if operation.type == "appleScan", let self {
+                if operation.type == "appleScanOpen", let self {
+                    requestingInitialAppleAccess = false
                     self.appleAuthorization = self.photoObservation?
                         .synchronizeAfterScan(previousAuthorization: self.appleAuthorization)
                         ?? self.appleAuthorization
@@ -530,12 +522,11 @@ private extension LibraryModel {
         organizationNavigationWork?.cancel()
         previewWork?.cancel()
         publishedRevision = max(publishedRevision, revision)
-        publishedPresentation = nil
+        refreshReads?.cancel()
+        resetWindows()
         view = nil
-        presentationIndex = nil
         progress.value = nil
         effectViewVersion = nil
-        timelineSectionCache = TimelineSectionCache()
         retireSessionPresentations(at: revision)
     }
 
@@ -559,30 +550,37 @@ private extension LibraryModel {
             }
         }
         guard publishing else { return }
-        guard try await runtime.progress().version == effectViewVersion else { return try await readView() }
+        try await readView()
         progress.value = nil // Count-only progress keeps the version; clear it as publish would.
     }
 
-    private func notifyPhotoChange() {
+    private func notifyPhotoChange(history: Bool = false) {
         guard runtimeRecovery == .idle, let runtime, executeEffect != nil else { return }
         let previous = observerWork.last ?? work
+        pendingFullSignal = history
         let barriers = appleAuthorizationBarriers
         let notificationContext = shell?.beginWorkflow()
         observerWork.append(Task {
             defer {
                 observerWork.removeFirst()
+                if observerWork.isEmpty {
+                    pendingFullSignal = false
+                }
                 resumeDeferredWork()
             }
             do {
                 try beforeAppleChange?()
-                let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
-                // Reopen native admission only after Rust revoked old catalog
-                // authority. New reads still require the subsequent fresh scan.
+                let signal = history ? "appleHistoryChanged" : "appleChanged"
+                let requests = try await runtime.update(.object(["type": .string(signal)]))
+                // Rust has now retired any lost authorization. Native reads
+                // still check the current non-hidden asset independently.
                 releaseAppleBarriers(barriers)
                 let context = barriers.isEmpty ? notificationContext : shell?.beginWorkflow()
                 // Rust revocation cannot wait for work. Issued cleanup cannot be dropped on stop.
                 await previous?.value
-                try await readView()
+                if !requests.isEmpty {
+                    try await readView()
+                }
                 try await resolveRequests(requests, context: context)
                 if started, !Task.isCancelled {
                     deferredRefreshes.observer = true

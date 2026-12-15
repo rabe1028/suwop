@@ -139,6 +139,17 @@ The workflow now has these macOS jobs:
 | **Apple verify** | xcode-27 | Three ARM64 release slices, Rust-to-Swift bridge tests, iOS/macOS app builds, and macOS sharing/private media tests |
 | **iOS test build** | xcode-27 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
 | **iOS UI 1–3**, **VRT + PhotoKit** | xcode-27 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
+| **Flow head** | xcode-27 | Four capture jobs use the shared iOS test products. Linux merges and verifies every path |
+| **Flow base build and captures** | xcode-27 | One build and four capture jobs only when a same-repository PR needs uncached comparison traces |
+
+The [previous PR run](https://github.com/rabe1028/suwop/actions/runs/49490965499)
+used 21 macOS jobs and 197.2 aggregate runner minutes. Of these, 14 Flow
+captures spent 673 seconds outside their capture steps. Consolidating seven
+shards into four per revision reduces a cold comparison to 15 macOS jobs
+and a main build or cache hit to 10. All 47 paths and 196 arrivals remain.
+At the previous average overhead, six fewer setups would save about 4.8
+runner minutes. Queue time and elapsed runtime need separate measurement.
+See the [capture budget](../tools/flowreview/docs/design.md) for the limits.
 
 The local `setup-ci` action owns tool setup and the main-only cache save policy.
 Apple verify logs the macOS version and pinned Xcode 27.2 version. Its Rust

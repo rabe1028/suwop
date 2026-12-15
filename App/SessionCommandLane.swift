@@ -23,7 +23,7 @@ import SuwopShell
             receive: @MainActor (RuntimeSnapshot) -> Void
         ) async throws {
             guard isCurrent(), let runtime else { return }
-            let snapshot = try await runtime.presentationSnapshot()
+            let snapshot = try await runtime.snapshot()
             guard isCurrent() else { return }
             publish(snapshot)
             receive(snapshot)

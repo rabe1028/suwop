@@ -1,26 +1,5 @@
 {
   "formatVersion": 1,
-  "scalarLegacyRefs": [
-    {
-      "acknowledgedAlbums": "notChecked",
-      "acknowledgedObservation": null,
-      "acknowledgedSelected": null,
-      "operationId": "000001f5-0000-4000-8000-000000000000",
-      "recordDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    },
-    {
-      "acknowledgedAlbums": "noAccessibleMemberships",
-      "acknowledgedObservation": "locked",
-      "acknowledgedSelected": {
-        "configuration": "linked",
-        "configurationDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-        "selectedIdentityDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "visibility": "locked"
-      },
-      "operationId": "000001f6-0000-4000-8000-000000000000",
-      "recordDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-    }
-  ],
   "validStates": [
     {
       "library": {
@@ -35,7 +14,6 @@
         "editClipboard": null,
         "externalImports": [],
         "immichConnections": [],
-        "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
             "formatVersion": 1,
@@ -250,7 +228,6 @@
         "editClipboard": null,
         "externalImports": [],
         "immichConnections": [],
-        "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
             "formatVersion": 1,
@@ -451,7 +428,6 @@
         "editClipboard": null,
         "externalImports": [],
         "immichConnections": [],
-        "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
             "formatVersion": 1,
@@ -631,7 +607,6 @@
         "editClipboard": null,
         "externalImports": [],
         "immichConnections": [],
-        "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
             "formatVersion": 1,
@@ -870,7 +845,6 @@
         "editClipboard": null,
         "externalImports": [],
         "immichConnections": [],
-        "immichLiveLegacyReconciliations": [],
         "immichLiveOperations": [
           {
             "formatVersion": 1,
@@ -1027,80 +1001,6 @@
         "editClipboard": null,
         "externalImports": [],
         "immichConnections": [],
-        "immichLiveLegacyReconciliations": [
-          {
-            "confirmedGraph": [
-              {
-                "albums": [
-                  "00000051-0000-4000-8000-000000000000"
-                ],
-                "fact": {
-                  "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                  "forward": {
-                    "data": {
-                      "assetID": "00000002-0000-4000-8000-000000000000",
-                      "provider": "immich",
-                      "scope": "wire-owner-scope"
-                    },
-                    "type": "linked"
-                  },
-                  "key": {
-                    "assetID": "00000001-0000-4000-8000-000000000000",
-                    "provider": "immich",
-                    "scope": "wire-owner-scope"
-                  },
-                  "media": "image",
-                  "offline": false,
-                  "ownerId": "00002328-0000-4000-8000-000000000000",
-                  "placement": "timeline",
-                  "revision": "wire-revision-1",
-                  "trashed": false,
-                  "unstacked": true
-                }
-              },
-              {
-                "albums": [
-                  "00000052-0000-4000-8000-000000000000"
-                ],
-                "fact": {
-                  "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                  "forward": {
-                    "type": "unlinked"
-                  },
-                  "key": {
-                    "assetID": "00000002-0000-4000-8000-000000000000",
-                    "provider": "immich",
-                    "scope": "wire-owner-scope"
-                  },
-                  "media": "video",
-                  "offline": false,
-                  "ownerId": "00002328-0000-4000-8000-000000000000",
-                  "placement": "hidden",
-                  "revision": "wire-revision-2",
-                  "trashed": false,
-                  "unstacked": true
-                }
-              }
-            ],
-            "digest": "54f335d9c45ea73955d0c08374e0acd60d62e6ca0ca95552823a35d31d9ef8b6",
-            "formatVersion": 1,
-            "id": "000001f6-0000-4000-8000-000000000000",
-            "legacy": [
-              {
-                "acknowledgedAlbums": "noAccessibleMemberships",
-                "acknowledgedObservation": "locked",
-                "acknowledgedSelected": null,
-                "operationId": "000001f5-0000-4000-8000-000000000000",
-                "recordDigest": "e68d9821f49d94988feae3c0c59b4c19e5735791c27cc592a32382580bc4a37f"
-              }
-            ],
-            "parent": {
-              "assetID": "00000001-0000-4000-8000-000000000000",
-              "provider": "immich",
-              "scope": "wire-owner-scope"
-            }
-          }
-        ],
         "immichLiveOperations": [
           {
             "formatVersion": 1,
@@ -1309,24 +1209,7 @@
             ]
           }
         ],
-        "immichVisibilityOperations": [
-          {
-            "albumMembershipObservation": "noAccessibleMemberships",
-            "from": "timeline",
-            "id": "000001f5-0000-4000-8000-000000000000",
-            "key": {
-              "assetID": "00000001-0000-4000-8000-000000000000",
-              "provider": "immich",
-              "scope": "wire-owner-scope"
-            },
-            "kind": "lockedTransition",
-            "observation": "locked",
-            "outcome": "applied",
-            "scope": "wire-owner-scope",
-            "to": "locked",
-            "witnessDigest": "d9d8591eb16e0f53a8a1aee5d638d3312d4697f611593929cbb4ea69aac0a4bf"
-          }
-        ],
+        "immichVisibilityOperations": [],
         "metadataOperations": [],
         "pendingAppleTrash": [],
         "pendingEditPastes": [],
@@ -1339,7 +1222,7 @@
         "trash": null,
         "uploadIntents": []
       },
-      "name": "closed-not-started-with-unknown-and-legacy-reconciliation"
+      "name": "closed-not-started-with-unknown"
     }
   ]
 }

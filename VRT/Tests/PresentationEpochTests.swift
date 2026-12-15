@@ -251,3 +251,23 @@ extension NativePresentationVisibilityTests {
         XCTAssertTrue(outcome.cancelled, outcome.failure ?? "Stale context did not return cancellation")
     }
 }
+
+extension ForegroundAuthorizationTests {
+    @MainActor func testOverlappingNativeHandoffsCannotReopenEachOtherOrReviveCapturedContexts() {
+        let epoch = ContentPresentationEpoch()
+        let old = epoch.beginWorkflow()
+        let first = epoch.suspendContentAdmission()
+        let duringFirst = epoch.beginWorkflow()
+        let second = epoch.suspendContentAdmission()
+        let duringSecond = epoch.beginWorkflow()
+        epoch.resumeContentAdmission(first)
+        XCTAssertFalse(epoch.beginWorkflow().permits())
+        epoch.resumeContentAdmission(first) // Duplicate completion is harmless.
+        XCTAssertFalse(epoch.beginWorkflow().permits())
+        epoch.resumeContentAdmission(second)
+        XCTAssertTrue(epoch.beginWorkflow().permits())
+        XCTAssertFalse(old.permits())
+        XCTAssertFalse(duringFirst.permits())
+        XCTAssertFalse(duringSecond.permits())
+    }
+}

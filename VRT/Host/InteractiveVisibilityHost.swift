@@ -17,8 +17,7 @@ import SwiftUI
 
     func execute(_ operation: ShellOperation) throws -> JSONValue {
         switch operation.type {
-        case "readState", "persist": return .null
-        case "appleScan":
+        case "appleScanOpen":
             var fresh = asset
             fresh.appleVisibility = hidden ? .hidden : .visible
             return try .from(LibrarySnapshot(
@@ -65,14 +64,14 @@ import SwiftUI
         }
         .task {
             do {
-                let runtime = try RustRuntime()
+                let runtime = try RustRuntime(root: FixtureCatalog.directory())
                 let library = LibraryModel(runtime: runtime, executeEffect: { try effects.execute($0) })
                 library.send(["type": .string("initialize"), "scope": .string("info-visibility")])
                 try await settle(library)
                 library.refresh()
                 try await settle(library)
                 library.errorMessage = nil
-                reference = library.photos.first
+                reference = try await library.loadFixturePhoto()
                 model = library
             } catch { print("INFO_VISIBILITY_FIXTURE_FAILED \(error)") }
         }

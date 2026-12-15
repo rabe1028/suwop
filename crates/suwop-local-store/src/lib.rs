@@ -1,19 +1,14 @@
-//! Local metadata transactions and a separately scheduled, rebuildable vector index.
+//! Separately scheduled analysis workers and a rebuildable vector index.
+mod analysis_store;
 mod api;
-mod catalog;
-mod catalog_assets;
-mod catalog_rows;
 mod engine;
 mod inference;
 mod inference_jobs;
 mod jobs;
-mod presence;
-#[cfg(test)]
-mod save_measurement;
 mod worker;
 
+pub use analysis_store::Store;
 pub use api::{Command, Request, dispatch};
-pub use catalog::Store;
 pub use inference::InferenceAdmission;
 pub use worker::wake;
 
@@ -23,5 +18,5 @@ fn error(value: impl std::fmt::Display) -> String {
     value.to_string()
 }
 fn digest(value: impl AsRef<[u8]>) -> String {
-    suwop_core::domain::hex(&Sha256::digest(value.as_ref()))
+    suwop_catalog::model::hex(&Sha256::digest(value.as_ref()))
 }

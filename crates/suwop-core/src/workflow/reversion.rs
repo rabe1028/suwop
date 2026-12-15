@@ -16,15 +16,22 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         self.check_keys(std::slice::from_ref(key))?;
-        let photos = catalog(&self.state.snapshots, &self.state.receipts);
+        let photos = catalog(
+            &self.selected_snapshots(std::slice::from_ref(key))?,
+            &self.receipts_touching(std::slice::from_ref(key))?,
+        );
         let photo = photos
             .iter()
             .find(|p| p.assets.iter().any(|a| a.key == *key))
             .ok_or("原本へ戻す写真を確認できません。一覧を更新してください。")?;
-        let target = targets(photo, &self.state.snapshots, &self.state.apple_scope)
-            .into_iter()
-            .find(|t| t.key == *key)
-            .ok_or("原本へ戻す保存先を確認できません。")?;
+        let target = targets(
+            photo,
+            &self.selected_snapshots(std::slice::from_ref(key))?,
+            &self.roster.apple_scope,
+        )
+        .into_iter()
+        .find(|t| t.key == *key)
+        .ok_or("原本へ戻す保存先を確認できません。")?;
         if let Some(reason) = target.disabled_reason {
             return Err(reason);
         }
@@ -91,8 +98,7 @@ impl Runtime<'_> {
             std::slice::from_ref(key),
             result.map(|fresh| vec![fresh]),
             VerifiedWrite::AppleReversion,
-        )
-        .await?;
+        )?;
         self.preferred_preview = Some(key.clone());
         Ok("この保存先の写真を原本へ戻しました。".into())
     }

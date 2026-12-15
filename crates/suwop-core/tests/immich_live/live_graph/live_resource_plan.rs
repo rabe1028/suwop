@@ -28,33 +28,28 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
         allow_http: true,
         credential_id: "live-plan-fixture".into(),
     };
-    let state = SavedLibrary {
+    let state = CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-        connection: Some(connection),
+        connection: Some(connection.clone()),
         immich_connections: vec![suwop_core::connections::ImmichConnection {
             scope: session.scope.clone(),
-            settings: ConnectionSettings {
-                address: session.endpoint.clone(),
-                allow_http: true,
-                credential_id: "live-plan-fixture".into(),
-            },
+            settings: connection,
             version: session.version.clone(),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     };
-    let raw = serde_json::to_value(&state).map_err(|_| "live plan state")?;
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            state,
+    let core = crate::seeded_core(suwop_core::app::TestLibrary {
+        state,
+        model: suwop_core::app::Model {
             session: Some(session.clone()),
             ready: true,
-            ..Model::default()
+            ..suwop_core::app::Model::default()
         },
-    );
-    let mut shell = RecoveryShell::new(&agent, &root, session, &raw)?;
+    });
+    let mut shell = RecoveryShell::new(&agent, session, core.journal.clone());
     shell.authenticate(&core, &fixture.email, GRANT)?;
     let before = shell.raw()?;
+    let commits = shell.journal.commits();
     setup_visibility(&agent, &fixture, &fixture.other, "locked")?;
     for motion_visibility in ["hidden", "locked"] {
         setup_visibility(&agent, &fixture, &fixture.motion, motion_visibility)?;
@@ -87,12 +82,13 @@ fn real_live_resource_plan_observes_shared_motion_without_mutation_authority() -
                 .any(|p| p.key.asset_id == fixture.other)
         );
         assert_eq!(shell.raw()?, before);
+        assert_eq!(shell.journal.commits(), commits);
         assert_eq!(observe(&agent, &fixture)?, resources_before);
         assert!(
             !shell
                 .trace
                 .iter()
-                .any(|s| s.contains("persist") || s.contains("PUT") || s.contains("original"))
+                .any(|s| s.contains("PUT") || s.contains("original"))
         );
         evidence(
             &format!("live-resource-plan-{motion_visibility}"),

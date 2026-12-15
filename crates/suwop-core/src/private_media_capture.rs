@@ -376,7 +376,9 @@ fn capture(event: Event, model: &mut Model) -> InterceptResult {
     };
     let live_pending = captured.live.pending();
     let video_pending = captured.video.pending();
-    model.immich_durable.used_ids.insert(id.clone());
+    if !model.immich_durable.used_ids.insert(id.clone()) {
+        return Err(Box::new(Command::done()));
+    }
     model.private_media_capture.records.push(Reservation {
         owner: owner.clone(),
         event: Some(Box::new(event)),

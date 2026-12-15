@@ -33,16 +33,11 @@ import UIKit
     }
 
     private static func verifyFreshSeedStore(_ driver: AcceptanceDriver) async throws {
-        guard let shell = driver.shell else { throw SuwopError("Missing generated fixture store.") }
-        let raw = try await shell.localStore.read()
-        if case .null = raw {
-            return
+        for family in [HistoryFamily.appleTrash, .trash, .editPaste, .appleVisibility, .metadata] {
+            guard try await driver.history(family).isEmpty else { throw SuwopError("Unexpected fixture history.") }
         }
-        let saved = try raw.decode(SavedLibrary.self)
-        guard saved.pendingAppleTrash.isEmpty, saved.pendingTrash.isEmpty,
-              saved.receipts.isEmpty, saved.pendingEditPastes.isEmpty,
-              saved.appleVisibilityOperations.isEmpty, saved.metadataOperations.isEmpty,
-              saved.editClipboard == nil
+        guard try await driver.query.receipts(.init(limit: 1)).isEmpty,
+              try await driver.runtimeView().editClipboard == nil
         else {
             throw SuwopError("Seed retained a previous fixture's durable journal instead of starting a fresh catalog.")
         }
@@ -152,7 +147,7 @@ import UIKit
 
     private static func saved(_ driver: AcceptanceDriver, _ manifest: FixtureManifest) async throws {
         let view = try await driver.runtimeView()
-        guard view.state.editClipboard?.transform.color.exposure == -50
+        guard view.editClipboard?.transform.color.exposure == -50
         else { throw SuwopError("Clipboard lost across launch.") }
         try await verifySaved(
             driver,
@@ -170,7 +165,14 @@ import UIKit
             ["keys": .from(Array(manifest.keys.dropFirst())), "id": .string(UUID().uuidString)],
             allowError: true
         )
-        guard view.error != nil, view.state.pendingEditPastes.map(\.key) == [manifest.keys[1]] else {
+        // An uncertain paste revokes Apple presentation. Verify the fence on
+        // disk without reopening access or accepting a filtered UI projection.
+        guard view.error != nil, !driver.loseNextSaveResponse, let root = driver.shell?.root else {
+            throw SuwopError("The expected native save response was not lost.")
+        }
+        let rows = try CatalogWitness(root: root).rows("SELECT body FROM journal WHERE family=9")
+        let pending = try rows.map { try Wire.decoder().decode(PendingEditPaste.self, from: Data($0.utf8)) }
+        guard pending.map(\.key) == [manifest.keys[1]], try await driver.history(.editPaste).isEmpty else {
             throw SuwopError("Lost native response did not persist a write fence.")
         }
         guard driver.effects.filter({ $0 == "appleEditSave" }).count == 1
@@ -178,8 +180,8 @@ import UIKit
     }
 
     private static func resolve(_ driver: AcceptanceDriver, _ manifest: FixtureManifest) async throws {
-        let view = try await driver.event("resolveEditPaste", identity(manifest.keys[1]))
-        guard view.state.pendingEditPastes.isEmpty, !driver.effects.contains("appleEditSave") else {
+        _ = try await driver.event("resolveEditPaste", identity(manifest.keys[1]))
+        guard try await driver.history(.editPaste).isEmpty, !driver.effects.contains("appleEditSave") else {
             throw SuwopError("Reconciliation resent a write or retained an applied record.")
         }
         try await verifySaved(driver, key: manifest.keys[1], expected: nil, width: 241, height: 120)
@@ -203,9 +205,9 @@ import UIKit
     }
 
     private static func original(_ driver: AcceptanceDriver, _ manifest: FixtureManifest) async throws {
-        let view = try await driver.runtimeView()
+        _ = try await driver.runtimeView()
         for key in manifest.keys {
-            let asset = try find(key, in: view)
+            let asset = try await find(key, in: driver)
             let facts = try ApplePhotoReversion().inspect(asset)
             guard !facts.hasAdjustments else { throw SuwopError("Reversion did not survive launch.") }
             let width: Int64 = key == manifest.keys[1] ? 480 : 360
@@ -217,8 +219,8 @@ import UIKit
         try ["key": .from(key), "id": .string(UUID().uuidString)]
     }
 
-    private static func find(_ key: AssetKey, in view: ViewModel) throws -> StoredAsset {
-        guard let asset = view.state.snapshots.flatMap(\.assets).first(where: { $0.key == key }) else {
+    private static func find(_ key: AssetKey, in driver: AcceptanceDriver) async throws -> StoredAsset {
+        guard let asset = try await driver.query.assetRecord(.init(key: key)).asset else {
             throw SuwopError("Fixture disappeared from the production scan.")
         }
         return asset
@@ -227,7 +229,7 @@ import UIKit
     private static func verifySaved(
         _ driver: AcceptanceDriver, key: AssetKey, expected: AppleAdjustment?, width: Int64, height: Int64
     ) async throws {
-        let asset = try await find(key, in: driver.runtimeView())
+        let asset = try await find(key, in: driver)
         let result = try await ApplePhotoEditing().readBack(asset)
         if let expected {
             guard result.adjustment.data == expected.data
@@ -306,7 +308,7 @@ private struct SavedEditPayload: Decodable {
 }
 
 extension AcceptanceDriver {
-    func runtimeView() async throws -> ViewModel {
+    func runtimeView() async throws -> ShellView {
         guard let runtime else { throw SuwopError("Missing Rust runtime.") }
         return try await runtime.view()
     }

@@ -73,11 +73,10 @@ import UIKit
             let expectedRoster = seedIDs.union(ids).sorted()
             fixture.model.refresh()
             try await wait("the new physical copies to finish scanning") {
-                let assets = self.fixture.model.snapshots.first { $0.provider == .apple }?.assets ?? []
-                return self.fixture.model.settled && assets.map(\.key.assetID).sorted() == expectedRoster
+                self.fixture.model.settled
             }
-            let saved = try await fixture.readSavedLibrary()
-            try checkSaved(saved, roster: expectedRoster, indexed: false)
+            let saved = try await fixture.catalog()
+            try await checkSaved(saved, roster: expectedRoster, indexed: false)
             let initial = try capture(saved)
             try requireAuthorizationEvidence(
                 initial.roster == expectedRoster,
@@ -86,7 +85,7 @@ import UIKit
             baseline = initial
             try report("ready")
         } catch {
-            step = "FAIL: \(error.localizedDescription)"
+            step = "FAIL: \(error.userFacingMessage)"
         }
     }
 
@@ -101,8 +100,9 @@ import UIKit
                         && self.fixture.model.status.hasPrefix("原本の照合が完了しました")
                 }
             }
-            let saved = try await fixture.readSavedLibrary()
-            try checkSaved(saved, roster: baseline.roster, indexed: true)
+            let saved = try await fixture.catalog()
+            try await checkSaved(saved, roster: baseline.roster, indexed: true)
+            groupID = try await findGroup()
             let after = try capture(saved)
             try requireAuthorizationEvidence(
                 baseline.roster == after.roster && baseline.photos == after.photos,
@@ -111,35 +111,40 @@ import UIKit
             try requireAuthorizationEvidence(baseline.journal == after.journal, "The operation journal changed.")
             try report(firstCheck ? "indexed" : "unchanged-after-review")
         } catch {
-            step = "FAIL: \(error.localizedDescription)"
+            step = "FAIL: \(error.userFacingMessage)"
         }
     }
 
-    func groupID(_ organization: OrganizationView?) -> String? {
+    @Published private(set) var groupID: String?
+
+    private func findGroup() async throws -> String? {
+        guard let query = fixture.model.query else { return nil }
         let matches = Set(originals.prefix(2).map(\.id))
         let seeded = Set(originals.map(\.id))
-        let touching = (organization?.duplicates ?? []).filter {
-            !seeded.isDisjoint(with: $0.members.map(\.key.assetID))
+        var match: String?
+        for group in try await query.organizationDuplicates(.init(limit: 100)) {
+            let rows = try await query.organizationRecords(.init(group: group.group, limit: 100))
+            let keys = rows.map(\.member.key)
+            if seeded.isDisjoint(with: keys.map(\.assetID)) {
+                continue
+            }
+            guard match == nil, originals.count == 3, group.count == 2, keys.count == 2,
+                  keys.allSatisfy({ $0.provider == .apple && $0.scope == baseline?.scope }),
+                  Set(keys.map(\.assetID)) == matches else { return nil }
+            match = group.identifier
         }
-        guard originals.count == 3, touching.count == 1, let group = touching.first,
-              group.members.count == 2,
-              group.members.allSatisfy({ $0.key.provider == .apple && $0.key.scope == baseline?.scope }),
-              Set(group.members.map(\.key.assetID)) == matches
-        else { return nil }
-        return group.id
+        return match
     }
 
-    private func checkSaved(_ value: JSONValue, roster: [String], indexed: Bool) throws {
-        let saved = try value.decode(SavedLibrary.self)
-        let assets = saved.snapshots.flatMap(\.assets)
+    private func checkSaved(_ saved: AuthorizationCatalog, roster: [String], indexed: Bool) async throws {
+        guard let query = fixture.model.query else { throw CancellationError() }
         try requireAuthorizationEvidence(
-            assets.map(\.key.assetID).sorted() == roster
-                && assets.allSatisfy { $0.key.provider == .apple && $0.key.scope == saved.appleScope },
+            saved.keys.map(\.assetID).sorted() == roster,
             "The persisted catalog contains copies outside the owned PhotoKit fixture."
         )
         for item in originals {
-            let copies = assets.filter { $0.key.assetID == item.id }
-            guard copies.count == 1, let asset = copies.first, asset.name == item.name,
+            guard let key = saved.keys.first(where: { $0.assetID == item.id }),
+                  let asset = try await query.assetRecord(.init(key: key)).asset, asset.name == item.name,
                   asset.resources.count == 1, let resource = asset.resources.first, resource.role == .image
             else { throw SuwopError("Generated copy is absent or its original inventory changed.") }
             try requireAuthorizationEvidence(
@@ -151,22 +156,20 @@ import UIKit
         }
     }
 
-    private func capture(_ saved: JSONValue) throws -> Baseline {
-        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized,
-              case let .object(fields) = saved
+    private func capture(_ saved: AuthorizationCatalog) throws -> Baseline {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, saved.access == .full
         else { throw SuwopError("Unable to witness Full Photos access and saved catalog.") }
-        let scope = try saved["appleScope"].decode(String.self)
+        let scope = saved.scope
         let records = try originals.map {
             try ApplePhotosStore.describe(ApplePhotosStore.fetch($0.id), scope: scope, fullAccess: true)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let observations = ["snapshots", "albums", "trash"]
         return try Baseline(
             scope: scope,
             roster: PhotoAuthorizationAsset.fetch(.authorized).map(\.id),
             photos: encoder.encode(records),
-            journal: encoder.encode(JSONValue.object(fields.filter { !observations.contains($0.key) }))
+            journal: encoder.encode(saved.journal)
         )
     }
 
@@ -279,7 +282,7 @@ struct PhotoDuplicateReviewScreen: View {
                 Text("Originals")
                     .accessibilityIdentifier("duplicateReviewEvidence")
                     .accessibilityLabel(scenario.evidence)
-                if let groupID = scenario.groupID(model.view?.organization) {
+                if let groupID = scenario.groupID {
                     Text("Duplicate group")
                         .accessibilityIdentifier("duplicateReviewGroup")
                         .accessibilityLabel(groupID)

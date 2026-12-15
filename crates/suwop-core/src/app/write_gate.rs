@@ -16,6 +16,7 @@ macro_rules! choices {
 choices! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub enum PersistenceUncertainty {
+        Receipt,
         ProtectionMembership,
         ImmichVisibility,
         ImmichArchive,
@@ -26,7 +27,7 @@ choices! {
 choices! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) enum Gate {
-        AppleScanPreview,
+        AppleScanProgress,
         BeforeProtectionMutation,
         LibraryWorkflow,
         LibraryAllowedWhileUncertain,
@@ -83,7 +84,7 @@ impl WriteGate {
             ImmichArchive, ImmichLivePlacement, ImmichVisibility, ProtectionMembership,
         };
         let exempt: &[_] = match gate {
-            Gate::AppleScanPreview
+            Gate::AppleScanProgress
             | Gate::LibraryWorkflow
             | Gate::ArchiveMutation
             | Gate::ArchiveInspect
@@ -130,7 +131,7 @@ mod tests {
         };
 
         let expected: &[(Gate, &[PersistenceUncertainty])] = &[
-            (AppleScanPreview, &[A, L]),
+            (AppleScanProgress, &[A, L]),
             (BeforeProtectionMutation, &[M, A, L]),
             (LibraryWorkflow, &[A, L]),
             (LibraryAllowedWhileUncertain, PersistenceUncertainty::ALL),

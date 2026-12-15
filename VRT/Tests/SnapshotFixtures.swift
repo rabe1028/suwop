@@ -47,7 +47,7 @@ import XCTest
 
     static func model(
         populated: Bool = true,
-        selectedPhotoIDs: [String] = [],
+        selectedPhotoIDs: [Int64] = [],
         editClipboard: EditClipboard? = nil,
         pendingEditPastes: [PendingEditPaste] = []
     ) throws -> LibraryModel {
@@ -59,7 +59,7 @@ import XCTest
         )
     }
 
-    static func trashModel(pending: Bool) throws -> LibraryModel {
+    static func trashModel(pending: Bool) async throws -> LibraryModel {
         let key = AssetKey(provider: .immich, scope: "remote", assetID: "11111111-1111-4111-8111-111111111111")
         let identity = TrashIdentity(
             checksum: String(repeating: "1", count: 40),
@@ -82,21 +82,25 @@ import XCTest
             id: "33333333-3333-4333-8333-333333333333",
             scope: "remote"
         )
-        let state = SavedLibrary(
-            appleScope: "vrt",
-            pendingTrash: pending ? [operation] : [],
-            schemaVersion: 12,
-            trash: TrashSnapshot(items: [TrashItem(asset: photo, identity: identity)], scope: "remote", verified: true)
-        )
-        let bridge = try CoreBridge()
-        let read = try XCTUnwrap(bridge.call(0, input: .object([
-            "type": .string("initialize"), "scope": .string("vrt"),
-        ])).decode([EffectRequest].self).first)
-        let persist = try XCTUnwrap(SnapshotLibraryFixture.resolve(bridge, request: read, value: .from(state)).first)
-        XCTAssertTrue(try SnapshotLibraryFixture.resolve(bridge, request: persist, value: .null).isEmpty)
-        let view = try bridge.call(2).decode(ViewModel.self)
-        XCTAssertFalse(try XCTUnwrap(view.state.trash).verified)
-        return LibraryModel(snapshotView: view, images: [:])
+        let model = try seeded { catalog in
+            try catalog.trash(TrashItem(asset: photo, identity: identity))
+            if pending {
+                try catalog.insert(operation, id: operation.id, family: 12)
+            }
+        }
+        await model.readTrash()
+        XCTAssertFalse(try XCTUnwrap(model.trashRows.first).verified)
+        return model
+    }
+
+    static func seeded(_ seed: (FixtureCatalog) throws -> Void) throws -> LibraryModel {
+        let root = FixtureCatalog.directory()
+        let bridge = try CoreBridge(root: root)
+        try seed(FixtureCatalog(root: root, appleScope: "vrt"))
+        let effects = try bridge.call(0, input: .object(["type": .string("initialize"), "scope": .string("vrt")]))
+            .decode([EffectRequest].self)
+        XCTAssertTrue(effects.isEmpty)
+        return try LibraryModel(bridge: bridge, snapshotView: bridge.call(2).decode(ShellView.self), images: [:])
     }
 
     static func appleTrashModel() throws -> LibraryModel {
@@ -107,14 +111,10 @@ import XCTest
             scope: "vrt",
             visibility: .absent
         )
-        let state = SavedLibrary(appleScope: "vrt", pendingAppleTrash: [operation], schemaVersion: 12)
-        let bridge = try CoreBridge()
-        let read = try XCTUnwrap(bridge
-            .call(0, input: .object(["type": .string("initialize"), "scope": .string("vrt")]))
-            .decode([EffectRequest].self).first)
-        let persist = try XCTUnwrap(SnapshotLibraryFixture.resolve(bridge, request: read, value: .from(state)).first)
-        XCTAssertTrue(try SnapshotLibraryFixture.resolve(bridge, request: persist, value: .null).isEmpty)
-        return try LibraryModel(snapshotView: bridge.call(2).decode(ViewModel.self), images: [:])
+        return try seeded { catalog in
+            try catalog.insert(operation, id: operation.id, family: 13)
+            try catalog.fence(operation.assets[0].key, kind: 5, owner: "j13:" + operation.id)
+        }
     }
 
     static func image(index: Int) -> UIImage {

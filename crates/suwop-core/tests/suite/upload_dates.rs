@@ -3,7 +3,7 @@ use crux_core::Command;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use suwop_core::{
-    app::{Effect, Event, SavedLibrary, ShellFailure, ShellOperation, ShellResponse},
+    app::{Effect, Event, ShellFailure, ShellOperation, ShellResponse},
     domain::{
         AssetKey, FileSignature, PhotoResource, Provider, ResourceRole, StoredAsset, TransferFile,
     },
@@ -90,7 +90,7 @@ fn upload_with_wait(
             .upload(&ctx, &file, &metadata, 1_730_615_800.0, None)
             .await;
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: result.as_ref().ok().cloned().unwrap_or_default(),
             error: result.err(),

@@ -41,8 +41,8 @@ impl Runtime<'_> {
         for key in keys {
             self.check_keys(std::slice::from_ref(key))?;
             crate::sharing::current_media_source(
-                &self.state.snapshots,
-                &self.state.apple_scope,
+                &self.selected_snapshots(std::slice::from_ref(key))?,
+                &self.roster.apple_scope,
                 self.session.as_ref(),
                 key,
             )?;
@@ -81,8 +81,8 @@ impl Runtime<'_> {
         remove_location: bool,
     ) -> Result<ShareFile, String> {
         let expected = current_image_asset(
-            &self.state.snapshots,
-            &self.state.apple_scope,
+            &self.selected_snapshots(std::slice::from_ref(key))?,
+            &self.roster.apple_scope,
             self.session.as_ref(),
             key,
         )?;

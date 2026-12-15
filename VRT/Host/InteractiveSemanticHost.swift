@@ -6,18 +6,20 @@ import SwiftUI
     @State private var library: LibraryModel?
     @State private var failure: String?
 
-    static let failedPhoto = """
-    {"schemaVersion":12,"appleScope":"test","connection":null,
-     "metadataOperations":[],"externalImports":[],
-     "immichLiveOperations":[],"immichLiveUnstartedClosures":[],"immichLiveLegacyReconciliations":[],
-     "snapshots":[{
-      "provider":"apple","scope":"test","access":"full","scannedAt":0,"assets":[{
-        "key":{"provider":"apple","scope":"test","assetID":"one"},
-        "appleVisibility":"visible","name":"one.jpg","revision":"1","resources":[],"isFavorite":false,
-        "inventoryComplete":false,"isOffline":false,"deletionBlockers":[]
-      }]
-    }]}
-    """
+    static let sample = LibrarySnapshot(
+        provider: .apple,
+        scope: "test",
+        assets: [
+            StoredAsset(
+                appleVisibility: .visible,
+                key: AssetKey(provider: .apple, scope: "test", assetID: "one"),
+                name: "one.jpg",
+                revision: "1"
+            ),
+        ],
+        access: .full,
+        scannedAt: Date(timeIntervalSince1970: 0)
+    )
 
     static let sampleEmbedding: [Float] = [1] + Array(repeating: 0, count: 767)
     static let ampleMemory = InferenceMemory(resident: 64 << 20, available: 2048 << 20, pressure: false)
@@ -52,8 +54,10 @@ import SwiftUI
                 let store = try LocalStore(root: root)
                 let failedPhoto = VRTLaunch.arguments.contains("--semantic-failure")
                 let slowWarmup = VRTLaunch.arguments.contains("--semantic-warmup")
+                let runtime = try RustRuntime(root: root)
+                _ = try await runtime.update(.object(["type": .string("initialize"), "scope": .string("test")]))
                 if failedPhoto || slowWarmup {
-                    try await store.persist(Wire.decoder().decode(JSONValue.self, from: Data(Self.failedPhoto.utf8)))
+                    try await FixtureCatalog.scan(runtime, snapshot: Self.sample)
                 }
                 let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
                 if slowWarmup {
@@ -82,9 +86,10 @@ import SwiftUI
                     image: { _ in throw SuwopError("Fixture must not perform image inference") }
                 )
                 await search.restore()
-                let view = try CoreBridge().call(2).decode(ViewModel.self)
-                library = LibraryModel(snapshotView: view, images: [:], semanticSearch: search)
-            } catch { failure = error.localizedDescription }
+                let model = LibraryModel(runtime: runtime, semanticSearch: search) { _ in throw CancellationError() }
+                try await model.publish(runtime.snapshot())
+                library = model
+            } catch { failure = error.userFacingMessage }
         }
     }
 }

@@ -19,6 +19,25 @@ packages:
   SuwopShell:
     path: .
 targets:
+  PhotoKitChangeSpike:
+    type: application
+    platform: [iOS, macOS]
+    deploymentTarget: '27.0'
+    sources:
+      - path: NativeAcceptance/PhotoKitChangeSpike
+        includes: ["*.swift"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.spike
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Observe library changes and manage temporary test items.
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Create a temporary test image.
+        INFOPLIST_KEY_PHPhotoLibraryPreventAutomaticLimitedAccessAlert: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        MARKETING_VERSION: '1.0'
+        CURRENT_PROJECT_VERSION: '1'
+    scheme: {}
   SuwopiOS:
     type: application
     platform: iOS
@@ -151,6 +170,8 @@ targets:
     sources:
       - path: App
         excludes: [SuwopApp.swift]
+      - path: VRT/Host/FixtureCatalog.swift
+      - path: VRT/Host/FixtureQueries.swift
       - path: VRT/Host/InteractiveSemanticHost.swift
       - path: VRT/Host/VRTLaunch.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
@@ -243,6 +264,39 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.vrt.ui
         TEST_TARGET_NAME: SuwopVRTHost
+  SuwopWindowMac:
+    type: application
+    platform: macOS
+    deploymentTarget: '27.0'
+    sources:
+      - App/WindowedPhotoGrid.swift
+      - NativeAcceptance/GalleryPerformanceHost/MacWindowHost.swift
+      - NativeAcceptance/GalleryPerformanceHost/SeededWindow.swift
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.window-mac
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_GALLERY_PERFORMANCE'
+    scheme: {}
+  SuwopCorePerformanceHost:
+    type: application
+    platform: iOS
+    deploymentTarget: '27.0'
+    sources: [NativeAcceptance/GalleryPerformanceHost/CatalogBench.swift]
+    dependencies:
+      - package: SuwopShell
+        product: SuwopShell
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: jp.rabe1028.suwop.gallery-performance
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) SUWOP_CORE_BENCH'
+        TARGETED_DEVICE_FAMILY: '1'
+    scheme: {}
   SuwopGalleryPerformanceHost:
     type: application
     platform: iOS
@@ -285,6 +339,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: NativeAcceptance/Host
+      - path: NativeAcceptance/CatalogWitness.swift
       - path: Tests/fixtures/native_live_pair/media/synthetic-still.jpg
         buildPhase: resources
       - path: Tests/fixtures/native_live_pair/media/synthetic-motion.mov
@@ -324,6 +379,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: NativeAcceptance/AuthorizationHost
+      - path: NativeAcceptance/CatalogWitness.swift
     dependencies:
       - package: SuwopShell
         product: SuwopShell
@@ -359,6 +415,7 @@ targets:
       - path: App
         excludes: [SuwopApp.swift]
       - path: NativeAcceptance/ProviderConfigHost
+      - path: NativeAcceptance/CatalogWitness.swift
     dependencies:
       - package: SuwopShell
         product: SuwopShell
@@ -393,7 +450,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     deploymentTarget: '27.0'
-    sources: [NativeAcceptance/AmazonMacTests]
+    sources: [NativeAcceptance/AmazonMacTests, NativeAcceptance/CatalogWitness.swift, VRT/Host/FixtureCatalog.swift]
     dependencies:
       - target: SuwopmacOS
     settings:
@@ -556,6 +613,7 @@ targets:
       - path: VRT/Host/ImmichVisibilityFixtureServer.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/FixtureCatalog.swift
       - path: NativeAcceptance/PrivateVideoMacTests
       - path: Tests/fixtures/private_video/synthetic-private-video.mp4
         buildPhase: resources
@@ -625,6 +683,7 @@ targets:
       - path: VRT/Host/ImmichVisibilityFixtureServer.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/PrivateLiveRenderedMotion.swift
       - path: NativeAcceptance/PrivateLiveTests
       - path: Tests/fixtures/native_live_motion/media/synthetic-still.jpg
@@ -687,6 +746,7 @@ targets:
       - path: VRT/Host/ImmichVisibilityFixtureServer.swift
       - path: VRT/Host/ImmichVisibilityFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
+      - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/PrivateLiveRenderedMotion.swift
       - path: NativeAcceptance/PrivateLiveTests/PrivateLiveNativeFixture.swift
       - path: NativeAcceptance/PrivateLiveTests/PrivateLiveTestWindow.swift

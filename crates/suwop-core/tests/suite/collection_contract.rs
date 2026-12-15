@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use suwop_core::{
     albums::AlbumDateOrder,
-    app::{Effect, Event, SavedLibrary, ShellOperation, ShellResponse},
+    app::{Effect, Event, ShellOperation, ShellResponse},
     immich::{HttpRequest, HttpResponse, Session, Version},
 };
 const OWNER: &str = "22222222-2222-4222-8222-222222222222";
@@ -36,7 +36,7 @@ fn run(read: bool, bodies: Vec<Value>) -> Result<(Vec<HttpRequest>, Option<Strin
         };
         ctx.send_event(Event::Finished {
             preview_to_select: None,
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status: String::new(),
             error: result.err(),

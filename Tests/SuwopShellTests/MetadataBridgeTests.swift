@@ -1,10 +1,13 @@
 import Foundation
+import SQLite3
 import SuwopShell
 import Testing
 
-@Test func metadataDatesTraverseTheRealABIAndMissingNativeResultsDisableChanges() throws {
+@Test func metadataDatesTraverseTheRealABIAndMissingNativeResultsDisableChanges() async throws {
     for saved in [true, false] {
-        let bridge = try CoreBridge()
+        let root = testCatalogRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bridge = try CoreBridge(root: root)
         var asset = StoredAsset(
             appleVisibility: .visible,
             key: AssetKey(provider: .apple, scope: "library", assetID: "photo"),
@@ -24,15 +27,14 @@ import Testing
                 "response": .object(["value": value, "error": .null]),
             ])).decode([EffectRequest].self)
         }
-        let read = try update(["type": .string("initialize"), "scope": .string("library")])
-        let initial = try #require(resolve(read, value: .from(SavedLibrary(appleScope: "library", schemaVersion: 12)))
-            .first)
-        _ = try resolve(initial, value: .null)
+        try bridge.initializeCatalog()
         let scan = try update(["type": .string("refresh"), "permission": .bool(false), "now": .number(0)])
         let snapshot = LibrarySnapshot(provider: .apple, scope: "library", assets: [asset], access: .full)
-        let scanned = try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
-        _ = try resolve(scanned, value: .null)
-        let target = try #require(bridge.call(2).decode(ViewModel.self).metadataTargets.values.first?.first)
+        try finishFixtureAppleScan(scan, snapshot: snapshot, resolve: resolve)
+        let tiles = try await bridge.query.gallery()
+        let tile = try #require(tiles.first)
+        let detail = try await bridge.query.photoDetail(.init(id: tile.id))
+        let target = try #require(detail.metadataTargets.first)
         #expect(target.disabledReason == nil)
         #expect(target.canRemoveLocation)
         let date = Date(timeIntervalSince1970: 1_730_615_400.125)
@@ -42,11 +44,10 @@ import Testing
             "id": .string("00000000-0000-4000-8000-000000000001"),
         ])
         #expect(observe.effect["Io"]?.type == "appleMetadataObserve")
-        let intent = try #require(resolve(observe, value: .from([asset])).first)
-        #expect(intent.effect["Io"]?.type == "persist")
-        let intentState = try #require(intent.effect["Io"]?.data).decode(SavedLibrary.self)
-        #expect(intentState.metadataOperations.first?.outcome == .submittedUnknown)
-        let recheck = try #require(resolve(intent, value: .null).first)
+        let recheck = try #require(resolve(observe, value: .from([asset])).first)
+        #expect(try await bridge.query.journalPage(.init(family: .metadata, limit: 10)).isEmpty)
+        let intent = try durableMetadata(root)
+        #expect(intent.outcome == .submittedUnknown)
         #expect(recheck.effect["Io"]?.type == "appleMetadataObserve")
         let finalRead = try #require(resolve(recheck, value: .from([asset])).first)
         #expect(finalRead.effect["Io"]?.type == "appleMetadataObserve")
@@ -61,27 +62,24 @@ import Testing
         asset.capturedAt = date
         asset.revision = "after"
         let replies = try resolve(write, value: .from(saved ? [asset] : []))
+        #expect(replies.isEmpty)
         if saved {
-            let persist = try #require(replies.first)
-            #expect(persist.effect["Io"]?.type == "persist")
-            let canonical = try #require(persist.effect["Io"]?.data).decode(SavedLibrary.self)
-            #expect(canonical.receipts.isEmpty)
-            #expect(canonical.snapshots.first?.assets.first?.latitude == 1)
-            #expect(canonical.snapshots.first?.assets.first?.longitude == 2)
-            _ = try resolve(persist, value: .null)
-        } else {
-            #expect(replies.isEmpty)
+            let canonical = try await bridge.query.assetRecord(.init(key: asset.key))
+            #expect(canonical.asset?.latitude == 1)
+            #expect(canonical.asset?.longitude == 2)
         }
-        let finished = try bridge.call(2).decode(ViewModel.self)
+        let finished = try bridge.call(2).decode(ShellView.self)
         #expect(!finished.busy)
-        #expect(finished.state.receipts.isEmpty)
+        #expect(try await bridge.query.receipts(.init(limit: 1)).isEmpty)
         #expect((finished.error == nil) == saved)
-        #expect(finished.metadataOperations.first?.outcome == (saved ? .verifiedApplied : .submittedUnknown))
+        let history = try await bridge.query.journalPage(.init(family: .metadata, limit: 10))
+        guard case let .metadata(row) = history.first?.record else { throw SuwopError("Missing metadata result") }
+        #expect(row.outcome == (saved ? .verifiedApplied : .submittedUnknown))
     }
 }
 
 @Test func retiredMetadataEventCannotReachTheCoreWorkflow() throws {
-    let bridge = try CoreBridge()
+    let bridge = try CoreBridge(root: testCatalogRoot())
     #expect(throws: SuwopError.self) {
         _ = try bridge.call(0, input: .object([
             "type": .string("setMetadata"),
@@ -89,4 +87,21 @@ import Testing
             "input": .object(["action": .string("removeLocation")]),
         ]))
     }
+}
+
+private func durableMetadata(_ root: URL) throws -> MetadataRecord {
+    var db: OpaquePointer?
+    var statement: OpaquePointer?
+    defer {
+        sqlite3_finalize(statement)
+        sqlite3_close(db)
+    }
+    let path = root.appendingPathComponent("catalog.sqlite3").path
+    let sql = "SELECT body FROM journal WHERE id = '00000000-0000-4000-8000-000000000001'"
+    guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+          sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
+          sqlite3_step(statement) == SQLITE_ROW,
+          let body = sqlite3_column_text(statement, 0)
+    else { throw SuwopError("Missing metadata intent") }
+    return try Wire.decoder().decode(MetadataRecord.self, from: Data(String(cString: body).utf8))
 }

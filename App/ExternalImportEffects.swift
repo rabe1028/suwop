@@ -121,8 +121,7 @@ extension AppleShell {
         let permit = try NativeMutationSubmission.permit(
             context: context, owner: presentationEpoch, gate: amazonSubmission
         )
-        let state = try await localStore.read()
-        guard state["appleScope"].string == scope else { throw SuwopError("Apple Photos の接続先が変わりました。") }
+        guard try await runtime?.view().appleScope == scope else { throw SuwopError("Apple Photos の接続先が変わりました。") }
         let resources = try await resolveAppleResources(item, operation: operation)
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else {

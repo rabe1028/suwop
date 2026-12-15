@@ -16,7 +16,13 @@ struct PhotoViewer: View {
     @State private var protectedSource: AssetKey?
     @State private var lockingSource: AssetKey?
     @State private var pairLockingSource: AssetKey?
-    @State private var prefetchOwner = UUID().uuidString
+    @State private var seek: Cursor?
+    @State private var neighbors: [PhotoTile] = []
+    @State private var sourceRecord: AssetReply?
+    @State private var pageSeq: Int64?
+    @State private var index: Int64?
+    @State private var total: Int64?
+    @State private var request = UUID()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .title2) private var actionWidth: CGFloat = 44
@@ -43,14 +49,88 @@ struct PhotoViewer: View {
     }
 
     private var photo: UnifiedPhoto? {
-        model.presentationIndex.flatMap { cursor.photo(in: $0) }
+        guard let detail = model.detail, detail.id == seek?.id else { return nil }
+        return UnifiedPhoto(assets: detail.members, presence: detail.presence)
     }
 
-    private var pages: PhotoViewerPages {
-        model.presentationIndex?.viewerPages(showing: photo, in: collection, organizationReview: organizationReview)
-            ?? .empty
+    private var position: Int {
+        neighbors.firstIndex { $0.id == seek?.id } ?? 0
+    }
+}
+
+private extension PhotoViewer {
+    func specification() -> BrowserOptions {
+        if let collection {
+            return .init(filter: .all, query: "", sort: .newest, source: .album(collection))
+        }
+        let all = BrowserOptions(filter: .all, query: "", sort: .newest)
+        return organizationReview ? all : model.view?.browser ?? all
     }
 
+    func locate(_ query: LibraryQuery, spec: BrowserOptions) async throws -> AnchorReply {
+        if let seek, let pageSeq, pageSeq == model.catalogSeq, let index {
+            return AnchorReply(cursor: seek, position: .init(index: index, seq: pageSeq), seq: pageSeq)
+        }
+        let anchor = try await query.viewerAnchor(.init(grouping: .all, key: cursor.anchor, spec: spec))
+        if anchor.cursor == nil, let seek, let replacement = try await query.successor(of: seek, spec: spec) {
+            return try await query.viewerAnchor(.init(grouping: .all, key: replacement.preview.key, spec: spec))
+        }
+        return anchor
+    }
+
+    func load() async {
+        guard let query = model.query else { return }
+        let spec = specification()
+        do {
+            let anchor = try await locate(query, spec: spec)
+            try Task.checkCancellation()
+            guard let point = anchor.cursor else { model.detail = nil
+                neighbors = []
+                return
+            }
+            let page = try await query.viewerPage(.init(after: 3, before: 3, cursor: point, spec: spec))
+            let detail = try await query.photoDetail(.init(id: point.id))
+            let count: Int64
+            if pageSeq == page.seq, let total {
+                count = total
+            } else {
+                let layout = try await query.layout(.init(grouping: .all, spec: spec))
+                try Task.checkCancellation()
+                guard layout.seq == page.seq else { pageSeq = nil
+                    request = UUID()
+                    return
+                }
+                count = layout.total
+            }
+            var record: AssetReply?
+            if let choice = detail.previewChoices.first(where: \.selected) {
+                record = try await query.assetRecord(.init(key: choice.key))
+            }
+            try Task.checkCancellation()
+            guard anchor.seq == page.seq else { pageSeq = nil
+                request = UUID()
+                return
+            }
+            model.detail = detail
+            sourceRecord = record
+            seek = point
+            neighbors = page.items
+            index = anchor.position?.index
+            total = count
+            pageSeq = page.seq
+            if let photo {
+                cursor.remember(photo)
+            }
+        } catch {
+            if !Task.isCancelled {
+                model.detail = nil
+                model.errorMessage = error.userFacingMessage
+            }
+        }
+    }
+}
+
+extension PhotoViewer {
     var body: some View {
         VStack(spacing: 0) {
             if chrome {
@@ -60,7 +140,7 @@ struct PhotoViewer: View {
                 ZoomablePhoto(photo: photo, model: model, sceneID: protectionOwner, move: move) {
                     withAnimation { chrome.toggle() }
                 }
-                .id(photo.id)
+                .id(seek?.id)
                 .overlay(alignment: .bottom) {
                     if model.isBusy {
                         GeometryReader { geometry in
@@ -73,9 +153,6 @@ struct PhotoViewer: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
-                }
-                .task(id: model.previewIdentifier(photo)) {
-                    model.prefetchPreviews(pages, owner: prefetchOwner)
                 }
                 if chrome, !organizationReview {
                     if model.selectedPresentation(photo) != nil {
@@ -97,10 +174,11 @@ struct PhotoViewer: View {
                 Button("非表示変更と再表示案内") { showVisibility = true }
             }
         }.background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
-            .onDisappear { model.stopPreviewPrefetch(owner: prefetchOwner) }
-            .onChange(of: photo?.assets.map(\.key), initial: true) {
-                if let photo {
-                    cursor.remember(photo)
+            .task(id: "\(model.catalogSeq)|\(model.thumbnailGeneration)|\(cursor.anchor.id)|\(request)") { await load()
+            }
+            .onDisappear {
+                if collection == nil, !organizationReview {
+                    model.galleryReturn = seek
                 }
             }
             .sheet(isPresented: $showInfo) {
@@ -227,15 +305,14 @@ struct PhotoViewer: View {
     }
 
     private var previousPhoto: some View {
-        Button { move(-1) } label: { Image(systemName: "chevron.left") }.disabled(pages.position == 0)
+        Button { move(-1) } label: { Image(systemName: "chevron.left") }.disabled(position == 0)
             .accessibilityLabel("前の写真")
             .keyboardShortcut(.leftArrow, modifiers: [])
     }
 
     private var nextPhoto: some View {
-        let pages = pages
-        return Button { move(1) } label: { Image(systemName: "chevron.right") }
-            .disabled(pages.position + 1 >= pages.count)
+        Button { move(1) } label: { Image(systemName: "chevron.right") }
+            .disabled(position + 1 >= neighbors.count)
             .accessibilityLabel("次の写真")
             .keyboardShortcut(.rightArrow, modifiers: [])
     }
@@ -289,7 +366,11 @@ struct PhotoViewer: View {
                 .accessibilityIdentifier("protectDisplayedSource")
         } label: { Image(systemName: "slider.horizontal.3") }
             .disabled(model.isBusy || model.isReadOnlyPresentation(photo)).accessibilityLabel("写真を編集")
-        Button { model.favorite([photo], value: !photo.isFavorite) } label: {
+        Button {
+            if let info = model.info(photo) {
+                model.favorite(info, value: !photo.isFavorite)
+            }
+        } label: {
             Image(systemName: photo.isFavorite ? "heart.fill" : "heart")
         }
         .foregroundStyle(photo.isFavorite ? Color.red : .white)
@@ -302,7 +383,7 @@ struct PhotoViewer: View {
             ImmichArchivePhotoAction(
                 session: model.immichArchive,
                 key: source.key,
-                hint: model.view?.immichArchiveActions.first { $0.key == source.key },
+                hint: sourceRecord?.archiveAction,
                 sceneID: protectionOwner
             )
         }
@@ -310,11 +391,11 @@ struct PhotoViewer: View {
 
     @ViewBuilder private func immichLockAction(_ photo: UnifiedPhoto) -> some View {
         if let source = model.displayedSource(photo), source.key.provider == .immich {
-            if model.view?.livePlacementCandidates.contains(source.key) == true {
+            if sourceRecord?.liveCandidate == true {
                 Button("写真と付随動画を一緒にロック…", systemImage: "lock") { pairLockingSource = source.key }
                     .accessibilityIdentifier("lockDisplayedImmichLivePair")
             }
-            let hint = model.view?.immichVisibilityActions.first { $0.key == source.key }
+            let hint = sourceRecord?.visibilityAction
             let verificationRequired = hint?.writeAvailability == .verificationRequired
             Button(
                 verificationRequired ? "Immich の PIN で変更可否を確認" : "この表示元を Immich でロック",
@@ -333,8 +414,7 @@ struct PhotoViewer: View {
 
 private extension PhotoViewer {
     var header: some View {
-        let pages = pages
-        return HStack {
+        HStack {
             Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("写真を閉じる")
             Spacer()
             VStack(spacing: 2) {
@@ -343,7 +423,9 @@ private extension PhotoViewer {
                     .font(.subheadline.bold())
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(pages.position + 1) / \(pages.count)").font(.caption).foregroundStyle(.secondary)
+                if let index, let total {
+                    Text("\(index + 1) / \(total)").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if !organizationReview {
@@ -353,11 +435,14 @@ private extension PhotoViewer {
     }
 
     func move(_ step: Int) {
-        let pages = pages
-        let next = pages.position + step
-        if pages.indices.contains(next), let key = pages[next].assets.first?.key {
-            cursor.point(to: key, in: pages[next])
-        }
+        let next = position + step
+        guard neighbors.indices.contains(next), !organizationReview else { return }
+        let target = neighbors[next]
+        cursor = PhotoViewerCursor(anchor: target.preview.key)
+        index = index.map { $0 + Int64(step) }
+        seek = target.cursor
+        sourceRecord = nil
+        request = UUID()
     }
 }
 

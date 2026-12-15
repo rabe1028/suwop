@@ -17,8 +17,10 @@ import XCTest
         let shell = try AppleShell()
         let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["SUWOP_AMAZON_EVIDENCE_DIR"])
         let journal = try XCTUnwrap(ProcessInfo.processInfo.environment["SUWOP_AMAZON_PRIOR_JOURNAL"])
-        let prior = try Wire.decoder().decode(SavedLibrary.self, from: Data(contentsOf: URL(fileURLWithPath: journal)))
-        let upload = try XCTUnwrap(prior.amazonUploads.last)
+        let upload = try Wire.decoder().decode(
+            AmazonUploadRecord.self,
+            from: Data(contentsOf: URL(fileURLWithPath: journal))
+        )
         let connection = try await AmazonConnectionBootstrap.load(shell: shell, directory: directory)
         XCTAssertEqual(connection.scope, upload.scope)
         let driver = try AmazonLiveDriver(shell: shell, connection: connection, directory: directory)
@@ -27,13 +29,12 @@ import XCTest
         try await driver.run([
             "type": .string("refresh"), "permission": .bool(false), "now": .number(Date().timeIntervalSince1970),
         ])
-        let snapshot = try XCTUnwrap(driver.state.snapshots.first { $0.provider == .amazon })
-        XCTAssertEqual(snapshot.access, .full)
-        let nameMatches = snapshot.assets.filter { $0.name == upload.name }.count
-        let digestMatches = snapshot.assets.filter { $0.revision.lowercased().contains("|\(upload.md5.lowercased())|") }
-            .count
+        let counts = try driver.discovery(upload)
+        let nameMatches = counts.names
+        let digestMatches = counts.digests
+        XCTAssertEqual(counts.access, 0)
         let discovery: JSONValue = .object([
-            "catalogComplete": .bool(snapshot.access == .full), "catalogCount": .number(Double(snapshot.assets.count)),
+            "catalogComplete": .bool(counts.access == 0), "catalogCount": .number(Double(counts.total)),
             "nameMatches": .number(Double(nameMatches)), "digestMatches": .number(Double(digestMatches)),
             "writesAllowed": .bool(false),
         ])
@@ -97,10 +98,10 @@ import XCTest
             "type": .string("copyTo"), "keys": .from([driver.source.key]), "destination": .string("amazon"),
             "intent": .string("copy"), "id": .string(UUID().uuidString), "now": .number(Date().timeIntervalSince1970),
         ])
-        let receipt = try XCTUnwrap(driver.state.receipts.last)
+        let receipt = try XCTUnwrap(driver.receipt())
         XCTAssertEqual(receipt.phase, .copied)
         XCTAssertEqual(driver.posts, 1)
-        XCTAssertTrue(driver.state.amazonUploads.allSatisfy(\.verified))
+        XCTAssertTrue(try driver.upload().verified)
         XCTAssertEqual(receipt.signatures.first?.sha256, driver.hash.signature.sha256)
         let destination = try XCTUnwrap(receipt.destination.first?.key)
         try await driver.run([
@@ -114,7 +115,7 @@ import XCTest
                 "keys": .from([destination]),
                 "value": .bool(favorite),
             ])
-            let stored = driver.state.snapshots.flatMap(\.assets).first { $0.key == destination }
+            let stored = try await driver.runtime.query.assetRecord(.init(key: destination)).asset
             XCTAssertEqual(stored?.isFavorite, favorite)
         }
         let preview = try await shell.thumbnail(
@@ -137,7 +138,7 @@ import XCTest
     let scope = "synthetic-amazon-acceptance"
     let root: URL
     let original: URL
-    var state: SavedLibrary
+    let db: CatalogWitness
     var posts = 0
     var downloads = 0
     var patches = 0
@@ -145,7 +146,6 @@ import XCTest
 
     init(shell: AppleShell, connection: AmazonConnection, directory: String) throws {
         self.shell = shell
-        runtime = try RustRuntime()
         root = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(
             at: root,
@@ -171,22 +171,50 @@ import XCTest
             revision: "synthetic-fixture-v1",
             resources: [resource]
         )
-        state = SavedLibrary(
-            amazonConnection: connection,
-            amazonConnections: [connection],
-            appleScope: scope,
-            schemaVersion: 12,
-            snapshots: []
+        let catalogRoot = root.appendingPathComponent(UUID().uuidString)
+        runtime = try RustRuntime(root: catalogRoot)
+        db = CatalogWitness(root: catalogRoot)
+        let fixture = try FixtureCatalog(root: catalogRoot, appleScope: scope)
+        let json = try XCTUnwrap(String(data: Wire.encoder().encode(connection), encoding: .utf8))
+        let body = json.replacingOccurrences(
+            of: "'",
+            with: "''"
         )
-        let snapshot = LibrarySnapshot(
-            provider: .apple,
-            scope: scope,
-            assets: [source],
-            access: .full,
-            scannedAt: Date()
-        )
-        state.snapshots = [snapshot]
+        try fixture.execute("""
+        INSERT INTO connection VALUES(1,json_extract('\(body)','$.scope'),0,'\(body)');
+        INSERT INTO connection VALUES(4,'',1,'\(body)');
+        INSERT INTO kv(key,body) VALUES('connection.revision','null');
+        """)
         shell.ordinaryContent.configure(runtime: runtime)
+    }
+
+    struct Discovery {
+        let access: Int
+        let total: Int
+        let names: Int
+        let digests: Int
+    }
+
+    func discovery(_ upload: AmazonUploadRecord) throws -> Discovery {
+        let name = upload.name.replacingOccurrences(of: "'", with: "''")
+        let digest = upload.md5.lowercased().replacingOccurrences(of: "'", with: "''")
+        let sql = """
+        SELECT json_array(s.access,count(a.pk),total(a.name='\(name)'),total(instr(lower(a.revision),'|\(digest)|')>0))
+        FROM scope s LEFT JOIN asset a ON a.scope_id=s.id WHERE s.provider=2 GROUP BY s.id
+        """
+        let counts = try XCTUnwrap(db.first(sql, as: [Int].self))
+        return Discovery(access: counts[0], total: counts[1], names: counts[2], digests: counts[3])
+    }
+
+    func receipt() throws -> TransferReceipt? {
+        try db.first("SELECT body FROM receipt ORDER BY created_at DESC LIMIT 1", as: TransferReceipt.self)
+    }
+
+    func upload() throws -> AmazonUploadRecord {
+        try XCTUnwrap(db.first(
+            "SELECT body FROM journal WHERE family=5 ORDER BY ordinal DESC LIMIT 1",
+            as: AmazonUploadRecord.self
+        ))
     }
 
     func run(_ event: [String: JSONValue]) async throws {
@@ -200,11 +228,19 @@ import XCTest
                 requests += try await runtime.resolve(id: request.id, value: value, error: nil)
             } catch {
                 let failure: ShellFailure = error is CancellationError ? .cancelled :
-                    .failed(error.localizedDescription)
+                    .failed(error.userFacingMessage)
                 requests += try await runtime.resolve(id: request.id, value: nil, error: failure)
             }
         }
         let view = try await runtime.view()
+        if let row = try db.first(
+            "SELECT body FROM journal WHERE family=5 ORDER BY ordinal DESC LIMIT 1",
+            as: AmazonUploadRecord.self
+        ) {
+            let url = root.appendingPathComponent("journal.json")
+            try Wire.encoder().encode(row).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
         if let error = view.error {
             throw SuwopError(error)
         }
@@ -214,16 +250,7 @@ import XCTest
     private func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.kind?.appleShellRoute {
-        case .state(.readState): return try .from(state)
-        case .state(.persist):
-            state = try data.decode(SavedLibrary.self)
-            try Wire.encoder().encode(state).write(to: root.appendingPathComponent("journal.json"), options: .atomic)
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: root.appendingPathComponent("journal.json").path
-            )
-            return .null
-        case .photo(.appleScan): return try .from(LibrarySnapshot(
+        case .photo(.appleScanOpen): return try .from(LibrarySnapshot(
                 provider: .apple,
                 scope: scope,
                 assets: [source],
@@ -262,8 +289,7 @@ import XCTest
         guard writesAllowed, request.http.method == "POST" else {
             throw SuwopError("Read-only discovery rejected a write.")
         }
-        guard state.amazonUploads.contains(where: { !$0.verified }),
-              state.receipts.contains(where: { $0.phase == .copying })
+        guard try !upload().verified, try receipt()?.phase == .copying
         else { throw SuwopError("Refusing live upload without a persisted intent and receipt.") }
         posts += 1
         return try await shell.amazonUpload(data, context: context)
@@ -284,14 +310,14 @@ import XCTest
     }
 
     func report() throws {
-        let report: JSONValue = .object([
+        let report: JSONValue = try .object([
             "source": .string("synthetic fixture; PhotoKit export is substituted"),
             "nativeTransport": .bool(true), "japanAccount": .bool(true),
             "fixtureName": .string(original.lastPathComponent), "bytes": .number(Double(hash.signature.bytes)),
             "sha256": .string(hash.signature.sha256), "md5": .string(hash.md5),
             "uploadPosts": .number(Double(posts)), "originalDownloadRequests": .number(Double(downloads)),
             "favoritePatches": .number(Double(patches)), "nativePreviewDecode": .bool(true),
-            "verified": .bool(state.amazonUploads.allSatisfy(\.verified)),
+            "verified": .bool(upload().verified),
         ])
         try Wire.encoder().encode(report).write(to: root.appendingPathComponent("acceptance.json"), options: .atomic)
     }

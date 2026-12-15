@@ -20,6 +20,7 @@ final class SemanticSearchLifecycleTests: XCTestCase {
             measureMemory: { InteractiveSemanticHost.ampleMemory },
             image: { _ in throw SuwopError("No image expected") }
         )
+        search.library = fixture.library
         await search.restore()
         search.presentContentSearch(sceneID: "first", presented: true)
         XCTAssertTrue(search.busy)
@@ -77,6 +78,7 @@ final class SemanticSearchLifecycleTests: XCTestCase {
             image: { _ in throw SuwopError("No image expected") }
         )
         defer { finishFirst?.resume() }
+        search.library = fixture.library
         await search.restore()
         search.presentContentSearch(sceneID: "test", presented: true)
         try await settle { finishFirst != nil && search.preparingSearch }
@@ -120,6 +122,7 @@ final class SemanticSearchLifecycleTests: XCTestCase {
                 return patches
             }
         )
+        search.library = fixture.library
         await search.restore()
         search.presentContentSearch(sceneID: "test", presented: true)
         try await settle { !search.busy }
@@ -136,7 +139,7 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         XCTAssertEqual(search.hits.map(\.asset.assetID), ["one"])
         XCTAssertEqual(imageReads, 0)
 
-        try await addPendingPhoto(to: store)
+        try await addPendingPhoto(to: fixture.library)
         let existing = try await store.status().first
         let pending = try await store.pending(modelKey: fixture.key)
         XCTAssertEqual(pending.map(\.asset.key.assetID), ["two"])
@@ -170,21 +173,16 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         search.presentContentSearch(sceneID: "test", presented: false)
     }
 
-    @MainActor private func addPendingPhoto(to store: LocalStore) async throws {
-        guard case var .object(state) = try await store.read(),
-              case let .array(snapshots) = state["snapshots"],
-              case var .object(snapshot) = snapshots.first,
-              case var .array(assets) = snapshot["assets"],
-              case var .object(asset) = assets.first,
-              case var .object(key) = asset["key"]
-        else { throw SuwopError("Missing fixture photo") }
-        key["assetID"] = .string("two")
-        asset["key"] = .object(key)
-        asset["name"] = .string("two.jpg")
-        assets.append(.object(asset))
-        snapshot["assets"] = .array(assets)
-        state["snapshots"] = .array([.object(snapshot)])
-        try await store.persist(.object(state))
+    @MainActor private func addPendingPhoto(to library: LibraryModel) async throws {
+        let runtime = try XCTUnwrap(library.runtime)
+        let original = try await library.loadFixturePhoto()
+        var second = try XCTUnwrap(original.assets.first)
+        second.key.assetID = "two"
+        second.name = "two.jpg"
+        try await FixtureCatalog.scan(runtime, snapshot: LibrarySnapshot(
+            provider: .apple, scope: "test", assets: original.assets + [second], access: .full
+        ))
+        try await library.publish(runtime.snapshot())
     }
 
     @MainActor private final class MemoryFixture {
@@ -196,6 +194,7 @@ final class SemanticSearchLifecycleTests: XCTestCase {
     }
 
     private struct PublishedPhoto {
+        let library: LibraryModel
         let root: URL
         let store: LocalStore
         let key: String
@@ -204,14 +203,11 @@ final class SemanticSearchLifecycleTests: XCTestCase {
     @MainActor private func publishedPhoto() async throws -> PublishedPhoto {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try LocalStore(root: root)
-        try await store.persist(Wire.decoder().decode(
-            JSONValue.self,
-            from: Data(InteractiveSemanticHost.failedPhoto.utf8)
-        ))
+        let library = try await FixtureCatalog.sample(root: root)
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
         try await InteractiveSemanticHost.publishSampleVector(store: store, key: configured.modelKey)
         try await store.pauseInference(key: configured.modelKey)
-        return PublishedPhoto(root: root, store: store, key: configured.modelKey)
+        return PublishedPhoto(library: library, root: root, store: store, key: configured.modelKey)
     }
 
     @MainActor private func settle(_ condition: () -> Bool) async throws {

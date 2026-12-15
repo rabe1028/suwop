@@ -142,18 +142,22 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::BrowseAlbumCandidates { .. }
         | Event::ToggleGalleryPhoto { .. }
         | Event::SelectGalleryPhotos { .. }
+        | Event::ApplySelection { .. }
+        | Event::ChangeSelection { .. }
         | Event::ClearGallerySelection
         | Event::BrowseOrganizationPeople
         | Event::OrganizationPeopleFinished { .. }
         | Event::EndOrganizationBrowse
+        | Event::BrowseHistory { .. }
         | Event::BrowseOrganization { .. }
         | Event::Browse { .. }
         | Event::AppleChanged
+        | Event::AppleHistoryChanged
         | Event::PrivateMediaKeyCaptured { .. }
         | Event::ImmichVisibilityPrepared { .. }
         | Event::ImmichVisibilityFinished { .. }
         | Event::FetchProgress { .. }
-        | Event::AppleScanPreview { .. }
+        | Event::AppleScanProgress { .. }
         | Event::Progress { .. }
         | Event::Finished { .. } => "操作を確認中…",
     }

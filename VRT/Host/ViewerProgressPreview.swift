@@ -21,9 +21,6 @@ enum ViewerProgressPreview: String, CaseIterable {
 
     @MainActor func makeView() throws -> some View {
         let model = try SnapshotLibraryFixture.model()
-        guard let key = model.photos.first?.assets.first?.key else {
-            throw SuwopError("Viewer progress fixture has no photo")
-        }
         try phase.publish(to: model, revision: 10001)
         guard model.isBusy else {
             throw SuwopError("Viewer progress fixture did not enter the busy state")
@@ -31,8 +28,26 @@ enum ViewerProgressPreview: String, CaseIterable {
         guard UIImage(systemName: StillProgressStyle.symbol) != nil else {
             throw SuwopError("Viewer progress indicator image is unavailable")
         }
-        return PhotoViewer(model: model, key: key)
+        return ProcessingViewer(model: model)
             .progressViewStyle(StillProgressStyle())
+    }
+}
+
+private struct ProcessingViewer: View {
+    @ObservedObject var model: LibraryModel
+    @State private var key: AssetKey?
+
+    var body: some View {
+        Group {
+            if let key {
+                PhotoViewer(model: model, key: key)
+            } else {
+                ProgressView()
+            }
+        }.task {
+            do { key = try await model.fixtureTile().preview.key } catch { model.errorMessage = error.userFacingMessage
+            }
+        }
     }
 }
 

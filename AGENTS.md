@@ -1,7 +1,13 @@
 # Suwop development
 
 - Use Rust + Crux for core behavior: catalog identity, presence, transfer state,
-  deletion eligibility, metadata policy, persistence migration and Immich API.
+  deletion eligibility, metadata policy, recovery and Immich API.
+- Keep catalog SQL and transactions in `suwop-catalog`. Analysis workers in
+  `suwop-local-store` write only analysis tables. Use scoped reads and bounded
+  pages across the bridge. Keep PhotoKit fetch results inside an open scan.
+- Development builds recreate older catalog epochs and refuse newer epochs.
+  Use disposable roots for verification. Keep `apple-history` opt-in until
+  the device evidence in #267 covers hide, unhide, deletion and limited access.
 - Swift owns SwiftUI, presentation and thin Apple/native I/O adapters. It executes
   Rust effects; it must not reproduce domain decisions or assemble Immich routes.
 - Generate Swift DTOs with `make generate-types`. Do not edit generated DTOs.

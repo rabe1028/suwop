@@ -13,9 +13,12 @@ pub mod immich;
 pub mod inference;
 pub mod media;
 pub mod metadata;
+#[cfg(any(test, feature = "test-support"))]
 pub mod presentation;
 pub mod privacy;
 pub mod protection;
+pub mod query;
+pub mod session;
 pub mod sharing;
 pub mod staged_image;
 pub mod tokenizer;
@@ -49,3 +52,8 @@ pub mod organization;
 
 pub mod gallery_selection;
 pub mod organization_people;
+
+pub mod journal_records;
+mod journal_store;
+#[cfg(feature = "test-support")]
+pub mod synthetic;

@@ -4,43 +4,23 @@ use suwop_core::protection::ProtectionScenePhase;
 use suwop_core::staged_image::{StagedImageAuthorityKind, StagedImageReleaseScope};
 pub(super) struct RecoveryShell<'a> {
     agent: &'a ureq::Agent,
-    directory: &'a Path,
+    pub journal: crate::LiveJournal,
     endpoint: &'a str,
     pub trace: Vec<String>,
     pub inspect_only: Option<String>,
 }
 impl<'a> RecoveryShell<'a> {
-    pub fn new(
-        agent: &'a ureq::Agent,
-        directory: &'a Path,
-        session: &'a Session,
-        raw: &Value,
-    ) -> Result<Self, String> {
-        let host = Self {
+    pub fn new(agent: &'a ureq::Agent, session: &'a Session, journal: crate::LiveJournal) -> Self {
+        Self {
             agent,
-            directory,
+            journal,
             endpoint: &session.endpoint,
             trace: vec![],
             inspect_only: None,
-        };
-        host.save(raw)?;
-        Ok(host)
-    }
-    pub fn save(&self, value: &Value) -> Result<(), String> {
-        let temporary = self.directory.join("journal.tmp");
-        std::fs::write(
-            &temporary,
-            serde_json::to_vec(value).map_err(|_| "journal encode")?,
-        )
-        .map_err(|_| "journal write")?;
-        std::fs::rename(temporary, self.directory.join("journal.json"))
-            .map_err(|_| "journal rename".into())
+        }
     }
     pub fn raw(&self) -> Result<Value, String> {
-        serde_json::from_slice(
-            &std::fs::read(self.directory.join("journal.json")).map_err(|_| "journal read")?,
-        )
-        .map_err(|_| "raw journal decode".into())
+        self.journal.raw()
     }
     pub fn operation(&self) -> Result<Value, String> {
         let raw = self.raw()?;
@@ -57,17 +37,12 @@ impl<'a> RecoveryShell<'a> {
         assert!(self.inspect_only.is_some());
         assert_eq!(
             self.trace,
-            [
-                "GET auth/status",
-                "GET selected-detail",
-                "GET auth/status",
-                "persist"
-            ]
+            ["GET auth/status", "GET selected-detail", "GET auth/status"]
         );
     }
     pub fn authenticate(
         &mut self,
-        core: &Core<Suwop>,
+        core: &Core<TestApp>,
         email: &str,
         grant: &str,
     ) -> Result<(), String> {
@@ -86,10 +61,14 @@ impl<'a> RecoveryShell<'a> {
         );
         Ok(())
     }
-    pub fn run(&mut self, core: &Core<Suwop>, event: Event) -> Result<(), String> {
+    pub fn run(&mut self, core: &Core<TestApp>, event: Event) -> Result<(), String> {
+        let commits = self.journal.commits();
         let mut effects = core.process_event(event);
         while !effects.is_empty() {
             let Effect::Io(mut request) = effects.remove(0);
+            if self.inspect_only.is_some() && matches!(request.operation, ShellOperation::Http(_)) {
+                assert_eq!(self.journal.commits(), commits);
+            }
             let response = self.respond(&request.operation)?;
             effects.extend(
                 core.resolve(&mut request, live_response(Ok(response)))
@@ -105,15 +84,6 @@ impl<'a> RecoveryShell<'a> {
     fn respond(&mut self, operation: &ShellOperation) -> Result<Value, String> {
         match operation {
             ShellOperation::Http(request) => self.http(request),
-            ShellOperation::ReadState => {
-                self.trace.push("readState".into());
-                self.raw()
-            }
-            ShellOperation::Persist(raw) => {
-                self.trace.push("persist".into());
-                self.save(&serde_json::to_value(raw).map_err(|_| "persist encode")?)?;
-                Ok(Value::Null)
-            }
             ShellOperation::ReleaseStagedImage {
                 authority: StagedImageAuthorityKind::ImmichLocked,
                 ..

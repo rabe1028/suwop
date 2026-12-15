@@ -1,0 +1,168 @@
+use super::{
+    AssetKey, GalleryDestinationKey, Provider, ReadTx, Result, SessionSnapshot, StoredAsset, masks,
+};
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySummary {}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryInfo {
+    pub apple_access: ScanAccess,
+    pub destinations: Vec<crate::browser::GalleryDestination>,
+    pub pending_apple_count: u32,
+    pub scopes: Vec<ScopeCount>,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeCount {
+    pub key: GalleryDestinationKey,
+    pub count: u32,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AssetRecord {
+    pub key: AssetKey,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AssetReply {
+    pub asset: Option<StoredAsset>,
+    pub visibility_action: Option<crate::immich_visibility::ImmichVisibilityActionHint>,
+    pub live_candidate: bool,
+    pub archive_action: Option<crate::immich_archive::ImmichArchiveActionHint>,
+}
+use crate::{
+    domain::{LibrarySnapshot, ScanAccess},
+    privacy::PublishedLibrary,
+};
+pub(super) fn roster(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<PublishedLibrary> {
+    let state = tx.connections::<crate::workflow::roster::Roster>()?;
+    let (current, full) = masks(tx, s)?;
+    let snapshots = tx
+        .scope_headers()?
+        .into_iter()
+        .map(|r| {
+            let bit = 1 << r.bit;
+            let access = if full & bit != 0 {
+                ScanAccess::Full
+            } else if current & bit != 0 {
+                ScanAccess::Limited
+            } else {
+                ScanAccess::Unavailable
+            };
+            LibrarySnapshot {
+                provider: r.provider,
+                scope: r.name,
+                access,
+                scanned_at: r.date,
+                assets: vec![],
+            }
+        })
+        .collect();
+    Ok(PublishedLibrary {
+        apple_scope: tx
+            .kv::<String>("apple.scope")?
+            .map_or_else(String::new, |v| v.value),
+        snapshots,
+        connection: state.connection,
+        immich_connections: state.immich_connections,
+        amazon_connections: state.amazon_connections,
+        connection_names: state.connection_names,
+        ..Default::default()
+    })
+}
+impl LibrarySummary {
+    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<LibraryInfo> {
+        let mut library = roster(tx, s)?;
+        let apple_access = library
+            .snapshots
+            .iter()
+            .find(|r| r.provider == Provider::Apple && r.scope == library.apple_scope)
+            .map_or(ScanAccess::Unavailable, |r| r.access);
+        let mut pending_apple_count = 0;
+        let scopes = tx
+            .scope_rows(s.apple_ok)?
+            .into_iter()
+            .map(|r| {
+                if matches!(r.provider, Provider::Apple | Provider::Amazon) {
+                    pending_apple_count += r.pending;
+                }
+                if r.count > 0
+                    && let Some(scope) = library
+                        .snapshots
+                        .iter_mut()
+                        .find(|a| a.provider == r.provider && a.scope == r.name)
+                    && scope.access == ScanAccess::Unavailable
+                {
+                    scope.access = ScanAccess::Limited;
+                }
+                ScopeCount {
+                    key: GalleryDestinationKey {
+                        provider: r.provider,
+                        scope: r.name,
+                    },
+                    count: r.count,
+                }
+            })
+            .collect();
+        Ok(LibraryInfo {
+            apple_access,
+            destinations: crate::browser::gallery_destinations(&library),
+            pending_apple_count,
+            scopes,
+        })
+    }
+}
+impl AssetRecord {
+    pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<AssetReply> {
+        use crate::immich_visibility;
+        let asset = if tx.visible_id(&self.key, s.apple_ok)?.is_some() {
+            tx.asset(&self.key)?
+        } else {
+            None
+        };
+        let current = s
+            .immich
+            .as_ref()
+            .filter(|(scope, _)| scope == &self.key.scope);
+        let remote = asset.as_ref().filter(|a| {
+            a.key.provider == Provider::Immich
+                && s.roster.iter().any(|(p, scope, access)| {
+                    *p == Provider::Immich
+                        && scope == &a.key.scope
+                        && *access != ScanAccess::Unavailable
+                })
+        });
+        let visibility_action = remote.map(|a| {
+            let mut hint = immich_visibility::hint(a, false);
+            if let Some(availability) = s.gate.visibility.filter(|_| current.is_some()) {
+                immich_visibility::gate_write_hint(&mut hint, availability);
+            } else {
+                immich_visibility::unavailable_write_hint(&mut hint);
+            }
+            hint
+        });
+        let archive_action = remote
+            .filter(|_| current.is_some())
+            .map(|a| crate::immich_archive::archive_hint(a, s.gate.archive_available));
+        let live_candidate = s.gate.live_available
+            && current.is_some()
+            && remote.is_some_and(|a| {
+                crate::immich::valid_id(&a.key.asset_id).is_ok()
+                    && a.resources
+                        .iter()
+                        .any(|r| r.role == crate::domain::ResourceRole::LiveVideo)
+            });
+        Ok(AssetReply {
+            asset,
+            visibility_action,
+            live_candidate,
+            archive_action,
+        })
+    }
+}

@@ -2,7 +2,7 @@ use super::common;
 use crux_core::Core;
 use serde_json::{Value, json};
 use suwop_core::{
-    app::{Effect, Event, Model, SavedLibrary, ShellOperation, ShellResponse, Suwop},
+    app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
         AssetKey, FileSignature, LibrarySnapshot, PhotoResource, Provider, ResourceRole,
         ScanAccess, StoredAsset,
@@ -68,8 +68,8 @@ fn facts() -> CurrentImageFacts {
         frames: 1,
     }
 }
-fn state(asset: StoredAsset) -> SavedLibrary {
-    SavedLibrary {
+fn state(asset: StoredAsset) -> CatalogFixture {
+    CatalogFixture {
         schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
         apple_scope: "apple".into(),
         snapshots: vec![LibrarySnapshot {
@@ -79,18 +79,20 @@ fn state(asset: StoredAsset) -> SavedLibrary {
             assets: vec![asset],
             scanned_at: Some(10.0),
         }],
-        ..SavedLibrary::default()
+        ..CatalogFixture::default()
     }
 }
 // Compare the public projection with the same projection before sharing. The
 // canonical schema also stores private membership, which is never published.
 fn published_state(asset: StoredAsset) -> Result<Value, String> {
-    let core = Core::new_with(
-        Suwop,
-        Model {
-            ready: true,
+    let core = super::common::seeded_core(
+        TestApp,
+        TestLibrary {
             state: state(asset),
-            ..Model::default()
+            model: suwop_core::app::Model {
+                ready: true,
+                ..suwop_core::app::Model::default()
+            },
         },
     );
     serde_json::to_value(core.view().state).map_err(|e| e.to_string())
@@ -313,14 +315,16 @@ impl Shell {
         })
         .map_err(|e| e.to_string())
     }
-    fn run(&mut self, remote: bool) -> Result<Core<Suwop>, String> {
-        let core = Core::new_with(
-            Suwop,
-            Model {
-                ready: true,
+    fn run(&mut self, remote: bool) -> Result<Core<TestApp>, String> {
+        let core = super::common::seeded_core(
+            TestApp,
+            TestLibrary {
                 state: state(self.asset.clone()),
-                session: remote.then(session),
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    ready: true,
+                    session: remote.then(session),
+                    ..suwop_core::app::Model::default()
+                },
             },
         );
         let mut effects = core.process_event(Event::ShareCurrentImage {
@@ -529,12 +533,14 @@ fn batch_current_share_is_atomic_and_separates_equal_filenames() -> Result<(), S
         let keys = vec![first.key.clone(), second.key.clone()];
         let mut saved = state(first.clone());
         saved.snapshots[0].assets.push(second);
-        let core = Core::new_with(
-            Suwop,
-            Model {
-                ready: true,
+        let core = super::common::seeded_core(
+            TestApp,
+            TestLibrary {
                 state: saved,
-                ..Model::default()
+                model: suwop_core::app::Model {
+                    ready: true,
+                    ..suwop_core::app::Model::default()
+                },
             },
         );
         let mut effects = core.process_event(Event::ShareCurrentImages {

@@ -10,7 +10,9 @@ import SuwopShell
     let playback = ImmichLockedVideoPlayer()
     let server: ImmichVisibilityFixtureServer
     let transport: PrivateVideoHTTPServer
-    private var saved = SavedLibrary(appleScope: "mac-private-video-fixture", schemaVersion: 12)
+    private let appleScope = "mac-private-video-fixture"
+    private let root = FixtureCatalog.directory()
+    private(set) var catalog: FixtureCatalog?
     private var projection: ImmichLockedView?
     private var timers: [UUID: Task<Void, Never>] = [:]
     private(set) var effectTypes: [String] = []
@@ -24,7 +26,7 @@ import SuwopShell
     }
 
     init(mediaExtension: String = "mp4", responseContentType: String? = "video/mp4") throws {
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: root)
         leaseRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
             "suwop-private-video-mac-\(UUID().uuidString).noindex", isDirectory: true
         )
@@ -50,15 +52,15 @@ import SuwopShell
     func start() async throws {
         try await transport.start()
         guard let endpoint = transport.endpoint else { throw SuwopError("Missing Mac fixture endpoint") }
-        saved.connection = ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "mac-private-video-key")
-        saved.immichConnections = [
-            ImmichConnection(
+        let settings = ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "mac-private-video-key")
+        catalog = try FixtureCatalog(
+            root: root, appleScope: appleScope, connection: settings,
+            immichConnections: [ImmichConnection(
                 scope: "\(endpoint)#\(ImmichLockedFixtureData.ownerID)",
-                settings: ConnectionSettings(address: endpoint, allowHTTP: true, credentialID: "mac-private-video-key"),
-                version: Version(major: 2, minor: 0, patch: 0)
-            ),
-        ]
-        try await send(["type": .string("initialize"), "scope": .string(saved.appleScope)])
+                settings: settings, version: Version(major: 2, minor: 0, patch: 0)
+            )]
+        )
+        try await send(["type": .string("initialize"), "scope": .string(appleScope)])
         try await send([
             "type": .string("refresh"), "permission": .bool(false),
             "now": .number(Date().timeIntervalSince1970),
@@ -73,13 +75,17 @@ import SuwopShell
             "requestID": .string(UUID().uuidString), "email": .string(ImmichLockedFixtureData.email),
             "password": .string(ImmichLockedFixtureData.password), "pinCode": .string(ImmichLockedFixtureData.pin),
         ])
-        guard projection?.state == .open, projection?.entries?.first?.canPlayVideo == true else {
+        guard let projection, projection.state == .open,
+              try await runtime.lockedPage(projection)?.entries.first?.canPlayVideo == true
+        else {
             throw SuwopError("Rust did not authorize the selected Mac VIDEO")
         }
     }
 
     func acquire() async throws -> ImmichLockedVideoAccess {
-        guard let grant = projection?.grantID, let entry = projection?.entries?.first else {
+        guard let current = projection, let grant = current.grantID,
+              let entry = try await runtime.lockedPage(current)?.entries.first
+        else {
             throw CancellationError()
         }
         let request = UUID().uuidString
@@ -160,10 +166,6 @@ import SuwopShell
             return try await ImmichLockedVideoEffects.execute(effect, access: manager, receivedAt: operation.receipt)
         }
         switch operation.type {
-        case "readState": return try .from(saved)
-        case "persist":
-            saved = try data.decode(SavedLibrary.self)
-            return .null
         case "readCredential": return .string(ImmichLockedFixtureData.ordinaryAPIKey)
         case "http":
             var request = try data.decode(HttpRequest.self)
@@ -172,8 +174,8 @@ import SuwopShell
             }
             request.url = ImmichLockedFixtureData.endpoint + request.url.dropFirst(endpoint.count)
             return try .from(server.execute(request))
-        case "appleScan": return try .from(LibrarySnapshot(
-                provider: .apple, scope: saved.appleScope, assets: [], access: .full
+        case "appleScanOpen": return try .from(LibrarySnapshot(
+                provider: .apple, scope: appleScope, assets: [], access: .full
             ))
         case "scheduleImmichLockedExpiry", "scheduleImmichLockedCheck":
             try schedule(data, expiry: operation.type == "scheduleImmichLockedExpiry", receivedAt: operation.receipt)

@@ -166,9 +166,14 @@ final class ImmichVisibilityScreensTests: XCTestCase {
         let list = try XCTUnwrap(collectionView(in: controller.view))
         let (last, finalItem) = try XCTUnwrap(historyBounds(in: list))
         let record = IndexPath(item: max(0, last.item - 1), section: last.section)
-        // Realize the lazy self-sizing record before deriving an offset from contentSize estimates.
-        list.scrollToItem(at: record, at: .top, animated: false)
+        // At normal size, start at the bottom to avoid overshooting the final
+        // anchor and reversing the navigation bar's scroll-edge transition.
+        // The taller AX3 record needs its top realized for self-sizing.
+        list.scrollToItem(at: record, at: largeText ? .top : .bottom, animated: false)
         controller.view.layoutIfNeeded()
+        try await mount.wait(for: controller) {
+            list.indexPathsForVisibleItems.contains(record)
+        }
         let framing = largeText ? list.bounds.height * 0.2 : 0
         // Frame the history exactly as when it was the last section: its last row plus the
         // list's own trailing gap after its final row sit at the viewport bottom.

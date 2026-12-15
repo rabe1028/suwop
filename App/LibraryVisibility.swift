@@ -10,21 +10,30 @@ extension LibraryModel {
     func hideOnApple(_ keys: [AssetKey], presentHistory: (@MainActor () -> Void)? = nil) {
         let id = UUID().uuidString
         do {
-            try send([
+            let event: [String: JSONValue] = try [
                 "type": .string("hideApple"),
                 "keys": .from(keys),
                 "id": .string(id),
-            ]) { [weak self] success in
-                self?.refreshAfterAppleVisibility()
-                if !success || self?.appleVisibilityOperations.first(where: { $0.id == id })?.outcome == .unknown {
-                    if let presentHistory {
-                        presentHistory()
-                    } else {
-                        self?.showAppleVisibility = true
-                    }
+            ]
+            sendHide(event, id: id, presentHistory: presentHistory)
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func sendHide(_ event: [String: JSONValue], id: String, presentHistory: (@MainActor () -> Void)? = nil) {
+        send(event) { [weak self] success in
+            self?.refreshAfterAppleVisibility()
+            Task { [weak self] in
+                guard let self else { return }
+                await readHistory(.appleVisibility)
+                guard !success || appleVisibilityOperations.first(where: { $0.id == id })?.outcome == .unknown
+                else { return }
+                if let presentHistory {
+                    presentHistory()
+                } else {
+                    showAppleVisibility = true
                 }
             }
-        } catch { errorMessage = error.userFacingMessage }
+        }
     }
 
     func inspectAppleVisibility(_ operation: AppleVisibilitySummary) {

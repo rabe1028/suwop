@@ -25,11 +25,11 @@ private func reversionConfirmation(_ abi: EditingABI) throws -> (EffectRequest, 
     let abi = try EditingABI()
     let (confirmation, asset) = try reversionConfirmation(abi)
     #expect(try abi.resolve(confirmation, value: .bool(false)).isEmpty)
-    let view = try abi.bridge.call(2).decode(ViewModel.self)
+    let view = try abi.bridge.call(2).decode(ShellView.self)
     #expect(!view.busy && view.error == nil)
-    #expect(view.state.snapshots.first?.assets.first?.revision == asset.revision)
-    #expect(view.state.snapshots.first?.access == .full)
-    #expect(view.state.receipts.isEmpty)
+    #expect(try abi.bridge.query.singleDetail().members.first?.revision == asset.revision)
+    #expect(try abi.bridge.query.singleDetail().operationKeys == [asset.key])
+    #expect(try !abi.bridge.query.hasReceipts())
 }
 
 @Test func verifiedReversionReadsBackImmutableOriginalsAndKeepsMetadataAcrossABI() throws {
@@ -52,16 +52,14 @@ private func reversionConfirmation(_ abi: EditingABI) throws -> (EffectRequest, 
         facts: AppleReversionFacts(asset: saved, canEdit: true, hasAdjustments: false),
         originals: editingBundle(saved, directory: resultFolder)
     )
-    let persist = try abi.next(revert, value: .from(result), type: "persist")
-    let state = try #require(persist.effect["Io"]?.data).decode(SavedLibrary.self)
-    let recorded = try #require(state.snapshots.first?.assets.first)
+    let cleanup = try abi.next(revert, value: .from(result), type: "cleanup")
+    let recorded = try #require(try abi.bridge.query.ordinaryAsset(asset.key))
     #expect(recorded.key == asset.key && recorded.revision == "original again")
     #expect(recorded.capturedAt == asset.capturedAt && recorded.isFavorite == asset.isFavorite)
     #expect(recorded.latitude == asset.latitude && recorded.longitude == asset.longitude)
-    let cleanup = try abi.next(persist, value: .null, type: "cleanup")
     #expect(cleanup.effect["Io"]?.data?["path"].string == "/tmp/reversion-abi")
     #expect(try abi.resolve(cleanup, value: .null).isEmpty)
-    let view = try abi.bridge.call(2).decode(ViewModel.self)
-    #expect(!view.busy && view.error == nil && view.state.receipts.isEmpty)
-    #expect(view.previewSources.values.first == asset.key)
+    let view = try abi.bridge.call(2).decode(ShellView.self)
+    #expect(try !view.busy && view.error == nil && !abi.bridge.query.hasReceipts())
+    #expect(try abi.bridge.query.singleDetail().previewChoices.first(where: \.selected)?.key == asset.key)
 }

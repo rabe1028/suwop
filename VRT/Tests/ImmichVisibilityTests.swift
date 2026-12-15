@@ -25,9 +25,11 @@ final class ImmichVisibilityTests: XCTestCase {
             XCTAssertEqual(prompt.to, .locked)
             XCTAssertTrue(prompt.removesAllAlbumMembership)
             XCTAssertTrue(prompt.noAutomaticAlbumRestore)
-            let locked = try await fixture.runtime.view()
-            XCTAssertFalse(locked.ordinaryContentKeys
-                .contains(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)))
+            do {
+                let permitted = try await model
+                    .ordinaryAccess(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID))
+                XCTAssertFalse(permitted)
+            }
             model.immichLocked.close()
             try await fixture.settle { model.immichLocked.projection?.remoteLockConfirmed == true }
             try await fixture.open()
@@ -42,10 +44,12 @@ final class ImmichVisibilityTests: XCTestCase {
             XCTAssertTrue(fixture.confirmations.last?.noAutomaticAlbumRestore == true)
             XCTAssertFalse(fixture.confirmations.last?.removesAllAlbumMembership == true)
             model.refresh()
-            try await fixture.settle { !model.isBusy && !model.photos.isEmpty }
-            let refreshed = try await fixture.runtime.view()
-            XCTAssertTrue(refreshed.ordinaryContentKeys
-                .contains(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)))
+            try await fixture.settle { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
+            do {
+                let permitted = try await model
+                    .ordinaryAccess(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID))
+                XCTAssertTrue(permitted)
+            }
             XCTAssertEqual(fixture.deviceAuthCalls, 0)
         }
     }
@@ -68,18 +72,21 @@ final class ImmichVisibilityTests: XCTestCase {
             XCTAssertEqual(fixture.writes, 0)
             let after = try await fixture.runtime.view()
             if cancelled {
-                XCTAssertTrue(after.ordinaryContentKeys
-                    .contains(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)))
+                do {
+                    let permitted = try await model
+                        .ordinaryAccess(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID))
+                    XCTAssertTrue(permitted)
+                }
                 XCTAssertFalse(after.immichVisibilityView.persistenceUncertain)
             } else {
-                // start() completed a persisted refresh before resetting the
-                // write counter. The actual disk readback proves this intent
-                // was not written, even across the native numeric roundtrip.
-                try assertC2KnownBeforeReadback(fixture)
+                XCTAssertEqual(try fixture.journal.contents(), fixture.beforeIntent)
                 XCTAssertFalse(after.immichVisibilityView.persistenceUncertain)
                 XCTAssertTrue(after.canTransfer)
-                XCTAssertTrue(after.ordinaryContentKeys
-                    .contains(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID)))
+                do {
+                    let permitted = try await model
+                        .ordinaryAccess(ImmichLockedFixtureData.key(ImmichVisibilityFixtureData.sourceID))
+                    XCTAssertTrue(permitted)
+                }
             }
         }
     }
@@ -182,7 +189,7 @@ final class ImmichVisibilityTests: XCTestCase {
             !model.immichLocked.visibility.busy && fixture.journal.immichVisibilityOperations.count == 2
         }
         model.refresh()
-        try await fixture.settle { !model.isBusy && !model.photos.isEmpty }
+        try await fixture.settle { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         let recordID = try XCTUnwrap(fixture.journal.immichVisibilityOperations.first?.id)
         fixture.shell.protectedAccess.authentication.makeEvaluation = {
             .init(start: { _, reply in

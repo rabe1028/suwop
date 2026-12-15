@@ -23,7 +23,7 @@ public final class LocalStore: Sendable {
         #if os(iOS) && !targetEnvironment(simulator)
             // The catalog and new SQLite sidecars inherit this class before Rust opens the database.
             try setCatalogProtection(at: root, mayBeAbsent: false)
-            for name in ["catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm", "library-v1.json"] {
+            for name in ["catalog.sqlite3", "catalog.sqlite3-wal", "catalog.sqlite3-shm"] {
                 try setCatalogProtection(at: root.appendingPathComponent(name), mayBeAbsent: true)
             }
         #endif
@@ -61,23 +61,6 @@ public final class LocalStore: Sendable {
             }
         }
     #endif
-
-    public func read() async throws -> JSONValue {
-        try await call(.object(["type": .string("read")]))
-    }
-
-    public func persist(_ state: JSONValue) async throws {
-        _ = try await call(.object(["type": .string("persist"), "state": state]))
-    }
-
-    public func readVersioned() async throws -> JSONValue {
-        try await call(.object(["type": .string("readVersioned")]))
-    }
-
-    public func persistIfCurrent(revision: String, state: JSONValue) async throws -> Bool {
-        try await call(.object(["type": .string("persistIfCurrent"), "revision": .string(revision), "state": state]))
-            .decode(Bool.self)
-    }
 
     public func register(model: AnalysisModel, budget: AnalysisBudget) async throws -> String {
         try await call(.object([

@@ -8,11 +8,11 @@ struct TrashView: View {
     @State private var selected: Set<AssetKey> = []
 
     private var items: [TrashItem] {
-        model.trashSnapshot?.items ?? []
+        model.trashRows.map(\.item)
     }
 
     private var canRestore: Bool {
-        model.trashSnapshot?.verified == true && !model.isBusy
+        model.trashCounts?.verified != nil && !model.isBusy
     }
 
     var body: some View {
@@ -23,7 +23,14 @@ struct TrashView: View {
                     Text("保持期間が過ぎるとサーバーで削除されます。保持期間は Immich の設定に従います。")
                 }.font(.caption).foregroundStyle(.secondary)
                 pendingOperations
-                if model.trashSnapshot?.verified != true {
+                HistoryNavigation(model: model, family: .trash)
+                if model.history.trashAfter != nil {
+                    Button("最初の写真に戻る") { Task { await model.readTrash() } }
+                }
+                if let next = model.history.trashWindow.next {
+                    Button("次の写真") { Task { await model.readTrash(after: next) } }
+                }
+                if model.trashCounts?.verified == nil {
                     Section {
                         Text("保存先に接続して一覧を確認してください。キャッシュの表示だけでは復元できません。")
                             .font(.callout)
@@ -35,7 +42,7 @@ struct TrashView: View {
                 }
                 Section("削除された写真・ビデオ") {
                     if items.isEmpty {
-                        Text(model.trashSnapshot?.verified == true ? "最近削除した項目はありません。" : "一覧は未確認です。")
+                        Text(model.trashCounts?.verified != nil ? "最近削除した項目はありません。" : "一覧は未確認です。")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(items, id: \.identity.key) { item in row(item) }
@@ -55,6 +62,10 @@ struct TrashView: View {
                     Text(error).foregroundStyle(.red).font(.callout)
                 }
             }
+            .task(id: model.catalogSeq) {
+                await model.readHistory(.trash)
+            }
+            .task(id: model.catalogSeq) { await model.readTrash() }
             .navigationTitle("最近削除した項目")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }

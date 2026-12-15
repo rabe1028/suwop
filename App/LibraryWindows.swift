@@ -1,0 +1,179 @@
+import Foundation
+import SuwopShell
+
+struct LibraryHistory {
+    struct Page {
+        let after: Int64?
+        let window: JournalWindow
+    }
+
+    var pages: [HistoryFamily: Page] = [:]
+    var trashWindow = TrashWindow()
+    var trashAfter: Int64?
+    var trashCounts: TrashCounts?
+
+    subscript(family: HistoryFamily) -> [JournalEntry]? {
+        pages[family]?.window.rows
+    }
+}
+
+extension LibraryModel {
+    var trashRows: [TrashRow] {
+        history.trashWindow.rows
+    }
+
+    var trashCounts: TrashCounts? {
+        history.trashCounts
+    }
+
+    func resetWindows() {
+        refreshReads?.cancel()
+        gallery?.close()
+        gallery = nil
+        galleryRequest = nil
+        registry = WindowRegistry()
+        query = nil
+        catalogSeq = -1
+        selection = SelectionCounts(assets: 0, photos: 0)
+        libraryInfo = nil
+        albums = []
+        detail = nil
+        receipts = []
+        transferTargets = []
+        history = LibraryHistory()
+        historyRequests = [:]
+        trashRequest = nil
+    }
+
+    func updateWindows(_ snapshot: RuntimeSnapshot) {
+        guard let reader = snapshot.query else { return }
+        if query !== reader {
+            resetWindows()
+            query = reader
+        }
+        let changed = catalogSeq != snapshot.catalogSeq
+        catalogSeq = snapshot.catalogSeq
+        registry.changed(snapshot.catalogSeq)
+        if changed {
+            shell?.catalogChanged?()
+        }
+        openGallery(grouping)
+        refreshReads?.cancel()
+        // A newly published failure belongs to the new access state. Only
+        // redact a diagnostic retained from before this publication.
+        let previousDiagnostic = errorMessage
+        refreshReads = Task {
+            do {
+                if let gallery, changed {
+                    await gallery.refresh(sinceLayoutBelow: snapshot.catalogSeq)
+                }
+                let counts = try await reader.selectionSummary()
+                try Task.checkCancellation()
+                selection = counts
+                let summary = try await reader.librarySummary()
+                try Task.checkCancellation()
+                let lostAccess = libraryInfo.map {
+                    $0.appleAccess != .unavailable && $0.appleAccess != summary.appleAccess
+                } ?? false
+                if lostAccess, let previousDiagnostic, errorMessage == previousDiagnostic {
+                    redactErrorAfterAccessChange()
+                }
+                libraryInfo = summary
+                let targets = try await reader.transferTargets()
+                try Task.checkCancellation()
+                transferTargets = targets
+            } catch {
+                if !Task.isCancelled {
+                    errorMessage = error.userFacingMessage
+                }
+            }
+        }
+    }
+
+    func makeWindow(_ request: GalleryLayout, reader: LibraryQuery) -> PhotoWindow {
+        let window = PhotoWindow(
+            query: reader,
+            request: request,
+            preloadFirstRow: false,
+            precache: { [weak self] refs, start in
+                self?.precache(refs, start: start)
+            },
+            measured: { milliseconds in
+                let seconds = milliseconds / 1000
+                let start = ProcessInfo.processInfo.systemUptime - seconds
+                PerformanceTrace.measured(.galleryPage, start: start, duration: seconds)
+            }
+        )
+        registry.register(window)
+        return window
+    }
+
+    func openGallery(_ grouping: Grouping) {
+        self.grouping = grouping
+        guard let query, let spec = view?.browser else { return }
+        let request = GalleryLayout(grouping: grouping, spec: spec)
+        let previous = galleryRequest.flatMap { try? Wire.encoder().encode($0) }
+        if let previous, previous == (try? Wire.encoder().encode(request)) {
+            return
+        }
+        gallery?.close()
+        galleryRequest = request
+        let window = makeWindow(request, reader: query)
+        gallery = window
+        Task { await window.reload() }
+    }
+
+    func readAlbums(after: AlbumCursor? = nil) async {
+        guard let query else { return }
+        do {
+            let rows = try await query.albums(.init(after: after, limit: 100))
+            try Task.checkCancellation()
+            if self.query === query {
+                albums = rows
+            }
+        } catch {
+            if !Task.isCancelled {
+                errorMessage = error.userFacingMessage
+            }
+        }
+    }
+
+    func readHistory(_ family: HistoryFamily, after: Int64? = nil) async {
+        guard let query else { return }
+        let token = UUID()
+        historyRequests[family] = token
+        do {
+            let page = try await query.journalWindow(.init(after: after, family: family, limit: 25))
+            try Task.checkCancellation()
+            if self.query === query, historyRequests[family] == token {
+                history.pages[family] = .init(after: after, window: page)
+            }
+        } catch {
+            if !Task.isCancelled {
+                errorMessage = error.userFacingMessage
+            }
+        }
+    }
+
+    func readTrash(after: Int64? = nil) async {
+        guard let query else { return }
+        let token = UUID()
+        trashRequest = token
+        do {
+            let summary = try await query.trashSummary()
+            var page = TrashWindow()
+            if let scope = summary.verified ?? summary.scopes.first?.key {
+                page = try await query.trashWindow(.init(after: after, limit: 100, scope: scope))
+            }
+            try Task.checkCancellation()
+            guard self.query === query, trashRequest == token else { return }
+            history.trashCounts = summary
+            history.trashAfter = after
+            history.trashWindow = page
+        } catch {
+            if !Task.isCancelled {
+                errorMessage = error.userFacingMessage
+            }
+        }
+    }
+}

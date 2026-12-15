@@ -77,9 +77,8 @@ pub(super) fn request(
     };
     let Some(entry) = open
         .entries
-        .iter()
-        .find(|e| e.id == entry_id && !denied(model, &e.asset.key) && eligible(&e.asset))
-        .cloned()
+        .get(&entry_id)
+        .filter(|e| !denied(model, &e.asset.key) && eligible(&e.asset))
     else {
         return Command::done();
     };

@@ -83,7 +83,7 @@ import SwiftUI
                 return try credential(for: id).apiKey
             }
             let library = try LibraryModel(
-                runtime: RustRuntime(),
+                runtime: RustRuntime(root: fixtureShell.root),
                 shell: fixtureShell,
                 initialAppleAuthorization: .denied,
                 initiallyStarted: false,
@@ -106,8 +106,7 @@ import SwiftUI
     ) async throws -> JSONValue {
         let data = operation.data ?? .null
         switch operation.type {
-        case "appleScan": return .null
-        case "readState", "readStateVersioned", "persist", "persistIfCurrent": break
+        case "appleScanOpen": return .null
         case "http":
             let request = try data.decode(HttpRequest.self)
             guard request.url.hasPrefix(endpoint + "/"),
@@ -159,16 +158,23 @@ import SwiftUI
             do {
                 let keyA = ProviderConfigAccount.accountA.assetKey(endpoint: endpoint)
                 let keyB = ProviderConfigAccount.accountB.assetKey(endpoint: endpoint)
-                let state = try await shell.localStore.read()
-                let saved = try state["connection"].decode(ConnectionSettings?.self)
+                let db = CatalogWitness(root: shell.root)
+                let saved = try db.first("SELECT body FROM connection WHERE kind=3", as: ConnectionSettings.self)
+                var scopes: [String] = []
+                for key in [keyA, keyB] where try await runtime.query.assetRecord(.init(key: key)).asset != nil {
+                    scopes.append(key.scope)
+                }
                 let report = try await ProviderConfigEvidence(
-                    keys: model.publishedAssetKeys.filter { $0.provider == .immich }.map(\.scope).sorted(),
-                    selection: model.selectedGalleryKeys.map(\.scope).sorted(),
+                    keys: scopes.sorted(),
+                    selection: db
+                        .rows(
+                            "SELECT scope.name FROM scope JOIN asset ON scope.id=asset.scope_id " +
+                                "JOIN selection ON asset.pk=selection.asset_pk ORDER BY scope.name"
+                        ),
                     canReadA: readable(keyA, on: runtime),
                     canReadB: readable(keyB, on: runtime),
                     savedAccount: savedAccount(saved, endpoint: endpoint),
-                    savedScopes: state["snapshots"].decode([LibrarySnapshot].self).filter { $0.provider == .immich }
-                        .map(\.scope).sorted(),
+                    savedScopes: db.rows("SELECT name FROM scope WHERE provider=1 ORDER BY name"),
                     held: server.heldCount,
                     releaseCompletions: server.releaseCompletions,
                     releaseWrites: server.releaseWrites,

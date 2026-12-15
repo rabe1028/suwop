@@ -7,7 +7,7 @@ use crate::{
         Alias, Batch, Dependency, Direction, Edge, Fact, Forward, Intent, LivePlacementDestination,
         LivePlacementPrompt, LivePlacementPromptAlias, LivePlacementPromptResource, Media, Outcome,
         Placement, Resource, ResourceObservation, Role, Selection, Step, StepRef, intent_digest,
-        retired_outcomes_digest, validate, validate_library,
+        retired_outcomes_digest, validate, validate::validate_live as validate_library,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,8 +113,12 @@ pub(super) async fn prepare(
         pairs,
     } = discover(ctx, &authority, &parents).await?;
     let (direction, resources) = resources_for(&facts, explicit.as_ref(), destination, &batch_id)?;
-    let supersedes = supersedes(&authority.baseline, explicit.as_ref())?;
-    check_history(&authority.baseline, &resources, &supersedes)?;
+    let before = authority
+        .journal
+        .for_resources(&resources)
+        .map_err(|_| ERROR)?;
+    let supersedes = supersedes(&before, explicit.as_ref())?;
+    check_history(&before, &resources, &supersedes)?;
     let Relations {
         selections,
         edges,
@@ -177,7 +181,7 @@ pub(super) async fn prepare(
         steps,
         latest_observations: Vec::new(),
     };
-    let mut check = authority.baseline.as_ref().clone();
+    let mut check = before;
     check.immich_live_operations.push(batch.clone());
     validate_library(&check)?;
     let prompt = confirmation_prompt(&authority, &batch, &names, pairs);
@@ -189,7 +193,7 @@ pub(super) async fn prepare(
 }
 
 fn check_history(
-    state: &crate::app::SavedLibrary,
+    state: &crate::immich_live_writes::LiveRows,
     resources: &[Resource],
     supersedes: &[StepRef],
 ) -> Result<(), String> {
@@ -254,7 +258,7 @@ fn check_history(
 }
 
 fn supersedes(
-    state: &crate::app::SavedLibrary,
+    state: &crate::immich_live_writes::LiveRows,
     explicit: Option<&Explicit>,
 ) -> Result<Vec<StepRef>, String> {
     let Some(explicit) = explicit else {

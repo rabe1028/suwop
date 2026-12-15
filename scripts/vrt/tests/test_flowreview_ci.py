@@ -38,6 +38,17 @@ class FlowReviewWorkflowTest(TestCase):
     def test_head_matrix_covers_the_flowreview_profiles(self):
         self.assertCountEqual(shard_counts(COUNTS), flow_profiles(ROOT))
 
+    def test_capture_budget_per_revision(self):
+        # Both revisions share the matrix. One extra shard can cost two
+        # macOS jobs when the base trace cache is cold.
+        lanes = len(shard_matrix(shard_counts(COUNTS)))
+        self.assertLessEqual(lanes, 4)
+        for name in ("flow-head", "flow-base"):
+            with self.subTest(name=name):
+                timeout = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job(name))[1])
+                self.assertEqual(timeout, 25)
+                self.assertLessEqual(lanes * timeout, 100)
+
     def test_matrix_output_names_every_shard_once(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "counts.json"
@@ -133,9 +144,9 @@ class FlowReviewWorkflowTest(TestCase):
             f"      {has_missing}\n",
             shard,
         )
+        self.assertIn("    timeout-minutes: 15\n", build)
         for body in (build, shard):
             self.assertIn("    continue-on-error: true\n", body)
-            self.assertIn("    timeout-minutes: 15\n", body)
             self.assertIn("ref: ${{ needs.flow-base-plan.outputs.base-sha }}", body)
         self.assertNotIn("flow-base", job("ios-vrt-gate"))
 

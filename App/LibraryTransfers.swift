@@ -55,17 +55,17 @@ extension LibraryModel {
     }
 
     var amazonConnections: [AmazonConnection] {
-        (view?.state.amazonConnections ?? []).sorted { $0.scope < $1.scope }
+        (view?.amazonConnections ?? []).sorted { $0.scope < $1.scope }
     }
 
     var configuredImmich: [ImmichConnection] {
-        (view?.state.immichConnections ?? []).sorted { $0.scope < $1.scope }
+        (view?.immichConnections ?? []).sorted { $0.scope < $1.scope }
     }
 
     var storageConnections: [GalleryStorageChoice] {
-        var destinations = view?.galleryDestinations ?? []
+        var destinations = libraryInfo?.destinations ?? []
         let known = Set(destinations.map(\.key))
-        let names = view?.state.connectionNames ?? []
+        let names = view?.connectionNames ?? []
         func label(_ key: GalleryDestinationKey) -> String? {
             names.first { $0.key == key }?.name
         }
@@ -80,9 +80,9 @@ extension LibraryModel {
             return GalleryDestination(host: nil, key: key, label: label(key))
         }
         var configured = immich + amazon
-        if let view, !view.state.appleScope.isEmpty {
+        if let view, !view.appleScope.isEmpty {
             configured.append(GalleryDestination(
-                host: nil, key: .init(provider: .apple, scope: view.state.appleScope), label: nil
+                host: nil, key: .init(provider: .apple, scope: view.appleScope), label: nil
             ))
         }
         destinations.append(contentsOf: configured.filter { !known.contains($0.key) })
@@ -90,7 +90,7 @@ extension LibraryModel {
     }
 
     var galleryStorageChoices: [GalleryStorageChoice] {
-        let keys = Set((view?.galleryDestinations ?? []).map(\.key))
+        let keys = Set((libraryInfo?.destinations ?? []).map(\.key))
         return storageConnections.filter { keys.contains($0.id) }
     }
 
@@ -99,7 +99,7 @@ extension LibraryModel {
     }
 
     func contextualConnectionTitle(_ key: GalleryDestinationKey) -> String {
-        let hasName = view?.state.connectionNames.contains { $0.key == key } == true
+        let hasName = view?.connectionNames.contains { $0.key == key } == true
         let siblings = storageConnections.filter { $0.id.provider == key.provider }.count
         return hasName || siblings > 1 ? connectionTitle(key) : key.provider.title
     }
@@ -111,15 +111,15 @@ extension LibraryModel {
     func isActiveConnection(_ key: GalleryDestinationKey) -> Bool {
         switch key.provider {
         case .apple:
-            key.scope == view?.state.appleScope
+            key.scope == view?.appleScope
         case .immich:
-            view?.state.connection.map { settings in
+            view?.connection.map { settings in
                 configuredImmich.contains {
                     $0.scope == key.scope && $0.settings.credentialID == settings.credentialID
                 }
             } ?? false
         case .amazon:
-            key.scope == view?.state.amazonConnection?.scope
+            key.scope == view?.amazonConnection?.scope
         }
     }
 

@@ -6,6 +6,8 @@ use crate::{
     metadata::{AppleMetadataMember, MetadataEdit, MetadataOutcome},
 };
 
+const APPLE_METADATA_LIMIT: usize = 500;
+
 impl Runtime<'_> {
     pub(super) fn apple_metadata_witnesses(
         &self,
@@ -21,7 +23,7 @@ impl Runtime<'_> {
                 return Err("異なる項目が返りました。".into());
             }
             let previous = self
-                .state
+                .records
                 .metadata_operations
                 .iter()
                 .rev()
@@ -59,25 +61,36 @@ impl Runtime<'_> {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        *submitted = true;
-        let assets: Vec<StoredAsset> = io(
-            self.ctx,
-            ShellOperation::AppleMetadataBatchVerified { members },
-        )
-        .await?;
-        let observed = self.apple_metadata_witnesses(keys, assets)?;
-        for (key, edit) in keys.iter().zip(edits) {
-            let prior = before
-                .iter()
-                .find(|w| w.asset.key == *key)
-                .ok_or("変更前の項目がありません。")?;
-            let current = observed
-                .iter()
-                .find(|w| w.asset.key == *key)
-                .ok_or("変更後の項目がありません。")?;
-            same_originals(&prior.asset, &current.asset, edit)?;
-            settle::unchanged_fields(&prior.values, &current.values, edit, Provider::Apple)?;
+        let mut result = Vec::with_capacity(keys.len());
+        for ((keys, edits), members) in keys
+            .chunks(APPLE_METADATA_LIMIT)
+            .zip(edits.chunks(APPLE_METADATA_LIMIT))
+            .zip(members.chunks(APPLE_METADATA_LIMIT))
+        {
+            self.check_content_generation(keys)?;
+            *submitted = true;
+            let assets: Vec<StoredAsset> = io(
+                self.ctx,
+                ShellOperation::AppleMetadataBatchVerified {
+                    members: members.to_vec(),
+                },
+            )
+            .await?;
+            let observed = self.apple_metadata_witnesses(keys, assets)?;
+            for (key, edit) in keys.iter().zip(edits) {
+                let prior = before
+                    .iter()
+                    .find(|w| w.asset.key == *key)
+                    .ok_or("変更前の項目がありません。")?;
+                let current = observed
+                    .iter()
+                    .find(|w| w.asset.key == *key)
+                    .ok_or("変更後の項目がありません。")?;
+                same_originals(&prior.asset, &current.asset, edit)?;
+                settle::unchanged_fields(&prior.values, &current.values, edit, Provider::Apple)?;
+            }
+            result.extend(observed);
         }
-        Ok(observed)
+        Ok(result)
     }
 }

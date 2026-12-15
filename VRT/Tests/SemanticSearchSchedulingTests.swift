@@ -117,10 +117,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try LocalStore(root: root)
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
-        try await store.persist(Wire.decoder().decode(
-            JSONValue.self,
-            from: Data(InteractiveSemanticHost.failedPhoto.utf8)
-        ))
+        _ = try await FixtureCatalog.sample(root: root)
         var preparations = 0
         let search = SemanticSearchModel(
             store: store,
@@ -183,10 +180,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         let persisted = try await store.inferenceStatus(key: configured.modelKey)
         XCTAssertEqual(persisted?.state, "running")
         XCTAssertNil(persisted?.error)
-        try await store.persist(Wire.decoder().decode(
-            JSONValue.self,
-            from: Data(InteractiveSemanticHost.failedPhoto.utf8)
-        ))
+        _ = try await FixtureCatalog.sample(root: root)
         let pending = try await store.pending(modelKey: configured.modelKey)
         XCTAssertEqual(pending.count, 1)
     }
@@ -195,10 +189,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try LocalStore(root: root)
-        try await store.persist(Wire.decoder().decode(
-            JSONValue.self,
-            from: Data(InteractiveSemanticHost.failedPhoto.utf8)
-        ))
+        let library = try await FixtureCatalog.sample(root: root)
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
         let jobs = try await store.pending(modelKey: configured.modelKey)
         let job = try XCTUnwrap(jobs.first)
@@ -220,13 +211,9 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         XCTAssertNotNil(search.status?.activeGeneration)
         let remaining = try await store.pending(modelKey: configured.modelKey)
         XCTAssertTrue(remaining.isEmpty)
-        let original = try await store.read()
-        guard case let .array(snapshots) = original["snapshots"],
-              case let .array(assets) = snapshots.first?["assets"]
-        else {
-            return XCTFail("Original catalog disappeared")
-        }
-        XCTAssertEqual(assets.count, 1)
+        let original = try await library.loadFixturePhoto()
+        XCTAssertEqual(original.assets.count, 1)
+        XCTAssertEqual(original.assets.first?.key.assetID, "one")
     }
 
     @MainActor func testEmptyJournalWakeDoesNotReadOrPrepareTheModel() async throws {
@@ -271,10 +258,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         await search.persistBudget()
         let selected = try await store.inferenceStatus(key: configured.modelKey)
         XCTAssertEqual(selected?.budgetBytes, 1536 << 20)
-        try await store.persist(Wire.decoder().decode(
-            JSONValue.self,
-            from: Data(InteractiveSemanticHost.failedPhoto.utf8)
-        ))
+        _ = try await FixtureCatalog.sample(root: root)
         search.budgetMiB = 1024
         // Wake immediately, before the view's onChange task can persist the picker.
         search.wake()

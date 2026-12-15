@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 use suwop_core::{
-    app::{Context, Effect, Event, SavedLibrary, ShellOperation},
+    app::{CatalogFixture, Context, Effect, Event, ShellOperation},
     domain::{FileSignature, PhotoResource, ResourceRole, TransferFile},
     immich::{self, HttpRequest, HttpResponse, Session},
 };
@@ -69,7 +69,7 @@ fn real_api_linked_video_graph_observations_preserve_originals() -> Result<(), S
             Err(error) => (String::new(), Some(error)),
         };
         ctx.send_event(Event::Finished {
-            state: SavedLibrary::default(),
+            ready: true,
             session: None,
             status,
             error,

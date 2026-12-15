@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+suwop-catalog = { path = "../suwop-catalog", version = "0.1.0" }
 futures = "0.3"
 getrandom = "0.2.17"
 crux_core.workspace = true
@@ -16,18 +17,23 @@ url.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 
-schemars = { version = "1", optional = true }
+schemars = { workspace = true, optional = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+suwop-core = { path = "../suwop-core", version = "0.1.0", features = ["test-support"] }
+suwop-catalog = { path = "../suwop-catalog", version = "0.1.0", features = ["test-support"] }
 sha1.workspace = true
 ureq = { version = "3", features = ["json"] }
 
 [features]
+# Enabled by the Apple FFI. Core-only tests also exercise the full scan fallback.
+apple-history = []
+test-support = ["suwop-catalog/test-support"]
 typegen = ["crux_core/typegen"]
-swift-schema = ["dep:schemars"]
+swift-schema = ["dep:schemars", "suwop-catalog/swift-schema"]
 
 [[bin]]
 name = "schema"

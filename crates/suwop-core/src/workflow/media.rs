@@ -9,11 +9,11 @@ impl Runtime<'_> {
     pub(super) async fn play(&mut self, keys: &[AssetKey], id: &str) -> Result<String, String> {
         self.check_content_keys(keys)?;
         let (key, kind) = source(
-            &self.state.presentation_snapshots(),
-            &self.state.receipts,
+            &self.selected_snapshots(keys)?,
+            &self.receipts_touching(keys)?,
             keys,
         )?;
-        if key.provider == Provider::Immich && self.state.immich_connections.is_empty() {
+        if key.provider == Provider::Immich && self.roster.immich_connections.is_empty() {
             self.ensure_session().await?;
         }
         self.check_catalog_source(std::slice::from_ref(&key))?;

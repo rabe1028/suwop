@@ -98,6 +98,10 @@ import SuwopShell
         ], sceneID: sceneID)
     }
 
+    func history(_ event: [String: JSONValue], sceneID: String) {
+        command(event, sceneID: sceneID)
+    }
+
     func inspect(recordID: String, sceneID: String) {
         guard !busy else { return }
         command(

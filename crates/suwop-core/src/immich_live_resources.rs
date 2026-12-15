@@ -99,9 +99,12 @@ pub(crate) struct Authority {
     ordinary_expected: u64,
     protection: Arc<AtomicU64>,
     protection_expected: u64,
-    blocked: std::collections::BTreeSet<AssetKey>,
+    catalog: std::sync::Arc<suwop_catalog::Catalog>,
 }
 impl Authority {
+    fn denied(&self, key: &AssetKey) -> bool {
+        self.catalog.read(|tx|Ok(tx.fences(std::slice::from_ref(key))?.iter().any(|(_,k)|matches!(k,suwop_catalog::fences::FenceKind::AppProtected)) || tx.session_held(suwop_catalog::fences::FenceKind::ImmichVisibility,key)? || tx.session_held(suwop_catalog::fences::FenceKind::LiveHeld,key)? || crate::journal_store::Revisions::default().select(tx,|o:&crate::immich_visibility::ImmichVisibilityOperation|o.key==*key && o.kind==crate::immich_visibility::ImmichVisibilityOperationKind::LockedTransition && o.outcome==crate::apple_visibility::VisibilityOutcome::Unknown && o.observation.is_none()).map(|v|!v.is_empty())?)).unwrap_or(true)
+    }
     fn valid(&self) -> Result<(), String> {
         self.session.valid()?;
         if self.epoch.load(Ordering::SeqCst) != self.expected

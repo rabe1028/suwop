@@ -1,48 +1,84 @@
 import Foundation
+import Photos
 import SuwopShell
 
 struct LibraryDeferredRefreshes {
     var library = false
     var observer = false
+    var history = false
     var observerAlbums = false
     var albums = false
     var trash = false
+    var afterTrash = false
 }
 
 extension LibraryModel {
+    func select(_ tile: PhotoTile, selected: Bool) {
+        queueGallerySelection([
+            "type": .string("changeSelection"),
+            "change": .object([
+                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
+            ]),
+        ])
+    }
+
+    func selectAll() {
+        guard let spec = galleryRequest?.spec, let seq = gallery?.layout?.seq else { return }
+        do {
+            try queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object([
+                    "type": .string("selectAll"), "spec": .from(spec), "seq": .number(Double(seq)),
+                ]),
+            ])
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func clearGallerySelection() {
+        queueGallerySelection(["type": .string("clearGallerySelection")])
+    }
+
     var editClipboard: EditClipboard? {
-        view?.state.editClipboard
+        view?.editClipboard
     }
 
     var pendingEditPastes: [PendingEditPaste] {
-        view?.state.pendingEditPastes ?? []
+        history[.editPaste]?.compactMap {
+            if case let .editPaste(row) = $0.record {
+                return row
+            }
+            return nil
+        } ?? []
     }
 
-    var browser: BrowserView? {
-        view?.browser
+    func applySelection(_ type: String, _ parameters: [String: JSONValue] = [:]) {
+        var action = parameters
+        action["type"] = .string(type)
+        let id = UUID().uuidString
+        action["id"] = .string(id)
+        let event: [String: JSONValue] = ["type": .string("applySelection"), "action": .object(action)]
+        if type == "hideApple" {
+            sendHide(event, id: id)
+        } else {
+            send(event)
+        }
     }
 
-    var albums: [AlbumView] {
-        view?.albums ?? []
-    }
-
-    var selectedGalleryKeys: Set<AssetKey> {
-        Set(view?.gallerySelection.keys ?? [])
-    }
-
-    var selectedGalleryPhotos: [UnifiedPhoto] {
-        let selected = presentationIndex?.selectedPhotoIDs ?? []
-        return photos.filter { selected.contains($0.id) }
-    }
-
-    func isGallerySelected(_ photo: UnifiedPhoto) -> Bool {
-        presentationIndex?.selectedPhotoIDs.contains(photo.id) == true
-    }
-
-    func favorite(_ photos: [UnifiedPhoto], value: Bool) {
+    func toggleFavorite(_ tile: PhotoTile) async {
+        guard let query else { return }
+        let seq = catalogSeq
         do {
-            let keys = Set(photos.flatMap { operationKeys($0) })
-            let expectedApple = photos.flatMap(\.assets)
+            let row = try await query.photoDetail(.init(id: tile.id))
+            guard !isBusy, self.query === query, seq == catalogSeq else { return }
+            favorite(row, value: tile.badges & 1 == 0)
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func favorite(_ row: SuwopShell.PhotoInfo, value: Bool) {
+        guard !row.operationKeys.isEmpty else { return }
+        do {
+            let keys = Set(row.operationKeys)
+            let expectedApple = row.members
                 .filter { $0.key.provider == .apple && keys.contains($0.key) }
                 .map { AppleFavoriteWitness(isFavorite: $0.isFavorite, key: $0.key, revision: $0.revision) }
             try send([
@@ -65,7 +101,7 @@ extension LibraryModel {
     }
 
     func previewChoices(_ photo: UnifiedPhoto) -> [PreviewChoice] {
-        view?.previewChoices[photo.id] ?? []
+        info(photo)?.previewChoices ?? []
     }
 
     func displayedSource(_ photo: UnifiedPhoto) -> PreviewChoice? {
@@ -77,11 +113,21 @@ extension LibraryModel {
     }
 
     var pendingUploads: [PendingUpload] {
-        view?.state.pendingUploads ?? []
+        history[.pendingUpload]?.compactMap {
+            if case let .pendingUpload(row) = $0.record {
+                return row
+            }
+            return nil
+        } ?? []
     }
 
     var uploadIntents: [UploadIntent] {
-        view?.state.uploadIntents ?? []
+        history[.uploadIntent]?.compactMap {
+            if case let .uploadIntent(row) = $0.record {
+                return row
+            }
+            return nil
+        } ?? []
     }
 
     func forgetUploadIntent(_ upload: UploadIntent) {
@@ -101,7 +147,7 @@ extension LibraryModel {
     }
 
     var connection: ConnectionSettings? {
-        view?.state.connection
+        view?.connection
     }
 
     var remoteVersion: Version? {
@@ -113,7 +159,7 @@ extension LibraryModel {
     }
 
     func operationKeys(_ photo: UnifiedPhoto) -> [AssetKey] {
-        photo.assets.map(\.key).filter { presentationIndex?.operationKeys.contains($0) == true }
+        info(photo)?.operationKeys ?? []
     }
 
     func refreshTrash(preservingError: Bool = true) {
@@ -128,11 +174,23 @@ extension LibraryModel {
     }
 
     func refreshAfterAppleTrash() {
+        deferredRefreshes.afterTrash = true
         deferredRefreshes.library = true
     }
 
     func refreshAfterAppleVisibility() {
         deferredRefreshes.library = true
+    }
+
+    /// PhotoKit notifications may be delayed during suspension.
+    func sceneBecameActive(returningFromBackground: Bool = false) {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if returningFromBackground, started, current == .authorized, current == appleAuthorization {
+            photoLibraryChanged(assetsChanged: true, authorization: current)
+        } else {
+            reconcileAppleAuthorization(current)
+        }
+        photoObservation?.synchronize(for: current)
     }
 
     func refresh(requestPermission: Bool = false, preservingError: Bool = false) {
@@ -213,6 +271,7 @@ extension LibraryModel {
     }
 
     func stop() {
+        deferredRefreshes.history = false
         deferredRefreshes.observer = false
         deferredRefreshes.observerAlbums = false
         work?.cancel()
@@ -221,12 +280,31 @@ extension LibraryModel {
         }
     }
 
+    /// A clean launch needs no intermediate empty gallery. Check readiness
+    /// before joining initialization to the otherwise deferred refresh.
+    func beginEvent(_ event: [String: JSONValue], runtime: RustRuntime) async throws -> [EffectRequest] {
+        let requests = try await runtime.update(.object(event))
+        guard event["type"]?.string == "initialize", requests.isEmpty, view == nil,
+              deferredRefreshes.library else { return requests }
+        let initial = try await runtime.snapshot()
+        guard initial.view.libraryReadiness == .ready, initial.view.error == nil,
+              observerWork.isEmpty, pendingConnectionEvents.isEmpty, !Task.isCancelled else { return requests }
+        deferredRefreshes.library = false
+        // Match the automatic refresh after an unavailable initial view.
+        // A real authorization change still redacts via photoLibraryChanged.
+        preservingDiagnostic = true
+        return try await runtime.update(.object(Self.refreshEvent()))
+    }
+
     func resumeDeferredWork() {
         guard runtimeRecovery == .idle, !hasLaneWork else { return }
         if pendingInitialization {
             pendingInitialization = false
             deferredRefreshes.library = true
             send(["type": .string("initialize"), "scope": .string(UUID().uuidString)])
+        } else if deferredRefreshes.history {
+            // Any intervening grant change already cleared this flag.
+            photoLibraryChanged(assetsChanged: true, authorization: appleAuthorization)
         } else if !pendingConnectionEvents.isEmpty {
             resumeAmazonConnection()
         } else if deferredRefreshes.observer || (deferredRefreshes.library && libraryReady) {
@@ -244,9 +322,5 @@ extension LibraryModel {
             deferredRefreshes.trash = false
             refreshTrash()
         }
-    }
-
-    func moveBlockers(_ receipt: TransferReceipt) -> [String] {
-        view?.moveBlockers[receipt.id] ?? ["記録を確認できません"]
     }
 }

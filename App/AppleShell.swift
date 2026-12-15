@@ -2,7 +2,8 @@ import Foundation
 import SuwopShell
 
 @MainActor final class AppleShell {
-    private let root: URL
+    let root: URL
+    var runtime: RustRuntime?
     let importStaging: ExternalImportStaging
     let localStore: LocalStore
     private let operationWorkspaces: OperationWorkspaces
@@ -195,7 +196,6 @@ import SuwopShell
         case let .amazon(type): return try await amazonEffect(type, data: data, context: context)
         case let .livePair(type): return try await livePairEffect(type, data: data, context: context)
         case let .appleJournal(type): return try await appleJournalEffect(type, data: data, context: context)
-        case let .state(type): return try await stateEffect(type, data: data)
         case let .protectedPhotos(type): return try await protectedEffect(type, data: data)
         case let .immichLocked(type): return try await immichLockedEffect(
                 type,

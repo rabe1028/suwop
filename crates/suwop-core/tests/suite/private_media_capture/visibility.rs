@@ -3,7 +3,7 @@ use super::*;
 use suwop_core::immich_visibility::ImmichVisibility;
 
 fn resolve_capture(
-    c: &Core<Suwop>,
+    c: &TestCore,
     effects: Vec<Effect>,
     response: ShellResponse,
 ) -> Result<Vec<Effect>, String> {
@@ -20,7 +20,7 @@ fn resolve_capture(
     c.resolve(&mut request, response)
         .map_err(|_| "capture resolve".into())
 }
-fn setup() -> Result<(Core<Suwop>, Shell), String> {
+fn setup() -> Result<(TestCore, Shell), String> {
     let c = core(false);
     let mut s = Shell {
         confirmed: true,
@@ -115,8 +115,9 @@ fn late_capture_after_close_cannot_start_io_or_clear_a_new_workflow_busy() -> Re
     let (c, mut s) = setup()?;
     let held = c.process_event(prepare(OP, ImmichVisibility::Locked));
     s.run(&c, Event::CloseImmichLocked)?;
-    let workflow = c.process_event(Event::Initialize {
-        scope: "new-workflow".into(),
+    let workflow = c.process_event(Event::Refresh {
+        permission: false,
+        now: 1.0,
     });
     assert!(c.view().busy);
     let late = resolve_capture(
@@ -168,18 +169,16 @@ fn trusted_finished_reset_then_new_workflow_owns_busy_against_late_capture_ack()
     let (c, mut s) = setup()?;
     let held = c.process_event(prepare(OP, ImmichVisibility::Locked));
     let reset = c.process_event(Event::Finished {
-        state: SavedLibrary {
-            schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
-            ..SavedLibrary::default()
-        },
+        ready: true,
         session: None,
         status: "completed prior workflow".into(),
         error: None,
         preview_to_select: None,
     });
     assert!(!c.view().busy);
-    let fresh = c.process_event(Event::Initialize {
-        scope: "fresh-workflow".into(),
+    let fresh = c.process_event(Event::Refresh {
+        permission: false,
+        now: 1.0,
     });
     assert!(c.view().busy);
     let late = resolve_capture(
@@ -238,7 +237,7 @@ fn held_native_drain_prevents_preflight_confirmation_and_intent() -> Result<(), 
 }
 
 fn assert_explicit_cleanup_retry(
-    c: &Core<Suwop>,
+    c: &TestCore,
     s: &mut Shell,
     original_capture: &str,
     locator: &str,

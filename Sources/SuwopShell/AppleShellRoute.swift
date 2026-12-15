@@ -14,7 +14,6 @@ public enum AppleShellRoute: Hashable, Sendable {
     case amazon(Amazon)
     case livePair(LivePair)
     case appleJournal(AppleJournal)
-    case state(State)
     case protectedPhotos(ProtectedPhotos)
     case immichLocked(ImmichLocked)
     case stagedImage(StagedImage)
@@ -68,13 +67,6 @@ public enum AppleShellRoute: Hashable, Sendable {
         case confirmAppleTrash
         case appleTrashApply
         case appleTrashInspect
-    }
-
-    public enum State: Hashable, Sendable {
-        case readState
-        case readStateVersioned
-        case persist
-        case persistIfCurrent
     }
 
     public enum ProtectedPhotos: Hashable, Sendable {
@@ -144,7 +136,7 @@ public enum AppleShellRoute: Hashable, Sendable {
     }
 
     public enum Photo: Hashable, Sendable {
-        case appleScan
+        case appleChanges, appleScanOpen, appleScanNext, appleScanClose
         case library(PhotoLibrary)
         case appleCurrentImage
         case appleCurrentMedia
@@ -219,10 +211,6 @@ public extension ShellOperation.Kind {
         case .confirmAppleTrash: .appleJournal(.confirmAppleTrash)
         case .appleTrashApply: .appleJournal(.appleTrashApply)
         case .appleTrashInspect: .appleJournal(.appleTrashInspect)
-        case .readState: .state(.readState)
-        case .readStateVersioned: .state(.readStateVersioned)
-        case .persist: .state(.persist)
-        case .persistIfCurrent: .state(.persistIfCurrent)
         case .readStagedImage: .stagedImage(.readStagedImage)
         case .publishStagedImage: .stagedImage(.publishStagedImage)
         case .releaseStagedImage: .stagedImage(.releaseStagedImage)
@@ -259,7 +247,10 @@ public extension ShellOperation.Kind {
         case .copyFile: .file(.copyFile)
         case .shareFiles: .file(.shareFiles)
         case .playMedia: .file(.playMedia)
-        case .appleScan: .photo(.appleScan)
+        case .appleChanges: .photo(.appleChanges)
+        case .appleScanOpen: .photo(.appleScanOpen)
+        case .appleScanNext: .photo(.appleScanNext)
+        case .appleScanClose: .photo(.appleScanClose)
         case .appleExport: .photo(.library(.appleExport))
         case .appleImport: .photo(.library(.appleImport))
         case .appleTrash: .photo(.library(.appleTrash))

@@ -191,7 +191,7 @@ final class PrivateLiveSelectionRetirementTests: XCTestCase {
 
 private extension PrivateLiveSelectionRetirementTests {
     @MainActor static func entry(_ id: String, model: LibraryModel) throws -> ImmichLockedEntry {
-        try XCTUnwrap(model.immichLocked.projection?.entries?.first { $0.asset.key.assetID == id })
+        try XCTUnwrap(model.immichLocked.listing.page?.entries.first { $0.asset.key.assetID == id })
     }
 
     @MainActor static func select(_ id: String, model: LibraryModel) throws -> String {

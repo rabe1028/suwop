@@ -23,7 +23,10 @@ impl Runtime<'_> {
         &self,
         anchors: &[AssetKey],
     ) -> Result<Vec<AssetKey>, String> {
-        let photos = catalog(&self.state.presentation_snapshots(), &self.state.receipts);
+        let photos = catalog(
+            &self.selected_snapshots(anchors)?,
+            &self.receipts_touching(anchors)?,
+        );
         let mut keys = std::collections::BTreeSet::new();
         for anchor in anchors {
             let photo = photos
@@ -46,15 +49,18 @@ impl Runtime<'_> {
     }
 
     fn paste_asset(&self, key: &AssetKey) -> Result<StoredAsset, String> {
-        let photos = catalog(&self.state.presentation_snapshots(), &self.state.receipts);
+        let photos = catalog(
+            &self.selected_snapshots(std::slice::from_ref(key))?,
+            &self.receipts_touching(std::slice::from_ref(key))?,
+        );
         let photo = photos
             .iter()
             .find(|p| p.assets.iter().any(|a| a.key == *key))
             .ok_or("写真を確認できません。一覧を更新してください。")?;
         let target = targets(
             photo,
-            &self.state.presentation_snapshots(),
-            &self.state.apple_scope,
+            &self.selected_snapshots(std::slice::from_ref(key))?,
+            &self.roster.apple_scope,
         )
         .into_iter()
         .find(|t| t.key == *key)
@@ -114,11 +120,12 @@ impl Runtime<'_> {
         let mut clipboard = EditClipboard::capture(&presentation, options)?;
         self.paste_close().await?;
         clipboard.source_key = Some(key.clone());
-        let old = self.state.edit_clipboard.replace(clipboard);
-        if let Err(error) = self.persist().await {
-            self.state.edit_clipboard = old;
-            return Err(error);
-        }
+        let rev = self
+            .catalog
+            .write(|tx| tx.put_kv("edit.clipboard", &clipboard, self.roster.clipboard_rev))
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        self.roster.clipboard_rev = Some(rev.value);
+        self.roster.edit_clipboard = Some(clipboard);
         Ok("選択した編集をコピーしました。写真は変更していません。".into())
     }
 
@@ -170,7 +177,7 @@ impl Runtime<'_> {
             return Err("Apple Photosの写真を選んでください。".into());
         }
         let clipboard = self
-            .state
+            .roster
             .edit_clipboard
             .clone()
             .ok_or("先に写真の編集をコピーしてください。")?;
@@ -178,7 +185,7 @@ impl Runtime<'_> {
         let prepared = self.prepare_pastes(keys, &clipboard).await?;
         let unchanged = prepared.iter().filter(|p| p.plan.is_none()).count();
         let prompt = PasteEditsPrompt {
-            source_name: crate::privacy::public_clipboard_name(&self.state, &clipboard),
+            source_name: self.display_name(clipboard.source_key.as_ref(), &clipboard.source_name),
             options: clipboard.options,
             names: prepared
                 .iter()
@@ -204,12 +211,9 @@ impl Runtime<'_> {
         {
             if let Err(error) = self.save_paste(prepared, &clipboard, index).await {
                 self.invalidate(Provider::Apple);
-                let persisted = self.persist().await;
-                let suffix = persisted
-                    .err()
-                    .map_or(String::new(), |e| format!(" 記録の保存: {e}"));
+                self.access.revoke(&self.catalog, Some(Provider::Apple))?;
                 return Err(format!(
-                    "{completed}枚の保存を確認しました。残りは停止しました。{error}{suffix}"
+                    "{completed}枚の保存を確認しました。残りは停止しました。{error}"
                 ));
             }
             completed += 1;
@@ -238,16 +242,15 @@ impl Runtime<'_> {
         for file in &mut before.files {
             file.path.clear();
         }
-        self.state.pending_edit_pastes.push(PendingEditPaste {
+        let row = PendingEditPaste {
             key: source.key.clone(),
             name: source.name.clone(),
             before,
             initial_adjustment: input.adjustment.clone(),
             plan: plan.clone(),
-        });
-        // Persistence failure authorizes no native save, but retain the journal
-        // in memory since the disk response itself can also be uncertain.
-        self.persist().await?;
+        };
+        self.save_row(&row, true, &[])?;
+        self.records.pending_edit_pastes.push(row);
         let saved: AppleEditResult = io(
             self.ctx,
             ShellOperation::AppleEditSave {
@@ -265,28 +268,31 @@ impl Runtime<'_> {
         let fresh = single_asset(&after, &source.key)?;
         verify_edit_source(&saved.asset, fresh)?;
         self.paste_close().await?;
-        self.finish_paste(fresh.clone()).await?;
+        self.finish_paste(fresh)?;
         self.preferred_preview = Some(source.key.clone());
         Ok(())
     }
 
-    async fn finish_paste(&mut self, fresh: StoredAsset) -> Result<(), String> {
-        let old = self.state.pending_edit_pastes.clone();
-        self.state
-            .pending_edit_pastes
-            .retain(|p| p.key != fresh.key);
-        self.replace_records(vec![fresh]);
-        if let Err(error) = self.persist().await {
-            self.state.pending_edit_pastes = old;
-            return Err(error);
-        }
+    fn finish_paste(&mut self, fresh: &StoredAsset) -> Result<(), String> {
+        let rows = &mut self.records.pending_edit_pastes;
+        let i = rows
+            .iter()
+            .position(|p| p.key == fresh.key)
+            .ok_or(crate::journal_store::ERROR)?;
+        self.revisions
+            .remove(&self.catalog, &rows[i], std::slice::from_ref(fresh))
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        rows.remove(i);
         Ok(())
     }
 
     async fn paste_export(&self, key: &AssetKey, name: &str) -> Result<TransferBundle, String> {
         // Read-only inspection must bypass the pending-write fence. No caller
         // of this helper is allowed to dispatch a mutation without a journal.
-        self.check_content_keys(std::slice::from_ref(key))?;
+        self.check_ordinary_generation()?;
+        if self.blocked_content(std::slice::from_ref(key)) {
+            return Err(crate::journal_store::ERROR.into());
+        }
         let bundle: TransferBundle = io(
             self.ctx,
             ShellOperation::AppleExport {
@@ -306,7 +312,7 @@ impl Runtime<'_> {
         id: &str,
     ) -> Result<String, String> {
         let pending = self
-            .state
+            .records
             .pending_edit_pastes
             .iter()
             .find(|p| p.key == *key)
@@ -342,7 +348,7 @@ impl Runtime<'_> {
             }
         }
         self.paste_close().await?;
-        self.finish_paste(fresh.clone()).await?;
+        self.finish_paste(fresh)?;
         Ok(if applied {
             "編集の貼り付け済みを確認しました。再送していません。"
         } else {

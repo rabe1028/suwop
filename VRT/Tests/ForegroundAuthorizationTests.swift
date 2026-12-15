@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Photos
 import SuwopShell
@@ -37,11 +38,13 @@ import XCTest
     var heldScan: CheckedContinuation<LibrarySnapshot, any Error>?
     var requestedPermission = false
     var stateReads = 0
+    var history: (() -> Void)?
+    private var observation: AnyCancellable?
     var initialAssets: [StoredAsset]?
     private var initialAccess: ScanAccess = .full
 
     init() throws {
-        runtime = try RustRuntime()
+        runtime = try RustRuntime(root: root)
         shell = try AppleShell(root: root)
     }
 
@@ -61,7 +64,7 @@ import XCTest
     ) async throws -> LibraryModel {
         self.authorization = authorization
         initialAccess = access
-        try await shell.localStore.persist(.from(SavedLibrary(appleScope: "foreground-generated", schemaVersion: 12)))
+        _ = try FixtureCatalog(root: root, appleScope: "foreground-generated")
         let library = LibraryModel(
             runtime: runtime,
             shell: shell,
@@ -72,6 +75,8 @@ import XCTest
             return try await execute(operation, context: context)
         }
         model = library
+        observation = library.$view.compactMap { $0?.appleScope }.filter { $0 == "foreground-generated" }
+            .removeDuplicates().sink { [weak self] _ in self?.stateReads += 1 }
         if !initiallyStarted {
             return library
         }
@@ -94,9 +99,6 @@ import XCTest
     }
 
     private func execute(_ operation: ShellOperation, context: ContentPresentationContext) async throws -> JSONValue {
-        if operation.type == "readState" {
-            stateReads += 1
-        }
         if operation.type == "appleAlbums" {
             albumReads += 1
             if let albumFailure {
@@ -104,7 +106,18 @@ import XCTest
             }
             return try .from(AlbumSnapshot(access: .full, provider: .apple, scope: "foreground-generated"))
         }
-        guard operation.type == "appleScan" else { return try await shell.execute(operation, context: context) }
+        if operation.type == "appleScanClose" {
+            return .null
+        }
+        if operation.type == "appleScanNext" {
+            let _: LibrarySnapshot = try await withCheckedThrowingContinuation { heldScan = $0 }
+            return .object(["assets": .array([]), "done": .bool(true)])
+        }
+        if operation.type == "appleChanges", let history {
+            history()
+            return .object(["type": .string("unchanged")])
+        }
+        guard operation.type == "appleScanOpen" else { return try await shell.execute(operation, context: context) }
         let data = operation.data ?? .null
         let permission = try data["permission"].decode(Bool.self)
         requestedPermission = requestedPermission || permission
@@ -112,22 +125,61 @@ import XCTest
             scans += 1
             return .null
         }
-        if let limit = try data["previewLimit"].decode(Int?.self) {
-            XCTAssertEqual(limit, 32)
-            guard simulatePreview else { throw SuwopError("Fixture only supplies complete scans.") }
+        if simulatePreview {
             await withCheckedContinuation { heldPreview = $0 }
-            return try .object(["preview": .from(snapshot(.limited))])
+            guard case var .object(first) = try JSONValue.from(snapshot(.full)) else { throw CancellationError() }
+            first["scan"] = .string("cursor")
+            return .object(first)
         }
         scans += 1
         if holdScan {
             let result: LibrarySnapshot = try await withCheckedThrowingContinuation { heldScan = $0 }
             return try .from(result)
         }
+        return try firstPage()
+    }
+
+    private func firstPage() throws -> JSONValue {
+        if history != nil, case var .object(fields) = try JSONValue.from(snapshot(initialAccess)) {
+            fields["token"] = .string("test-cursor")
+            return .object(fields)
+        }
         return try .from(snapshot(initialAccess))
     }
 }
 
 final class AppleScanPreviewTests: XCTestCase {
+    @MainActor func testRepeatedFullNotificationsRecheckOnceAndRetirePresentations() async throws {
+        let fixture = try ForegroundAuthorizationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var checks = 0
+        fixture.history = { [weak fixture] in
+            checks += 1
+            guard checks == 1, let fixture, let model = fixture.model else { return }
+            let old = fixture.shell.beginWorkflow()
+            model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
+            model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
+            XCTAssertFalse(old.permits())
+            XCTAssertEqual(model.gallery?.layout?.total, 1)
+        }
+        let model = try await fixture.start()
+        try await waitUntil { model.settled && model.gallery?.layout?.total == 1 }
+        let access = model.$libraryInfo.sink { XCTAssertEqual($0?.appleAccess, .full) }
+        let window = model.$gallery.sink { XCTAssertEqual($0?.layout?.total, 1) }
+        defer { access.cancel() }
+        defer { window.cancel() }
+        model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
+        model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
+        try await waitUntil { model.settled }
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(fixture.scans, 1)
+        XCTAssertEqual(checks, 2)
+        model.refresh()
+        model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
+        try await waitUntil { model.settled }
+        XCTAssertEqual(checks, 4)
+    }
+
     @MainActor func testPendingColdStartDoesNotPromptAndForegroundGrantLoadsCatalog() async throws {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -137,16 +189,38 @@ final class AppleScanPreviewTests: XCTestCase {
         XCTAssertEqual(fixture.scans, 1)
         XCTAssertFalse(fixture.requestedPermission)
         XCTAssertNil(model.errorMessage)
-        XCTAssertTrue(model.photos.isEmpty)
+        XCTAssertTrue(model.gallery?.layout?.total == 0)
         XCTAssertFalse(ApplePhotosStore.shouldDeferScan(authorization: .denied, requestPermission: false))
         XCTAssertFalse(ApplePhotosStore.shouldDeferScan(authorization: .restricted, requestPermission: false))
         XCTAssertFalse(ApplePhotosStore.shouldDeferScan(authorization: .notDetermined, requestPermission: true))
 
         fixture.authorization = .authorized
         model.reconcileAppleAuthorization(.authorized)
-        try await waitUntil { model.settled && !model.photos.isEmpty }
+        try await waitUntil { model.settled && (model.gallery?.layout?.total ?? 0) > 0 }
         XCTAssertEqual(fixture.scans, 2)
         XCTAssertFalse(fixture.requestedPermission)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor func testInitialFullGrantDuringPermissionRequestPublishesOnceWithoutCancellation() async throws {
+        let fixture = try ForegroundAuthorizationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let model = try await fixture.start(authorization: .notDetermined, initiallyStarted: false)
+        model.start()
+        try await waitUntil { model.settled }
+        fixture.holdScan = true
+        model.refresh(requestPermission: true)
+        try await waitUntil { fixture.heldScan != nil }
+        let scan = try XCTUnwrap(fixture.heldScan)
+        fixture.authorization = .authorized
+        model.reconcileAppleAuthorization(.authorized)
+        XCTAssertEqual(model.gallery?.layout?.total, 0)
+        fixture.heldScan = nil
+        fixture.holdScan = false
+        scan.resume(returning: fixture.snapshot(.full))
+        try await waitUntil { model.settled }
+        XCTAssertEqual(fixture.scans, 2)
+        XCTAssertEqual(model.gallery?.layout?.total, 1)
         XCTAssertNil(model.errorMessage)
     }
 
@@ -181,12 +255,13 @@ final class AppleScanPreviewTests: XCTestCase {
         scan.resume(returning: fixture.snapshot(.full))
         try await waitUntil { model.settled }
         XCTAssertEqual(model.galleryPhotoCount, "1 枚の写真・ビデオ")
-        XCTAssertEqual(model.snapshots.first?.access, .full)
+        XCTAssertEqual(model.libraryInfo?.appleAccess, .full)
         XCTAssertEqual(model.errorMessage, diagnostic)
 
         model.browse(BrowserOptions(filter: .all, presence: .immichOnly, query: "", sort: .newest))
-        try await waitUntil { model.visiblePhotos.isEmpty }
-        XCTAssertEqual(model.photos.count, 1)
+        try await waitUntil { model.gallery?.layout?.total == 0 }
+        let unfiltered = try await model.fixtureTile()
+        XCTAssertEqual(unfiltered.preview.key, fixture.asset.key)
         XCTAssertEqual(model.galleryPhotoCount, "0 枚の写真・ビデオ")
     }
 }
@@ -268,7 +343,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = try await fixture.start()
         try await waitUntil { model.settled }
-        XCTAssertEqual(model.snapshots.first?.access, .full)
+        XCTAssertEqual(model.libraryInfo?.appleAccess, .full)
         model.errorMessage = "Synthetic transfer failure with original detail"
         fixture.holdScan = true
         model.refresh(preservingError: true)
@@ -278,12 +353,10 @@ final class ForegroundAuthorizationTests: XCTestCase {
         fixture.holdScan = false
         scan.resume(returning: fixture.snapshot(.limited))
         try await waitUntil { model.settled }
-        XCTAssertEqual(model.snapshots.first?.access, .limited)
+        XCTAssertEqual(model.libraryInfo?.appleAccess, .limited)
         XCTAssertEqual(model.errorMessage, "写真へのアクセスが変わりました。処理結果を確認してください。")
     }
 
-    /// Production start and Core persistence use a generated store and scan;
-    /// the Limited status is synthetic and never changes actual OS permission.
     @MainActor func testLimitedForegroundBeforeStartCannotOvertakePersistedInitialization() async throws {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -292,8 +365,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         model.beforeAppleChange = { notifications += 1 }
         fixture.holdScan = true
         model.reconcileAppleAuthorization(.limited)
-        // Allow any incorrectly queued prestart notification to reach its first
-        // native scan before invoking the real start path.
+        // Allow a prestart notification to reach its first scan.
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(model.started)
         XCTAssertNil(model.work)
@@ -308,7 +380,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         XCTAssertTrue(model.started)
         XCTAssertEqual(fixture.stateReads, 1, "Production start must load the saved state exactly once")
         XCTAssertEqual(
-            model.view?.state.appleScope,
+            model.view?.appleScope,
             "foreground-generated",
             "Persisted scope must beat the new random start scope"
         )
@@ -316,15 +388,14 @@ final class ForegroundAuthorizationTests: XCTestCase {
         let scan = try XCTUnwrap(fixture.heldScan)
         fixture.heldScan = nil
         scan.resume(returning: fixture.snapshot(.limited))
-        try await waitUntil { !model.isBusy && !model.photos.isEmpty }
+        try await waitUntil { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         XCTAssertTrue(model.libraryReady)
         XCTAssertEqual(fixture.stateReads, 1)
-        XCTAssertEqual(model.photos.flatMap { $0.assets.map(\.key) }, [fixture.asset.key])
+        let photo = try await model.loadFixturePhoto()
+        XCTAssertEqual(photo.assets.map(\.key), [fixture.asset.key])
         XCTAssertFalse(fixture.requestedPermission)
     }
 
-    /// Synthetic Limited rosters and a held native callback exercise production
-    /// Core admission; this does not change or accept actual OS permissions.
     @MainActor func testUnchangedLimitedForegroundWithoutObserverRequiresFreshSurvivingRoster() async throws {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -335,7 +406,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         survivor.resources[0].sha1 = String(repeating: "2", count: 40)
         fixture.initialAssets = [fixture.asset, survivor]
         let model = try await fixture.start(authorization: .limited, access: .limited)
-        try await waitUntil { !model.isBusy && model.photos.count == 2 }
+        try await waitUntil { !model.isBusy && model.gallery?.layout?.total == 2 }
         let oldContext = fixture.shell.beginWorkflow()
         _ = try await fixture.shell.ordinaryContent.validate(keys: [fixture.asset.key], context: oldContext)
         let cacheKey = NSString(string: "generated-limited-cache")
@@ -346,8 +417,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         let previousScans = fixture.scans
         fixture.holdScan = true
 
-        // No photoLibraryChanged/PHChange callback is delivered. Foreground sees
-        // the same enum after the system's Limited selection removed the old A.
+        // Limited membership changed without a PHChange or an authorization transition.
         model.reconcileAppleAuthorization(.limited)
         let handoffContext = fixture.shell.beginWorkflow()
         XCTAssertFalse(oldContext.permits())
@@ -368,7 +438,8 @@ final class ForegroundAuthorizationTests: XCTestCase {
         _ = try await fixture.shell.ordinaryContent.validate(
             keys: [survivor.key], context: fixture.shell.beginWorkflow()
         )
-        XCTAssertEqual(model.photos.flatMap { $0.assets.map(\.key) }, [survivor.key])
+        let photo = try await model.loadFixturePhoto()
+        XCTAssertEqual(photo.assets.map(\.key), [survivor.key])
         XCTAssertEqual(fixture.scans, previousScans + 1)
         XCTAssertFalse(oldContext.permits())
         XCTAssertFalse(handoffContext.permits())
@@ -380,17 +451,20 @@ final class ForegroundAuthorizationTests: XCTestCase {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = try await fixture.start()
-        try await waitUntil { !model.isBusy && !model.photos.isEmpty }
-        let photo = try XCTUnwrap(model.photos.first)
-        model.selectGalleryPhotos([photo.id], selected: true)
-        model.toggleGalleryPhoto(photo.id)
-        model.toggleGalleryPhoto(photo.id)
+        try await waitUntil { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
+        let photo = try await model.fixtureTile()
+        model.select(photo, selected: true)
+        model.select(photo, selected: false)
+        model.select(photo, selected: true)
         XCTAssertTrue(model.gallerySelectionPending)
         try await waitUntil { !model.gallerySelectionPending }
-        XCTAssertEqual(model.selectedGalleryKeys, [fixture.asset.key])
+        let selected = try await model.fixtureTile()
+        XCTAssertTrue(selected.selected)
+        XCTAssertEqual(selected.preview.key, fixture.asset.key)
         model.clearGallerySelection()
         try await waitUntil { !model.gallerySelectionPending }
-        XCTAssertTrue(model.selectedGalleryKeys.isEmpty)
+        let empty = try await fixture.runtime.query.selectionSummary()
+        XCTAssertEqual(empty.assets, 0)
 
         var calls = 0
         model.beforeGallerySelection = {
@@ -400,35 +474,20 @@ final class ForegroundAuthorizationTests: XCTestCase {
                 throw SuwopError("Synthetic selection command failure")
             }
         }
-        model.selectGalleryPhotos([photo.id], selected: true)
-        model.selectGalleryPhotos([photo.id], selected: true)
+        model.select(photo, selected: true)
+        model.select(photo, selected: true)
         XCTAssertTrue(model.gallerySelectionPending)
         try await waitUntil { !model.gallerySelectionPending }
         XCTAssertEqual(calls, 2)
-        XCTAssertEqual(model.selectedGalleryKeys, [fixture.asset.key])
+        let retried = try await model.fixtureTile()
+        XCTAssertTrue(retried.selected)
+        XCTAssertEqual(retried.preview.key, fixture.asset.key)
         XCTAssertNotNil(model.errorMessage)
         model.beforeGallerySelection = nil
         model.clearGallerySelection()
         try await waitUntil { !model.gallerySelectionPending }
-        XCTAssertTrue(model.selectedGalleryKeys.isEmpty)
-    }
-
-    @MainActor func testOverlappingNativeHandoffsCannotReopenEachOtherOrReviveCapturedContexts() {
-        let epoch = ContentPresentationEpoch()
-        let old = epoch.beginWorkflow()
-        let first = epoch.suspendContentAdmission()
-        let duringFirst = epoch.beginWorkflow()
-        let second = epoch.suspendContentAdmission()
-        let duringSecond = epoch.beginWorkflow()
-        epoch.resumeContentAdmission(first)
-        XCTAssertFalse(epoch.beginWorkflow().permits())
-        epoch.resumeContentAdmission(first) // Duplicate completion is harmless.
-        XCTAssertFalse(epoch.beginWorkflow().permits())
-        epoch.resumeContentAdmission(second)
-        XCTAssertTrue(epoch.beginWorkflow().permits())
-        XCTAssertFalse(old.permits())
-        XCTAssertFalse(duringFirst.permits())
-        XCTAssertFalse(duringSecond.permits())
+        let cleared = try await fixture.runtime.query.selectionSummary()
+        XCTAssertEqual(cleared.assets, 0)
     }
 
     @MainActor func testFailedNotificationRetriesOnSameAuthorizationAndMembershipChangeAlsoSuspendsAdmission(
@@ -436,7 +495,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = try await fixture.start()
-        try await waitUntil { !model.isBusy && !model.photos.isEmpty }
+        try await waitUntil { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         fixture.holdScan = true
         model.beforeAppleChange = { throw SuwopError("Synthetic failed invalidation delivery") }
         model.reconcileAppleAuthorization(.limited)
@@ -458,8 +517,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         )
         XCTAssertFalse(failedContext.permits())
 
-        // A same-status PHChange (for example Limited membership removal) must
-        // close admission before the asynchronous Rust event runs too.
+        // Same-status Limited membership removal must close admission synchronously.
         model.photoLibraryChanged(assetsChanged: true)
         let membershipHandoff = fixture.shell.beginWorkflow()
         XCTAssertFalse(membershipHandoff.permits())
@@ -482,7 +540,7 @@ final class ForegroundAuthorizationTests: XCTestCase {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = try await fixture.start()
-        try await waitUntil { !model.isBusy && !model.photos.isEmpty }
+        try await waitUntil { !model.isBusy && (model.gallery?.layout?.total ?? 0) > 0 }
         let key = fixture.asset.key
         let oldContext = fixture.shell.beginWorkflow()
         let generation = model.thumbnailGeneration

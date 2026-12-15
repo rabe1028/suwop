@@ -46,12 +46,13 @@ fn verify_current_media_input(input: &str) -> Result<Value, String> {
 #[cfg(test)]
 use suwop_core::workflow::HashResult;
 
-mod compact;
+#[cfg(feature = "perf")]
+pub mod catalog_perf;
 mod input_limits;
 #[cfg(test)]
 mod live_journal_tests;
-mod presentation;
 mod projection;
+mod query;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
@@ -59,7 +60,7 @@ const PANIC_INPUT: &str = "suwop-ffi test panic";
 struct Runtime {
     bridge: Bridge<projection::ProjectionApp, JsonFfiFormat>,
     query: projection::Query,
-    bulk_replies: BTreeSet<u32>,
+    scan_replies: BTreeSet<u32>,
 }
 type CoreRegistry = BTreeMap<u64, Arc<Mutex<Option<Runtime>>>>;
 static CORES: OnceLock<Mutex<CoreRegistry>> = OnceLock::new();
@@ -97,33 +98,36 @@ fn cores() -> &'static Mutex<CoreRegistry> {
     CORES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn suwop_new() -> u64 {
-    register_core(suwop_core::app::Model::default()).unwrap_or(0)
-}
-
+#[cfg(test)]
 fn register_core(model: suwop_core::app::Model) -> Result<u64, String> {
-    let slot = Arc::new(Mutex::new(Some(Runtime::new(model))));
+    register(model, None)
+}
+fn register(model: suwop_core::app::Model, reader: Option<query::Reader>) -> Result<u64, String> {
+    let slot = Arc::new(Mutex::new(Some(Runtime::new(model, reader.as_ref()))));
     let mut registry = cores().lock().map_err(|_| "Rust bridge lock failed")?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if let Some(reader) = reader {
+        query::register(id, reader)?;
+    }
     registry.insert(id, slot);
     Ok(id)
 }
 impl Runtime {
-    fn new(model: suwop_core::app::Model) -> Self {
+    fn new(model: suwop_core::app::Model, reader: Option<&query::Reader>) -> Self {
         let query = Arc::default();
         Self {
             bridge: Bridge::new(Core::new_with(
-                projection::ProjectionApp::new(Arc::clone(&query)),
+                projection::ProjectionApp::new(Arc::clone(&query)).with_reader(reader.cloned()),
                 model,
             )),
             query,
-            bulk_replies: BTreeSet::new(),
+            scan_replies: BTreeSet::new(),
         }
     }
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn suwop_drop(handle: u64) {
+    query::remove(handle);
     let slot = cores()
         .lock()
         .ok()
@@ -188,11 +192,16 @@ fn with_runtime<T>(
     }
 }
 
+#[cfg(any(feature = "perf", test))]
+static CALL_BYTES: Mutex<BTreeMap<u32, Vec<[usize; 2]>>> = Mutex::new(BTreeMap::new());
+
 /// # Safety
 /// `input` is null or a valid, NUL-terminated UTF-8 C string for the duration of the call.
 /// The returned allocation belongs to the caller and must be freed once with `suwop_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_char) -> *mut c_char {
+    #[cfg(feature = "perf")]
+    let request = std::sync::atomic::AtomicUsize::new(0);
     let result = catch_unwind(|| {
         let text = if input.is_null() {
             ""
@@ -202,10 +211,12 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
                 .to_str()
                 .map_err(|_| "Invalid UTF-8".to_owned())?
         };
+        #[cfg(feature = "perf")]
+        request.store(text.len(), Ordering::Relaxed);
         input_limits::admit_envelope(action, text.len())?;
         respond(handle, action, text)
     });
-    let envelope = match result {
+    let mut envelope = match result {
         Ok(Ok(value)) => value_envelope(&value),
         Ok(Err(CallFailure::Shell(failure @ ShellFailure::Cancelled))) => {
             json!({"failure": failure}).to_string().into_bytes()
@@ -218,7 +229,40 @@ pub unsafe extern "C" fn suwop_call(handle: u64, action: u32, input: *const c_ch
         }
         Err(_) => json!({"error":BRIDGE_FAILURE}).to_string().into_bytes(),
     };
+    if let Some(reader) = query::lookup(handle) {
+        envelope.pop();
+        envelope
+            .extend_from_slice(format!(",\"catalogSeq\":{}}}", reader.catalog.seq().0).as_bytes());
+    }
+    #[cfg(feature = "perf")]
+    if action != u32::MAX
+        && let Ok(mut calls) = CALL_BYTES.lock()
+    {
+        calls
+            .entry(action)
+            .or_default()
+            .push([request.load(Ordering::Relaxed), envelope.len()]);
+    }
     CString::new(envelope).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+#[test]
+fn call_bytes_are_only_recorded_in_perf_builds() -> Result<(), String> {
+    let action = u32::MAX - 1;
+    // SAFETY: the literal is a live C string and the response is freed once.
+    let length = unsafe {
+        let reply = suwop_call(0, action, c"null".as_ptr());
+        assert!(!reply.is_null());
+        let length = CStr::from_ptr(reply).to_bytes().len();
+        suwop_free(reply);
+        length
+    };
+    let calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;
+    assert_eq!(
+        calls.get(&action),
+        cfg!(feature = "perf").then_some(&vec![[4, length]])
+    );
+    Ok(())
 }
 /// Wraps already-serialized JSON without decoding it again. Large library views stay
 /// one serde pass instead of serialize, parse into `Value` and serialize again.
@@ -237,9 +281,23 @@ fn error_envelope(error: &str) -> Vec<u8> {
 }
 fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure> {
     let value = match action {
+        #[cfg(feature = "perf")]
+        246 => catalog_perf::run(input)?,
+        #[cfg(feature = "perf")]
+        247 | 248 => query::performance(handle, action, input)
+            .map_err(|_| "Gallery fixture failed".to_owned())?,
+        #[cfg(feature = "perf")]
+        u32::MAX => {
+            let mut calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;
+            return serde_json::to_vec(&json!({
+                "calls": std::mem::take(&mut *calls),
+                "commitMs": suwop_catalog::Catalog::take_commit_ms()
+            }))
+            .map_err(|_| BRIDGE_FAILURE.to_owned().into());
+        }
         4 => hash_input(input)?,
         21 => hash_amazon_input(input)?,
-        3..=15 | 20..=24 | 26 | 27 => execute(action, input)?,
+        3..=15 | 20..=24 => execute(action, input)?,
         _ => return execute_core(handle, action, input),
     };
     serde_json::to_vec(&value).map_err(|e| e.to_string().into())
@@ -336,14 +394,11 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             return color_plan(input);
         }
         15 => {
-            input_limits::admit_catalog_input(input)?;
             return suwop_local_store::dispatch(
                 suwop_local_store::Request::decode(input)
                     .map_err(|_| "カタログへの要求が不正です。")?,
             );
         }
-        26 => return presentation::compare_input(input),
-        27 => return presentation::import_fixture(input),
         _ => {}
     }
     Err("Unknown bridge action".into())
@@ -353,7 +408,7 @@ fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFa
 }
 
 /// Returns the bridge's serialized JSON as is. Only effect lists are decoded, to record
-/// core-issued bulk replies; views are never parsed back into `Value`.
+/// core-issued scan replies; views are never parsed back into `Value`.
 fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Vec<u8>, String> {
     let bridge = &runtime.bridge;
     let mut output = Vec::new();
@@ -368,7 +423,7 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
                 #[serde(borrow)]
                 response: &'a RawValue,
             }
-            input_limits::admit_reply_input(&runtime.bulk_replies, input)?;
+            input_limits::admit_reply_input(&runtime.scan_replies, input)?;
             let response: Response<'_> = serde_json::from_str(input).map_err(|e| e.to_string())?;
             bridge
                 .resolve(
@@ -377,21 +432,21 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
                     &mut output,
                 )
                 .map_err(|e| e.to_string())?;
-            runtime.bulk_replies.remove(&response.id);
+            runtime.scan_replies.remove(&response.id);
         }
         2 => bridge.view(&mut output).map_err(|e| e.to_string())?,
-        17 | 18 | 25 => {
-            *runtime.query.lock().map_err(|e| e.to_string())? = Some(match action {
-                17 => projection::Selection::Progress,
-                25 => {
-                    let id: &str =
-                        serde_json::from_str(input).map_err(|_| "写真の表示を更新できません。")?;
-                    projection::Selection::CompactPresentation(
-                        id.parse().map_err(|_| "写真の表示を更新できません。")?,
-                    )
-                }
-                _ => projection::Selection::Compact,
-            });
+        28 => {
+            let request =
+                serde_json::from_str(input).map_err(|_| "非公開の写真を取得できません。")?;
+            *runtime.query.lock().map_err(|_| BRIDGE_FAILURE)? =
+                Some(projection::Selection::Locked(request));
+            let result = bridge.view(&mut output);
+            *runtime.query.lock().map_err(|_| BRIDGE_FAILURE)? = None;
+            result.map_err(|_| BRIDGE_FAILURE)?;
+        }
+        17 => {
+            *runtime.query.lock().map_err(|e| e.to_string())? =
+                Some(projection::Selection::Progress);
             let result = bridge.view(&mut output);
             *runtime.query.lock().map_err(|e| e.to_string())? = None;
             result.map_err(|e| e.to_string())?;
@@ -422,8 +477,12 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
     #[cfg(test)]
     assert!(action != 2 || input != PANIC_INPUT, "{PANIC_INPUT}");
     if action == 0 || action == 1 {
+        *runtime.query.lock().map_err(|e| e.to_string())? = Some(projection::Selection::Publish);
+        let published = bridge.view(&mut Vec::new());
+        *runtime.query.lock().map_err(|e| e.to_string())? = None;
+        published.map_err(|e| e.to_string())?;
         let value: Value = serde_json::from_slice(&output).map_err(|e| e.to_string())?;
-        input_limits::remember_replies(&mut runtime.bulk_replies, &value);
+        input_limits::remember_replies(&mut runtime.scan_replies, &value);
     }
     Ok(output)
 }
