@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from scripts.lib.verify import fingerprint
 from scripts.vrt.flowreview_inputs import APP, RUNNER, content_id
 
 FLOWREVIEW = (
@@ -68,6 +70,55 @@ def shard_matrix(counts):
         for profile, count in counts.items()
         for shard in range(1, count + 1)
     ]
+
+
+def plan_source(flows):
+    yaml_files = sorted(path for path in flows.iterdir() if path.suffix == ".yaml")
+    return fingerprint(Path.cwd()), [(path.name, digest(path.read_bytes())) for path in yaml_files]
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def plan_key(source, profile, shard, count, plan, paths):
+    return digest(json.dumps([source, profile, shard, count, digest(plan), digest(paths)]).encode())
+
+
+def prepare_plans(counts, output):
+    source = plan_source(Path(FLOWS))
+    plans = {}
+    for profile in counts:
+        folder = output / profile
+        folder.mkdir(parents=True)
+        plan = flowreview_output("plan", FLOWS, "--profile", profile)
+        (folder / "plan.json").write_bytes(plan)
+        plans[profile] = plan
+    lanes = shard_matrix(counts)
+    for lane in lanes:
+        profile, shard, count = lane["profile"], lane["shard"], lane["count"]
+        folder = output / profile
+        paths = flowreview_output("shard", str(folder / "plan.json"), str(shard), str(count))
+        (folder / f"shard-{shard}.json").write_bytes(paths)
+        lane["plan_key"] = plan_key(source, profile, shard, count, plans[profile], paths)
+    return lanes
+
+
+def use_plan(folder, key, flows, context, profile, shard, count, output):
+    if (
+        flows.resolve() != Path(FLOWS).resolve()
+        or context
+        or not re.fullmatch(r"[a-z0-9-]+", profile)
+        or not 1 <= shard <= count
+    ):
+        raise ValueError("expected repository flows, a whole profile and a valid shard index")
+    folder = folder / profile
+    plan = (folder / "plan.json").read_bytes()
+    paths = (folder / f"shard-{shard}.json").read_bytes()
+    if key != plan_key(plan_source(flows), profile, shard, count, plan, paths):
+        raise ValueError("plan or path selection differs from the expected flows, profile or shard")
+    output.write_bytes(plan)
+    print(paths.decode().rstrip())
 
 
 def verify_head(counts, jobs):
@@ -170,11 +221,12 @@ def review_pairs(profiles, artifact, captured):
     return pairs, missing
 
 
+def flowreview_output(*args, cwd=None):
+    return subprocess.check_output([*FLOWREVIEW, *args], cwd=cwd)  # noqa: S603
+
+
 def flow_profiles(cwd=None):
-    listing = subprocess.check_output(  # noqa: S603
-        [*FLOWREVIEW, "profiles", FLOWS], cwd=cwd, text=True
-    )
-    return listing.splitlines()
+    return flowreview_output("profiles", FLOWS, cwd=cwd).decode().splitlines()
 
 
 def review_traces(artifact, captured):
@@ -204,7 +256,17 @@ def main():
     key.add_argument("base", type=Path, nargs="?")
     plan = subparsers.add_parser("plan")
     plan.add_argument("traces", type=Path)
-    subparsers.add_parser("matrix")
+    matrix = subparsers.add_parser("matrix")
+    matrix.add_argument("--plans", type=Path)
+    prepared = subparsers.add_parser("use-plan")
+    prepared.add_argument("folder", type=Path)
+    prepared.add_argument("key")
+    prepared.add_argument("flows", type=Path)
+    prepared.add_argument("context")
+    prepared.add_argument("profile")
+    prepared.add_argument("shard", type=int)
+    prepared.add_argument("count", type=int)
+    prepared.add_argument("output", type=Path)
     merge = subparsers.add_parser("merge")
     merge.add_argument("shards", type=Path)
     merge.add_argument("traces", type=Path)
@@ -219,6 +281,22 @@ def main():
         traces = subparsers.add_parser(command)
         traces.add_argument("traces", type=Path)
     args = parser.parse_args()
+
+    if args.command == "use-plan":
+        try:
+            use_plan(
+                args.folder,
+                args.key,
+                args.flows,
+                args.context,
+                args.profile,
+                args.shard,
+                args.count,
+                args.output,
+            )
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"Flow precomputed plan: {error}") from error
+        return
 
     if args.command == "review":
         review_traces(args.artifact, args.captured)
@@ -245,7 +323,8 @@ def main():
     if args.command == "key":
         outputs = key_outputs(args.head, args.base)
     elif args.command == "matrix":
-        outputs = {"shards": json.dumps(shard_matrix(counts))}
+        lanes = prepare_plans(counts, args.plans) if args.plans else shard_matrix(counts)
+        outputs = {"shards": json.dumps(lanes)}
     elif args.command == "verify-settled":
         outputs = {"settled": json.dumps(verify_settled(counts, args.traces))}
     else:

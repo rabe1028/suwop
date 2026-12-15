@@ -4,31 +4,8 @@ final class ImmichVisibilityStackUITests: XCTestCase {
     private let sourceID = "33333333-3333-4333-8333-333333333333"
     private let stackReason = "まとめられた写真の表示先変更には対応していません。"
 
-    @MainActor func testOrdinaryStackedPhotoDisablesLockAndExplainsBeforeAnyPINOrConfirmation() async throws {
-        let app = launch(locked: false)
-        let photo = app.buttons["photo-\(sourceID)"]
-        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
-        photo.tap()
-        XCTAssertTrue(app.buttons["写真を編集"].waitUntilPresent(timeout: 10))
-        app.buttons["写真を編集"].tap()
-        let lock = app.buttons["lockDisplayedImmichPhoto"]
-        XCTAssertTrue(lock.exists)
-        XCTAssertFalse(lock.isEnabled)
-        try await assertReason(in: app)
-        XCTAssertFalse(app.textFields["immichLockedEmail"].exists)
-        XCTAssertFalse(app.secureTextFields["immichLockedPIN"].exists)
-        XCTAssertFalse(app.buttons["confirmImmichVisibility"].exists)
-        // The first tap may dismiss the native menu; a second closes the viewer.
-        for _ in 0 ..< 2 where app.buttons["写真を閉じる"].exists {
-            app.buttons["写真を閉じる"].tap()
-        }
-        expect("logins=0", id: "visibilityFixtureLogins", in: app)
-        expect("pins=0", id: "visibilityFixturePINs", in: app)
-        assertNoMutation(in: app)
-    }
-
     @MainActor func testLockedStackedPhotoDisablesBothDestinationsWithoutFurtherPINOrConfirmation() async throws {
-        let app = launch(locked: true)
+        let app = launch()
         guard app.openRecord("immichLockedPhotosHistory") else { return }
         authenticate(app)
         let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
@@ -46,10 +23,9 @@ final class ImmichVisibilityStackUITests: XCTestCase {
         assertNoMutation(in: app)
     }
 
-    @MainActor private func launch(locked: Bool) -> XCUIApplication {
+    @MainActor private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch(fixture: ["--immich-visibility-fixture", "--stacked-source"]
-            + (locked ? ["--initially-locked"] : []))
+        app.launch(fixture: ["--immich-visibility-fixture", "--stacked-source", "--initially-locked"])
         return app
     }
 

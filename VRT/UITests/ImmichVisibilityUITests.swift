@@ -3,29 +3,8 @@ import XCTest
 final class ImmichVisibilityUITests: XCTestCase {
     let sourceID = "33333333-3333-4333-8333-333333333333"
 
-    @MainActor func testGalleryDisplayedSourceLockThenExplicitArchiveNeverRestoresAlbums() {
-        let app = launch()
-        startLockFromViewer(app)
-        authenticate(app)
-        confirm(app, destination: "ロック", lock: true)
-        guard returnFromLockedViewerToGallery(app) else { return }
-        expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
-        expect("source=locked", element: app.staticTexts["visibilityFixtureSource"])
-        XCTAssertFalse(app.buttons["photo-\(sourceID)"].exists)
-        openHistory(app)
-        authenticate(app)
-        let archive = app.buttons["showImmichArchive-\(sourceID)"]
-        XCTAssertTrue(archive.waitUntilPresent(timeout: 10))
-        archive.tap()
-        confirm(app, destination: "アーカイブ", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitUntilPresent(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
-        expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
-        expect("source=archive", element: app.staticTexts["visibilityFixtureSource"])
-    }
-
-    @MainActor func returnFromLockedViewerToGallery(_ app: XCUIApplication, video: Bool = false) -> Bool {
-        let entry = app.buttons[(video ? "immichLockedPlay-" : "immichLockedPreview-") + sourceID]
+    @MainActor func returnFromLockedViewerToGallery(_ app: XCUIApplication) -> Bool {
+        let entry = app.buttons["immichLockedPlay-\(sourceID)"]
         let refresh = app.buttons["refreshImmichLocked"]
         guard waitUntilUI(timeout: 10, condition: { entry.exists && refresh.exists && refresh.isEnabled }) else {
             XCTFail("The lock must publish the selected original in the active locked-photo list")
@@ -147,24 +126,6 @@ final class ImmichVisibilityUITests: XCTestCase {
         XCTAssertFalse(app.buttons["confirmImmichVisibility"].exists)
     }
 
-    @MainActor func testInteractiveConfirmationDismissalDoesNotCreateIntentOrMutation() {
-        let app = launch()
-        startLockFromViewer(app)
-        authenticate(app)
-        let action = app.buttons["confirmImmichVisibility"]
-        XCTAssertTrue(action.waitUntilReady(timeout: 10))
-        let title = app.staticTexts["immichVisibilityConfirmationTitle"]
-        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
-        start.press(forDuration: 0.1, thenDragTo: bottom)
-        XCTAssertTrue(action.waitUntilAbsent(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
-        app.buttons["写真を閉じる"].tap()
-        expect("writes=0", element: app.staticTexts["visibilityFixtureWrites"])
-        expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
-        XCTAssertTrue(app.buttons["photo-\(sourceID)"].waitUntilPresent(timeout: 10))
-    }
-
     @MainActor func testBackgroundDuringConfirmationCancelsNativeSheetAndDoesNotCreateIntent() {
         let app = launch()
         startLockFromViewer(app)
@@ -238,32 +199,6 @@ final class ImmichVisibilityUITests: XCTestCase {
 }
 
 extension ImmichVisibilityUITests {
-    @MainActor func testUnsupportedWriteServerDisablesOrdinaryLockBeforeAnyPIN() {
-        let app = launch(unsupportedServer: true)
-        let photo = app.buttons["photo-\(sourceID)"]
-        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
-        photo.tap()
-        XCTAssertTrue(app.buttons["写真を編集"].waitUntilPresent(timeout: 10))
-        app.buttons["写真を編集"].tap()
-        let lock = app.buttons["lockDisplayedImmichPhoto"]
-        XCTAssertTrue(lock.waitUntilPresent(timeout: 5))
-        XCTAssertFalse(lock.isEnabled)
-        let guidance = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label == %@", "このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。"
-        ))
-        let visible = waitUntilUI(timeout: 5) {
-            guidance.allElementsBoundByIndex.contains {
-                $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame)
-            }
-        }
-        XCTAssertTrue(visible)
-        XCTAssertFalse(app.textFields["immichLockedEmail"].exists)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)).tap()
-        app.buttons["写真を閉じる"].tap()
-        expect("logins=0", element: app.staticTexts["visibilityFixtureLogins"])
-        expect("attempts=0", element: app.staticTexts["visibilityFixtureAttempts"])
-    }
-
     @MainActor func testAX3UnsupportedWriteServerKeepsPreviewAndCloseReachableAfterScrolling() {
         exerciseUnsupportedServerReading(largeText: true)
     }

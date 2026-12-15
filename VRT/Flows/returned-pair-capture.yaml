@@ -1,0 +1,93 @@
+context: returned-pair-capture
+title: Stopping an ordinary Live read and locking the pair retires its rendered raster
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--returned-live-pair-fixture]}
+states:
+  gallery:
+    title: Gallery with the returned pair thumbnail
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: image, id: ordinaryLivePairThumbnail}
+        - {role: staticText, id: returnedPairPixels, label: {contains: thumbnail}}
+        - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=0}}
+  record:
+    title: Live read record before the read starts
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: Live Photo の通常再生}
+        - {role: button, id: discoverOrdinaryLive}
+        - {role: button, id: {prefix: playOrdinaryLive-}}
+      none:
+        - {role: button, id: cancelOrdinaryLiveRead}
+  reading:
+    title: Live read held open with a cancellable request
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: Live Photo の通常再生}
+        - {role: button, id: cancelOrdinaryLiveRead, enabled: true, hittable: true}
+  gallery-cleaned:
+    title: Gallery with a freshly established raster after the stopped read
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: image, id: ordinaryLivePairThumbnail}
+        - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}
+      none:
+        - {role: navigationBar, id: Live Photo の通常再生}
+  gallery-revoked:
+    title: Gallery after the lock lifecycle retired the raster
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}
+      none:
+        - {role: image, id: ordinaryLivePairThumbnail}
+        - {role: button, id: confirmImmichLivePlacement}
+        - {role: navigationBar, id: Live Photo の通常再生}
+        - {role: activityIndicator}
+transitions:
+  - from: gallery
+    to: record
+    name: Hold the originals and open the live read record
+    do:
+      - {tap: {role: button, id: returnedPairHoldOriginals}}
+      - {wait: {role: button, id: galleryOptions, enabled: true, hittable: true}}
+      - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, id: recordsMenu}}
+      - {tap: {role: button, label: Live Photo の通常再生}}
+  - from: record
+    to: reading
+    name: Play the ordinary Live pair
+    do:
+      - {tap: {role: button, id: {prefix: playOrdinaryLive-}}}
+      - {wait: {role: button, id: cancelOrdinaryLiveRead, hittable: true}}
+      - wait: {role: button, id: cancelOrdinaryLiveRead}
+        expect: [{role: button, id: cancelOrdinaryLiveRead, enabled: true}]
+  - from: reading
+    to: gallery-cleaned
+    name: Stop the read, read the pair again and close the record
+    do:
+      - {tap: {role: button, id: cancelOrdinaryLiveRead}}
+      - {wait: {role: button, id: cancelOrdinaryLiveRead}, present: false}
+      - {tap: {role: button, id: discoverOrdinaryLive}}
+      - {wait: {role: button, id: {prefix: playOrdinaryLive-}}}
+      - {tap: {role: button, label: 閉じる}}
+      - {wait: {role: staticText, id: returnedPairPixels, label: {contains: cleaned=1}}}
+      - {wait: {role: image, id: ordinaryLivePairThumbnail}}
+  - from: gallery-cleaned
+    to: gallery-revoked
+    name: Close the related originals and lock the pair
+    do:
+      - {tap: {role: button, id: returnedPairCapture}}
+      - {wait: {role: button, id: confirmImmichLivePlacement}}
+      - {tap: {role: button, id: confirmImmichLivePlacement}}
+      - {wait: {role: button, id: confirmImmichLivePlacement}, present: false}
+      - {wait: {role: image, id: ordinaryLivePairThumbnail}, present: false}

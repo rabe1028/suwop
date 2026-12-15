@@ -1,0 +1,88 @@
+context: immich-visibility-reject
+title: A timeline change whose intent fails to save
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--immich-visibility-fixture, --reject-next-intent]}
+states:
+  gallery:
+    title: Gallery before the lock
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: photo-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, id: visibilityFixtureWrites, label: writes=0}
+  removed:
+    title: Locked photos without the row after the failed change
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: refreshImmichLocked, enabled: true}
+        - {role: staticText, label: 現在表示できる写真はありません。}
+    forbid:
+      - {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+      - {role: staticText, label: VISIBLE-IMMICH.JPG}
+  restored:
+    title: Locked photos with the row restored by refresh
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        - {role: staticText, label: VISIBLE-IMMICH.JPG}
+    forbid: [{role: staticText, label: 現在表示できる写真はありません。}]
+  gallery-end:
+    title: Gallery after one lock and no second write
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: staticText, id: visibilityFixtureLogins, label: logins=1}
+        - {role: staticText, id: visibilityFixturePINs, label: pins=1}
+        - {role: staticText, id: visibilityFixtureAttempts, label: attempts=1}
+        - {role: staticText, id: visibilityFixtureWrites, label: writes=2}
+      none:
+        - {role: button, id: closeImmichLocked}
+        - {role: button, label: 写真を閉じる}
+transitions:
+  - from: gallery
+    to: removed
+    name: Lock with PIN, then return the photo to the timeline
+    do:
+      - {tap: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, label: 写真を編集}}
+      - {tap: {role: button, id: lockDisplayedImmichPhoto}}
+      - {type: {role: textField, id: immichLockedEmail}, text: fixture@example.invalid}
+      - {type: {role: secureTextField, id: immichLockedPassword}, text: C1-ONLY-SYNTHETIC-PASSWORD, secure: true}
+      - {type: {role: secureTextField, id: immichLockedPIN}, text: "135790", secure: true}
+      - {tap: {role: button, id: openImmichLocked, enabled: true}}
+      - {wait: {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}}
+      - {tap: {role: button, id: confirmImmichVisibility}}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+      - {wait: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}}
+      - {tap: {role: button, id: showImmichTimeline-33333333-3333-4333-8333-333333333333}}
+      - {wait: {role: button, id: confirmImmichVisibility, enabled: true, hittable: true}}
+      - {tap: {role: button, id: confirmImmichVisibility}}
+      - {wait: {role: button, id: confirmImmichVisibility}, present: false}
+      - wait: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        present: false
+        forbid:
+          - {role: button, id: showImmichTimeline-33333333-3333-4333-8333-333333333333}
+          - {role: button, id: showImmichArchive-33333333-3333-4333-8333-333333333333}
+          - {role: image, id: immichLockedRaster}
+          - {role: button, id: openImmichLocked}
+          - {role: secureTextField, id: immichLockedPIN}
+        expect: [{role: button, id: refreshImmichLocked}]
+  - from: removed
+    to: restored
+    name: Refresh the list
+    do:
+      - {tap: {role: button, id: refreshImmichLocked}}
+      - wait: {role: button, id: immichLockedPreview-33333333-3333-4333-8333-333333333333}
+        forbid: [{role: secureTextField, id: immichLockedPIN}]
+  - from: restored
+    to: gallery-end
+    name: Close the sheet and the viewer
+    do:
+      - {tap: {role: button, id: closeImmichLocked}}
+      - {wait: {role: button, id: closeImmichLocked}, present: false}
+      - {tap: {role: button, label: 写真を閉じる}}

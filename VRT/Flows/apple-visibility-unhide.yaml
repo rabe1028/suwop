@@ -1,0 +1,92 @@
+context: apple-visibility-unhide
+title: An unknown hide record stays inspectable and admits a new unhide operation
+language: ja
+isolated: true
+entries:
+  gallery: {launch: [--visibility-actions-fixture]}
+states:
+  gallery:
+    title: Gallery before the hide
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: button, id: galleryOptions, enabled: true, hittable: true}
+        - {role: button, id: selectPhotos, enabled: true}
+        - {role: button, id: photo-private-physical-id}
+  unknown-record:
+    title: Hide record whose outcome could not be confirmed
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: 非表示変更と再表示案内}
+        - {role: staticText, id: {prefix: appleVisibilityOutcome-},
+           label: {contains: 変更結果を確認できません}}
+      none:
+        - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: true}
+        - {role: staticText, label: 再表示しました。}
+        - {role: button, label: Apple Photos で非表示}
+    forbid:
+      - {role: staticText, label: {contains: PRIVATE-PRODUCT}}
+  inspected:
+    title: Inspected record offering a new unhide operation
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: 非表示変更と再表示案内}
+        - {role: staticText, id: {prefix: appleVisibilityOutcome-},
+           label: {contains: 変更結果を確認できません}}
+        - {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: true, hittable: true}
+      none:
+        - {role: staticText, label: 再表示しました。}
+        - {role: button, label: Apple Photos で非表示}
+  unhidden:
+    title: History after a successful unhide operation
+    only: {language: en, text_size: L}
+    identify:
+      all:
+        - {role: navigationBar, id: 非表示変更と再表示案内}
+        - {role: staticText, id: {prefix: appleVisibilityOutcome-},
+           label: {contains: 変更結果を確認できません}}
+        - {role: staticText, id: {prefix: appleVisibilityOutcome-}, label: 再表示しました。}
+      none:
+        - {role: button, label: Apple Photos で再表示}
+        - {role: button, label: Apple Photos で非表示}
+        - {role: button, id: hideSelectedApplePhotos}
+transitions:
+  - from: gallery
+    to: unknown-record
+    name: Select the private photo and confirm Hide
+    do:
+      - {tap: {role: button, id: selectPhotos}}
+      - {wait: {role: button, id: photo-private-physical-id, hittable: true}}
+      - {tap: {role: button, id: photo-private-physical-id}}
+      - wait: {role: button, label: 選択した写真の操作}
+        expect: [{role: button, label: 選択した写真の操作, enabled: true}]
+      - {tap: {role: button, label: 選択した写真の操作}}
+      - {tap: {role: button, id: hideSelectedApplePhotos}}
+      - {wait: {role: button, label: Apple Photos で非表示}}
+      - {wait: {role: button, label: Apple Photos で非表示, enabled: true, hittable: true}}
+      - {tap: {role: button, label: Apple Photos で非表示}}
+      - {wait: {role: button, label: Apple Photos で非表示}, present: false}
+      - {wait: {role: navigationBar, id: 非表示変更と再表示案内}}
+      - wait: {role: staticText, id: {prefix: appleVisibilityOutcome-}}
+        expect:
+          - {role: staticText, id: {prefix: appleVisibilityOutcome-},
+             label: {contains: 変更結果を確認できません}}
+        forbid: [{role: staticText, label: {contains: PRIVATE-PRODUCT}}]
+  - from: unknown-record
+    to: inspected
+    name: Inspect the unknown record
+    do:
+      - {tap: {role: button, id: {prefix: appleVisibilityInspect-}}}
+      - {wait: {role: button, id: {prefix: appleVisibilityUnhide-}, hittable: true}}
+      - {wait: {role: button, id: {prefix: appleVisibilityUnhide-}, enabled: true}}
+  - from: inspected
+    to: unhidden
+    name: Confirm a new unhide operation
+    do:
+      - {tap: {role: button, id: {prefix: appleVisibilityUnhide-}}}
+      - {wait: {role: button, label: Apple Photos で再表示}}
+      - {tap: {role: button, label: Apple Photos で再表示}}
+      - {wait: {role: button, label: Apple Photos で再表示}, present: false}
+      - {wait: {role: staticText, id: {prefix: appleVisibilityOutcome-}, label: 再表示しました。}}

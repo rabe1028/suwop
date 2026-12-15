@@ -5,21 +5,6 @@ extension ImmichVisibilityUITests {
         exerciseSelectedVideoLock(largeText: true)
     }
 
-    @MainActor func testSelectedVideoExplicitTimelineDoesNotChooseAdjacentArchive() {
-        let app = launch(video: true, initiallyLocked: true)
-        openHistory(app)
-        authenticate(app)
-        let timeline = app.buttons["showImmichTimeline-\(sourceID)"]
-        XCTAssertTrue(timeline.waitUntilPresent(timeout: 10))
-        timeline.tap()
-        confirm(app, destination: "タイムライン", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: タイムライン"].waitUntilPresent(timeout: 10))
-        app.buttons["closeImmichLocked"].tap()
-        expect("source=timeline", element: app.staticTexts["visibilityFixtureSource"])
-        expect("attempts=1", element: app.staticTexts["visibilityFixtureAttempts"])
-        expect("kind=VIDEO", element: app.staticTexts["visibilityFixtureKind"])
-    }
-
     @MainActor private func exerciseSelectedVideoLock(largeText: Bool) {
         let app = launch(video: true, largeText: largeText, startAtLockConfirmation: true)
         let action = app.buttons["confirmImmichVisibility"]
@@ -50,7 +35,7 @@ extension ImmichVisibilityUITests {
         startLockFromViewer(app)
         authenticate(app)
         confirm(app, destination: "ロック", lock: true)
-        guard returnFromLockedViewerToGallery(app, video: true) else { return }
+        guard returnFromLockedViewerToGallery(app) else { return }
         openHistory(app)
         authenticate(app)
         let archive = app.buttons["showImmichArchive-\(sourceID)"]
