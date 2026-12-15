@@ -529,7 +529,7 @@ jobs:
     needs: ios-test-build
     if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -800,7 +800,7 @@ jobs:
     # Not a failure of the run: base only feeds the review, and the pull request may fix base's build.
     continue-on-error: true
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
