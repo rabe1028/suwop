@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Actual Core + local SQLite persistence; only PhotoKit metadata I/O is synthetic.
 @MainActor final class MetadataAcceptanceFixture: ObservableObject {
-    @Published private(set) var model: LibraryModel?
+    @Published private(set) var editor: (model: LibraryModel, target: MetadataTarget)?
     @Published private(set) var writes = 0
     @Published private(set) var failure: String?
     private var asset = StoredAsset(
@@ -30,7 +30,7 @@ import SwiftUI
 
     func prepare(restarting: Bool = false) async {
         failure = nil
-        model = nil
+        editor = nil
         do { try await start(restarting: restarting) } catch {
             failure = error.userFacingMessage
             print("METADATA_FIXTURE_FAILED: \(error.userFacingMessage)")
@@ -72,7 +72,9 @@ import SwiftUI
               target.keys == [asset.key], target.disabledReason == nil,
               try await runtime.query.assetRecord(.init(key: asset.key)).asset != nil
         else { throw SuwopError("Core refresh did not admit the generated ordinary metadata target.") }
-        model = library
+        // Match the editor sheet's item lifetime. Publishing the edit can
+        // invalidate the viewer detail while this editor is still on screen.
+        editor = (library, target)
     }
 
     private func drain(_ runtime: RustRuntime, shell: AppleShell, event: JSONValue) async throws {
@@ -138,8 +140,9 @@ struct InteractiveMetadataHost: View {
     @StateObject private var fixture = MetadataAcceptanceFixture()
     var body: some View {
         Group {
-            if let model = fixture.model {
-                MetadataAcceptanceContent(fixture: fixture, model: model).id(ObjectIdentifier(model))
+            if let editor = fixture.editor {
+                MetadataAcceptanceContent(fixture: fixture, model: editor.model, target: editor.target)
+                    .id(ObjectIdentifier(editor.model))
             } else if let failure = fixture.failure {
                 Text(failure).accessibilityIdentifier("metadataFixtureFailure")
             } else {
@@ -154,30 +157,34 @@ struct InteractiveMetadataHost: View {
 private struct MetadataAcceptanceContent: View {
     @ObservedObject var fixture: MetadataAcceptanceFixture
     @ObservedObject var model: LibraryModel
+    let target: MetadataTarget
 
     @State private var persistedDescription: String?
 
     /// The witness must not compete with the editor for the history page or
     /// mistake a missing row for a successful undo to an empty description.
     private func readDescription() async {
-        persistedDescription = nil
-        guard let query = model.query,
-              let entry = try? await query.journalPage(.init(family: .metadata, limit: 1)).first,
-              !Task.isCancelled, model.query === query,
-              case let .metadata(record) = entry.record, record.outcome == .verifiedApplied,
-              let value = record.after.first?.values.description else { return }
-        persistedDescription = (record.restores == nil ? "saved=" : "restored=") + value
+        guard let query = model.query else { return }
+        let entry = try? await query.journalPage(.init(family: .metadata, limit: 1)).first
+        guard !Task.isCancelled, model.query === query else { return }
+        guard let entry, case let .metadata(record) = entry.record, record.outcome == .verifiedApplied,
+              let value = record.after.first?.values.description
+        else {
+            persistedDescription = nil
+            return
+        }
+        // Keep the saved caption verbatim for the same flow on both revisions.
+        // A verified restore to an empty string still needs a visible witness.
+        persistedDescription = record.restores == nil ? value : "restored=\(value)"
     }
 
     var body: some View {
         VStack {
-            if let photo = model.fixturePhoto, let target = model.metadataTargets(photo).first {
-                PhotoMetadataEditor(target: target, model: model, placeSearch: { _ in
-                    let item = MKMapItem(location: CLLocation(latitude: 35.6812, longitude: 139.7671), address: nil)
-                    item.name = "生成した場所"
-                    return [item]
-                })
-            }
+            PhotoMetadataEditor(target: target, model: model, placeSearch: { _ in
+                let item = MKMapItem(location: CLLocation(latitude: 35.6812, longitude: 139.7671), address: nil)
+                item.name = "生成した場所"
+                return [item]
+            })
             Text("Coreの通常写真と保存先を確認済み").task(id: model.catalogSeq) { await readDescription() }
                 .accessibilityIdentifier("metadataFixtureReady")
             Text("nativeWrites=\(fixture.writes)").accessibilityIdentifier("metadataNativeWrites")

@@ -728,6 +728,51 @@ fn active_slot_capacity_allows_replacement_without_evicting_unrelated_preview() 
     assert!(shell.released.iter().any(|id| id == "raster1"));
     Ok(())
 }
+fn check_preview_menu(c: &TestCore, apple: &AssetKey) -> Result<(), String> {
+    // The viewer uses PhotoDetail, not the TestApp inspection projection. Its
+    // menu must allow switching back without admitting the key to operations.
+    let mut session = suwop_core::session::SessionSnapshot {
+        ready: true,
+        apple_ok: true,
+        current: u64::MAX,
+        full: u64::MAX,
+        immich: Some((
+            key().scope,
+            Version {
+                major: 3,
+                minor: 2,
+                patch: 4,
+            },
+        )),
+        ..Default::default()
+    };
+    c.catalog
+        .read(|tx| {
+            let id = tx
+                .visible_id(&key(), true)?
+                .ok_or(suwop_catalog::StoreError::Stale)?;
+            let query = suwop_core::query::PhotoDetail { id };
+            let can_switch = |session: &suwop_core::session::SessionSnapshot| {
+                let detail = query.read(tx, session, 0)?;
+                assert_eq!(detail.operation_keys, std::slice::from_ref(apple));
+                Ok::<_, suwop_catalog::StoreError>(
+                    detail
+                        .preview_choices
+                        .iter()
+                        .any(|p| p.key == key() && !p.selected && p.disabled_reason.is_none()),
+                )
+            };
+            assert!(can_switch(&session)?);
+            session.full = 0;
+            assert!(!can_switch(&session)?);
+            session.full = u64::MAX;
+            session.immich = None;
+            assert!(!can_switch(&session)?);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())
+}
+
 #[test]
 fn readonly_and_operational_same_hash_sources_can_both_be_selected_without_granting_operations()
 -> Result<(), String> {
@@ -759,6 +804,7 @@ fn readonly_and_operational_same_hash_sources_can_both_be_selected_without_grant
         },
     )?;
     assert_eq!(c.view().preview_sources[&photo_id], apple.key);
+    check_preview_menu(&c, &apple.key)?;
     shell.run(
         &c,
         Event::ChoosePreview {

@@ -22,12 +22,12 @@ final class MetadataParityUITests: XCTestCase {
         save.tap()
         let persisted = app.staticTexts["metadataPersistedDescription"]
         XCTAssertTrue(waitForElement(persisted, timeout: 10))
-        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "saved=generated caption" })
+        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "generated caption" })
         XCTAssertEqual(app.staticTexts["metadataNativeWrites"].label, "nativeWrites=0")
         app.buttons["restartMetadataFixture"].tap()
         guard ready(app) else { return }
         XCTAssertTrue(waitForElement(save, timeout: 5))
-        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "saved=generated caption" })
+        XCTAssertTrue(waitUntilUI(timeout: 10) { persisted.exists && persisted.label == "generated caption" })
         let undo = app.buttons["undoMetadata"].firstMatch
         guard reveal(undo, app) else { return }
         capture(app, name: "metadata-description-history")

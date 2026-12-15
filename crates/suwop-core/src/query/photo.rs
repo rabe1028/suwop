@@ -76,13 +76,38 @@ impl ViewerPage {
         })
     }
 }
-fn enable_live_parents(tx: &ReadTx<'_>, choices: &mut [crate::media::PreviewChoice]) -> Result<()> {
+// photo_members only returns eligible rows. An unsatisfied Immich visibility
+// fence therefore implies a presentation grant for this asset in this read
+// transaction. Keep it out of the operable roster used by edits and transfers.
+fn enable_read_only_previews(
+    tx: &ReadTx<'_>,
+    choices: &mut [crate::media::PreviewChoice],
+    s: &SessionSnapshot,
+    snapshots: &[crate::domain::LibrarySnapshot],
+) -> Result<()> {
+    use suwop_catalog::fences::FenceKind;
+    let full_immich_scope = s.immich.as_ref().and_then(|(scope, _)| {
+        crate::domain::LibrarySnapshot::full_in_scope(
+            snapshots,
+            crate::domain::Provider::Immich,
+            scope,
+        )
+        .filter(|_| s.ready)
+        .map(|snapshot| snapshot.scope.as_str())
+    });
     for choice in choices {
-        if choice.disabled_reason.is_some()
-            && tx
-                .fences(std::slice::from_ref(&choice.key))?
-                .iter()
-                .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::LiveHeld)
+        if choice.disabled_reason.is_none()
+            || choice.key.provider != crate::domain::Provider::Immich
+        {
+            continue;
+        }
+        let holds = tx.fences(std::slice::from_ref(&choice.key))?;
+        if holds.iter().any(|(_, kind)| *kind == FenceKind::LiveHeld)
+            || (full_immich_scope == Some(choice.key.scope.as_str())
+                && !holds.is_empty()
+                && holds
+                    .iter()
+                    .all(|(_, kind)| *kind == FenceKind::ImmichVisibility))
         {
             choice.disabled_reason = None;
         }
@@ -123,7 +148,7 @@ impl PhotoDetail {
             s.immich.as_ref().map(|(scope, v)| (scope.as_str(), v)),
         )
         .choices(&photo, &[tile.preview.key]);
-        enable_live_parents(tx, &mut preview_choices)?;
+        enable_read_only_previews(tx, &mut preview_choices, s, &library.snapshots)?;
         let mut editing_targets =
             crate::editing::targets(&photo, &library.snapshots, &library.apple_scope);
         let mut metadata_targets = crate::metadata::targets(&photo, &library.snapshots);
