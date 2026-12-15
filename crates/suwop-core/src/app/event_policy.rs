@@ -123,6 +123,7 @@ impl Event {
             Self::BrowseOrganization { .. }
             | Self::EndOrganizationBrowse
             | Self::AppleChanged
+            | Self::AppleHistoryChanged
             | Self::FetchProgress { .. }
             | Self::AppleScanProgress { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
             Self::SceneChanged { subsystem, .. } => match subsystem {

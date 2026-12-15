@@ -93,11 +93,13 @@ impl WriteTx<'_> {
         )?;
         Ok(ScanId(scope, id))
     }
-    fn clear_scan_rows(&self, scope: i64) -> Result<()> {
+    fn clear_scan_rows(&mut self, scope: i64) -> Result<()> {
         self.db
             .execute("DELETE FROM remote_seen WHERE scope_id=?", [scope])?;
-        self.db
+        let removed = self
+            .db
             .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
+        self.changes.scopes_changed |= !self.apple_ok && removed != 0;
         if self
             .db
             .table_exists(Some(rusqlite::TEMP_DB), c"live_scan")?

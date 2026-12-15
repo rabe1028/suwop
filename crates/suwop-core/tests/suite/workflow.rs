@@ -1332,6 +1332,82 @@ fn interrupt_limited_scan(
     Ok(())
 }
 
+#[test]
+fn apple_history_request_matches_swift_photo_effect() -> Result<(), serde_json::Error> {
+    let request = ShellOperation::AppleChanges {
+        scope: "apple".into(),
+        since: "token".into(),
+        max_changes: 10_000,
+    };
+    assert_eq!(
+        serde_json::to_value(request)?,
+        json!({
+            "type": "appleChanges",
+            "data": {"scope": "apple", "since": "token", "maxChanges": 10_000}
+        })
+    );
+    Ok(())
+}
+
+#[cfg(feature = "apple-history")]
+#[test]
+fn apple_history_signal_keeps_verified_rows_until_fallback_or_revocation() -> Result<(), String> {
+    let core = core();
+    let mut shell = Shell::new();
+    let refresh = || Event::Refresh {
+        permission: false,
+        now: 10.0,
+    };
+    let key = shell.source.assets[0].key.clone();
+    let signal = || {
+        serde_json::from_value::<Event>(json!({"type":"appleHistoryChanged"}))
+            .map_err(|e| e.to_string())
+    };
+    let visible = || core.view().ordinary_content_keys.contains(&key);
+    let mut open = core.process_event(refresh());
+    let [Effect::Io(request)] = open.as_slice() else {
+        return Err("missing open".into());
+    };
+    let mut listing = shell.handle(request.operation.clone())?;
+    listing["token"] = json!("start");
+    shell.drain(&core, resolve_scan(&core, &mut open, listing.clone())?)?;
+    assert!(visible());
+    for _ in 0..2 {
+        core.process_event(signal()?);
+        assert!(visible());
+    }
+    let mut effects = core.process_event(refresh());
+    let mut page = resolve_scan(
+        &core,
+        &mut effects,
+        json!({"type":"delta","scan":"d","token":"after"}),
+    )?;
+    assert!(visible());
+    let mut close = resolve_scan(
+        &core,
+        &mut page,
+        json!({"assets":[],"absent":[],"done":true}),
+    )?;
+    assert!(visible());
+    shell.drain(&core, resolve_scan(&core, &mut close, Value::Null)?)?;
+    assert!(visible());
+    core.process_event(signal()?);
+    let mut effects = core.process_event(refresh());
+    let mut fallback = resolve_scan(&core, &mut effects, json!({"type":"fullRequired"}))?;
+    assert!(
+        !visible(),
+        "fallback must revoke before asking for any native rows"
+    );
+    let next = resolve_scan(&core, &mut fallback, listing)?;
+    shell.drain(&core, next)?;
+    assert!(visible());
+    core.process_event(Event::AppleChanged);
+    assert!(!visible());
+    core.process_event(signal()?);
+    assert!(!visible());
+    Ok(())
+}
+
 #[cfg(feature = "apple-history")]
 #[test]
 fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {

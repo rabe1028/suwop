@@ -29,7 +29,7 @@ sha1.workspace = true
 ureq = { version = "3", features = ["json"] }
 
 [features]
-# Opt in only for the PhotoKit validation lane until #267 has device evidence.
+# Enabled by the Apple FFI. Core-only tests also exercise the full scan fallback.
 apple-history = []
 test-support = ["suwop-catalog/test-support"]
 typegen = ["crux_core/typegen"]

@@ -424,6 +424,48 @@ fn gated_counts_badges_and_text_exclude_apple_even_when_the_join_survives() -> T
 }
 
 #[test]
+fn unchanged_apple_assets_still_change_the_gated_preview_layout() -> Test {
+    let catalog = Catalog::open_temp()?;
+    let scope = catalog
+        .write(|tx| tx.scope(Provider::Apple, "Apple"))?
+        .value;
+    let items = [asset(Provider::Apple, 1), asset(Provider::Apple, 2)];
+    let first = catalog.write(|tx| tx.begin_apple_full_scan(scope))?.value;
+    catalog.write(|tx| tx.scan_batch(first, &items, &[]))?;
+    catalog.write(|tx| {
+        tx.finish_scan(
+            first,
+            &ScanEnd::Full {
+                access: ScanAccess::Full,
+                scanned_at: 1.,
+                token: Some(ChangeToken(vec![1])),
+            },
+        )?;
+        tx.set_apple_gate(false)
+    })?;
+
+    let start = catalog.write(|tx| tx.begin_apple_full_scan(scope))?;
+    let mut since = start.seq;
+    for item in &items {
+        let page =
+            catalog.write(|tx| tx.scan_batch(start.value, std::slice::from_ref(item), &[]))?;
+        assert_eq!(page.value.changed, 0);
+        assert!(
+            matches!(catalog.changes_since(since), Changes::Since(_, changes)
+            if changes.iter().any(|c| c.layout || c.scopes_changed))
+        );
+        since = page.seq;
+    }
+    // A replacement scan also removes the prior scan's provisional rows.
+    catalog.write(|tx| tx.begin_apple_full_scan(scope))?;
+    assert!(
+        matches!(catalog.changes_since(since), Changes::Since(_, changes)
+        if changes.iter().any(|c| c.layout || c.scopes_changed))
+    );
+    Ok(())
+}
+
+#[test]
 fn scan_sweeps_are_bounded_and_only_the_last_batch_advances_the_token() -> Test {
     let c = Catalog::open_temp()?;
     let items = (0..515)
@@ -829,5 +871,65 @@ fn retained_analysis_jobs_never_attach_to_a_replacement_asset() -> Test {
         assert_eq!(serde_json::from_str::<AssetKey>(&key)?, b.key);
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
+    use crate::browse::Criteria;
+    let c = Catalog::open_temp()?;
+    for dated in [0, 1, 4095, 4096, 4097, 8192, 12300] {
+        c.write(|tx| {
+            tx.db.execute("DELETE FROM photo", [])?;
+            tx.db.execute("WITH RECURSIVE t(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM t WHERE n<12300)
+                INSERT INTO photo SELECT n,1,0,1,0,n,CASE WHEN n<=? THEN n%3 END,NULL,'',0,0,0 FROM t",[dated])?;
+            tx.db.execute("UPDATE photo_stat SET total=12300 WHERE gated=0",[])?;
+            Ok(())
+        })?;
+        c.read(|tx| {
+            for descending in [true, false] {
+                let b = tx.browse(Criteria {
+                    apple_ok: true,
+                    descending,
+                    ..Criteria::default()
+                })?;
+                let (count, anchors) = b.timeline_anchors()?;
+                let mut all = vec![];
+                b.visit(None, true, |_, s| {
+                    all.push((s.id, s.instant));
+                    true
+                })?;
+                assert_eq!(count as usize, all.len());
+                assert_eq!(
+                    anchors
+                        .into_iter()
+                        .map(|s| (s.id, s.instant))
+                        .collect::<Vec<_>>(),
+                    all.into_iter().step_by(4096).collect::<Vec<_>>()
+                );
+            }
+            for criteria in [
+                Criteria::default(),
+                Criteria {
+                    apple_ok: true,
+                    require: 1,
+                    ..Criteria::default()
+                },
+                Criteria {
+                    apple_ok: true,
+                    divisor: 1,
+                    ..Criteria::default()
+                },
+                Criteria {
+                    apple_ok: true,
+                    by_name: true,
+                    ..Criteria::default()
+                },
+            ] {
+                assert!(!tx.browse(criteria)?.whole_timeline());
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }

@@ -290,13 +290,17 @@ impl WriteTx<'_> {
                 pk
             };
             if scan {
-                self.db
+                let inserted = self
+                    .db
                     .prepare_cached(if p == Provider::Apple {
                         "INSERT OR IGNORE INTO scan_seen VALUES(?,?)"
                     } else {
                         "INSERT OR IGNORE INTO remote_seen VALUES(?,?)"
                     })?
                     .execute([scope.0, pk])?;
+                // Even a hash hit becomes visible for the first time in this gated scan.
+                self.changes.scopes_changed |=
+                    !self.apple_ok && p == Provider::Apple && inserted != 0;
             }
         }
         Ok(report)

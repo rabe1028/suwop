@@ -388,6 +388,7 @@ pub enum ShellOperation {
     AppleChanges {
         scope: String,
         since: String,
+        #[serde(rename = "maxChanges")]
         max_changes: u32,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
@@ -1260,6 +1261,9 @@ pub enum Event {
         workspace: String,
     },
     AppleChanged,
+    /// The shell observed another change with uninterrupted Full authorization.
+    /// A grant transition or Limited membership change always uses `AppleChanged`.
+    AppleHistoryChanged,
     #[serde(skip)]
     PrivateMediaKeyCaptured {
         completion: crate::private_media_capture::Completion,
@@ -1338,6 +1342,14 @@ impl Default for Model {
     }
 }
 impl Model {
+    fn has_apple_history(&self) -> bool {
+        let scope = self.roster().apple_scope;
+        self.access.access(Provider::Apple, &scope) == ScanAccess::Full
+            && self
+                .catalog
+                .read(|tx| tx.apple_change_token(&scope))
+                .is_ok_and(|token| token.is_some())
+    }
     fn full_apple_only(&self) -> bool {
         let access = crate::session::SessionSnapshot::from_model(self);
         self.session.is_none()
@@ -1848,17 +1860,27 @@ impl Suwop {
                 update_preview_preferences(model, preview_to_select);
                 crate::protection::reconcile(model)
             }
-            Event::AppleChanged => Self::apple_changed(model),
+            Event::AppleChanged => Self::apple_changed(model, false),
+            Event::AppleHistoryChanged => Self::apple_changed(model, true),
             _ if model.busy => Command::done(),
             event => Self::start_workflow(event, model),
         }
     }
-    fn apple_changed(model: &mut Model) -> Command<Effect, Event> {
+    fn apple_changed(model: &mut Model, history: bool) -> Command<Effect, Event> {
         model
             .apple_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         model.access.revoke_albums(Some(Provider::Apple), None);
-        if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
+        // Keep the last verified inventory only between ordinary full-access
+        // checks. Never restore a retired grant or allow an interrupted write
+        // to finish under an old generation.
+        let keep = history
+            && cfg!(feature = "apple-history")
+            && model.ready
+            && !model.busy
+            && !model.write_gate().blocks(Gate::LibraryWorkflow)
+            && model.has_apple_history();
+        if !keep && let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
             model.error = Some(error);
         }
         if model.apple_scan_generations.take().is_some()

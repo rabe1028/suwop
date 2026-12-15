@@ -9,7 +9,7 @@ struct AppleHistoryPage {
     let token: String
     private let scope: String
     private let identifiers: [String]
-    private var offset = 0
+    private(set) var offset = 0
 
     init(library: PHPhotoLibrary, scope: String, token: PHPersistentChangeToken, limit: Int) throws {
         self.scope = scope
@@ -40,22 +40,51 @@ struct AppleHistoryPage {
         identifiers = deletions.sorted() + touched.subtracting(deletions).sorted()
     }
 
-    mutating func next(_ limit: Int) throws -> JSONValue {
+    private static func describe(_ ids: [String], scope: String) throws -> [StoredAsset] {
         try Task.checkCancellation()
-        guard (1 ... 256).contains(limit),
-              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
-        let ids = Array(identifiers.dropFirst(offset).prefix(limit))
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: AppleScanCursor.options())
-        var absent = Set(ids)
         var assets: [StoredAsset] = []
         for index in 0 ..< fetched.count {
             try Task.checkCancellation()
             let asset = fetched.object(at: index)
             guard !asset.isHidden else { continue }
-            guard absent.remove(asset.localIdentifier) != nil else { throw CancellationError() }
             try assets.append(autoreleasepool {
                 try ApplePhotosStore.describe(asset, scope: scope, fullAccess: true)
             })
+        }
+        return assets
+    }
+
+    /// Keep each PhotoKit fetch local to its task. Only value records cross
+    /// task boundaries. Bound concurrent metadata and resource queries to four.
+    private static func records(_ ids: [String], scope: String) async throws -> [StoredAsset] {
+        guard ids.count >= 32 else { return try describe(ids, scope: scope) }
+        let width = (ids.count + 3) / 4
+        return try await withThrowingTaskGroup(of: (Int, [StoredAsset]).self) { group in
+            for start in stride(from: 0, to: ids.count, by: width) {
+                let chunk = Array(ids.dropFirst(start).prefix(width))
+                group.addTask {
+                    try (start, describe(chunk, scope: scope))
+                }
+            }
+            var groups: [(Int, [StoredAsset])] = []
+            for try await chunk in group {
+                groups.append(chunk)
+            }
+            return groups.sorted { $0.0 < $1.0 }.flatMap(\.1)
+        }
+    }
+
+    mutating func next(_ limit: Int) async throws -> JSONValue {
+        try Task.checkCancellation()
+        guard (1 ... 256).contains(limit),
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
+        let ids = Array(identifiers.dropFirst(offset).prefix(limit))
+        let assets = try await Self.records(ids, scope: scope)
+        try Task.checkCancellation()
+        var absent = Set(ids)
+        for asset in assets {
+            guard absent.remove(asset.key.assetID) != nil else { throw CancellationError() }
         }
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
         let page = try JSONValue.object([
@@ -64,7 +93,7 @@ struct AppleHistoryPage {
         ])
         if try Wire.encoder().encode(page).count > AppleScanCursor.payloadBytes {
             guard ids.count > 1 else { throw SuwopError("写真の情報が受け渡し上限を超えました。") }
-            return try next(ids.count / 2)
+            return try await next(ids.count / 2)
         }
         offset += ids.count
         return page

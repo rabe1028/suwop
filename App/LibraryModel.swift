@@ -38,10 +38,12 @@ import SwiftUI
     private(set) var shell: AppleShell?
     @Published private(set) var semanticSearch: SemanticSearchModel?
     private var executeEffect: (@MainActor (ShellOperation, ContentPresentationContext?) async throws -> JSONValue)?
-    private var photoObservation: PhotoObserverRegistration?
-    private var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
+    private(set) var photoObservation: PhotoObserverRegistration?
+    private(set) var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
     private var appleAuthorizationBarriers: Set<UUID> = []
     private var requestingInitialAppleAccess = false
+    private var pendingFullSignal = false
+    private var checkingHistory = false
     @Published private(set) var work: Task<Void, Never>?
     @Published private(set) var observerWork: [Task<Void, Never>] = []
     private var browseWork: Task<Void, Never>?
@@ -51,7 +53,7 @@ import SwiftUI
     private var gallerySelectionSequence: UInt64 = 0
     private var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
-    private var preservingDiagnostic = false
+    var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
     private(set) var started = false
     var pendingInitialization = false
@@ -179,28 +181,13 @@ import SwiftUI
         configureImageCaches()
     }
 
-    /// PhotoKit notifications may be delayed during suspension.
-    func sceneBecameActive(returningFromBackground: Bool = false) {
-        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        if returningFromBackground, started, current == .authorized, current == appleAuthorization {
-            photoLibraryChanged(assetsChanged: true, authorization: current)
-        } else {
-            reconcileAppleAuthorization(current)
-        }
-        photoObservation?.synchronize(for: current)
-    }
-
-    /// Acceptance supplies transitions without changing Photos authorization.
     func reconcileAppleAuthorization(_ current: PHAuthorizationStatus) {
         guard started else {
-            // The initial scene callback can precede .task/start(). No content
-            // has been published; initialize must load persistence before scan.
+            // Initialize must load persistence before the first scan.
             appleAuthorization = current
             return
         }
-        // The first Full grant can activate the scene before AppleScanOpen
-        // returns. There is no prior grant to revoke and that request is
-        // already fetching the newly authorized inventory.
+        // The initial Full scan can outlive the grant dialog.
         let firstGrant = appleAuthorization == .notDetermined && current == .authorized
         if requestingInitialAppleAccess, firstGrant, appleAuthorizationBarriers.isEmpty {
             appleAuthorization = current
@@ -212,10 +199,10 @@ import SwiftUI
         photoLibraryChanged(assetsChanged: true, authorization: current)
     }
 
-    /// The production PhotoObserver callback path, shared with ordering regressions.
     func photoLibraryChanged(
         assetsChanged: Bool, authorization: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     ) {
+        let sameFull = authorization == .authorized && appleAuthorization == .authorized
         appleAuthorization = authorization
         guard assetsChanged else {
             if albumsRequested {
@@ -223,9 +210,13 @@ import SwiftUI
             }
             return
         }
-        // Limited membership may change without an authorization enum change.
-        // Suspend every asset notification, including the foreground handoff.
-        if let token = shell?.presentationEpoch.suspendContentAdmission() {
+        // The foreground signal already schedules a refresh. A PHChange arriving
+        // before it starts shares that check, but still retires presentations.
+        let continuousFullAccess = sameFull && appleAuthorizationBarriers.isEmpty
+        deferredRefreshes.history = continuousFullAccess && checkingHistory
+        let joinsPending = sameFull && pendingFullSignal && observerWork.last?.isCancelled == false
+        let signal = !deferredRefreshes.history && !joinsPending
+        if signal, let token = shell?.presentationEpoch.suspendContentAdmission() {
             appleAuthorizationBarriers.insert(token)
         }
         if protection.ownerSceneID != nil {
@@ -234,7 +225,9 @@ import SwiftUI
         shell?.invalidateContentPresentations()
         invalidateThumbnails()
         redactErrorAfterAccessChange()
-        notifyPhotoChange()
+        if signal {
+            notifyPhotoChange(history: continuousFullAccess)
+        }
     }
 
     func refreshAlbums(preservingError: Bool = true) {
@@ -366,18 +359,25 @@ extension LibraryModel {
         if !preservingError {
             errorMessage = nil
         }
-        // Native observation and Rust generations count different events. Capture
-        // the shell context once before runtime.update or the first suspension.
+        // Cover the interval before Rust returns the first refresh effect.
+        checkingHistory = event["type"]?.string == "refresh" && libraryInfo?.appleAccess == .full
         let presentationContext = shell?.beginWorkflow()
         work = Task {
             defer {
+                checkingHistory = false
                 preservingDiagnostic = false
                 work = nil
                 resumeDeferredWork()
             }
             do {
-                let requests = try await runtime.update(.object(event))
-                try await readView()
+                let requests = try await beginEvent(event, runtime: runtime)
+                checkingHistory = requests.count == 1 && requests.first?.effect["Io"]?.type == "appleChanges"
+                if !requests.isEmpty, !checkingHistory {
+                    if deferredRefreshes.history {
+                        photoLibraryChanged(assetsChanged: true, authorization: appleAuthorization)
+                    }
+                    try await readView()
+                }
                 try await resolveRequests(requests, context: presentationContext)
                 completion?(view?.error == nil)
             } catch {
@@ -442,6 +442,9 @@ private extension LibraryModel {
     ) {
         executeEffect = { [weak self] operation, context in
             guard let context else { throw CancellationError() }
+            if operation.type != "appleChanges", operation.type != "appleScanNext" {
+                self?.checkingHistory = false
+            }
             let initial = self?.appleAuthorization == .notDetermined
             if operation.type == "appleScanOpen", initial, case .bool(true)? = operation.data?["permission"] {
                 self?.requestingInitialAppleAccess = true
@@ -551,26 +554,33 @@ private extension LibraryModel {
         progress.value = nil // Count-only progress keeps the version; clear it as publish would.
     }
 
-    private func notifyPhotoChange() {
+    private func notifyPhotoChange(history: Bool = false) {
         guard runtimeRecovery == .idle, let runtime, executeEffect != nil else { return }
         let previous = observerWork.last ?? work
+        pendingFullSignal = history
         let barriers = appleAuthorizationBarriers
         let notificationContext = shell?.beginWorkflow()
         observerWork.append(Task {
             defer {
                 observerWork.removeFirst()
+                if observerWork.isEmpty {
+                    pendingFullSignal = false
+                }
                 resumeDeferredWork()
             }
             do {
                 try beforeAppleChange?()
-                let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
-                // Reopen native admission only after Rust revoked old catalog
-                // authority. New reads still require the subsequent fresh scan.
+                let signal = history ? "appleHistoryChanged" : "appleChanged"
+                let requests = try await runtime.update(.object(["type": .string(signal)]))
+                // Rust has now retired any lost authorization. Native reads
+                // still check the current non-hidden asset independently.
                 releaseAppleBarriers(barriers)
                 let context = barriers.isEmpty ? notificationContext : shell?.beginWorkflow()
                 // Rust revocation cannot wait for work. Issued cleanup cannot be dropped on stop.
                 await previous?.value
-                try await readView()
+                if !requests.isEmpty {
+                    try await readView()
+                }
                 try await resolveRequests(requests, context: context)
                 if started, !Task.isCancelled {
                     deferredRefreshes.observer = true

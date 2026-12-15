@@ -34,6 +34,14 @@ impl GalleryLayout {
             live,
             raw,
         };
+        if b.whole_timeline() {
+            return Ok(WindowLayout {
+                seq,
+                total,
+                sections: u32::from(total != 0),
+                counts,
+            });
+        }
         let mut layout = WindowLayout {
             seq,
             total: 0,
@@ -64,6 +72,25 @@ impl DateSections {
             return Err(StoreError::Invalid);
         }
         let b = browse(tx, session, &self.spec, self.grouping)?;
+        if self.after.is_none() && b.whole_timeline() {
+            let (count, anchors) = b.timeline_anchors()?;
+            let mut cursors = anchors.into_iter().map(Cursor::from);
+            let sections = cursors
+                .next()
+                .map(|start| DateSection {
+                    key: None,
+                    count,
+                    start,
+                    anchors: cursors.collect(),
+                })
+                .into_iter()
+                .collect();
+            return Ok(SectionPage {
+                seq,
+                sections,
+                next: None,
+            });
+        }
         let mut sections: Vec<DateSection> = vec![];
         let mut previous = None;
         let mut next = None;

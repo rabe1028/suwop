@@ -1,5 +1,5 @@
-//! One `PhotoKit` page at a time. Before the final commit the ordinary Apple
-//! gate stays shut: only assets witnessed in this scan may be displayed.
+//! A cold start and a full scan expose only witnessed rows until commit.
+//! An authorized incremental refresh can update a previously opened inventory.
 use super::{
     Ability, Event, ListRequest, ListResult, Provider, Runtime, STORAGE_ERROR, ScanAccess,
     ShellOperation, StoredAsset, io,
@@ -63,8 +63,6 @@ enum Changes {
 
 impl Runtime<'_> {
     async fn apple_changes(&self) -> Result<Changes, String> {
-        // #267 must establish complete hide/unhide/delete history on devices
-        // before the shipping build can opt in to this fast path.
         if !cfg!(feature = "apple-history") {
             return Ok(Changes::FullRequired);
         }
@@ -73,10 +71,14 @@ impl Runtime<'_> {
             .catalog
             .read(|tx| tx.apple_change_token(scope))
             .map_err(|_| STORAGE_ERROR)?;
-        let Some(since) = token.and_then(|t| String::from_utf8(t.0).ok()) else {
+        let Some(token) = token else {
             return Ok(Changes::FullRequired);
         };
-        io(
+        let Ok(since) = String::from_utf8(token.0) else {
+            self.access.revoke(&self.catalog, Some(Provider::Apple))?;
+            return Ok(Changes::FullRequired);
+        };
+        let changes = io(
             self.ctx,
             ShellOperation::AppleChanges {
                 scope: scope.clone(),
@@ -84,7 +86,11 @@ impl Runtime<'_> {
                 max_changes: MAX_CHANGES,
             },
         )
-        .await
+        .await?;
+        if matches!(changes, Changes::FullRequired) {
+            self.access.revoke(&self.catalog, Some(Provider::Apple))?;
+        }
+        Ok(changes)
     }
 
     fn authorized_header(&self) -> super::LibrarySnapshot {
@@ -101,6 +107,13 @@ impl Runtime<'_> {
         match self.apple_changes().await? {
             Changes::Unchanged => {
                 self.check_scan_generation()?;
+                if self
+                    .access
+                    .access(Provider::Apple, &self.roster.apple_scope)
+                    == ScanAccess::Full
+                {
+                    return Ok(());
+                }
                 self.catalog
                     .write(|tx| {
                         let scope = tx.scope(Provider::Apple, &self.roster.apple_scope)?;
@@ -225,7 +238,7 @@ impl Runtime<'_> {
         {
             return Err(STORAGE_ERROR.into());
         }
-        if handle.is_some() || page.access != ScanAccess::Full {
+        if (!delta && handle.is_some()) || page.access != ScanAccess::Full {
             self.access.revoke(&self.catalog, Some(Provider::Apple))?;
         }
         let scan = self

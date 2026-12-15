@@ -522,7 +522,10 @@ impl crux_core::App for TestApp {
     fn update(&self, event: Event, model: &mut TestLibrary) -> Command<Effect, Event> {
         if matches!(
             event,
-            Event::Finished { ready: true, .. } | Event::Progress { .. } | Event::AppleChanged
+            Event::Finished { ready: true, .. }
+                | Event::Progress { .. }
+                | Event::AppleChanged
+                | Event::AppleHistoryChanged
         ) {
             model.state = CatalogFixture::default();
         }

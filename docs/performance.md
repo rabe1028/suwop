@@ -72,13 +72,13 @@ The ordinary query response limit is 256 KiB. Apple scan pages carry at most
 generates one page at a time. The perf build samples SQLite commits in
 `suwop-catalog` at the writer connection.
 
-Default builds run full streamed scans pending the [PhotoKit device spike](https://github.com/rabe1028/suwop/pull/267).
-Measure the `apple-history` feature separately. An unchanged-token launch
+Apple builds enable `apple-history` by default in `suwop-ffi`. Use
+`cargo build -p suwop-ffi --no-default-features` to compare full scans. An unchanged-token launch
 must avoid `AppleScanOpen`. A simulator pass does not establish S1, S8 or S9
 on the target phone or Mac. Retain five runs per scenario and report the spread.
 
 The self-driven generated catalog run (`bash scripts/perf/gallery-performance.sh
---runs 1 10000`) opts into `apple-history` for the benchmark executable only.
+--runs 1 10000`) also enables `apple-history` explicitly.
 It checks the persisted synthetic token on S1, S2 and S4 and rejects a full
 rescan. An imported benchmark store must have the matching generated token.
 This measures the Rust path and provides no evidence about PhotoKit history.

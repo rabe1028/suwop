@@ -223,6 +223,90 @@ impl ReadTx<'_> {
     }
 }
 impl Browse<'_> {
+    /// Only the complete, unfiltered timeline has exactly the `photo_stat`
+    /// population. A gated or provisional scan still needs row projection.
+    #[must_use]
+    pub fn whole_timeline(&self) -> bool {
+        let c = &self.criteria;
+        c.apple_ok
+            && c.divisor == 0
+            && !c.by_name
+            && c.album.is_none()
+            && c.require == 0
+            && c.exclude == 0
+            && c.provider.is_none()
+            && c.destination.is_none()
+            && c.tokens.is_empty()
+            && c.allowed.is_none()
+    }
+
+    /// Seek from the previous anchor, skipping at most 4095 index entries.
+    /// Undated photos always follow dated photos, including in oldest order.
+    pub fn timeline_anchors(&self) -> Result<(u32, Vec<Seek>)> {
+        if !self.whole_timeline() {
+            return Err(StoreError::Invalid);
+        }
+        let count = self.counts()?[0];
+        let undated: u32 = self.tx.db.query_row(
+            "SELECT count(*) FROM photo INDEXED BY photo_undated WHERE sort_instant IS NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        let dated = count.checked_sub(undated).ok_or(StoreError::Storage)?;
+        let (order, op) = if self.criteria.descending {
+            ("DESC", "<")
+        } else {
+            ("ASC", ">")
+        };
+        let mut anchors: Vec<Seek> = vec![];
+        for index in (0..count).step_by(4096) {
+            let mut params = vec![];
+            let (columns, filter, offset) = if index < dated {
+                let filter = if let Some(last) = anchors.last() {
+                    params.push(Value::Real(last.instant.ok_or(StoreError::Storage)?));
+                    params.push(Value::Integer(last.id));
+                    format!(" AND (sort_instant,id) {op} (?,?)")
+                } else {
+                    String::new()
+                };
+                (
+                    format!("sort_instant {order},id"),
+                    format!("sort_instant IS NOT NULL{filter}"),
+                    index.min(4095),
+                )
+            } else if let Some(last) = anchors.last().filter(|v| v.instant.is_none()) {
+                params.push(Value::Integer(last.id));
+                (
+                    "id".to_owned(),
+                    format!("sort_instant IS NULL AND id {op} ?"),
+                    4095,
+                )
+            } else {
+                (
+                    "id".to_owned(),
+                    "sort_instant IS NULL".to_owned(),
+                    index - dated,
+                )
+            };
+            params.push(Value::Integer(i64::from(offset)));
+            let sql = format!(
+                "SELECT id,sort_instant FROM photo WHERE {filter}
+                ORDER BY {columns} {order} LIMIT 1 OFFSET ?"
+            );
+            anchors.push(self.tx.db.prepare_cached(&sql)?.query_row(
+                params_from_iter(params),
+                |r| {
+                    Ok(Seek {
+                        id: r.get(0)?,
+                        instant: r.get(1)?,
+                        ..Seek::default()
+                    })
+                },
+            )?);
+        }
+        Ok((count, anchors))
+    }
+
     pub fn counts(&self) -> Result<[u32; 5]> {
         let mut counts: [u32; 5] = self.tx.db.query_row(
             "SELECT total,favorites,videos,live,raw FROM photo_stat WHERE gated=?",

@@ -1,9 +1,11 @@
 import Foundation
+import Photos
 import SuwopShell
 
 struct LibraryDeferredRefreshes {
     var library = false
     var observer = false
+    var history = false
     var observerAlbums = false
     var albums = false
     var trash = false
@@ -180,6 +182,17 @@ extension LibraryModel {
         deferredRefreshes.library = true
     }
 
+    /// PhotoKit notifications may be delayed during suspension.
+    func sceneBecameActive(returningFromBackground: Bool = false) {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if returningFromBackground, started, current == .authorized, current == appleAuthorization {
+            photoLibraryChanged(assetsChanged: true, authorization: current)
+        } else {
+            reconcileAppleAuthorization(current)
+        }
+        photoObservation?.synchronize(for: current)
+    }
+
     func refresh(requestPermission: Bool = false, preservingError: Bool = false) {
         send(Self.refreshEvent(requestPermission: requestPermission), preservingError: preservingError)
     }
@@ -258,6 +271,7 @@ extension LibraryModel {
     }
 
     func stop() {
+        deferredRefreshes.history = false
         deferredRefreshes.observer = false
         deferredRefreshes.observerAlbums = false
         work?.cancel()
@@ -266,12 +280,31 @@ extension LibraryModel {
         }
     }
 
+    /// A clean launch needs no intermediate empty gallery. Check readiness
+    /// before joining initialization to the otherwise deferred refresh.
+    func beginEvent(_ event: [String: JSONValue], runtime: RustRuntime) async throws -> [EffectRequest] {
+        let requests = try await runtime.update(.object(event))
+        guard event["type"]?.string == "initialize", requests.isEmpty, view == nil,
+              deferredRefreshes.library else { return requests }
+        let initial = try await runtime.snapshot()
+        guard initial.view.libraryReadiness == .ready, initial.view.error == nil,
+              observerWork.isEmpty, pendingConnectionEvents.isEmpty, !Task.isCancelled else { return requests }
+        deferredRefreshes.library = false
+        // Match the automatic refresh after an unavailable initial view.
+        // A real authorization change still redacts via photoLibraryChanged.
+        preservingDiagnostic = true
+        return try await runtime.update(.object(Self.refreshEvent()))
+    }
+
     func resumeDeferredWork() {
         guard runtimeRecovery == .idle, !hasLaneWork else { return }
         if pendingInitialization {
             pendingInitialization = false
             deferredRefreshes.library = true
             send(["type": .string("initialize"), "scope": .string(UUID().uuidString)])
+        } else if deferredRefreshes.history {
+            // Any intervening grant change already cleared this flag.
+            photoLibraryChanged(assetsChanged: true, authorization: appleAuthorization)
         } else if !pendingConnectionEvents.isEmpty {
             resumeAmazonConnection()
         } else if deferredRefreshes.observer || (deferredRefreshes.library && libraryReady) {

@@ -148,8 +148,13 @@ actor AppleScanCursor {
         }
     }
 
-    func next(_ id: String, limit: Int) throws -> JSONValue {
-        if delta?.id == id, let page = try delta?.next(limit) {
+    func next(_ id: String, limit: Int) async throws -> JSONValue {
+        if var history = delta, history.id == id {
+            let start = history.offset
+            let page = try await history.next(limit)
+            // A concurrent close, replacement or next must not revive a cursor.
+            guard delta?.id == id, delta?.offset == start else { throw CancellationError() }
+            delta = history
             return page
         }
         guard var cursor = current, cursor.id == id else { throw CancellationError() }
