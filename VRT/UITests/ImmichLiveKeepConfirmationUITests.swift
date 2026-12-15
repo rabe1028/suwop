@@ -31,32 +31,16 @@ final class ImmichLiveKeepConfirmationUITests: XCTestCase {
         XCTAssertTrue(first.label.contains("ロック"))
         let motion = app.descendants(matching: .any)["immichLiveKeepMember-2"].firstMatch
         let last = app.descendants(matching: .any)["immichLiveKeepMember-32"].firstMatch
-        for _ in 0 ..< 12 {
-            if motion.isHittable {
-                break
-            }
-            app.scrollViews.firstMatch.swipeUp()
-        }
+        app.scrollViews.firstMatch.scrollBatch(to: motion)
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         XCTAssertTrue(motion.isHittable, "The shared physical motion must be observed")
         XCTAssertTrue(motion.label.contains("モーション動画"))
         capture(app, name: largeText ? "live-keep-AX3-motion" : "live-keep-standard-motion")
-        app.scrollViews.firstMatch.flingToward(last)
-        for _ in 0 ..< 45 {
-            if last.isHittable {
-                break
-            }
-            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
-        }
+        app.scrollViews.firstMatch.scrollBatch(to: last)
         assertStable(confirm, cancel, confirmFrame: confirmFrame, cancelFrame: cancelFrame)
         XCTAssertTrue(last.isHittable, "The final physical member must be reachable at AX3")
         XCTAssertTrue(last.label.contains("追加の静止画 30"))
-        for _ in 0 ..< 40 {
-            if app.staticTexts["immichLiveKeepUnknownPreserved"].isHittable {
-                break
-            }
-            app.scrollViews.firstMatch.swipeUp(velocity: .fast)
-        }
+        app.scrollViews.firstMatch.scrollBatch(to: app.staticTexts["immichLiveKeepUnknownPreserved"])
         XCTAssertTrue(app.staticTexts["immichLiveKeepUnknownPreserved"].isHittable)
         XCTAssertTrue(app.staticTexts["immichLiveKeepUnknownPreserved"].label.contains("結果不明"))
         XCTAssertTrue(app.staticTexts["immichLiveKeepNoWrite"].exists)
