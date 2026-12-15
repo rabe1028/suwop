@@ -38,6 +38,63 @@ class FlowReviewWorkflowTest(TestCase):
     def test_head_matrix_covers_the_flowreview_profiles(self):
         self.assertCountEqual(shard_counts(COUNTS), flow_profiles(ROOT))
 
+    def test_basic_suite_has_one_lane_and_cannot_satisfy_the_full_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            plans = root / "plans"
+            jobs = root / "jobs.json"
+            profile = "iphone-default-ja"
+            with patch.dict("os.environ", SUWOP_FLOW_MODE="basic", GITHUB_OUTPUT=str(output)):
+                run_ci("matrix", "--plans", plans)
+                (lane,) = json.loads(output.read_text().removeprefix("shards="))
+                self.assertEqual((lane["profile"], lane["shard"], lane["count"]), (profile, 1, 1))
+                plan = json.loads((plans / profile / "plan.json").read_text())
+                self.assertEqual(plan["profile"]["language"], "ja")
+                self.assertEqual(plan["profile"]["text_size"], "L")
+                self.assertEqual(sum(1 + len(p["steps"]) for p in plan["paths"]), 59)
+                self.assertCountEqual(
+                    plan["contexts"],
+                    [
+                        "apple-trash",
+                        "apple-visibility-unhide",
+                        "gallery-selection",
+                        "immich-pin",
+                        "library",
+                        "metadata-description",
+                        "ordinary-selected",
+                        "protected",
+                        "semantic",
+                    ],
+                )
+                args = (plans, lane["plan_key"], FLOWS, "", profile, 1, 1, root / "out.json")
+                with patch("builtins.print"):
+                    run_ci("use-plan", *args)
+                jobs.write_text('[{"jobs":[]}]')
+                with self.assertRaisesRegex(SystemExit, "missing"):
+                    run_ci("verify-head", jobs)
+                jobs.write_text(
+                    json.dumps(
+                        [{"jobs": [{"name": f"Flow {profile} 1/1", "conclusion": "success"}]}]
+                    )
+                )
+                run_ci("verify-head", jobs)
+                with self.assertRaises(SystemExit):
+                    run_ci("verify-settled", root)
+            with self.assertRaisesRegex(SystemExit, "missing"):
+                run_ci("verify-head", jobs)
+            with self.assertRaisesRegex(SystemExit, "differs"):
+                run_ci("use-plan", *args)
+
+    def test_same_mode_reaches_every_head_step_and_only_full_can_be_cached(self):
+        for name in ("ios-test-build", "flow-head", "flow-head-merge", "ios-vrt-gate"):
+            self.assertIn("SUWOP_FLOW_MODE: ${{ needs.changes.outputs.mode || 'full' }}", job(name))
+        self.assertIn("needs.changes.outputs.mode == 'full'", job("flow-base-save"))
+        self.assertIn("needs.changes.outputs.compare == 'true'", job("ios-test-build"))
+        for name in ("apple-verify", "ios-test-build", "ios-vrt-gate"):
+            self.assertIn("needs.changes.outputs.apple != 'false'", job(name))
+        self.assertIn("needs.changes.outputs.app != 'false'", job("immich-api"))
+
     def test_capture_budget_per_revision(self):
         # Both revisions share the matrix. One extra shard can cost two
         # macOS jobs when the base trace cache is cold.
@@ -150,12 +207,12 @@ class FlowReviewWorkflowTest(TestCase):
             self.assertIn("ref: ${{ needs.flow-base-plan.outputs.base-sha }}", body)
         self.assertNotIn("flow-base", job("ios-vrt-gate"))
 
-    def test_base_plan_is_enabled_for_same_repository_app_pull_requests(self):
+    def test_base_plan_requires_explicit_same_repository_comparison(self):
         self.assertIn(
             "    if: >-\n"
             "      !cancelled() && github.event_name == 'pull_request' &&\n"
             "      github.event.pull_request.head.repo.full_name == github.repository &&\n"
-            "      (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')\n",
+            "      needs.changes.outputs.compare == 'true'\n",
             job("flow-base-plan"),
         )
 

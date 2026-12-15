@@ -440,7 +440,7 @@ class FlowReviewCaptureTest(unittest.TestCase):
 
     def test_prebuilt_base_uses_the_head_plan_and_path_selection(self):
         self.prepare(modern_base=True)
-        for name in ("flowreview_ci.py", "flowreview_inputs.py"):
+        for name in ("basic_flows.py", "flowreview_ci.py", "flowreview_inputs.py"):
             shutil.copyfile(ROOT / "scripts/vrt" / name, self.head / "scripts/vrt" / name)
         (self.head / "VRT/Flows").mkdir()
         (self.head / "VRT/Flows/profiles.yaml").write_text("fixture")

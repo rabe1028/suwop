@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import unittest
@@ -76,6 +77,18 @@ class FlowReviewInputsTest(unittest.TestCase):
                 clean = content_id(root, APP)
                 change(root)
                 self.assertNotEqual(content_id(root, APP), clean)
+
+    def test_same_size_edit_with_identical_git_stat_data_invalidates_cache(self):
+        root = self.checkout({"App/Deep/Nested.swift": "nested"})
+        git(root, "config", "core.trustctime", "false")
+        source = root / "App/Deep/Nested.swift"
+        stamp = (1_600_000_000, 1_600_000_000)
+        os.utime(source, stamp)
+        git(root, "update-index", "--refresh")
+        clean = content_id(root, APP)
+        source.write_text("edited")
+        os.utime(source, stamp)
+        self.assertNotEqual(content_id(root, APP), clean)
 
     def test_files_outside_the_inputs_and_ignored_files_keep_the_name(self):
         root = self.checkout({"App/View.swift": "view", "README.md": "readme"})

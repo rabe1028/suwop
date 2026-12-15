@@ -44,6 +44,7 @@ RUNNER = (
     "scripts/vrt/flowreview-base.sh",
     "scripts/vrt/flowreview-capture.sh",
     "scripts/vrt/flowreview_ci.py",
+    "scripts/vrt/basic_flows.py",
     "scripts/vrt/flowreview_inputs.py",
     "scripts/vrt/vrt.py",
     "mise.toml",
@@ -86,6 +87,11 @@ def working_tree(checkout, paths):
         present = [path for path in paths if known(checkout, path)]
         if present:
             git(checkout, "add", "--all", "--", *present, env=env)
+            # Copying the index can make a recent same-size edit look clean.
+            # Rehash present inputs even if Git's cached stat data still matches.
+            existing = [path for path in present if (checkout / path).exists()]
+            if existing:
+                git(checkout, "add", "--renormalize", "--", *existing, env=env)
         return git(checkout, "write-tree", env=env).strip()
 
 

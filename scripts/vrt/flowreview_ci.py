@@ -5,9 +5,11 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from scripts.lib.verify import fingerprint
+from scripts.vrt import basic_flows
 from scripts.vrt.flowreview_inputs import APP, RUNNER, content_id
 
 FLOWREVIEW = (
@@ -85,13 +87,14 @@ def plan_key(source, profile, shard, count, plan, paths):
     return digest(json.dumps([source, profile, shard, count, digest(plan), digest(paths)]).encode())
 
 
-def prepare_plans(counts, output):
-    source = plan_source(Path(FLOWS))
+def prepare_plans(counts, output, *, suite=None):
+    suite = suite or FLOWS
+    source = plan_source(Path(suite))
     plans = {}
     for profile in counts:
         folder = output / profile
         folder.mkdir(parents=True)
-        plan = flowreview_output("plan", FLOWS, "--profile", profile)
+        plan = flowreview_output("plan", suite, "--profile", profile)
         (folder / "plan.json").write_bytes(plan)
         plans[profile] = plan
     lanes = shard_matrix(counts)
@@ -104,7 +107,7 @@ def prepare_plans(counts, output):
     return lanes
 
 
-def use_plan(folder, key, flows, context, profile, shard, count, output):
+def use_plan(folder, key, flows, context, profile, shard, count, output, *, suite=None):
     if (
         flows.resolve() != Path(FLOWS).resolve()
         or context
@@ -115,7 +118,7 @@ def use_plan(folder, key, flows, context, profile, shard, count, output):
     folder = folder / profile
     plan = (folder / "plan.json").read_bytes()
     paths = (folder / f"shard-{shard}.json").read_bytes()
-    if key != plan_key(plan_source(flows), profile, shard, count, plan, paths):
+    if key != plan_key(plan_source(suite or flows), profile, shard, count, plan, paths):
         raise ValueError("plan or path selection differs from the expected flows, profile or shard")
     output.write_bytes(plan)
     print(paths.decode().rstrip())
@@ -151,7 +154,7 @@ def report_head(counts, traces):
         add_summary(f"Missing head traces: {', '.join(missing)}.")
 
 
-def merge_traces(counts, shards, traces, artifact_prefix, verify):
+def merge_traces(counts, shards, traces, artifact_prefix, verify, *, suite=FLOWS):
     sources = {
         profile: [shards / f"{artifact_prefix}-{profile}-{shard}" for shard in range(1, count + 1)]
         for profile, count in counts.items()
@@ -172,14 +175,14 @@ def merge_traces(counts, shards, traces, artifact_prefix, verify):
     for profile, profile_sources in sources.items():
         destination = str(traces / profile)
         merged = subprocess.run(  # noqa: S603
-            [*FLOWREVIEW, "merge", FLOWS, profile, destination, *map(str, profile_sources)],
+            [*FLOWREVIEW, "merge", suite, profile, destination, *map(str, profile_sources)],
             check=False,
         )
         if merged.returncode != 0:
             failures.append(f"{profile} (merge)")
         elif verify:
             verified = subprocess.run(  # noqa: S603
-                [*FLOWREVIEW, "verify", FLOWS, "--trace", destination], check=False
+                [*FLOWREVIEW, "verify", suite, "--trace", destination], check=False
             )
             if verified.returncode != 0:
                 failures.append(f"{profile} (verify)")
@@ -281,7 +284,18 @@ def main():
         traces = subparsers.add_parser(command)
         traces.add_argument("traces", type=Path)
     args = parser.parse_args()
+    mode = os.environ.get("SUWOP_FLOW_MODE", "full")
+    if mode == "full":
+        execute(args, FLOWS, None)
+    elif mode == "basic" and args.command in {"matrix", "use-plan", "merge", "verify-head"}:
+        with tempfile.TemporaryDirectory() as root:
+            suite = basic_flows.materialize(Path(FLOWS), Path(root))
+            execute(args, suite, {basic_flows.PROFILE: 1})
+    else:
+        parser.error(f"Invalid Flow mode {mode!r} for {args.command}")
 
+
+def execute(args, suite, counts):
     if args.command == "use-plan":
         try:
             use_plan(
@@ -293,6 +307,7 @@ def main():
                 args.shard,
                 args.count,
                 args.output,
+                suite=Path(suite),
             )
         except (OSError, ValueError) as error:
             raise SystemExit(f"Flow precomputed plan: {error}") from error
@@ -302,7 +317,7 @@ def main():
         review_traces(args.artifact, args.captured)
         return
 
-    if args.command != "key":
+    if args.command != "key" and counts is None:
         counts = shard_counts(SHARD_COUNTS)
 
     if args.command == "verify-head":
@@ -317,13 +332,17 @@ def main():
         return
 
     if args.command == "merge":
-        merge_traces(counts, args.shards, args.traces, args.artifact_prefix, args.verify)
+        merge_traces(
+            counts, args.shards, args.traces, args.artifact_prefix, args.verify, suite=suite
+        )
         return
 
     if args.command == "key":
         outputs = key_outputs(args.head, args.base)
     elif args.command == "matrix":
-        lanes = prepare_plans(counts, args.plans) if args.plans else shard_matrix(counts)
+        lanes = (
+            prepare_plans(counts, args.plans, suite=suite) if args.plans else shard_matrix(counts)
+        )
         outputs = {"shards": json.dumps(lanes)}
     elif args.command == "verify-settled":
         outputs = {"settled": json.dumps(verify_settled(counts, args.traces))}

@@ -26,17 +26,23 @@ jobs:
     timeout-minutes: 5
     env:
       MISE_AUTO_INSTALL: 'false'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
+      tree: ${{ steps.scope.outputs.tree }}
+      mode: ${{ steps.scope.outputs.mode }}
+      apple: ${{ steps.scope.outputs.apple }}
+      compare: ${{ steps.scope.outputs.compare }}
       app: ${{ steps.scope.outputs.app }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
-        if: github.event_name == 'pull_request'
         with:
           mise-tools: uv
       # A rerun reuses the merge commit GitHub built when the run started, so it is not trusted once its base has moved.
@@ -45,20 +51,31 @@ jobs:
         id: scope
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BEFORE: ${{ github.event.before }}
+          FLOW_REQUEST: >-
+            ${{ contains(github.event.pull_request.body, '[flow-compare]') && 'compare' ||
+                contains(github.event.pull_request.body, '[ci-full]') && 'full' || '' }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
-          scope=app=true
-          if [[ "$EVENT_NAME" == pull_request ]] &&
+          export TREE
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          # No path input means a full run. Compute the entire diff before publishing any outputs.
+          paths="$RUNNER_TEMP/ci-paths"
+          : > "$paths"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
             [[ "$(git rev-parse HEAD^1)" == "$(git rev-parse --verify --quiet "origin/$BASE_REF^{commit}")" ]]; then
-            scope="$({
-              git diff --name-only --no-renames -z HEAD^1 HEAD &&
-                git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD" &&
-                git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD^2"
-            } | uv run --no-project python -m scripts.repo.ci_scope)"
+            {
+              git diff --name-only --no-renames -z HEAD^1 HEAD
+              git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD"
+              git diff --name-only --no-renames -z "origin/$DEFAULT_BRANCH...HEAD^2"
+            } > "$paths"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]] && git merge-base --is-ancestor "$BEFORE" HEAD; then
+            git diff --name-only --no-renames -z "$BEFORE" HEAD > "$paths"
           fi
-          echo "$scope" >> "$GITHUB_OUTPUT"
+          echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          uv run --no-project python -m scripts.repo.apple_ci < "$paths" | tee -a "$GITHUB_OUTPUT"
 
   # Linux checks
   rust-lint:
@@ -195,7 +212,7 @@ jobs:
   apple-verify:
     name: Apple verify
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 165
     permissions:
@@ -335,7 +352,7 @@ jobs:
   ios-test-build:
     name: iOS test build
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 60
     permissions:
@@ -346,6 +363,7 @@ jobs:
       flow-shards: ${{ steps.flow-matrix.outputs.shards }}
       flow-plans-artifact-id: ${{ steps.retain-flow-plans.outputs.artifact-id }}
     env:
+      SUWOP_FLOW_MODE: ${{ needs.changes.outputs.mode || 'full' }}
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -401,7 +419,7 @@ jobs:
       # Not the 30-day rerun window: the review inputs these feed expire after 14 days.
       - name: Retain the shared Flow plans for base
         id: retain-flow-plans
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: needs.changes.outputs.compare == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -526,7 +544,7 @@ jobs:
 
   flow-head:
     name: Flow ${{ matrix.profile }} ${{ matrix.shard }}/${{ matrix.count }}
-    needs: ios-test-build
+    needs: [changes, ios-test-build]
     if: ${{ !cancelled() && needs.ios-test-build.result == 'success' }}
     runs-on: xcode-27
     timeout-minutes: 25
@@ -535,6 +553,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.ios-test-build.outputs.flow-shards) }}
     env:
+      SUWOP_FLOW_MODE: ${{ needs.changes.outputs.mode || 'full' }}
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_PRODUCTS: ${{ github.workspace }}/DerivedData/SimulatorProducts/ci
@@ -592,8 +611,9 @@ jobs:
           retention-days: 7
 
   flow-head-merge:
-    name: Flow head merge
-    needs: flow-head
+    # The completed job records which merge candidate and suite were actually checked.
+    name: Flow head merge (${{ needs.changes.outputs.mode }} ${{ needs.changes.outputs.tree }})
+    needs: [changes, flow-head]
     if: ${{ !cancelled() && needs.flow-head.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -601,6 +621,7 @@ jobs:
       actions: read
       contents: read
     env:
+      SUWOP_FLOW_MODE: ${{ needs.changes.outputs.mode || 'full' }}
       MISE_AUTO_INSTALL: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -632,8 +653,8 @@ jobs:
 
   flow-base-save:
     name: Flow base save
-    needs: [flow-head, flow-head-merge]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.flow-head.result == 'success' && needs.flow-head-merge.result == 'success'
+    needs: [changes, flow-head, flow-head-merge]
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.mode == 'full' && needs.flow-head.result == 'success' && needs.flow-head-merge.result == 'success'
     # Not a failure of the run: a missing base set only makes pull requests capture base.
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -680,7 +701,7 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
+      needs.changes.outputs.compare == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -984,8 +1005,9 @@ jobs:
     permissions:
       actions: read
       contents: read
-    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false')
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false')
     env:
+      SUWOP_FLOW_MODE: ${{ needs.changes.outputs.mode || 'full' }}
       MISE_AUTO_INSTALL: 'false'
       SUWOP_SIMULATOR_ARTIFACT_ID: ${{ needs.ios-test-build.outputs.simulator-artifact-id }}
       SIMULATOR_RESULT: ${{ needs.ios-test-lanes.result }}
