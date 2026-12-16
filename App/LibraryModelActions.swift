@@ -5,7 +5,6 @@ import SuwopShell
 struct LibraryDeferredRefreshes {
     var library = false
     var observer = false
-    var history = false
     var observerAlbums = false
     var albums = false
     var trash = false
@@ -13,6 +12,28 @@ struct LibraryDeferredRefreshes {
 }
 
 extension LibraryModel {
+    /// Navigation events have no native IO and must overtake a held people page.
+    /// Their own short queue preserves leave/reopen order without waiting for that page.
+    func queueOrganizationNavigation(_ event: [String: JSONValue]) {
+        guard runtimeRecovery == .idle, let runtime else { return }
+        let previous = organizationNavigationWork
+        organizationNavigationWork = Task {
+            await previous?.value
+            do {
+                try Task.checkCancellation()
+                let requests = try await runtime.update(.object(event))
+                try await publish(runtime.snapshot())
+                if !requests.isEmpty {
+                    try await resolveRequests(requests, context: shell?.beginWorkflow())
+                }
+            } catch {
+                if !Task.isCancelled {
+                    errorMessage = error.userFacingMessage
+                }
+            }
+        }
+    }
+
     func select(_ tile: PhotoTile, selected: Bool) {
         queueGallerySelection([
             "type": .string("changeSelection"),
@@ -109,7 +130,9 @@ extension LibraryModel {
     }
 
     func previewIdentifier(_ photo: UnifiedPhoto) -> String {
-        "\(thumbnailGeneration)|\(displayedSource(photo)?.cacheId ?? "unavailable")"
+        let source = displayedSource(photo)
+        let revision = source.flatMap { shell?.presentationEpoch.revision(for: $0.key) } ?? 0
+        return "\(thumbnailGeneration)|\(revision)|\(source?.cacheId ?? "unavailable")"
     }
 
     var pendingUploads: [PendingUpload] {
@@ -271,7 +294,6 @@ extension LibraryModel {
     }
 
     func stop() {
-        deferredRefreshes.history = false
         deferredRefreshes.observer = false
         deferredRefreshes.observerAlbums = false
         work?.cancel()
@@ -302,9 +324,6 @@ extension LibraryModel {
             pendingInitialization = false
             deferredRefreshes.library = true
             send(["type": .string("initialize"), "scope": .string(UUID().uuidString)])
-        } else if deferredRefreshes.history {
-            // Any intervening grant change already cleared this flag.
-            photoLibraryChanged(assetsChanged: true, authorization: appleAuthorization)
         } else if !pendingConnectionEvents.isEmpty {
             resumeAmazonConnection()
         } else if deferredRefreshes.observer || (deferredRefreshes.library && libraryReady) {
@@ -314,10 +333,13 @@ extension LibraryModel {
             deferredRefreshes.observer = false
             deferredRefreshes.library = false
             refresh(preservingError: true)
-        } else if deferredRefreshes.albums || deferredRefreshes.observerAlbums, libraryReady {
+        } else if deferredRefreshes.albums, libraryReady {
             deferredRefreshes.albums = false
             deferredRefreshes.observerAlbums = false
             refreshAlbums()
+        } else if deferredRefreshes.observerAlbums, libraryReady {
+            deferredRefreshes.observerAlbums = false
+            send(["type": .string("appleAlbumsChanged")], preservingError: true)
         } else if deferredRefreshes.trash, libraryReady {
             deferredRefreshes.trash = false
             refreshTrash()

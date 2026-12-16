@@ -331,7 +331,7 @@ fn schema_three_migrates_without_swallowing_journal_and_summary_hides_inventory(
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    let migrated = suwop_core::app::CatalogFixture::decode_archive(raw)?;
+    let migrated = suwop_core::app::CatalogFixture::try_from(raw)?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -685,7 +685,7 @@ fn migration_rejects_duplicate_wrong_scope_and_invalid_uuid_journals() -> Result
         }
         state.apple_visibility_operations.push(op);
         let raw = serde_json::to_value(state).map_err(|e| e.to_string())?;
-        assert!(suwop_core::app::CatalogFixture::decode_archive(raw).is_err());
+        assert!(suwop_core::app::CatalogFixture::try_from(raw).is_err());
     }
     Ok(())
 }

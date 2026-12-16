@@ -58,6 +58,17 @@ import SuwopShell
         return try .from(photoReversion.inspect(asset))
     }
 
+    var appleFallback: (@MainActor () -> Void)?
+
+    func invalidateApplePresentations(_ keys: Set<AssetKey>) {
+        guard !keys.isEmpty else { return }
+        presentationEpoch.invalidateApple(keys)
+        imageEditing.invalidateForContentChange(keys)
+        playback.invalidateForContentChange(keys)
+        confirmation.invalidateForContentChange(keys)
+        sharing.invalidateForContentChange(keys)
+    }
+
     func invalidateContentPresentations() {
         immichThumbnailIdentity.invalidate()
         ordinaryLivePairImages.invalidate()

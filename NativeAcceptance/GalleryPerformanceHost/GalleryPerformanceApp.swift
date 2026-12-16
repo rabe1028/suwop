@@ -120,7 +120,7 @@ import SwiftUI
         }
         report.fixtureEnd = ProcessInfo.processInfo.systemUptime
         report.scenarioStart = ProcessInfo.processInfo.systemUptime
-        PerformanceTrace.startMonitoring(intervalMS: scenario == "ui" ? 250 : 5)
+        PerformanceTrace.startMonitoring(intervalMS: scenario == "ui" ? 250 : 16)
         display.start()
 
         let library = try makeLibrary(store, rasters)
@@ -220,7 +220,7 @@ import SwiftUI
         )
         registry.register(grid)
         report.fixtureEnd = ProcessInfo.processInfo.systemUptime
-        PerformanceTrace.startMonitoring()
+        PerformanceTrace.startMonitoring(intervalMS: 16)
         display.start()
         report.marks["layoutStart"] = try GalleryMark()
         await grid.reload()

@@ -38,11 +38,13 @@ macro_rules! encode_window {
 #[derive(Clone)]
 pub struct Reader {
     pub catalog: Arc<Catalog>,
+    pub(super) publication: Arc<RwLock<()>>,
     session: Arc<RwLock<Arc<SessionSnapshot>>>,
 }
 impl Reader {
     pub fn new(model: &suwop_core::app::Model) -> Self {
         Self {
+            publication: Arc::default(),
             catalog: model.catalog.clone(),
             session: Arc::new(RwLock::new(Arc::new(SessionSnapshot::from_model(model)))),
         }
@@ -53,6 +55,9 @@ impl Reader {
         }
     }
     pub(crate) fn read(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, StoreError> {
+        // Pin SQLite and the published grants together. Otherwise a reader
+        // can tag a pre-grant count of zero with the post-grant sequence.
+        let publication = self.publication.read().map_err(|_| StoreError::Storage)?;
         let session = self
             .session
             .read()
@@ -64,6 +69,8 @@ impl Reader {
             );
         }
         self.catalog.snapshot(|tx, seq| {
+            // WAL permits long queries to overlap subsequent updates.
+            drop(publication);
             macro_rules! read {
                 ($t:ty) => {
                     encode(&serde_json::from_slice::<$t>(input)?.read(tx, &session, seq.0)?)
@@ -462,11 +469,53 @@ mod gallery_tests {
     }
 
     #[test]
+    fn layout_waits_for_grant_publication_after_commit() -> Test {
+        let catalog = CatalogFixture::new()
+            .snapshot(LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                assets: synthetic::gallery_batch(0, 1),
+                access: ScanAccess::Full,
+                scanned_at: Some(10.),
+            })
+            .build()?;
+        let reader = Reader {
+            catalog,
+            publication: Arc::default(),
+            session: Arc::default(),
+        };
+        let input = serde_json::to_vec(&GalleryLayout {
+            spec: BrowserOptions::default(),
+            grouping: Grouping::All,
+        })?;
+        let publishing = reader.publication.write().map_err(|_| "publication")?;
+        reader.catalog.write(|tx| tx.set_apple_gate(true))?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let concurrent = reader.clone();
+        let query = std::thread::spawn(move || {
+            let result = concurrent.read(1, &input);
+            let _ = tx.send(());
+            result
+        });
+        let early = rx
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_ok();
+        *reader.session.write().map_err(|_| "session")? = Arc::new(session());
+        drop(publishing);
+        let bytes = query.join().map_err(|_| "read panicked")??;
+        let layout: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(layout["value"]["total"], 1, "{layout}");
+        assert!(!early, "the grant must be published before reading");
+        Ok(())
+    }
+
+    #[test]
     fn layout_stays_bounded_and_fixture_favorite_patches_one_row() -> Test {
         let mut sizes = vec![];
         for count in [10_000, 100_000] {
             let catalog = Catalog::open_temp()?;
             let reader = Reader {
+                publication: Arc::default(),
                 catalog: catalog.clone(),
                 session: Arc::default(),
             };
@@ -518,6 +567,7 @@ mod gallery_tests {
             })
             .build()?;
         let reader = Reader {
+            publication: Arc::default(),
             catalog,
             session: Arc::new(std::sync::RwLock::new(Arc::new(session()))),
         };
@@ -854,6 +904,7 @@ pub(crate) fn metrics(
             .cursor)
     })?;
     let reader = Reader {
+        publication: Arc::default(),
         catalog: c.clone(),
         session: Arc::new(RwLock::new(Arc::new(session))),
     };

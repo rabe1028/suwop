@@ -340,6 +340,14 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             )?;
             return Ok(Value::Bool(true));
         }
+        3 if input.trim_start().starts_with('[') => {
+            let facts: Vec<AppleFacts> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+            if facts.len() > 256 {
+                return Err("Apple batch exceeds page size".into());
+            }
+            return serde_json::to_value(facts.into_iter().map(describe_apple).collect::<Vec<_>>())
+                .map_err(|e| e.to_string());
+        }
         3 => {
             return serde_json::to_value(describe_apple(
                 serde_json::from_str(input).map_err(|e| e.to_string())?,
@@ -404,7 +412,19 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
     Err("Unknown bridge action".into())
 }
 fn execute_core(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure> {
-    with_runtime(handle, |runtime| execute_runtime(runtime, action, input))
+    with_runtime(handle, |runtime| {
+        // One synchronous Core turn includes every commit and the resulting
+        // session publication. No guard survives the return of an IO request.
+        let reader = matches!(action, 0 | 1)
+            .then(|| query::lookup(handle))
+            .flatten();
+        let _publication = reader
+            .as_ref()
+            .map(|r| r.publication.write())
+            .transpose()
+            .map_err(|_| BRIDGE_FAILURE)?;
+        execute_runtime(runtime, action, input)
+    })
 }
 
 /// Returns the bridge's serialized JSON as is. Only effect lists are decoded, to record
@@ -674,6 +694,26 @@ mod tests {
 
     const ASSET_ID: &str = "11111111-1111-4111-8111-111111111111";
     const OWNER_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+    #[test]
+    fn apple_batch_matches_single_record_policy_and_bounds() -> Result<(), String> {
+        let facts: Vec<_> = suwop_core::synthetic::gallery_batch(0, 256)
+            .into_iter()
+            .enumerate()
+            .map(|(index, asset)| {
+                json!({
+                    "asset":asset, "fullAccess":true, "canDelete":true, "shared":false,
+                    "live":index % 2 == 0, "burst":false
+                })
+            })
+            .collect();
+        let batch = execute(3, &json!(facts).to_string())?;
+        for (index, input) in facts.iter().enumerate() {
+            assert_eq!(batch[index], execute(3, &input.to_string())?);
+        }
+        assert!(execute(3, &json!(vec![&facts[0]; 257]).to_string()).is_err());
+        Ok(())
+    }
 
     fn thumbnail(address: &str, key: &str, allow_http: Option<bool>) -> Result<Value, String> {
         let mut input = thumbnail_input(address, key);

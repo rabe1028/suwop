@@ -10,8 +10,12 @@ import SwiftUI
 @MainActor final class SystemImageEditing {
     private var active: ImageEditWindow?
     private var invalidatesOnContentChange = true
+    private var activeKeys: [AssetKey]?
 
-    func invalidateForContentChange() {
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil) {
+        if let changed, let activeKeys, !activeKeys.isEmpty, changed.isDisjoint(with: activeKeys) {
+            return
+        }
         guard invalidatesOnContentChange else { return }
         active?.invalidateForContentChange()
     }
@@ -28,7 +32,10 @@ import SwiftUI
         let window = ImageEditWindow()
         active = window
         invalidatesOnContentChange = context.affectedByContentChange(sourceKeys: sourceKey.map { [$0] })
-        defer { active = nil }
+        activeKeys = sourceKey.map { [$0] }
+        defer { active = nil
+            activeKeys = nil
+        }
         return try await window.present(input, sourceKey: sourceKey, context: context)
     }
 }

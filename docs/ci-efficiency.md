@@ -146,6 +146,10 @@ The workflow now has these macOS jobs:
 
 Ordinary app PRs run seven GitHub-hosted macOS jobs. The four existing
 Simulator lanes still cover the full UI, snapshot and PhotoKit suites.
+Monday at 03:17 JST the scheduled main run exercises all Flow profiles
+without PR reuse. Plural Views, Surface, locked content, Live Photo, ordinary
+selection and Apple scan paths also select full coverage on PRs.
+
 Only Flow capture changes. The basic suite checks 59 arrivals in 12 paths
 on `iphone-default-ja`, including source switching, description editing,
 unhide and trash actions normally selected only in the English system locale.

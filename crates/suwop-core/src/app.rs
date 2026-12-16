@@ -1261,9 +1261,19 @@ pub enum Event {
         workspace: String,
     },
     AppleChanged,
+    AppleAlbumsChanged,
     /// The shell observed another change with uninterrupted Full authorization.
     /// A grant transition or Limited membership change always uses `AppleChanged`.
-    AppleHistoryChanged,
+    AppleHistoryChanged {
+        #[serde(default)]
+        now: f64,
+    },
+    #[serde(skip)]
+    AppleCheckStarted,
+    #[serde(skip)]
+    AppleCheckCompleted {
+        error: Option<String>,
+    },
     #[serde(skip)]
     PrivateMediaKeyCaptured {
         completion: crate::private_media_capture::Completion,
@@ -1299,6 +1309,14 @@ pub enum Event {
         preview_to_select: Option<crate::domain::AssetKey>,
     },
 }
+#[derive(Debug, Default)]
+pub enum AppleCheck {
+    #[default]
+    Idle,
+    Checking,
+    Pending(f64),
+}
+
 #[derive(Debug)]
 pub struct Model {
     pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
@@ -1312,6 +1330,7 @@ pub struct Model {
     pub immich_archive: crate::immich_archive::ImmichArchiveModel,
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
     pub immich_durable: crate::immich_visibility::DurableOperationModel,
+    pub apple_check: AppleCheck,
     pub apple_refresh: Option<suwop_catalog::ChangeSeq>,
     pub security_revision: i64,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -1342,14 +1361,6 @@ impl Default for Model {
     }
 }
 impl Model {
-    fn has_apple_history(&self) -> bool {
-        let scope = self.roster().apple_scope;
-        self.access.access(Provider::Apple, &scope) == ScanAccess::Full
-            && self
-                .catalog
-                .read(|tx| tx.apple_change_token(&scope))
-                .is_ok_and(|token| token.is_some())
-    }
     fn full_apple_only(&self) -> bool {
         let access = crate::session::SessionSnapshot::from_model(self);
         self.session.is_none()
@@ -1379,6 +1390,7 @@ impl Model {
             immich_archive: crate::immich_archive::ImmichArchiveModel::default(),
             immich_visibility: crate::immich_visibility::ImmichVisibilityModel::default(),
             immich_durable: crate::immich_visibility::DurableOperationModel::default(),
+            apple_check: AppleCheck::Idle,
             apple_refresh: None,
             security_revision: 0,
             ordinary_generation: std::sync::Arc::default(),
@@ -1586,6 +1598,25 @@ impl crux_core::App for Suwop {
 }
 impl Suwop {
     fn reduce(event: Event, model: &mut Model) -> Command<Effect, Event> {
+        // A catalog observation is independent of private presentation state.
+        match event {
+            Event::AppleAlbumsChanged
+                if matches!(model.apple_check, AppleCheck::Idle)
+                    && model.ready
+                    && !model.busy
+                    && !model.write_gate().blocks(Gate::LibraryWorkflow) =>
+            {
+                return Self::apple_read(model, event);
+            }
+            Event::AppleAlbumsChanged => return Command::done(),
+            Event::AppleHistoryChanged { now } => return Self::observe_apple(model, now),
+            Event::AppleCheckStarted => {
+                model.apple_check = AppleCheck::Checking;
+                return Command::done();
+            }
+            Event::AppleCheckCompleted { error } => return Self::finish_check(model, error),
+            _ => {}
+        }
         let event = if let Event::ApplySelection { action } = event {
             let Ok(event) = action.resolve(model) else {
                 model.error = Some("選択した写真を確認できません。一覧を更新してください。".into());
@@ -1860,27 +1891,80 @@ impl Suwop {
                 update_preview_preferences(model, preview_to_select);
                 crate::protection::reconcile(model)
             }
-            Event::AppleChanged => Self::apple_changed(model, false),
-            Event::AppleHistoryChanged => Self::apple_changed(model, true),
+            Event::AppleChanged => Self::apple_changed(model),
             _ if model.busy => Command::done(),
             event => Self::start_workflow(event, model),
         }
     }
-    fn apple_changed(model: &mut Model, history: bool) -> Command<Effect, Event> {
+    fn finish_check(model: &mut Model, error: Option<String>) -> Command<Effect, Event> {
+        if model.error.is_none() {
+            model.error = error;
+        }
+        let next = match std::mem::take(&mut model.apple_check) {
+            AppleCheck::Pending(now) => Self::observe_apple(model, now),
+            _ => Command::done(),
+        };
+        crate::protection::reconcile(model).and(next)
+    }
+    fn observe_apple(model: &mut Model, now: f64) -> Command<Effect, Event> {
+        // The Apple phase owns the cursor until commit or rollback, including
+        // the wait for native close. A burst needs only one subsequent check.
+        if !matches!(model.apple_check, AppleCheck::Idle) {
+            model.apple_check = AppleCheck::Pending(now);
+            return Command::done();
+        }
+        if !model.ready || model.write_gate().blocks(Gate::LibraryWorkflow) {
+            return Self::apple_changed(model);
+        }
+        if model.busy && model.ordinary_selected.active_refresh.is_none() {
+            // Fence writes without withdrawing the verified read grant.
+            model
+                .apple_generation
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            model.changed_during_work = true;
+        }
+        Self::apple_read(model, Event::AppleHistoryChanged { now })
+    }
+    fn apple_read(model: &mut Model, event: Event) -> Command<Effect, Event> {
+        model.apple_check = AppleCheck::Checking;
+        let library = crate::workflow::Library {
+            catalog: model.catalog.clone(),
+            access: model.access.clone(),
+            ready: true,
+            session: None,
+        };
+        let generation = model.apple_generation.clone();
+        // The observer never reads Immich content. An unrelated ordinary
+        // workflow finishing cannot cancel this independent Apple check.
+        let ordinary = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
+            model
+                .ordinary_generation
+                .load(std::sync::atomic::Ordering::SeqCst),
+        ));
+        Command::new(move |ctx| async move {
+            let result = crate::workflow::run_in_library(
+                &ctx,
+                event,
+                library,
+                generation,
+                std::collections::BTreeSet::new(),
+                ordinary,
+            )
+            .await;
+            ctx.send_event(Event::AppleCheckCompleted {
+                error: result.error,
+            });
+        })
+    }
+    fn apple_changed(model: &mut Model) -> Command<Effect, Event> {
+        if matches!(model.apple_check, AppleCheck::Pending(_)) {
+            model.apple_check = AppleCheck::Checking;
+        }
         model
             .apple_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         model.access.revoke_albums(Some(Provider::Apple), None);
-        // Keep the last verified inventory only between ordinary full-access
-        // checks. Never restore a retired grant or allow an interrupted write
-        // to finish under an old generation.
-        let keep = history
-            && cfg!(feature = "apple-history")
-            && model.ready
-            && !model.busy
-            && !model.write_gate().blocks(Gate::LibraryWorkflow)
-            && model.has_apple_history();
-        if !keep && let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
+        if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
             model.error = Some(error);
         }
         if model.apple_scan_generations.take().is_some()

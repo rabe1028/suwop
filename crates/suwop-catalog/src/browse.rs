@@ -660,7 +660,22 @@ impl ReadTx<'_> {
         Ok(self.db.prepare_cached("SELECT a.photo_id,a.pk FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
     pub fn scope_rows(&self, open: bool) -> Result<Vec<ScopeRow>> {
-        let mut stmt=self.db.prepare_cached("SELECT s.provider,s.name,s.bit,s.scanned_at,count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0) FROM scope s LEFT JOIN asset a ON a.scope_id=s.id AND a.eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) GROUP BY s.id ORDER BY s.provider,s.name")?;
+        // Before the Apple grant, start at the (usually empty) witnessed
+        // set. Looking up scan_seen for every saved asset stalls cold starts.
+        let mut stmt = self.db.prepare_cached(
+            "SELECT s.provider,s.name,s.bit,s.scanned_at,
+                    count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0)
+               FROM scope s LEFT JOIN asset a ON a.scope_id=s.id AND a.eligible
+              WHERE ?1 OR s.provider<>0
+              GROUP BY s.id
+              UNION ALL
+             SELECT s.provider,s.name,s.bit,s.scanned_at,
+                    count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0)
+               FROM scope s LEFT JOIN scan_seen x ON x.scope_id=s.id
+               LEFT JOIN asset a ON a.pk=x.asset_pk AND a.scope_id=s.id AND a.eligible
+              WHERE NOT ?1 AND s.provider=0
+              GROUP BY s.id ORDER BY 1,2",
+        )?;
         let mut rows = stmt.query([open])?;
         let mut result = vec![];
         while let Some(r) = rows.next()? {

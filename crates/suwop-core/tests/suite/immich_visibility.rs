@@ -1182,7 +1182,7 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    let state = suwop_core::app::CatalogFixture::decode_archive(raw.clone())?;
+    let state = suwop_core::app::CatalogFixture::try_from(raw.clone())?;
     assert_eq!(
         state.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1193,7 +1193,7 @@ fn schema_five_migration_preserves_fences_and_rejects_duplicate_ids() -> Result<
         .as_array_mut()
         .ok_or("records")?
         .push(record);
-    assert!(suwop_core::app::CatalogFixture::decode_archive(raw).is_err());
+    assert!(suwop_core::app::CatalogFixture::try_from(raw).is_err());
     Ok(())
 }
 #[test]
@@ -2101,7 +2101,7 @@ fn ordinary_unknown_does_not_deny_pin_reads_but_keeps_mutation_fence_after_resta
                     ..CatalogFixture::default()
                 };
                 let raw = serde_json::to_value(persisted).map_err(|e| e.to_string())?;
-                let loaded = suwop_core::app::CatalogFixture::decode_archive(raw)?;
+                let loaded = suwop_core::app::CatalogFixture::try_from(raw)?;
                 assert!(suwop_core::immich_visibility::fences(&loaded, &key()));
                 operations = loaded.immich_visibility_operations;
             }

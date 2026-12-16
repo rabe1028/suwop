@@ -9,6 +9,13 @@ class AppleScopeTest(TestCase):
     def test_full_for_sensitive_or_unknown_paths_and_manual_runs(self):
         for path in (
             "App/PhotoViewer.swift",
+            "App/TransferViews.swift",
+            "App/CollectionViews.swift",
+            "App/ImmichLockedVideoSurface.swift",
+            "crates/suwop-core/src/immich_locked/video.rs",
+            "crates/suwop-core/src/immich_live_writes/ordinary_images.rs",
+            "crates/suwop-core/src/ordinary_selected.rs",
+            "crates/suwop-core/src/workflow/apple_scan.rs",
             "App/ProtectedLibrarySession.swift",
             "App/ja.lproj/Messages.strings",
             "Sources/Permissions.swift",
@@ -19,6 +26,7 @@ class AppleScopeTest(TestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(select([path], "pull_request", "", "", ""), "full")
+        self.assertEqual(select(["App/HTTPExecutor.swift"], "schedule", "", "", ""), "full")
         self.assertEqual(select([], "pull_request", "", "", ""), "full")
         self.assertEqual(select(["docs/doc.md"], "workflow_dispatch", "", "", ""), "full")
 

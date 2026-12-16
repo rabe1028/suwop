@@ -754,7 +754,7 @@ fn move_event() -> Event {
 fn restored_upload(shell: &Shell) -> Result<TestCore, String> {
     let state = shell.journal.as_ref().ok_or("no saved upload journal")?;
     let raw = serde_json::to_value(state).map_err(|e| e.to_string())?;
-    let restored = suwop_core::app::CatalogFixture::decode_archive(raw)?;
+    let restored = suwop_core::app::CatalogFixture::try_from(raw)?;
     let catalog = shell.catalog.clone().ok_or("catalog")?;
     catalog.recover_open().map_err(|e| e.to_string())?;
     Ok(TestCore::resume(
@@ -1373,8 +1373,9 @@ fn apple_history_signal_keeps_verified_rows_until_fallback_or_revocation() -> Re
     shell.drain(&core, resolve_scan(&core, &mut open, listing.clone())?)?;
     assert!(visible());
     for _ in 0..2 {
-        core.process_event(signal()?);
+        let mut check = core.process_event(signal()?);
         assert!(visible());
+        assert!(resolve_scan(&core, &mut check, json!({"type":"unchanged"}))?.is_empty());
     }
     let mut effects = core.process_event(refresh());
     let mut page = resolve_scan(
@@ -1389,10 +1390,51 @@ fn apple_history_signal_keeps_verified_rows_until_fallback_or_revocation() -> Re
         json!({"assets":[],"absent":[],"done":true}),
     )?;
     assert!(visible());
-    shell.drain(&core, resolve_scan(&core, &mut close, Value::Null)?)?;
-    assert!(visible());
     core.process_event(signal()?);
-    let mut effects = core.process_event(refresh());
+    assert!(
+        visible(),
+        "a signal before close must not revoke the gallery"
+    );
+    assert!(core.process_event(signal()?).is_empty());
+    let (mut check, remote): (Vec<_>, Vec<_>) = resolve_scan(&core, &mut close, Value::Null)?
+        .into_iter().partition(|effect| matches!(effect, Effect::Io(r) if matches!(r.operation, ShellOperation::AppleChanges { .. })));
+    assert_eq!(check.len(), 1);
+    assert!(!remote.is_empty());
+    assert!(resolve_scan(&core, &mut check, json!({"type":"unchanged"}))?.is_empty());
+    // Keep Immich suspended for the entire independent observer round trip.
+    let mut effects = core.process_event(signal()?);
+    assert!(visible());
+    let mut next = resolve_scan(
+        &core,
+        &mut effects,
+        json!({"type":"delta","scan":"d2","token":"after2"}),
+    )?;
+    let mut close = resolve_scan(
+        &core,
+        &mut next,
+        json!({"assets":[],"absent":[key.asset_id],"done":true}),
+    )?;
+    assert!(resolve_scan(&core, &mut close, Value::Null)?.is_empty());
+    assert!(
+        !visible(),
+        "hidden asset must disappear before Immich returns"
+    );
+    let mut effects = core.process_event(signal()?);
+    let mut next = resolve_scan(
+        &core,
+        &mut effects,
+        json!({"type":"delta","scan":"d3","token":"after3"}),
+    )?;
+    let mut close = resolve_scan(
+        &core,
+        &mut next,
+        json!({"assets":shell.source.assets,"done":true}),
+    )?;
+    assert!(resolve_scan(&core, &mut close, Value::Null)?.is_empty());
+    assert!(visible(), "unhide must also complete before Immich returns");
+    shell.drain(&core, remote)?;
+    assert!(visible());
+    let mut effects = core.process_event(signal()?);
     let mut fallback = resolve_scan(&core, &mut effects, json!({"type":"fullRequired"}))?;
     assert!(
         !visible(),
@@ -1903,7 +1945,7 @@ fn adjusted_gps_is_sent_to_immich_and_reverified() -> Result<(), String> {
 }
 #[test]
 fn schema_migration_preserves_dates_and_disables_legacy_deletion() -> Result<(), String> {
-    let state = suwop_core::app::CatalogFixture::decode_archive(
+    let state = suwop_core::app::CatalogFixture::try_from(
         json!({"schemaVersion":1,"appleScope":"old","connection":null,"snapshots":[],"receipts":[]}),
     )?;
     assert_eq!(
@@ -1911,7 +1953,7 @@ fn schema_migration_preserves_dates_and_disables_legacy_deletion() -> Result<(),
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
     );
     assert_eq!(state.apple_scope, "old");
-    assert!(suwop_core::app::CatalogFixture::decode_archive(json!({"schemaVersion":99})).is_err());
+    assert!(suwop_core::app::CatalogFixture::try_from(json!({"schemaVersion":99})).is_err());
     Ok(())
 }
 
@@ -2428,7 +2470,7 @@ fn schema2_upload_journals_resume_after_fresh_visible_scan_without_new_post() ->
                     .remove("appleVisibility");
             }
         }
-        let migrated = suwop_core::app::CatalogFixture::decode_archive(old)?;
+        let migrated = suwop_core::app::CatalogFixture::try_from(old)?;
         for source in migrated
             .pending_uploads
             .iter()
@@ -2817,7 +2859,7 @@ fn migrated_legacy_receipts_never_authorize_deletion() -> Result<(), String> {
         for receipt in raw["receipts"].as_array_mut().ok_or("receipts")? {
             receipt.as_object_mut().ok_or("receipt")?.remove("intent");
         }
-        let restored = core_from_state(suwop_core::app::CatalogFixture::decode_archive(raw)?);
+        let restored = core_from_state(suwop_core::app::CatalogFixture::try_from(raw)?);
         assert_eq!(restored.receipt("receipt")?.intent, TransferIntent::Copy);
         shell.run(&restored, move_event())?;
         assert!(restored.view().error.is_some());

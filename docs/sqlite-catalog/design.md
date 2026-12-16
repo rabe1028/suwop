@@ -342,7 +342,11 @@ With change tokens (§6.2) the gate changes as follows.
 - `apple_ok` starts false at launch. It becomes true when the token check finds no change, when a delta commits, or when a full scan finishes. This replaces "every launch hides Apple until a full rescan".
 - A change signal does not close the gate. The delta runs with the gate open, and its first transactions remove deleted and newly hidden assets.
 - The gate closes only on an Apple authorization change or a full-scan fallback (no token, limited access, history unavailable, too many changes). A full scan reveals assets batch by batch through `scan_seen`, newest first.
-- `Event::AppleChanged` keeps its name but starts a token check instead of clearing the gate.
+- `Event::AppleChanged` signals a grant or Limited membership change.
+  `AppleHistoryChanged` signals uninterrupted Full access. Rust coalesces the
+  latter through native close and commit, then checks independently of remote
+  listing. Previous album grants survive a change signal. Explicit loss of
+  authorization still retires both grants and fences outstanding work.
 
 **Derived fields while the gate is closed.** A photo with Apple and non-Apple members is shown through its non-Apple members only. Row assembly drops members that are not presentable and picks the preview among the rest.
 
@@ -597,7 +601,7 @@ void     suwop_query_free(uint8_t *ptr, size_t len);
 ```
 
 - **Encoding.** JSON in and out, as UTF-8 bytes with an explicit length, in the existing `{"value": …}` or `{"error": …}` envelope. DTOs derive `schemars::JsonSchema`, and Swift types come from `make generate-types`. A binary codec would add a dependency to save about 1 ms per page (estimate). `input_limits.rs` gains a limit per query and an output cap of 256 KiB. A response over the cap is a bug and fails the call.
-- **Threading.** `suwop_query` never takes the per-handle runtime mutex. It clones `Arc<Catalog>` and `Arc<SessionSnapshot>` under a short registry lock and runs on the calling thread with a pooled reader. Swift calls it from `LibraryQuery`, a `Sendable` class with a concurrent `DispatchQueue` (user-initiated) and at most three calls in flight, never on the main actor. The Swift name avoids the bare identifier `Catalog`, which the architecture lint reserves for Rust (verified `scripts/repo/check_architecture.py:8`).
+- **Threading.** `suwop_query` never takes the per-handle runtime mutex. It looks up the reader under a short registry lock. A per-catalog read/write lock pairs the session snapshot with the SQLite snapshot. Updates and effect replies hold the write side through session publication, releasing it before native I/O. Queries release the read side as soon as the SQLite snapshot is pinned. The bounded window delta holds it through the change lookup and tile patch. Swift calls it from `LibraryQuery`, a `Sendable` class with a concurrent `DispatchQueue` (user-initiated) and at most three calls in flight, never on the main actor. The Swift name avoids the bare identifier `Catalog`, which the architecture lint reserves for Rust (verified `scripts/repo/check_architecture.py:8`).
 - **Core calls.** `suwop_call` is unchanged for events and effect resolution. Its envelope gains `"catalogSeq": n`. Workflow transactions run inside `update` and `resolve` on the `RustRuntime` actor, which moves to a `DispatchSerialQueue` executor so an fsync never blocks the cooperative pool.
 - **Grid geometry in SwiftUI.** iOS 27 makes two iOS 18 APIs available without an availability branch. `onScrollTargetVisibilityChange(idType:threshold:_:)` reports the visible tile positions, which drive page fetches and eviction. `onScrollGeometryChange(for:of:action:)` reports the content offset, which drives the next `DateSections` page and the scrubber. Both are verified in the Xcode 27.2 iPhoneOS SDK (`SwiftUI.swiftmodule/arm64e-apple-ios.swiftinterface:6349-6350` and `:17699-17700`, both `@available(iOS 18.0, macOS 15.0, …)`). They replace per-tile `onAppear` bookkeeping.
 
@@ -751,7 +755,7 @@ Swift keeps the code that must call an Apple framework. Each adapter holds bound
 | PhotoKit full scan | Holds one lazy `PHFetchResult` and a cursor for the length of one scan. Serves batches | Decides when to scan. Pulls batches, applies `describe_apple`, upserts, sweeps |
 | PhotoKit change tokens | Reads `currentChangeToken`, runs `fetchPersistentChanges(since:)`, fetches the changed identifiers, reports authorization | Stores the token, decides delta or full scan, applies the delta |
 | PhotoKit change signal | Registers the iOS 27 persistent-changes observer and forwards a signal | Starts a token check |
-| Thumbnails and images | `PHImageManager`, `PHCachingImageManager`, `NSCache`. Precaches the tiles of the pages it holds (OD-H) | Supplies `PreviewRef` in each tile. Answers the authority selector |
+| Thumbnails and images | `PHImageManager`, `PHCachingImageManager`, `NSCache`. Precaches 32-tile blocks near visible rows within retained pages (OD-H) | Supplies `PreviewRef` in each tile. Answers the authority selector |
 | Keychain | Executes `ReadCredential`, `SaveCredential`, `RemoveCredential` | Chooses account names, owns the roster |
 | LocalAuthentication | Executes `AuthenticateProtected` | Owns grants, expiry and generations |
 | File protection | Sets the class on the catalog directory before `suwop_open` (`LocalStore.prepareDirectories`) (OD-E) | Creates the database and its sidecars inside it |
@@ -844,6 +848,8 @@ The catalog carries one constant, `CATALOG_EPOCH`, stored in `PRAGMA user_versio
 
 - A lower stored value deletes `catalog.sqlite3` with its `-wal` and `-shm` files, creates the schema from `schema.sql`, and lets the next refresh rescan.
 - A higher stored value fails with `UNSUPPORTED_CATALOG_VERSION`, so an older binary never erases a newer catalog.
+- Changes to the encoding of persisted identifiers also bump the epoch.
+  Epoch 10 retires the previous analysis key format with no DDL change.
 - Every change to `schema.sql` bumps the constant. `crates/suwop-catalog/schema.lock` records `<epoch> <sha256 of schema.sql>`, and a test fails when the hash changes and the epoch does not.
 
 No step transforms rows, and no backup of the old file is kept. The reset drops these, which the owner accepts by rule:
@@ -1007,7 +1013,13 @@ Recommendation: (a). Encoded in PR 6.
 **OD-H. Thumbnail precache set** (C OD-4).
 Premises. Swift precaches about 96 tiles ahead from its full row list. In the target it holds only pages.
 Options. (a) Precache the tiles of the pages Swift holds. (b) A Rust `PrefetchHint` query.
-Recommendation: (a), which keeps scroll policy in UI code. Encoded in PR 8.
+Decision (2026-12-16). Swift keeps the scroll policy. Metadata remains paginated
+at 256 tiles per page and at most 16 resident pages. For thumbnails, request
+only intersecting 32-tile blocks for visible rows, one row before and two
+rows after. Release blocks as they leave that range, even when the metadata
+page stays cached. Empty viewports release all demand. This limits decoding
+and memory pressure at the cost of possible loading placeholders after jumps.
+At most eight thumbnail loads run at once.
 
 **OD-I. Album and collection change observation** (C OD-5).
 Premises. PhotoKit reports collection changes in the same persistent changes (`changeDetailsForObjectType:` for collections). Today Swift reloads all albums on a change.

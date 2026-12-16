@@ -307,6 +307,19 @@ impl Runtime<'_> {
         if !matches!(event, Event::Initialize { .. }) {
             self.load_roster()?;
         }
+        if matches!(event, Event::AppleAlbumsChanged) {
+            self.reload_albums(Provider::Apple).await?;
+            return Ok(String::new());
+        }
+        if let Event::AppleHistoryChanged { now } = event {
+            return match self.stream_apple(false, now, true).await {
+                Ok(()) | Err(apple_scan::ScanError::Superseded) => Ok(String::new()),
+                Err(apple_scan::ScanError::Failed(message)) => {
+                    self.invalidate(Provider::Apple);
+                    Err(message)
+                }
+            };
+        }
         self.revisions
             .load_event(&self.catalog, &mut self.records, &event)
             .map_err(|_| crate::journal_store::ERROR)?;
@@ -755,7 +768,8 @@ impl Runtime<'_> {
         self.ctx.send_event(Event::FetchProgress {
             status: "Apple Photos の一覧を確認中…".into(),
         });
-        if let Err(error) = self.stream_apple(permission, now).await {
+        self.ctx.send_event(Event::AppleCheckStarted);
+        if let Err(error) = self.stream_apple(permission, now, false).await {
             self.invalidate(Provider::Apple);
             // The observer already queued a fresh scan. An obsolete read
             // must not leave a persistent failure alert on the new gallery.
@@ -763,6 +777,8 @@ impl Runtime<'_> {
                 errors.push(message);
             }
         }
+        self.ctx
+            .send_event(Event::AppleCheckCompleted { error: None });
         if self.roster.connection.is_some()
             || self.session.is_some()
             || self.roster.amazon_connection.is_some()

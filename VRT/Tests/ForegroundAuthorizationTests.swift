@@ -5,8 +5,7 @@ import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
 
-/// Generated catalog and held scan callbacks; no Photos permission mutation or
-/// native library access. Core and native presentation admission are production.
+/// Generated catalog and held scan callbacks. No native Photos access.
 @MainActor private final class ForegroundAuthorizationFixture {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("foreground-auth-\(UUID())")
     let runtime: RustRuntime
@@ -149,7 +148,7 @@ import XCTest
 }
 
 final class AppleScanPreviewTests: XCTestCase {
-    @MainActor func testRepeatedFullNotificationsRecheckOnceAndRetirePresentations() async throws {
+    @MainActor func testRepeatedFullNotificationsRecheckOnceAndKeepPresentations() async throws {
         let fixture = try ForegroundAuthorizationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         var checks = 0
@@ -159,11 +158,12 @@ final class AppleScanPreviewTests: XCTestCase {
             let old = fixture.shell.beginWorkflow()
             model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
             model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
-            XCTAssertFalse(old.permits())
+            XCTAssertTrue(old.permits())
             XCTAssertEqual(model.gallery?.layout?.total, 1)
         }
         let model = try await fixture.start()
         try await waitUntil { model.settled && model.gallery?.layout?.total == 1 }
+        model.errorMessage = "Immich unavailable"
         let access = model.$libraryInfo.sink { XCTAssertEqual($0?.appleAccess, .full) }
         let window = model.$gallery.sink { XCTAssertEqual($0?.layout?.total, 1) }
         defer { access.cancel() }
@@ -171,7 +171,7 @@ final class AppleScanPreviewTests: XCTestCase {
         model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
         model.photoLibraryChanged(assetsChanged: true, authorization: .authorized)
         try await waitUntil { model.settled }
-        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.errorMessage, "Immich unavailable")
         XCTAssertEqual(fixture.scans, 1)
         XCTAssertEqual(checks, 2)
         model.refresh()
@@ -240,7 +240,7 @@ final class AppleScanPreviewTests: XCTestCase {
         let preview = try XCTUnwrap(fixture.heldPreview)
         fixture.heldPreview = nil
         preview.resume()
-        try await waitUntil { fixture.heldScan != nil }
+        try await waitUntil { fixture.heldScan != nil && model.gallery?.layout?.total == 1 }
         XCTAssertEqual(model.galleryPhotoCount, "取得済みの写真・ビデオ 1 枚")
         XCTAssertEqual(model.errorMessage, diagnostic)
         XCTAssertFalse(model.canTransfer)

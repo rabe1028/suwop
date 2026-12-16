@@ -75,7 +75,8 @@ extension LibraryModel {
                 let lostAccess = libraryInfo.map {
                     $0.appleAccess != .unavailable && $0.appleAccess != summary.appleAccess
                 } ?? false
-                if lostAccess, let previousDiagnostic, errorMessage == previousDiagnostic {
+                let retained = previousDiagnostic != snapshot.view.error && !preservingDiagnostic
+                if lostAccess, retained, let previousDiagnostic, errorMessage == previousDiagnostic {
                     redactErrorAfterAccessChange()
                 }
                 libraryInfo = summary

@@ -13,7 +13,7 @@ fn seed() -> Result<CatalogFixture, String> {
     )?;
     shell.relationship = Some(json!(CHILD));
     shell.run(&c, inspect())?;
-    suwop_core::app::CatalogFixture::decode_archive(shell.disk.ok_or("disk")?)
+    suwop_core::app::CatalogFixture::try_from(shell.disk.ok_or("disk")?)
 }
 fn ordinary(state: CatalogFixture) -> TestCore {
     ordinary_version(

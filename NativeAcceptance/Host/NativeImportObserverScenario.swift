@@ -57,7 +57,8 @@ import SuwopShell
         try await waitUntil { !self.created.isEmpty && !model.isBusy }
         let records = try await runtime.importRecords().filter { $0.stagingOperation == operation }
         let expected: [ImportPhase] = count == 1 ? [.verified] : [.verified, .cancelled]
-        guard records.map(\.phase) == expected, created.count == 1, readbacks == 1,
+        let access = try await runtime.query.librarySummary().appleAccess
+        guard access == .full, records.map(\.phase) == expected, created.count == 1, readbacks == 1,
               records[0].destinationKeys == created, records[0].created == true,
               notifications > 0, inserted.contains(created[0].assetID)
         else { throw SuwopError("Real observer import did not preserve exact completion and remaining cancellation.") }
@@ -142,14 +143,16 @@ import SuwopShell
 
     private func waitForRealNotification(keys: [AssetKey], context: ContentPresentationContext) async throws {
         for _ in 0 ..< 1000 {
-            let invalidated = try await runtime.query.librarySummary().appleAccess == .unavailable
-            if notifications > 0, keys.allSatisfy({ inserted.contains($0.assetID) }), invalidated, !context.permits() {
+            let access = try await runtime.query.librarySummary().appleAccess
+            guard access == .full else { throw SuwopError("Import notification revoked the gallery.") }
+            let retired = !context.permits(sourceKeys: keys) && context.permits(sourceKeys: [original])
+            if notifications > 0, retired, keys.allSatisfy({ inserted.contains($0.assetID) }) {
                 try context.requireProtectionCurrent()
                 return
             }
             try await Task.sleep(for: .milliseconds(10))
         }
-        throw SuwopError("Actual PHChange insertion and Core invalidation were not observed before creation reply.")
+        throw SuwopError("The insertion did not retire only the changed source before the creation reply.")
     }
 
     private func fence(_ operation: ShellOperation) throws {

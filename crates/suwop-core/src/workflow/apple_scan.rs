@@ -63,7 +63,11 @@ enum Changes {
 
 impl Runtime<'_> {
     async fn apple_changes(&self) -> Result<Changes, String> {
-        if !cfg!(feature = "apple-history") {
+        // The macOS production app still needs normal-build device acceptance.
+        if !cfg!(all(
+            feature = "apple-history",
+            any(not(target_os = "macos"), feature = "test-support")
+        )) {
             return Ok(Changes::FullRequired);
         }
         let scope = &self.roster.apple_scope;
@@ -103,7 +107,12 @@ impl Runtime<'_> {
         }
     }
 
-    pub(super) async fn stream_apple(&self, permission: bool, now: f64) -> Result<(), ScanError> {
+    pub(super) async fn stream_apple(
+        &self,
+        permission: bool,
+        now: f64,
+        observing: bool,
+    ) -> Result<(), ScanError> {
         match self.apple_changes().await? {
             Changes::Unchanged => {
                 self.check_scan_generation()?;
@@ -134,6 +143,7 @@ impl Runtime<'_> {
                         },
                         now,
                         true,
+                        observing,
                     )
                     .await;
             }
@@ -166,13 +176,21 @@ impl Runtime<'_> {
                 .revoke(&self.catalog, Some(Provider::Apple))
                 .map_err(Into::into);
         }
-        self.ingest_apple(first, now, false).await
+        self.ingest_apple(first, now, false, observing).await
     }
 
-    async fn ingest_apple(&self, first: ApplePage, now: f64, delta: bool) -> Result<(), ScanError> {
+    async fn ingest_apple(
+        &self,
+        first: ApplePage,
+        now: f64,
+        delta: bool,
+        observing: bool,
+    ) -> Result<(), ScanError> {
         let mut started = None;
         let handle = first.scan.clone();
-        let mut result = self.consume_apple(first, now, delta, &mut started).await;
+        let mut result = self
+            .consume_apple(first, now, delta, &mut started, observing)
+            .await;
         if let Some(scan) = handle {
             // Do not rely on dropping a Rust future to release the native fetch result.
             let closed: Result<(), String> = io(
@@ -197,7 +215,9 @@ impl Runtime<'_> {
             self.finish_listing(scan, &end, true)
                 .map_err(|_| STORAGE_ERROR)?;
             self.access.grant(&header);
-            self.progress("Apple Photos の一覧を取得しました。");
+            if !observing {
+                self.progress("Apple Photos の一覧を取得しました。");
+            }
             Ok(())
         });
         if committed.is_err() && self.catalog.write(|tx| tx.cancel_scan(scan)).is_err() {
@@ -219,6 +239,7 @@ impl Runtime<'_> {
         now: f64,
         delta: bool,
         started: &mut Option<ScanId>,
+        observing: bool,
     ) -> Result<(super::LibrarySnapshot, ScanEnd), ScanError> {
         let ApplePage {
             mut page,
@@ -294,9 +315,11 @@ impl Runtime<'_> {
                     generations: Some((self.started_generation, self.started_ordinary_generation)),
                 });
             }
-            self.ctx.send_event(Event::FetchProgress {
-                status: format!("Apple Photos の一覧を確認中: {count} 件"),
-            });
+            if !observing {
+                self.ctx.send_event(Event::FetchProgress {
+                    status: format!("Apple Photos の一覧を確認中: {count} 件"),
+                });
+            }
         }
         if delta {
             let token = ChangeToken(token.ok_or(STORAGE_ERROR)?.into_bytes());

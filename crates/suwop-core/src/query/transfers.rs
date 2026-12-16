@@ -252,9 +252,15 @@ impl JournalPage {
         bounded(self.limit, 100)?;
         let mut rows: Vec<JournalEntry> = Vec::new();
         let mut after = self.after;
-        // Look ahead by one visible record. Hidden records must not end a page.
+        // Bound projection work even when every record is hidden. The cursor
+        // advances past inspected rows, including on an empty visible page.
+        let mut budget = 100;
         loop {
-            let batch = tx.history::<R>(after, self.limit.min(25))?;
+            if budget == 0 {
+                return Ok(JournalWindow { rows, next: after });
+            }
+            let batch = tx.history::<R>(after, budget.min(25))?;
+            budget -= u32::try_from(batch.len()).map_err(|_| StoreError::Invalid)?;
             if batch.is_empty() {
                 return Ok(JournalWindow { rows, next: None });
             }

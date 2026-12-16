@@ -25,6 +25,13 @@ import SuwopShell
         let failure: ShellFailure?
     }
 
+    private static func isAppleListing(_ operation: ShellOperation?) -> Bool {
+        switch operation?.kind?.appleShellRoute {
+        case .photo(.appleChanges), .photo(.appleScanOpen), .photo(.appleScanNext), .photo(.appleScanClose): true
+        default: false
+        }
+    }
+
     static func drain(
         _ initial: [EffectRequest],
         runtime: RustRuntime? = nil,
@@ -45,7 +52,10 @@ import SuwopShell
                     }
                     active += 1
                 }
-                if active > 0, let reply = try await group.next() {
+                // Only read-only Apple listing can overlap remote I/O. Keep
+                // the native barrier for writes, presentations and cleanup.
+                let listing = Self.isAppleListing(pending.first?.effect["Io"])
+                if active > 0, !listing, let reply = try await group.next() {
                     active -= 1
                     pending += try await resolve(reply)
                 } else if !pending.isEmpty {

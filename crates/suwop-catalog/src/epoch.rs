@@ -1,7 +1,8 @@
 use crate::{Result, StoreError};
 use rusqlite::Connection;
 use std::{fs, path::Path};
-pub const CATALOG_EPOCH: i64 = 9;
+// Analysis identifiers changed encoding without changing the SQLite DDL.
+pub const CATALOG_EPOCH: i64 = 10;
 pub(crate) fn open(path: &Path) -> Result<Connection> {
     if path.exists() {
         let db = Connection::open(path)?;

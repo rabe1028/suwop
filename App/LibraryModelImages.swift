@@ -55,7 +55,8 @@ extension LibraryModel {
     }
 
     func tileID(_ ref: PreviewRef) -> String {
-        "\(thumbnailGeneration)|\(ref.cacheId)"
+        let revision = shell?.presentationEpoch.revision(for: ref.key) ?? 0
+        return "\(thumbnailGeneration)|\(revision)|\(ref.cacheId)"
     }
 
     func thumbnail(_ ref: PreviewRef) async throws -> PlatformImage {

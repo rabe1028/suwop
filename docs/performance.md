@@ -72,7 +72,9 @@ The ordinary query response limit is 256 KiB. Apple scan pages carry at most
 generates one page at a time. The perf build samples SQLite commits in
 `suwop-catalog` at the writer connection.
 
-Apple builds enable `apple-history` by default in `suwop-ffi`. Use
+iOS builds enable `apple-history` by default in `suwop-ffi`. Production macOS
+builds use full scans pending normal-app acceptance. S2 samples main actor
+delay every 16 ms. Do not pool results with older 5 ms traces. Use
 `cargo build -p suwop-ffi --no-default-features` to compare full scans. An unchanged-token launch
 must avoid `AppleScanOpen`. A simulator pass does not establish S1, S8 or S9
 on the target phone or Mac. Retain five runs per scenario and report the spread.

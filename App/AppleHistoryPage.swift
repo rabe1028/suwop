@@ -11,6 +11,10 @@ struct AppleHistoryPage {
     private let identifiers: [String]
     private(set) var offset = 0
 
+    var changedKeys: Set<AssetKey> {
+        Set(identifiers.map { AssetKey(provider: .apple, scope: scope, assetID: $0) })
+    }
+
     init(library: PHPhotoLibrary, scope: String, token: PHPersistentChangeToken, limit: Int) throws {
         self.scope = scope
         var latest: PHPersistentChangeToken?
@@ -40,16 +44,16 @@ struct AppleHistoryPage {
         identifiers = deletions.sorted() + touched.subtracting(deletions).sorted()
     }
 
-    private static func describe(_ ids: [String], scope: String) throws -> [StoredAsset] {
+    private static func describe(_ ids: [String], scope: String) throws -> [AppleFacts] {
         try Task.checkCancellation()
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: AppleScanCursor.options())
-        var assets: [StoredAsset] = []
+        var assets: [AppleFacts] = []
         for index in 0 ..< fetched.count {
             try Task.checkCancellation()
             let asset = fetched.object(at: index)
             guard !asset.isHidden else { continue }
             try assets.append(autoreleasepool {
-                try ApplePhotosStore.describe(asset, scope: scope, fullAccess: true)
+                try ApplePhotosStore.facts(asset, scope: scope, fullAccess: true)
             })
         }
         return assets
@@ -57,17 +61,17 @@ struct AppleHistoryPage {
 
     /// Keep each PhotoKit fetch local to its task. Only value records cross
     /// task boundaries. Bound concurrent metadata and resource queries to four.
-    private static func records(_ ids: [String], scope: String) async throws -> [StoredAsset] {
+    private static func records(_ ids: [String], scope: String) async throws -> [AppleFacts] {
         guard ids.count >= 32 else { return try describe(ids, scope: scope) }
         let width = (ids.count + 3) / 4
-        return try await withThrowingTaskGroup(of: (Int, [StoredAsset]).self) { group in
+        return try await withThrowingTaskGroup(of: (Int, [AppleFacts]).self) { group in
             for start in stride(from: 0, to: ids.count, by: width) {
                 let chunk = Array(ids.dropFirst(start).prefix(width))
                 group.addTask {
                     try (start, describe(chunk, scope: scope))
                 }
             }
-            var groups: [(Int, [StoredAsset])] = []
+            var groups: [(Int, [AppleFacts])] = []
             for try await chunk in group {
                 groups.append(chunk)
             }
@@ -80,7 +84,7 @@ struct AppleHistoryPage {
         guard (1 ... 256).contains(limit),
               PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
         let ids = Array(identifiers.dropFirst(offset).prefix(limit))
-        let assets = try await Self.records(ids, scope: scope)
+        let assets = try await ApplePhotosStore.describeBatch(Self.records(ids, scope: scope))
         try Task.checkCancellation()
         var absent = Set(ids)
         for asset in assets {

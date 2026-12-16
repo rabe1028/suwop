@@ -538,7 +538,26 @@ fn only_apple_scan_membership_is_visible_to_readers() -> Test {
                 })?)
         })?;
         assert_eq!(public, provider == Provider::Apple);
+        let stats = |open| -> Test {
+            let scopes = catalog.read(|tx| tx.scope_rows(open))?;
+            let row = scopes
+                .iter()
+                .find(|s| s.provider == provider)
+                .ok_or("missing scope")?;
+            let visible = open || provider != Provider::Apple;
+            let witnessed = catalog.read(|tx| tx.visible_id(&a.key, open))?.is_some();
+            assert_eq!(row.count, u32::from(witnessed));
+            assert_eq!(row.pending, row.count);
+            if visible {
+                assert_eq!(row.count, 1);
+            }
+            Ok(())
+        };
+        stats(false)?;
+        stats(true)?;
         catalog.write(|tx| tx.cancel_scan(scan))?;
+        stats(false)?;
+        stats(true)?;
         let next = catalog.write(|tx| tx.begin_scan(scope))?.value;
         assert!(!catalog.write(|tx| tx.scan_seen(next, "1"))?.value);
         catalog.write(|tx| {

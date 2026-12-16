@@ -42,8 +42,7 @@ import SwiftUI
     private(set) var appleAuthorization = PhotoObserverRegistration.initialLibraryAuthorization()
     private var appleAuthorizationBarriers: Set<UUID> = []
     private var requestingInitialAppleAccess = false
-    private var pendingFullSignal = false
-    private var checkingHistory = false
+    private var enqueuedHistoryNotice = false
     @Published private(set) var work: Task<Void, Never>?
     @Published private(set) var observerWork: [Task<Void, Never>] = []
     private var browseWork: Task<Void, Never>?
@@ -210,13 +209,11 @@ import SwiftUI
             }
             return
         }
-        // The foreground signal already schedules a refresh. A PHChange arriving
-        // before it starts shares that check, but still retires presentations.
-        let continuousFullAccess = sameFull && appleAuthorizationBarriers.isEmpty
-        deferredRefreshes.history = continuousFullAccess && checkingHistory
-        let joinsPending = sameFull && pendingFullSignal && observerWork.last?.isCancelled == false
-        let signal = !deferredRefreshes.history && !joinsPending
-        if signal, let token = shell?.presentationEpoch.suspendContentAdmission() {
+        if sameFull, appleAuthorizationBarriers.isEmpty {
+            notifyPhotoChange(history: true)
+            return
+        }
+        if let token = shell?.presentationEpoch.suspendContentAdmission() {
             appleAuthorizationBarriers.insert(token)
         }
         if protection.ownerSceneID != nil {
@@ -225,9 +222,7 @@ import SwiftUI
         shell?.invalidateContentPresentations()
         invalidateThumbnails()
         redactErrorAfterAccessChange()
-        if signal {
-            notifyPhotoChange(history: continuousFullAccess)
-        }
+        notifyPhotoChange()
     }
 
     func refreshAlbums(preservingError: Bool = true) {
@@ -289,28 +284,6 @@ extension LibraryModel {
         }
     }
 
-    /// Navigation events have no native IO and must overtake a held people page.
-    /// Their own short queue preserves leave/reopen order without waiting for that page.
-    func queueOrganizationNavigation(_ event: [String: JSONValue]) {
-        guard runtimeRecovery == .idle, let runtime else { return }
-        let previous = organizationNavigationWork
-        organizationNavigationWork = Task {
-            await previous?.value
-            do {
-                try Task.checkCancellation()
-                let requests = try await runtime.update(.object(event))
-                try await publish(runtime.snapshot())
-                if !requests.isEmpty {
-                    try await resolveRequests(requests, context: shell?.beginWorkflow())
-                }
-            } catch {
-                if !Task.isCancelled {
-                    errorMessage = error.userFacingMessage
-                }
-            }
-        }
-    }
-
     func choosePreview(_ photo: UnifiedPhoto, key: AssetKey, chosen: @escaping @MainActor (AssetKey) -> Void) {
         guard !isBusy, let runtime, let anchor = photo.assets.first?.key else { return }
         previewWork?.cancel()
@@ -359,23 +332,16 @@ extension LibraryModel {
         if !preservingError {
             errorMessage = nil
         }
-        // Cover the interval before Rust returns the first refresh effect.
-        checkingHistory = event["type"]?.string == "refresh" && libraryInfo?.appleAccess == .full
         let presentationContext = shell?.beginWorkflow()
         work = Task {
             defer {
-                checkingHistory = false
                 preservingDiagnostic = false
                 work = nil
                 resumeDeferredWork()
             }
             do {
                 let requests = try await beginEvent(event, runtime: runtime)
-                checkingHistory = requests.count == 1 && requests.first?.effect["Io"]?.type == "appleChanges"
-                if !requests.isEmpty, !checkingHistory {
-                    if deferredRefreshes.history {
-                        photoLibraryChanged(assetsChanged: true, authorization: appleAuthorization)
-                    }
+                if !requests.isEmpty {
                     try await readView()
                 }
                 try await resolveRequests(requests, context: presentationContext)
@@ -397,9 +363,6 @@ extension LibraryModel {
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
         try await publish(runtime.snapshot())
-        let preparation = PerformanceTrace.begin(.snapshotPrepare)
-        await refreshReads?.value
-        PerformanceTrace.end(preparation)
         effectViewVersion = version
     }
 
@@ -440,11 +403,12 @@ private extension LibraryModel {
     func installEffectExecutor(
         _ execute: @escaping @MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue
     ) {
+        shell?.appleFallback = { [weak self] in
+            self?.invalidateThumbnails()
+            self?.detail = nil
+        }
         executeEffect = { [weak self] operation, context in
             guard let context else { throw CancellationError() }
-            if operation.type != "appleChanges", operation.type != "appleScanNext" {
-                self?.checkingHistory = false
-            }
             let initial = self?.appleAuthorization == .notDetermined
             if operation.type == "appleScanOpen", initial, case .bool(true)? = operation.data?["permission"] {
                 self?.requestingInitialAppleAccess = true
@@ -536,7 +500,9 @@ private extension LibraryModel {
             appleAuthorizationBarriers.remove(token)
         }
     }
+}
 
+extension LibraryModel {
     func resolveRequests(
         _ initial: [EffectRequest], context: ContentPresentationContext?, publishing: Bool = true
     ) async throws {
@@ -551,27 +517,51 @@ private extension LibraryModel {
         }
         guard publishing else { return }
         try await readView()
+        // Only the terminal snapshot waits for the windows to settle.
+        let preparation = PerformanceTrace.begin(.snapshotPrepare)
+        await refreshReads?.value
+        PerformanceTrace.end(preparation)
         progress.value = nil // Count-only progress keeps the version; clear it as publish would.
     }
 
     private func notifyPhotoChange(history: Bool = false) {
         guard runtimeRecovery == .idle, let runtime, executeEffect != nil else { return }
+        // Deliver synchronous duplicates once in the next MainActor turn.
+        // Once delivery starts, every later notice goes to the Rust state machine.
+        if history, enqueuedHistoryNotice {
+            return
+        }
+        enqueuedHistoryNotice = history
         let previous = observerWork.last ?? work
-        pendingFullSignal = history
         let barriers = appleAuthorizationBarriers
         let notificationContext = shell?.beginWorkflow()
         observerWork.append(Task {
+            if history {
+                enqueuedHistoryNotice = false
+            }
             defer {
                 observerWork.removeFirst()
-                if observerWork.isEmpty {
-                    pendingFullSignal = false
-                }
                 resumeDeferredWork()
             }
             do {
                 try beforeAppleChange?()
-                let signal = history ? "appleHistoryChanged" : "appleChanged"
-                let requests = try await runtime.update(.object(["type": .string(signal)]))
+                if history {
+                    let requests = try await runtime.update(.object([
+                        "type": .string("appleHistoryChanged"),
+                        "now": .number(Date().timeIntervalSince1970),
+                    ]))
+                    // Never queue an Apple check behind a remote request. Rust
+                    // owns coalescing through the commit, including native close.
+                    if !requests.isEmpty {
+                        try await resolveRequests(requests, context: notificationContext)
+                    }
+                    await previous?.value
+                    if started, !Task.isCancelled, albumsRequested {
+                        deferredRefreshes.observerAlbums = true
+                    }
+                    return
+                }
+                let requests = try await runtime.update(.object(["type": .string("appleChanged")]))
                 // Rust has now retired any lost authorization. Native reads
                 // still check the current non-hidden asset independently.
                 releaseAppleBarriers(barriers)

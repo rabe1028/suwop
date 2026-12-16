@@ -496,7 +496,7 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
     raw["immichVisibilityOperations"] = json!([{"id":ID,"scope":"scope","key":key(),"witnessDigest":"a".repeat(64),"from":"timeline","to":"locked","outcome":"unknown"}]);
-    let migrated = suwop_core::app::CatalogFixture::decode_archive(raw.clone())?;
+    let migrated = suwop_core::app::CatalogFixture::try_from(raw.clone())?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -506,10 +506,10 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
         ImmichVisibilityOperationKind::LockedTransition
     );
     raw["immichVisibilityOperations"][0]["witnessDigest"] = json!("a".repeat(74));
-    assert!(suwop_core::app::CatalogFixture::decode_archive(raw.clone()).is_err());
+    assert!(suwop_core::app::CatalogFixture::try_from(raw.clone()).is_err());
     raw["immichVisibilityOperations"][0]["witnessDigest"] = json!("a".repeat(64));
     raw["immichVisibilityOperations"][0]["kind"] = json!("ordinaryArchive");
-    assert!(suwop_core::app::CatalogFixture::decode_archive(raw.clone()).is_err());
+    assert!(suwop_core::app::CatalogFixture::try_from(raw.clone()).is_err());
     raw["schemaVersion"] = json!(7);
     for field in [
         "metadataOperations",
@@ -519,7 +519,7 @@ fn legacy_locked_journal_migration_preserves_digest_and_cannot_be_ordinary() -> 
     ] {
         raw.as_object_mut().ok_or("object")?.remove(field);
     }
-    assert!(suwop_core::app::CatalogFixture::decode_archive(raw).is_err());
+    assert!(suwop_core::app::CatalogFixture::try_from(raw).is_err());
     Ok(())
 }
 #[test]

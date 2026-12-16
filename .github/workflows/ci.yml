@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 18 * * 0' # Monday 03:17 JST
   workflow_dispatch:
 
 permissions:

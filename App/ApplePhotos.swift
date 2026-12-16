@@ -302,6 +302,18 @@ extension ApplePhotosStore {
     }
 
     nonisolated static func describe(_ asset: PHAsset, scope: String, fullAccess: Bool) throws -> StoredAsset {
+        let input = try facts(asset, scope: scope, fullAccess: fullAccess)
+        return try CoreBridge.utility(3, input: .from(input)).decode(StoredAsset.self)
+    }
+
+    nonisolated static func describeBatch(_ facts: [AppleFacts]) throws -> [StoredAsset] {
+        guard !facts.isEmpty else { return [] }
+        let records = try CoreBridge.utility(3, input: .from(facts)).decode([StoredAsset].self)
+        guard records.count == facts.count else { throw CancellationError() }
+        return records
+    }
+
+    nonisolated static func facts(_ asset: PHAsset, scope: String, fullAccess: Bool) throws -> AppleFacts {
         let resources = PHAssetResource.assetResources(for: asset).enumerated().map { index, resource in
             PhotoResource(
                 id: "\(index):\(resource.type.rawValue)",
@@ -339,7 +351,7 @@ extension ApplePhotosStore {
             inventoryComplete: resources.contains(where: \.role.isOriginal),
             deletionBlockers: []
         )
-        let facts = AppleFacts(
+        return AppleFacts(
             asset: record,
             burst: asset.burstIdentifier != nil,
             canDelete: asset.canPerform(.delete),
@@ -347,7 +359,6 @@ extension ApplePhotosStore {
             live: asset.mediaSubtypes.contains(.photoLive),
             shared: asset.sourceType.contains(.typeCloudShared)
         )
-        return try CoreBridge.utility(3, input: .from(facts)).decode(StoredAsset.self)
     }
 
     nonisolated static func hash(_ url: URL) async throws -> HashResult {
