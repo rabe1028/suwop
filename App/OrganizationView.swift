@@ -6,7 +6,6 @@ import SwiftUI
 struct OrganizationBrowserView: View {
     @ObservedObject var model: LibraryModel
     let sceneID: String
-    @State private var reviewing: OrganizationMember?
 
     @State private var placeAfter: Int64?
     @State private var duplicateAfter: String?
@@ -107,15 +106,6 @@ struct OrganizationBrowserView: View {
             Button("更新", systemImage: "arrow.clockwise") { model.refreshOrganization() }
                 .disabled(model.isBusy)
         }
-        .sheet(isPresented: Binding(get: { reviewing != nil }, set: {
-            if !$0 {
-                reviewing = nil
-            }
-        })) {
-            if let member = reviewing {
-                OrganizationMemberReview(model: model, member: member, sceneID: sceneID)
-            }
-        }
     }
 
     private func peopleSection(_ people: OrganizationPeopleView) -> some View {
@@ -173,16 +163,25 @@ struct OrganizationBrowserView: View {
     }
 
     private func members(_ reference: OrganizationGroupReference) -> some View {
-        OrganizationMembersView(model: model, reference: reference) { member in
-            reviewing = member
-        }
+        OrganizationMembersView(model: model, reference: reference, sceneID: sceneID)
     }
 }
 
 private struct OrganizationMembersView: View {
     @ObservedObject var model: LibraryModel
     let reference: OrganizationGroupReference
-    let review: (OrganizationMember) -> Void
+    let sceneID: String
+
+    /// The browser can lose its navigation link when access changes. Keep
+    /// the review on the visible destination, independent of its list rows.
+    private struct Review: Identifiable {
+        let member: OrganizationMember
+        var id: String {
+            member.key.id
+        }
+    }
+
+    @State private var reviewing: Review?
 
     @State private var rows: [RecordEntry] = []
     @State private var after: Int64?
@@ -236,6 +235,9 @@ private struct OrganizationMembersView: View {
         }
         .accessibilityIdentifier("organizationMembers")
         .navigationTitle(members.isEmpty ? "写真" : title)
+        .sheet(item: $reviewing) { review in
+            OrganizationMemberReview(model: model, member: review.member, sceneID: sceneID)
+        }
         .task(id: "\(model.catalogSeq)|\(after ?? -1)") {
             guard case let .group(group, _) = reference, let query = model.query else { return }
             rows = []
@@ -259,7 +261,7 @@ private struct OrganizationMembersView: View {
                     let snapshot = try await runtime.choosePreview(anchor: member.key, key: member.key)
                     model.publish(snapshot)
                     if snapshot.view.error == nil, await model.organizationMemberIsCurrent(member) {
-                        review(member)
+                        reviewing = Review(member: member)
                     }
                 } catch { model.errorMessage = error.userFacingMessage }
             }
@@ -294,11 +296,14 @@ private struct OrganizationMemberReview: View {
     let sceneID: String
     @Environment(\.dismiss) private var dismiss
 
-    @State private var valid = false
+    @State private var validation: (seq: Int64, current: Bool)?
 
     var body: some View {
+        let seq = model.catalogSeq
         Group {
-            if valid {
+            if validation?.seq != seq {
+                ProgressView()
+            } else if validation?.current == true {
                 PhotoViewer(model: model, key: member.key, sceneID: sceneID, organizationReview: true)
             } else {
                 ScrollView {
@@ -309,8 +314,10 @@ private struct OrganizationMemberReview: View {
                 }
             }
         }
-        .task(id: model.catalogSeq) {
-            valid = await model.organizationMemberIsCurrent(member)
+        .task(id: seq) {
+            let current = await model.organizationMemberIsCurrent(member)
+            guard !Task.isCancelled, model.catalogSeq == seq else { return }
+            validation = (seq, current)
         }
     }
 }
