@@ -1,0 +1,45 @@
+name: PR artifact trial
+on:
+  push:
+    branches: [claude/pr-artifacts-bot-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  contents-read:
+    name: Publish with contents read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Publish trial artifacts to the trial pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTENTS: read
+        run: &publish |
+          gh extension install github/gh-pr-artifact
+          printf '# Published from Actions\n\nRun %s, contents %s.\n' "$GITHUB_RUN_ID" "$CONTENTS" > bot.md
+          printf '# Image from Actions\n\n![dot](./dot.png)\n' > bot-image.md
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' | base64 -d > dot.png
+          printf '<!DOCTYPE html><html><body><h1>HTML from Actions, contents %s</h1></body></html>\n' "$CONTENTS" > bot.html
+          status=0
+          gh pr-artifact publish 290 -R "$GITHUB_REPOSITORY" --body-file bot.md --name "bot markdown contents $CONTENTS" || status=1
+          gh pr-artifact publish 290 -R "$GITHUB_REPOSITORY" --body-file bot-image.md --name "bot image contents $CONTENTS" --attach 'dot.png#dot' || status=1
+          gh pr-artifact publish 290 -R "$GITHUB_REPOSITORY" "bot.html#bot html contents $CONTENTS" || status=1
+          exit "$status"
+  contents-write:
+    name: Publish with contents write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Publish trial artifacts to the trial pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTENTS: write
+        run: *publish
