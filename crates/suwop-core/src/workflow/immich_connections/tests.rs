@@ -1177,3 +1177,105 @@ fn a_newly_added_account_is_unavailable_until_its_listing_succeeds() -> Result<(
     assert_eq!(snapshot.assets.len(), 0);
     Ok(())
 }
+
+type ObserverCore = crux_core::Core<crate::app::Suwop>;
+
+fn observer_core() -> Result<(ObserverCore, crate::session::SessionAccess), String> {
+    let model = crate::app::Model {
+        ready: true,
+        ..Default::default()
+    };
+    state().install(&model).map_err(|_| "fixture")?;
+    let grants = model.access.clone();
+    Ok((crux_core::Core::new_with(crate::app::Suwop, model), grants))
+}
+
+#[test]
+fn apple_observer_does_not_overlap_nested_refresh_or_lose_pending() -> Result<(), String> {
+    for event in [
+        configure("key-b"),
+        add(entry(OWNER_B, "key-b").settings, "key-b"),
+    ] {
+        for early in [false, true] {
+            let (core, grants) = observer_core()?;
+            let mut fake = Fake::default();
+            let mut remote = core.process_event(event.clone());
+            let notice = || Event::AppleHistoryChanged { now: 3.0 };
+            let mut held = core.process_event(notice());
+            assert!(
+                matches!(held.as_slice(),[Effect::Io(r)] if matches!(r.operation, ShellOperation::AppleScanOpen{..}))
+            );
+            assert!(core.process_event(notice()).is_empty());
+            // The observer can finish either before or after the connection.
+            assert!(core.process_event(Event::AppleAlbumsChanged).is_empty());
+            let mut scans = 0;
+            let mut albums = 0;
+            let order = if early {
+                [&mut held, &mut remote]
+            } else {
+                [&mut remote, &mut held]
+            };
+            for effects in order {
+                while let Some(Effect::Io(mut request)) = effects.pop() {
+                    if matches!(request.operation, ShellOperation::AppleScanOpen { .. }) {
+                        assert!(
+                            early || !core.view().busy,
+                            "nested refresh started a second Apple cursor"
+                        );
+                        scans += 1;
+                    }
+                    let value = if matches!(request.operation, ShellOperation::AppleAlbums { .. }) {
+                        albums += 1;
+                        assert!(!core.view().busy);
+                        json!({"provider":"apple","scope":"apple","albums":[],"collections":[],"access":"full"})
+                    } else {
+                        fake.answer(&request.operation)?
+                    };
+                    effects.extend(
+                        core.resolve(
+                            &mut request,
+                            ShellResponse {
+                                value: Some(value),
+                                error: None,
+                            },
+                        )
+                        .map_err(|e| e.to_string())?,
+                    );
+                }
+            }
+            assert_eq!(scans, 2);
+            assert_eq!(albums, 1);
+            assert!(core.view().error.is_none(), "{:?}", core.view().error);
+            assert!(!grants.uncertain());
+            assert_eq!(grants.access(Provider::Apple, "apple"), ScanAccess::Full);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn apple_observer_retries_a_failed_read_once() -> Result<(), String> {
+    let (core, _) = observer_core()?;
+    let mut effects = core.process_event(Event::AppleHistoryChanged { now: 3.0 });
+    for _ in 0..2 {
+        let [Effect::Io(request)] = effects.as_mut_slice() else {
+            return Err("missing Apple read".into());
+        };
+        assert!(matches!(
+            request.operation,
+            ShellOperation::AppleScanOpen { .. }
+        ));
+        effects = core
+            .resolve(
+                request,
+                ShellResponse {
+                    value: None,
+                    error: Some("read failed".to_owned().into()),
+                },
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    assert!(effects.is_empty());
+    assert!(core.view().error.is_some());
+    Ok(())
+}

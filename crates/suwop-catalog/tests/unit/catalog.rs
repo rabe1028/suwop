@@ -446,10 +446,31 @@ fn unchanged_apple_assets_still_change_the_gated_preview_layout() -> Test {
 
     let start = catalog.write(|tx| tx.begin_apple_full_scan(scope))?;
     let mut since = start.seq;
-    for item in &items {
+    for (index, item) in items.iter().enumerate() {
         let page =
             catalog.write(|tx| tx.scan_batch(start.value, std::slice::from_ref(item), &[]))?;
         assert_eq!(page.value.changed, 0);
+        catalog.read(|tx| {
+            let b = tx.browse(crate::browse::Criteria::default())?;
+            assert_eq!(b.whole_timeline(), index + 1 == items.len());
+            let ids = tx
+                .db
+                .prepare("SELECT id FROM photo ORDER BY id")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            assert_eq!(ids.len(), 2);
+            let tiles = b.tiles(&ids)?;
+            assert_eq!(tiles.len(), index + 1);
+            assert!(tiles.iter().any(|tile| tile.key == item.key));
+            assert_eq!(usize::try_from(b.counts()?[0]).ok(), Some(index + 1));
+            let mut seen = 0;
+            b.visit(None, true, |_, _| {
+                seen += 1;
+                true
+            })?;
+            assert_eq!(seen, index + 1);
+            Ok(())
+        })?;
         assert!(
             matches!(catalog.changes_since(since), Changes::Since(_, changes)
             if changes.iter().any(|c| c.layout || c.scopes_changed))
@@ -538,7 +559,26 @@ fn only_apple_scan_membership_is_visible_to_readers() -> Test {
                 })?)
         })?;
         assert_eq!(public, provider == Provider::Apple);
+        let stats = |open| -> Test {
+            let scopes = catalog.read(|tx| tx.scope_rows(open))?;
+            let row = scopes
+                .iter()
+                .find(|s| s.provider == provider)
+                .ok_or("missing scope")?;
+            let visible = open || provider != Provider::Apple;
+            let witnessed = catalog.read(|tx| tx.visible_id(&a.key, open))?.is_some();
+            assert_eq!(row.count, u32::from(witnessed));
+            assert_eq!(row.pending, row.count);
+            if visible {
+                assert_eq!(row.count, 1);
+            }
+            Ok(())
+        };
+        stats(false)?;
+        stats(true)?;
         catalog.write(|tx| tx.cancel_scan(scan))?;
+        stats(false)?;
+        stats(true)?;
         let next = catalog.write(|tx| tx.begin_scan(scope))?.value;
         assert!(!catalog.write(|tx| tx.scan_seen(next, "1"))?.value);
         catalog.write(|tx| {

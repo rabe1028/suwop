@@ -78,7 +78,7 @@ final class Footprint: Sendable {
         return nil
     }
 
-    static func scroll(to id: String?) async throws {
+    static func scroll(to id: String?, waitForEnd: Bool = true) async throws {
         lastID = id
         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
               let scroll = grid(in: window) else { throw SuwopError("Grid unavailable") }
@@ -88,6 +88,8 @@ final class Footprint: Sendable {
             scroll.setContentOffset(CGPoint(x: 0, y: top + (end - top) * CGFloat(step) / 320), animated: false)
             try await Task.sleep(for: .milliseconds(16))
         }
+        // During an initial scan there is no fixed last tile.
+        guard waitForEnd else { return }
         let stopped = ContinuousClock.now
         while !reachedEnd {
             if stopped.duration(to: .now) > .seconds(10) {

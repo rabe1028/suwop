@@ -54,8 +54,8 @@ impl Runtime<'_> {
         }
         // Persist completion, not a stale ordinary catalog projection. Subsequent
         // items still use the original generation and cannot acquire new writes.
-        self.access
-            .invalidate_scope(Provider::Apple, &self.roster.apple_scope);
+        // The observer owns the current grant. A real revocation already
+        // retired it. Neither revoke nor renew it from this old completion.
         self.save_import(record)
     }
 }

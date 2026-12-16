@@ -116,6 +116,10 @@ impl Event {
             Self::Browse { .. }
             | Self::BrowseAlbumCandidates { .. }
             | Self::ChoosePreview { .. }
+            | Self::AppleAlbumsChanged
+            | Self::AppleHistoryChanged { .. }
+            | Self::AppleCheckCompleted { .. }
+            | Self::AppleScanProgress { .. }
             | Self::BrowseHistory { .. } => EventPolicy {
                 invalidates_locked_surface: false,
                 ..EventPolicy::ALLOWED_WHILE_UNCERTAIN
@@ -123,9 +127,7 @@ impl Event {
             Self::BrowseOrganization { .. }
             | Self::EndOrganizationBrowse
             | Self::AppleChanged
-            | Self::AppleHistoryChanged
-            | Self::FetchProgress { .. }
-            | Self::AppleScanProgress { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
+            | Self::FetchProgress { .. } => EventPolicy::ALLOWED_WHILE_UNCERTAIN,
             Self::SceneChanged { subsystem, .. } => match subsystem {
                 SceneSubsystem::Protected => EventPolicy {
                     invalidates_locked_surface: false,

@@ -85,7 +85,16 @@ pub struct SessionAccess(
     Arc<std::sync::Mutex<Option<String>>>,
     Arc<std::sync::Mutex<Option<crate::workflow::roster::Roster>>>,
     Arc<std::sync::Mutex<Arc<Roster>>>,
+    Arc<std::sync::Mutex<AppleCheck>>,
 );
+
+#[derive(Debug, Default)]
+enum AppleCheck {
+    #[default]
+    Idle,
+    Checking,
+    Pending(f64),
+}
 
 fn grant_scope(
     roster: &std::sync::Mutex<Arc<Roster>>,
@@ -101,6 +110,37 @@ fn grant_scope(
 }
 
 impl SessionAccess {
+    fn apple_check(&self) -> std::sync::MutexGuard<'_, AppleCheck> {
+        self.5
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Both nested refreshes and observer commands claim the same cursor
+    /// before issuing IO. Hold the mutex only for the state transition.
+    pub(crate) fn start_apple_check(&self, notice: Option<f64>) -> bool {
+        let mut state = self.apple_check();
+        if matches!(*state, AppleCheck::Idle) {
+            *state = AppleCheck::Checking;
+            return true;
+        }
+        if let Some(now) = notice {
+            *state = AppleCheck::Pending(now);
+        }
+        false
+    }
+    pub(crate) fn finish_apple_check(&self) -> Option<f64> {
+        match std::mem::take(&mut *self.apple_check()) {
+            AppleCheck::Pending(now) => Some(now),
+            AppleCheck::Checking | AppleCheck::Idle => None,
+        }
+    }
+    pub(crate) fn retire_apple_notices(&self) {
+        let mut state = self.apple_check();
+        if matches!(*state, AppleCheck::Pending(_)) {
+            *state = AppleCheck::Checking;
+        }
+    }
+
     pub(crate) fn acknowledge(&self, roster: &crate::workflow::roster::Roster) {
         if let Ok(mut cache) = self.3.lock() {
             *cache = Some(roster.clone());

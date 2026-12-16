@@ -525,7 +525,7 @@ impl crux_core::App for TestApp {
             Event::Finished { ready: true, .. }
                 | Event::Progress { .. }
                 | Event::AppleChanged
-                | Event::AppleHistoryChanged
+                | Event::AppleHistoryChanged { .. }
         ) {
             model.state = CatalogFixture::default();
         }

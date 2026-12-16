@@ -17,9 +17,15 @@ import SuwopShell
         private var alert: NSAlert?
     #endif
 
-    /// Some confirmation DTOs identify only names / counts, so conservatively
-    /// close every active confirmation after Apple content access changes.
-    func invalidateForContentChange() {
+    // Names/counts alone cannot prove that a prompt is unrelated.
+    private var activeKeys: [AssetKey]?
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        if appleOnly, let activeKeys, !activeKeys.isEmpty, !activeKeys.contains(where: { $0.provider == .apple }) {
+            return
+        }
+        if let changed, let activeKeys, changed.isDisjoint(with: activeKeys) {
+            return
+        }
         guard let id = presentationID else { return }
         invalidated = true
         #if os(iOS)
@@ -52,6 +58,7 @@ import SuwopShell
         message += "\nほかの保存先のコピーは変更しません。"
         return try await confirm(
             context: context,
+            keys: [],
             title: prompt.to.title + "へ変更しますか？",
             message: message,
             action: prompt.to.title + "へ変更"
@@ -61,6 +68,7 @@ import SuwopShell
     func resumeUpload(_ prompt: UploadResumePrompt, context: ContentPresentationContext) async throws -> Bool {
         try await confirm(
             context: context,
+            keys: [prompt.key],
             title: "作成済みコピーへの反映を再開しますか？",
             message: """
             \(prompt.key.provider.title) · \(prompt.name)
@@ -74,6 +82,7 @@ import SuwopShell
     func forgetUpload(_ prompt: UploadForgetPrompt, context: ContentPresentationContext) async throws -> Bool {
         try await confirm(
             context: context,
+            keys: [prompt.key],
             title: "未完了コピーの再開記録を解除しますか？",
             message: """
             \(prompt.key.provider.title) · \(prompt.name)
@@ -105,6 +114,7 @@ import SuwopShell
     func revertImage(_ prompt: ReversionPrompt, context: ContentPresentationContext) async throws -> Bool {
         try await confirm(
             context: context,
+            keys: [prompt.key],
             title: "この保存先の写真を原本へ戻しますか？",
             message: """
             \(prompt.key.provider.title) · \(prompt.name)
@@ -159,6 +169,7 @@ import SuwopShell
         } ?? "同じ Immich のライブラリへ戻します。"
         return try await confirm(
             context: context,
+            keys: [],
             title: prompt.action == .trash ? "Immich のゴミ箱に移しますか？" : "Immich の写真を復元しますか？",
             message: """
             \(prompt.names.count) 件 · \(prompt.address)
@@ -197,12 +208,13 @@ import SuwopShell
 
     private func confirm(
         context: ContentPresentationContext,
+        keys: [AssetKey]? = nil,
         title: String,
         message: String,
         action: String,
         destructive: Bool = true
     ) async throws -> Bool {
-        guard context.permits() else { return false }
+        guard context.permits(sourceKeys: keys) else { return false }
         guard waiting == nil else { throw SuwopError("確認がすでに開いています。") }
         try Task.checkCancellation()
         let id = UUID()
@@ -210,10 +222,11 @@ import SuwopShell
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
-                guard context.permits() else {
+                guard context.permits(sourceKeys: keys) else {
                     continuation.resume(returning: false)
                     return
                 }
+                activeKeys = keys
                 waiting = continuation
                 presentationID = id
                 do { try open(title: title, message: message, action: action, destructive: destructive, id: id)

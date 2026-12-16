@@ -152,7 +152,9 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::BrowseOrganization { .. }
         | Event::Browse { .. }
         | Event::AppleChanged
-        | Event::AppleHistoryChanged
+        | Event::AppleAlbumsChanged
+        | Event::AppleHistoryChanged { .. }
+        | Event::AppleCheckCompleted { .. }
         | Event::PrivateMediaKeyCaptured { .. }
         | Event::ImmichVisibilityPrepared { .. }
         | Event::ImmichVisibilityFinished { .. }

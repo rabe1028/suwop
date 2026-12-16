@@ -10,7 +10,7 @@ use crate::{
 };
 pub use sections::SectionHint;
 use serde::{Deserialize, Serialize};
-pub use suwop_catalog::{Catalog, StoreError};
+pub use suwop_catalog::{Catalog, ReadTx, StoreError};
 type Result<T> = std::result::Result<T, StoreError>;
 
 #[derive(Debug, Copy, PartialEq, Eq, Clone, Serialize, Deserialize)]
@@ -218,7 +218,6 @@ use crate::{
     domain::{Provider, StoredAsset, TransferIntent, TransferPhase, TransferReceipt},
     session::SessionSnapshot,
 };
-use suwop_catalog::ReadTx;
 fn bounded(limit: u32, max: u32) -> Result<()> {
     if (1..=max).contains(&limit) {
         Ok(())

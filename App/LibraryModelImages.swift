@@ -29,6 +29,13 @@ extension LibraryModel {
         previews.totalCostLimit = 96 * 1024 * 1024
     }
 
+    func retireAppleDetail() {
+        if detail?.members.contains(where: { $0.key.provider == .apple }) == true {
+            detail = nil
+        }
+        objectWillChange.send()
+    }
+
     func invalidateThumbnails() {
         thumbnailGeneration = UUID()
         thumbnails.removeAllObjects()
@@ -55,7 +62,8 @@ extension LibraryModel {
     }
 
     func tileID(_ ref: PreviewRef) -> String {
-        "\(thumbnailGeneration)|\(ref.cacheId)"
+        let revision = shell?.presentationEpoch.revision(for: ref.key) ?? 0
+        return "\(thumbnailGeneration)|\(revision)|\(ref.cacheId)"
     }
 
     func thumbnail(_ ref: PreviewRef) async throws -> PlatformImage {

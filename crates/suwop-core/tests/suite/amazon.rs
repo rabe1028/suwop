@@ -1401,7 +1401,7 @@ fn amazon_schema_nine_catalog_migrates_to_live_schema_ten_keeping_amazon_fields(
     let raw = amazon_v9_from(&copied)?;
     let expected_connection = raw["amazonConnection"].clone();
     let expected_uploads = raw["amazonUploads"].clone();
-    let migrated = suwop_core::app::CatalogFixture::decode_archive(raw)?;
+    let migrated = suwop_core::app::CatalogFixture::try_from(raw)?;
     assert_eq!(
         migrated.schema_version,
         suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION
@@ -1447,14 +1447,14 @@ fn schema_nine_with_live_fields_and_malformed_schema_ten_are_rejected() -> Resul
             json!([])
         };
         assert!(
-            suwop_core::app::CatalogFixture::decode_archive(raw).is_err(),
+            suwop_core::app::CatalogFixture::try_from(raw).is_err(),
             "{field}"
         );
         let mut current = serde_json::to_value(state("photo.jpg")?).map_err(|e| e.to_string())?;
-        suwop_core::app::CatalogFixture::decode_archive(current.clone())?;
+        suwop_core::app::CatalogFixture::try_from(current.clone())?;
         current[field] = json!({});
         assert!(
-            suwop_core::app::CatalogFixture::decode_archive(current).is_err(),
+            suwop_core::app::CatalogFixture::try_from(current).is_err(),
             "{field}"
         );
     }

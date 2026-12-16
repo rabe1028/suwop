@@ -21,11 +21,11 @@ actor AppleScanCursor {
         mutating func read(_ limit: Int) throws -> [StoredAsset] {
             try validate()
             guard (1 ... 256).contains(limit) else { throw CancellationError() }
-            var records: [StoredAsset] = []
+            var records: [AppleFacts] = []
             for index in offset ..< min(assets.count, offset + limit) {
                 try Task.checkCancellation()
                 try records.append(autoreleasepool {
-                    try ApplePhotosStore.describe(
+                    try ApplePhotosStore.facts(
                         assets.object(at: index),
                         scope: scope,
                         fullAccess: status == .authorized
@@ -34,7 +34,7 @@ actor AppleScanCursor {
             }
             offset += records.count
             try validate()
-            return records
+            return try ApplePhotosStore.describeBatch(records)
         }
     }
 
@@ -54,7 +54,15 @@ actor AppleScanCursor {
         return options
     }
 
-    func changes(scope: String, since: String, maxChanges: Int) throws -> JSONValue {
+    func changes(scope: String, since: String, maxChanges: Int) throws -> (JSONValue, Set<AssetKey>?) {
+        let response = try readChanges(scope: scope, since: since, maxChanges: maxChanges)
+        if response["type"].string == "fullRequired" {
+            return (response, nil)
+        }
+        return (response, delta?.changedKeys ?? [])
+    }
+
+    private func readChanges(scope: String, since: String, maxChanges: Int) throws -> JSONValue {
         current = nil
         delta = nil
         try Task.checkCancellation()

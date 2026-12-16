@@ -7,14 +7,65 @@ import SuwopShell
     var independentProviders: Set<Provider>
     private var value: UInt64 = 0
     private var protectionValue: UInt64 = 0
+    private var appleRevision: UInt64 = 0
+    private var appleFloor: UInt64 = 0
+    private var appleChanges: [AssetKey: UInt64] = [:]
+    // Raster identities belong to requested images, not every changed asset.
+    // A cache miss must never recreate a previously retired identity.
+    private let rasterIDs = NSCache<NSString, NSNumber>()
+    private var nextRaster: UInt64 = 0
+
+    func retireApple() {
+        appleRevision += 1
+        appleFloor = appleRevision
+        appleChanges.removeAll()
+        rasterIDs.removeAllObjects()
+    }
+
+    func invalidateApple(_ keys: Set<AssetKey>) {
+        guard !keys.isEmpty else { return }
+        appleRevision += 1
+        if appleChanges.count + keys.count > 10000 {
+            // Bound retained identifiers. Never revive a retired Apple context.
+            appleFloor = appleRevision
+            appleChanges.removeAll(keepingCapacity: true)
+        }
+        for key in keys {
+            appleChanges[key] = appleRevision
+            rasterIDs.removeObject(forKey: key.id as NSString)
+        }
+    }
+
+    func revision(for key: AssetKey) -> UInt64 {
+        guard key.provider == .apple else { return 0 }
+        let id = key.id as NSString
+        if let stamp = rasterIDs.object(forKey: id) {
+            return stamp.uint64Value
+        }
+        nextRaster += 1
+        rasterIDs.setObject(NSNumber(value: nextRaster), forKey: id)
+        return nextRaster
+    }
+
+    fileprivate func current(_ revision: UInt64, keys: [AssetKey]?) -> Bool {
+        guard let keys, !keys.isEmpty else { return revision == appleRevision }
+        return keys.allSatisfy { $0.provider != .apple || (appleChanges[$0] ?? appleFloor) <= revision }
+    }
+
     private var admissionBarriers: Set<UUID> = []
 
     init(independentProviders: Set<Provider> = []) {
+        rasterIDs.countLimit = 10000
         self.independentProviders = independentProviders
     }
 
     func beginWorkflow() -> ContentPresentationContext {
-        ContentPresentationContext(epoch: self, value: value, protectionValue: protectionValue)
+        ContentPresentationContext(
+            epoch: self,
+            value: value,
+            protectionValue: protectionValue,
+            appleRevision: appleRevision
+        )
     }
 
     func invalidate() {
@@ -55,6 +106,7 @@ import SuwopShell
     fileprivate let epoch: ContentPresentationEpoch
     fileprivate let value: UInt64
     fileprivate let protectionValue: UInt64
+    fileprivate let appleRevision: UInt64
 
     func belongs(to epoch: ContentPresentationEpoch) -> Bool {
         self.epoch === epoch
@@ -65,7 +117,8 @@ import SuwopShell
     }
 
     func permits(sourceKeys: [AssetKey]? = nil) -> Bool {
-        guard epoch.matchesProtection(protectionValue) else { return false }
+        guard epoch.matchesProtection(protectionValue),
+              epoch.current(appleRevision, keys: sourceKeys) else { return false }
         return epoch.matches(value) || !affectedByContentChange(sourceKeys: sourceKeys)
     }
 

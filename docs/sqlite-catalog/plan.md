@@ -247,7 +247,7 @@ A shared file gets additive lines only. The second PR to land merges the integra
 
 - [ ] **Depends on:** PR 7.
 - [ ] **Files:** the PR 8 row of the file table.
-- [ ] **Change:** every screen reads through `LibraryQuery`, `PhotoWindow` and `WindowRegistry`: gallery, grid, viewer, detail and preview-source menu, albums, picker, collections, text and semantic search, selection and selection actions, organization, transfers, trash, Apple trash, visibility and histories, connections. `App/PhotoGrid.swift` is replaced by `WindowedPhotoGrid`. `EffectBatch` and `AppleShellLocalState` lose their storage cases. Swift precaches the tiles of the pages it holds. This PR encodes OD-C and OD-H.
+- [ ] **Change:** every screen reads through `LibraryQuery`, `PhotoWindow` and `WindowRegistry`: gallery, grid, viewer, detail and preview-source menu, albums, picker, collections, text and semantic search, selection and selection actions, organization, transfers, trash, Apple trash, visibility and histories, connections. `App/PhotoGrid.swift` is replaced by `WindowedPhotoGrid`. `EffectBatch` and `AppleShellLocalState` lose their storage cases. Swift precaches the 32-tile blocks around the viewport within retained pages (OD-H, revised 2026-12-16). This PR encodes OD-C and OD-H.
 - [ ] **Result you see:** the app builds again and shows the library from SQLite at any size.
 - [ ] **Unit:** Swift tests on macOS 27.0.1. `WindowRegistry` routes `Unchanged`, `Rows` and `Layout` to the right windows. The selection summary follows selection events. The viewer cursor survives deletion of the current photo.
 - [ ] **Live:**

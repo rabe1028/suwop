@@ -21,6 +21,12 @@ use std::collections::BTreeSet;
 mod albums;
 mod amazon;
 mod apple_scan;
+/// Swift must retire presentations synchronously if this build cannot
+/// identify the assets touched by a continuous full-access notification.
+pub const APPLE_HISTORY_ENABLED: bool = cfg!(all(
+    feature = "apple-history",
+    any(not(target_os = "macos"), feature = "test-support")
+));
 mod apple_trash;
 mod apple_visibility;
 mod collections;
@@ -306,6 +312,30 @@ impl Runtime<'_> {
     async fn execute_loaded(&mut self, event: Event) -> Result<String, String> {
         if !matches!(event, Event::Initialize { .. }) {
             self.load_roster()?;
+        }
+        if matches!(event, Event::AppleAlbumsChanged) {
+            self.reload_albums(Provider::Apple).await?;
+            return Ok(String::new());
+        }
+        if let Event::AppleHistoryChanged { now } = event {
+            let mut result = self.stream_apple(false, now, true).await;
+            // Retry only a completed observer read, never its enclosing workflow.
+            if matches!(result, Err(apple_scan::ScanError::Failed(_)))
+                && !self.access.uncertain()
+                && self.read_io().check_apple().is_ok()
+            {
+                self.invalidate(Provider::Apple);
+                if !self.access.uncertain() {
+                    result = self.stream_apple(false, now, true).await;
+                }
+            }
+            return match result {
+                Ok(()) | Err(apple_scan::ScanError::Superseded) => Ok(String::new()),
+                Err(apple_scan::ScanError::Failed(message)) => {
+                    self.invalidate(Provider::Apple);
+                    Err(message)
+                }
+            };
         }
         self.revisions
             .load_event(&self.catalog, &mut self.records, &event)
@@ -752,16 +782,20 @@ impl Runtime<'_> {
         self.check_content_generation(&[])?;
         self.begin_refresh()?;
         let mut errors = Vec::new();
-        self.ctx.send_event(Event::FetchProgress {
-            status: "Apple Photos の一覧を確認中…".into(),
-        });
-        if let Err(error) = self.stream_apple(permission, now).await {
-            self.invalidate(Provider::Apple);
-            // The observer already queued a fresh scan. An obsolete read
-            // must not leave a persistent failure alert on the new gallery.
-            if let apple_scan::ScanError::Failed(message) = error {
+        // An observer may already have refreshed Apple during connection IO.
+        // An older connection must neither open a stale scan nor retire its grant.
+        if self.read_io().check_apple().is_ok() && self.access.start_apple_check(Some(now)) {
+            self.ctx.send_event(Event::FetchProgress {
+                status: "Apple Photos の一覧を確認中…".into(),
+            });
+            if let Err(apple_scan::ScanError::Failed(message)) =
+                self.stream_apple(permission, now, false).await
+            {
+                self.invalidate(Provider::Apple);
                 errors.push(message);
             }
+            self.ctx
+                .send_event(Event::AppleCheckCompleted { error: None });
         }
         if self.roster.connection.is_some()
             || self.session.is_some()
@@ -789,9 +823,6 @@ impl Runtime<'_> {
             Err(error) => return Err(error),
         }
         self.check_content_generation(&[])?;
-        if self.read_io().check_apple().is_err() {
-            self.invalidate(Provider::Apple);
-        }
         self.ctx.send_event(Event::FetchProgress {
             status: "取得したカタログを保存中…".into(),
         });

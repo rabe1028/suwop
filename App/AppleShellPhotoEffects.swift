@@ -2,6 +2,21 @@ import Foundation
 import SuwopShell
 
 extension AppleShell {
+    private func readAppleChanges(_ data: JSONValue) async throws -> JSONValue {
+        let scope = try requiredString(data, "scope")
+        let covered = appleNotices.latest
+        let (response, touched) = try await appleStore(scope: scope).scans.changes(
+            scope: scope, since: requiredString(data, "since"), maxChanges: data["maxChanges"].decode(Int.self)
+        )
+        if let touched {
+            invalidateApplePresentations(touched)
+        } else {
+            retireUnverifiedApple()
+        }
+        appleNotices.complete(through: covered)
+        return response
+    }
+
     func photoEffect(
         _ type: AppleShellRoute.Photo, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
@@ -38,10 +53,7 @@ extension AppleShell {
             _ = try await ordinaryContent.validate(keys: [asset.key], context: context)
             return result
         case .appleChanges:
-            let scope = try requiredString(data, "scope")
-            return try await appleStore(scope: scope).scans.changes(
-                scope: scope, since: requiredString(data, "since"), maxChanges: data["maxChanges"].decode(Int.self)
-            )
+            return try await readAppleChanges(data)
         case .appleScanOpen:
             let store = try appleStore(scope: requiredString(data, "scope"))
             return try await store.scanForRefresh(

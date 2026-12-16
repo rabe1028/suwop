@@ -11,6 +11,9 @@ pub mod editing;
 pub mod external_import;
 pub mod immich;
 pub mod inference;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../tests/support/legacy_fixture.rs"]
+mod legacy_fixture;
 pub mod media;
 pub mod metadata;
 #[cfg(any(test, feature = "test-support"))]

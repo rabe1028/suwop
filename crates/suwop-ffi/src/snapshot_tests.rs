@@ -224,6 +224,10 @@ fn errors_and_utilities_keep_their_exact_envelopes() -> Result<(), String> {
         parse(&call(handle, 2, &oversized)?)?,
         json!({"inputRejected": true, "error": input_limits::ERROR,"catalogSeq":1})
     );
+    assert_eq!(
+        parse(&call(0, 29, "null")?)?,
+        json!({"value":suwop_core::workflow::APPLE_HISTORY_ENABLED})
+    );
     let same = json!({"first":"https://a.example/x","second":"https://a.example/y"});
     assert_eq!(call(0, 6, &same.to_string())?, r#"{"value":true}"#);
     assert_eq!(

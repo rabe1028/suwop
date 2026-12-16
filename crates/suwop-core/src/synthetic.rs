@@ -744,7 +744,9 @@ mod tests {
             event.apply(&mut state).ok_or("event unavailable")?;
             let after = serde_json::to_vec(&state)?;
             assert_ne!(before, after);
-            state = crate::app::CatalogFixture::decode_archive(serde_json::from_slice(&after)?)?;
+            state = crate::app::CatalogFixture::try_from(serde_json::from_slice::<
+                serde_json::Value,
+            >(&after)?)?;
             assert_eq!(after, serde_json::to_vec(&state)?);
             let mut keys = BTreeSet::new();
             for snapshot in &state.snapshots {

@@ -959,6 +959,51 @@ fn apple_trash_window_keeps_large_unknown_deletion_recoverable() -> Test {
 }
 
 #[test]
+fn journal_bounds_work_even_when_the_whole_batch_is_invisible() -> Test {
+    use suwop_core::metadata::MetadataOutcome;
+    let data = synthetic::generate(246, 200);
+    let c = CatalogFixture::new()
+        .snapshot(data.snapshots[0].clone())
+        .build()?;
+    let mut row = data.metadata_operations[0].clone();
+    row.outcome = MetadataOutcome::VerifiedApplied;
+    c.write(|tx| {
+        tx.grant_presentation(tx.read().asset_pk(&row.keys[0])?, true)?;
+        for i in 0..130 {
+            row.id = format!("history-{i}");
+            row.before[0].values.description = if i == 0 {
+                "x".repeat(100_000)
+            } else {
+                "ok".into()
+            };
+            let mut record = row.clone();
+            if i != 0 {
+                record.keys[0].asset_id = "absent".into();
+            }
+            tx.fixture_journal(&record)?;
+        }
+        Ok(())
+    })?;
+    c.read(|tx| {
+        let mut q = JournalPage {
+            family: HistoryFamily::Metadata,
+            limit: 25,
+            after: None,
+        };
+        let page = q.window(tx, &session(), 0)?;
+        assert!(page.rows.is_empty());
+        assert_eq!(page.next, Some(31));
+        q.after = page.next;
+        let last = q.window(tx, &session(), 0)?;
+        assert_eq!(last.rows.len(), 1);
+        assert_eq!(last.rows[0].ordinal, 1);
+        assert!(last.next.is_none());
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
 fn history_skips_invisible_rows_and_uses_the_original_across_pages() -> Test {
     use suwop_core::metadata::MetadataOutcome;
     let data = synthetic::generate(246, 200);

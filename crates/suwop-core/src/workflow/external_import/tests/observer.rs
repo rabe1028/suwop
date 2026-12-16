@@ -131,7 +131,8 @@ fn assert_completion(state: &CatalogFixture, key: &AssetKey, revoke: bool) {
     if !revoke {
         assert_eq!(
             state.snapshots[0].access,
-            crate::domain::ScanAccess::Unavailable
+            crate::domain::ScanAccess::Full,
+            "stale completion must leave the current observer grant alone"
         );
     }
 }

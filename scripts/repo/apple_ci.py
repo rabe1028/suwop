@@ -34,6 +34,7 @@ FULL_INPUTS = (
 )
 SENSITIVE = re.compile(
     r"accessibility|dynamic.?type|localiz|layout|permission|authorization|privacy|"
+    r"locked|live[_/-]?photo|live[_/-]|ordinary[_/-]selected|apple[_/-]scan|protection|surface\.swift$|"
     r"protected|visibility|delete|deletion|trash|confirmation|\.lproj/|\.xcstrings$|\.strings(dict)?$",
     re.IGNORECASE,
 )
@@ -49,6 +50,7 @@ def full_required(paths):
             or path.endswith(
                 (
                     "View.swift",
+                    "Views.swift",
                     "Sheet.swift",
                     "Menu.swift",
                     "Picker.swift",
@@ -110,7 +112,7 @@ def verified_run(sha, tree, require_full):
 
 
 def select(paths, event, request, sha, tree):
-    if event == "workflow_dispatch" or not paths:
+    if event in ("workflow_dispatch", "schedule") or not paths:
         return "full"
     if not affects_app(paths):
         return "skip"

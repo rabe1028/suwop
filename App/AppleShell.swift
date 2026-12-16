@@ -58,6 +58,27 @@ import SuwopShell
         return try .from(photoReversion.inspect(asset))
     }
 
+    var appleFallback: (@MainActor () -> Void)?
+    let appleNotices = AppleNoticeDeadline()
+
+    func retireUnverifiedApple() {
+        presentationEpoch.retireApple()
+        imageEditing.invalidateForContentChange(appleOnly: true)
+        playback.invalidateForContentChange(appleOnly: true)
+        confirmation.invalidateForContentChange(appleOnly: true)
+        sharing.invalidateForContentChange(appleOnly: true)
+        appleFallback?()
+    }
+
+    func invalidateApplePresentations(_ keys: Set<AssetKey>) {
+        guard !keys.isEmpty else { return }
+        presentationEpoch.invalidateApple(keys)
+        imageEditing.invalidateForContentChange(keys)
+        playback.invalidateForContentChange(keys)
+        confirmation.invalidateForContentChange(keys)
+        sharing.invalidateForContentChange(keys)
+    }
+
     func invalidateContentPresentations() {
         immichThumbnailIdentity.invalidate()
         ordinaryLivePairImages.invalidate()

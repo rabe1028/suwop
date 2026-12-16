@@ -19,10 +19,17 @@ import SwiftUI
     // Only a timed-out request's own later terminal callback releases its entry.
     private var quarantined: [NativeMediaPresentation] = []
     private var invalidatesOnContentChange = true
+    private var activeKeys: [AssetKey]?
     var preparationBarrier: (@MainActor () async throws -> Void)?
     var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
 
-    func invalidateForContentChange() {
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        if appleOnly, let activeKeys, !activeKeys.isEmpty, !activeKeys.contains(where: { $0.provider == .apple }) {
+            return
+        }
+        if let changed, let activeKeys, !activeKeys.isEmpty, changed.isDisjoint(with: activeKeys) {
+            return
+        }
         guard invalidatesOnContentChange else { return }
         active?.invalidateForContentChange()
     }
@@ -53,7 +60,10 @@ import SwiftUI
         )
         active = presentation
         invalidatesOnContentChange = context.affectedByContentChange(sourceKeys: plan.sourceKeys)
-        defer { active = nil }
+        activeKeys = plan.sourceKeys
+        defer { active = nil
+            activeKeys = nil
+        }
         do {
             try await presentation.present(plan, context: context)
         } catch {

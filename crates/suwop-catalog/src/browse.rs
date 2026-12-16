@@ -124,6 +124,7 @@ pub struct Browse<'a> {
     predicate: String,
     args: Vec<Value>,
     scanning: bool,
+    witnessed: std::cell::OnceCell<bool>,
 }
 impl ReadTx<'_> {
     pub fn access_masks(
@@ -209,11 +210,12 @@ impl ReadTx<'_> {
         let scanning=!criteria.apple_ok && self.db.query_row("SELECT EXISTS(SELECT 1 FROM scan_seen x JOIN scope s ON s.id=x.scope_id WHERE s.provider=0)",[],|r|r.get::<_,bool>(0))?;
         if scanning {
             predicate = format!(
-                "(({predicate}) OR EXISTS(SELECT 1 FROM asset seen JOIN scan_seen x ON x.scope_id=seen.scope_id AND x.asset_pk=seen.pk JOIN scope ss ON ss.id=seen.scope_id WHERE seen.photo_id=photo.id AND ss.provider=0))"
+                "(({predicate}) OR EXISTS(SELECT 1 FROM asset seen JOIN scan_seen x ON x.scope_id=seen.scope_id AND x.asset_pk=seen.pk JOIN scope ss ON ss.id=seen.scope_id WHERE seen.photo_id=photo.id AND seen.eligible AND ss.provider=0))"
             );
         }
         Ok(Browse {
             scanning,
+            witnessed: std::cell::OnceCell::new(),
             tx: self,
             criteria,
             flags,
@@ -224,12 +226,13 @@ impl ReadTx<'_> {
 }
 impl Browse<'_> {
     /// Only the complete, unfiltered timeline has exactly the `photo_stat`
-    /// population. A gated or provisional scan still needs row projection.
+    /// population. A growing initial scan can use these aggregates only if
+    /// this snapshot proves every Apple row has been seen. This never changes
+    /// authority for tiles, previews or detail queries.
     #[must_use]
     pub fn whole_timeline(&self) -> bool {
         let c = &self.criteria;
-        c.apple_ok
-            && c.divisor == 0
+        c.divisor == 0
             && !c.by_name
             && c.album.is_none()
             && c.require == 0
@@ -238,6 +241,14 @@ impl Browse<'_> {
             && c.destination.is_none()
             && c.tokens.is_empty()
             && c.allowed.is_none()
+            && (c.apple_ok || (self.scanning && *self.witnessed.get_or_init(|| {
+                self.tx.db.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM scope s CROSS JOIN asset a INDEXED BY asset_scope
+                       WHERE s.provider=0 AND a.scope_id=s.id AND NOT EXISTS(
+                         SELECT 1 FROM scan_seen x WHERE x.scope_id=a.scope_id AND x.asset_pk=a.pk))",
+                    [], |row| row.get(0),
+                ).unwrap_or(false)
+            })))
     }
 
     /// Seek from the previous anchor, skipping at most 4095 index entries.
@@ -308,12 +319,13 @@ impl Browse<'_> {
     }
 
     pub fn counts(&self) -> Result<[u32; 5]> {
+        let project = self.scanning && !self.whole_timeline();
         let mut counts: [u32; 5] = self.tx.db.query_row(
             "SELECT total,favorites,videos,live,raw FROM photo_stat WHERE gated=?",
-            [!self.criteria.apple_ok],
+            [!self.criteria.apple_ok && (!self.scanning || project)],
             |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]),
         )?;
-        if self.scanning {
+        if project {
             let mut stmt=self.tx.db.prepare_cached("SELECT id,ungated_members,ungated_flags FROM photo WHERE EXISTS(SELECT 1 FROM asset a JOIN scan_seen x ON x.asset_pk=a.pk AND x.scope_id=a.scope_id JOIN scope s ON s.id=a.scope_id WHERE a.photo_id=photo.id AND s.provider=0)")?;
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
@@ -353,10 +365,22 @@ impl Browse<'_> {
         if !self.scanning || mask.cast_unsigned() & self.flags.providers[0] == 0 {
             return Ok(true);
         }
+        let c = &self.criteria;
+        // The scan predicate already requires a non-Apple member or an
+        // eligible witnessed asset. Unfiltered seeks need no metadata.
+        if c.album.is_none()
+            && c.require == 0
+            && c.exclude == 0
+            && c.provider.is_none()
+            && c.destination.is_none()
+            && c.tokens.is_empty()
+            && c.allowed.is_none()
+        {
+            return Ok(true);
+        }
         let Some(p) = self.projected(id)? else {
             return Ok(false);
         };
-        let c = &self.criteria;
         if c.require != 0 && p.flags & i64::from(c.require) == 0
             || p.flags & i64::from(c.exclude) != 0
         {
@@ -530,17 +554,26 @@ impl Browse<'_> {
             a.native_id,a.revision,s.provider,s.name,EXISTS(SELECT 1 FROM selection WHERE asset_pk=a.pk)
             FROM photo p JOIN asset a ON a.pk=coalesce(?2,p.preview_asset)
             JOIN scope s ON s.id=a.scope_id WHERE p.id=?1")?;
+        // A one-member photo with its exact preview in this scan needs
+        // no reconstruction. Mixed groups still project each visible member.
+        let mut witnessed = self.tx.db.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM photo p JOIN asset a ON a.pk=p.preview_asset
+             JOIN scan_seen x ON x.asset_pk=a.pk AND x.scope_id=a.scope_id
+             JOIN scope s ON s.id=a.scope_id WHERE p.id=? AND p.member_count=1
+             AND a.photo_id=p.id AND a.eligible AND s.provider=0)",
+        )?;
         let open = self.criteria.apple_ok;
         let mut result = Vec::with_capacity(ids.len());
         for &id in ids {
-            let projected = if open {
-                None
-            } else {
-                let Some(p) = self.projected(id)? else {
-                    continue;
+            let projected =
+                if open || (self.scanning && witnessed.query_row([id], |r| r.get::<_, bool>(0))?) {
+                    None
+                } else {
+                    let Some(p) = self.projected(id)? else {
+                        continue;
+                    };
+                    Some(p)
                 };
-                Some(p)
-            };
             let mut rows =
                 stmt.query(rusqlite::params![id, projected.as_ref().map(|p| p.preview)])?;
             if let Some(r) = rows.next()? {
@@ -660,7 +693,22 @@ impl ReadTx<'_> {
         Ok(self.db.prepare_cached("SELECT a.photo_id,a.pk FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
     pub fn scope_rows(&self, open: bool) -> Result<Vec<ScopeRow>> {
-        let mut stmt=self.db.prepare_cached("SELECT s.provider,s.name,s.bit,s.scanned_at,count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0) FROM scope s LEFT JOIN asset a ON a.scope_id=s.id AND a.eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) GROUP BY s.id ORDER BY s.provider,s.name")?;
+        // Before the Apple grant, start at the (usually empty) witnessed
+        // set. Looking up scan_seen for every saved asset stalls cold starts.
+        let mut stmt = self.db.prepare_cached(
+            "SELECT s.provider,s.name,s.bit,s.scanned_at,
+                    count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0)
+               FROM scope s LEFT JOIN asset a ON a.scope_id=s.id AND a.eligible
+              WHERE ?1 OR s.provider<>0
+              GROUP BY s.id
+              UNION ALL
+             SELECT s.provider,s.name,s.bit,s.scanned_at,
+                    count(a.pk),coalesce(sum(NOT a.fingerprints_complete),0)
+               FROM scope s LEFT JOIN scan_seen x ON x.scope_id=s.id
+               LEFT JOIN asset a ON a.pk=x.asset_pk AND a.scope_id=s.id AND a.eligible
+              WHERE NOT ?1 AND s.provider=0
+              GROUP BY s.id ORDER BY 1,2",
+        )?;
         let mut rows = stmt.query([open])?;
         let mut result = vec![];
         while let Some(r) = rows.next()? {

@@ -23,7 +23,7 @@ pub fn classify(
         || desired.schema_version != version
         || super::validate_transition(before, desired).is_err()
         || raw["schemaVersion"].as_u64() != Some(u64::from(version))
-        || crate::app::CatalogFixture::decode_archive(raw.clone()).is_err()
+        || crate::app::CatalogFixture::try_from(raw.clone()).is_err()
     {
         return DurableReadback::Uncertain;
     }

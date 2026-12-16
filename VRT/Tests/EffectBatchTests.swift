@@ -3,6 +3,22 @@ import SuwopShell
 import XCTest
 
 @MainActor final class EffectBatchTests: XCTestCase {
+    func testDeltaRetiresOnlyTouchedSources() {
+        let epoch = ContentPresentationEpoch()
+        let old = epoch.beginWorkflow()
+        let key = AssetKey(provider: .apple, scope: "scope", assetID: "a")
+        let other = AssetKey(provider: .apple, scope: "scope", assetID: "b")
+        let remote = AssetKey(provider: .immich, scope: "scope", assetID: "a")
+        epoch.invalidateApple([])
+        XCTAssertTrue(old.permits())
+        epoch.invalidateApple([key])
+        XCTAssertFalse(old.permits(sourceKeys: [key, other]))
+        XCTAssertTrue(old.permits(sourceKeys: [other, remote]))
+        XCTAssertTrue(epoch.beginWorkflow().permits(sourceKeys: [key]))
+        epoch.invalidate()
+        XCTAssertFalse(old.permits(sourceKeys: [other]))
+    }
+
     func testIndependentRequestsOverlapAndFailuresKeepTheirIDs() async throws {
         let requests = try (0 ..< 32).map { index in
             try JSONValue.object([
@@ -48,6 +64,22 @@ import XCTest
         XCTAssertLessThanOrEqual(probe.peak, 32)
         XCTAssertTrue(probe.refilledBeforeSlowFinished)
         XCTAssertEqual(probe.activeAtNativeStart, 0)
+    }
+
+    func testAppleListingFinishesWhileHTTPIsHeld() async throws {
+        let requests = try ["http", "appleChanges", "appleScanNext", "appleScanClose"].enumerated().map { index, kind in
+            try JSONValue.object([
+                "id": .number(Double(index)),
+                "effect": .object(["Io": .object(["type": .string(kind)])]),
+            ]).decode(EffectRequest.self)
+        }
+        let probe = RefillEffectProbe()
+        var order: [UInt32] = []
+        try await EffectBatch.drain(requests, context: nil, execute: probe.execute) { reply in
+            order.append(reply.id)
+            return []
+        }
+        XCTAssertEqual(order, [1, 2, 3, 0])
     }
 
     func testSessionCancellationAndFailuresKeepTheirWireValues() async throws {
