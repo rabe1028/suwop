@@ -127,9 +127,18 @@ impl GalleryPage {
             return Err(StoreError::Invalid);
         }
         let b = browse(tx, session, &self.spec, self.grouping)?;
+        let anchor = Seek::from(&self.anchor);
+        if self.section.is_none()
+            && let Some(page) = b.dated_page(&anchor, self.skip, self.limit)?
+        {
+            return Ok(TilePage {
+                seq,
+                tiles: b.window_tiles(&page)?.into_iter().map(Into::into).collect(),
+            });
+        }
         let mut ids = vec![];
         let mut skip = self.skip;
-        b.visit(Some(&Seek::from(&self.anchor)), true, |day, s| {
+        b.visit(Some(&anchor), true, |day, s| {
             if self.grouping.key(day) != self.section {
                 return false;
             }

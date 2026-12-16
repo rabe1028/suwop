@@ -51,7 +51,7 @@ import SwiftUI
     var organizationNavigationWork: Task<Void, Never>?
     @Published private(set) var gallerySelectionPending = false
     private var gallerySelectionSequence: UInt64 = 0
-    private var previewWork: Task<Void, Never>?
+    var previewWork: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
@@ -296,26 +296,6 @@ extension LibraryModel {
         }
     }
 
-    func choosePreview(_ photo: UnifiedPhoto, key: AssetKey, chosen: @escaping @MainActor (AssetKey) -> Void) {
-        guard !isBusy, let runtime, let anchor = photo.assets.first?.key else { return }
-        previewWork?.cancel()
-        errorMessage = nil
-        previewWork = Task {
-            do {
-                let snapshot = try await runtime.choosePreview(anchor: anchor, key: key)
-                guard !Task.isCancelled else { return }
-                publish(snapshot)
-                if !snapshot.view.busy, snapshot.view.error == nil {
-                    chosen(key)
-                }
-            } catch {
-                if !Task.isCancelled {
-                    errorMessage = error.userFacingMessage
-                }
-            }
-        }
-    }
-
     func start() {
         guard !started else { return }
         started = true
@@ -375,7 +355,13 @@ extension LibraryModel {
         let version = try await runtime.progress().version // First: a racing change forces another read.
         let span = PerformanceTrace.begin(.snapshot)
         defer { PerformanceTrace.end(span) }
-        try await publish(runtime.snapshot())
+        let snapshot = try await runtime.snapshot()
+        // The final read may follow the last effect's publication with no
+        // intervening event. Keep its in-flight window reads alive.
+        let changed = snapshot.revision != publishedRevision || snapshot.catalogSeq != catalogSeq
+        if view == nil || changed || snapshot.query !== query || effectViewVersion != version {
+            publish(snapshot)
+        }
         effectViewVersion = version
     }
 

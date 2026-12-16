@@ -167,7 +167,7 @@ import Observation
                 if preloadFirstRow, visible.isEmpty {
                     visible = [1]
                 }
-                schedule()
+                schedule(publishingLayout: true)
                 return
             }
         } catch { failure = error.userFacingMessage }
@@ -202,7 +202,8 @@ import Observation
         schedule()
     }
 
-    private func schedule() {
+    private func schedule(publishingLayout: Bool = false) {
+        guard !loading || publishingLayout else { return }
         updatePrecache()
         guard let first = visible.first, let last = visible.last else {
             wanted = []
@@ -223,7 +224,9 @@ import Observation
 
     private func pump() {
         for key in wanted where pages[key] == nil && !fetching.contains(key) {
-            guard fetching.count < 3, let band = band(at: key.band) else { return }
+            // The next scroll event can supersede speculative pages. Prioritize
+            // the visible page and leave reader slots for layout and selection.
+            guard fetching.isEmpty, let band = band(at: key.band) else { return }
             fetching.insert(key)
             let version = generation
             let anchor = key.offset / 4096
@@ -240,6 +243,7 @@ import Observation
     }
 
     private func fetch(_ input: GalleryPage, key: Page, version: Int) async {
+        guard generation == version else { return }
         let start = ProcessInfo.processInfo.systemUptime
         do {
             let page = try await query.page(input)

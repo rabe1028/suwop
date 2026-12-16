@@ -323,6 +323,30 @@
         @ObservedObject var model: LibraryModel
         let selected: Bool
         let selecting: Bool
+
+        var body: some View {
+            TileContent(
+                photo: photo,
+                model: model,
+                selected: selected,
+                selecting: selecting,
+                identifier: model.tileID(photo.preview),
+                selectedProof: model.ordinarySelected.descriptor(for: photo.preview.key),
+                pairProof: model.ordinaryLivePairImages.descriptor(for: photo.preview.key)
+            )
+        }
+    }
+
+    /// Pass every presentation input by value so unrelated model publications
+    /// can leave geometry, raster and badge layout intact.
+    private struct TileContent: View {
+        let photo: PhotoTile
+        let model: LibraryModel
+        let selected: Bool
+        let selecting: Bool
+        let identifier: String
+        let selectedProof: OrdinarySelectedPresentation?
+        let pairProof: PairPresentation?
         @Environment(\.protectionSceneID) private var sceneID
         #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
             @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
@@ -330,15 +354,14 @@
         @State private var image: PlatformImage?
         @State private var imageIdentifier = ""
         private var readOnly: Bool {
-            model.ordinarySelected.descriptor(for: photo.preview.key) != nil ||
-                model.ordinaryLivePairImages.descriptor(for: photo.preview.key) != nil
+            selectedProof != nil || pairProof != nil
         }
 
         var body: some View {
             GeometryReader { geometry in
                 ZStack(alignment: .bottomLeading) {
                     Rectangle().fill(.secondary.opacity(0.15))
-                    if let proof = model.ordinarySelected.descriptor(for: photo.preview.key), let sceneID {
+                    if let proof = selectedProof, let sceneID {
                         OrdinarySelectedRasterView(
                             session: model.ordinarySelected,
                             key: proof.key,
@@ -349,7 +372,7 @@
                                 width: geometry.size.width, height: geometry.size.height
                             ).clipped()
                         }
-                    } else if let proof = model.ordinaryLivePairImages.descriptor(for: photo.preview.key), let sceneID {
+                    } else if let proof = pairProof, let sceneID {
                         OrdinaryLivePairRasterView(
                             session: model.ordinaryLivePairImages,
                             key: proof.parentKey,
@@ -413,10 +436,9 @@
                 }
                 .onDisappear { thumbnailObservation?(.tileRemoved(String(photo.id))) }
             #endif
-                .task(id: model.tileID(photo.preview)) {
+                .task(id: identifier) {
                     image = nil
-                    guard !readOnly else { return }
-                    let identifier = model.tileID(photo.preview)
+                    guard !readOnly, identifier == model.tileID(photo.preview) else { return }
                     let loaded = try? await model.thumbnail(photo.preview)
                     if !Task.isCancelled, identifier == model.tileID(photo.preview) {
                         imageIdentifier = identifier

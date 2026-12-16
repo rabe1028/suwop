@@ -4,6 +4,9 @@ import Testing
 
 private actor WindowSource: WindowReading {
     private(set) var reads: Int64 = 0
+    private(set) var pageStarts: [Int64] = []
+    private var holdPage = false
+    private var heldPage: CheckedContinuation<Void, Never>?
     private var stale: Bool
     init(stale: Bool) {
         self.stale = stale
@@ -46,7 +49,21 @@ private actor WindowSource: WindowReading {
         )
     }
 
-    func page(_ input: GalleryPage) -> TilePage {
+    func holdFirstPage() {
+        holdPage = true
+    }
+
+    func resumePage() {
+        holdPage = false
+        heldPage?.resume()
+        heldPage = nil
+    }
+
+    func page(_ input: GalleryPage) async -> TilePage {
+        pageStarts.append(input.anchor.id + input.skip)
+        if holdPage, pageStarts.count == 1 {
+            await withCheckedContinuation { heldPage = $0 }
+        }
         let seq = stale ? 0 : reads
         stale = false
         let tiles = (0 ..< input.limit).map { index in
@@ -192,6 +209,28 @@ private actor WindowSource: WindowReading {
             #expect(window.pages.count <= 16)
             #expect(window.pages.values.allSatisfy { $0.count <= 256 })
         }
+        #expect(window.tile(row: 1, column: 0) == nil)
+    }
+
+    @Test func scrollingReplacesSpeculativeDemandWhileTheVisiblePageIsPending() async throws {
+        let query = WindowSource(stale: false)
+        await query.holdFirstPage()
+        let window = PhotoWindow(
+            query: query,
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "", sort: .newest))
+        )
+        await window.reload()
+        for _ in 0 ..< 500 {
+            if await !query.pageStarts.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        window.show([2001])
+        await query.resumePage()
+        let tile = try await loaded(window, row: 2001)
+        #expect(tile.id == 8000)
+        #expect(await query.pageStarts.prefix(2) == [0, 7936])
         #expect(window.tile(row: 1, column: 0) == nil)
     }
 

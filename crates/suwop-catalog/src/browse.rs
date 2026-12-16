@@ -23,6 +23,18 @@ pub struct Criteria {
     pub allowed: Option<Vec<Presence>>,
 }
 
+impl Criteria {
+    fn unfiltered(&self) -> bool {
+        self.album.is_none()
+            && self.require == 0
+            && self.exclude == 0
+            && self.provider.is_none()
+            && self.destination.is_none()
+            && self.tokens.is_empty()
+            && self.allowed.is_none()
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Seek {
     pub ordinal: Option<i64>,
@@ -208,7 +220,12 @@ impl ReadTx<'_> {
             predicate.push(')');
         }
         let scanning=!criteria.apple_ok && self.db.query_row("SELECT EXISTS(SELECT 1 FROM scan_seen x JOIN scope s ON s.id=x.scope_id WHERE s.provider=0)",[],|r|r.get::<_,bool>(0))?;
-        if scanning {
+        if scanning && self.fresh_apple_scan && criteria.unfiltered() && !criteria.by_name {
+            // Seeking past a page must not probe scan_seen for every skipped row.
+            // Tiles and detail still check their exact preview independently.
+            predicate.clear();
+            predicate.push('1');
+        } else if scanning {
             predicate = format!(
                 "(({predicate}) OR EXISTS(SELECT 1 FROM asset seen JOIN scan_seen x ON x.scope_id=seen.scope_id AND x.asset_pk=seen.pk JOIN scope ss ON ss.id=seen.scope_id WHERE seen.photo_id=photo.id AND seen.eligible AND ss.provider=0))"
             );
@@ -234,14 +251,9 @@ impl Browse<'_> {
         let c = &self.criteria;
         c.divisor == 0
             && !c.by_name
-            && c.album.is_none()
-            && c.require == 0
-            && c.exclude == 0
-            && c.provider.is_none()
-            && c.destination.is_none()
-            && c.tokens.is_empty()
-            && c.allowed.is_none()
+            && c.unfiltered()
             && (c.apple_ok || (self.scanning && *self.witnessed.get_or_init(|| {
+                if self.tx.fresh_apple_scan { return true; }
                 self.tx.db.query_row(
                     "SELECT NOT EXISTS(SELECT 1 FROM scope s CROSS JOIN asset a INDEXED BY asset_scope
                        WHERE s.provider=0 AND a.scope_id=s.id AND NOT EXISTS(
@@ -368,14 +380,7 @@ impl Browse<'_> {
         let c = &self.criteria;
         // The scan predicate already requires a non-Apple member or an
         // eligible witnessed asset. Unfiltered seeks need no metadata.
-        if c.album.is_none()
-            && c.require == 0
-            && c.exclude == 0
-            && c.provider.is_none()
-            && c.destination.is_none()
-            && c.tokens.is_empty()
-            && c.allowed.is_none()
-        {
+        if c.unfiltered() {
             return Ok(true);
         }
         let Some(p) = self.projected(id)? else {
@@ -403,6 +408,45 @@ impl Browse<'_> {
         Ok(c.tokens.iter().all(|v| p.text.contains(v)))
     }
 
+    /// Skip directly inside the covering time index. Fall back to the
+    /// general cursor when a page can cross into the undated tail.
+    pub fn dated_page(&self, anchor: &Seek, skip: u32, limit: u32) -> Result<Option<Vec<Seek>>> {
+        let Some(instant) = anchor.instant else {
+            return Ok(None);
+        };
+        if !(self.criteria.apple_ok || self.tx.fresh_apple_scan)
+            || !self.whole_timeline()
+            || anchor.ordinal.is_some()
+            || skip >= 4096
+            || !(1..=512).contains(&limit)
+        {
+            return Ok(None);
+        }
+        let (op, dir) = if self.criteria.descending {
+            ("<=", "DESC")
+        } else {
+            (">=", "ASC")
+        };
+        let sql = format!(
+            "SELECT id,sort_instant FROM photo WHERE sort_instant IS NOT NULL
+             AND (sort_instant,id) {op} (?1,?2)
+             ORDER BY sort_instant {dir},id {dir} LIMIT ?3 OFFSET ?4"
+        );
+        let page = self
+            .tx
+            .db
+            .prepare_cached(&sql)?
+            .query_map(params![instant, anchor.id, limit, skip], |row| {
+                Ok(Seek {
+                    id: row.get(0)?,
+                    instant: row.get(1)?,
+                    ..Seek::default()
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok((page.len() == limit as usize).then_some(page))
+    }
+
     pub fn visit(
         &self,
         from: Option<&Seek>,
@@ -419,6 +463,11 @@ impl Browse<'_> {
         mut visit: impl FnMut(Option<i32>, Seek) -> bool,
     ) -> Result<()> {
         let c = &self.criteria;
+        // On cold launch an Apple-only catalog has no authorized photos
+        // until the token check completes. Do not scan its entire sort index.
+        if !c.apple_ok && !self.scanning && self.counts()?[0] == 0 {
+            return Ok(());
+        }
         if let Some(AlbumWindow::Members(id)) = c.album {
             return self.album_visit(id, from, inclusive, reverse, visit);
         }
@@ -693,6 +742,9 @@ impl ReadTx<'_> {
         Ok(self.db.prepare_cached("SELECT a.photo_id,a.pk FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
     pub fn scope_rows(&self, open: bool) -> Result<Vec<ScopeRow>> {
+        if open && let Some(rows) = self.open_scopes.as_ref().and_then(|cache| cache.get()) {
+            return Ok(rows.clone());
+        }
         // Before the Apple grant, start at the (usually empty) witnessed
         // set. Looking up scan_seen for every saved asset stalls cold starts.
         let mut stmt = self.db.prepare_cached(
@@ -720,6 +772,9 @@ impl ReadTx<'_> {
                 count: r.get(4)?,
                 pending: r.get(5)?,
             });
+        }
+        if open && let Some(cache) = &self.open_scopes {
+            let _ = cache.set(result.clone());
         }
         Ok(result)
     }
@@ -772,7 +827,7 @@ impl ReadTx<'_> {
         Ok(self.db.prepare_cached("SELECT count(DISTINCT a.photo_id),a.photo_id,min(m.ordinal) FROM album_member m JOIN album b ON b.id=m.album_id JOIN asset a ON a.scope_id=b.scope_id AND a.native_id=m.native_id WHERE m.album_id=? AND a.photo_id IS NOT NULL")?.query_row([id],|r|Ok((r.get(0)?,r.get(1)?)))?)
     }
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ScopeRow {
     pub provider: Provider,
     pub name: String,

@@ -23,10 +23,7 @@ mod amazon;
 mod apple_scan;
 /// Swift must retire presentations synchronously if this build cannot
 /// identify the assets touched by a continuous full-access notification.
-pub const APPLE_HISTORY_ENABLED: bool = cfg!(all(
-    feature = "apple-history",
-    any(not(target_os = "macos"), feature = "test-support")
-));
+pub const APPLE_HISTORY_ENABLED: bool = cfg!(feature = "apple-history");
 mod apple_trash;
 mod apple_visibility;
 mod collections;
@@ -630,17 +627,7 @@ impl Runtime<'_> {
     }
     fn store_records(&self, fresh: &[StoredAsset]) -> Result<(), String> {
         self.catalog
-            .write(|tx| {
-                for asset in fresh {
-                    let scope = tx.scope(asset.key.provider, &asset.key.scope)?;
-                    tx.upsert_assets(
-                        scope,
-                        std::slice::from_ref(asset),
-                        suwop_catalog::Upsert::Verified,
-                    )?;
-                }
-                Ok(())
-            })
+            .store_verified(fresh)
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
         Ok(())
     }

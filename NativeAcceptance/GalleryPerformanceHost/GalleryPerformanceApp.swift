@@ -360,7 +360,7 @@ import SwiftUI
                 // The previous page's publication completes before the next native effect.
                 recordPublication()
             }
-            guard let page = try scan?.page(first: first, limit: data["limit"].decode(Int.self)) else {
+            guard let page = try await scan?.page(first: first, limit: data["limit"].decode(Int.self)) else {
                 throw SuwopError("Unexpected repeat scan")
             }
             if first, case .null = page["scan"] {

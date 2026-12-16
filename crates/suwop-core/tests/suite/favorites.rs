@@ -56,6 +56,7 @@ fn core(state: CatalogFixture) -> TestCore {
 #[derive(Clone, Copy)]
 enum Fault {
     None,
+    FavoriteOnly,
     Duplicate,
     Missing,
     WrongKey,
@@ -101,6 +102,9 @@ impl Native {
                 .validate()?;
                 self.apple_writes += 1;
                 self.apple.is_favorite = value;
+                if matches!(self.fault, Fault::FavoriteOnly) {
+                    return serde_json::to_value([self.apple.clone()]).map_err(|e| e.to_string());
+                }
                 self.apple.revision = "after".into();
                 self.apple.modified_at = Some(20.0);
                 for resource in &mut self.apple.resources {
@@ -115,7 +119,7 @@ impl Native {
                     Fault::WrongValue => returned[0].is_favorite = !value,
                     Fault::LostNativeResponse => return Err("lost native response".into()),
                     Fault::ChangedInventory => returned[0].resources[0].name = "changed.jpg".into(),
-                    Fault::None | Fault::LostRemoteResponse => {}
+                    Fault::None | Fault::FavoriteOnly | Fault::LostRemoteResponse => {}
                 }
                 serde_json::to_value(returned).map_err(|e| e.to_string())
             }
@@ -603,5 +607,35 @@ fn stale_native_favorite_is_reported_without_automatic_retry() -> Result<(), Str
         core.view().state.snapshots[0].access,
         ScanAccess::Unavailable
     );
+    Ok(())
+}
+
+#[test]
+fn only_an_exact_apple_favorite_readback_preserves_the_content_generation() -> Result<(), String> {
+    for fault in [Fault::FavoriteOnly, Fault::None, Fault::LostNativeResponse] {
+        let mut fixture = state();
+        fixture.snapshots.truncate(1);
+        let core = super::common::seeded_test_core(
+            TestApp,
+            TestLibrary {
+                state: fixture,
+                model: suwop_core::app::Model {
+                    ready: true,
+                    ..Default::default()
+                },
+            },
+        );
+        let before = core.view().private_content_revision;
+        Native::new(fault).run(&core, favorite_event(&[Provider::Apple]))?;
+        let after = core.view();
+        assert_eq!(
+            after.error.is_some(),
+            matches!(fault, Fault::LostNativeResponse)
+        );
+        assert_eq!(
+            after.private_content_revision == before,
+            matches!(fault, Fault::FavoriteOnly)
+        );
+    }
     Ok(())
 }

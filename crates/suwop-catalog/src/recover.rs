@@ -51,6 +51,7 @@ impl WriteTx<'_> {
     fn recover(&mut self) -> Result<()> {
         self.index_existing_subjects()?;
         self.apple_ok = false;
+        self.fresh_apple_scan = false;
         self.db.execute_batch(
             "DELETE FROM full_access; DELETE FROM active_scan; DELETE
              FROM scan_seen; DELETE FROM selection;",

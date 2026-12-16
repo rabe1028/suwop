@@ -72,8 +72,8 @@ The ordinary query response limit is 256 KiB. Apple scan pages carry at most
 generates one page at a time. The perf build samples SQLite commits in
 `suwop-catalog` at the writer connection.
 
-iOS builds enable `apple-history` by default in `suwop-ffi`. Production macOS
-builds use full scans pending normal-app acceptance. S2 samples main actor
+iOS and macOS builds enable `apple-history` by default in `suwop-ffi`.
+S2 samples main actor
 delay every 16 ms. Do not pool results with older 5 ms traces. Use
 `cargo build -p suwop-ffi --no-default-features` to compare full scans. An unchanged-token launch
 must avoid `AppleScanOpen`. A simulator pass does not establish S1, S8 or S9
@@ -161,7 +161,9 @@ hosted CI, physical-device memory and real-library acceptance run separately.
 For a separate stress measurement, launch the iOS gallery performance host
 with `SUWOP_BENCH_SCENARIO=scanS2`, `SUWOP_BENCH_PHOTOS=100000` and a fresh
 `SUWOP_BENCH_RUN` directory. This uses generated scan pages and the regular
-16 ms scroll driver while the catalog grows. The scan trial stops after the
+16 ms scroll driver while the catalog grows. Generate scan pages on a
+separate actor, like the PhotoKit cursor. Keep this distinction in mind when
+comparing with older traces that synthesized records on the main actor. The scan trial stops after the
 scroll gesture, since its final tile is still moving. Settled S2 still requires
 the last tile to appear. Report page and main-actor
 latencies from `scrollStart` through the earlier of `scanClose` and

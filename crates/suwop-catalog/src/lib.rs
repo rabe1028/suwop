@@ -14,7 +14,7 @@ mod scan;
 mod selection;
 mod tx;
 pub use assets::{AssetPk, ScopeId, Upsert, UpsertReport};
-pub use changes::{ChangeSeq, ChangeSet, Changes, PhotoId};
+pub use changes::{ChangeSeq, ChangeSet, Changes, ExistingAssets, PhotoId};
 pub use epoch::CATALOG_EPOCH;
 pub use materialize::{PresenceClass, ScopeFlags, presence};
 pub use pool::Catalog;

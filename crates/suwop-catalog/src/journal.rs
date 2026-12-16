@@ -183,7 +183,11 @@ impl ReadTx<'_> {
 impl WriteTx<'_> {
     #[must_use]
     pub fn read(&self) -> ReadTx<'_> {
-        ReadTx { db: self.db }
+        ReadTx {
+            db: self.db,
+            fresh_apple_scan: false,
+            open_scopes: None,
+        }
     }
     pub(crate) fn index_subjects<R: JournalRecord>(&self, record: &R) -> Result<()> {
         let mut stmt = self

@@ -69,9 +69,10 @@ extension LibraryModel {
                 if let gallery, changed {
                     await gallery.refresh(sinceLayoutBelow: snapshot.catalogSeq)
                 }
-                let counts = try await reader.selectionSummary()
-                try Task.checkCancellation()
-                selection = counts
+                // Batch the small publications into one MainActor turn. Always
+                // reconcile access even if one of the auxiliary reads fails.
+                async let counts = reader.selectionSummary()
+                async let targets = reader.transferTargets()
                 let summary = try await reader.librarySummary()
                 try Task.checkCancellation()
                 let lostAccess = libraryInfo.map {
@@ -86,10 +87,18 @@ extension LibraryModel {
                 if redact, retained, previousDiagnostic != nil {
                     redactErrorAfterAccessChange()
                 }
-                libraryInfo = summary
-                let targets = try await reader.transferTargets()
+                let values: (SelectionCounts, [TransferTarget])
+                do {
+                    values = try await (counts, targets)
+                } catch {
+                    try Task.checkCancellation()
+                    libraryInfo = summary
+                    throw error
+                }
                 try Task.checkCancellation()
-                transferTargets = targets
+                libraryInfo = summary
+                selection = values.0
+                transferTargets = values.1
             } catch {
                 if !Task.isCancelled {
                     errorMessage = error.userFacingMessage

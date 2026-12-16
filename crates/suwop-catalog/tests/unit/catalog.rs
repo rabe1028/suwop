@@ -918,7 +918,7 @@ fn retained_analysis_jobs_never_attach_to_a_replacement_asset() -> Test {
 fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
     use crate::browse::Criteria;
     let c = Catalog::open_temp()?;
-    for dated in [0, 1, 4095, 4096, 4097, 8192, 12300] {
+    for dated in [0u16, 1, 4095, 4096, 4097, 8192, 12300] {
         c.write(|tx| {
             tx.db.execute("DELETE FROM photo", [])?;
             tx.db.execute("WITH RECURSIVE t(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM t WHERE n<12300)
@@ -940,6 +940,22 @@ fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
                     true
                 })?;
                 assert_eq!(count as usize, all.len());
+                for (offset, anchor) in anchors.iter().enumerate() {
+                    for skip in [0u32, 1, 3840, 4095] {
+                        let start = offset * 4096 + skip as usize;
+                        let page = b.dated_page(anchor, skip, 256)?;
+                        if start + 256 <= usize::from(dated) {
+                            let ids = page
+                                .ok_or(StoreError::Invalid)?
+                                .into_iter()
+                                .map(|s| (s.id, s.instant))
+                                .collect::<Vec<_>>();
+                            assert_eq!(ids, all[start..start + 256]);
+                        } else {
+                            assert!(page.is_none());
+                        }
+                    }
+                }
                 assert_eq!(
                     anchors
                         .into_iter()
@@ -971,5 +987,74 @@ fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
             Ok(())
         })?;
     }
+    Ok(())
+}
+
+#[test]
+fn fresh_scan_shortcut_is_snapshot_local_and_never_includes_out_of_band_rows() -> Test {
+    let c = Catalog::open_temp()?;
+    let scan = c
+        .write(|tx| {
+            let scope = tx.scope(Provider::Apple, "Apple")?;
+            tx.begin_apple_full_scan(scope)
+        })?
+        .value;
+    let items = [asset(Provider::Apple, 1), asset(Provider::Apple, 2)];
+    c.write(|tx| tx.scan_batch(scan, &items[..1], &[]))?;
+    let visible = |tx: &ReadTx<'_>, fresh, expected| -> Result<()> {
+        assert_eq!(tx.fresh_apple_scan, fresh);
+        let b = tx.browse(browse::Criteria::default())?;
+        assert_eq!(b.whole_timeline(), fresh);
+        let mut ids = Vec::new();
+        b.visit(None, false, |_, cursor| {
+            ids.push(cursor.id);
+            true
+        })?;
+        assert_eq!(ids.len(), expected);
+        assert_eq!(b.tiles(&ids)?.len(), expected);
+        Ok(())
+    };
+    c.snapshot(|tx, _| {
+        visible(tx, true, 1)?;
+        c.write(|w| put(w, &items[1]))
+            .map_err(|_| StoreError::Storage)?;
+        // The first read stays pinned while the following read loses the shortcut.
+        visible(tx, true, 1)
+    })?;
+    c.snapshot(|tx, _| visible(tx, false, 1))?;
+    c.write(|tx| {
+        tx.hide_apple_preview()?;
+        Ok(())
+    })?;
+    c.snapshot(|tx, _| visible(tx, false, 0))?;
+    Ok(())
+}
+
+#[test]
+fn favorite_cache_is_scoped_to_open_snapshots_and_expires_on_other_writes() -> Test {
+    let c = Catalog::open_temp()?;
+    let mut a = asset(Provider::Apple, 1);
+    c.write(|tx| put(tx, &a))?;
+    let first = c.snapshot(|tx, _| {
+        assert_eq!(tx.scope_rows(true)?[0].count, 1);
+        tx.open_scopes.clone().ok_or(StoreError::Invalid)
+    })?;
+    a.is_favorite = true;
+    c.store_verified(std::slice::from_ref(&a))?;
+    c.snapshot(|tx, _| {
+        let cache = tx.open_scopes.as_ref().ok_or(StoreError::Invalid)?;
+        assert!(std::sync::Arc::ptr_eq(cache, &first));
+        assert_eq!(tx.scope_rows(false)?[0].count, 0);
+        assert_eq!(tx.asset(&a.key)?.as_ref(), Some(&a));
+        Ok(())
+    })?;
+    a.revision.push('x');
+    c.store_verified(std::slice::from_ref(&a))?;
+    c.snapshot(|tx, _| {
+        let cache = tx.open_scopes.as_ref().ok_or(StoreError::Invalid)?;
+        assert!(!std::sync::Arc::ptr_eq(cache, &first));
+        assert_eq!(tx.asset(&a.key)?.as_ref(), Some(&a));
+        Ok(())
+    })?;
     Ok(())
 }
