@@ -144,13 +144,16 @@ import Observation
     }
 
     public func reload() async {
-        guard !loading else { return }
+        guard !loading, !Task.isCancelled else { return }
         loading = true
         generation += 1
+        fetching.removeAll()
         let version = generation
         defer { loading = false }
         do {
-            while !Task.isCancelled {
+            // A later publication can cancel the initiating refresh task.
+            // Once started, the window owns the reload until close or commit.
+            while generation == version {
                 let result = try await query.layout(request)
                 let first = try await query.sections(DateSections(
                     grouping: request.grouping,
@@ -167,7 +170,7 @@ import Observation
                 if preloadFirstRow, visible.isEmpty {
                     visible = [1]
                 }
-                schedule()
+                schedule(publishingLayout: true)
                 return
             }
         } catch { failure = error.userFacingMessage }
@@ -202,7 +205,8 @@ import Observation
         schedule()
     }
 
-    private func schedule() {
+    private func schedule(publishingLayout: Bool = false) {
+        guard !loading || publishingLayout else { return }
         updatePrecache()
         guard let first = visible.first, let last = visible.last else {
             wanted = []
@@ -223,7 +227,9 @@ import Observation
 
     private func pump() {
         for key in wanted where pages[key] == nil && !fetching.contains(key) {
-            guard fetching.count < 3, let band = band(at: key.band) else { return }
+            // The next scroll event can supersede speculative pages. Prioritize
+            // the visible page and leave reader slots for layout and selection.
+            guard fetching.isEmpty, let band = band(at: key.band) else { return }
             fetching.insert(key)
             let version = generation
             let anchor = key.offset / 4096
@@ -240,6 +246,7 @@ import Observation
     }
 
     private func fetch(_ input: GalleryPage, key: Page, version: Int) async {
+        guard generation == version else { return }
         let start = ProcessInfo.processInfo.systemUptime
         do {
             let page = try await query.page(input)
@@ -329,12 +336,12 @@ import Observation
     }
 
     public func refresh(sinceLayoutBelow seq: Int64) async {
-        if loading {
-            pendingSeq = max(pendingSeq, seq)
-            return
-        }
-        guard let since = layout?.seq, since < seq else { return }
-        let keys = Set(visible.flatMap { row in (0 ..< width).compactMap { page(at: row, column: $0) } })
+        pendingSeq = max(pendingSeq, seq)
+        guard !loading, let since = layout?.seq, since < seq else { return }
+        let version = generation
+        let visiblePages = visible.flatMap { row in (0 ..< width).compactMap { page(at: row, column: $0) } }
+        // Pages that finish loading during the query were not in its input.
+        let keys = Set(visiblePages.filter { pages[$0] != nil })
         let ids = keys.flatMap { pages[$0]?.map(\.id) ?? [] }
         guard ids.count <= 512 else { await reload()
             return
@@ -343,7 +350,14 @@ import Observation
             let reply = try await query.delta(WindowDelta(
                 grouping: request.grouping, since: since, spec: request.spec, visible: ids
             ))
-            guard layout?.seq == since else { return }
+            // Resizing can start a reload without changing the published
+            // sequence. A late row patch must not supersede that layout.
+            guard generation == version, layout?.seq == since else {
+                if !loading, let current = layout?.seq, current < seq {
+                    await reload()
+                }
+                return
+            }
             switch reply {
             case let .unchanged(change): layout?.seq = change.seq
             case .layout: await reload()

@@ -1,8 +1,9 @@
 import SuwopShell
 import UIKit
 
-/// Generated values only. Generate one page at a time, like the native provider.
-struct GalleryPerformanceScan: Sendable {
+/// Match AppleScanCursor isolation. Generating a page on MainActor stalls
+/// unrelated gallery completions during the simulated native effect.
+actor GalleryPerformanceScan {
     static let scope = "gallery-performance"
     static func token(_ count: Int) -> String {
         "generated-v1-\(count)"
@@ -11,11 +12,11 @@ struct GalleryPerformanceScan: Sendable {
     let count: Int
     private var offset = 0
 
-    nonisolated init(count: Int) {
+    init(count: Int) {
         self.count = count
     }
 
-    mutating func page(first: Bool, limit: Int) throws -> JSONValue {
+    func page(first: Bool, limit: Int) throws -> JSONValue {
         let end = min(count, offset + (first ? min(limit, 32) : limit))
         let assets = (offset ..< end).map { position in
             let index = count - 1 - position

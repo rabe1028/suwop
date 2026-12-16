@@ -23,13 +23,22 @@ struct Writer {
     #[cfg(any(test, feature = "test-support"))]
     unknown: Option<crate::fixture::UnknownCommit>,
 }
+pub(crate) type ScopeCache = Arc<std::sync::OnceLock<Vec<crate::browse::ScopeRow>>>;
+
+#[derive(Default, Debug)]
+struct Publication {
+    history: VecDeque<ChangeSet>,
+    open_scopes: ScopeCache,
+    fresh_apple_scan: bool,
+}
+
 #[derive(Debug)]
 pub struct Catalog {
     writer: Mutex<Writer>,
     readers: [Mutex<Connection>; 3],
     free: Mutex<Vec<usize>>,
     ready: Condvar,
-    publication: Mutex<VecDeque<ChangeSet>>,
+    publication: Mutex<Publication>,
     seq: AtomicU64,
     largest: AtomicUsize,
     temp: Option<Temp>,
@@ -127,6 +136,7 @@ impl Catalog {
             .publication
             .get_mut()
             .map_err(|_| StoreError::Storage)?
+            .history
             .clear();
         Ok(catalog)
     }
@@ -137,8 +147,19 @@ impl Catalog {
                 .query_row("SELECT id FROM photo LIMIT 1", [], |_| Ok(()))
                 .optional()?;
             let seq = self.seq();
+            // Pair the hint with the exact same pinned WAL snapshot and
+            // sequence. Never consult it from a running read transaction.
+            let fresh_apple_scan = guard.fresh_apple_scan;
+            let open_scopes = Some(guard.open_scopes.clone());
             drop(guard);
-            f(tx, seq)
+            f(
+                &ReadTx {
+                    db: tx.db,
+                    open_scopes,
+                    fresh_apple_scan,
+                },
+                seq,
+            )
         })
     }
     pub fn read<T>(&self, f: impl FnOnce(&ReadTx<'_>) -> Result<T>) -> Result<T> {
@@ -152,7 +173,11 @@ impl Catalog {
             .lock()
             .map_err(|_| StoreError::Storage)?;
         let tx = db.transaction()?;
-        f(&ReadTx { db: &tx })
+        f(&ReadTx {
+            db: &tx,
+            fresh_apple_scan: false,
+            open_scopes: None,
+        })
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn fail_commit(&self, n: usize, error: CommitError) -> Result<()> {
@@ -177,6 +202,11 @@ impl Catalog {
             db: &sql,
             dirty: crate::materialize::Dirty::default(),
             changes: ChangeSet::default(),
+            fresh_apple_scan: self
+                .publication
+                .lock()
+                .map_err(|_| StoreError::Storage)?
+                .fresh_apple_scan,
             apple_ok: w.apple_ok,
             live: crate::journal::LiveWrites::default(),
         };
@@ -184,7 +214,10 @@ impl Catalog {
         tx.live.validate()?;
         let size = tx.repair()?;
         let WriteTx {
-            changes, apple_ok, ..
+            changes,
+            apple_ok,
+            fresh_apple_scan,
+            ..
         } = tx;
         #[cfg(any(test, feature = "test-support"))]
         let fault = if let Some((n, _)) = &mut w.fault {
@@ -215,14 +248,14 @@ impl Catalog {
                 crate::fixture::UnknownCommit::Landed => {}
             }
         }
-        let mut history = self.publication.lock().map_err(|_| StoreError::Storage)?;
+        let mut publication = self.publication.lock().map_err(|_| StoreError::Storage)?;
         #[cfg(feature = "perf")]
         let start = std::time::Instant::now();
         if let Err(e) = sql.commit() {
             if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
                 return Err(CommitError::Rejected(StoreError::Invalid));
             }
-            history.clear();
+            *publication = Publication::default();
             self.seq.fetch_add(1, Ordering::Release);
             return Err(CommitError::Unknown(StoreError::Storage));
         }
@@ -230,6 +263,13 @@ impl Catalog {
         if let Ok(mut samples) = COMMIT_MS.lock() {
             samples.push(start.elapsed().as_secs_f64() * 1000.);
         }
+        publication.fresh_apple_scan = fresh_apple_scan;
+        // A write that only toggles a favorite cannot change scope counts.
+        // Retired snapshots may still populate their own cache after a commit.
+        if changes.existing_assets != crate::ExistingAssets::FavoriteOnly {
+            publication.open_scopes = ScopeCache::default();
+        }
+        let history = &mut publication.history;
         w.apple_ok = apple_ok;
         self.largest.fetch_max(size, Ordering::Relaxed);
         if history.len() == 64 {
@@ -257,10 +297,11 @@ impl Catalog {
     }
     #[must_use]
     pub fn changes_since(&self, seq: ChangeSeq) -> Changes {
-        let history = self
+        let publication = self
             .publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let history = &publication.history;
         let now = self.seq();
         let n = usize::try_from(now.0.wrapping_sub(seq.0)).unwrap_or(usize::MAX);
         if n > history.len() {

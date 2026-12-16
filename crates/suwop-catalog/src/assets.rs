@@ -243,6 +243,12 @@ impl WriteTx<'_> {
             .query_row([scope.0], |r| {
                 Ok((provider(r.get(0)?)?, r.get(1)?, r.get(2)?))
             })?;
+        // A non-scan write can introduce an unwitnessed Apple row. Also
+        // fail closed if the caller catches a partially applied batch.
+        let fresh = self.fresh_apple_scan;
+        if p == Provider::Apple {
+            self.fresh_apple_scan = false;
+        }
         let mut report = UpsertReport::default();
         for a in assets {
             if a.key.provider != p || a.key.scope != name {
@@ -302,6 +308,9 @@ impl WriteTx<'_> {
                 self.changes.scopes_changed |=
                     !self.apple_ok && p == Provider::Apple && inserted != 0;
             }
+        }
+        if scan && p == Provider::Apple {
+            self.fresh_apple_scan = fresh;
         }
         Ok(report)
     }
@@ -474,5 +483,43 @@ impl ReadTx<'_> {
     }
     pub fn index_page(&self, after: i64) -> Result<Vec<(i64, AssetKey)>> {
         self.db.prepare_cached("SELECT a.pk,s.provider,s.name,a.native_id FROM asset a JOIN scope s ON a.scope_id=s.id WHERE a.pk>? AND s.provider IN (?,?) AND a.eligible AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND NOT a.fingerprints_complete ORDER BY a.pk LIMIT 128")?.query_map(params![after,Provider::Apple as i64,Provider::Amazon as i64],|r|Ok((r.get(0)?,AssetKey{provider:provider(r.get(1)?)?,scope:r.get(2)?,asset_id:r.get(3)?})))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+}
+
+impl crate::Catalog {
+    /// Compare the complete readback under the writer lock. A revision,
+    /// visibility or resource change takes the normal invalidating path.
+    pub fn store_verified(
+        &self,
+        records: &[StoredAsset],
+    ) -> std::result::Result<crate::Committed<()>, crate::CommitError> {
+        self.write(|tx| {
+            if let [record] = records
+                && record.key.provider == Provider::Apple
+                && let Some(pk) = lookup(tx.db, &record.key)?
+            {
+                let mut old = load(tx.db, pk)?;
+                let changed = old.is_favorite != record.is_favorite;
+                old.is_favorite = record.is_favorite;
+                if changed && old == *record {
+                    tx.touch_old(pk)?;
+                    let digest = Sha256::digest(serde_json::to_vec(record)?);
+                    let hash = i64::from_be_bytes(
+                        digest[..8].try_into().map_err(|_| StoreError::Invalid)?,
+                    );
+                    tx.db.execute(
+                        "UPDATE asset SET is_favorite=?,scan_hash=? WHERE pk=?",
+                        params![record.is_favorite, hash, pk],
+                    )?;
+                    tx.changes.existing_assets = crate::ExistingAssets::FavoriteOnly;
+                    return Ok(());
+                }
+            }
+            for asset in records {
+                let scope = tx.scope(asset.key.provider, &asset.key.scope)?;
+                tx.upsert_assets(scope, std::slice::from_ref(asset), Upsert::Verified)?;
+            }
+            Ok(())
+        })
     }
 }

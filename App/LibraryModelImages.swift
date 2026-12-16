@@ -2,6 +2,26 @@ import Foundation
 import SuwopShell
 
 extension LibraryModel {
+    func choosePreview(_ photo: UnifiedPhoto, key: AssetKey, chosen: @escaping @MainActor (AssetKey) -> Void) {
+        guard !isBusy, let runtime, let anchor = photo.assets.first?.key else { return }
+        previewWork?.cancel()
+        errorMessage = nil
+        previewWork = Task {
+            do {
+                let snapshot = try await runtime.choosePreview(anchor: anchor, key: key)
+                guard !Task.isCancelled else { return }
+                publish(snapshot)
+                if !snapshot.view.busy, snapshot.view.error == nil {
+                    chosen(key)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    errorMessage = error.userFacingMessage
+                }
+            }
+        }
+    }
+
     static func cachedRaster(
         _: AssetKey, _ id: NSString, _ cache: NSCache<NSString, PlatformImage>
     ) -> PlatformImage? {

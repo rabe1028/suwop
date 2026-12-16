@@ -73,7 +73,14 @@ impl WriteTx<'_> {
             "UPDATE scope SET change_token=NULL WHERE id=? AND provider=? AND change_token IS NOT NULL",
             params![scope.0, Provider::Apple as i64],
         )?;
-        self.begin_scan(scope)
+        let scan = self.begin_scan(scope)?;
+        self.fresh_apple_scan = self.db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM scope s CROSS JOIN asset a INDEXED BY asset_scope
+               WHERE s.provider=0 AND a.scope_id=s.id)",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(scan)
     }
 
     pub fn begin_scan(&mut self, scope: ScopeId) -> Result<ScanId> {
@@ -96,6 +103,7 @@ impl WriteTx<'_> {
     fn clear_scan_rows(&mut self, scope: i64) -> Result<()> {
         self.db
             .execute("DELETE FROM remote_seen WHERE scope_id=?", [scope])?;
+        self.fresh_apple_scan = false;
         let removed = self
             .db
             .execute("DELETE FROM scan_seen WHERE scope_id=?", [scope])?;
@@ -110,6 +118,7 @@ impl WriteTx<'_> {
         Ok(())
     }
     pub fn hide_apple_preview(&mut self) -> Result<()> {
+        self.fresh_apple_scan = false;
         self.db.execute(
             "DELETE FROM scan_seen WHERE scope_id IN (SELECT id FROM scope WHERE provider=0)",
             [],

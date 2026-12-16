@@ -2,10 +2,15 @@ use crate::{ChangeSeq, ChangeSet, StoreError, materialize::Dirty};
 use rusqlite::Connection;
 #[derive(Debug)]
 pub struct ReadTx<'a> {
+    pub(crate) open_scopes: Option<crate::pool::ScopeCache>,
+    pub(crate) fresh_apple_scan: bool,
     pub(crate) db: &'a Connection,
 }
 #[derive(Debug)]
 pub struct WriteTx<'a> {
+    // All Apple assets were inserted by the ongoing scan. This hint is
+    // process-local, starts false and can only be established on empty input.
+    pub(crate) fresh_apple_scan: bool,
     pub(crate) db: &'a Connection,
     pub(crate) dirty: Dirty,
     pub(crate) changes: ChangeSet,

@@ -1313,6 +1313,12 @@ pub struct AppleObservation {
     albums_pending: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum AppleContentUpdate {
+    Refresh(suwop_catalog::ChangeSeq),
+    Favorite(suwop_catalog::ChangeSeq),
+}
+
 #[derive(Debug)]
 pub struct Model {
     pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
@@ -1327,7 +1333,7 @@ pub struct Model {
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
     pub immich_durable: crate::immich_visibility::DurableOperationModel,
     pub apple_observation: AppleObservation,
-    pub apple_refresh: Option<suwop_catalog::ChangeSeq>,
+    pub apple_update: Option<AppleContentUpdate>,
     pub security_revision: i64,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub immich_locked: crate::immich_locked::ImmichLockedModel,
@@ -1364,10 +1370,25 @@ impl Model {
                 [(Provider::Apple, _, ScanAccess::Full)]
             )
     }
-    fn additive_refresh(&self) -> bool {
-        !self.changed_during_work && self.apple_refresh.is_some_and(|seq| {
-            self.full_apple_only() && matches!(self.catalog.changes_since(seq), suwop_catalog::Changes::Since(_, rows) if rows.iter().all(|r| r.existing_asset_writes == 0))
-        })
+    fn preserves_apple_content(&self, event: &Event) -> bool {
+        use suwop_catalog::Changes;
+        if self.changed_during_work || !self.full_apple_only() {
+            return false;
+        }
+        match self.apple_update {
+            Some(AppleContentUpdate::Refresh(seq)) => matches!(
+                self.catalog.changes_since(seq), Changes::Since(_, rows)
+                    if rows.iter().all(|r| r.existing_assets == suwop_catalog::ExistingAssets::Untouched)
+            ),
+            Some(AppleContentUpdate::Favorite(seq)) => {
+                matches!(event, Event::Finished { error: None, .. })
+                    && matches!(
+                        self.catalog.changes_since(seq), Changes::Since(_, rows)
+                            if !rows.is_empty() && rows.iter().all(|r| r.existing_assets == suwop_catalog::ExistingAssets::FavoriteOnly)
+                    )
+            }
+            None => false,
+        }
     }
     #[must_use]
     pub fn with_catalog(catalog: std::sync::Arc<suwop_catalog::Catalog>) -> Self {
@@ -1386,7 +1407,7 @@ impl Model {
             immich_visibility: crate::immich_visibility::ImmichVisibilityModel::default(),
             immich_durable: crate::immich_visibility::DurableOperationModel::default(),
             apple_observation: AppleObservation::default(),
-            apple_refresh: None,
+            apple_update: None,
             security_revision: 0,
             ordinary_generation: std::sync::Arc::default(),
             immich_locked: crate::immich_locked::ImmichLockedModel::default(),
@@ -1723,7 +1744,7 @@ impl Suwop {
                 false,
             ),
             OrdinaryGeneration::Finished(session) => (
-                session.is_some() || !model.additive_refresh(),
+                session.is_some() || !model.preserves_apple_content(&event),
                 model.session.as_ref().map(|s| &s.scope) != session.map(|s| &s.scope),
             ),
         };
@@ -1873,7 +1894,7 @@ impl Suwop {
                 error,
                 preview_to_select,
             } => {
-                model.apple_refresh = None;
+                model.apple_update = None;
                 model.ready = ready;
                 model.session = session;
                 model.status = status;
@@ -1979,8 +2000,15 @@ impl Suwop {
             model.error = Some(message);
             return Command::done();
         }
-        model.apple_refresh = (matches!(event, Event::Refresh { .. }) && model.full_apple_only())
-            .then(|| model.catalog.seq());
+        model.apple_update = match &event {
+            Event::Refresh { .. } if model.full_apple_only() => {
+                Some(AppleContentUpdate::Refresh(model.catalog.seq()))
+            }
+            Event::SetFavorite { .. } if model.full_apple_only() => {
+                Some(AppleContentUpdate::Favorite(model.catalog.seq()))
+            }
+            _ => None,
+        };
         model.security_revision = model
             .catalog
             .read(crate::journal_store::live_revision)
