@@ -155,3 +155,15 @@ establish composited frames per second or physical-device performance.
 The driver has completion watchdogs and checks that the required evidence
 exists. The benchmark defines no performance thresholds. Regular VRT,
 hosted CI, physical-device memory and real-library acceptance run separately.
+
+### Scroll during an Apple scan
+
+For a separate stress measurement, launch the iOS gallery performance host
+with `SUWOP_BENCH_SCENARIO=scanS2`, `SUWOP_BENCH_PHOTOS=100000` and a fresh
+`SUWOP_BENCH_RUN` directory. This uses generated scan pages and the regular
+16 ms scroll driver while the catalog grows. The scan trial stops after the
+scroll gesture, since its final tile is still moving. Settled S2 still requires
+the last tile to appear. Report page and main-actor
+latencies from `scrollStart` through the earlier of `scanClose` and
+`scrollEnd`. Verify that the trace includes page requests in that interval.
+Keep this measurement separate from the settled S2 run.

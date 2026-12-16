@@ -35,26 +35,56 @@ macro_rules! encode_window {
     }};
 }
 
+#[derive(Default)]
+struct Published {
+    seq: u64,
+    grants: Arc<SessionSnapshot>,
+}
+
 #[derive(Clone)]
 pub struct Reader {
     pub catalog: Arc<Catalog>,
     pub(super) publication: Arc<RwLock<()>>,
-    session: Arc<RwLock<Arc<SessionSnapshot>>>,
+    session: Arc<RwLock<Published>>,
 }
 impl Reader {
     pub fn new(model: &suwop_core::app::Model) -> Self {
+        Self::with_session(model.catalog.clone(), SessionSnapshot::from_model(model))
+    }
+    fn with_session(catalog: Arc<Catalog>, session: SessionSnapshot) -> Self {
         Self {
             publication: Arc::default(),
-            catalog: model.catalog.clone(),
-            session: Arc::new(RwLock::new(Arc::new(SessionSnapshot::from_model(model)))),
+            session: Arc::new(RwLock::new(Published {
+                seq: catalog.seq().0,
+                grants: Arc::new(session),
+            })),
+            catalog,
         }
     }
     pub fn publish(&self, model: &suwop_core::app::Model) {
         if let Ok(mut snapshot) = self.session.write() {
-            *snapshot = Arc::new(SessionSnapshot::from_model(model));
+            snapshot.grants = Arc::new(SessionSnapshot::from_model(model));
+            snapshot.seq = self.catalog.seq().0;
         }
     }
     pub(crate) fn read(&self, kind: u32, input: &[u8]) -> Result<Vec<u8>, StoreError> {
+        // A long scan batch can be preparing writes while WAL still exposes
+        // the last published gallery. Only use that exact immutable pair. If
+        // a commit arrived first, release the reader lease before waiting.
+        if matches!(kind, 1..=3) && !self.publication.is_poisoned() {
+            let result = self.catalog.snapshot(|tx, seq| {
+                let published = self.session.read().map_err(|_| StoreError::Storage)?;
+                if published.seq != seq.0 {
+                    return Ok(None);
+                }
+                let session = published.grants.clone();
+                drop(published);
+                Self::gallery(kind, input, tx, &session, seq.0).map(Some)
+            })?;
+            if let Some(bytes) = result {
+                return Ok(bytes);
+            }
+        }
         // Pin SQLite and the published grants together. Otherwise a reader
         // can tag a pre-grant count of zero with the post-grant sequence.
         let publication = self.publication.read().map_err(|_| StoreError::Storage)?;
@@ -62,6 +92,7 @@ impl Reader {
             .session
             .read()
             .map_err(|_| StoreError::Storage)?
+            .grants
             .clone();
         if kind == 6 {
             return encode(
@@ -78,9 +109,7 @@ impl Reader {
             }
 
             match kind {
-                1 => read!(GalleryLayout),
-                2 => read!(DateSections),
-                3 => read!(GalleryPage),
+                1..=3 => Self::gallery(kind, input, tx, &session, seq.0),
                 4 => read!(PhotoTiles),
                 5 => read!(PositionOf),
                 7 => read!(PhotoDetail),
@@ -115,6 +144,20 @@ impl Reader {
                 _ => Err(StoreError::Invalid),
             }
         })
+    }
+    fn gallery(
+        kind: u32,
+        input: &[u8],
+        tx: &suwop_core::query::ReadTx<'_>,
+        session: &SessionSnapshot,
+        seq: u64,
+    ) -> Result<Vec<u8>, StoreError> {
+        match kind {
+            1 => encode(&serde_json::from_slice::<GalleryLayout>(input)?.read(tx, session, seq)?),
+            2 => encode(&serde_json::from_slice::<DateSections>(input)?.read(tx, session, seq)?),
+            3 => encode(&serde_json::from_slice::<GalleryPage>(input)?.read(tx, session, seq)?),
+            _ => Err(StoreError::Invalid),
+        }
     }
 }
 fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, StoreError> {
@@ -295,7 +338,11 @@ pub fn performance(
                 )
             })?;
         }
-        *reader.session.write().map_err(|_| StoreError::Storage)? = Arc::new(SessionSnapshot {
+        reader
+            .session
+            .write()
+            .map_err(|_| StoreError::Storage)?
+            .grants = Arc::new(SessionSnapshot {
             albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
             apple_ok: true,
             current: 1,
@@ -308,7 +355,7 @@ pub fn performance(
         let mut asset = c.snapshot(|tx, seq| {
             let session = reader.session.read().map_err(|_| StoreError::Storage)?;
             let tile = PhotoTiles { ids: vec![id] }
-                .read(tx, &session, seq.0)?
+                .read(tx, &session.grants, seq.0)?
                 .tiles
                 .pop()
                 .ok_or(StoreError::Invalid)?;
@@ -386,7 +433,7 @@ mod tests {
             Ok(serde_json::from_slice(&bytes)?)
         };
         let mut effects = call(0, json!({"type":"refresh","permission":false,"now":10}))?;
-        assert!(reader.session.read().map_err(|_| "session")?.busy);
+        assert!(reader.session.read().map_err(|_| "session")?.grants.busy);
         let snapshot = LibrarySnapshot {
             provider: Provider::Apple,
             scope: "apple".into(),
@@ -406,11 +453,18 @@ mod tests {
                 json!({"id":effect["id"],"response":{"value":reply,"error":null}}),
             )?);
         }
-        let session = reader.session.read().map_err(|_| "session")?.clone();
+        let session = reader.session.read().map_err(|_| "session")?.grants.clone();
         assert!(session.apple_ok && !session.busy);
         assert_eq!(catalog.read(|tx| tx.access_masks(&session.roster))?, (1, 1));
         call(0, json!({"type":"appleChanged"}))?;
-        assert!(!reader.session.read().map_err(|_| "session")?.apple_ok);
+        assert!(
+            !reader
+                .session
+                .read()
+                .map_err(|_| "session")?
+                .grants
+                .apple_ok
+        );
         crate::suwop_drop(handle);
         Ok(())
     }
@@ -479,16 +533,23 @@ mod gallery_tests {
                 scanned_at: Some(10.),
             })
             .build()?;
-        let reader = Reader {
-            catalog,
-            publication: Arc::default(),
-            session: Arc::default(),
-        };
+        let reader = Reader::with_session(catalog, SessionSnapshot::default());
         let input = serde_json::to_vec(&GalleryLayout {
             spec: BrowserOptions::default(),
             grouping: Grouping::All,
         })?;
         let publishing = reader.publication.write().map_err(|_| "publication")?;
+        // Pre-commit, this same writer must not block a pinned layout.
+        let (probe, received) = std::sync::mpsc::channel();
+        let concurrent = reader.clone();
+        let old = input.clone();
+        let before = std::thread::spawn(move || {
+            let _ = probe.send(concurrent.read(1, &old));
+        });
+        let bytes = received.recv_timeout(std::time::Duration::from_secs(2))??;
+        before.join().map_err(|_| "read panicked")?;
+        let layout: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(layout["value"]["total"], 0);
         reader.catalog.write(|tx| tx.set_apple_gate(true))?;
         let (tx, rx) = std::sync::mpsc::channel();
         let concurrent = reader.clone();
@@ -500,7 +561,7 @@ mod gallery_tests {
         let early = rx
             .recv_timeout(std::time::Duration::from_millis(100))
             .is_ok();
-        *reader.session.write().map_err(|_| "session")? = Arc::new(session());
+        reader.session.write().map_err(|_| "session")?.grants = Arc::new(session());
         drop(publishing);
         let bytes = query.join().map_err(|_| "read panicked")??;
         let layout: serde_json::Value = serde_json::from_slice(&bytes)?;
@@ -566,11 +627,7 @@ mod gallery_tests {
                 scanned_at: Some(1_700_000_000.),
             })
             .build()?;
-        let reader = Reader {
-            publication: Arc::default(),
-            catalog,
-            session: Arc::new(std::sync::RwLock::new(Arc::new(session()))),
-        };
+        let reader = Reader::with_session(catalog, session());
         let handle = crate::register(
             suwop_core::app::Model::with_catalog(reader.catalog.clone()),
             Some(reader),
@@ -903,11 +960,7 @@ pub(crate) fn metrics(
             .ok_or(StoreError::Invalid)?
             .cursor)
     })?;
-    let reader = Reader {
-        publication: Arc::default(),
-        catalog: c.clone(),
-        session: Arc::new(RwLock::new(Arc::new(session))),
-    };
+    let reader = Reader::with_session(c.clone(), session);
     let picker = BrowserOptions {
         source: Some(WindowSource::AlbumCandidates(
             suwop_core::albums::AlbumKey {

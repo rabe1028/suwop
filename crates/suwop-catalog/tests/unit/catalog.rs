@@ -446,10 +446,31 @@ fn unchanged_apple_assets_still_change_the_gated_preview_layout() -> Test {
 
     let start = catalog.write(|tx| tx.begin_apple_full_scan(scope))?;
     let mut since = start.seq;
-    for item in &items {
+    for (index, item) in items.iter().enumerate() {
         let page =
             catalog.write(|tx| tx.scan_batch(start.value, std::slice::from_ref(item), &[]))?;
         assert_eq!(page.value.changed, 0);
+        catalog.read(|tx| {
+            let b = tx.browse(crate::browse::Criteria::default())?;
+            assert_eq!(b.whole_timeline(), index + 1 == items.len());
+            let ids = tx
+                .db
+                .prepare("SELECT id FROM photo ORDER BY id")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            assert_eq!(ids.len(), 2);
+            let tiles = b.tiles(&ids)?;
+            assert_eq!(tiles.len(), index + 1);
+            assert!(tiles.iter().any(|tile| tile.key == item.key));
+            assert_eq!(usize::try_from(b.counts()?[0]).ok(), Some(index + 1));
+            let mut seen = 0;
+            b.visit(None, true, |_, _| {
+                seen += 1;
+                true
+            })?;
+            assert_eq!(seen, index + 1);
+            Ok(())
+        })?;
         assert!(
             matches!(catalog.changes_since(since), Changes::Since(_, changes)
             if changes.iter().any(|c| c.layout || c.scopes_changed))

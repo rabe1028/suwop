@@ -115,7 +115,7 @@ import SwiftUI
 
     private func catalogScenario(_ store: URL, count: Int, scenario: String) async throws {
         let rasters = GalleryPerformanceRasters()
-        if scenario == "ui" || scenario == "scan" {
+        if scenario == "ui" || scenario == "scan" || scenario == "scanS2" {
             scan = GalleryPerformanceScan(count: count)
         }
         report.fixtureEnd = ProcessInfo.processInfo.systemUptime
@@ -134,7 +134,12 @@ import SwiftUI
         report.marks["read"] = try GalleryMark()
         report.marks["refresh"] = try GalleryMark()
         library.refresh()
-        await library.untilSettled()
+        if scenario == "scanS2" {
+            try await scrollDuringScan(library)
+        }
+        if !library.settled {
+            await library.untilSettled()
+        }
         if scenario == "scan" {
             report.marks["persist"] = try GalleryMark()
         }
@@ -152,12 +157,28 @@ import SwiftUI
         report.catalogSettled = ProcessInfo.processInfo.systemUptime
         report.marks["settled"] = try GalleryMark()
         if scenario != "ui" {
-            try await drive(library)
+            if scenario != "scanS2" {
+                try await drive(library)
+            }
             state = "ready"
             await finish()
         } else {
             state = "ready"
         }
+    }
+
+    private func scrollDuringScan(_ library: LibraryModel) async throws {
+        try await awaitFirstTiles()
+        for _ in 0 ..< 1000 {
+            if (library.gallery?.layout?.total ?? 0) >= 1024 || library.settled {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        guard scan != nil else { throw SuwopError("Scan ended before scrolling") }
+        report.marks["scrollStart"] = try GalleryMark()
+        try await GalleryTiles.scroll(to: nil, waitForEnd: false)
+        report.marks["scrollEnd"] = try GalleryMark()
     }
 
     private func recordPublication() {
@@ -347,6 +368,7 @@ import SwiftUI
             }
             return page
         case "appleScanClose":
+            report.marks["scanClose"] = try GalleryMark()
             scan = nil
             return .null
         default: throw SuwopError("Unexpected benchmark effect")
