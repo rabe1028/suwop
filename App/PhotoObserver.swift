@@ -111,3 +111,32 @@ final class PhotoObserver: NSObject, PHPhotoLibraryChangeObserver, PHPhotoLibrar
         model?.photoLibraryChanged(assetsChanged: assetsChanged, authorization: current)
     }
 }
+
+/// The first outstanding signal owns the deadline. A read started before a
+/// later notice cannot clear that notice, even if its callback arrives last.
+@MainActor final class AppleNoticeDeadline {
+    private(set) var latest: UInt64 = 0
+    private var timeout: Task<Void, Never>?
+
+    func received(after delay: Duration = .seconds(2), expire: @escaping @MainActor () -> Void) {
+        latest += 1
+        guard timeout == nil else { return }
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            timeout = nil
+            expire()
+        }
+    }
+
+    func complete(through notice: UInt64) {
+        if notice == latest {
+            reset()
+        }
+    }
+
+    func reset() {
+        timeout?.cancel()
+        timeout = nil
+    }
+}

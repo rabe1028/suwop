@@ -10,6 +10,17 @@ import SuwopShell
     private var appleRevision: UInt64 = 0
     private var appleFloor: UInt64 = 0
     private var appleChanges: [AssetKey: UInt64] = [:]
+    // Raster identities belong to requested images, not every changed asset.
+    // A cache miss must never recreate a previously retired identity.
+    private let rasterIDs = NSCache<NSString, NSNumber>()
+    private var nextRaster: UInt64 = 0
+
+    func retireApple() {
+        appleRevision += 1
+        appleFloor = appleRevision
+        appleChanges.removeAll()
+        rasterIDs.removeAllObjects()
+    }
 
     func invalidateApple(_ keys: Set<AssetKey>) {
         guard !keys.isEmpty else { return }
@@ -21,21 +32,30 @@ import SuwopShell
         }
         for key in keys {
             appleChanges[key] = appleRevision
+            rasterIDs.removeObject(forKey: key.id as NSString)
         }
     }
 
     func revision(for key: AssetKey) -> UInt64 {
-        key.provider == .apple ? appleChanges[key] ?? appleFloor : 0
+        guard key.provider == .apple else { return 0 }
+        let id = key.id as NSString
+        if let stamp = rasterIDs.object(forKey: id) {
+            return stamp.uint64Value
+        }
+        nextRaster += 1
+        rasterIDs.setObject(NSNumber(value: nextRaster), forKey: id)
+        return nextRaster
     }
 
     fileprivate func current(_ revision: UInt64, keys: [AssetKey]?) -> Bool {
         guard let keys, !keys.isEmpty else { return revision == appleRevision }
-        return keys.allSatisfy { self.revision(for: $0) <= revision }
+        return keys.allSatisfy { $0.provider != .apple || (appleChanges[$0] ?? appleFloor) <= revision }
     }
 
     private var admissionBarriers: Set<UUID> = []
 
     init(independentProviders: Set<Provider> = []) {
+        rasterIDs.countLimit = 10000
         self.independentProviders = independentProviders
     }
 

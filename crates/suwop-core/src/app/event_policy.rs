@@ -118,7 +118,6 @@ impl Event {
             | Self::ChoosePreview { .. }
             | Self::AppleAlbumsChanged
             | Self::AppleHistoryChanged { .. }
-            | Self::AppleCheckStarted
             | Self::AppleCheckCompleted { .. }
             | Self::AppleScanProgress { .. }
             | Self::BrowseHistory { .. } => EventPolicy {

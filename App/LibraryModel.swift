@@ -43,6 +43,7 @@ import SwiftUI
     private var appleAuthorizationBarriers: Set<UUID> = []
     private var requestingInitialAppleAccess = false
     private var enqueuedHistoryNotice = false
+    var appleHistoryEnabled = (try? CoreBridge.utility(29, input: .null).decode(Bool.self)) == true
     @Published private(set) var work: Task<Void, Never>?
     @Published private(set) var observerWork: [Task<Void, Never>] = []
     private var browseWork: Task<Void, Never>?
@@ -209,10 +210,18 @@ import SwiftUI
             }
             return
         }
-        if sameFull, appleAuthorizationBarriers.isEmpty {
+        if sameFull, appleHistoryEnabled, appleAuthorizationBarriers.isEmpty {
+            shell?.appleNotices.received { [weak self] in self?.shell?.retireUnverifiedApple() }
+            if runtimeRecovery == .opening {
+                deferredRefreshes.history = true
+                return
+            }
             notifyPhotoChange(history: true)
             return
         }
+        deferredRefreshes.history = false
+        deferredRefreshes.observeAccess(sameFull: sameFull, historyEnabled: appleHistoryEnabled)
+        shell?.appleNotices.reset()
         if let token = shell?.presentationEpoch.suspendContentAdmission() {
             appleAuthorizationBarriers.insert(token)
         }
@@ -221,7 +230,10 @@ import SwiftUI
         }
         shell?.invalidateContentPresentations()
         invalidateThumbnails()
-        redactErrorAfterAccessChange()
+        detail = nil
+        if !sameFull {
+            redactErrorAfterAccessChange()
+        }
         notifyPhotoChange()
     }
 
@@ -326,7 +338,7 @@ extension LibraryModel {
         }
         preservingDiagnostic = preservingError && (
             event["type"]?.string != "refresh" || libraryInfo?.appleAccess == .unavailable ||
-                deferredRefreshes.afterTrash
+                deferredRefreshes.afterTrash || deferredRefreshes.verifyingFullNotice
         )
         deferredRefreshes.afterTrash = false
         if !preservingError {
@@ -336,6 +348,7 @@ extension LibraryModel {
         work = Task {
             defer {
                 preservingDiagnostic = false
+                deferredRefreshes.verifyingFullNotice = false
                 work = nil
                 resumeDeferredWork()
             }
@@ -403,10 +416,7 @@ private extension LibraryModel {
     func installEffectExecutor(
         _ execute: @escaping @MainActor (ShellOperation, ContentPresentationContext) async throws -> JSONValue
     ) {
-        shell?.appleFallback = { [weak self] in
-            self?.invalidateThumbnails()
-            self?.detail = nil
-        }
+        shell?.appleFallback = { [weak self] in self?.retireAppleDetail() }
         executeEffect = { [weak self] operation, context in
             guard let context else { throw CancellationError() }
             let initial = self?.appleAuthorization == .notDetermined
@@ -468,6 +478,10 @@ private extension LibraryModel {
                 resumeSessionCommands()
                 if appleAuthorizationBarriers.isEmpty {
                     publish(snapshot)
+                    if deferredRefreshes.history {
+                        deferredRefreshes.history = false
+                        notifyPhotoChange(history: true)
+                    }
                 } else {
                     notifyPhotoChange()
                 }

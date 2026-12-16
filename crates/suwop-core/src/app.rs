@@ -1269,8 +1269,6 @@ pub enum Event {
         now: f64,
     },
     #[serde(skip)]
-    AppleCheckStarted,
-    #[serde(skip)]
     AppleCheckCompleted {
         error: Option<String>,
     },
@@ -1310,11 +1308,9 @@ pub enum Event {
     },
 }
 #[derive(Debug, Default)]
-pub enum AppleCheck {
-    #[default]
-    Idle,
-    Checking,
-    Pending(f64),
+pub struct AppleObservation {
+    pub(crate) scan_generations: Option<(u64, u64)>,
+    albums_pending: bool,
 }
 
 #[derive(Debug)]
@@ -1330,7 +1326,7 @@ pub struct Model {
     pub immich_archive: crate::immich_archive::ImmichArchiveModel,
     pub immich_visibility: crate::immich_visibility::ImmichVisibilityModel,
     pub immich_durable: crate::immich_visibility::DurableOperationModel,
-    pub apple_check: AppleCheck,
+    pub apple_observation: AppleObservation,
     pub apple_refresh: Option<suwop_catalog::ChangeSeq>,
     pub security_revision: i64,
     pub ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -1340,7 +1336,6 @@ pub struct Model {
     /// Observation-only token shared with in-flight workflows; never persisted.
     pub apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A provisional native scan is only used by read projections.
-    pub apple_scan_generations: Option<(u64, u64)>,
     pub album_candidate_key: Option<crate::albums::AlbumKey>,
     pub organization_people: crate::organization_people::PeopleState,
     pub history_after: [Option<i64>; 3],
@@ -1390,7 +1385,7 @@ impl Model {
             immich_archive: crate::immich_archive::ImmichArchiveModel::default(),
             immich_visibility: crate::immich_visibility::ImmichVisibilityModel::default(),
             immich_durable: crate::immich_visibility::DurableOperationModel::default(),
-            apple_check: AppleCheck::Idle,
+            apple_observation: AppleObservation::default(),
             apple_refresh: None,
             security_revision: 0,
             ordinary_generation: std::sync::Arc::default(),
@@ -1398,7 +1393,6 @@ impl Model {
             protection: crate::protection::ProtectionModel::default(),
             persistence_uncertainties: WriteGate::default(),
             apple_generation: std::sync::Arc::default(),
-            apple_scan_generations: None,
             album_candidate_key: None,
             organization_people: crate::organization_people::PeopleState::default(),
             history_after: [None; 3],
@@ -1431,7 +1425,7 @@ impl Model {
         use std::sync::atomic::Ordering;
         self.busy
             && !self.write_gate().blocks(Gate::AppleScanProgress)
-            && self.apple_scan_generations
+            && self.apple_observation.scan_generations
                 == Some((
                     self.apple_generation.load(Ordering::Relaxed),
                     self.ordinary_generation.load(Ordering::SeqCst),
@@ -1590,6 +1584,15 @@ impl crux_core::App for Suwop {
         crate::immich_live_writes::ordinary_runtime::reconcile_gallery(model);
         crate::organization_people::reconcile(model);
 
+        if model.apple_observation.albums_pending
+            && !model.busy
+            && model.ready
+            && !model.write_gate().blocks(Gate::LibraryWorkflow)
+            && model.access.start_apple_check(None)
+        {
+            model.apple_observation.albums_pending = false;
+            return command.and(Self::apple_read(model, Event::AppleAlbumsChanged));
+        }
         command
     }
     fn view(&self, model: &Model) -> ShellView {
@@ -1600,20 +1603,11 @@ impl Suwop {
     fn reduce(event: Event, model: &mut Model) -> Command<Effect, Event> {
         // A catalog observation is independent of private presentation state.
         match event {
-            Event::AppleAlbumsChanged
-                if matches!(model.apple_check, AppleCheck::Idle)
-                    && model.ready
-                    && !model.busy
-                    && !model.write_gate().blocks(Gate::LibraryWorkflow) =>
-            {
-                return Self::apple_read(model, event);
-            }
-            Event::AppleAlbumsChanged => return Command::done(),
-            Event::AppleHistoryChanged { now } => return Self::observe_apple(model, now),
-            Event::AppleCheckStarted => {
-                model.apple_check = AppleCheck::Checking;
+            Event::AppleAlbumsChanged => {
+                model.apple_observation.albums_pending = true;
                 return Command::done();
             }
+            Event::AppleHistoryChanged { now } => return Self::observe_apple(model, now),
             Event::AppleCheckCompleted { error } => return Self::finish_check(model, error),
             _ => {}
         }
@@ -1857,7 +1851,7 @@ impl Suwop {
                 Command::done()
             }
             Event::AppleScanProgress { generations } => {
-                model.apple_scan_generations = generations;
+                model.apple_observation.scan_generations = generations;
                 Command::done()
             }
             Event::Progress {
@@ -1885,7 +1879,7 @@ impl Suwop {
                 model.status = status;
                 model.error = error;
                 model.busy = false;
-                model.apple_scan_generations = None;
+                model.apple_observation.scan_generations = None;
                 model.fetch_status = None;
 
                 update_preview_preferences(model, preview_to_select);
@@ -1900,21 +1894,18 @@ impl Suwop {
         if model.error.is_none() {
             model.error = error;
         }
-        let next = match std::mem::take(&mut model.apple_check) {
-            AppleCheck::Pending(now) => Self::observe_apple(model, now),
-            _ => Command::done(),
+        let next = match model.access.finish_apple_check() {
+            Some(now) => Self::observe_apple(model, now),
+            None => Command::done(),
         };
         crate::protection::reconcile(model).and(next)
     }
     fn observe_apple(model: &mut Model, now: f64) -> Command<Effect, Event> {
-        // The Apple phase owns the cursor until commit or rollback, including
-        // the wait for native close. A burst needs only one subsequent check.
-        if !matches!(model.apple_check, AppleCheck::Idle) {
-            model.apple_check = AppleCheck::Pending(now);
-            return Command::done();
-        }
         if !model.ready || model.write_gate().blocks(Gate::LibraryWorkflow) {
             return Self::apple_changed(model);
+        }
+        if !model.access.start_apple_check(Some(now)) {
+            return Command::done();
         }
         if model.busy && model.ordinary_selected.active_refresh.is_none() {
             // Fence writes without withdrawing the verified read grant.
@@ -1926,7 +1917,6 @@ impl Suwop {
         Self::apple_read(model, Event::AppleHistoryChanged { now })
     }
     fn apple_read(model: &mut Model, event: Event) -> Command<Effect, Event> {
-        model.apple_check = AppleCheck::Checking;
         let library = crate::workflow::Library {
             catalog: model.catalog.clone(),
             access: model.access.clone(),
@@ -1957,9 +1947,8 @@ impl Suwop {
         })
     }
     fn apple_changed(model: &mut Model) -> Command<Effect, Event> {
-        if matches!(model.apple_check, AppleCheck::Pending(_)) {
-            model.apple_check = AppleCheck::Checking;
-        }
+        model.access.retire_apple_notices();
+        model.apple_observation.albums_pending = false;
         model
             .apple_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1967,7 +1956,7 @@ impl Suwop {
         if let Err(error) = model.access.revoke(&model.catalog, Some(Provider::Apple)) {
             model.error = Some(error);
         }
-        if model.apple_scan_generations.take().is_some()
+        if model.apple_observation.scan_generations.take().is_some()
             && model
                 .catalog
                 .write(|tx| {
@@ -1997,7 +1986,7 @@ impl Suwop {
             .read(crate::journal_store::live_revision)
             .unwrap_or(-1);
         model.busy = true;
-        model.apple_scan_generations = None;
+        model.apple_observation.scan_generations = None;
         model.error = None;
         model.changed_during_work = false;
         model.status = crate::workflow::initial_status(&event).into();

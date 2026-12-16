@@ -19,7 +19,10 @@ import SuwopShell
 
     // Names/counts alone cannot prove that a prompt is unrelated.
     private var activeKeys: [AssetKey]?
-    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil) {
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        if appleOnly, let activeKeys, !activeKeys.isEmpty, !activeKeys.contains(where: { $0.provider == .apple }) {
+            return
+        }
         if let changed, let activeKeys, changed.isDisjoint(with: activeKeys) {
             return
         }

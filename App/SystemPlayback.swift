@@ -23,7 +23,10 @@ import SwiftUI
     var preparationBarrier: (@MainActor () async throws -> Void)?
     var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
 
-    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil) {
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        if appleOnly, let activeKeys, !activeKeys.isEmpty, !activeKeys.contains(where: { $0.provider == .apple }) {
+            return
+        }
         if let changed, let activeKeys, !activeKeys.isEmpty, changed.isDisjoint(with: activeKeys) {
             return
         }

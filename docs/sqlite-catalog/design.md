@@ -342,11 +342,19 @@ With change tokens (§6.2) the gate changes as follows.
 - `apple_ok` starts false at launch. It becomes true when the token check finds no change, when a delta commits, or when a full scan finishes. This replaces "every launch hides Apple until a full rescan".
 - A change signal does not close the gate. The delta runs with the gate open, and its first transactions remove deleted and newly hidden assets.
 - The gate closes only on an Apple authorization change or a full-scan fallback (no token, limited access, history unavailable, too many changes). A full scan reveals assets batch by batch through `scan_seen`, newest first.
-- `Event::AppleChanged` signals a grant or Limited membership change.
-  `AppleHistoryChanged` signals uninterrupted Full access. Rust coalesces the
+- `Event::AppleChanged` signals a grant or Limited membership change. Builds
+  without history support (including the macOS release) also use this path
+  and retire presentations immediately before a full refresh.
+  `AppleHistoryChanged` signals uninterrupted Full access with history. Rust coalesces the
   latter through native close and commit, then checks independently of remote
   listing. Previous album grants survive a change signal. Explicit loss of
   authorization still retires both grants and fences outstanding work.
+- Nested connection refreshes use the same single Apple cursor. A failed
+  observer read may retry once under the same authorization. Pending album
+  requests resume after the workflow and asset check finish.
+- A notification still awaiting changed identifiers after two seconds retires
+  Apple presentations. New signals cannot extend the oldest deadline. This
+  safeguard does not establish the time to update the catalog or pass S9.
 
 **Derived fields while the gate is closed.** A photo with Apple and non-Apple members is shown through its non-Apple members only. Row assembly drops members that are not presentable and picks the preview among the rest.
 

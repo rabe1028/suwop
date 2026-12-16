@@ -6,7 +6,7 @@ import SuwopShell
 import XCTest
 
 /// Generated catalog and held scan callbacks. No native Photos access.
-@MainActor private final class ForegroundAuthorizationFixture {
+@MainActor final class ForegroundAuthorizationFixture {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("foreground-auth-\(UUID())")
     let runtime: RustRuntime
     let shell: AppleShell

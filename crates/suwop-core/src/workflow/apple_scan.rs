@@ -63,11 +63,7 @@ enum Changes {
 
 impl Runtime<'_> {
     async fn apple_changes(&self) -> Result<Changes, String> {
-        // The macOS production app still needs normal-build device acceptance.
-        if !cfg!(all(
-            feature = "apple-history",
-            any(not(target_os = "macos"), feature = "test-support")
-        )) {
+        if !super::APPLE_HISTORY_ENABLED {
             return Ok(Changes::FullRequired);
         }
         let scope = &self.roster.apple_scope;

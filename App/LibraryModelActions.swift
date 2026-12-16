@@ -4,11 +4,21 @@ import SuwopShell
 
 struct LibraryDeferredRefreshes {
     var library = false
+    var history = false
     var observer = false
+    var fullNotice = false
     var observerAlbums = false
     var albums = false
     var trash = false
     var afterTrash = false
+    var verifyingFullNotice = false
+
+    mutating func observeAccess(sameFull: Bool, historyEnabled: Bool) {
+        fullNotice = sameFull && !historyEnabled
+        if !sameFull {
+            verifyingFullNotice = false
+        }
+    }
 }
 
 extension LibraryModel {
@@ -330,6 +340,8 @@ extension LibraryModel {
             if deferredRefreshes.observer, albumsRequested {
                 deferredRefreshes.observerAlbums = true
             }
+            deferredRefreshes.verifyingFullNotice = deferredRefreshes.observer && deferredRefreshes.fullNotice
+            deferredRefreshes.fullNotice = false
             deferredRefreshes.observer = false
             deferredRefreshes.library = false
             refresh(preservingError: true)

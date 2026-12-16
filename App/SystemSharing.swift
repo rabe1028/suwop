@@ -19,8 +19,8 @@ import SuwopShell
         var localServicesForTesting: (@MainActor ([Any]) -> [NSSharingService])?
     #endif
 
-    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil) {
-        active?.invalidateForContentChange(changed)
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        active?.invalidateForContentChange(changed, appleOnly: appleOnly)
     }
 
     func invalidateForProtection() {
@@ -67,7 +67,10 @@ import SuwopShell
         self.context = context
     }
 
-    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil) {
+    func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        if appleOnly, let sourceKeys, !sourceKeys.isEmpty, !sourceKeys.contains(where: { $0.provider == .apple }) {
+            return
+        }
         if let changed, let sourceKeys, !sourceKeys.isEmpty, changed.isDisjoint(with: sourceKeys) {
             return
         }

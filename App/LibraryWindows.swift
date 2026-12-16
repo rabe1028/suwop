@@ -62,6 +62,8 @@ extension LibraryModel {
         // A newly published failure belongs to the new access state. Only
         // redact a diagnostic retained from before this publication.
         let previousDiagnostic = errorMessage
+        let checkingFull = deferredRefreshes.verifyingFullNotice || deferredRefreshes.fullNotice
+        let finalCheck = deferredRefreshes.verifyingFullNotice && !snapshot.view.busy
         refreshReads = Task {
             do {
                 if let gallery, changed {
@@ -75,8 +77,13 @@ extension LibraryModel {
                 let lostAccess = libraryInfo.map {
                     $0.appleAccess != .unavailable && $0.appleAccess != summary.appleAccess
                 } ?? false
-                let retained = previousDiagnostic != snapshot.view.error && !preservingDiagnostic
-                if lostAccess, retained, let previousDiagnostic, errorMessage == previousDiagnostic {
+                // The gate temporarily closes while a build without history
+                // rescans. Always redact on a confirmed downgrade.
+                let redact = checkingFull
+                    ? (summary.appleAccess == .limited || (finalCheck && summary.appleAccess != .full))
+                    : (lostAccess && !preservingDiagnostic)
+                let retained = previousDiagnostic != snapshot.view.error && errorMessage == previousDiagnostic
+                if redact, retained, previousDiagnostic != nil {
                     redactErrorAfterAccessChange()
                 }
                 libraryInfo = summary

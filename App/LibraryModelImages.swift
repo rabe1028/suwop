@@ -29,6 +29,13 @@ extension LibraryModel {
         previews.totalCostLimit = 96 * 1024 * 1024
     }
 
+    func retireAppleDetail() {
+        if detail?.members.contains(where: { $0.key.provider == .apple }) == true {
+            detail = nil
+        }
+        objectWillChange.send()
+    }
+
     func invalidateThumbnails() {
         thumbnailGeneration = UUID()
         thumbnails.removeAllObjects()
