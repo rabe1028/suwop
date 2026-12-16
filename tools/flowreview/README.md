@@ -54,4 +54,4 @@ Run these Bash commands from the suwop checkout that holds the change, with the 
 - In the review page, choose a profile in the header to compare the same screen or transition at another text size, or with the app launched in another language and region.
 - `flowreview caption VRT/Flows --base … --head … --cache <dir>` accepts the same repeated trace arguments as review and asks a local ACP agent to describe screens whose pairs changed. Pass the cache directory to `review` as `--captions <dir>`.
 
-On a same-repository pull request that changes the app, the UI tests, the flows, or this tool, the Flow review workflow runs the same captures in one job. It uploads the page and all traces as `flow-review`, then verifies every head trace and fails if any arrival fails. A fork's pull request runs nothing.
+Ordinary app PRs verify one Japanese standard-size plan. Add `[ci-full]` to the PR body before the next push to run every profile, or `[flow-compare]` on a same-repository app PR to request the full suite and a `flow-review` comparison artifact. See [Apple CI selection](../../docs/ci-efficiency.md#choosing-the-apple-checks).

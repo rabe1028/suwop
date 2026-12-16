@@ -139,17 +139,33 @@ The workflow now has these macOS jobs:
 | **Apple verify** | xcode-27 | Three ARM64 release slices, Rust-to-Swift bridge tests, iOS/macOS app builds, and macOS sharing/private media tests |
 | **iOS test build** | xcode-27 | Rust simulator library and VRT/PhotoKit `build-for-testing`, once |
 | **iOS UI 1–3**, **VRT + PhotoKit** | xcode-27 | UI shards, and host snapshots followed by PhotoKit acceptance. All four use prebuilt products |
-| **Flow head** | xcode-27 | Four capture jobs use the shared iOS test products. Linux merges and verifies every path |
-| **Flow base build and captures** | xcode-27 | One build and four capture jobs only when a same-repository PR needs uncached comparison traces |
+| **Flow head** | xcode-27 | One basic or four full capture jobs use the shared iOS test products. Linux verifies the selected plan |
+| **Flow base build and captures** | xcode-27 | One build and four capture jobs only when a same-repository PR requests comparison and needs uncached traces |
 
-The [previous PR run](https://github.com/rabe1028/suwop/actions/runs/49490965499)
-used 21 macOS jobs and 197.2 aggregate runner minutes. Of these, 14 Flow
-captures spent 673 seconds outside their capture steps. Consolidating seven
-shards into four per revision reduces a cold comparison to 15 macOS jobs
-and a main build or cache hit to 10. All 47 paths and 196 arrivals remain.
-At the previous average overhead, six fewer setups would save about 4.8
-runner minutes. Queue time and elapsed runtime need separate measurement.
-See the [capture budget](../tools/flowreview/docs/design.md) for the limits.
+### Choosing the Apple checks
+
+Ordinary app PRs run seven GitHub-hosted macOS jobs. The four existing
+Simulator lanes still cover the full UI, snapshot and PhotoKit suites.
+Only Flow capture changes. The basic suite checks 59 arrivals in 12 paths
+on `iphone-default-ja`, including source switching, description editing,
+unhide and trash actions normally selected only in the English system locale.
+Its trace digest is separate from the full Japanese profile.
+
+Sensitive paths, UI view files, localization, build environment and test
+infrastructure changes select the ten-job full suite automatically. See
+[`apple_ci.py`](../scripts/repo/apple_ci.py) for the path rules. They are
+heuristics. For layout or behavior changes outside those paths, request full
+coverage in the PR body before opening the PR or pushing the next commit.
+
+| Request | Effect |
+| --- | --- |
+| `[ci-full]` | All three profiles, 47 paths and 196 arrivals |
+| `[flow-compare]` | Full suite and optional old-version comparison on a same-repository PR, up to five additional macOS jobs on a cache miss |
+| Actions → CI → Run workflow | Full suite for the selected ref, useful before release and to refresh settled traces on main |
+
+Editing a PR description alone does not trigger a run. Only the full suite
+can populate the base trace cache. Every PR still checks all Flow definitions
+and shard budgets on Linux. See the [capture budget](../tools/flowreview/docs/design.md).
 
 The local `setup-ci` action owns tool setup and the main-only cache save policy.
 Apple verify logs the macOS version and pinned Xcode 27.2 version. Its Rust
@@ -193,7 +209,7 @@ Kept on macOS deliberately:
 
 ## Change scope (2026-12)
 
-A pull request that changes only the flowreview tool, its flows, the video-flow
+Changes limited to flowreview documentation, the video-flow
 pilot, or Markdown at the repository root or under `docs/` cannot change what
 the app jobs build or test. Other Markdown can: the app targets bundle files
 under `App/` as resources, and fixtures cite their README.
@@ -215,11 +231,16 @@ carrying an edit into a file that main moved under `App/`. The scope is
 therefore trusted only while the merge commit's first parent is still the tip
 of the base branch, and otherwise every app job runs.
 
-Like the full suite, the scope describes the merge commit of its run. A pull
-request merged after its base moved, without a new run, lands a merge that no
-pull request run tested, with or without the scope. The push to main runs
-every job on that merge.
-When none can, the Immich, Apple verify and iOS jobs and their gates are
+On a main push the scope compares the previous and new trees. A merged
+same-repository PR can supply the Apple results only when its latest CI run
+for that head succeeded, Apple verify, iOS test build and VRT gate passed,
+and the successful Flow merge job identifies the same Git tree and a
+sufficient suite. Change scope reads GitHub job metadata with read permissions.
+It does not import PR-built products on main. Direct app pushes, missing evidence,
+tree mismatches, API errors and compiler-cache input changes run full Apple CI.
+Reusing Apple results leaves Immich checks enabled for app changes.
+
+When no file affects the app, the Immich, Apple verify and iOS jobs and their gates are
 skipped, and the Linux lint and test jobs still run. A stacked pull request is
 scoped together with every layer below it, so it runs the app jobs while a
 lower layer that touches the app is unmerged, and a retargeted base cannot
@@ -229,9 +250,7 @@ environment run the app jobs, because each one feeds them.
 
 When Change scope succeeds and says `app=false`, every app job and both gates
 skip. The step writes its output only after the whole pipeline succeeds, so a
-diff that fails partway cannot leave a partial `app=false`. A push to main or
-a manual run still runs Change scope, which then says `app=true` without a
-checkout.
+diff that fails partway cannot leave a partial `app=false`. An empty diff, missing previous revision or manual run selects all checks.
 Change scope is never skipped: a skipped or failed job skips every job below
 it whose `if` has no status function, so while Change scope skipped pushes
 (8211d24 to 97db615), every push to main skipped the four Simulator lanes and
@@ -241,7 +260,7 @@ gate fails and the run stays red until a rerun. Cancelling the workflow keeps
 the app jobs that have not started from running; GitHub reports them as
 skipped or cancelled. The Immich API and VRT gates are the
 exception: their `if` uses `always()`, so unless Change scope succeeded and
-said `app=false`, they can still run after a cancel, and they fail when a job
+disabled their checks, they can still run after a cancel, and they fail when a job
 they check did not succeed.
 
 Apple verify may depend on Change scope because only its job-level `if` reads
