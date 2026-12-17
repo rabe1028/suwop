@@ -742,7 +742,16 @@ impl ReadTx<'_> {
         Ok(self.db.prepare_cached("SELECT a.photo_id,a.pk FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=? AND a.native_id=? AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?.query_row(params![key.provider as u8,key.scope,key.asset_id,open],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
     }
     pub fn scope_rows(&self, open: bool) -> Result<Vec<ScopeRow>> {
-        if open && let Some(rows) = self.open_scopes.as_ref().and_then(|cache| cache.get()) {
+        // A refresh and its final publication can request the same cold
+        // aggregate concurrently. Serialize only this snapshot's open
+        // summaries; the catalog, the publication and gated reads stay free.
+        let cache = self
+            .open_scopes
+            .as_ref()
+            .filter(|_| open)
+            .map(|cache| cache.lock().map_err(|_| StoreError::Storage))
+            .transpose()?;
+        if let Some(rows) = cache.as_deref().and_then(Option::as_ref) {
             return Ok(rows.clone());
         }
         // Before the Apple grant, start at the (usually empty) witnessed
@@ -773,8 +782,8 @@ impl ReadTx<'_> {
                 pending: r.get(5)?,
             });
         }
-        if open && let Some(cache) = &self.open_scopes {
-            let _ = cache.set(result.clone());
+        if let Some(mut cache) = cache {
+            *cache = Some(result.clone());
         }
         Ok(result)
     }

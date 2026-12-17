@@ -5,6 +5,8 @@ import Testing
 private actor WindowSource: WindowReading {
     private(set) var reads: Int64 = 0
     private(set) var pageStarts: [Int64] = []
+    private(set) var anchorReads = 0
+    private(set) var delayedAnchors: CheckedContinuation<Void, Never>?
     private var holdPage = false
     private var heldPage: CheckedContinuation<Void, Never>?
     private(set) var delayedRows: CheckedContinuation<Void, Never>?
@@ -52,7 +54,22 @@ private actor WindowSource: WindowReading {
         return PhotoPosition(index: 99999, seq: reads)
     }
 
-    func sections(_ request: DateSections) -> SectionPage {
+    func openingSections(_ request: DateSections) async -> SectionPage {
+        guard request.spec.query.hasPrefix("defer") else { return await sections(request) }
+        return SectionPage(sections: [DateSection(count: 100_000, start: Cursor(id: 0))], seq: reads)
+    }
+
+    func resumeAnchors() {
+        delayedAnchors?.resume()
+        delayedAnchors = nil
+    }
+
+    func sections(_ request: DateSections) async -> SectionPage {
+        anchorReads += 1
+        let original = reads
+        if request.spec.query == "deferRace", anchorReads == 1 {
+            await withCheckedContinuation { delayedAnchors = $0 }
+        }
         if request.grouping == .days {
             let first = request.after == nil
             let section = DateSection(count: 8, key: first ? 1 : 2, start: Cursor(id: first ? 1 : 10))
@@ -60,7 +77,7 @@ private actor WindowSource: WindowReading {
         }
         let anchors = (1 ... 24).map { Cursor(id: Int64($0) * 4096) }
         return SectionPage(
-            sections: [DateSection(anchors: anchors, count: 100_000, start: Cursor(id: 0))], seq: reads
+            sections: [DateSection(anchors: anchors, count: 100_000, start: Cursor(id: 0))], seq: original
         )
     }
 
@@ -101,6 +118,24 @@ private actor WindowSource: WindowReading {
         if input.spec.query == "race" {
             await withCheckedContinuation { delayedRows = $0 }
             return .rows(.init(seq: 2))
+        }
+        if input.spec.query == "badge" || input.spec.query == "raster" {
+            let ref = PreviewRef(
+                cacheId: input.spec.query == "raster" ? "new" : "0",
+                key: AssetKey(provider: .apple, scope: "apple", assetID: "0"),
+                revision: input.spec.query == "raster" ? "2" : "1"
+            )
+            let tile = PhotoTile(
+                badges: 1,
+                cursor: Cursor(id: 0),
+                id: 0,
+                memberCount: 1,
+                presence: .appleOnly,
+                preview: ref,
+                selected: false
+            )
+            let counts = LibraryCounts(favorites: 1, live: 0, raw: 0, total: 100_000, videos: 0)
+            return .rows(.init(counts: counts, seq: 2, tiles: [tile]))
         }
         return switch input.spec.query {
         case "layout": .layout(.init(seq: 2))
@@ -212,6 +247,132 @@ private actor WindowSource: WindowReading {
         let refreshed = try await loaded(windows[2], row: 1)
         #expect(first.preview.revision == "1")
         #expect(refreshed.preview.revision == "2")
+    }
+
+    @Test(arguments: ["badge", "raster"])
+    func rowsUpdateOnlyChangedPreviews(_ operation: String) async throws {
+        let source = WindowSource(stale: false)
+        var starts: [String] = []
+        var stops: [String] = []
+        let window = PhotoWindow(
+            query: source,
+            request: .init(grouping: .all, spec: .init(filter: .all, query: operation, sort: .newest)),
+            precache: { refs, start in
+                if let first = refs.first {
+                    if start {
+                        starts.append(first.cacheId)
+                    } else {
+                        stops.append(first.cacheId)
+                    }
+                }
+            }
+        )
+        await window.reload()
+        _ = try await loaded(window, row: 1)
+        _ = try await loaded(window, row: 65)
+        await window.refresh(sinceLayoutBelow: 2)
+        #expect(window.visibleTile?.badges == 1)
+        #expect(window.layout?.counts.favorites == 1)
+        #expect(window.tile(row: 65, column: 0)?.id == 256)
+        #expect(await source.pageStarts == [0, 256])
+        #expect(starts == (operation == "raster" ? ["0", "new"] : ["0"]))
+        #expect(stops == (operation == "raster" ? ["0"] : []))
+    }
+
+    @Test func timelineResizeReflowsExistingPagesWithoutReloadingTheCatalog() async throws {
+        let source = WindowSource(stale: false)
+        let window = PhotoWindow(
+            query: source,
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "defer", sort: .newest))
+        )
+        await window.reload()
+        _ = try await loaded(window, row: 1)
+        window.resize(6)
+        #expect(window.rowCount == 16668)
+        #expect(window.tile(row: 2, column: 1)?.id == 7)
+        window.show([16667])
+        let last = try await loaded(window, row: 16667)
+        #expect(last.id == 99996)
+        #expect(window.tile(row: 16667, column: 3)?.id == 99999)
+        #expect(window.tile(row: 16667, column: 4) == nil)
+        #expect(await source.reads == 1)
+        #expect(await source.anchorReads == 1)
+    }
+
+    @Test func forwardSwipesReuseResidentCursorsAcrossSeekBoundaries() async throws {
+        let source = WindowSource(stale: false)
+        let window = PhotoWindow(
+            query: source,
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "defer", sort: .newest))
+        )
+        await window.reload()
+        // Walk past two boundaries, including jumps over the prefetched page.
+        for offset in stride(from: 0, through: 9216, by: 512) {
+            let row = 1 + offset / window.width
+            window.show([row])
+            let tile = try await loaded(window, row: row)
+            #expect(tile.id == Int64(offset))
+        }
+        #expect(await source.anchorReads == 0)
+        window.show([24001])
+        let far = try await loaded(window, row: 24001)
+        #expect(far.id == 96000)
+        #expect(await source.anchorReads == 1)
+    }
+
+    @Test func firstPageDefersAnchorsUntilDistantScrollOrViewerReturn() async throws {
+        for scroll in [false, true] {
+            let source = WindowSource(stale: false)
+            let window = PhotoWindow(
+                query: source,
+                request: .init(grouping: .all, spec: .init(filter: .all, query: "defer", sort: .newest))
+            )
+            await window.reload()
+            _ = try await loaded(window, row: 1)
+            #expect(window.rowCount == 25001)
+            #expect(await source.anchorReads == 0)
+            if scroll {
+                window.show([1025])
+                let tile = try await loaded(window, row: 1025)
+                #expect(tile.id == 4096)
+            }
+            #expect(await window.row(for: Cursor(id: 99999)) == 25000)
+            #expect(await source.anchorReads == 1)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func anchorsRespectConcurrentResizeOrReload(_ resize: Bool) async throws {
+        let source = WindowSource(stale: false)
+        let window = PhotoWindow(
+            query: source,
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "deferRace", sort: .newest))
+        )
+        await window.reload()
+        let pending = Task { await window.row(for: Cursor(id: 99999)) }
+        for _ in 0 ..< 500 {
+            if await source.delayedAnchors != nil {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try #require(await source.delayedAnchors != nil)
+        if resize {
+            window.resize(6)
+        } else {
+            await window.reload()
+        }
+        await source.resumeAnchors()
+        if resize {
+            #expect(await pending.value == 16667)
+            #expect(window.rowCount == 16668)
+            #expect(await source.reads == 1)
+        } else {
+            #expect(await pending.value == nil)
+            #expect(window.layout?.seq == 2)
+            #expect(window.bands.first?.section.anchors.isEmpty == true)
+            #expect(await window.row(for: Cursor(id: 99999)) == 25000)
+        }
     }
 
     @Test func distantScrollKeepsAtMostSixteenPages() async throws {

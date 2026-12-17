@@ -1,7 +1,7 @@
 import Foundation
 import SuwopShell
 
-struct GalleryStorageChoice: Identifiable {
+struct GalleryStorageChoice: Identifiable, Equatable {
     let id: GalleryDestinationKey
     let title: String
 

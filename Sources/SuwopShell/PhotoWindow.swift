@@ -56,7 +56,14 @@ import Observation
     public func resize(_ columns: Int) {
         guard columns > 0, width != columns else { return }
         width = columns
-        if layout != nil {
+        // In the ungrouped timeline page offsets and the section's row
+        // zero do not depend on width. Only reflow a current snapshot:
+        // a delta in flight must not patch a reflowed, stale viewport.
+        if grouping == .all, let layout, pendingSeq <= layout.seq, bands.count == 1, let first = bands.first {
+            let section = first.section
+            bands = [Band(id: 0, section: section, end: 1 + (Int(section.count) + width - 1) / width)]
+            schedule()
+        } else if layout != nil {
             Task { await reload() }
         }
     }
@@ -72,6 +79,7 @@ import Observation
         }
         while generation == version, layout?.seq == seq, !Task.isCancelled {
             if let band = bands.first(where: { $0.section.key == key }) {
+                guard let band = try? await anchored(band, version: version, seq: seq) else { return nil }
                 lookup.anchors = [band.section.start] + band.section.anchors
                 guard let position = try? await query.position(lookup),
                       generation == version, layout?.seq == seq, position.seq == seq,
@@ -155,11 +163,14 @@ import Observation
             // Once started, the window owns the reload until close or commit.
             while generation == version {
                 let result = try await query.layout(request)
-                let first = try await query.sections(DateSections(
-                    grouping: request.grouping,
-                    limit: 16,
-                    spec: request.spec
-                ))
+                let page = DateSections(grouping: request.grouping, limit: 16, spec: request.spec)
+                // The grant can open between layout and sections, even
+                // when the first layout said there were no visible photos.
+                let first = if grouping == .all {
+                    try await query.openingSections(page)
+                } else {
+                    try await query.sections(page)
+                }
                 guard generation == version else { return }
                 guard result.seq == first.seq, result.seq >= pendingSeq else { continue }
                 clearPages()
@@ -232,23 +243,71 @@ import Observation
             guard fetching.isEmpty, let band = band(at: key.band) else { return }
             fetching.insert(key)
             let version = generation
-            let anchor = key.offset / 4096
-            let input = GalleryPage(
-                anchor: anchor == 0 ? band.section.start : band.section.anchors[anchor - 1],
-                grouping: request.grouping,
-                limit: 256,
-                section: band.section.key,
-                skip: Int64(key.offset % 4096),
-                spec: request.spec
-            )
-            Task { await fetch(input, key: key, version: version) }
+            Task { await fetch(band, key: key, version: version) }
         }
     }
 
-    private func fetch(_ input: GalleryPage, key: Page, version: Int) async {
-        guard generation == version else { return }
-        let start = ProcessInfo.processInfo.systemUptime
+    /// A timeline head has enough information for the whole scrollbar and
+    /// its first 4,096 rows of data. Acquire distant cursors only on demand.
+    private func anchored(_ band: Band, version: Int, seq: Int64) async throws -> Band? {
+        guard grouping == .all, band.section.count > 4096, band.section.anchors.isEmpty else { return band }
+        let complete = try await query.sections(.init(grouping: grouping, limit: 16, spec: request.spec))
+        guard generation == version, layout?.seq == seq else { return nil }
+        guard complete.seq == seq, let section = complete.sections.first,
+              section.count == band.section.count, section.start.id == band.section.start.id,
+              section.anchors.count == Int((section.count - 1) / 4096)
+        else {
+            await reload()
+            return nil
+        }
+        // The width can change without a catalog revision while the
+        // complete section is loading. Retain the reflowed row count.
+        guard let current = bands.first else { return nil }
+        let anchored = Band(id: current.id, section: section, end: current.end)
+        bands = [anchored]
+        return anchored
+    }
+
+    private func pageInput(_ original: Band, key: Page, version: Int, seq: Int64) async throws -> GalleryPage? {
+        let anchor = key.offset / 4096
+        let cursor: Cursor
+        var skip = key.offset % 4096
+        if anchor <= original.section.anchors.count {
+            cursor = anchor == 0 ? original.section.start : original.section.anchors[anchor - 1]
+        } else if let prior = pages.keys.filter({
+            $0.band == key.band && $0.offset < key.offset && key.offset - $0.offset < 4096
+        }).max(by: { $0.offset < $1.offset }), let first = pages[prior]?.first {
+            // A resident page is a valid seek cursor on this revision.
+            // Carry it forward on a swipe without paying for *all* distant
+            // anchors when crossing row 4096 for the first time.
+            cursor = first.cursor
+            skip = key.offset - prior.offset
+        } else {
+            guard let full = try await anchored(original, version: version, seq: seq) else { return nil }
+            guard anchor <= full.section.anchors.count else { throw SuwopError("写真一覧を取得できません。") }
+            cursor = full.section.anchors[anchor - 1]
+        }
+        return GalleryPage(
+            anchor: cursor,
+            grouping: request.grouping,
+            limit: 256,
+            section: original.section.key,
+            skip: Int64(skip),
+            spec: request.spec
+        )
+    }
+
+    private func fetch(_ original: Band, key: Page, version: Int) async {
+        guard generation == version, let seq = layout?.seq else { return }
         do {
+            guard let input = try await pageInput(original, key: key, version: version, seq: seq) else {
+                if generation == version {
+                    fetching.remove(key)
+                    pump()
+                }
+                return
+            }
+            let start = ProcessInfo.processInfo.systemUptime
             let page = try await query.page(input)
             measured((ProcessInfo.processInfo.systemUptime - start) * 1000)
             guard version == generation else { return }
@@ -334,14 +393,18 @@ import Observation
         fetching.removeAll()
         wanted = []
     }
+}
 
+extension PhotoWindow {
     public func refresh(sinceLayoutBelow seq: Int64) async {
         pendingSeq = max(pendingSeq, seq)
         guard !loading, let since = layout?.seq, since < seq else { return }
         let version = generation
         let visiblePages = visible.flatMap { row in (0 ..< width).compactMap { page(at: row, column: $0) } }
         // Pages that finish loading during the query were not in its input.
-        let keys = Set(visiblePages.filter { pages[$0] != nil })
+        // Two cached pages fit the delta contract (2 × 256 IDs). Include
+        // the speculative neighbour so a badge edit need not refetch it.
+        let keys = pages.count <= 2 ? Set(pages.keys) : Set(visiblePages.filter { pages[$0] != nil })
         let ids = keys.flatMap { pages[$0]?.map(\.id) ?? [] }
         guard ids.count <= 512 else { await reload()
             return
@@ -378,11 +441,27 @@ import Observation
             guard keys.contains(key), let old = pages[key] else { remove(key)
                 continue
             }
-            let patched = old.map { updates[$0.id] ?? $0 }
-            remove(key)
-            pages[key] = patched
+            var patched = old
+            var changed = false
+            for (index, tile) in old.enumerated() {
+                guard let update = updates[tile.id] else { continue }
+                let previous = tile.preview
+                let next = update.preview
+                if previous.key != next.key || previous.revision != next.revision || previous.cacheId != next.cacheId {
+                    release(Page(band: key.band, offset: key.offset + index / 32 * 32))
+                }
+                patched[index] = update
+                changed = true
+            }
+            if changed {
+                pages[key] = patched
+            }
         }
-        layout?.seq = change.seq
+        if var current = layout {
+            current.counts = change.counts ?? current.counts
+            current.seq = change.seq
+            layout = current
+        }
         rowsApplied += 1
         schedule()
     }

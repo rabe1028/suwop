@@ -41,10 +41,19 @@ impl WindowDelta {
                 .into_iter()
                 .filter(|id| !tiles.iter().any(|t| t.id == *id))
                 .collect();
+            // A favorite can change outside the visible page. Publish the
+            // aggregate from the same authorized snapshot as the badges.
+            let counts = if sets.iter().any(|s| s.flags_changed != 0) {
+                let browse = super::gallery::browse(tx, session, &self.spec, self.grouping)?;
+                Some(browse.counts()?.into())
+            } else {
+                None
+            };
             Ok(Rows {
                 seq,
                 tiles,
                 removed,
+                counts,
             })
         })
     }

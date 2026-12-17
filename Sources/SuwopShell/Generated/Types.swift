@@ -5646,18 +5646,21 @@ public struct WindowDeltaReplyUnchangedData: Codable, Sendable {
 }
 
 public struct WindowDeltaReplyRowsData: Codable, Sendable {
+    public var counts: LibraryCounts?
     public var removed: [Int64]
     public var seq: Int64
     public var tiles: [PhotoTile]
-    public init(removed: [Int64] = [], seq: Int64, tiles: [PhotoTile] = []) {
+    public init(counts: LibraryCounts? = nil, removed: [Int64] = [], seq: Int64, tiles: [PhotoTile] = []) {
+        self.counts = counts
         self.removed = removed
         self.seq = seq
         self.tiles = tiles
     }
-    private enum CodingKeys: String, CodingKey { case removed, seq, tiles }
+    private enum CodingKeys: String, CodingKey { case counts, removed, seq, tiles }
     public init(from decoder: any Decoder) throws {
-        try requireSchemaKeys(decoder, allowed: ["removed", "seq", "tiles"])
+        try requireSchemaKeys(decoder, allowed: ["counts", "removed", "seq", "tiles"])
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        counts = try values.decodeIfPresent(LibraryCounts.self, forKey: .counts)
         removed = try values.decode([Int64].self, forKey: .removed)
         seq = try values.decode(Int64.self, forKey: .seq)
         tiles = try values.decode([PhotoTile].self, forKey: .tiles)

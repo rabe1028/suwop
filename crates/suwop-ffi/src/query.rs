@@ -71,7 +71,7 @@ impl Reader {
         // A long scan batch can be preparing writes while WAL still exposes
         // the last published gallery. Only use that exact immutable pair. If
         // a commit arrived first, release the reader lease before waiting.
-        if matches!(kind, 1..=3) && !self.publication.is_poisoned() {
+        if matches!(kind, 1..=3 | 29) && !self.publication.is_poisoned() {
             let result = self.catalog.snapshot(|tx, seq| {
                 let published = self.session.read().map_err(|_| StoreError::Storage)?;
                 if published.seq != seq.0 {
@@ -95,9 +95,9 @@ impl Reader {
             .grants
             .clone();
         if kind == 6 {
-            return encode(
-                &serde_json::from_slice::<WindowDelta>(input)?.read(&self.catalog, &session)?,
-            );
+            let delta =
+                serde_json::from_slice::<WindowDelta>(input)?.read(&self.catalog, &session)?;
+            return encode_delta(&delta);
         }
         self.catalog.snapshot(|tx, seq| {
             // WAL permits long queries to overlap subsequent updates.
@@ -109,7 +109,7 @@ impl Reader {
             }
 
             match kind {
-                1..=3 => Self::gallery(kind, input, tx, &session, seq.0),
+                1..=3 | 29 => Self::gallery(kind, input, tx, &session, seq.0),
                 4 => read!(PhotoTiles),
                 5 => read!(PositionOf),
                 7 => read!(PhotoDetail),
@@ -156,8 +156,21 @@ impl Reader {
             1 => encode(&serde_json::from_slice::<GalleryLayout>(input)?.read(tx, session, seq)?),
             2 => encode(&serde_json::from_slice::<DateSections>(input)?.read(tx, session, seq)?),
             3 => encode(&serde_json::from_slice::<GalleryPage>(input)?.read(tx, session, seq)?),
+            29 => {
+                encode(&serde_json::from_slice::<DateSections>(input)?.opening(tx, session, seq)?)
+            }
             _ => Err(StoreError::Invalid),
         }
+    }
+}
+// Two resident pages may have 512 selected rows. If they no longer fit
+// one response, invalidate the layout instead of returning a partial patch
+// or leaving stale badges on screen.
+fn encode_delta(delta: &suwop_core::query::WindowDeltaReply) -> Result<Vec<u8>, StoreError> {
+    use suwop_core::query::WindowDeltaReply::{Layout, Rows};
+    match (encode(delta), delta) {
+        (Err(StoreError::Invalid), Rows { seq, .. }) => encode(&Layout { seq: *seq }),
+        (result, _) => result,
     }
 }
 fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, StoreError> {
@@ -240,7 +253,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(28))
+            .entry(1000 + kind.min(29))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -373,6 +386,23 @@ pub fn performance(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn oversized_delta_invalidates_without_truncating_badges()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use suwop_core::query::WindowDeltaReply::{Layout, Rows};
+        let delta = Rows {
+            seq: 42,
+            tiles: vec![],
+            counts: None,
+            removed: vec![i64::MAX; crate::input_limits::QUERY_RESPONSE / 16],
+        };
+        assert_eq!(
+            super::encode_delta(&delta)?,
+            super::encode(&Layout { seq: 42 })?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn response_budget_preserves_the_last_delivered_cursor()
     -> Result<(), Box<dyn std::error::Error>> {
         use suwop_core::{
@@ -471,8 +501,8 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(29), 0);
-        for kind in 1..=28 {
+        assert_eq!(crate::input_limits::query_bytes(30), 0);
+        for kind in 1..=29 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));
@@ -597,6 +627,20 @@ mod gallery_tests {
             let value: serde_json::Value = serde_json::from_slice(&bytes)?;
             assert_eq!(value["value"]["total"], count);
             sizes.push(bytes.len());
+            let opening = serde_json::to_vec(&DateSections {
+                spec: BrowserOptions::default(),
+                grouping: Grouping::All,
+                after: None,
+                limit: 16,
+            })?;
+            let head: serde_json::Value = serde_json::from_slice(&reader.read(29, &opening)?)?;
+            let full: serde_json::Value = serde_json::from_slice(&reader.read(2, &opening)?)?;
+            let short = &head["value"]["sections"][0];
+            let normal = &full["value"]["sections"][0];
+            assert_eq!(short["count"], count);
+            assert_eq!(short["start"], normal["start"]);
+            assert!(short["anchors"].as_array().is_none_or(Vec::is_empty));
+            assert!(normal["anchors"].as_array().is_some_and(|a| !a.is_empty()));
             let since = catalog.seq().0;
             performance(id, 248, "1")?;
             let delta = WindowDelta {
@@ -677,6 +721,21 @@ mod gallery_tests {
         assert!(
             matches!(request.read(&catalog,&session())?,WindowDeltaReply::Rows{tiles,..} if tiles.len()==1 && (tiles[0].badges&1!=0)==batch[0].is_favorite)
         );
+        let mut outside = request.clone();
+        outside.visible.clear();
+        let reply = outside.read(&catalog, &session())?;
+        let expected = catalog.snapshot(|tx, seq| {
+            GalleryLayout {
+                spec: BrowserOptions::default(),
+                grouping: Grouping::All,
+            }
+            .read(tx, &session(), seq.0)
+        })?;
+        assert!(matches!(
+            reply,
+            WindowDeltaReply::Rows { counts: Some(counts), tiles, .. }
+            if tiles.is_empty() && counts.favorites == expected.counts.favorites
+        ));
         request.spec.filter = PhotoFilter::Favorites;
         assert!(matches!(
             request.read(&catalog, &session())?,

@@ -18,6 +18,17 @@ impl Grouping {
         day.and_then(|d| d.checked_div(self.divisor()))
     }
 }
+impl From<[u32; 5]> for LibraryCounts {
+    fn from([total, favorites, videos, live, raw]: [u32; 5]) -> Self {
+        Self {
+            total,
+            favorites,
+            videos,
+            live,
+            raw,
+        }
+    }
+}
 impl GalleryLayout {
     pub fn read(
         &self,
@@ -26,14 +37,8 @@ impl GalleryLayout {
         seq: u64,
     ) -> Result<WindowLayout> {
         let b = browse(tx, session, &self.spec, self.grouping)?;
-        let [total, favorites, videos, live, raw] = b.counts()?;
-        let counts = LibraryCounts {
-            total,
-            favorites,
-            videos,
-            live,
-            raw,
-        };
+        let counts = LibraryCounts::from(b.counts()?);
+        let total = counts.total;
         if b.whole_timeline() {
             return Ok(WindowLayout {
                 seq,
@@ -62,6 +67,43 @@ impl GalleryLayout {
     }
 }
 impl DateSections {
+    /// First viewport only. The unfiltered timeline already knows its
+    /// population. Defer the O(N) walk for distant seeks until a later
+    /// page or viewer return actually needs a second anchor.
+    pub fn opening(
+        &self,
+        tx: &ReadTx<'_>,
+        session: &SessionSnapshot,
+        seq: u64,
+    ) -> Result<SectionPage> {
+        if !(1..=256).contains(&self.limit) || self.after.is_some() {
+            return Err(StoreError::Invalid);
+        }
+        let b = browse(tx, session, &self.spec, self.grouping)?;
+        if !b.whole_timeline() {
+            return self.read(tx, session, seq);
+        }
+        let count = b.counts()?[0];
+        let mut sections = vec![];
+        b.visit(None, true, |_, start| {
+            sections.push(DateSection {
+                key: None,
+                count,
+                start: start.into(),
+                anchors: vec![],
+            });
+            false
+        })?;
+        if sections.is_empty() != (count == 0) {
+            return Err(StoreError::Storage);
+        }
+        Ok(SectionPage {
+            seq,
+            sections,
+            next: None,
+        })
+    }
+
     pub fn read(
         &self,
         tx: &ReadTx<'_>,
