@@ -12,6 +12,9 @@ struct GalleryView: View {
     @State private var showOrganization = false
     @State private var showImmichArchive = false
     @State private var tab = 0
+    #if os(macOS)
+        @State private var opening = GalleryOpening.waiting
+    #endif
     @State private var filter: PhotoFilter = .all
     @State private var destination: GalleryDestinationKey?
     @State private var originalMatch: OriginalMatchFilter?
@@ -47,6 +50,38 @@ struct GalleryView: View {
     #endif
 
     var body: some View {
+        #if os(macOS)
+            let phase = opening.next(model)
+            Group {
+                if phase == .waiting {
+                    ProgressView()
+                } else {
+                    gallery
+                }
+            }
+            .onChange(of: phase, initial: true) { _, value in opening = value }
+            .task {
+                // Keep Stop and settings reachable even if a provider stalls.
+                guard phase != .ready else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if !Task.isCancelled, opening != .ready {
+                    opening = .ready
+                }
+            }
+        #else
+            gallery
+        #endif
+    }
+
+    private var showMenus: Bool {
+        #if os(macOS)
+            opening.next(model) == .ready
+        #else
+            true
+        #endif
+    }
+
+    private var gallery: some View {
         presentedGallery
             .onChange(of: contentSearchVisible, initial: true) { _, visible in
                 model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: visible)
@@ -72,8 +107,11 @@ struct GalleryView: View {
     private var browsingTabs: some View {
         TabView(selection: $tab) {
             library.tabItem { Label("ライブラリ", systemImage: "photo.on.rectangle") }.tag(0)
-            collections.tabItem { Label("コレクション", systemImage: "square.stack") }.tag(1)
-            searchContent.tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
+            GalleryTab(selected: tab == 1) {
+                GalleryModelContent(model: model) { collections }
+            }.tabItem { Label("コレクション", systemImage: "square.stack") }.tag(1)
+            GalleryTab(selected: tab == 2) { searchContent }
+                .tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
         }
         .onChange(of: timeline) { _, value in model.openGallery(value) }
         .onChange(of: query) { _, _ in updateBrowse() }
@@ -96,7 +134,32 @@ struct GalleryView: View {
     }
 
     private var librarySheets: some View {
-        browsingTabs
+        GalleryTabs(
+            state: .init(
+                sceneID: sceneID,
+                model: ObjectIdentifier(model),
+                window: model.gallery.map(ObjectIdentifier.init),
+                search: model.semanticSearch.map(ObjectIdentifier.init),
+                destinations: model.galleryStorageChoices,
+                pending: model.pendingAppleCount,
+                loadingEmpty: model.browser?.total == 0 && model.isBusy,
+                tab: tab,
+                showMenus: showMenus,
+                empty: model.browser?.total == 0,
+                noMatches: model.gallery?.layout?.total == 0,
+                contentSearch: contentSearch,
+                creatingAlbum: creatingAlbum,
+                showOrganization: showOrganization,
+                selecting: selecting,
+                filter: filter,
+                destination: destination,
+                originalMatch: originalMatch,
+                sort: sort,
+                query: query,
+                density: density,
+                timeline: timeline
+            )
+        ) { browsingTabs }.equatable()
             .sheet(isPresented: $model.showSettings) { ConnectionView(model: model) }
             .sheet(isPresented: $model.showTransfers) { TransfersView(model: model) }
             .sheet(isPresented: $model.showAppleTrash) { AppleTrashView(model: model) }
@@ -225,7 +288,11 @@ struct GalleryView: View {
                         .accessibilityIdentifier("photoSearch")
                 }
                 if !(model.browser?.total == 0) {
-                    controls
+                    if showMenus {
+                        controls
+                    } else {
+                        Color.clear.frame(height: 38)
+                    }
                 }
                 if model.browser?.total == 0, !model.isBusy {
                     emptyLibrary
@@ -250,25 +317,31 @@ struct GalleryView: View {
                         ProgressView()
                     }
                 }
-                footer
+                if showMenus || selecting {
+                    footer
+                } else {
+                    Text(model.galleryPhotoCount ?? "").font(.caption).foregroundStyle(.secondary).padding(10)
+                }
             }
             .navigationTitle(tab == 2 ? "検索" : filter == .all ? "ライブラリ" : filter.title)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if selecting {
+                if selecting, showMenus {
+                    ToolbarItem(placement: .cancellationAction) {
                         Button("すべて選択") {
                             model.selectAll()
                         }.disabled(model.gallery?.layout?.total == 0)
                     }
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button(selecting ? "キャンセル" : "選択") {
-                        selecting.toggle()
-                        if !selecting {
-                            model.clearGallerySelection()
-                        }
-                    }.accessibilityIdentifier("selectPhotos").disabled((model.browser?.total == 0))
-                    optionsMenu
+                if showMenus {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button(selecting ? "キャンセル" : "選択") {
+                            selecting.toggle()
+                            if !selecting {
+                                model.clearGallerySelection()
+                            }
+                        }.accessibilityIdentifier("selectPhotos").disabled((model.browser?.total == 0))
+                        optionsMenu
+                    }
                 }
             }
         }
@@ -289,8 +362,10 @@ struct GalleryView: View {
             }
         }
     }
+}
 
-    private var controls: some View {
+private extension GalleryView {
+    var controls: some View {
         HStack {
             Menu {
                 Menu("保存先") {
@@ -323,7 +398,7 @@ struct GalleryView: View {
         }.font(.subheadline).padding(.horizontal).padding(.bottom, 10)
     }
 
-    private var optionsMenu: some View {
+    var optionsMenu: some View {
         Menu {
             Picker("並べ替え", selection: $sort) {
                 ForEach(PhotoSort.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -335,16 +410,21 @@ struct GalleryView: View {
             }
             Divider()
             Button("ファイルを取り込む…", systemImage: "square.and.arrow.down") { showImport = true }
-                .disabled(model.isBusy)
+                .modifier(DisabledWhileBusy(model: model))
             Button("一覧を更新", systemImage: "arrow.clockwise") { model.refresh(requestPermission: true) }
-                .disabled(model.isBusy)
+                .modifier(DisabledWhileBusy(model: model))
             Button("未照合の原本を照合（\(model.pendingAppleCount) 件）") { confirmIndex = true }
-                .disabled(model.pendingAppleCount == 0 || model.isBusy)
+                .disabled(model.pendingAppleCount == 0).modifier(DisabledWhileBusy(model: model))
             Button("転送履歴・移動確認", systemImage: "arrow.left.arrow.right") { model.showTransfers = true }
             recordsMenu
-            Button("接続設定", systemImage: "gearshape") { model.showSettings = true }.disabled(model.isBusy)
+            Button("接続設定", systemImage: "gearshape") { model.showSettings = true }
+                .modifier(DisabledWhileBusy(model: model))
         } label: { Label("表示と操作", systemImage: "ellipsis.circle") }
             .accessibilityIdentifier("galleryOptions")
+        #if os(macOS)
+            // Preserve the toolbar hit area without resolving the automatic menu style on first display.
+            .menuStyle(.button)
+        #endif
     }
 }
 
@@ -361,7 +441,7 @@ extension GalleryView {
     }
 
     private var footer: some View {
-        VStack(spacing: 4) {
+        GalleryFooter(model: model) {
             if selecting {
                 HStack {
                     Text("\(model.selection.photos) 件を選択").font(.subheadline)
@@ -403,18 +483,9 @@ extension GalleryView {
             } else if !(model.browser?.total == 0), let count = model.galleryPhotoCount {
                 Text(count).font(.caption).foregroundStyle(.secondary)
             }
-            if model.isBusy {
-                HStack { ProgressView().controlSize(.small)
-                    LibraryProgressText(progress: model.progress, fallback: model.view?.status ?? "")
-                        .font(.caption).lineLimit(2)
-                    Button("停止") { model.stop() }
-                }
-            }
-        }.padding(10)
+        }
     }
-}
 
-extension GalleryView {
     private func updateBrowse() {
         model.browse(BrowserOptions(
             destination: activeDestination,
@@ -447,9 +518,7 @@ private extension GalleryView {
         }
         return originalMatch?.title ?? "絞り込み"
     }
-}
 
-private extension GalleryView {
     var collections: some View {
         NavigationStack {
             List {
@@ -471,7 +540,7 @@ private extension GalleryView {
                         model.showAppleVisibility = true
                     }.accessibilityIdentifier("appleVisibilityCollectionHistory")
                     Button("Immich の最近削除した項目", systemImage: "trash") { model.showTrash = true }
-                        .disabled(model.isBusy)
+                        .modifier(DisabledWhileBusy(model: model))
                 }
             }.navigationTitle("コレクション")
                 .navigationDestination(isPresented: $showOrganization) {
@@ -496,7 +565,7 @@ private extension GalleryView {
         Menu("記録と案内", systemImage: "clock.arrow.circlepath") {
             Button("取り込み・複製の記録", systemImage: "clock") { showImportHistory = true }
             Button("Apple Photos の削除と復元案内", systemImage: "trash") { model.showAppleTrash = true }
-                .disabled(model.isBusy)
+                .modifier(DisabledWhileBusy(model: model))
             Button("Apple Photos の非表示変更と再表示案内", systemImage: "eye.slash") {
                 model.showAppleVisibility = true
             }.accessibilityIdentifier("appleVisibilityHistory")
@@ -509,7 +578,7 @@ private extension GalleryView {
             Button("Immich のロック写真", systemImage: "lock.rectangle") { showImmichLocked = true }
                 .accessibilityIdentifier("immichLockedPhotosHistory")
             Button("Immich の最近削除した項目", systemImage: "trash") { model.showTrash = true }
-                .disabled(model.isBusy)
+                .modifier(DisabledWhileBusy(model: model))
             Button("編集のコピーと貼り付け結果", systemImage: "doc.on.clipboard") { model.showEditPasteRecords = true }
         }.accessibilityIdentifier("recordsMenu")
     }
@@ -527,15 +596,5 @@ private extension GalleryView {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
             }
         }.foregroundStyle(.primary)
-    }
-}
-
-private extension OriginalMatchFilter {
-    var title: String {
-        switch self {
-        case .matchingCopies: "複数の保存先で一致"
-        case .noMatch: "照合済み・一致なし"
-        case .needsReview: "照合未完了"
-        }
     }
 }

@@ -23,7 +23,7 @@ struct Writer {
     #[cfg(any(test, feature = "test-support"))]
     unknown: Option<crate::fixture::UnknownCommit>,
 }
-pub(crate) type ScopeCache = Arc<std::sync::OnceLock<Vec<crate::browse::ScopeRow>>>;
+pub(crate) type ScopeCache = Arc<Mutex<Option<Vec<crate::browse::ScopeRow>>>>;
 
 #[derive(Default, Debug)]
 struct Publication {

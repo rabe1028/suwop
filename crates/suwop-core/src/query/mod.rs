@@ -190,6 +190,8 @@ pub enum WindowDeltaReply {
         seq: u64,
         tiles: Vec<PhotoTile>,
         removed: Vec<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        counts: Option<LibraryCounts>,
     },
     Layout {
         seq: u64,

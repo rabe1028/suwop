@@ -3,6 +3,10 @@ import Photos
 import SuwopShell
 import SwiftUI
 
+@Observable @MainActor final class GalleryNavigation {
+    var returnCursor: Cursor?
+}
+
 @MainActor final class LibraryModel: ObservableObject {
     @Published private(set) var view: ShellView?
     let progress = LibraryProgress()
@@ -18,7 +22,7 @@ import SwiftUI
     var historyRequests: [HistoryFamily: UUID] = [:]
     var trashRequest: UUID?
     @Published var detail: SuwopShell.PhotoInfo?
-    @Published var galleryReturn: Cursor?
+    let galleryNavigation = GalleryNavigation()
     var registry = WindowRegistry()
     var refreshReads: Task<Void, Never>?
     var galleryRequest: GalleryLayout?

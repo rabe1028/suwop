@@ -6,8 +6,15 @@ public protocol WindowReading: Sendable {
     func position(_ request: PositionOf) async throws -> PhotoPosition
     func layout(_ request: GalleryLayout) async throws -> WindowLayout
     func sections(_ request: DateSections) async throws -> SectionPage
+    func openingSections(_ request: DateSections) async throws -> SectionPage
     func page(_ request: GalleryPage) async throws -> TilePage
     func delta(_ request: WindowDelta) async throws -> WindowDeltaReply
+}
+
+public extension WindowReading {
+    func openingSections(_ request: DateSections) async throws -> SectionPage {
+        try await sections(request)
+    }
 }
 
 public final class LibraryQuery: WindowReading {
@@ -77,6 +84,10 @@ public final class LibraryQuery: WindowReading {
 
     public func sections(_ request: DateSections) async throws -> SectionPage {
         try await read(2, request)
+    }
+
+    public func openingSections(_ request: DateSections) async throws -> SectionPage {
+        try await read(29, request)
     }
 
     public func page(_ request: GalleryPage) async throws -> TilePage {

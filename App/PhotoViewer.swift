@@ -178,7 +178,7 @@ extension PhotoViewer {
             }
             .onDisappear {
                 if collection == nil, !organizationReview {
-                    model.galleryReturn = seek
+                    model.galleryNavigation.returnCursor = seek
                 }
             }
             .sheet(isPresented: $showInfo) {

@@ -2,13 +2,15 @@ import SuwopShell
 import SwiftUI
 
 @main @MainActor struct SuwopApp: App {
-    @StateObject private var model: LibraryModel
+    /// Own one model without invalidating the WindowGroup (and its
+    /// AppKit menus) on each published snapshot. Views observe their inputs.
+    @State private var model: LibraryModel
 
     init() {
         // Created here rather than lazily so a launch for background analysis, which has no
         // scene, still owns the library.
         let model = LibraryModel()
-        _model = StateObject(wrappedValue: model)
+        _model = State(initialValue: model)
         #if os(iOS)
             BackgroundAnalysis.register(library: model)
         #endif
@@ -22,7 +24,7 @@ import SwiftUI
 }
 
 private struct LibrarySceneRoot: View {
-    @ObservedObject var model: LibraryModel
+    let model: LibraryModel
     @Environment(\.scenePhase) private var phase
     @State private var wasBackgrounded = false
     @State private var sceneID = UUID().uuidString
@@ -42,11 +44,9 @@ private struct LibrarySceneRoot: View {
                 model.semanticSearch?.scene(id: sceneID, active: phase == .active)
                 registerRuntimeScene()
             }
-            .onChange(of: model.runtimeSceneEpoch) { _, _ in registerRuntimeScene() }
-            .onChange(of: model.semanticSearch != nil) { _, ready in
-                if ready {
-                    model.semanticSearch?.scene(id: sceneID, active: phase == .active)
-                }
+            .onReceive(model.$runtimeSceneEpoch.dropFirst()) { _ in registerRuntimeScene() }
+            .onReceive(model.$semanticSearch.dropFirst()) { search in
+                search?.scene(id: sceneID, active: phase == .active)
             }
             .onDisappear {
                 model.semanticSearch?.scene(id: sceneID, active: false)

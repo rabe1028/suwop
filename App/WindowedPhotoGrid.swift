@@ -125,7 +125,7 @@
     }
 
     struct WindowedPhotoGrid: View {
-        @ObservedObject var model: LibraryModel
+        let model: LibraryModel
         let window: PhotoWindow
         var density = 3
         let selecting: Bool
@@ -166,11 +166,13 @@
                         window.approach(row)
                     }
                     .onChange(of: count, initial: true) { _, count in window.resize(count) }
-                    .onChange(of: model.galleryReturn?.id) { _, _ in
-                        guard window === model.gallery, let cursor = model.galleryReturn else { return }
+                    .onChange(of: model.galleryNavigation.returnCursor?.id) { _, _ in
+                        guard window === model.gallery,
+                              let cursor = model.galleryNavigation.returnCursor else { return }
                         Task {
                             let row = await window.row(for: cursor)
-                            guard window === model.gallery, model.galleryReturn?.id == cursor.id else { return }
+                            guard window === model.gallery,
+                                  model.galleryNavigation.returnCursor?.id == cursor.id else { return }
                             if let row {
                                 if window.grouping == .all {
                                     let top = CGFloat(row - 1) * (edge + 2)
@@ -179,7 +181,7 @@
                                     reader.scrollTo(row, anchor: .center)
                                 }
                             }
-                            model.galleryReturn = nil
+                            model.galleryNavigation.returnCursor = nil
                         }
                     }
                     #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
@@ -212,8 +214,8 @@
                     .overlay {
                         if let failure = window.failure {
                             Text(failure)
-                        } else if window.layout?.total == 0, !model.isBusy {
-                            ContentUnavailableView("写真が見つかりません", systemImage: "magnifyingglass")
+                        } else if window.layout?.total == 0 {
+                            GalleryEmptyResults(model: model)
                         }
                     }
                 }
@@ -290,7 +292,7 @@
                                             systemImage: favorite ? "heart.slash" : "heart"
                                         ) {
                                             Task { await model.toggleFavorite(tile) }
-                                        }.disabled(model.isBusy)
+                                        }.modifier(DisabledWhileBusy(model: model))
                                         if !selecting {
                                             Button(
                                                 "写真を表示",
@@ -314,6 +316,16 @@
             case .years: return date.formatted(.dateTime.year())
             case .months: return date.formatted(.dateTime.year().month())
             default: return date.formatted(date: .long, time: .omitted)
+            }
+        }
+    }
+
+    private struct GalleryEmptyResults: View {
+        @ObservedObject var model: LibraryModel
+
+        var body: some View {
+            if !model.isBusy {
+                ContentUnavailableView("写真が見つかりません", systemImage: "magnifyingglass")
             }
         }
     }
