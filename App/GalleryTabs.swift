@@ -16,7 +16,6 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let pending: Int64
         let loadingEmpty: Bool
         let tab: Int
-        let showMenus: Bool
         let empty: Bool
         let noMatches: Bool
         let contentSearch: Bool
@@ -95,21 +94,118 @@ struct GalleryFooter<Content: View>: View {
 }
 
 #if os(macOS)
-    /// Keep these steps monotonic. Never unmount a scene for a later refresh.
-    enum GalleryOpening {
-        case waiting, grid, ready
+    struct GalleryRasterReady: PreferenceKey {
+        static let defaultValue = false
 
-        @MainActor func next(_ model: LibraryModel) -> Self {
-            // An idle turn between initialize and the first refresh is
-            // not the end of startup. Never flash an empty, still gated library.
-            let waitingForGrant = model.appleAuthorization == .authorized && model.libraryInfo?.appleAccess != .full
-            let terminal = model.settled && !model.isBusy && !waitingForGrant
-            let interactive = model.view?.appleScanActive == true || model.libraryInfo?.appleAccess == .full
-            let failed = model.errorMessage != nil || model.runtimeRecovery != .idle
-            if self == .ready || terminal || interactive || failed {
-                return .ready
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            value = value || nextValue()
+        }
+    }
+
+    /// Render the first viewport from the live, authorized window before
+    /// AppKit builds the tabs and menus. Never hold an image or page snapshot
+    /// across an access change. Keep the grid mounted after the handoff.
+    struct OpeningGallery<Content: View>: View {
+        @ObservedObject var model: LibraryModel
+        let density: Int
+        @ViewBuilder let content: () -> Content
+        @State private var mounting = false
+        @State private var ready = false
+
+        init(model: LibraryModel, density: Int, @ViewBuilder content: @escaping () -> Content) {
+            self.model = model
+            self.density = density
+            self.content = content
+            // A second window must not redirect the first window's viewport.
+            _ready = State(initialValue: model.gallery != nil)
+        }
+
+        private var bypass: Bool {
+            if model.errorMessage != nil || model.runtimeRecovery != .idle || model.view?.appleScanActive == true {
+                return true
             }
-            return self == .grid || (model.gallery?.layout?.total ?? 0) > 0 ? .grid : .waiting
+            let awaitingGrant = model.appleAuthorization == .authorized && model.libraryInfo?.appleAccess != .full
+            if let gallery = model.gallery, gallery.grouping != .all || gallery.failure != nil {
+                return true
+            }
+            return !awaitingGrant && model.settled && !model.isBusy && model.browser?.total == 0
+        }
+
+        var body: some View {
+            ZStack {
+                if mounting || ready {
+                    content()
+                        .onPreferenceChange(GalleryRasterReady.self) { rendered in
+                            if rendered {
+                                ready = true
+                            }
+                        }
+                }
+                if !ready {
+                    if let window = model.gallery, window.grouping == .all {
+                        firstRows(window)
+                            .id(ObjectIdentifier(window))
+                            .clipped().padding(.top, 38).padding(.bottom, 36)
+                            .background(.background)
+                            .accessibilityHidden(true)
+                            .onPreferenceChange(GalleryRasterReady.self) { rendered in
+                                if rendered {
+                                    mounting = true
+                                }
+                            }
+                    }
+                    if model.gallery?.visibleTile == nil {
+                        ProgressView()
+                    }
+                }
+            }
+            .onChange(of: ready || bypass, initial: true) { _, skip in
+                if skip {
+                    ready = true
+                }
+            }
+            .task {
+                // A failed thumbnail or slow provider cannot strand the user
+                // without Stop or settings.
+                guard !ready else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if !Task.isCancelled {
+                    ready = true
+                }
+            }
+        }
+
+        private func firstRows(_ window: PhotoWindow) -> some View {
+            GeometryReader { geometry in
+                let metrics = PhotoGridMetrics(width: geometry.size.width, density: density)
+                let columns = metrics.columns
+                let edge = metrics.edge
+                let total = Int(window.layout?.total ?? 0)
+                let rows = min(1 + Int(geometry.size.height / (edge + 2)), (total + columns - 1) / columns)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(0 ..< rows, id: \.self) { row in
+                        HStack(spacing: 2) {
+                            ForEach(0 ..< columns, id: \.self) { column in
+                                let offset = row * columns + column
+                                if let tile = window.tile(
+                                    row: offset / window.width + 1,
+                                    column: offset % window.width
+                                ) {
+                                    TileImage(photo: tile, model: model, selected: tile.selected, selecting: false)
+                                        .frame(width: edge, height: edge)
+                                }
+                            }
+                        }
+                    }
+                }
+                .onAppear {
+                    // The regular grid owns the viewport as soon as it mounts.
+                    // Never resize a shared window for the opening surface.
+                    if !mounting, window.visibleTile == nil {
+                        window.show([1])
+                    }
+                }
+            }
         }
     }
 #endif
