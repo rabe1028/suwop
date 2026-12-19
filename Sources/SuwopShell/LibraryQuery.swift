@@ -1,5 +1,6 @@
 import CSuwop
 import Foundation
+import os
 
 public protocol WindowReading: Sendable {
     func sectionHint(_ request: PositionOf) async throws -> SectionHint
@@ -19,8 +20,7 @@ public extension WindowReading {
 
 public final class LibraryQuery: WindowReading {
     let handle: UInt64
-    private let queue = OperationQueue()
-    private let workers = DispatchQueue(label: "jp.rabe1028.suwop.query", qos: .userInitiated, attributes: .concurrent)
+    private let reads = LibraryReadQueue()
 
     private let ownsHandle: Bool
 
@@ -32,9 +32,6 @@ public final class LibraryQuery: WindowReading {
         self.ownsHandle = ownsHandle
         handle = root.path.withCString { suwop_open($0) }
         guard handle != 0 else { throw SuwopError("写真一覧を開けません。") }
-        queue.maxConcurrentOperationCount = 3
-        queue.underlyingQueue = workers
-        queue.qualityOfService = .userInitiated
     }
 
     deinit {
@@ -48,9 +45,12 @@ public final class LibraryQuery: WindowReading {
         let catalogSeq: Int64?
     }
 
-    private func submit<Value: Sendable>(_ work: @escaping @Sendable (UInt64) throws -> Value) async throws -> Value {
+    private func submit<Value: Sendable>(
+        summary: Bool = false,
+        _ work: @escaping @Sendable (UInt64) throws -> Value
+    ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            queue.addOperation { [self] in
+            reads.enqueue(summary: summary) { [self] in
                 continuation.resume(with: Result { try work(handle) })
             }
         }
@@ -179,7 +179,7 @@ public final class LibraryQuery: WindowReading {
     }
 
     public func librarySummary() async throws -> LibraryInfo {
-        try await read(22, [String: String]())
+        try await submit(summary: true) { [self] _ in try readNow(22, [String: String]()) }
     }
 
     public func assetRecord(_ request: AssetRecord) async throws -> AssetReply {
@@ -212,5 +212,37 @@ public final class LibraryQuery: WindowReading {
             guard reply.value == true, let seq = reply.catalogSeq else { throw SuwopError("測定に失敗しました。") }
             return seq
         }
+    }
+}
+
+/// The catalog serializes cold scope counts. Let subsequent summaries wait
+/// outside the three reader slots, so a gallery page can still run. Each
+/// summary reads its own snapshot, including the current access grant.
+final class LibraryReadQueue: Sendable {
+    private struct Tail: Sendable {
+        weak var summary: Operation?
+    }
+
+    private let tail = OSAllocatedUnfairLock(initialState: Tail())
+    private let queue = OperationQueue()
+    private let workers = DispatchQueue(label: "jp.rabe1028.suwop.query", qos: .userInitiated, attributes: .concurrent)
+
+    init() {
+        queue.maxConcurrentOperationCount = 3
+        queue.underlyingQueue = workers
+        queue.qualityOfService = .userInitiated
+    }
+
+    func enqueue(summary: Bool, _ work: @escaping @Sendable () -> Void) {
+        let operation = BlockOperation(block: work)
+        if summary {
+            tail.withLock { previous in
+                if let last = previous.summary, !last.isFinished {
+                    operation.addDependency(last)
+                }
+                previous.summary = operation
+            }
+        }
+        queue.addOperation(operation)
     }
 }
