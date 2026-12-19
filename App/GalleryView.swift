@@ -12,9 +12,6 @@ struct GalleryView: View {
     @State private var showOrganization = false
     @State private var showImmichArchive = false
     @State private var tab = 0
-    #if os(macOS)
-        @State private var opening = GalleryOpening.waiting
-    #endif
     @State private var filter: PhotoFilter = .all
     @State private var destination: GalleryDestinationKey?
     @State private var originalMatch: OriginalMatchFilter?
@@ -51,33 +48,9 @@ struct GalleryView: View {
 
     var body: some View {
         #if os(macOS)
-            let phase = opening.next(model)
-            Group {
-                if phase == .waiting {
-                    ProgressView()
-                } else {
-                    gallery
-                }
-            }
-            .onChange(of: phase, initial: true) { _, value in opening = value }
-            .task {
-                // Keep Stop and settings reachable even if a provider stalls.
-                guard phase != .ready else { return }
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                if !Task.isCancelled, opening != .ready {
-                    opening = .ready
-                }
-            }
+            OpeningGallery(model: model, density: density) { gallery }
         #else
             gallery
-        #endif
-    }
-
-    private var showMenus: Bool {
-        #if os(macOS)
-            opening.next(model) == .ready
-        #else
-            true
         #endif
     }
 
@@ -144,7 +117,6 @@ struct GalleryView: View {
                 pending: model.pendingAppleCount,
                 loadingEmpty: model.browser?.total == 0 && model.isBusy,
                 tab: tab,
-                showMenus: showMenus,
                 empty: model.browser?.total == 0,
                 noMatches: model.gallery?.layout?.total == 0,
                 contentSearch: contentSearch,
@@ -288,11 +260,7 @@ struct GalleryView: View {
                         .accessibilityIdentifier("photoSearch")
                 }
                 if !(model.browser?.total == 0) {
-                    if showMenus {
-                        controls
-                    } else {
-                        Color.clear.frame(height: 38)
-                    }
+                    controls
                 }
                 if model.browser?.total == 0, !model.isBusy {
                     emptyLibrary
@@ -317,31 +285,25 @@ struct GalleryView: View {
                         ProgressView()
                     }
                 }
-                if showMenus || selecting {
-                    footer
-                } else {
-                    Text(model.galleryPhotoCount ?? "").font(.caption).foregroundStyle(.secondary).padding(10)
-                }
+                footer
             }
             .navigationTitle(tab == 2 ? "検索" : filter == .all ? "ライブラリ" : filter.title)
             .toolbar {
-                if selecting, showMenus {
+                if selecting {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("すべて選択") {
                             model.selectAll()
                         }.disabled(model.gallery?.layout?.total == 0)
                     }
                 }
-                if showMenus {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Button(selecting ? "キャンセル" : "選択") {
-                            selecting.toggle()
-                            if !selecting {
-                                model.clearGallerySelection()
-                            }
-                        }.accessibilityIdentifier("selectPhotos").disabled((model.browser?.total == 0))
-                        optionsMenu
-                    }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(selecting ? "キャンセル" : "選択") {
+                        selecting.toggle()
+                        if !selecting {
+                            model.clearGallerySelection()
+                        }
+                    }.accessibilityIdentifier("selectPhotos").disabled((model.browser?.total == 0))
+                    optionsMenu
                 }
             }
         }

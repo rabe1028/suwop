@@ -124,6 +124,16 @@
         }
     }
 
+    struct PhotoGridMetrics {
+        let columns: Int
+        let edge: CGFloat
+
+        init(width: CGFloat, density: Int) {
+            columns = max(1, density, Int(width / (density == 5 ? 85 : 140)))
+            edge = max(1, (width + 2) / CGFloat(columns) - 2)
+        }
+    }
+
     struct WindowedPhotoGrid: View {
         let model: LibraryModel
         let window: PhotoWindow
@@ -140,8 +150,9 @@
 
         var body: some View {
             GeometryReader { geometry in
-                let count = max(density, Int(geometry.size.width / (density == 5 ? 85 : 140)))
-                let edge = max(1, (geometry.size.width + 2) / CGFloat(count) - 2)
+                let metrics = PhotoGridMetrics(width: geometry.size.width, density: density)
+                let count = metrics.columns
+                let edge = metrics.edge
                 ScrollViewReader { reader in
                     ScrollView {
                         if window.grouping == .all {
@@ -402,11 +413,14 @@
                             width: geometry.size.width,
                             height: geometry.size.height
                         ).clipped()
+                        #if os(macOS)
+                            .preference(key: GalleryRasterReady.self, value: true)
+                        #endif
                         #if SUWOP_GALLERY_PERFORMANCE
-                            .onAppear { GalleryTiles.appeared(String(photo.id)) }
+                        .onAppear { GalleryTiles.appeared(String(photo.id)) }
                         #elseif SUWOP_VRT
-                            .onAppear { thumbnailObservation?(.raster(String(photo.id), true)) }
-                            .onDisappear { thumbnailObservation?(.raster(String(photo.id), false)) }
+                        .onAppear { thumbnailObservation?(.raster(String(photo.id), true)) }
+                        .onDisappear { thumbnailObservation?(.raster(String(photo.id), false)) }
                         #endif
                     } else {
                         Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)

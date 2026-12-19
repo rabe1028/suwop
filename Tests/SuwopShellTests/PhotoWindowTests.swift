@@ -186,6 +186,34 @@ private actor WindowSource: WindowReading {
         #expect(precached)
     }
 
+    @Test func openingViewportSurvivesLayoutAndHandsItsPageToTheGrid() async throws {
+        let source = WindowSource(stale: false)
+        var starts = [String]()
+        let window = PhotoWindow(
+            query: source,
+            request: .init(grouping: .all, spec: .init(filter: .all, query: "", sort: .newest)),
+            preloadFirstRow: false,
+            precache: { refs, start in
+                if start {
+                    starts.append(refs[0].cacheId)
+                }
+            }
+        )
+        window.show([1])
+        await window.reload()
+        let first = try await loaded(window, row: 1)
+        #expect(window.visibleTile?.id == first.id)
+        window.resize(6)
+        window.show([1, 2, 3])
+        #expect(window.visibleTile?.id == first.id)
+        #expect(window.tile(row: 2, column: 1)?.id == 7)
+        #expect(await source.reads == 1)
+        #expect(await source.pageStarts.filter { $0 == 0 }.count == 1)
+        #expect(starts.filter { $0 == "0" }.count == 1)
+        window.close()
+        #expect(window.visibleTile == nil)
+    }
+
     @Test func thumbnailDemandFollowsVisibleRowsEvenWhenOldPagesStayCached() async throws {
         var active = Set<String>()
         var peak = 0
