@@ -1,7 +1,13 @@
 import SuwopShell
 import SwiftUI
 
-struct GalleryView: View {
+#if os(macOS)
+    typealias GalleryView = OpeningGallery
+#else
+    typealias GalleryView = InteractiveGallery
+#endif
+
+struct InteractiveGallery: View {
     @ObservedObject var model: LibraryModel
     private let sceneID: String
     @State private var showImport = false
@@ -47,14 +53,6 @@ struct GalleryView: View {
     #endif
 
     var body: some View {
-        #if os(macOS)
-            OpeningGallery(model: model, density: density) { gallery }
-        #else
-            gallery
-        #endif
-    }
-
-    private var gallery: some View {
         presentedGallery
             .onChange(of: contentSearchVisible, initial: true) { _, visible in
                 model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: visible)
@@ -326,7 +324,7 @@ struct GalleryView: View {
     }
 }
 
-private extension GalleryView {
+private extension InteractiveGallery {
     var controls: some View {
         HStack {
             Menu {
@@ -390,7 +388,7 @@ private extension GalleryView {
     }
 }
 
-extension GalleryView {
+extension InteractiveGallery {
     private func transferSelection(to destination: GalleryDestinationKey, intent: TransferIntent) {
         do {
             try model.applySelection("copy", [
@@ -460,7 +458,7 @@ extension GalleryView {
     }
 }
 
-private extension GalleryView {
+private extension InteractiveGallery {
     var destinations: [GalleryDestination] {
         model.libraryInfo?.destinations ?? []
     }
