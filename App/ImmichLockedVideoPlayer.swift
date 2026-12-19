@@ -5,7 +5,28 @@ import SuwopShell
 
 /// Owns AV consumers; paths never leave the native lease manager.
 @MainActor final class ImmichLockedVideoPlayer: ObservableObject {
-    let player = AVPlayer()
+    /// The session installs its shielding callback at launch. Only a video
+    /// consumer needs AVFoundation playback, even if a shield arrives first.
+    private var preparedPlayer: AVPlayer?
+    #if SUWOP_VRT
+        var hasPlayerForTesting: Bool {
+            preparedPlayer != nil
+        }
+    #endif
+
+    var player: AVPlayer {
+        if let preparedPlayer {
+            return preparedPlayer
+        }
+        let player = AVPlayer()
+        player.allowsExternalPlayback = false
+        #if os(iOS)
+            player.usesExternalPlaybackWhileExternalScreenIsActive = false
+        #endif
+        preparedPlayer = player
+        return player
+    }
+
     @Published private(set) var failed = false
     private var access: ImmichLockedVideoAccess?
     private var consumerID: UUID?
@@ -13,13 +34,6 @@ import SuwopShell
     private var retiredLoad: Task<Void, Never>?
     private var epoch = UUID()
     private var anchorObserver: NativeSceneAnchorObservation?
-
-    init() {
-        player.allowsExternalPlayback = false
-        #if os(iOS)
-            player.usesExternalPlaybackWhileExternalScreenIsActive = false
-        #endif
-    }
 
     func load(
         _ access: ImmichLockedVideoAccess,
@@ -77,11 +91,13 @@ import SuwopShell
         epoch = UUID()
         anchorObserver?.cancel()
         anchorObserver = nil
-        player.pause()
-        player.currentItem?.cancelPendingSeeks()
-        player.cancelPendingPrerolls()
-        player.isMuted = true
-        player.replaceCurrentItem(with: nil)
+        if let player = preparedPlayer {
+            player.pause()
+            player.currentItem?.cancelPendingSeeks()
+            player.cancelPendingPrerolls()
+            player.isMuted = true
+            player.replaceCurrentItem(with: nil)
+        }
         let old = loadTask
         old?.cancel()
         loadTask = nil
