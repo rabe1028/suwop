@@ -1,8 +1,37 @@
 import Foundation
+import os
 @testable import SuwopShell
 import Testing
 
 struct LibraryQueryTests {
+    @Test func waitingSummariesLeaveRoomForPageReads() {
+        let queue = LibraryReadQueue()
+        let gate = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        let page = DispatchSemaphore(value: 0)
+        let finished = DispatchGroup()
+        let order = OSAllocatedUnfairLock(initialState: [Int]())
+
+        for index in 0 ..< 3 {
+            finished.enter()
+            queue.enqueue(summary: true) {
+                defer { finished.leave() }
+                order.withLock { $0.append(index) }
+                started.signal()
+                gate.wait()
+            }
+        }
+        #expect(started.wait(timeout: .now() + 5) == .success)
+        queue.enqueue(summary: false) { page.signal() }
+        #expect(page.wait(timeout: .now() + 5) == .success)
+        #expect(order.withLock { $0 } == [0])
+        for _ in 0 ..< 3 {
+            gate.signal()
+        }
+        #expect(finished.wait(timeout: .now() + 5) == .success)
+        #expect(order.withLock { $0 } == [0, 1, 2])
+    }
+
     @Test func emptyLibraryRepliesDecodeThroughRust() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -71,6 +71,7 @@ extension LibraryModel {
                 }
                 // Batch the small publications into one MainActor turn. Always
                 // reconcile access even if one of the auxiliary reads fails.
+                try Task.checkCancellation()
                 async let counts = reader.selectionSummary()
                 async let targets = reader.transferTargets()
                 let summary = try await reader.librarySummary()

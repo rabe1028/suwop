@@ -7,6 +7,9 @@ import SwiftUI
     @State private var model: LibraryModel
 
     init() {
+        #if os(macOS)
+            GalleryFrames.removeObsoleteFrames()
+        #endif
         // Created here rather than lazily so a launch for background analysis, which has no
         // scene, still owns the library.
         let model = LibraryModel()
@@ -17,9 +20,17 @@ import SwiftUI
     }
 
     var body: some Scene {
-        WindowGroup {
-            LibrarySceneRoot(model: model)
-        }
+        #if os(macOS)
+            // The default frame name includes the private root type's address.
+            // Use a stable group ID so each launch reuses its window records.
+            WindowGroup(id: "library") {
+                LibrarySceneRoot(model: model)
+            }
+        #else
+            WindowGroup {
+                LibrarySceneRoot(model: model)
+            }
+        #endif
     }
 }
 

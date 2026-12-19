@@ -66,3 +66,27 @@ final class LibraryReadinessTests: XCTestCase {
         }
     }
 }
+
+#if os(macOS)
+    final class GalleryFrameTests: XCTestCase {
+        func testCleanupOnlyRemovesAddressDependentGalleryFrames() throws {
+            let domain = "GalleryFrameTests.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+            defer { defaults.removePersistentDomain(forName: domain) }
+            let prefix = "NSWindow Frame SwiftUI.WindowGroup<Suwop.(unknown context at $10aB070)"
+            let retained = [
+                "NSWindow Frame library-AppWindow-1": "current",
+                "\(prefix).SettingsRoot>-1-AppWindow-1": "settings",
+                "\(prefix).LibrarySceneRoot>-1-AppWindow-1.extra": "other",
+                "theme": "system",
+            ]
+            var frames = retained
+            frames["\(prefix).LibrarySceneRoot>-1-AppWindow-1"] = "stale"
+            frames["\(prefix).LibrarySceneRoot>-2-AppWindow-13"] = "stale"
+            defaults.setPersistentDomain(frames, forName: domain)
+            GalleryFrames.removeObsoleteFrames(in: domain as CFString)
+            GalleryFrames.removeObsoleteFrames(in: domain as CFString)
+            XCTAssertEqual(defaults.persistentDomain(forName: domain) as? [String: String], retained)
+        }
+    }
+#endif
