@@ -110,6 +110,7 @@ struct GalleryFooter<Content: View>: View {
         let sceneID: String
         @AppStorage("galleryDensity") private var density = 3
         @State private var showProgress = false
+        @State private var hasRaster = false
         @State private var mounting = false
         @State private var ready = false
 
@@ -150,13 +151,24 @@ struct GalleryFooter<Content: View>: View {
                             .accessibilityHidden(true)
                             .onPreferenceChange(GalleryRasterReady.self) { rendered in
                                 if rendered {
-                                    mounting = true
+                                    hasRaster = true
                                 }
                             }
                     }
                     if showProgress, model.gallery?.visibleTile == nil {
                         ProgressView()
                     }
+                }
+            }
+            .task(id: hasRaster) {
+                guard hasRaster, !ready else { return }
+                // Let the opening images draw before building the tabs and
+                // menus. A single yield can still run in the same frame.
+                do {
+                    try await Task.sleep(for: .milliseconds(17))
+                } catch { return }
+                if !Task.isCancelled, !ready {
+                    mounting = true
                 }
             }
             .onChange(of: ready || bypass, initial: true) { _, skip in

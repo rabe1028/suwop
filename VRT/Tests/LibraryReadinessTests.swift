@@ -1,3 +1,4 @@
+import AVFoundation
 import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
@@ -21,6 +22,33 @@ import XCTest
 
 /// Analysis reads the Immich connection from the library, so it waits for the library to settle.
 final class LibraryReadinessTests: XCTestCase {
+    @MainActor func testOpeningAndShieldingTheLibraryDoNotStartVideoPlaybackServices() throws {
+        let root = FixtureCatalog.directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shell = try AppleShell(
+            root: root, operationWorkspaces: OperationWorkspaces(root: root.appendingPathComponent("workspaces"))
+        )
+        let model = try LibraryModel(
+            runtime: RustRuntime(root: root), shell: shell, initialAppleAuthorization: .denied
+        ) { _, _ in .null }
+        let playback = model.immichLocked.videoPlayer
+        let shield = try XCTUnwrap(shell.immichLockedVideoAccess.shieldPlayer)
+        XCTAssertFalse(playback.hasPlayerForTesting)
+        XCTAssertNil(shield(nil, nil))
+        XCTAssertFalse(playback.hasPlayerForTesting)
+
+        let player = playback.player
+        XCTAssertTrue(playback.player === player)
+        XCTAssertFalse(player.allowsExternalPlayback)
+        #if os(iOS)
+            XCTAssertFalse(player.usesExternalPlaybackWhileExternalScreenIsActive)
+        #endif
+        player.isMuted = false
+        XCTAssertNil(shield(nil, nil))
+        XCTAssertTrue(player.isMuted)
+        XCTAssertNil(player.currentItem)
+    }
+
     @MainActor func testSnapshotPublishedBeforeInitialScanResolvesIsNotSettled() async throws {
         let effects = HeldInitializationEffects()
         let model = try LibraryModel(runtime: RustRuntime(root: FixtureCatalog.directory())) {
@@ -69,7 +97,7 @@ final class LibraryReadinessTests: XCTestCase {
 
 #if os(macOS)
     final class GalleryFrameTests: XCTestCase {
-        func testCleanupOnlyRemovesAddressDependentGalleryFrames() throws {
+        @MainActor func testCleanupOnlyRemovesAddressDependentGalleryFrames() async throws {
             let domain = "GalleryFrameTests.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
             defer { defaults.removePersistentDomain(forName: domain) }
@@ -93,9 +121,15 @@ final class LibraryReadinessTests: XCTestCase {
                 frames["NSWindow Frame SwiftUI.WindowGroup<\(name)>-1-AppWindow-1"] = "stale"
             }
             defaults.setPersistentDomain(frames, forName: domain)
-            GalleryFrames.removeObsoleteFrames(in: domain as CFString)
-            GalleryFrames.removeObsoleteFrames(in: domain as CFString)
-            XCTAssertEqual(defaults.persistentDomain(forName: domain) as? [String: String], retained)
+            let cleanup = GalleryFrames.removeObsoleteFrames(in: domain)
+            let active = "NSWindow Frame library-AppWindow-1"
+            defaults.set("moved", forKey: active)
+            await cleanup.value
+            var expected = retained
+            expected[active] = "moved"
+            XCTAssertEqual(defaults.persistentDomain(forName: domain) as? [String: String], expected)
+            await GalleryFrames.removeObsoleteFrames(in: domain).value
+            XCTAssertEqual(defaults.persistentDomain(forName: domain) as? [String: String], expected)
         }
     }
 #endif

@@ -4,9 +4,19 @@
 
     enum GalleryFrames {
         /// The previous frame names contained a process-specific address.
-        /// Remove just those keys in one batch before AppKit restores windows.
+        /// AppKit restores the stable group ID independently. Start cleanup
+        /// alongside launch and retry next launch if the process exits early.
+        @discardableResult
+        static func removeObsoleteFrames(in domain: String? = nil) -> Task<Void, Never> {
+            Task.detached(priority: .userInitiated) {
+                removeLegacyKeys(in: (domain as CFString?) ?? kCFPreferencesCurrentApplication)
+            }
+        }
+
+        /// Remove just the obsolete keys in one batch. AppKit may be saving
+        /// the current frame while we enumerate the previous names.
         /// Replacing the entire domain could overwrite unrelated settings.
-        static func removeObsoleteFrames(in domain: CFString = kCFPreferencesCurrentApplication) {
+        private static func removeLegacyKeys(in domain: CFString) {
             let user = kCFPreferencesCurrentUser
             let host = kCFPreferencesAnyHost
             guard let keys = CFPreferencesCopyKeyList(domain, user, host) as? [String] else { return }
