@@ -105,17 +105,17 @@ struct GalleryFooter<Content: View>: View {
     /// Render the first viewport from the live, authorized window before
     /// AppKit builds the tabs and menus. Never hold an image or page snapshot
     /// across an access change. Keep the grid mounted after the handoff.
-    struct OpeningGallery<Content: View>: View {
+    struct OpeningGallery: View {
         @ObservedObject var model: LibraryModel
-        let density: Int
-        @ViewBuilder let content: () -> Content
+        let sceneID: String
+        @AppStorage("galleryDensity") private var density = 3
+        @State private var showProgress = false
         @State private var mounting = false
         @State private var ready = false
 
-        init(model: LibraryModel, density: Int, @ViewBuilder content: @escaping () -> Content) {
+        init(model: LibraryModel, sceneID: String = UUID().uuidString) {
             self.model = model
-            self.density = density
-            self.content = content
+            self.sceneID = sceneID
             // A second window must not redirect the first window's viewport.
             _ready = State(initialValue: model.gallery != nil)
         }
@@ -134,7 +134,7 @@ struct GalleryFooter<Content: View>: View {
         var body: some View {
             ZStack {
                 if mounting || ready {
-                    content()
+                    InteractiveGallery(model: model, sceneID: sceneID)
                         .onPreferenceChange(GalleryRasterReady.self) { rendered in
                             if rendered {
                                 ready = true
@@ -154,7 +154,7 @@ struct GalleryFooter<Content: View>: View {
                                 }
                             }
                     }
-                    if model.gallery?.visibleTile == nil {
+                    if showProgress, model.gallery?.visibleTile == nil {
                         ProgressView()
                     }
                 }
@@ -168,7 +168,13 @@ struct GalleryFooter<Content: View>: View {
                 // A failed thumbnail or slow provider cannot strand the user
                 // without Stop or settings.
                 guard !ready else { return }
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                let deadline = ContinuousClock.now + .seconds(1)
+                do {
+                    try await Task.sleep(for: .milliseconds(150))
+                    guard !ready else { return }
+                    showProgress = true
+                    try await Task.sleep(until: deadline, clock: .continuous)
+                } catch { return }
                 if !Task.isCancelled {
                     ready = true
                 }

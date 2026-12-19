@@ -78,11 +78,20 @@ final class LibraryReadinessTests: XCTestCase {
                 "NSWindow Frame library-AppWindow-1": "current",
                 "\(prefix).SettingsRoot>-1-AppWindow-1": "settings",
                 "\(prefix).LibrarySceneRoot>-1-AppWindow-1.extra": "other",
+                "\(prefix).LibrarySceneRoot>-1-AppWindow-1\n": "not an exact match",
+                "\(prefix).LibrarySceneRoot>-1-AppWindow-🖼": "not a number",
+                "NSWindow Frame library-AppWindow-2": "second window",
                 "theme": "system",
             ]
             var frames = retained
             frames["\(prefix).LibrarySceneRoot>-1-AppWindow-1"] = "stale"
             frames["\(prefix).LibrarySceneRoot>-2-AppWindow-13"] = "stale"
+            // Reproduce the common prefix and suffix of a long-lived installation.
+            for index in 0 ..< 1078 {
+                let address = String(0x1_0000_0070 + index * 0x4000, radix: 16)
+                let name = "Suwop_2.(unknown context at $\(address)).LibrarySceneRoot"
+                frames["NSWindow Frame SwiftUI.WindowGroup<\(name)>-1-AppWindow-1"] = "stale"
+            }
             defaults.setPersistentDomain(frames, forName: domain)
             GalleryFrames.removeObsoleteFrames(in: domain as CFString)
             GalleryFrames.removeObsoleteFrames(in: domain as CFString)

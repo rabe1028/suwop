@@ -3,10 +3,13 @@ import SuwopShell
 
 actor HTTPExecutor {
     private static let replyByteLimit = 256 << 20
-    private let session: URLSession
     private let uploadDirectory: URL
     init(uploadDirectory: URL = FileManager.default.temporaryDirectory) {
         self.uploadDirectory = uploadDirectory
+    }
+
+    /// Avoid initializing networking while opening the local gallery.
+    private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 32
         config.urlCache = nil
@@ -15,8 +18,8 @@ actor HTTPExecutor {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3600
-        session = URLSession(configuration: config)
-    }
+        return URLSession(configuration: config)
+    }()
 
     func execute(_ operation: HttpRequest, submission: NativeSubmissionPermit? = nil) async throws -> HttpResponse {
         if submission != nil {
