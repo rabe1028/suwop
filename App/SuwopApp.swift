@@ -7,9 +7,6 @@ import SwiftUI
     @State private var model: LibraryModel
 
     init() {
-        #if os(macOS)
-            GalleryFrames.removeObsoleteFrames()
-        #endif
         // Created here rather than lazily so a launch for background analysis, which has no
         // scene, still owns the library.
         let model = LibraryModel()
