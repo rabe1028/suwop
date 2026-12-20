@@ -118,7 +118,7 @@ extension ImmichVisibilityUITests {
         return !frame.isEmpty && observationViewport(in: list, app: app).contains(frame) ? frame : nil
     }
 
-    @MainActor private func revealObservationElements(
+    @MainActor func revealObservationElements(
         _ elements: [XCUIElement], in list: XCUIElement, app: XCUIApplication, before anchor: XCUIElement? = nil
     ) -> Bool {
         for step in 0 ... 5 {
