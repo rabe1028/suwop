@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "formal/transfer_lifecycle.qnt"
 OVERLAP_MODEL = ROOT / "formal/overlapping_moves.qnt"
 METADATA_MODEL = ROOT / "formal/move_metadata.qnt"
+PAGINATION_MODEL = ROOT / "formal/immich_pagination.qnt"
 CONFIG = ROOT / "formal/tlc.json"
 QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
@@ -257,11 +258,21 @@ def main() -> int:
             MODEL.read_bytes()
             + OVERLAP_MODEL.read_bytes()
             + METADATA_MODEL.read_bytes()
+            + PAGINATION_MODEL.read_bytes()
             + CONFIG.read_bytes()
         ).hexdigest()
 
     before = fingerprint()
     cases = [
+        (PAGINATION_MODEL, "step", "safety", "passed", "safety"),
+        (PAGINATION_MODEL, "unsafeOffsetStep", "complete", "counterexample", "control"),
+        (
+            PAGINATION_MODEL,
+            "step",
+            "neverWidenedAndCompleted",
+            "counterexample",
+            "positive_witness",
+        ),
         (METADATA_MODEL, "step", "everyOriginalPreserved", "passed", "safety"),
         (
             METADATA_MODEL,

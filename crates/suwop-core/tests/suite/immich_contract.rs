@@ -268,31 +268,109 @@ fn v3_cursor_contract_requests_all_stack_members_and_sidecar_inventory() -> Resu
     assert!(seen.iter().any(|r| r.url.contains("asset-files?assetId=")));
     Ok(())
 }
+fn legacy_asset(n: u32, time: &str) -> Value {
+    let mut a = asset_json();
+    a["id"] = json!(format!("00000000-0000-4000-8000-{n:012}"));
+    a["createdAt"] = json!(time);
+    a
+}
+
+fn legacy_version() -> Version {
+    Version {
+        major: 2,
+        minor: 7,
+        patch: 5,
+    }
+}
+
 #[test]
-fn v2_pagination_scans_timeline_and_archive() -> Result<(), String> {
+fn legacy_pagination_covers_ties_in_arbitrary_order_and_resets_for_archive() -> Result<(), String> {
+    let first = legacy_asset(1, "1970-01-01T00:00:00.001Z");
+    let boundary = "1970-01-01T00:00:00.002Z";
+    let mut a = legacy_asset(2, boundary);
+    a["exifInfo"] = json!({"dateTimeOriginal":"2000-01-01T00:00:00Z"});
+    let mut b = legacy_asset(3, boundary);
+    b["fileCreatedAt"] = json!("2024-01-01T00:00:00Z");
+    let mut hidden = legacy_asset(4, boundary);
+    hidden["visibility"] = json!("locked");
+    let mut archived = legacy_asset(5, "2020-01-01T00:00:00Z");
+    archived["visibility"] = json!("archive");
     let (seen, view) = scan(
-        Version {
-            major: 2,
-            minor: 6,
-            patch: 0,
-        },
+        legacy_version(),
         vec![
-            json!({"assets":{"items":[],"nextPage":"2"}}),
-            json!({"assets":{"items":[],"nextPage":null}}),
-            json!({"assets":{"items":[],"nextPage":null}}),
+            json!({"assets":{"items":[hidden,first,b],"nextPage":"2"}}),
+            json!({"assets":{"items":[b,hidden,a],"nextPage":null}}),
+            json!({"assets":{"items":[a,hidden,b,first],"nextPage":null}}),
+            json!({"assets":{"items":[archived],"nextPage":null}}),
         ],
     )?;
-    assert!(view.error.is_none());
-    assert_eq!(seen.len(), 3);
-    assert_eq!(
-        seen[0].body.as_ref().ok_or("body")?["visibility"],
-        "timeline"
+    assert!(view.error.is_none(), "{:?}", view.error);
+    let requests: Vec<_> = seen
+        .iter()
+        .filter(|r| r.url.ends_with("search/metadata"))
+        .filter_map(|r| r.body.as_ref())
+        .collect();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests
+            .iter()
+            .all(|r| r["page"] == 1 && r["order"] == "desc")
     );
-    assert_eq!(seen[1].body.as_ref().ok_or("body")?["page"], 2);
-    assert_eq!(
-        seen[2].body.as_ref().ok_or("body")?["visibility"],
-        "archive"
-    );
+    assert_eq!(requests[0]["visibility"], "timeline");
+    assert_eq!(requests[1]["createdAfter"], boundary);
+    assert_eq!(requests[1]["createdBefore"], requests[0]["createdBefore"]);
+    assert_eq!(requests[2]["createdBefore"], boundary);
+    assert!(requests[2].get("createdAfter").is_none());
+    assert_eq!(requests[3]["visibility"], "archive");
+    assert!(requests[3].get("createdAfter").is_none());
+    assert_eq!(requests[3]["createdBefore"], requests[0]["createdBefore"]);
+    let remote = view
+        .state
+        .snapshots
+        .iter()
+        .find(|s| s.provider == Provider::Immich)
+        .ok_or("missing inventory")?;
+    assert_eq!(remote.access, ScanAccess::Full);
+    assert_eq!(remote.assets.len(), 4);
+    for n in [1, 2, 3, 5] {
+        assert!(
+            remote
+                .assets
+                .iter()
+                .any(|x| x.key.asset_id == legacy_asset(n, boundary)["id"])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_pagination_refuses_unprovable_pages() -> Result<(), String> {
+    let a = legacy_asset(1, "2026-01-01T00:00:00Z");
+    let b = legacy_asset(2, "2026-01-02T00:00:00Z");
+    for pages in [
+        vec![json!({"assets":{"items":[],"nextPage":"2"}})],
+        vec![json!({"assets":{"items":[asset_json()],"nextPage":"2"}})],
+        vec![json!({"assets":{"items":[a,b],"nextPage":"3"}})],
+        vec![
+            json!({"assets":{"items":[a,b],"nextPage":"2"}}),
+            json!({"assets":{"items":[a],"nextPage":null}}),
+        ],
+        vec![
+            json!({"assets":{"items":[a,b],"nextPage":"2"}}),
+            json!({"assets":{"items":[b],"nextPage":null}}),
+            json!({"assets":{"items":[legacy_asset(4,"2026-02-01T00:00:00Z")],"nextPage":null}}),
+        ],
+        vec![json!({"assets":{"items":[a,a],"nextPage":null}})],
+    ] {
+        let (_, v) = scan(legacy_version(), pages)?;
+        assert!(v.error.is_some());
+        assert!(
+            !v.state
+                .snapshots
+                .iter()
+                .any(|s| s.provider == Provider::Immich && s.access == ScanAccess::Full)
+        );
+    }
     Ok(())
 }
 #[test]
@@ -419,5 +497,55 @@ fn hydration_is_bounded_parallel_and_publishes_every_asset() -> Result<(), Strin
         65
     );
     assert!(!view.status.contains("取得中"));
+    Ok(())
+}
+
+#[test]
+fn legacy_pagination_widens_one_tie_and_fails_closed_at_the_server_limit() -> Result<(), String> {
+    let time = "2026-01-01T00:00:00Z";
+    let same: Vec<_> = (0..1000)
+        .map(|n| {
+            let mut a = legacy_asset(n, time);
+            // The boundary precedes owner filtering. Avoid unrelated detail requests.
+            a["ownerId"] = json!("another");
+            a
+        })
+        .collect();
+    let mut replay: Vec<_> = same[..501].iter().rev().cloned().collect();
+    replay.push(legacy_asset(1001, "2026-01-02T00:00:00Z"));
+    let first = json!({"assets":{"items":same[..500],"nextPage":"2"}});
+    let (seen, view) = scan(
+        legacy_version(),
+        vec![
+            first.clone(),
+            json!({"assets":{"items":replay,"nextPage":null}}),
+            json!({"assets":{"items":[],"nextPage":null}}),
+        ],
+    )?;
+    assert!(view.error.is_none());
+    let requests: Vec<_> = seen
+        .iter()
+        .filter(|r| r.url.ends_with("search/metadata"))
+        .filter_map(|r| r.body.as_ref())
+        .collect();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0]["size"], 500);
+    assert_eq!(requests[1]["size"], 1000);
+    assert_eq!(requests[1]["page"], 1);
+    assert_eq!(requests[2]["size"], 500);
+    for second in [
+        json!({"assets":{"items":same,"nextPage":"2"}}),
+        json!({"assets":{"items":same,"nextPage":"3"}}),
+    ] {
+        let (_, failed) = scan(legacy_version(), vec![first.clone(), second])?;
+        assert!(failed.error.is_some());
+        assert!(
+            !failed
+                .state
+                .snapshots
+                .iter()
+                .any(|s| s.provider == Provider::Immich && s.access == ScanAccess::Full)
+        );
+    }
     Ok(())
 }

@@ -150,3 +150,19 @@ cross-receipt fence, not a mechanical composition/refinement proof.
 - The model covers the existing three backends' shared transfer protocol, not a
   Google Photos implementation, service availability, actual PhotoKit/iCloud
   behavior, or real-account acceptance.
+
+## Immich pagination
+
+`immich_pagination.qnt` checks legacy library and album search against a fixed
+result. Five raw IDs have all assignments to three ingestion times. The server
+can choose any subset for a truncated response, including arbitrary ties in
+capture time. Ingestion bounds are inclusive in Immich. The model allows any
+subset of upper-edge IDs in the left response to represent sub-ms precision.
+
+Page sizes 2 and 4 represent 500 and 1000. Splitting a truncated result retains
+both subranges, consumes the newer one first, and assigns the boundary to it.
+Only complete responses publish rows. The invariant checks disjoint pending
+ranges, exact coverage, absence of repeat emissions and a bound on calls.
+An unsplittable result can block. A witness requires completion after widening
+and a control reproduces loss from unstable OFFSET ordering. These checks
+exclude simultaneous edits, transport faults and the modern cursor API.

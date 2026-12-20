@@ -145,40 +145,17 @@ impl Session {
     pub async fn album_members(&self, ctx: &Context, id: &str) -> Result<Vec<Asset>, String> {
         let album = self.readable_album(ctx, id).await?;
         let mut assets = BTreeMap::new();
-        let mut cursor = None;
-        let mut page = 1_u32;
-        let mut seen = BTreeSet::new();
+        let mut pages = super::search::SearchPages::default();
         loop {
-            if page > 10_000 {
-                return Err("アルバムのページ上限に達しました。".into());
-            }
-            let mut body = json!({"size":500,"withExif":true,"withStacked":true});
-            let direction = album.order.unwrap_or(crate::albums::AlbumDateOrder::Desc);
-            if self.version.uses_cursor() {
-                body["filter"] = json!({"albumIds":{"any":[id]},"trashedAt":{"eq":null}});
-                body["orderBy"] = json!({"field":"fileCreatedAt","direction":direction});
-                if let Some(token) = &cursor {
-                    body["cursor"] = json!(token);
-                }
+            // Legacy retrieval order may differ from the requested display
+            // direction and deterministic ID tie-break are applied below.
+            let body = if self.version.uses_cursor() {
+                let direction = album.order.unwrap_or(crate::albums::AlbumDateOrder::Desc);
+                json!({"filter":{"albumIds":{"any":[id]},"trashedAt":{"eq":null}},"orderBy":{"field":"fileCreatedAt","direction":direction}})
             } else {
-                body["order"] = json!(direction);
-                body["albumIds"] = json!([id]);
-                body["page"] = json!(page);
-                body["withDeleted"] = json!(false);
-            }
-            let response: Value = self
-                .json(ctx, "search/metadata", "POST", Some(body))
-                .await?;
-            let envelope = response
-                .get("assets")
-                .ok_or("アルバムの assets がありません。")?;
-            let items: Vec<Asset> = serde_json::from_value(
-                envelope
-                    .get("items")
-                    .cloned()
-                    .ok_or("アルバムの items がありません。")?,
-            )
-            .map_err(|_| "アルバムの写真一覧が不正です。")?;
+                json!({"albumIds":[id]})
+            };
+            let (items, more) = pages.fetch(self, ctx, body).await?;
             for item in items {
                 // Membership metadata is also used to verify writes involving
                 // private Live resources. It does not authorize content reads;
@@ -187,33 +164,8 @@ impl Session {
                     assets.insert(item.id.clone(), item);
                 }
             }
-            let field = if self.version.uses_cursor() {
-                "nextCursor"
-            } else {
-                "nextPage"
-            };
-            let token = envelope
-                .get(field)
-                .ok_or("アルバムのページ情報が欠落しています。")?;
-            if token.is_null() {
+            if !more {
                 break;
-            }
-            let next = token
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .ok_or("ページ情報が不正です。")?;
-            if !seen.insert(next.to_owned()) {
-                return Err("アルバムのページ情報が循環しています。".into());
-            }
-            if self.version.uses_cursor() {
-                cursor = Some(next.to_owned());
-                page += 1;
-            } else {
-                let number = next.parse::<u32>().map_err(|_| "ページ番号が不正です。")?;
-                if number <= page {
-                    return Err("ページ番号が不正です。".into());
-                }
-                page = number;
             }
         }
         let mut assets: Vec<_> = assets.into_values().collect();
