@@ -1,4 +1,5 @@
 mod metadata_edit;
+mod search;
 pub mod stack;
 use crate::{
     app::{Context, ShellOperation, io},
@@ -6,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use url::Url;
 pub mod albums;
 mod uploads;
@@ -132,9 +133,7 @@ pub fn valid_id(id: &str) -> Result<(), String> {
 pub struct ListingPages {
     now: f64,
     view: Option<&'static str>,
-    page: u32,
-    cursor: Option<String>,
-    seen: BTreeSet<String>,
+    pages: search::SearchPages,
 }
 impl ListingPages {
     #[must_use]
@@ -142,9 +141,7 @@ impl ListingPages {
         Self {
             now,
             view: Some("timeline"),
-            page: 1,
-            cursor: None,
-            seen: BTreeSet::new(),
+            pages: search::SearchPages::default(),
         }
     }
 }
@@ -357,67 +354,16 @@ impl Session {
         let Some(view) = listing.view else {
             return Ok(None);
         };
-        let page = listing.page;
-        let now = listing.now;
-        if page > 10_000 {
-            return Err("ページ上限に達しました。一覧は未完了です。".into());
-        }
-        let mut body = json!({"size":500,"withExif":true,"withStacked":true});
-        if self.version.uses_cursor() {
-            body["filter"] = json!({"visibility":{"in":["timeline","archive"]},"trashedAt":{"eq":null},"createdAt":{"lte":date_string(now)}});
-            body["orderBy"] = json!({"field":"fileCreatedAt","direction":"desc"});
-            if let Some(c) = &listing.cursor {
-                body["cursor"] = json!(c);
-            }
+        let now = date_string(listing.now);
+        let body = if self.version.uses_cursor() {
+            json!({"filter":{"visibility":{"in":["timeline","archive"]},"trashedAt":{"eq":null},"createdAt":{"lte":now}},"orderBy":{"field":"fileCreatedAt","direction":"desc"}})
         } else {
-            body["page"] = json!(page);
-            body["order"] = json!("desc");
-            body["visibility"] = json!(view);
-            body["withDeleted"] = json!(false);
-            body["createdBefore"] = json!(date_string(now));
-        }
-        let mut response: Value = self
-            .json(ctx, "search/metadata", "POST", Some(body))
-            .await?;
-        let envelope = response
-            .get_mut("assets")
-            .ok_or("一覧の assets がありません。")?;
-        let mut items: Vec<Asset> = serde_json::from_value(
-            envelope
-                .get_mut("items")
-                .map(Value::take)
-                .ok_or("一覧の items がありません。")?,
-        )
-        .map_err(|_| "写真一覧の形式が不正です。")?;
-
-        if items.len() > 500 || items.iter().any(|a| a.id.is_empty()) {
-            return Err("写真一覧の形式が不正です。".into());
-        }
-        let field = if self.version.uses_cursor() {
-            "nextCursor"
-        } else {
-            "nextPage"
+            json!({"visibility":view,"createdBefore":now})
         };
-        let token = envelope
-            .get(field)
-            .ok_or("ページ情報が欠落しています。完全な一覧として扱いません。")?;
-        if token.is_null() {
+        let (mut items, more) = listing.pages.fetch(self, ctx, body).await?;
+        if !more {
             listing.view = (view == "timeline" && !self.version.uses_cursor()).then_some("archive");
-            listing.page = 1;
-        } else {
-            let next = token
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .ok_or("ページ情報が不正です。")?;
-            if self.version.uses_cursor() {
-                if !listing.seen.insert(next.to_owned()) {
-                    return Err("ページ情報が循環しています。".into());
-                }
-                listing.cursor = Some(next.to_owned());
-            } else if next.parse::<u32>().ok() != Some(page + 1) {
-                return Err("ページ番号が不正です。".into());
-            }
-            listing.page += 1;
+            listing.pages = search::SearchPages::default();
         }
         items.retain(|a| {
             a.owner_id == self.user_id && !a.is_trashed && a.visibility.as_deref() != Some("locked")

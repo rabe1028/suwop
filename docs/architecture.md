@@ -108,7 +108,7 @@ PUT の直前に `metadataStarted` を永続化し、送信開始と結果不明
 
 ## API 基準
 
-Immich v3.2.4 を実通信テストに使用します。3.2 以降は filter / orderBy / cursor、旧 2.x / 3.0–3.1 は flat fields / page を使います。実通信の証拠は v3.2.4 のみで、旧 API 形状は契約テストで確認します。不明なメジャー、ページ情報の欠落・循環は拒否します。
+Immich v3.2.4 を実通信テストに使用します。3.2 以降は filter / orderBy / cursor、旧 2.x / 3.0–3.1 は flat fields / page を使います。旧 API 形状は契約テストでも確認します。不明なメジャー、ページ情報の欠落・循環は拒否します。
 
 - [Crux Apple shell](https://redbadger.github.io/crux/part-1/shell/apple/index.html)
 - [Immich asset DTO](https://github.com/immich-app/immich/blob/v3.2.4/server/src/dtos/asset.dto.ts)
@@ -128,3 +128,13 @@ Rust の `RevertImage` は、現在の Apple scope・フルアクセス・一意
 確認後に原本を export してハッシュを取り、確認した revision とメタデータを再検証する。`AppleRevert` は変更キュー内でも Rust に最新の観測を渡し、[PhotoKit の revertAssetContentToOriginal](https://developer.apple.com/documentation/photos/phassetchangerequest/revertassetcontenttooriginal()) を1回実行する。事前の resource export は iCloud の原本を端末に取得するためにも必要。画素のデコードや再符号化をせず、他アプリの調整データを解釈できるとも扱わない。確認は他アプリの編集を含むすべての画像編集の破棄を明示する。
 
 保存後は native resource と content editing input の調整データがないことを読み、全原本を再 export する。Rust が RAW／JPEG を含む各原本の種別・名前・SHA-256・バイト長と、撮影日時・位置・お気に入りを検証してから記録し、復元したコピーを表示元にする。別のコピーや転送履歴は変更しない。確認後の並行編集は破棄せず停止する。書込み前の失敗と、開始後の結果不明を区別し、結果不明・原本不一致・永続化失敗では Apple の書込み権限を一覧更新まで無効化する。自動再試行は行わず、作業領域の cleanup 失敗も表示する。動画／Live Photo、Immich の復元、実 PhotoKit・端末・iCloud の動作確認は継続作業。
+
+### Immich 旧 API の写真一覧とアルバム
+
+3.2 より前では同じ撮影時刻の順序が安定しないため、検索の 1 ページ目だけを使います。
+続きがある範囲は、サーバーへの登録日時（`createdAt`）を基に分割します。
+`createdAfter` と `createdBefore` はともに境界を含むため、境界と同じミリ秒は
+新しい側でのみ採用します。撮影順や EXIF 日時には依存しません。
+一度に 500 件を取得し、分割できない場合にだけ 1,000 件まで広げます。
+それでも分割できない場合や範囲外の応答は未完了として扱います。
+timeline と archive は独立に取得し、アルバムの表示順は取得後に適用します。

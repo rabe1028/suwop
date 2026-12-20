@@ -10,6 +10,8 @@ states:
     identify:
       all: [{id: immichLockedEmail}, {id: immichLockedPassword}]
       none: [{id: cancelImmichVisibility}]
+    expect:
+      - {role: secureTextField, id: immichLockedPIN, hittable: true}
   confirmation:
     title: Lock confirmation
     identify:

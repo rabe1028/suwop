@@ -17,6 +17,7 @@ fn photo() -> Value {
 #[derive(Clone, Copy)]
 enum Action {
     Members,
+    TiedMembers,
     PrivateMembers,
     Add,
     Delete,
@@ -50,6 +51,16 @@ fn run_version(
     let mut command = Command::<Effect, Event>::new(move |ctx| async move {
         let result = match action {
             Action::Members => session.album_members(&ctx, ALBUM).await.map(|_| ()),
+            Action::TiedMembers => session.album_members(&ctx, ALBUM).await.map(|members| {
+                assert_eq!(
+                    members.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+                    [
+                        PHOTO,
+                        "00000000-0000-4000-8000-000000000002",
+                        "00000000-0000-4000-8000-000000000001"
+                    ]
+                );
+            }),
             Action::PrivateMembers => {
                 session
                     .album_members(&ctx, ALBUM)
@@ -294,5 +305,37 @@ fn collection_delete_never_issues_asset_delete_or_trash() -> Result<(), String> 
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].method, "DELETE");
     assert!(writes[0].url.ends_with(&format!("/albums/{ALBUM}")));
+    Ok(())
+}
+
+#[test]
+fn legacy_album_replays_equal_times_and_restores_descending_display_order() -> Result<(), String> {
+    let mut current = photo();
+    current["createdAt"] = json!("2026-01-01T00:00:00Z");
+    let mut older = photo();
+    older["createdAt"] = json!("2025-12-31T00:00:00Z");
+    older["id"] = json!("00000000-0000-4000-8000-000000000001");
+    older["fileCreatedAt"] = json!("2025-12-31T00:00:00Z");
+    let mut sibling = current.clone();
+    sibling["id"] = json!("00000000-0000-4000-8000-000000000002");
+    let (seen, error) = run_version(
+        Action::TiedMembers,
+        vec![
+            owned(),
+            json!({"assets":{"items":[older,current],"nextPage":"2"}}),
+            json!({"assets":{"items":[sibling,current],"nextPage":null}}),
+            json!({"assets":{"items":[older,sibling,current],"nextPage":null}}),
+        ],
+        Version {
+            major: 3,
+            minor: 1,
+            patch: 0,
+        },
+    )?;
+    assert!(error.is_none(), "{error:?}");
+    let body = seen[2].body.as_ref().ok_or("missing repeated window")?;
+    assert_eq!(body["page"], 1);
+    assert_eq!(body["createdAfter"], "2026-01-01T00:00:00.000Z");
+    assert_eq!(body["albumIds"], json!([ALBUM]));
     Ok(())
 }

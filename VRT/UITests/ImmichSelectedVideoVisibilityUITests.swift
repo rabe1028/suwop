@@ -42,7 +42,11 @@ extension ImmichVisibilityUITests {
         XCTAssertTrue(archive.waitUntilPresent(timeout: 10))
         archive.tap()
         confirm(app, destination: "アーカイブ", lock: false)
-        XCTAssertTrue(app.staticTexts["最後に確認した表示先: アーカイブ"].waitUntilPresent(timeout: 10))
+        // At AX3 the first history row can be below the lazy list's visible cells.
+        XCTAssertTrue(archive.waitUntilAbsent(timeout: 10))
+        let list = app.collectionViews["immichLockedContentList"]
+        let observation = app.staticTexts["最後に確認した表示先: アーカイブ"]
+        XCTAssertTrue(revealObservationElements([observation], in: list, app: app))
         app.buttons["closeImmichLocked"].tap()
         expect("source=archive", element: app.staticTexts["visibilityFixtureSource"])
         expect("attempts=2", element: app.staticTexts["visibilityFixtureAttempts"])
