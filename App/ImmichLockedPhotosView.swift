@@ -21,6 +21,7 @@ struct ImmichLockedPhotosView: View {
     @State private var lockingSource: AssetKey?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var email = ""
     @State private var password = ""
     @State private var pinCode = ""
@@ -112,6 +113,11 @@ struct ImmichLockedPhotosView: View {
         #endif
     }
 
+    private var authenticationHelp: some View {
+        Text("Immich のパスワードとサーバーの PIN で認証します。このアプリ内の保護に使う端末認証とは別です。")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
     private var locked: some View {
         Form {
             cleanupNotice
@@ -125,8 +131,9 @@ struct ImmichLockedPhotosView: View {
                     Text("接続先を設定してから認証してください。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Immich のパスワードとサーバーの PIN で認証します。このアプリ内の保護に使う端末認証とは別です。")
-                    .font(.callout).foregroundStyle(.secondary)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    authenticationHelp
+                }
                 TextField("メールアドレス", text: $email)
                     .textContentType(.username)
                     .autocorrectionDisabled()
@@ -150,6 +157,11 @@ struct ImmichLockedPhotosView: View {
                 }
             }
             Section {
+                // At accessibility sizes the explanation can push the PIN offscreen.
+                // Keep the server and all three fields together before the help.
+                if dynamicTypeSize.isAccessibilitySize {
+                    authenticationHelp
+                }
                 Text("パスワード認証が無効、OAuth のみ、または PIN が未設定のアカウントは、この画面から認証できません。Immich 側の設定を確認してください。")
                     .font(.caption).foregroundStyle(.secondary)
                 ImmichVisibilityRecoveryNotice(presentation: session.visibility)
