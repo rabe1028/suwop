@@ -128,6 +128,7 @@ struct ImmichLockedPhotosView: View {
                 Text("Immich のパスワードとサーバーの PIN で認証します。このアプリ内の保護に使う端末認証とは別です。")
                     .font(.callout).foregroundStyle(.secondary)
                 TextField("メールアドレス", text: $email)
+                    .textContentType(.username)
                     .autocorrectionDisabled()
                 #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -135,6 +136,7 @@ struct ImmichLockedPhotosView: View {
                 #endif
                     .accessibilityIdentifier("immichLockedEmail")
                 SecureField("パスワード", text: $password)
+                    .textContentType(.password)
                     .accessibilityIdentifier("immichLockedPassword")
                 SecureField("Immich の PIN", text: $pinCode)
                     .accessibilityIdentifier("immichLockedPIN")
