@@ -53,6 +53,29 @@ extension AppleShell {
         revision: String?,
         preview: Bool
     ) async throws -> HttpRequest {
+        let fields = try await thumbnailFields(
+            key,
+            binding: binding,
+            context: context,
+            revision: revision,
+            preview: preview
+        )
+        let request = try CoreBridge.utility(7, input: .object(fields)).decode(HttpRequest.self)
+        #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
+            guard request.method == "GET", request.url.hasPrefix(binding.settings.address + "/"),
+                  request.headers["x-api-key"] == fields["key"]?.string
+            else { throw SuwopError("Unexpected fixture raster request") }
+        #endif
+        return request
+    }
+
+    func thumbnailFields(
+        _ key: AssetKey,
+        binding: ImmichConnection,
+        context: ContentPresentationContext,
+        revision: String?,
+        preview: Bool
+    ) async throws -> [String: JSONValue] {
         let connection = binding.settings
         let expectedScope = binding.scope
         #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
@@ -80,13 +103,7 @@ extension AppleShell {
         _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
         fields["identityProbe"] = .bool(false)
         fields["identity"] = try .from(identity)
-        let request = try CoreBridge.utility(7, input: .object(fields)).decode(HttpRequest.self)
-        #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
-            guard request.method == "GET", request.url.hasPrefix(connection.address + "/"),
-                  request.headers["x-api-key"] == credential
-            else { throw SuwopError("Unexpected fixture raster request") }
-        #endif
-        return request
+        return fields
     }
 }
 

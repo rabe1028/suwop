@@ -1,3 +1,4 @@
+mod embedded;
 mod full_sync;
 mod metadata_edit;
 mod search;

@@ -67,6 +67,7 @@ import SwiftUI
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
+    let embeddedLoads = ImageLoadQueue(width: 2)
     let previewLoads = ImageLoadQueue(width: 3)
     let protection = ProtectedLibrarySession()
     let immichLocked = ImmichLockedLibrarySession()

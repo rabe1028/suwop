@@ -101,6 +101,22 @@ actor HTTPExecutor {
         }
     }
 
+    func previewRange(
+        _ plan: EmbeddedPreviewRead,
+        matching prior: HTTPURLResponse? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
+        let (data, response) = try await BoundedHTTPData.load(
+            urlRequest(plan.request),
+            session: session,
+            limit: plan.length,
+            allowRedirects: false
+        )
+        guard response.statusCode == 206 else { throw PreviewLoadError.http(response.statusCode) }
+        try EmbeddedPreview.validate(data, response: response, offset: plan.offset, length: plan.length, prior: prior)
+        return (data, response)
+    }
+
     private func urlRequest(_ operation: HttpRequest) throws -> URLRequest {
         guard let url = URL(string: operation.url) else { throw SuwopError("HTTP 要求の URL が不正です。") }
         var request = URLRequest(url: url)
