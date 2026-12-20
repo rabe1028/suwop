@@ -70,9 +70,17 @@ actor HTTPExecutor {
             throw URLError(.networkConnectionLost)
         }
         let status = response.statusCode
-        let body: JSONValue = (200 ..< 300).contains(status) && !bytes.isEmpty
-            ? try Wire.decoder().decode(JSONValue.self, from: bytes) : .null
+        let body = try responseBody(bytes, status: status, asText: operation.jsonTextResponse == true)
         return HttpResponse(body: body, path: nil, status: Int64(status))
+    }
+
+    private func responseBody(_ bytes: Data, status: Int, asText: Bool) throws -> JSONValue {
+        guard (200 ..< 300).contains(status), !bytes.isEmpty else { return .null }
+        guard asText else { return try Wire.decoder().decode(JSONValue.self, from: bytes) }
+        guard let text = String(data: bytes, encoding: .utf8) else {
+            throw SuwopError("HTTP 応答の文字コードが不正です。")
+        }
+        return .string(text)
     }
 
     func thumbnail(_ operation: HttpRequest) async throws -> Data {

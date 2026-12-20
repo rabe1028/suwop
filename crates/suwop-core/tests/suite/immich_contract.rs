@@ -144,14 +144,20 @@ fn scan_with_peak(
             })
             .map_err(|e| e.to_string())?,
             ShellOperation::Http(http) => {
-                let body = if http.url.ends_with("search/metadata") {
+                let body = if http.url.ends_with("search/metadata")
+                    || http.url.ends_with("sync/full-sync")
+                {
                     pages.pop_front().ok_or("missing response fixture")?
                 } else {
                     json!([])
                 };
                 seen.push(http.clone());
                 serde_json::to_value(HttpResponse {
-                    status: 200,
+                    status: match body.as_str() {
+                        Some("forbidden") => 403,
+                        Some("partial") => 206,
+                        _ => 200,
+                    },
                     body,
                     path: None,
                 })
@@ -278,7 +284,7 @@ fn legacy_asset(n: u32, time: &str) -> Value {
 fn legacy_version() -> Version {
     Version {
         major: 2,
-        minor: 7,
+        minor: 6,
         patch: 5,
     }
 }
@@ -541,6 +547,163 @@ fn legacy_pagination_widens_one_tie_and_fails_closed_at_the_server_limit() -> Re
         assert!(failed.error.is_some());
         assert!(
             !failed
+                .state
+                .snapshots
+                .iter()
+                .any(|s| s.provider == Provider::Immich && s.access == ScanAccess::Full)
+        );
+    }
+    Ok(())
+}
+fn mobile_version() -> Version {
+    Version {
+        major: 2,
+        minor: 7,
+        patch: 5,
+    }
+}
+
+fn mobile_asset(n: u32) -> Value {
+    let mut a = legacy_asset(n, "1970-01-01T00:00:01Z");
+    a["visibility"] = json!("timeline");
+    a["stack"] = Value::Null;
+    a
+}
+
+#[test]
+fn mobile_sync_uses_the_last_raw_id_and_does_not_fetch_individual_stacks() -> Result<(), String> {
+    let mut first: Vec<_> = (1..=500).map(mobile_asset).collect();
+    let stack = json!({"id": ID, "primaryAssetId":first[0]["id"],"assetCount":2});
+    first[0]["stack"] = stack.clone();
+    first[1]["stack"] = stack;
+    first[2]["visibility"] = json!("hidden");
+    first[3]["isTrashed"] = json!(true);
+    first[4]["createdAt"] = json!("1970-01-01T00:00:12Z");
+    first[499]["visibility"] = json!("locked");
+    let cursor = first[499]["id"].clone();
+    let mut archived = mobile_asset(501);
+    archived["visibility"] = json!("archive");
+    let (seen, view) = scan(
+        mobile_version(),
+        vec![
+            Value::String(json!(first).to_string()),
+            json!([archived]),
+            json!([]),
+        ],
+    )?;
+    assert!(view.error.is_none(), "{:?}", view.error);
+    assert_eq!(seen.len(), 3);
+    assert!(seen.iter().all(|r| r.url.ends_with("/sync/full-sync")
+        && r.method == "POST"
+        && r.json_text_response == Some(true)));
+    let request = seen[0].body.as_ref().ok_or("missing request")?;
+    assert_eq!(request["limit"], 500);
+    assert!(request.get("lastId").is_none());
+    assert_eq!(
+        seen[1].body.as_ref().ok_or("missing request")?["lastId"],
+        cursor
+    );
+    assert_eq!(
+        seen[2].body.as_ref().ok_or("missing request")?["lastId"],
+        archived["id"]
+    );
+    let assets = &view
+        .state
+        .snapshots
+        .iter()
+        .find(|s| s.provider == Provider::Immich && s.access == ScanAccess::Full)
+        .ok_or("missing Immich scan")?
+        .assets;
+    assert_eq!(assets.len(), 497);
+    assert_eq!(
+        assets
+            .iter()
+            .filter(|a| a.immich_stack_membership.is_some())
+            .count(),
+        2
+    );
+    assert!(assets.iter().any(|a| archived["id"] == a.key.asset_id));
+    Ok(())
+}
+
+#[test]
+fn mobile_sync_falls_back_only_before_the_first_page() -> Result<(), String> {
+    let mut a = mobile_asset(1);
+    let empty = json!({"assets":{"items":[],"nextPage":null}});
+    let (requests, result) = scan(
+        mobile_version(),
+        vec![
+            json!("forbidden"),
+            json!({"assets":{"items":[a],"nextPage":null}}),
+            empty,
+        ],
+    )?;
+    assert!(result.error.is_none());
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].url.ends_with("sync/full-sync"));
+    for (request, view) in requests[1..].iter().zip(["timeline", "archive"]) {
+        assert!(request.url.ends_with("search/metadata"));
+        assert_eq!(request.json_text_response, None);
+        assert_eq!(
+            request.body.as_ref().ok_or("no filter")?["visibility"],
+            view
+        );
+    }
+    a["visibility"] = json!("locked");
+    let page: Vec<_> = (1..=500)
+        .map(|id| {
+            let mut x = mobile_asset(id);
+            x["visibility"] = json!("locked");
+            x
+        })
+        .collect();
+    for invalid in [
+        json!("forbidden"),
+        json!("partial"),
+        json!([a]),
+        json!("["),
+        json!({"error":"not an array"}),
+    ] {
+        let (requests, result) = scan(mobile_version(), vec![json!(page), invalid])?;
+        assert_eq!(requests.len(), 2);
+        assert!(requests.iter().all(|r| r.url.ends_with("sync/full-sync")));
+        assert!(result.error.is_some());
+        assert!(
+            !result
+                .state
+                .snapshots
+                .iter()
+                .any(|s| s.provider == Provider::Immich && s.access == ScanAccess::Full)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mobile_sync_rejects_invalid_pages_without_completing_the_scan() -> Result<(), String> {
+    let mut wrong_owner = mobile_asset(1);
+    wrong_owner["ownerId"] = json!(ID);
+    let mut unknown = mobile_asset(1);
+    unknown["visibility"] = Value::Null;
+    let mut invalid_id = mobile_asset(1);
+    invalid_id["id"] = json!("not a uuid");
+    let mut invalid_date = mobile_asset(1);
+    invalid_date["createdAt"] = Value::Null;
+    let oversized: Vec<_> = (1..=501).map(mobile_asset).collect();
+    for rows in [
+        json!([wrong_owner]),
+        json!([unknown]),
+        json!([invalid_id]),
+        json!([invalid_date]),
+        json!([mobile_asset(1), mobile_asset(1)]),
+        json!([mobile_asset(2), mobile_asset(1)]),
+        json!(oversized),
+    ] {
+        let (requests, result) = scan(mobile_version(), vec![rows])?;
+        assert_eq!(requests.len(), 1);
+        assert!(result.error.is_some());
+        assert!(
+            !result
                 .state
                 .snapshots
                 .iter()
