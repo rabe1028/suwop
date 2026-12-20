@@ -1,3 +1,4 @@
+mod full_sync;
 mod metadata_edit;
 mod search;
 pub mod stack;
@@ -54,7 +55,14 @@ pub fn access(path: &str, method: &str) -> Access {
     let route = path.split('?').next().unwrap_or(path);
     match method {
         "GET" => Access::Read,
-        "POST" if matches!(route, "search/metadata" | "assets/bulk-upload-check") => Access::Read,
+        "POST"
+            if matches!(
+                route,
+                "search/metadata" | "sync/full-sync" | "assets/bulk-upload-check"
+            ) =>
+        {
+            Access::Read
+        }
         _ => Access::Mutation,
     }
 }
@@ -134,6 +142,7 @@ pub struct ListingPages {
     now: f64,
     view: Option<&'static str>,
     pages: search::SearchPages,
+    sync: full_sync::FullSync,
 }
 impl ListingPages {
     #[must_use]
@@ -142,6 +151,7 @@ impl ListingPages {
             now,
             view: Some("timeline"),
             pages: search::SearchPages::default(),
+            sync: full_sync::FullSync::Initial,
         }
     }
 }
@@ -227,6 +237,7 @@ impl Session {
             files: Vec::new(),
             download_path: None,
             download_byte_limit: None,
+            json_text_response: None,
         }
     }
     pub async fn json<T: serde::de::DeserializeOwned>(
@@ -351,6 +362,12 @@ impl Session {
         ctx: &Context,
         listing: &mut ListingPages,
     ) -> Result<Option<Vec<Asset>>, String> {
+        if self.version.major == 2 && self.version.minor == 7 {
+            let page = self.full_sync_page(ctx, listing).await?;
+            if !matches!(listing.sync, full_sync::FullSync::Search) {
+                return Ok(page);
+            }
+        }
         let Some(view) = listing.view else {
             return Ok(None);
         };

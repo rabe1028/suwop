@@ -348,6 +348,7 @@ impl Connection {
                 files: vec![],
                 download_path: None,
                 download_byte_limit: None,
+                json_text_response: None,
                 ordinary_content_authorization: self.content_authorization.clone(),
                 immich_visibility_authorization: None,
                 immich_archive_authorization: None,

@@ -74,6 +74,10 @@ pub struct HttpRequest {
     pub download_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_byte_limit: Option<u64>,
+    /// For bulk pages, pass UTF-8 directly to Rust instead of constructing
+    /// and round-tripping a second JSON tree in the native adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_text_response: Option<bool>,
 }
 impl HttpRequest {
     pub(crate) fn with_download(mut self, path: &str, expected_bytes: Option<u64>) -> Self {

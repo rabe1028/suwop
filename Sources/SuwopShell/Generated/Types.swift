@@ -1602,10 +1602,11 @@ public struct HttpRequest: Codable, Sendable {
     public var headers: [String: String]
     public var immichArchiveAuthorization: ImmichArchiveAuthorization?
     public var immichVisibilityAuthorization: ImmichVisibilityAuthorization?
+    public var jsonTextResponse: Bool?
     public var method: String
     public var ordinaryContentAuthorization: OrdinaryContentAuthorization?
     public var url: String
-    public init(body: JSONValue, downloadByteLimit: Int64? = nil, downloadPath: String? = nil, fields: [String: String] = [:], files: [UploadPart] = [], headers: [String: String] = [:], immichArchiveAuthorization: ImmichArchiveAuthorization? = nil, immichVisibilityAuthorization: ImmichVisibilityAuthorization? = nil, method: String, ordinaryContentAuthorization: OrdinaryContentAuthorization? = nil, url: String) {
+    public init(body: JSONValue, downloadByteLimit: Int64? = nil, downloadPath: String? = nil, fields: [String: String] = [:], files: [UploadPart] = [], headers: [String: String] = [:], immichArchiveAuthorization: ImmichArchiveAuthorization? = nil, immichVisibilityAuthorization: ImmichVisibilityAuthorization? = nil, jsonTextResponse: Bool? = nil, method: String, ordinaryContentAuthorization: OrdinaryContentAuthorization? = nil, url: String) {
         self.body = body
         self.downloadByteLimit = downloadByteLimit
         self.downloadPath = downloadPath
@@ -1614,6 +1615,7 @@ public struct HttpRequest: Codable, Sendable {
         self.headers = headers
         self.immichArchiveAuthorization = immichArchiveAuthorization
         self.immichVisibilityAuthorization = immichVisibilityAuthorization
+        self.jsonTextResponse = jsonTextResponse
         self.method = method
         self.ordinaryContentAuthorization = ordinaryContentAuthorization
         self.url = url
