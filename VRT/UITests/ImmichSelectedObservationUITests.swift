@@ -11,21 +11,24 @@ extension ImmichVisibilityUITests {
         let app = launch(lost: true, largeText: largeText, selectedLinked: true, startAtLockConfirmation: true)
         confirm(app, destination: "ロック", lock: true)
         let list = app.collectionViews["immichLockedContentList"]
-        let unknown = list.staticTexts[unknownOperation]
-        if !unknown.exists, list.waitUntilPresent(timeout: 10) {
-            // The directly opened AX3 sheet can start above the first history row.
-            _ = revealObservationElements([unknown], in: list, app: app)
-        }
-        guard unknown.waitUntilPresent(timeout: 10) else {
-            XCTFail("The original operation's unknown result did not appear")
-            return
-        }
-        let size = largeText ? "AX3" : "normal"
-        attachObservationScreenshot(app, name: "selected-original-operation-\(size)-before")
         let writes = app.staticTexts["visibilityFixtureWrites"]
         // The source became linked. The unverified result leaves the original
         // unknown intent unchanged, so SQLite has only the insert so far.
         expect("writes=1", element: writes)
+
+        // During dismissal the row can exist for one frame, then move below
+        // the AX3 viewport when the final status is inserted above it.
+        let size = largeText ? "AX3" : "normal"
+        let unknown = list.staticTexts[unknownOperation]
+        guard list.waitUntilPresent(timeout: 10),
+              revealObservationElements([unknown], in: list, app: app),
+              unknown.exists
+        else {
+            attachObservationScreenshot(app, name: "selected-original-operation-\(size)-missing")
+            XCTFail("The original operation's unknown result did not appear")
+            return
+        }
+        attachObservationScreenshot(app, name: "selected-original-operation-\(size)-before")
 
         let inspectPrefix = "inspectImmichVisibility-"
         let inspect = list.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", inspectPrefix)).firstMatch

@@ -147,3 +147,78 @@ final class AppleWriteSubmissionTests: XCTestCase {
         )
     }
 }
+
+final class CloudIndexBudgetTests: XCTestCase {
+    func testSpaceReserveAndSystemPressure() {
+        let minimum = CloudIndexBudget.reserve
+        XCTAssertFalse(CloudIndexBudget.permits(free: nil, opportunistic: .max))
+        XCTAssertFalse(CloudIndexBudget.permits(free: minimum, opportunistic: .max))
+        XCTAssertFalse(CloudIndexBudget.permits(free: minimum + 1, opportunistic: 0))
+        XCTAssertTrue(CloudIndexBudget.permits(free: minimum + 1, opportunistic: nil))
+        XCTAssertTrue(CloudIndexBudget.permits(free: minimum + 1, opportunistic: .max))
+    }
+
+    func testLowSpaceDefersThenResumes() async throws {
+        let blocked = try await CloudIndexBudget.run(check: { false }, read: {
+            XCTFail("No network request is permitted under pressure")
+            return true
+        })
+        XCTAssertFalse(blocked)
+        let resumed = try await CloudIndexBudget.run(check: { true }, read: { true })
+        XCTAssertTrue(resumed)
+    }
+
+    func testPressureDuringLongDownloadCancelsRead() async throws {
+        let reading = OSAllocatedUnfairLock(initialState: false)
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let advanced = try await CloudIndexBudget.run(
+            check: { reading.withLock { !$0 } }, interval: .milliseconds(10), read: {
+                reading.withLock { $0 = true }
+                defer { cancelled.withLock { $0 = Task.isCancelled } }
+                try await Task.sleep(for: .seconds(5))
+                return true
+            }
+        )
+        XCTAssertFalse(advanced)
+        XCTAssertTrue(cancelled.withLock { $0 })
+    }
+}
+
+final class CloudOriginalRetryTests: XCTestCase {
+    private let transient = NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.networkError.rawValue)
+
+    func testOneTransientFailureRecoversWithoutReplayingOtherResources() async throws {
+        var calls = [Int]()
+        for ordinal in 0 ... 1 {
+            let result = try await ApplePhotosStore.retryCloudRead(network: true, delay: .zero) {
+                calls.append(ordinal)
+                if calls.count == 2 {
+                    throw transient
+                }
+                return ordinal
+            }
+            XCTAssertEqual(result, ordinal)
+        }
+        XCTAssertEqual(calls, [0, 1, 1])
+    }
+
+    func testOnlyOptedInTransientReadsRetryAndStopAfterTwoAttempts() async {
+        for (network, failure, limit) in [
+            (true, transient, 2), (false, transient, 1),
+            (true, NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.Code.userCancelled.rawValue), 1),
+            (true, NSError(domain: NSCocoaErrorDomain, code: transient.code), 1),
+        ] {
+            var count = 0
+            do {
+                try await ApplePhotosStore.retryCloudRead(network: network, delay: .zero) {
+                    count += 1
+                    throw failure
+                }
+                XCTFail("Expected the read error")
+            } catch {
+                XCTAssertEqual(error as NSError, failure)
+            }
+            XCTAssertEqual(count, limit)
+        }
+    }
+}

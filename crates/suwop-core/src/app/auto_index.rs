@@ -131,11 +131,16 @@ pub(super) fn start(model: &Model, network: bool, now: f64) -> Command<Effect, E
         cursor.retry = now + RETRY_SECONDS;
         Ok((keys, cursor, Lane::Sweep))
     });
-    let Ok((page, cursor, lane)) = page else {
+    let Ok((mut page, cursor, lane)) = page else {
         return Command::done();
     };
     if page.is_empty() {
         return Command::done();
+    }
+    // Each iCloud fetch can generate a persistent change notification.
+    // Commit before the next download can invalidate a completed prefix.
+    if network {
+        page.truncate(1);
     }
     let keys = page.iter().map(|(_, key)| key.clone()).collect();
     Command::new(move |ctx| async move {

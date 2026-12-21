@@ -277,3 +277,27 @@ fn auto_index_rechecks_a_previously_verified_edit_ahead_of_the_cursor() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn auto_index_commits_before_requesting_another_cloud_asset() -> Result<(), String> {
+    let shell = Shell::new();
+    let core = TestCore::catalog_only(index_failure_model(&shell));
+    let expected = keys(&core.process_event(tick(false)), false)?.to_vec();
+    assert_eq!(expected.len(), 2);
+    let mut page = core.process_event(tick(true));
+    assert_eq!(keys(&page, true)?, &expected[..1]);
+    let mut original = shell.source.assets[0].clone();
+    original.key = expected[0].clone();
+    answer(&core, &mut page, 1, &[original])?;
+
+    // PhotoKit can notify us while retrieving the next original.
+    let mut second = core.process_event(tick(true));
+    assert_eq!(keys(&second, true)?, &expected[1..]);
+    core.catalog
+        .write(|tx| tx.put_kv("change", &1, None))
+        .map_err(|e| format!("{e:?}"))?;
+    answer(&core, &mut second, 1, &[])?;
+    assert!(core.asset(&expected[0])?.fingerprints_complete());
+    assert_eq!(keys(&core.process_event(tick(true)), true)?, &expected[1..]);
+    Ok(())
+}
