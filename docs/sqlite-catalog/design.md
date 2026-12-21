@@ -715,10 +715,19 @@ One stage, one transaction, committed before the external call that the stage au
 | Move completion | §3.5. Recover and load, checks, `DeletingSource` with rechecks and attempt ID, native delete, final phase |
 | Amazon upload | Each existing stage is one transaction with an attempt ID before its call: `AmazonUpload` (Submitting), POST, `AmazonCreated`, `AmazonVerified` or `AmazonRelease` |
 | Immich upload | `ImmichIntent`, POST, `ImmichIntentPromoted` or `ImmichIntentRemoved`, `ImmichMetadataStarted` before the PUT, `ImmichPendingRemoved` |
-| Index | One transaction per 20 exported assets: `upsert_assets(Fingerprints)`. A cancel loses at most 19 hashes |
+| Automatic Apple index | Commit up to 16 assets with `upsert_assets(Fingerprints)` and the cursor in one transaction. Cancellation repeats at most one page |
+| Manual index | Store each verified result. Publish progress every 20 assets |
 | Full refresh (Immich, Amazon, Apple fallback) | `begin_scan`. One transaction per batch of 512. `finish_scan` sweeps unseen rows and sets `scope.access` (and, for Apple, the token read when the scan opened) |
 | Apple delta | One transaction per batch of 256. The last one stores `scope.change_token` and sets `apple_ok` (§6.2) |
 | Trash, Apple trash, Apple and Immich visibility, protection, edit paste, Live placement, external import | T1 the journal stage row with its attempt ID and fences, before the native call. T2 the result and the catalog rows together |
+
+### Automatic Apple original matching
+
+The visible app schedules one low-priority worker per library after foreground work settles. The Rust core admits a page only for a full Apple grant with an idle scan and an open write gate. The page omits blocked, hidden, ambiguous and already complete assets. Native I/O streams one PhotoKit resource at a time to a Rust checksum handle and yields between assets. It stops starting new assets after three seconds on a page. Neither automatic nor manual Apple indexing exports an original to disk. Network reads require explicit opt-in for automatic work.
+
+`apple.index.v1` in `kv` contains the sweep bounds, the last visited key, up to 128 edited row IDs anywhere in the current inventory, and aggregate counts. New captures above the initial upper bound have a separate cursor. Edits beyond the bound on queued IDs remain eligible in the next sweep. Previously deferred originals can be retried after a day or when network access is enabled. No asset names or original data are stored in this checkpoint.
+
+A catalog sequence change, revocation or cancellation discards the outstanding page. The writer fills fingerprints only for a complete, unchanged original manifest. Cloud-only items advance the cursor while remaining unverified. The checkpoint commits with the catalog repair, so restarting uses the last durable page. A checksum match changes grouping and presence only. Move still requires independent source and destination verification.
 
 ### 5.2 Journal validators inside the write transaction
 
@@ -847,7 +856,7 @@ All target numbers are estimates for 100,000 assets on an iPhone 14 Pro with iOS
 | Scroll the grid | `GalleryPage`: seek, at most 4,095 skips, 256 row assemblies, about 50 KiB of JSON | None | None | p95 8 ms in Rust, 16 ms end to end, off the main actor | Rows in memory |
 | Open a photo | `PhotoDetail`, `ViewerPage` | None | None | 3 ms | In memory |
 | One favorite toggle | Admit, one upsert, one closure, one commit | One `ChangeSet`, one `WindowDelta::Rows` | None | 15 ms including one fsync, under 2 KiB across the FFI | About 16 s CPU per persist |
-| Index checkpoint | None | 20 assets and their closures, one commit | None | 20 ms | 16.2 s CPU each, 5,001 times |
+| Index checkpoint | None | Up to 16 assets and their closures, one commit | None | 20 ms | 16.2 s CPU each, 5,001 times |
 | Full provider refresh | None | Writes only for changed, new and removed rows | Listing. Per record: decode, `scan_hash`, one key probe, one `scan_seen` insert | 2 s of Rust CPU plus provider time. Peak memory one batch | Whole snapshot in memory, cloned per 512 records |
 | Move of k assets | Receipt reads and writes by ID | Four commits, closures of k assets | None | k = 1: 60 ms of storage time, excluding export and network | Four whole-library persists |
 | Text search | None | None | `instr` over `photo_text`, about 8 MiB | 150 ms p95, debounced | Full scan per publish |

@@ -1,3 +1,4 @@
+mod auto_index;
 mod raw_pair;
 use super::common;
 use super::common::TestCore;
@@ -535,7 +536,7 @@ fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), 
         };
         assert!(matches!(
             export.operation,
-            ShellOperation::AppleExport { .. }
+            ShellOperation::AppleFingerprint { network: true, .. }
         ));
         let error = if cancelled {
             ShellFailure::Cancelled
@@ -562,7 +563,7 @@ fn index_counts_failures_but_persists_and_stops_on_cancellation() -> Result<(), 
             };
             assert!(matches!(
                 second.operation,
-                ShellOperation::AppleExport { .. }
+                ShellOperation::AppleFingerprint { network: true, .. }
             ));
             next = core
                 .resolve(
@@ -704,12 +705,15 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
         for Effect::Io(mut request) in effects {
             let value = match &request.operation {
                 ShellOperation::Workspace { .. } => json!("/tmp/test-workspace"),
-                ShellOperation::AppleExport { keys, .. } => {
+                ShellOperation::AppleFingerprint {
+                    keys,
+                    network: true,
+                } => {
                     assert_eq!(keys.len(), 1);
                     assert!(keys[0].asset_id.parse::<usize>().is_ok_and(|n| n < ITEMS));
                     let mut export = source.clone();
                     export.assets[0].key = keys[0].clone();
-                    serde_json::to_value(&export).map_err(|e| e.to_string())?
+                    json!({"visited":1,"assets":export.assets})
                 }
                 ShellOperation::Cleanup { .. } => {
                     cleanup_status = Some(TestApp.view(&model).status);

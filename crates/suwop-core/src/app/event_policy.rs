@@ -307,6 +307,8 @@ impl Event {
             | Self::ClearGallerySelection
             | Self::BrowseOrganizationPeople
             | Self::OrganizationPeopleFinished { .. }
+            | Self::AutoIndex { .. }
+            | Self::AutoIndexed { .. }
             | Self::Index { .. }
             | Self::ForgetUploadRecord { .. }
             | Self::ForgetUploadIntent { .. }

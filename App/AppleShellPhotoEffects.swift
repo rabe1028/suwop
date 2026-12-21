@@ -99,8 +99,20 @@ extension AppleShell {
         return try .from(result)
     }
 
+    private func fingerprintEffect(_ data: JSONValue) async throws -> JSONValue {
+        let keys = try data["keys"].decode([AssetKey].self)
+        guard let first = keys.first else { throw CancellationError() }
+        let store = appleStore(scope: first.scope)
+        for key in keys {
+            try store.validate(key)
+        }
+        return try await ApplePhotosStore.fingerprints(keys, network: data["network"].decode(Bool.self))
+    }
+
     private func basicPhotoEffect(_ type: AppleShellRoute.PhotoLibrary, data: JSONValue) async throws -> JSONValue {
         switch type {
+        case .appleFingerprint:
+            return try await fingerprintEffect(data)
         case .appleExport:
             let keys = try data["keys"].decode([AssetKey].self)
             guard let first = keys.first else { throw SuwopError("転送元がありません。") }

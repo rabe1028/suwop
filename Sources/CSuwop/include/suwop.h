@@ -11,4 +11,8 @@ void suwop_free(char *value);
 uint64_t suwop_hash_new(void);
 void suwop_hash_cancel(uint64_t handle);
 void suwop_hash_drop(uint64_t handle);
+uint64_t suwop_fingerprint_new(void);
+uint8_t suwop_fingerprint_feed(uint64_t handle, const uint8_t *bytes, size_t len);
+char *suwop_fingerprint_finish(uint64_t handle);
+void suwop_fingerprint_drop(uint64_t handle);
 #endif

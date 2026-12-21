@@ -672,6 +672,35 @@ impl Runtime<'_> {
             }
         }
     }
+    async fn index_original(
+        &self,
+        key: &AssetKey,
+        n: usize,
+    ) -> Result<Vec<StoredAsset>, ShellFailure> {
+        if key.provider != Provider::Apple {
+            return Ok(self
+                .export(std::slice::from_ref(key), &format!("index-{n}"))
+                .await?
+                .assets);
+        }
+        let keys = std::slice::from_ref(key);
+        self.check_content_keys(keys)?;
+        self.check_key_fences(keys)?;
+        let reply: crate::app::auto_index::Fingerprints = crate::app::io_with_failure(
+            self.ctx,
+            ShellOperation::AppleFingerprint {
+                keys: vec![key.clone()],
+                network: true,
+            },
+        )
+        .await?;
+        self.check_content_generation(keys)?;
+        if !matches!(reply.assets.as_slice(), [record] if record.key == *key && record.content_visible() && record.fingerprints_complete())
+        {
+            return Err(ShellFailure::Failed("原本を照合できません。".into()));
+        }
+        Ok(reply.assets)
+    }
     async fn index(&mut self, id: &str) -> Result<String, String> {
         self.workspace(id).await?;
         let mut total = 0;
@@ -714,12 +743,9 @@ impl Runtime<'_> {
                 self.ctx.send_event(Event::FetchProgress {
                     status: format!("原本を照合中 {} / {total}", n + 1),
                 });
-                match self
-                    .export(std::slice::from_ref(key), &format!("index-{n}"))
-                    .await
-                {
-                    Ok(bundle) => {
-                        self.store_records(&bundle.assets)?;
+                match self.index_original(key, n).await {
+                    Ok(assets) => {
+                        self.store_records(&assets)?;
                     }
                     Err(error @ ShellFailure::Cancelled) => {
                         self.publish_progress("記録を保存しました。", true);

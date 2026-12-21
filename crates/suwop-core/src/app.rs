@@ -14,6 +14,7 @@ use crate::domain::UnifiedPhoto;
 mod inspection;
 #[cfg(any(test, feature = "test-support"))]
 pub use inspection::{Inspection, TestApp, TestLibrary};
+pub(crate) mod auto_index;
 mod event_policy;
 mod write_gate;
 pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
@@ -405,6 +406,11 @@ pub enum ShellOperation {
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     AppleScanClose { scope: String, scan: String },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleFingerprint {
+        keys: Vec<crate::domain::AssetKey>,
+        network: bool,
+    },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleExport {
         keys: Vec<crate::domain::AssetKey>,
@@ -1240,6 +1246,14 @@ pub enum Event {
     DisconnectImmichConnection {
         scope: String,
     },
+    AutoIndex {
+        network: bool,
+        now: f64,
+    },
+    #[serde(skip)]
+    AutoIndexed {
+        batch: auto_index::Batch,
+    },
     Index {
         id: String,
     },
@@ -1624,6 +1638,8 @@ impl Suwop {
     fn reduce(event: Event, model: &mut Model) -> Command<Effect, Event> {
         // A catalog observation is independent of private presentation state.
         match event {
+            Event::AutoIndex { network, now } => return auto_index::start(model, network, now),
+            Event::AutoIndexed { batch } => return auto_index::finish(model, batch),
             Event::AppleAlbumsChanged => {
                 model.apple_observation.albums_pending = true;
                 return Command::done();

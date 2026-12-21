@@ -9,9 +9,7 @@ use std::{
 };
 use suwop_core::{
     app::{Effect, Event, ShellOperation, ShellResponse, TestLibrary as Model},
-    domain::{
-        FileSignature, PhotoResource, ResourceRole, StoredAsset, TransferBundle, TransferFile,
-    },
+    domain::{PhotoResource, ResourceRole, StoredAsset},
     immich_live_writes::CURRENT_SCHEMA_VERSION,
 };
 
@@ -25,20 +23,10 @@ fn reply(request: &mut Request<ShellOperation>, value: Value) -> Result<()> {
     Ok(())
 }
 
-fn export_value(asset: &StoredAsset, i: usize) -> Result<Value> {
+fn fingerprint_value(asset: &StoredAsset, i: usize) -> Value {
     let mut asset = asset.clone();
     asset.resources[0].sha1 = Some(format!("{i:040x}"));
-    Ok(serde_json::to_value(TransferBundle {
-        files: vec![TransferFile {
-            resource: asset.resources[0].clone(),
-            path: "/tmp/synthetic-index/original".into(),
-            signature: FileSignature {
-                sha256: "a".repeat(64),
-                bytes: 1_000_000,
-            },
-        }],
-        assets: vec![asset],
-    })?)
+    json!({"visited":1,"assets":[asset]})
 }
 
 fn views(
@@ -62,7 +50,7 @@ fn views(
     Ok([library_time, progress_time])
 }
 
-fn fixture(assets: u32, indexed: usize) -> Model {
+fn fixture(assets: u32, indexed: usize) -> Result<Model> {
     let mut model = model(assets);
     model.state.schema_version = CURRENT_SCHEMA_VERSION;
     model.state.snapshots[0].scanned_at = Some(1.0);
@@ -76,7 +64,12 @@ fn fixture(assets: u32, indexed: usize) -> Model {
             bytes: Some(1_000_000),
         });
     }
+    model.access.grant(&model.state.snapshots[0]);
     model
+        .state
+        .install(&model)
+        .map_err(|_| "cannot install benchmark catalog")?;
+    Ok(model)
 }
 
 #[allow(clippy::print_stdout)]
@@ -84,12 +77,12 @@ fn print_medians(
     assets: usize,
     indexed: usize,
     bytes: usize,
-    first_export: Duration,
+    first_fingerprint: Duration,
     samples: &[[Duration; 6]],
 ) {
     print!(
         "{assets},{indexed},{bytes},{:.4}",
-        first_export.as_secs_f64() * 1e3
+        first_fingerprint.as_secs_f64() * 1e3
     );
     for column in 0..samples[0].len() {
         let mut times: Vec<_> = samples.iter().map(|sample| sample[column]).collect();
@@ -103,7 +96,7 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
     const SAMPLES: u32 = 5;
     const STRIDE: u32 = 20;
     let indexed = usize::try_from(indexed)?;
-    let mut model = fixture(assets, indexed);
+    let mut model = fixture(assets, indexed)?;
     let assets = usize::try_from(assets)?;
     let query = Arc::new(Mutex::new(None));
     let app = ProjectionApp::new(Arc::clone(&query));
@@ -122,7 +115,7 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
         .events()
         .next()
         .ok_or("missing initial count progress")?;
-    let first_export = start.elapsed();
+    let first_fingerprint = start.elapsed();
 
     let (mut count_time, mut between, mut samples, mut bytes) =
         (Duration::ZERO, Duration::ZERO, Vec::new(), 0);
@@ -134,17 +127,21 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
         count_time += start.elapsed();
         drop(black_box(count_command));
 
-        let Some(Effect::Io(mut export)) = command.effects().next() else {
-            return Err("missing export request".into());
+        let Some(Effect::Io(mut fingerprint)) = command.effects().next() else {
+            return Err("missing fingerprint request".into());
         };
-        let ShellOperation::AppleExport { keys, .. } = &export.operation else {
-            return Err("expected Apple export".into());
+        let ShellOperation::AppleFingerprint {
+            keys,
+            network: true,
+        } = &fingerprint.operation
+        else {
+            return Err("expected Apple fingerprint".into());
         };
         let asset = &model.state.snapshots[0].assets[i];
         assert_eq!(keys.as_slice(), std::slice::from_ref(&asset.key));
-        let value = export_value(asset, i)?;
+        let value = fingerprint_value(asset, i);
         let start = Instant::now();
-        reply(&mut export, value)?;
+        reply(&mut fingerprint, value)?;
         if n % STRIDE != 0 {
             count = command
                 .events()
@@ -196,7 +193,7 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
         }
     }
 
-    print_medians(assets, indexed, bytes, first_export, &samples);
+    print_medians(assets, indexed, bytes, first_fingerprint, &samples);
     Ok(())
 }
 
@@ -206,7 +203,7 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
 fn index_checkpoint_cost() -> Result<()> {
     assert!(!black_box(cfg!(debug_assertions)), "run with --release");
     println!(
-        "assets,preindexed,progress_status_bytes,first_export_ms,count_ms,between_saves_ms,reducer_ms,checkpoint_bookends_ms,library_ms,progress_ms"
+        "assets,preindexed,progress_status_bytes,first_fingerprint_ms,count_ms,between_saves_ms,reducer_ms,checkpoint_bookends_ms,library_ms,progress_ms"
     );
     let filter = std::env::var("SUWOP_INDEX_COST_ASSETS")
         .ok()

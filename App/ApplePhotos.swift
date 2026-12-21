@@ -275,14 +275,16 @@ extension ApplePhotosStore {
 
     /// Journal reconciliation may inspect identity/visibility, never image content.
     nonisolated static func fetchFacts(_ id: String) throws -> PHAsset {
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
+        let options = AppleScanCursor.identifierOptions()
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: options).firstObject else {
             throw SuwopError("写真が見つからないか、アクセス権限がありません。")
         }
         return asset
     }
 
     nonisolated static func fetchAll(_ identifiers: [String]) throws -> PHFetchResult<PHAsset> {
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        let options = AppleScanCursor.identifierOptions()
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: options)
         let returned = (0 ..< assets.count).map { assets.object(at: $0).localIdentifier }
         try NativeChange.validateIdentifiers(requested: identifiers, returned: returned)
         guard (0 ..< assets.count).allSatisfy({ !assets.object(at: $0).isHidden }) else {

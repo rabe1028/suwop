@@ -19,6 +19,7 @@ extension ShellOperation {
         case `appleEditSave`
         case `appleExport`
         case `appleFavorite`
+        case `appleFingerprint`
         case `appleImport`
         case `appleImportReadback`
         case `appleImportStaged`

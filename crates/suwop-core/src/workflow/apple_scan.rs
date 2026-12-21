@@ -340,15 +340,18 @@ impl Runtime<'_> {
     ) -> Result<(), String> {
         self.catalog
             .write(|tx| {
+                let mut edited = Vec::new();
                 for asset in &mut batch.assets {
                     if asset.key.provider != Provider::Apple || asset.key.scope != scope {
                         return Err(StoreError::Invalid);
                     }
-                    if let Some(old) = tx
-                        .read()
-                        .asset(&asset.key)?
-                        .filter(|a| a.revision == asset.revision)
-                    {
+                    if let Some(old) = tx.read().asset(&asset.key)? {
+                        if old.revision != asset.revision {
+                            if let Some((_, pk)) = tx.read().visible_identity(&asset.key, true)? {
+                                edited.push(pk);
+                            }
+                            continue;
+                        }
                         for resource in &mut asset.resources {
                             if let Some(cached) = old.resources.iter().find(|r| {
                                 r.id == resource.id
@@ -361,6 +364,7 @@ impl Runtime<'_> {
                         }
                     }
                 }
+                crate::app::auto_index::changed(tx, &edited)?;
                 if delta {
                     // A delta cannot prove a full inventory. Keep its rows
                     // out of the provisional full-scan visibility set.

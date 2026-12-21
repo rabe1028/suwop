@@ -48,6 +48,7 @@ use suwop_core::workflow::HashResult;
 
 #[cfg(feature = "perf")]
 pub mod catalog_perf;
+mod fingerprint;
 mod input_limits;
 #[cfg(test)]
 mod live_journal_tests;
