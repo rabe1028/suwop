@@ -46,7 +46,9 @@ extension ApplePhotosStore {
         guard record.inventoryComplete, record.resources.count == resources.count else { throw CancellationError() }
         for (index, resource) in resources.enumerated() where record.resources[index].role.isOriginal {
             try Task.checkCancellation()
-            let result = try await readOriginal(resource, network: network)
+            let result = try await retryCloudRead(network: network) {
+                try await readOriginal(resource, network: network)
+            }
             record.resources[index].sha1 = result.sha1
             record.resources[index].bytes = result.bytes
         }
@@ -54,6 +56,24 @@ extension ApplePhotosStore {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == status,
               record.revision == after.revision else { throw CancellationError() }
         return record
+    }
+
+    /// One retry of the failed resource only. Each attempt starts a fresh
+    /// stream so bytes from an interrupted transfer never enter the new hash.
+    nonisolated static func retryCloudRead<Value>(
+        network: Bool, delay: Duration = .seconds(2), read: () async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        do {
+            return try await read()
+        } catch {
+            let cause = error as NSError
+            guard network, cause.domain == PHPhotosErrorDomain,
+                  cause.code == PHPhotosError.Code.networkError.rawValue else { throw error }
+            try await Task.sleep(for: delay)
+            try Task.checkCancellation()
+            return try await read()
+        }
     }
 
     private nonisolated static func readOriginal(
