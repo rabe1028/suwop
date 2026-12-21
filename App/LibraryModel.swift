@@ -390,6 +390,7 @@ extension LibraryModel {
             shell?.invalidateProtectedPresentations()
         }
         ordinaryLivePairImages.receive(snapshot)
+        let previousError = view?.error
         view = snapshot.view
         updateWindows(snapshot)
         protection.receive(snapshot)
@@ -397,7 +398,7 @@ extension LibraryModel {
         immichArchive.receive(snapshot)
         ordinarySelected.receive(snapshot)
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
-        if let failure = view?.error, errorMessage == nil {
+        if let failure = view?.error, failure != previousError, errorMessage == nil {
             errorMessage = failure
         }
     }

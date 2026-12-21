@@ -178,6 +178,27 @@ impl Session {
         })
     }
 
+    /// For an exact import result or durable upload record only. Preserve
+    /// the generation fence even before the next catalog listing.
+    pub(crate) fn destination_readback(&self, keys: &[AssetKey]) -> Result<Self, String> {
+        if keys.is_empty()
+            || keys.iter().any(|key| {
+                key.provider != Provider::Immich
+                    || key.scope != self.scope
+                    || valid_id(&key.asset_id).is_err()
+            })
+        {
+            return Err("転送先の原本を特定できません。".into());
+        }
+        self.check_content_guard()?;
+        let mut session = self.clone();
+        if let Some(context) = &mut session.ordinary_content_context {
+            context.source_keys = keys.to_vec();
+            context.purpose = OrdinaryContentPurpose::DestinationReadback;
+        }
+        Ok(session)
+    }
+
     pub(crate) fn check_content_guard(&self) -> Result<(), String> {
         if self
             .ordinary_content_guard
@@ -520,7 +541,7 @@ pub fn safe_name(name: &str) -> String {
         base
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {
@@ -546,7 +567,7 @@ pub struct Asset {
     pub live_photo_video_id: Option<String>,
     pub exif_info: Option<Exif>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Exif {
@@ -759,7 +780,7 @@ fn inventory_sidecars(
 }
 
 /// Missing storage evidence must remain distinct from an explicit internal-library null.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub enum LibraryStorage {
     #[default]

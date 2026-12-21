@@ -142,7 +142,7 @@ impl Receipts {
         _seq: u64,
     ) -> Result<Vec<ReceiptSummary>> {
         bounded(self.limit, 100)?;
-        tx.recent_receipts(
+        tx.transfer_history(
             self.after.as_ref().map(|a| (a.created_at, a.id.as_str())),
             self.limit,
         )?

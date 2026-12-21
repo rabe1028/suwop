@@ -149,7 +149,6 @@ extension LibraryModel {
                 "now": .number(Date().timeIntervalSince1970),
                 "destination": destination,
             ])
-            showTransfers = true
         } catch { errorMessage = error.userFacingMessage }
     }
 }

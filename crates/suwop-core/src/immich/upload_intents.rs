@@ -128,6 +128,11 @@ impl Session {
             .ok_or("照合したコピーの ID がありません。")?;
         valid_id(id)?;
         let marker: Value = self
+            .destination_readback(&[AssetKey {
+                provider: Provider::Immich,
+                scope: self.scope.clone(),
+                asset_id: id.into(),
+            }])?
             .json(
                 ctx,
                 &format!("assets/{id}/metadata/{ORIGIN_KEY}"),

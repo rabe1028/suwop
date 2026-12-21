@@ -139,6 +139,12 @@ private struct UploadRecoveryABI {
         failRead: Bool
     ) async throws -> (JSONValue, JSONValue) {
         let http = try #require(operation.data).decode(HttpRequest.self)
+        if http.method == "GET", http.url.contains("/assets/" + id) {
+            let auth = try #require(http.ordinaryContentAuthorization)
+            #expect(auth.purpose == .destinationReadback)
+            #expect(auth.sourceKeys.map(\.assetID) == [id])
+            #expect(!auth.expectedRevision.isEmpty)
+        }
         trace.append(http.method + " " + http.url)
         var body = JSONValue.null
         var error = JSONValue.null

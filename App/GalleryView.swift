@@ -201,7 +201,7 @@ struct InteractiveGallery: View {
 
     private var content: some View {
         importSheets
-            .libraryErrorAlert(model)
+            .libraryErrorAlert(model, active: viewer == nil && !model.showTransfers)
             .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmIndex, titleVisibility: .visible) {
                 Button("原本を照合") { model.indexOriginals() }
             } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }

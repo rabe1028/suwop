@@ -41,7 +41,17 @@ impl ImmichBackend {
             .iter()
             .filter(|f| seen.insert(f.signature.clone()))
             .collect();
-        let metadata = bundle.assets.first().ok_or("転送元がありません。")?;
+        let source_for = |file: &TransferFile| {
+            bundle
+                .assets
+                .iter()
+                .find(|asset| {
+                    asset
+                        .originals()
+                        .any(|r| r.sha1 == file.resource.sha1 && r.role == file.resource.role)
+                })
+                .ok_or("転送元がありません。")
+        };
         let live: Vec<_> = files
             .iter()
             .filter(|f| f.resource.role == ResourceRole::LiveVideo)
@@ -58,7 +68,7 @@ impl ImmichBackend {
         }
         let live_id = match live.first() {
             Some(file) => Some(
-                self.upload_file(io, window, file, metadata, now, None)
+                self.upload_file(io, window, file, source_for(file)?, now, None)
                     .await?,
             ),
             None => None,
@@ -74,24 +84,27 @@ impl ImmichBackend {
                 None
             };
             let id = self
-                .upload_file(io, window, file, metadata, now, attach)
+                .upload_file(io, window, file, source_for(file)?, now, attach)
                 .await?;
-            if attach.is_some()
-                && self
+            let key = self.key(&id);
+            if let Some(video) = attach {
+                window.check_destination(std::slice::from_ref(&key))?;
+                let readback = self
                     .session
+                    .destination_readback(std::slice::from_ref(&key))?;
+                if readback
                     .asset(io.ctx(), &id)
                     .await?
                     .live_photo_video_id
                     .as_deref()
-                    != attach
-            {
-                return Err("Live Photo の関連づけを確認できません。元データは残します。".into());
+                    != Some(video)
+                {
+                    return Err(
+                        "Live Photo の関連づけを確認できません。元データは残します。".into(),
+                    );
+                }
             }
-            keys.insert(AssetKey {
-                provider: Provider::Immich,
-                scope: self.session.scope.clone(),
-                asset_id: id,
-            });
+            keys.insert(key);
         }
         Ok(CreatedCopies(keys.into_iter().collect()))
     }
@@ -198,8 +211,10 @@ impl ImmichBackend {
         file: &TransferFile,
         pending: &PendingUpload,
     ) -> Result<String, String> {
+        window.check_destination(std::slice::from_ref(&pending.key))?;
         let plan = self
             .session
+            .destination_readback(std::slice::from_ref(&pending.key))?
             .prepare_upload_metadata(io.ctx(), &pending.key.asset_id, &pending.source)
             .await?;
         verify_uploaded_identity(&self.session, file, &plan)?;
@@ -219,7 +234,11 @@ impl ImmichBackend {
         pending: &PendingUpload,
     ) -> Result<String, String> {
         window.check_destination(std::slice::from_ref(&pending.key))?;
-        let session = &self.session;
+        let readback = Self::new(
+            self.session
+                .destination_readback(std::slice::from_ref(&pending.key))?,
+        );
+        let session = &readback.session;
         let plan = session
             .prepare_upload_metadata(io.ctx(), &pending.key.asset_id, &pending.source)
             .await?;
@@ -227,7 +246,8 @@ impl ImmichBackend {
             return Err("作成済みコピーの Live Photo の関連づけが変わっています。".into());
         }
         let directory = window.work_directory("resume-upload")?;
-        self.verify_pending_original(io, &directory, file, &plan)
+        readback
+            .verify_pending_original(io, &directory, file, &plan)
             .await?;
         if pending.phase == UploadPhase::MetadataStarted {
             let current = plan.asset.record(&session.scope, None, None);
@@ -260,7 +280,7 @@ impl ImmichBackend {
                     .into(),
             );
         }
-        self.verify_upload_unchanged(io, &plan).await?;
+        readback.verify_upload_unchanged(io, &plan).await?;
         self.commit_upload_metadata(io, window, pending, plan)
             .await?;
         Ok(pending.key.asset_id.clone())

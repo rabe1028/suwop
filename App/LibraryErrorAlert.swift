@@ -1,11 +1,11 @@
 import SwiftUI
 
 extension View {
-    @MainActor func libraryErrorAlert(_ model: LibraryModel) -> some View {
+    @MainActor func libraryErrorAlert(_ model: LibraryModel, active: Bool = true) -> some View {
         alert("操作を完了できませんでした", isPresented: Binding(
-            get: { model.errorMessage != nil },
+            get: { active && model.errorMessage != nil },
             set: {
-                if !$0 {
+                if active, !$0 {
                     model.errorMessage = nil
                 }
             }

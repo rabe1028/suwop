@@ -49,7 +49,7 @@ impl ImmichBackend {
         Self { session }
     }
 
-    fn key(&self, id: &str) -> AssetKey {
+    pub(super) fn key(&self, id: &str) -> AssetKey {
         AssetKey {
             provider: Provider::Immich,
             scope: self.session.scope.clone(),
@@ -93,12 +93,13 @@ impl ImmichBackend {
         io: &ReadIo<'_>,
         request: ExportRequest<'_>,
     ) -> Result<TransferBundle, ShellFailure> {
-        let session = self.session_for(request.keys, request.purpose);
+        let backend = Self::new(self.session_for(request.keys, request.purpose));
+        let session = &backend.session;
         let mut assets = Vec::new();
         let mut files = Vec::new();
         for (n, key) in request.keys.iter().enumerate() {
             let native = session.asset(io.ctx(), &key.asset_id).await?;
-            let mut record = self.record(io, &native).await?;
+            let mut record = backend.record(io, &native).await?;
             for (i, resource) in record
                 .resources
                 .iter_mut()
@@ -122,9 +123,38 @@ impl ImmichBackend {
                     signature: hash.signature,
                 });
             }
-            let after = session.asset(io.ctx(), &key.asset_id).await?;
+            let mut after = session.asset(io.ctx(), &key.asset_id).await?;
             if native.updated_at != after.updated_at || native.checksum != after.checksum {
-                return Err("読み出し中に写真が変更されました。".into());
+                const CHANGED: &str = "読み出し中に写真が変更されました。";
+                if !matches!(request.purpose, OrdinaryContentPurpose::DestinationReadback) {
+                    return Err(CHANGED.into());
+                }
+                // Extraction and preview jobs advance updatedAt on new uploads.
+                // Retain the hashed bytes only if every other field agrees and
+                // the destination settles. Never retry a write or a Move source.
+                let mut expected = native;
+                let mut settled = false;
+                for _ in 0..3 {
+                    expected.updated_at.clone_from(&after.updated_at);
+                    if expected != after {
+                        return Err(CHANGED.into());
+                    }
+                    io.check(request.keys)?;
+                    let _: serde_json::Value =
+                        io_with_failure(io.ctx(), ShellOperation::Wait { milliseconds: 250 })
+                            .await?;
+                    after = session.asset(io.ctx(), &key.asset_id).await?;
+                    if after == expected {
+                        settled = true;
+                        break;
+                    }
+                }
+                if !settled {
+                    return Err(CHANGED.into());
+                }
+                let fresh = backend.record(io, &after).await?;
+                record.revision = fresh.revision;
+                record.immich_parent_revision = fresh.immich_parent_revision;
             }
             assets.push(record);
         }

@@ -1,3 +1,4 @@
+mod raw_pair;
 use super::common;
 use super::common::TestCore;
 use crux_core::App;
@@ -47,6 +48,7 @@ enum ObserveWrite {
     Deletion,
 }
 struct Shell {
+    pair: Option<raw_pair::Pair>,
     apple_scan: Option<Result<Value, ShellFailure>>,
     source: TransferBundle,
     deleted: usize,
@@ -92,6 +94,7 @@ impl Shell {
         };
         Self {
             apple_scan: None,
+            pair: None,
             source: TransferBundle {
                 assets: vec![a],
                 files: vec![TransferFile {
@@ -193,6 +196,13 @@ impl Shell {
                 self.order.push("import");
                 Ok(json!([self.source.assets[0].key]))
             }
+            ShellOperation::HashFile { .. } if self.pair.as_ref().is_some_and(|p| p.raw) => {
+                serde_json::to_value(HashResult {
+                    sha1: "2".repeat(40),
+                    signature: self.source.files[1].signature.clone(),
+                })
+                .map_err(|e| e.to_string().into())
+            }
             ShellOperation::HashFile { .. } => serde_json::to_value(HashResult {
                 sha1: SHA1.into(),
                 signature: FileSignature {
@@ -246,6 +256,9 @@ impl Shell {
     }
     fn http(&mut self, request: suwop_core::immich::HttpRequest) -> Result<Value, String> {
         self.http_requests += 1;
+        if self.pair.is_some() {
+            return self.pair_http(request);
+        }
         let body = if request.url.ends_with("/assets/bulk-upload-check") {
             let token =
                 request.body.as_ref().ok_or("no bulk check body")?["assets"][0]["id"].clone();

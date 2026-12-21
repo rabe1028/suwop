@@ -17,9 +17,11 @@ struct PhotoInfo: View {
     private let referenceKeys: Set<AssetKey>
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
+    private let showHistory: () -> Void
     @State private var pendingTransfer: PendingTransfer?
     @State private var pendingMetadata: MetadataTarget?
-    init(photo: UnifiedPhoto, model: LibraryModel) {
+    init(photo: UnifiedPhoto, model: LibraryModel, showHistory: @escaping () -> Void = {}) {
+        self.showHistory = showHistory
         referenceKeys = Set(photo.assets.map(\.key))
         self.model = model
     }
@@ -34,6 +36,10 @@ struct PhotoInfo: View {
     }
 
     var body: some View {
+        information.libraryErrorAlert(model)
+    }
+
+    private var information: some View {
         NavigationStack {
             Group {
                 if currentPhoto != nil {
@@ -73,7 +79,7 @@ struct PhotoInfo: View {
                             to: pendingTransfer.target,
                             intent: pendingTransfer.intent
                         )
-                        dismiss()
+                        showHistory()
                     }
                 }
             } message: { Text("原本のダウンロード・アップロード・検証に通信量と一時空き容量が必要です。この段階では元データを削除しません。") }
@@ -208,6 +214,12 @@ struct TransfersView: View {
     var body: some View {
         NavigationStack {
             List {
+                if model.isBusy {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        LibraryProgressText(progress: model.progress, fallback: model.view?.status ?? "処理中…")
+                    }
+                }
                 if !hasNoRecords {
                     Section {
                         Text("コピーが終わっても元は残します。移動の完了は下の確認ボタンから行ってください。中断した削除を自動再試行することはありません。")
@@ -242,15 +254,18 @@ struct TransfersView: View {
                             .font(.caption)
                         if receipt.phase == .copied {
                             let blockers = receipt.moveBlockers
-                            if blockers.isEmpty {
+                            if blockers.isEmpty, model.isBusy {
+                                Text("処理中です。システムの確認画面が表示された場合は内容を確認してください。")
+                                    .font(.caption)
+                            } else if blockers.isEmpty {
                                 Button("元を削除して移動を完了", role: .destructive) { Task {
                                     do {
                                         let result = try await model.query?.receiptDetail(.init(id: receipt.id))
-                                        if result?.moveBlockers.isEmpty == true {
+                                        if model.canConfirmMove, result?.moveBlockers.isEmpty == true {
                                             pending = result?.receipt
                                         }
                                     } catch { model.errorMessage = error.userFacingMessage }
-                                } }
+                                } }.disabled(!model.canConfirmMove)
                             } else {
                                 ForEach(blockers, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                             }
@@ -267,7 +282,7 @@ struct TransfersView: View {
                 }
             }
             .overlay {
-                if hasNoRecords {
+                if hasNoRecords, !model.isBusy {
                     ContentUnavailableView("転送履歴はまだありません", systemImage: "arrow.left.arrow.right")
                 }
             }
@@ -276,6 +291,7 @@ struct TransfersView: View {
                 await model.readHistory(.pendingUpload)
             }
             .task(id: model.catalogSeq) { await readReceipts(nil) }
+            .libraryErrorAlert(model)
             .navigationTitle("転送履歴・移動確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .confirmationDialog(
@@ -289,6 +305,7 @@ struct TransfersView: View {
             ) {
                 if let receipt = pending {
                     Button("原本を再検証して移動を完了", role: .destructive) { model.completeMove(receipt) }
+                        .disabled(!model.canConfirmMove)
                 }
             } message: {
                 Text(

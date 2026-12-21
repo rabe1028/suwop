@@ -4,6 +4,22 @@ import SuwopShell
 import XCTest
 
 @MainActor final class AppleNoticeTests: XCTestCase {
+    func testDismissedTransferErrorStaysDismissedAcrossPublications() throws {
+        let model = try SnapshotFixtures.model()
+        var view = try XCTUnwrap(model.view)
+        view.error = "Interrupted"
+        model.publish(RuntimeSnapshot(revision: 2, view: view))
+        XCTAssertEqual(model.errorMessage, "Interrupted")
+        model.errorMessage = nil
+        model.publish(RuntimeSnapshot(revision: 3, view: view))
+        XCTAssertNil(model.errorMessage)
+        view.error = nil
+        model.publish(RuntimeSnapshot(revision: 4, view: view))
+        view.error = "Interrupted"
+        model.publish(RuntimeSnapshot(revision: 5, view: view))
+        XCTAssertEqual(model.errorMessage, "Interrupted")
+    }
+
     private func settle(_ model: LibraryModel) async throws {
         for _ in 0 ..< 500 {
             if model.settled {
@@ -38,8 +54,10 @@ import XCTest
         let model = try await fixture.start()
         try await settle(model)
         XCTAssertTrue(model.appleHistoryEnabled)
+        XCTAssertTrue(model.canConfirmMove)
         fixture.holdScan = true
         model.refresh()
+        XCTAssertFalse(model.canConfirmMove)
         for _ in 0 ..< 300 where fixture.heldScan == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -60,6 +78,7 @@ import XCTest
         fixture.holdScan = false
         scan.resume(returning: fixture.snapshot(.full))
         try await settle(model)
+        XCTAssertTrue(model.canConfirmMove)
         XCTAssertEqual(model.libraryInfo?.appleAccess, .full)
     }
 

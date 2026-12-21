@@ -5,6 +5,7 @@ struct PhotoViewer: View {
     @ObservedObject var model: LibraryModel
     @State private var cursor: PhotoViewerCursor
     @State private var showInfo = false
+    @State private var showingTransferHistory = false
     @State private var chrome = true
     @State private var confirmingShare = false
     @State private var choosingEdit = false
@@ -181,11 +182,18 @@ extension PhotoViewer {
                     model.galleryNavigation.returnCursor = seek
                 }
             }
-            .sheet(isPresented: $showInfo) {
-                if let photo {
-                    PhotoInfo(photo: photo, model: model)
+            .sheet(
+                isPresented: $showInfo,
+                onDismiss: { showingTransferHistory = false },
+                content: {
+                    // The sheet must survive detail reloads and moves.
+                    if showingTransferHistory {
+                        TransfersView(model: model)
+                    } else if let photo {
+                        PhotoInfo(photo: photo, model: model) { showingTransferHistory = true }
+                    }
                 }
-            }
+            )
             .sheet(isPresented: $showVisibility) { AppleVisibilityView(model: model) }
             .sheet(item: $pairLockingSource) { key in
                 ImmichLockedPhotosView(
@@ -254,7 +262,7 @@ extension PhotoViewer {
                 位置情報を除く場合は再書き出しします。原本には位置情報などのメタデータ、Live Photoの動画、RAWが含まれます。
                 """)
             }
-            .libraryErrorAlert(model)
+            .libraryErrorAlert(model, active: !showInfo)
         #if os(macOS)
             .frame(minWidth: 700, minHeight: 580)
         #endif
