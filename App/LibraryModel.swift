@@ -54,7 +54,7 @@ import SwiftUI
     }
 
     @Published private(set) var observerWork: [Task<Void, Never>] = [] {
-        didSet { automaticIndex.schedule(self) }
+        didSet { automaticIndex.schedule(self, afterObservation: true) }
     }
 
     private var browseWork: Task<Void, Never>?

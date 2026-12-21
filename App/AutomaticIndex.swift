@@ -23,12 +23,14 @@ import SwiftUI
         }
     }
 
-    func schedule(_ library: LibraryModel) {
+    func schedule(_ library: LibraryModel, afterObservation: Bool = false) {
         worker?.cancel()
         worker = nil
         guard !scenes.isEmpty, !library.hasLaneWork else { return }
         worker = Task(priority: .background) { [weak library, network] in
-            var delay = Duration.seconds(5)
+            // Download notifications can interrupt the same page. Yield to
+            // history, then re-read through the normal revision and grant checks.
+            var delay = Duration.seconds(network && afterObservation ? 1 : 5)
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: delay)
@@ -41,8 +43,16 @@ import SwiftUI
                         continue
                     }
                     let started = ContinuousClock.now
-                    let more = try await library.indexNextPage(network: network)
-                    delay = more ? max(.seconds(2), started.duration(to: .now)) : .seconds(300)
+                    if network {
+                        let more = try await CloudIndexBudget.run {
+                            try await library.indexNextPage(network: true)
+                        }
+                        // A download can take minutes. Never sleep for its full duration again.
+                        delay = more ? .seconds(2) : .seconds(300)
+                    } else {
+                        let more = try await library.indexNextPage(network: false)
+                        delay = more ? max(.seconds(2), started.duration(to: .now)) : .seconds(300)
+                    }
                 } catch {
                     delay = .seconds(60)
                 }
@@ -53,6 +63,7 @@ import SwiftUI
 
 private extension LibraryModel {
     func indexNextPage(network: Bool) async throws -> Bool {
+        try Task.checkCancellation()
         guard canStartWork, !isBusy, let runtime, libraryInfo?.appleAccess == .full,
               pendingAppleCount > 0 else { return false }
         let requests = try await runtime.update(.object([
