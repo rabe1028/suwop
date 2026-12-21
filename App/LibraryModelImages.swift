@@ -62,6 +62,7 @@ extension LibraryModel {
         previews.removeAllObjects()
         thumbnailLoads.cancelAll()
         previewLoads.cancelAll()
+        embeddedLoads.cancelAll()
     }
 
     func preview(_ photo: UnifiedPhoto) async throws -> PlatformImage {
@@ -115,8 +116,16 @@ extension LibraryModel {
         let span = PerformanceTrace.begin(preview ? .previewRequest : .thumbnailRequest)
         defer { PerformanceTrace.end(span) }
         if (preview ? previews : thumbnails).object(forKey: id) == nil {
-            try await (preview ? previewLoads : thumbnailLoads).consume(id) { [weak self] in
-                _ = try await self?.validatedImage(key, id: id, preview: preview, fetch: true)
+            do {
+                try await (preview ? previewLoads : thumbnailLoads).consume(id) { [weak self] in
+                    _ = try await self?.validatedImage(key, id: id, preview: preview, fetch: true)
+                }
+            } catch PreviewLoadError.http(404) where key.provider == .immich {
+                // Only a visible consumer can initiate a range read. Look-ahead never takes this path.
+                try Task.checkCancellation()
+                try await embeddedLoads.consume(id) { [weak self] in
+                    _ = try await self?.validatedImage(key, id: id, preview: preview, fetch: true, embedded: true)
+                }
             }
             try Task.checkCancellation()
         }
@@ -127,7 +136,8 @@ extension LibraryModel {
         _ key: AssetKey,
         id: NSString,
         preview: Bool,
-        fetch: Bool
+        fetch: Bool,
+        embedded: Bool = false
     ) async throws -> PlatformImage {
         let context = shell?.beginWorkflow()
         let revision = try await validateOrdinary(key, context: context)
@@ -136,6 +146,11 @@ extension LibraryModel {
         let image: PlatformImage
         if let cached = cachedImage(key, id, cache) {
             image = cached
+        } else if embedded {
+            guard let shell,
+                  let connection = view?.immichConnections.first(where: { $0.scope == key.scope })
+            else { throw PreviewLoadError.missingConnection }
+            image = try await shell.embeddedPreview(key, connection: connection, preview: preview)
         } else {
             guard fetch else { throw CancellationError() }
             image = try await displayReady(loadThumbnail(key, preview: preview))

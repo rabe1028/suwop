@@ -24,7 +24,10 @@ impl Runtime<'_> {
         check_status(response.status)?;
         let mut stack_id = None;
         for key in keys {
-            let asset = session.asset(self.ctx, &key.asset_id).await?;
+            let asset = session
+                .destination_readback(keys)?
+                .asset(self.ctx, &key.asset_id)
+                .await?;
             let membership = asset
                 .stack
                 .membership
@@ -97,7 +100,10 @@ impl Runtime<'_> {
         String,
     > {
         let session = self.session()?.clone();
-        if session.scope != record.destination_scope || session.version.major != 3 {
+        if session.scope != record.destination_scope
+            || !(session.version.major == 3
+                || (session.version.major == 2 && session.version.minor >= 7))
+        {
             return Err("取り込み先アカウントまたは対応する Immich の版を確認できません。".into());
         }
         let mut resources = record.item.resources.clone();
@@ -156,7 +162,10 @@ impl Runtime<'_> {
                 );
             }
             self.check_content_keys(std::slice::from_ref(&key))?;
-            let observed = session.asset(self.ctx, id).await?;
+            let observed = session
+                .destination_readback(std::slice::from_ref(&key))?
+                .asset(self.ctx, id)
+                .await?;
             if resource.role == ResourceRole::Image && observed.live_photo_video_id != live_id {
                 return Err("Live Photo の関連付けを確認できません。".into());
             }
@@ -203,6 +212,12 @@ fn upload_request(
     live_id: Option<&String>,
 ) -> HttpRequest {
     let mut request = session.request("assets", "POST", None);
+    if session.version.major == 2 {
+        request.fields.insert("deviceId".into(), "suwop".into());
+        request
+            .fields
+            .insert("deviceAssetId".into(), resource.sha256.clone());
+    }
     let captured = record
         .item
         .metadata

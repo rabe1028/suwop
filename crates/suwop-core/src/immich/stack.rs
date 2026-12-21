@@ -2,7 +2,7 @@ use crate::domain::{ImmichStackMembership, ImmichStackState};
 use serde::{Deserialize, Serialize};
 
 /// Keep unknown/stacked safety knowledge even if the server omits membership fields.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 pub struct StackInventory {
     pub state: ImmichStackState,

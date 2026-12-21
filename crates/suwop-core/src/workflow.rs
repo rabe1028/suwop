@@ -39,6 +39,7 @@ pub(crate) mod journal;
 mod media;
 mod metadata_admission;
 mod metadata_extended;
+mod raw_stack;
 #[cfg(test)]
 mod registry_tests;
 mod reversion;
@@ -1772,9 +1773,16 @@ impl Runtime<'_> {
                 },
             )
             .await?;
-        let verification = self.export_readback(&created.0, "verify").await?;
-        let verified =
+        let mut verification = self.export_readback(&created.0, "verify").await?;
+        let mut verified =
             crate::transfer_lifecycle::verify_copy(&step.receipt, &created.0, &verification)?;
+        if self
+            .stack_verified_pair(&step.receipt, &mut verification)
+            .await?
+        {
+            verified =
+                crate::transfer_lifecycle::verify_copy(&step.receipt, &created.0, &verification)?;
+        }
         let step = crate::transfer_lifecycle::reduce(
             &step.receipt,
             LifecycleEvent::CopyVerified(verified),
@@ -1846,6 +1854,7 @@ impl Runtime<'_> {
         let mut source = self.export(&source_keys, "source").await?;
         let source = crate::transfer_lifecycle::verify_source_evidence(&receipt, &mut source)?;
         let destination = self.export(&destination_keys, "target").await?;
+        raw_stack::verify_move_pairs(&receipt, &destination)?;
         let destination =
             crate::transfer_lifecycle::verify_destination_evidence(&receipt, &destination)?;
         let authority = DeletionAuthority::new(&receipt, source, destination)?;

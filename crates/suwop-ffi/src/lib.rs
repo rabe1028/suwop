@@ -530,6 +530,12 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
         identity: Option<suwop_core::immich::HttpResponse>,
         #[serde(default)]
         preview: bool,
+        #[serde(default, rename = "missingStatus")]
+        missing_status: Option<u16>,
+        #[serde(default, rename = "dngHeader")]
+        dng_header: Option<Vec<u8>>,
+        #[serde(default)]
+        metadata: Option<suwop_core::immich::HttpResponse>,
         #[serde(default)]
         version: Option<suwop_core::immich::Version>,
     }
@@ -570,8 +576,17 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
     if identity.body["id"].as_str() != Some(owner) {
         return Err("Immich authenticated account does not match".into());
     }
-    serde_json::to_value(session.preview_request(&request.asset_key.asset_id, request.preview)?)
-        .map_err(|e| e.to_string())
+    let id = &request.asset_key.asset_id;
+    if let Some(status) = request.missing_status {
+        return serde_json::to_value(session.missing_preview_request(
+            id,
+            status,
+            request.metadata.as_ref(),
+            request.dng_header.as_deref(),
+        )?)
+        .map_err(|e| e.to_string());
+    }
+    serde_json::to_value(session.preview_request(id, request.preview)?).map_err(|e| e.to_string())
 }
 fn hash_input(input: &str) -> Result<Value, ShellFailure> {
     let hash = hash_amazon_input(input)?;
@@ -740,6 +755,62 @@ mod tests {
             "expectedScope": scope,
             "identity": {"status": 200, "body": {"id": OWNER_ID}, "path": null},
         })
+    }
+
+    #[test]
+    fn thumbnail_missing_derivative_requires_a_visible_unedited_owned_dng() -> Result<(), String> {
+        let address = "https://photos.example/api";
+        let mut input = thumbnail_input(address, "fixture-key");
+        input["missingStatus"] = json!(404);
+        let route = |value: &Value| execute(7, &value.to_string());
+        let query = route(&input)?;
+        assert_eq!(query["request"]["method"], "GET");
+        assert_eq!(
+            query["request"]["url"],
+            format!("{address}/assets/{ASSET_ID}")
+        );
+        input["metadata"] = json!({"status":200,"body":{
+            "id":ASSET_ID,"ownerId":OWNER_ID,"visibility":"timeline","type":"IMAGE",
+            "originalFileName":"RAW.DnG","isEdited":false,"isOffline":false,"isTrashed":false
+        }});
+        for visibility in ["timeline", "archive"] {
+            input["metadata"]["body"]["visibility"] = json!(visibility);
+            let req = route(&input)?;
+            assert_eq!(req["request"]["method"], "GET");
+            assert_eq!(
+                req["request"]["url"],
+                format!("{address}/assets/{ASSET_ID}/original?edited=false")
+            );
+            assert_eq!(req["request"]["headers"]["Range"], "bytes=0-4095");
+        }
+        for (field, value) in [
+            ("id", json!(OWNER_ID)),
+            ("ownerId", json!(ASSET_ID)),
+            ("visibility", json!("hidden")),
+            ("visibility", json!("locked")),
+            ("visibility", Value::Null),
+            ("type", json!("VIDEO")),
+            ("originalFileName", json!("RAW.dng.jpeg")),
+            ("isEdited", json!(true)),
+            ("isEdited", Value::Null),
+            ("isOffline", json!(true)),
+            ("isTrashed", json!(true)),
+        ] {
+            let mut altered = input.clone();
+            altered["metadata"]["body"][field] = value;
+            assert!(route(&altered).is_err(), "{field}");
+        }
+        for status in [200, 401, 403, 429, 503] {
+            let mut altered = input.clone();
+            altered["missingStatus"] = json!(status);
+            assert!(route(&altered).is_err());
+        }
+        input["metadata"]["status"] = json!(403);
+        assert!(route(&input).is_err());
+        input["metadata"]["status"] = json!(200);
+        without_identity(&mut input);
+        assert!(route(&input).is_err());
+        Ok(())
     }
 
     #[test]

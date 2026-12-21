@@ -958,6 +958,47 @@ impl ReadTx<'_> {
     }
 }
 impl ReadTx<'_> {
+    /// Keep the immutable attempts for recovery and audit. The history page
+    /// omits an interrupted attempt only after a later, verified transfer of
+    /// the exact same source snapshot, intent, destination and originals.
+    pub fn transfer_history(
+        &self,
+        after: Option<(f64, &str)>,
+        limit: u32,
+    ) -> Result<Vec<crate::model::TransferReceipt>> {
+        use crate::model::TransferPhase;
+        let (date, id) = after.unwrap_or((f64::INFINITY, ""));
+        self.db
+            .prepare_cached(
+                "SELECT r.body FROM receipt r
+             WHERE (r.created_at,r.id)<(?,?) AND (r.phase<>? OR NOT EXISTS (
+                SELECT 1 FROM receipt_member m
+                JOIN receipt_member n ON n.provider=m.provider AND n.scope=m.scope
+                    AND n.native_id=m.native_id AND n.side=0
+                JOIN receipt v ON v.id=n.receipt_id
+                WHERE m.receipt_id=r.id AND m.side=0 AND v.created_at>r.created_at
+                  AND v.phase<>? AND v.intent=r.intent
+                  AND v.destination_provider=r.destination_provider
+                  AND v.destination_scope=r.destination_scope
+                  AND json_extract(v.body,'$.source')=json_extract(r.body,'$.source')
+                  AND json_extract(v.body,'$.signatures')=json_extract(r.body,'$.signatures')
+             ))
+             ORDER BY r.created_at DESC,r.id DESC LIMIT ?",
+            )?
+            .query_map(
+                params![
+                    date,
+                    id,
+                    TransferPhase::Copying as i64,
+                    TransferPhase::Copying as i64,
+                    limit
+                ],
+                |r| r.get::<_, String>(0),
+            )?
+            .map(|r| Ok(serde_json::from_str(&r?)?))
+            .collect()
+    }
+
     pub fn recent_receipts(
         &self,
         after: Option<(f64, &str)>,

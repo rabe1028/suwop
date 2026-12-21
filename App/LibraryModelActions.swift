@@ -299,7 +299,12 @@ extension LibraryModel {
         send(["type": .string("index"), "id": .string(UUID().uuidString)])
     }
 
+    var canConfirmMove: Bool {
+        canStartWork && !isBusy
+    }
+
     func completeMove(_ receipt: TransferReceipt) {
+        guard canConfirmMove else { return }
         send(["type": .string("completeMove"), "id": .string(receipt.id), "workspace": .string(UUID().uuidString)])
     }
 
