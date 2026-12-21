@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Photos
 import SuwopShell
 @testable import SuwopVRTHost
 import XCTest
@@ -7,6 +8,13 @@ import XCTest
 /// Production admission and submission fence with a counter instead of PhotoKit.
 /// Actual folder mutations remain the separate generated PhotoKit acceptance.
 final class CollectionSubmissionTests: XCTestCase {
+    func testOriginalLookupIncludesEveryVisibleBurstMemberLikeTheScan() {
+        for options in [AppleScanCursor.identifierOptions(), AppleScanCursor.options()] {
+            XCTAssertTrue(options.includeAllBurstAssets)
+            XCTAssertFalse(options.includeHiddenAssets)
+        }
+    }
+
     @MainActor func testCollectionEffectRejectsStaleContextBeforeNativeLookup() async throws {
         let shell = try AppleShell()
         let context = shell.beginWorkflow()

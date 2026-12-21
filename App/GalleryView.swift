@@ -373,6 +373,7 @@ private extension InteractiveGallery {
                 .modifier(DisabledWhileBusy(model: model))
             Button("一覧を更新", systemImage: "arrow.clockwise") { model.refresh(requestPermission: true) }
                 .modifier(DisabledWhileBusy(model: model))
+            AutomaticIndexControls()
             Button("未照合の原本を照合（\(model.pendingAppleCount) 件）") { confirmIndex = true }
                 .disabled(model.pendingAppleCount == 0).modifier(DisabledWhileBusy(model: model))
             Button("転送履歴・移動確認", systemImage: "arrow.left.arrow.right") { model.showTransfers = true }

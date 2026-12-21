@@ -128,6 +128,9 @@ impl SessionAccess {
         }
         false
     }
+    pub(crate) fn apple_idle(&self) -> bool {
+        matches!(*self.apple_check(), AppleCheck::Idle)
+    }
     pub(crate) fn finish_apple_check(&self) -> Option<f64> {
         match std::mem::take(&mut *self.apple_check()) {
             AppleCheck::Pending(now) => Some(now),

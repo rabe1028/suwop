@@ -33,6 +33,8 @@ import SwiftUI
 
 private struct LibrarySceneRoot: View {
     let model: LibraryModel
+    @AppStorage("autoIndexApple") private var autoIndex = true
+    @AppStorage("autoIndexCloud") private var network = false
     @Environment(\.scenePhase) private var phase
     @State private var wasBackgrounded = false
     @State private var sceneID = UUID().uuidString
@@ -52,11 +54,15 @@ private struct LibrarySceneRoot: View {
                 model.semanticSearch?.scene(id: sceneID, active: phase == .active)
                 registerRuntimeScene()
             }
+            .onChange(of: [autoIndex, network, visible], initial: true) { _, _ in
+                model.automaticIndex.scene(sceneID, active: autoIndex && visible, network: network, library: model)
+            }
             .onReceive(model.$runtimeSceneEpoch.dropFirst()) { _ in registerRuntimeScene() }
             .onReceive(model.$semanticSearch.dropFirst()) { search in
                 search?.scene(id: sceneID, active: phase == .active)
             }
             .onDisappear {
+                model.automaticIndex.scene(sceneID, active: false, network: network, library: model)
                 model.semanticSearch?.scene(id: sceneID, active: false)
                 model.protection.close(sceneID: sceneID)
                 model.immichLocked.close(sceneID: sceneID)
@@ -64,6 +70,14 @@ private struct LibrarySceneRoot: View {
                 model.ordinarySelected.close(sceneID: sceneID)
                 model.ordinaryLivePairImages.close(sceneID: sceneID)
             }
+    }
+
+    private var visible: Bool {
+        #if os(macOS)
+            phase != .background
+        #else
+            phase == .active
+        #endif
     }
 
     private func registerRuntimeScene() {

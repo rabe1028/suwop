@@ -2,10 +2,7 @@ use crux_core::Core;
 use suwop_catalog::fixture::{trace_asset_rows, with_temp_root};
 use suwop_core::{
     app::{Effect, Event, Model, ShellOperation, ShellResponse, Suwop},
-    domain::{
-        FileSignature, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferBundle,
-        TransferFile,
-    },
+    domain::{LibrarySnapshot, Provider, ScanAccess, StoredAsset},
 };
 
 use serde_json::{Value, json};
@@ -365,28 +362,13 @@ fn checkpoint(
             begin = Some(cpu()?);
         }
         if !matches!(effects.as_slice(), [Effect::Io(r)]
-            if matches!(&r.operation, ShellOperation::AppleExport { keys, .. } if keys == std::slice::from_ref(&a.key)))
+            if matches!(&r.operation, ShellOperation::AppleFingerprint { keys, network: true } if keys == std::slice::from_ref(&a.key)))
         {
-            return Err("unexpected export".into());
+            return Err("unexpected fingerprint request".into());
         }
         let resource = &mut a.resources[0];
         resource.sha1 = Some(format!("{i:040x}"));
-        let file = TransferFile {
-            signature: FileSignature {
-                sha256: format!("{i:064x}"),
-                bytes: resource.bytes.ok_or("missing size")?,
-            },
-            resource: resource.clone(),
-            path: "/tmp/index/image".into(),
-        };
-        effects = reply(
-            core,
-            effects,
-            json!(TransferBundle {
-                assets: vec![a.clone()],
-                files: vec![file]
-            }),
-        )?;
+        effects = reply(core, effects, json!({"visited": 1, "assets":[a]}))?;
     }
     let elapsed = elapsed_cpu_ms(begin.ok_or("no checkpoint")?)?;
     let jobs = catalog.read(|tx| tx.pending_embeddings("fixture", 21))?;

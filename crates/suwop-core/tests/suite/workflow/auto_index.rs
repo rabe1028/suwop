@@ -1,0 +1,279 @@
+use super::*;
+
+fn tick(network: bool) -> Event {
+    Event::AutoIndex { network, now: 100. }
+}
+
+fn answer(
+    core: &TestCore,
+    effects: &mut [Effect],
+    visited: usize,
+    assets: &[StoredAsset],
+) -> Result<(), String> {
+    let [Effect::Io(request)] = effects else {
+        return Err("expected one batch".into());
+    };
+    assert!(matches!(
+        request.operation,
+        ShellOperation::AppleFingerprint { .. }
+    ));
+    let next = core
+        .resolve(
+            request,
+            ShellResponse {
+                value: Some(json!({"visited": visited, "assets": assets})),
+                error: None,
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    assert!(next.is_empty());
+    Ok(())
+}
+
+fn keys(effects: &[Effect], network: bool) -> Result<&[AssetKey], String> {
+    let [Effect::Io(request)] = effects else {
+        return Err("expected one request".into());
+    };
+    let ShellOperation::AppleFingerprint {
+        keys,
+        network: allowed,
+    } = &request.operation
+    else {
+        return Err("index must not export files".into());
+    };
+    assert_eq!(network, *allowed);
+    Ok(keys)
+}
+
+#[test]
+fn auto_index_resumes_past_cloud_only_after_restart_and_retries_with_consent() -> Result<(), String>
+{
+    let shell = Shell::new();
+    let model = index_failure_model(&shell);
+    let listing = model.state.snapshots[0].clone();
+    let core = TestCore::catalog_only(model);
+    let mut page = core.process_event(tick(false));
+    let requested = keys(&page, false)?.to_vec();
+    assert_eq!(requested.len(), 2);
+    assert!(!core.view().busy);
+    answer(&core, &mut page, 1, &[])?;
+    let mut fresh = TestLibrary::with_catalog(core.catalog.clone());
+    fresh.ready = true;
+    fresh.access.grant(&listing);
+    drop(core);
+    let core = TestCore::resume(TestApp, fresh);
+    let mut rest = core.process_event(tick(false));
+    assert_eq!(keys(&rest, false)?, &requested[1..]);
+    let mut local = shell.source.assets[0].clone();
+    local.key = requested[1].clone();
+    local.is_favorite = true;
+    answer(&core, &mut rest, 1, &[local])?;
+    let saved = core.asset(&requested[1])?;
+    assert!(saved.fingerprints_complete());
+    assert!(!saved.is_favorite);
+    assert!(core.process_event(tick(false)).is_empty());
+    let cloud = core.process_event(tick(true));
+    assert_eq!(keys(&cloud, true)?, &requested[..1]);
+    Ok(())
+}
+
+#[test]
+fn auto_index_discards_racing_and_cancelled_reads_and_retries_atomic_rollback() -> Result<(), String>
+{
+    let shell = Shell::new();
+    let core = TestCore::catalog_only(index_failure_model(&shell));
+    let mut page = core.process_event(tick(false));
+    let [Effect::Io(request)] = page.as_mut_slice() else {
+        return Err("missing fingerprint".into());
+    };
+    core.resolve(
+        request,
+        ShellResponse {
+            value: None,
+            error: Some(ShellFailure::Cancelled),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    for race in [true, false] {
+        let mut page = core.process_event(tick(false));
+        assert_eq!(keys(&page, false)?.len(), 2);
+        if race {
+            core.catalog
+                .write(|tx| tx.put_kv("test", &1, None))
+                .map_err(|e| format!("{e:?}"))?;
+        } else {
+            core.reject_next_commit()?;
+        }
+        answer(&core, &mut page, 2, &shell.source.assets)?;
+        assert!(
+            !core
+                .asset(&shell.source.assets[0].key)?
+                .fingerprints_complete()
+        );
+    }
+    let mut page = core.process_event(tick(false));
+    answer(&core, &mut page, 2, &shell.source.assets)?;
+    assert!(
+        core.asset(&shell.source.assets[0].key)?
+            .fingerprints_complete()
+    );
+    Ok(())
+}
+
+#[test]
+fn auto_index_requires_complete_unchanged_pair_and_full_grant() -> Result<(), String> {
+    let mut shell = Shell::new();
+    let asset = &mut shell.source.assets[0];
+    asset.resources.push(PhotoResource {
+        id: "1".into(),
+        role: ResourceRole::RawImage,
+        name: "test.dng".into(),
+        bytes: Some(57),
+        sha1: Some("b".repeat(40)),
+    });
+    let mut restricted = index_failure_model(&shell);
+    restricted.state.snapshots[0].access = ScanAccess::Limited;
+    assert!(
+        TestCore::catalog_only(restricted)
+            .process_event(tick(false))
+            .is_empty()
+    );
+    for fault in ["missing", "renamed", "revision", "ok"] {
+        let mut model = index_failure_model(&shell);
+        for original in &mut model.state.snapshots[0].assets {
+            original.resources[1].sha1 = None;
+        }
+        let core = TestCore::catalog_only(model);
+        let mut page = core.process_event(tick(false));
+        let mut returned = shell.source.assets[0].clone();
+        match fault {
+            "missing" => returned.resources[1].sha1 = None,
+            "renamed" => returned.resources[1].name = "other.dng".into(),
+            "revision" => returned.revision = "other".into(),
+            _ => {}
+        }
+        answer(&core, &mut page, 2, &[returned])?;
+        let stored = core.asset(&shell.source.assets[0].key)?;
+        assert_eq!(stored.fingerprints_complete(), fault == "ok");
+        assert_eq!(stored.resources[0].sha1.is_some(), fault == "ok");
+    }
+    Ok(())
+}
+
+#[test]
+fn auto_index_prioritizes_new_and_changed_assets_without_replaying_cloud_prefix()
+-> Result<(), String> {
+    let mut shell = Shell::new();
+    let model = index_failure_model(&shell);
+    let mut listing = model.state.snapshots[0].assets.clone();
+    let core = TestCore::catalog_only(model);
+    let mut first = core.process_event(tick(false));
+    let order = keys(&first, false)?.to_vec();
+    answer(&core, &mut first, 1, &[])?;
+    listing
+        .iter_mut()
+        .find(|a| a.key == order[0])
+        .ok_or("missing edited asset")?
+        .revision = "edited".into();
+    let mut new = listing[0].clone();
+    new.key.asset_id = "new".into();
+    listing.push(new.clone());
+    shell.source.assets = listing;
+    shell.run(
+        &core,
+        Event::Refresh {
+            permission: false,
+            now: 105.,
+        },
+    )?;
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
+    let mut newest = core.process_event(tick(false));
+    assert_eq!(keys(&newest, false)?, &[new.key]);
+    answer(&core, &mut newest, 1, &[])?;
+    for expected in order {
+        let mut page = core.process_event(tick(false));
+        assert_eq!(keys(&page, false)?, &[expected]);
+        answer(&core, &mut page, 1, &[])?;
+    }
+    assert!(core.process_event(tick(false)).is_empty());
+    let retry = core.process_event(Event::AutoIndex {
+        network: false,
+        now: 90_000.,
+    });
+    assert_eq!(keys(&retry, false)?.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn auto_index_groups_by_original_with_immich_and_honors_the_page_bound() -> Result<(), String> {
+    let shell = Shell::new();
+    let mut model = index_failure_model(&shell);
+    let mut remote = shell.source.assets[0].clone();
+    remote.key.provider = Provider::Immich;
+    remote.key.scope = "server".into();
+    remote.captured_at = Some(100.);
+    remote.resources[0].name = "other-name.jpg".into();
+    remote.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+    for i in 0..25 {
+        let mut extra = model.state.snapshots[0].assets[0].clone();
+        extra.key.asset_id = format!("extra-{i}");
+        model.state.snapshots[0].assets.push(extra);
+    }
+    model.state.snapshots.push(LibrarySnapshot {
+        provider: Provider::Immich,
+        scope: "server".into(),
+        assets: vec![remote.clone()],
+        access: ScanAccess::Full,
+        scanned_at: Some(1.),
+    });
+    let core = TestCore::catalog_only(model);
+    let id = |key: &AssetKey| {
+        core.catalog
+            .read(|tx| tx.visible_id(key, true))
+            .map_err(|e| e.to_string())
+    };
+    let local = &shell.source.assets[0].key;
+    assert_ne!(id(local)?, id(&remote.key)?);
+    let mut page = core.process_event(tick(false));
+    assert_eq!(keys(&page, false)?.len(), 16);
+    answer(&core, &mut page, 16, &shell.source.assets)?;
+    assert_eq!(id(local)?, id(&remote.key)?);
+    assert!(id(local)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn auto_index_rechecks_a_previously_verified_edit_ahead_of_the_cursor() -> Result<(), String> {
+    let mut shell = Shell::new();
+    let mut model = index_failure_model(&shell);
+    let mut verified = shell.source.assets[0].clone();
+    verified.key.asset_id = "already-copied".into();
+    model.state.snapshots[0].assets.push(verified.clone());
+    shell.source.assets = model.state.snapshots[0].assets.clone();
+    let core = TestCore::catalog_only(model);
+    let mut first = core.process_event(tick(false));
+    let pending = keys(&first, false)?.to_vec();
+    assert_eq!(pending.len(), 2);
+    answer(&core, &mut first, 1, &[])?;
+    verified.revision = "favorite-changed".into();
+    verified.is_favorite = true;
+    shell.source.assets[2] = verified.clone();
+    shell.source.assets[2].resources[0].sha1 = None;
+    shell.run(
+        &core,
+        Event::Refresh {
+            permission: false,
+            now: 110.,
+        },
+    )?;
+    assert!(!core.asset(&verified.key)?.fingerprints_complete());
+    let mut changed = core.process_event(tick(false));
+    assert_eq!(keys(&changed, false)?, std::slice::from_ref(&verified.key));
+    answer(&core, &mut changed, 1, std::slice::from_ref(&verified))?;
+    assert!(core.asset(&verified.key)?.fingerprints_complete());
+    assert_eq!(
+        keys(&core.process_event(tick(false)), false)?,
+        &pending[1..]
+    );
+    Ok(())
+}

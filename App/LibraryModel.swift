@@ -48,8 +48,15 @@ import SwiftUI
     private var requestingInitialAppleAccess = false
     private var enqueuedHistoryNotice = false
     var appleHistoryEnabled = (try? CoreBridge.utility(29, input: .null).decode(Bool.self)) == true
-    @Published private(set) var work: Task<Void, Never>?
-    @Published private(set) var observerWork: [Task<Void, Never>] = []
+    let automaticIndex = AutomaticIndex()
+    @Published private(set) var work: Task<Void, Never>? {
+        didSet { automaticIndex.schedule(self) }
+    }
+
+    @Published private(set) var observerWork: [Task<Void, Never>] = [] {
+        didSet { automaticIndex.schedule(self) }
+    }
+
     private var browseWork: Task<Void, Never>?
     private var gallerySelectionWork: Task<Void, Never>?
     var organizationNavigationWork: Task<Void, Never>?

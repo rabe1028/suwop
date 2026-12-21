@@ -523,3 +523,75 @@ impl crate::Catalog {
         })
     }
 }
+
+impl ReadTx<'_> {
+    pub fn latest_apple_pk(&self, scope: &str) -> Result<i64> {
+        self.db.query_row("SELECT coalesce(max(a.pk),0) FROM scope s JOIN asset a ON s.id=a.scope_id WHERE s.provider=? AND s.name=?", params![Provider::Apple as i64, scope], |r|r.get(0)).map_err(Into::into)
+    }
+    /// Native reads must never include held, hidden or ambiguous originals.
+    pub fn pending_apple(
+        &self,
+        scope: &str,
+        after: i64,
+        through: i64,
+    ) -> Result<Vec<(i64, AssetKey)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT a.pk,a.native_id FROM scope s JOIN asset a ON a.scope_id=s.id
+             WHERE s.provider=? AND s.name=? AND a.pk>? AND a.pk<=? AND a.eligible AND a.photo_id IS NOT NULL
+             AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND NOT a.fingerprints_complete
+             AND a.apple_visibility=? AND a.inventory_complete AND NOT a.is_offline
+             AND NOT EXISTS (SELECT 1 FROM fence f WHERE f.provider=s.provider
+                 AND f.scope=s.name AND f.native_id=a.native_id)
+             ORDER BY a.pk LIMIT 16",
+        )?;
+        query
+            .query_map(
+                params![
+                    Provider::Apple as i64,
+                    scope,
+                    after,
+                    through,
+                    AppleVisibility::Visible as i64
+                ],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        AssetKey {
+                            provider: Provider::Apple,
+                            scope: scope.into(),
+                            asset_id: r.get(1)?,
+                        },
+                    ))
+                },
+            )?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(Into::into)
+    }
+}
+
+impl WriteTx<'_> {
+    /// Retain current catalog metadata. Only complete evidence for this exact
+    /// revision and ordered resource manifest may fill in missing checksums.
+    pub fn apply_apple_fingerprints(&mut self, record: &StoredAsset) -> Result<bool> {
+        let key = &record.key;
+        if key.provider != Provider::Apple
+            || !record.content_visible()
+            || record.originals().any(|r| !matches!(r.bytes, Some(1..)))
+        {
+            return Ok(false);
+        }
+        let Some(mut old) = self.read().asset(key)? else {
+            return Ok(false);
+        };
+        if !old.content_visible() || old.fingerprints_complete() {
+            return Ok(false);
+        }
+        preserve(record, &mut old);
+        if !old.fingerprints_complete() {
+            return Ok(false);
+        }
+        let scope = self.scope(key.provider, &key.scope)?;
+        self.upsert_assets(scope, &[old], Upsert::Fingerprints)?;
+        Ok(true)
+    }
+}

@@ -41,15 +41,22 @@ actor AppleScanCursor {
     private var current: Cursor?
     private var delta: AppleHistoryPage?
 
-    static func options() -> PHFetchOptions {
+    /// A burst member enumerated by the scan must also resolve by ID.
+    /// Only explicit visibility reconciliation can inspect hidden assets.
+    static func identifierOptions() -> PHFetchOptions {
         let options = PHFetchOptions()
+        options.includeHiddenAssets = false
+        options.includeAllBurstAssets = true
+        return options
+    }
+
+    static func options() -> PHFetchOptions {
+        let options = identifierOptions()
         options.predicate = NSPredicate(
             format: "mediaType == %d OR mediaType == %d",
             PHAssetMediaType.image.rawValue,
             PHAssetMediaType.video.rawValue
         )
-        options.includeHiddenAssets = false
-        options.includeAllBurstAssets = true
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         return options
     }
