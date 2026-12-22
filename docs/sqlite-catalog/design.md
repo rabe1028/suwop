@@ -735,6 +735,14 @@ Budget one GiB per batch using the sum of PhotoKit dataSize for all originals in
 
 A catalog sequence change, revocation or cancellation discards the outstanding page. The writer fills fingerprints only for a complete, unchanged original manifest. Cloud-only items advance the cursor while remaining unverified. The checkpoint commits with the catalog repair, so restarting uses the last durable page. A checksum match changes grouping and presence only. Move still requires independent source and destination verification.
 
+#### Optional macOS fingerprint hints
+
+Selecting a Photos library in the personal Mac build temporarily replaces automatic indexing with a separate read-only comparison against the active Immich scope. The sandbox keeps its existing read-only user-selected entitlement. Only an authorized, visible PhotoKit asset at the expected revision can supply a resource fingerprint. Read the selected library's SQLite database without writes. Use the specific original resource, never the primary stable hash as a substitute for a companion. This private schema and CloudPhotoLibrary selector are version-dependent.
+
+Rust considers pending Apple keys in bounded pages and rejects ambiguous names in either scope. A pair needs two distinct Immich assets in the same complete two-member stack. Skip incomplete manifests, including Live Photo. The shell checks ordinary access before and after a bounded download, uses one leased temporary workspace per file, and rechecks the Apple observation. Rust compares length, the downloaded file's Immich checksum and both resource fingerprints. A generation or sequence change drops the result.
+
+Store a digest of the matched manifest in a per-scope, per-Apple-key entry under `apple.hint.v1.` and the sweep position under `apple.hints.v1.` in one transaction. The viewer rebuilds the current scoped manifest before reporting a hint. The hints never feed asset checksums, identity, presence, copy suppression or deletion. Closing the app drops the selected URL. Selecting it again resumes the last committed sweep or starts a new pass after completion.
+
 ### 5.2 Journal validators inside the write transaction
 
 Today the Live journal validates a whole-library transition (verified `immich_live_writes/transitions.rs:7-69`). It runs `validate_library` on both states (verified `immich_live_writes/validate.rs:11-43`), which checks connections, per-record validity in five families and one ID namespace across them. It checks the external-import and metadata family transitions (`transitions.rs:14-18`), Live batch, closure and reconciliation growth, and a cross-record rule that one transaction changes at most one outcome and adds nothing else (`transitions.rs:28-64`). It also checks supersede and closure references (verified `immich_live_writes/references.rs:45`, `:61`).

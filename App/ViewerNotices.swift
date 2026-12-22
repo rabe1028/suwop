@@ -1,0 +1,24 @@
+import SuwopShell
+import SwiftUI
+
+struct ViewerNotices: View {
+    let model: LibraryModel
+    let photo: UnifiedPhoto
+    let record: AssetReply?
+
+    var body: some View {
+        if model.selectedPresentation(photo) != nil {
+            Text("表示のみ — この表示元の共有・編集・再生・転送はできません。")
+                .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinarySelectedReadOnly")
+        }
+        if model.pairedPresentation(photo) != nil {
+            Text("表示と Live Photo の再生のみ。共有・編集・転送はできません。")
+                .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinaryLivePairReadOnly")
+        }
+        #if os(macOS)
+            if record?.appleHint == true, record?.asset?.key == model.displayedSource(photo)?.key {
+                Text("Immichに指紋の一致候補あり（原本は未確認）").font(.caption)
+            }
+        #endif
+    }
+}

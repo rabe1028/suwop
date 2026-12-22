@@ -1,3 +1,4 @@
+mod apple_hints;
 mod auto_index;
 mod raw_pair;
 use super::common;

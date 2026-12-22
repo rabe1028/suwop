@@ -20,6 +20,7 @@ extension ShellOperation {
         case `appleExport`
         case `appleFavorite`
         case `appleFingerprint`
+        case `appleHint`
         case `appleImport`
         case `appleImportReadback`
         case `appleImportStaged`
@@ -826,11 +827,13 @@ public struct AssetRecord: Codable, Sendable {
 }
 
 public struct AssetReply: Codable, Sendable {
+    public var appleHint: Bool?
     public var archiveAction: ImmichArchiveActionHint?
     public var asset: StoredAsset?
     public var liveCandidate: Bool
     public var visibilityAction: ImmichVisibilityActionHint?
-    public init(archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, visibilityAction: ImmichVisibilityActionHint? = nil) {
+    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, visibilityAction: ImmichVisibilityActionHint? = nil) {
+        self.appleHint = appleHint
         self.archiveAction = archiveAction
         self.asset = asset
         self.liveCandidate = liveCandidate
@@ -1475,6 +1478,21 @@ public struct HashResult: Codable, Sendable {
     public init(sha1: String, signature: FileSignature) {
         self.sha1 = sha1
         self.signature = signature
+    }
+}
+
+public struct HintProgress: Codable, Sendable {
+    public var after: Int64
+    public var finished: Bool
+    public var matched: Int64
+    public var scope: String
+    public var visited: Int64
+    public init(after: Int64, finished: Bool, matched: Int64, scope: String, visited: Int64) {
+        self.after = after
+        self.finished = finished
+        self.matched = matched
+        self.scope = scope
+        self.visited = visited
     }
 }
 
@@ -2774,11 +2792,13 @@ public struct LibraryCounts: Codable, Sendable {
 public struct LibraryInfo: Codable, Sendable {
     public var appleAccess: ScanAccess
     public var destinations: [GalleryDestination]
+    public var hintProgress: HintProgress?
     public var pendingAppleCount: Int64
     public var scopes: [ScopeCount]
-    public init(appleAccess: ScanAccess, destinations: [GalleryDestination] = [], pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
+    public init(appleAccess: ScanAccess, destinations: [GalleryDestination] = [], hintProgress: HintProgress? = nil, pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
         self.appleAccess = appleAccess
         self.destinations = destinations
+        self.hintProgress = hintProgress
         self.pendingAppleCount = pendingAppleCount
         self.scopes = scopes
     }

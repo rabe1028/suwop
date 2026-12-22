@@ -12,6 +12,65 @@ import SwiftUI
     private var scenes = Set<String>()
     private var worker: Task<Void, Never>?
     private var network = false
+    #if os(macOS)
+        private(set) var hintLibrary: URL?
+        private var finished: HintProgress?
+        private var hintScope: String?
+        private var untilStatus = 0
+
+        func setHints(_ url: URL?, library: LibraryModel) {
+            hintScope = url == nil ? nil : library.libraryInfo?.hintProgress?.scope
+            untilStatus = 0
+            hintLibrary = url
+            finished = nil
+            library.shell?.hintLibrary = url
+            schedule(library)
+        }
+
+        private func hintStep(_ library: LibraryModel, url: URL) async throws -> Duration {
+            guard let scope = hintScope, library.libraryInfo?.hintProgress?.scope == scope else {
+                status = "接続先の変更により指紋の確認を休止中"
+                return .seconds(30)
+            }
+            if let finished {
+                status = "指紋の確認完了・候補 \(finished.matched) / \(finished.visited) 件"
+                return .seconds(300)
+            }
+            guard let shell = library.shell, let runtime = library.runtime, library.canStartWork, !library.isBusy else {
+                return .seconds(5)
+            }
+            shell.hintLibrary = url
+            let before = try await runtime.snapshot()
+            try Task.checkCancellation()
+            let requests = try await runtime.update(.object(["type": .string("appleHints"), "scope": .string(scope)]))
+            try await library.resolveRequests(requests, context: shell.beginWorkflow(), publishing: false)
+            try Task.checkCancellation()
+            let after = try await runtime.snapshot()
+            // A library summary includes per-scope totals. Sample progress without
+            // recounting the library or reloading the gallery after every file.
+            if !requests.isEmpty, after.catalogSeq != before.catalogSeq, untilStatus > 0 {
+                untilStatus -= 1
+                return .milliseconds(250)
+            }
+            untilStatus = 15
+            guard let progress = try await after.query?.librarySummary().hintProgress, progress.scope == scope else {
+                status = "指紋の確認にはImmichへの接続と写真のフルアクセスが必要です"
+                return .seconds(30)
+            }
+            try Task.checkCancellation()
+            guard after.catalogSeq != before.catalogSeq else {
+                status = "指紋の確認を一時休止中（ライブラリ・接続・空き容量を確認してください）"
+                return .seconds(60)
+            }
+            status = "指紋の確認中・候補 \(progress.matched) / \(progress.visited) 件"
+            if progress.finished {
+                status = "指紋の確認完了・候補 \(progress.matched) / \(progress.visited) 件"
+                finished = progress
+                library.publish(after)
+            }
+            return .milliseconds(250)
+        }
+    #endif
 
     func scene(_ id: String, active: Bool, network: Bool, library: LibraryModel) {
         let wasActive = !scenes.isEmpty
@@ -52,6 +111,12 @@ import SwiftUI
                         delay = .seconds(300)
                         continue
                     }
+                    #if os(macOS)
+                        if let url = hintLibrary {
+                            delay = try await hintStep(library, url: url)
+                            continue
+                        }
+                    #endif
                     let pending = library.pendingAppleCount
                     delay = try await step(network: network) { cloud in
                         try await library.indexNextPage(network: cloud)
@@ -159,10 +224,22 @@ struct AutomaticIndexControls: View {
 
     var body: some View {
         Toggle("Appleの原本を自動照合", isOn: $enabled)
-        Toggle("自動照合でiCloudからの取得を許可", isOn: $network)
-            .disabled(!enabled)
+        #if os(macOS)
+            if index.hintLibrary != nil {
+                Text("指紋の確認モード・iCloudの自動取得は停止中")
+            } else {
+                cloudToggle
+            }
+        #else
+            cloudToggle
+        #endif
         if enabled, pending > 0, let status = index.status {
             Text("\(status)・未照合 \(pending) 件")
         }
+    }
+
+    private var cloudToggle: some View {
+        Toggle("自動照合でiCloudからの取得を許可", isOn: $network)
+            .disabled(!enabled)
     }
 }

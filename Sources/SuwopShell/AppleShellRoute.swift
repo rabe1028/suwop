@@ -22,6 +22,7 @@ public enum AppleShellRoute: Hashable, Sendable {
     case file(File)
     case photo(Photo)
     case album(Album)
+    case appleHint
     case hashFile
     case http
     case editing(Editing)
@@ -252,6 +253,7 @@ public extension ShellOperation.Kind {
         case .appleScanOpen: .photo(.appleScanOpen)
         case .appleScanNext: .photo(.appleScanNext)
         case .appleScanClose: .photo(.appleScanClose)
+        case .appleHint: .appleHint
         case .appleFingerprint: .photo(.library(.appleFingerprint))
         case .appleExport: .photo(.library(.appleExport))
         case .appleImport: .photo(.library(.appleImport))

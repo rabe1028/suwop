@@ -6,7 +6,10 @@ import SuwopShell
     var runtime: RustRuntime?
     let importStaging: ExternalImportStaging
     let localStore: LocalStore
-    private let operationWorkspaces: OperationWorkspaces
+    let operationWorkspaces: OperationWorkspaces
+    #if os(macOS)
+        var hintLibrary: URL?
+    #endif
     private let workspaceParent: URL
     var catalogChanged: (@MainActor () -> Void)?
     private(set) var apple: ApplePhotosStore?
@@ -229,6 +232,7 @@ import SuwopShell
         case let .file(type): return try await fileEffect(type, data: data, context: context)
         case let .photo(type): return try await photoEffect(type, data: data, context: context)
         case let .album(type): return try await albumEffect(type, data: data, context: context)
+        case .appleHint: return try await appleHint(data, context: context, receipt: operation.receipt)
         case .hashFile: return try await .from(ApplePhotosStore.hash(URL(fileURLWithPath: requiredString(
                 data,
                 "path"

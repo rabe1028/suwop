@@ -86,6 +86,7 @@ private let expectedRoutes: [AppleShellRoute: String] = [
     .photo(.appleScanOpen): "appleScanOpen",
     .photo(.appleScanNext): "appleScanNext",
     .photo(.appleScanClose): "appleScanClose",
+    .appleHint: "appleHint",
     .photo(.library(.appleFingerprint)): "appleFingerprint",
     .photo(.library(.appleExport)): "appleExport",
     .photo(.library(.appleImport)): "appleImport",

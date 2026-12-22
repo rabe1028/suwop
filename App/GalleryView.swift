@@ -374,6 +374,9 @@ private extension InteractiveGallery {
             Button("一覧を更新", systemImage: "arrow.clockwise") { model.refresh(requestPermission: true) }
                 .modifier(DisabledWhileBusy(model: model))
             AutomaticIndexControls(index: model.automaticIndex, pending: model.pendingAppleCount)
+            #if os(macOS)
+                MacHintControls(model: model)
+            #endif
             Button("未照合の原本を照合（\(model.pendingAppleCount) 件）") { confirmIndex = true }
                 .disabled(model.pendingAppleCount == 0).modifier(DisabledWhileBusy(model: model))
             Button("転送履歴・移動確認", systemImage: "arrow.left.arrow.right") { model.showTransfers = true }

@@ -307,6 +307,8 @@ impl Event {
             | Self::ClearGallerySelection
             | Self::BrowseOrganizationPeople
             | Self::OrganizationPeopleFinished { .. }
+            | Self::AppleHints { .. }
+            | Self::AppleHinted { .. }
             | Self::AutoIndex { .. }
             | Self::AutoIndexed { .. }
             | Self::Index { .. }
