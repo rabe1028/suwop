@@ -28,8 +28,10 @@ extension LibraryModel {
 
     var galleryPhotoCount: String? {
         guard let total = gallery?.layout?.total else { return nil }
-        if isBusy, total == 0, gallery?.layout?.seq != catalogSeq || libraryInfo?.appleAccess == .unavailable {
-            return nil
+        if isBusy, total == 0 {
+            // The initial layout can complete before the independent access summary.
+            guard let libraryInfo, libraryInfo.appleAccess != .unavailable,
+                  gallery?.layout?.seq == catalogSeq else { return nil }
         }
         return view?.appleScanActive == true ? "取得済みの写真・ビデオ \(total) 枚" : "\(total) 枚の写真・ビデオ"
     }
