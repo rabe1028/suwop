@@ -52,14 +52,14 @@
             input.request.downloadByteLimit = input.bytes
             let response = try await authorizedHTTP(input.request, context: context, receivedAt: receipt)
             guard try response["status"].decode(Int.self) == 200 else { throw CancellationError() }
-            let hash = try await AppleFileHash.read(url)
+            let hash = try await FileHashRequest.hintChecksum(url)
             let remote = try await HintInput.read(url)
             try Task.checkCancellation()
             guard library == hintLibrary, try await HintInput.validate(input, library: library) == apple
             else { throw CancellationError() }
             return .object([
                 "apple": .string(apple), "remote": .string(remote),
-                "sha1": .string(hash.sha1), "bytes": .number(Double(hash.signature.bytes)),
+                "sha1": .string(hash.sha1), "bytes": .number(Double(hash.bytes)),
             ])
         }
     }

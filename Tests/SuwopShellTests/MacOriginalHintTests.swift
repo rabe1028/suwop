@@ -1,8 +1,51 @@
 #if os(macOS)
     import Foundation
     import SQLite3
-    import SuwopShell
+    @testable import SuwopShell
     import Testing
+
+    @Test func hintChecksumMatchesTheTransferReaderAcrossChunkBoundaries() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let input = Data(repeating: 0xA5, count: 2 << 20) + Data([0x01, 0xFF])
+        try input.write(to: file)
+        let expected = try FileHashRequest().read(file)
+        let result = try await FileHashRequest.hintChecksum(file)
+        #expect(result.bytes == Int64(input.count))
+        #expect(result.sha1 == expected.sha1)
+        try Data().write(to: file)
+        #expect(try await FileHashRequest.hintChecksum(file).bytes == 0)
+    }
+
+    @Test func cancelledHintChecksumStopsBeforeOpeningTheFile() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await FileHashRequest.hintChecksum(URL(fileURLWithPath: "/missing"))
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func hintLookupStartsFromTheAssetIndex() throws {
+        var handle: OpaquePointer?
+        try #require(sqlite3_open(":memory:", &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        let schema = """
+        CREATE TABLE ZASSET(Z_PK INTEGER PRIMARY KEY,ZUUID TEXT);
+        CREATE TABLE ZINTERNALRESOURCE(ZASSET INTEGER,ZVERSION INTEGER,ZDATASTORECLASSID INTEGER,
+            ZRESOURCETYPE INTEGER,ZDATASTORESUBTYPE INTEGER,ZDATALENGTH,ZFINGERPRINT);
+        CREATE INDEX by_uuid ON ZASSET(ZUUID);
+        CREATE INDEX by_part ON ZINTERNALRESOURCE(ZASSET,ZRESOURCETYPE,ZVERSION);
+        CREATE INDEX by_group ON ZINTERNALRESOURCE(ZDATASTORECLASSID,ZDATASTORESUBTYPE);
+        """
+        try #require(sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "EXPLAIN QUERY PLAN " + MacOriginalHint.resourceQuery
+        try #require(sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK)
+        try #require(sqlite3_step(statement) == SQLITE_ROW)
+        let first = try #require(sqlite3_column_text(statement, 3))
+        #expect(String(cString: first).contains("by_uuid"))
+    }
 
     @Test func primaryAndAlternateFingerprintsAreSeparateAndBounded() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

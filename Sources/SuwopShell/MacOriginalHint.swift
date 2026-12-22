@@ -33,6 +33,15 @@
             }
         }
 
+        /// Keep the UUID lookup in the outer loop. SQLite can otherwise walk every
+        /// resource of a given type before checking the asset, twice per file.
+        static let resourceQuery = """
+        SELECT r.ZFINGERPRINT, r.ZDATALENGTH FROM ZASSET a
+        CROSS JOIN ZINTERNALRESOURCE r ON r.ZASSET=a.Z_PK
+        WHERE a.ZUUID=? AND r.ZVERSION=0 AND r.ZDATASTORECLASSID=0
+        AND r.ZRESOURCETYPE=? AND r.ZDATASTORESUBTYPE=? LIMIT 2
+        """
+
         /// Exact resource only. A primary stable hash cannot stand in for
         /// the alternate original or the motion component of a Live Photo.
         public static func lookup(library: URL, assetID: String, resource: String, bytes: Int64) throws -> String? {
@@ -51,15 +60,9 @@
             let result = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
             defer { sqlite3_close(handle) }
             guard result == SQLITE_OK else { throw unavailable }
-            let query = """
-            SELECT r.ZFINGERPRINT, r.ZDATALENGTH FROM ZASSET a
-            JOIN ZINTERNALRESOURCE r ON r.ZASSET=a.Z_PK
-            WHERE a.ZUUID=? AND r.ZVERSION=0 AND r.ZDATASTORECLASSID=0
-            AND r.ZRESOURCETYPE=? AND r.ZDATASTORESUBTYPE=? LIMIT 2
-            """
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(handle, query, -1, &statement, nil) == SQLITE_OK else { throw unavailable }
+            guard sqlite3_prepare_v2(handle, resourceQuery, -1, &statement, nil) == SQLITE_OK else { throw unavailable }
             return try uuid.uuidString.withCString { identifier in
                 defer { sqlite3_clear_bindings(statement) }
                 guard sqlite3_bind_text(statement, 1, identifier, -1, nil) == SQLITE_OK,
