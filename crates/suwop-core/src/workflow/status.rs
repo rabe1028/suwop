@@ -154,6 +154,8 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::AppleChanged
         | Event::AppleAlbumsChanged
         | Event::AppleHistoryChanged { .. }
+        | Event::AppleHints { .. }
+        | Event::AppleHinted { .. }
         | Event::AutoIndex { .. }
         | Event::AutoIndexed { .. }
         | Event::AppleCheckCompleted { .. }

@@ -156,14 +156,7 @@ extension PhotoViewer {
                     }
                 }
                 if chrome, !organizationReview {
-                    if model.selectedPresentation(photo) != nil {
-                        Text("表示のみ — この表示元の共有・編集・再生・転送はできません。")
-                            .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinarySelectedReadOnly")
-                    }
-                    if model.pairedPresentation(photo) != nil {
-                        Text("表示と Live Photo の再生のみ。共有・編集・転送はできません。")
-                            .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinaryLivePairReadOnly")
-                    }
+                    ViewerNotices(model: model, photo: photo, record: sourceRecord)
                     actions(photo)
                 }
             } else {

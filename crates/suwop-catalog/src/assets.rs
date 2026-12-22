@@ -595,3 +595,41 @@ impl WriteTx<'_> {
         Ok(true)
     }
 }
+
+impl ReadTx<'_> {
+    /// Reject ambiguous names before looking at visibility. Only the unique,
+    /// eligible member may be used for a read. Videos have no grouping key.
+    pub fn hint_member(
+        &self,
+        provider: Provider,
+        scope: &str,
+        part: &PhotoResource,
+    ) -> Result<Option<StoredAsset>> {
+        let predicate = if part.role == ResourceRole::Video {
+            "r.name=?1"
+        } else {
+            "r.name_key=?1"
+        };
+        let name = if part.role == ResourceRole::Video {
+            part.name.clone()
+        } else {
+            part.name.to_lowercase()
+        };
+        let mut query = self.db.prepare_cached(&format!(
+            "SELECT a.pk,a.eligible AND a.photo_id IS NOT NULL AND a.operate_blocks=0 AND NOT a.duplicate_in_scan
+                AND a.inventory_complete AND NOT a.is_offline
+                AND NOT EXISTS(SELECT 1 FROM fence f WHERE f.provider=s.provider AND f.scope=s.name AND f.native_id=a.native_id)
+             FROM asset_resource r JOIN asset a ON a.pk=r.asset_pk JOIN scope s ON s.id=a.scope_id
+             WHERE {predicate} AND r.role=?2 AND s.provider=?3 AND s.name=?4 LIMIT 2"
+        ))?;
+        let mut rows = query.query(params![name, part.role as i64, provider as i64, scope])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let pk = row.get(0)?;
+        if !row.get::<_, bool>(1)? || rows.next()?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(load(self.db, pk)?))
+    }
+}

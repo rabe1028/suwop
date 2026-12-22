@@ -94,7 +94,7 @@ pub(crate) fn changed(tx: &mut WriteTx<'_>, edited: &[i64]) -> Result<(), StoreE
     Ok(())
 }
 
-fn scope(model: &Model) -> Option<String> {
+pub(super) fn scope(model: &Model) -> Option<String> {
     if !model.ready
         || model.busy
         || !model.access.apple_idle()

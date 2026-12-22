@@ -12,6 +12,8 @@ pub struct LibraryInfo {
     pub apple_access: ScanAccess,
     pub destinations: Vec<crate::browser::GalleryDestination>,
     pub pending_apple_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint_progress: Option<crate::app::apple_hints::HintProgress>,
     pub scopes: Vec<ScopeCount>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -33,6 +35,8 @@ pub struct AssetRecord {
 pub struct AssetReply {
     pub asset: Option<StoredAsset>,
     pub visibility_action: Option<crate::immich_visibility::ImmichVisibilityActionHint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple_hint: Option<bool>,
     pub live_candidate: bool,
     pub archive_action: Option<crate::immich_archive::ImmichArchiveActionHint>,
 }
@@ -111,6 +115,11 @@ impl LibrarySummary {
             })
             .collect();
         Ok(LibraryInfo {
+            hint_progress: if apple_access == ScanAccess::Full {
+                crate::app::apple_hints::progress(tx, s)?
+            } else {
+                None
+            },
             apple_access,
             destinations: crate::browser::gallery_destinations(&library),
             pending_apple_count,
@@ -158,9 +167,11 @@ impl AssetRecord {
                         .iter()
                         .any(|r| r.role == crate::domain::ResourceRole::LiveVideo)
             });
+        let apple_hint = crate::app::apple_hints::shown(tx, s, asset.as_ref())?.then_some(true);
         Ok(AssetReply {
             asset,
             visibility_action,
+            apple_hint,
             live_candidate,
             archive_action,
         })

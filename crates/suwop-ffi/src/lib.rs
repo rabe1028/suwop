@@ -22,6 +22,7 @@ use std::{
 use suwop_core::{
     app::ShellFailure,
     domain::{AppleFacts, FileSignature, StoredAsset, describe_apple, hex},
+    workflow::HashResult,
 };
 
 fn verify_current_media_input(input: &str) -> Result<Value, String> {
@@ -42,9 +43,6 @@ fn verify_current_media_input(input: &str) -> Result<Value, String> {
     )?;
     Ok(Value::Bool(true))
 }
-
-#[cfg(test)]
-use suwop_core::workflow::HashResult;
 
 #[cfg(feature = "perf")]
 pub mod catalog_perf;
@@ -296,8 +294,9 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
             }))
             .map_err(|_| BRIDGE_FAILURE.to_owned().into());
         }
-        4 => hash_input(input)?,
-        21 => hash_amazon_input(input)?,
+        4 => hash_file(input, hash_reader)?,
+        21 => hash_file(input, hash_amazon_reader)?,
+        30 => hash_file(input, hint_checksum)?,
         3..=15 | 20..=24 | 29 => execute(action, input)?,
         _ => return execute_core(handle, action, input),
     };
@@ -589,11 +588,10 @@ fn thumbnail_request(input: &str) -> Result<Value, String> {
     }
     serde_json::to_value(session.preview_request(id, request.preview)?).map_err(|e| e.to_string())
 }
-fn hash_input(input: &str) -> Result<Value, ShellFailure> {
-    let hash = hash_amazon_input(input)?;
-    Ok(json!({"sha1":hash["sha1"],"signature":hash["signature"]}))
-}
-fn hash_amazon_input(input: &str) -> Result<Value, ShellFailure> {
+fn hash_file<T: serde::Serialize>(
+    input: &str,
+    read: impl FnOnce(std::fs::File, &AtomicBool) -> Result<T, ShellFailure>,
+) -> Result<Value, ShellFailure> {
     #[derive(serde::Deserialize)]
     struct Input {
         path: String,
@@ -612,7 +610,7 @@ fn hash_amazon_input(input: &str) -> Result<Value, ShellFailure> {
         .ok_or("Invalid cancellation handle")?;
     check_cancelled(&flag)?;
     let file = std::fs::File::open(input.path).map_err(|_| "原本を読み出せません。".to_owned())?;
-    serde_json::to_value(hash_amazon_reader(file, &flag)?).map_err(|e| e.to_string().into())
+    serde_json::to_value(read(file, &flag)?).map_err(|e| e.to_string().into())
 }
 fn check_cancelled(flag: &AtomicBool) -> Result<(), ShellFailure> {
     if flag.load(Ordering::Acquire) {
@@ -621,21 +619,11 @@ fn check_cancelled(flag: &AtomicBool) -> Result<(), ShellFailure> {
         Ok(())
     }
 }
-#[cfg(test)]
-fn hash_reader(mut file: impl Read, flag: &AtomicBool) -> Result<HashResult, ShellFailure> {
-    let result = hash_amazon_reader(&mut file, flag)?;
-    Ok(HashResult {
-        sha1: result.sha1,
-        signature: result.signature,
-    })
-}
-fn hash_amazon_reader(
+fn hash_chunks(
     mut file: impl Read,
     flag: &AtomicBool,
-) -> Result<suwop_core::amazon::Hash, ShellFailure> {
-    let mut sha1 = sha1::Sha1::new();
-    let mut md5 = md5::Md5::new();
-    let mut sha256 = sha2::Sha256::new();
+    mut update: impl FnMut(&[u8]),
+) -> Result<u64, ShellFailure> {
     let mut count = 0;
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
@@ -647,11 +635,47 @@ fn hash_amazon_reader(
         if n == 0 {
             break;
         }
-        sha1.update(&buffer[..n]);
-        md5.update(&buffer[..n]);
-        sha256.update(&buffer[..n]);
+        update(&buffer[..n]);
         count += n as u64;
     }
+    Ok(count)
+}
+
+// A candidate needs no SHA-256 transfer signature or Amazon MD5.
+fn hint_checksum(file: impl Read, flag: &AtomicBool) -> Result<Value, ShellFailure> {
+    let mut sha1 = sha1::Sha1::new();
+    let bytes = hash_chunks(file, flag, |chunk| sha1.update(chunk))?;
+    Ok(json!({"sha1": hex(&sha1.finalize()), "bytes": bytes}))
+}
+
+fn hash_reader(file: impl Read, flag: &AtomicBool) -> Result<HashResult, ShellFailure> {
+    let mut sha1 = sha1::Sha1::new();
+    let mut sha256 = sha2::Sha256::new();
+    let bytes = hash_chunks(file, flag, |chunk| {
+        sha1.update(chunk);
+        sha256.update(chunk);
+    })?;
+    Ok(HashResult {
+        sha1: hex(&sha1.finalize()),
+        signature: FileSignature {
+            sha256: hex(&sha256.finalize()),
+            bytes,
+        },
+    })
+}
+
+fn hash_amazon_reader(
+    file: impl Read,
+    flag: &AtomicBool,
+) -> Result<suwop_core::amazon::Hash, ShellFailure> {
+    let mut sha1 = sha1::Sha1::new();
+    let mut md5 = md5::Md5::new();
+    let mut sha256 = sha2::Sha256::new();
+    let count = hash_chunks(file, flag, |chunk| {
+        sha1.update(chunk);
+        md5.update(chunk);
+        sha256.update(chunk);
+    })?;
     Ok(suwop_core::amazon::Hash {
         md5: hex(&md5.finalize()),
         sha1: hex(&sha1.finalize()),
@@ -901,6 +925,16 @@ mod tests {
         assert_eq!(probe["method"], "GET");
         assert_eq!(probe["url"], "https://photos.example/api/users/me");
         assert_eq!(probe["headers"]["x-api-key"], "fixture-key");
+        Ok(())
+    }
+
+    #[test]
+    fn hint_has_only_the_immich_checksum_and_length() -> Result<(), String> {
+        let result = super::hint_checksum(io::Cursor::new(b"abc"), &AtomicBool::new(false))?;
+        assert_eq!(
+            result,
+            serde_json::json!({"sha1":"a9993e364706816aba3e25717850c26c9cd0d89d","bytes":3})
+        );
         Ok(())
     }
 
