@@ -301,3 +301,63 @@ fn auto_index_commits_before_requesting_another_cloud_asset() -> Result<(), Stri
     assert_eq!(keys(&core.process_event(tick(true)), true)?, &expected[1..]);
     Ok(())
 }
+
+#[test]
+fn auto_index_alternating_local_and_cloud_resume_independently() -> Result<(), String> {
+    for first in [true, false] {
+        let shell = Shell::new();
+        let model = index_failure_model(&shell);
+        let listing = model.state.snapshots[0].clone();
+        let core = TestCore::catalog_only(model);
+        let expected = keys(&core.process_event(tick(false)), false)?.to_vec();
+        for network in [first, !first] {
+            let mut page = core.process_event(tick(network));
+            assert_eq!(keys(&page, network)?.first(), expected.first());
+            answer(&core, &mut page, 1, &[])?;
+        }
+        let mut fresh = TestLibrary::with_catalog(core.catalog.clone());
+        fresh.ready = true;
+        fresh.access.grant(&listing);
+        drop(core);
+        let core = TestCore::resume(TestApp, fresh);
+        for network in [first, !first] {
+            let mut page = core.process_event(tick(network));
+            assert_eq!(keys(&page, network)?, &expected[1..]);
+            answer(&core, &mut page, 1, &[])?;
+        }
+        for network in [true, false] {
+            assert!(core.process_event(tick(network)).is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn auto_index_deferred_video_allows_smaller_asset_then_retries_after_recovery() -> Result<(), String>
+{
+    let shell = Shell::new();
+    let core = TestCore::catalog_only(index_failure_model(&shell));
+    let mut first = core.process_event(tick(true));
+    let expected = keys(&first, true)?.to_vec();
+    let [Effect::Io(request)] = first.as_mut_slice() else {
+        return Err("missing cloud page".into());
+    };
+    core.resolve(
+        request,
+        ShellResponse {
+            value: Some(json!({"visited": 1, "assets": [], "deferred": true})),
+            error: None,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let mut second = core.process_event(tick(true));
+    assert_ne!(keys(&second, true)?, expected);
+    answer(&core, &mut second, 1, &[])?;
+    assert!(core.process_event(tick(true)).is_empty());
+    let retry = core.process_event(Event::AutoIndex {
+        network: true,
+        now: 401.,
+    });
+    assert_eq!(keys(&retry, true)?, expected);
+    Ok(())
+}

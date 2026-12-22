@@ -20,6 +20,27 @@ struct Cursor {
     after: i64,
     network: bool,
     retry: f64,
+    deferred: bool,
+}
+
+/// Preserve the original v1 checkpoint in place, whichever mode wrote it.
+/// Both sweeps advance independently even across permission toggles.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Progress {
+    #[serde(flatten)]
+    first: Cursor,
+    #[serde(default)]
+    other: Cursor,
+}
+
+impl Progress {
+    fn cursor(&mut self, network: bool) -> &mut Cursor {
+        if self.first.network == network {
+            &mut self.first
+        } else {
+            &mut self.other
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -29,6 +50,8 @@ pub(crate) struct Fingerprints {
     cloud: usize,
     #[serde(default)]
     failure: i64,
+    #[serde(default)]
+    deferred: bool,
     pub(crate) assets: Vec<StoredAsset>,
 }
 
@@ -39,6 +62,7 @@ pub struct Batch {
     page: Vec<(i64, AssetKey)>,
     cursor: Cursor,
     reply: Fingerprints,
+    now: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,19 +76,19 @@ enum Lane {
 /// cloud-only prefix for one edit. Overflow is covered by the next sweep.
 pub(crate) fn changed(tx: &mut WriteTx<'_>, edited: &[i64]) -> Result<(), StoreError> {
     if !edited.is_empty()
-        && let Some(mut row) = tx.read().kv::<Cursor>(CURSOR)?
+        && let Some(mut row) = tx.read().kv::<Progress>(CURSOR)?
     {
-        let cursor = &mut row.value;
-        let before = cursor.changed.len();
-        for &pk in edited {
-            // An earlier copy or manual verification can be ahead of the sweep.
-            // Newly inserted rows above latest already have their own pass.
-            if cursor.changed.len() < 128 && pk <= cursor.latest {
-                cursor.changed.insert(pk);
+        let mut dirty = false;
+        for cursor in [&mut row.value.first, &mut row.value.other] {
+            for &pk in edited {
+                // Newly inserted rows above latest already have their own pass.
+                if cursor.changed.len() < 128 && pk <= cursor.latest {
+                    dirty |= cursor.changed.insert(pk);
+                }
             }
         }
-        if before != cursor.changed.len() {
-            tx.put_kv(CURSOR, cursor, Some(row.rev))?;
+        if dirty {
+            tx.put_kv(CURSOR, &row.value, Some(row.rev))?;
         }
     }
     Ok(())
@@ -92,10 +116,11 @@ pub(super) fn start(model: &Model, network: bool, now: f64) -> Command<Effect, E
     };
     let seq = model.catalog.seq();
     let page = model.catalog.read(|tx| {
-        let mut cursor = tx.kv::<Cursor>(CURSOR)?.map_or_default(|v| v.value);
+        let mut progress = tx.kv::<Progress>(CURSOR)?.map_or_default(|v| v.value);
+        let mut cursor = std::mem::take(progress.cursor(network));
         // A new capture should not wait for the initial library sweep.
         let latest = tx.latest_apple_pk(&scope)?;
-        if cursor.latest == 0 || (network && !cursor.network) {
+        if cursor.latest == 0 {
             cursor = Cursor {
                 latest,
                 through: latest,
@@ -128,7 +153,6 @@ pub(super) fn start(model: &Model, network: bool, now: f64) -> Command<Effect, E
             };
             keys = tx.pending_apple(&scope, 0, latest)?;
         }
-        cursor.retry = now + RETRY_SECONDS;
         Ok((keys, cursor, Lane::Sweep))
     });
     let Ok((mut page, cursor, lane)) = page else {
@@ -152,6 +176,7 @@ pub(super) fn start(model: &Model, network: bool, now: f64) -> Command<Effect, E
                     page,
                     cursor,
                     reply,
+                    now,
                 },
             });
         }
@@ -165,6 +190,7 @@ pub(super) fn finish(model: &mut Model, batch: Batch) -> Command<Effect, Event> 
         page,
         mut cursor,
         reply,
+        now,
     } = batch;
     let Some(visited @ [.., (last, key)]) = page.get(..reply.visited) else {
         return Command::done();
@@ -180,6 +206,12 @@ pub(super) fn finish(model: &mut Model, batch: Batch) -> Command<Effect, Event> 
     cursor.visited += visited.len();
     cursor.cloud += reply.cloud.min(visited.len());
     cursor.failure = reply.failure;
+    // A size deferral must not block smaller originals behind it or make
+    // a large video wait a day once space returns.
+    cursor.deferred |= cursor.network && reply.deferred;
+    if matches!(lane, Lane::Sweep) || cursor.deferred {
+        cursor.retry = now + if cursor.deferred { 300. } else { RETRY_SECONDS };
+    }
     let result = model.catalog.write(|tx| {
         if model.catalog.seq() != seq {
             return Ok(());
@@ -191,8 +223,12 @@ pub(super) fn finish(model: &mut Model, batch: Batch) -> Command<Effect, Event> 
         }
         // Advance even for cloud-only originals. Cancellation or a rollback
         // leaves both the cursor and all checksums at their previous commit.
-        let rev = tx.read().kv::<Cursor>(CURSOR)?.map(|v| v.rev);
-        tx.put_kv(CURSOR, &cursor, rev)?;
+        let row = tx.read().kv::<Progress>(CURSOR)?;
+        let rev = row.as_ref().map(|v| v.rev);
+        let mut progress = row.map_or_default(|v| v.value);
+        let network = cursor.network;
+        *progress.cursor(network) = cursor;
+        tx.put_kv(CURSOR, &progress, rev)?;
         Ok(())
     });
     if let Err(error) = result {
