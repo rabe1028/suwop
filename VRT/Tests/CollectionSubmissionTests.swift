@@ -222,3 +222,85 @@ final class CloudOriginalRetryTests: XCTestCase {
         }
     }
 }
+
+final class CloudIndexWindowTests: XCTestCase {
+    private let ample = CloudIndexBudget.Capacity(free: .max, opportunistic: .max)
+    private let batch = CloudIndexWindow.batch
+
+    func testPairDoesNotStraddleBatchAndWallTimeAloneCannotResume() async throws {
+        let window = CloudIndexWindow()
+        let now = ContinuousClock.now
+        try await window.admit([batch - 10], capacity: ample, now: now)
+        do {
+            try await window.admit([6, 5], capacity: ample, now: now)
+            XCTFail("RAW + JPEG must fit together")
+        } catch CloudIndexWindow.Hold.cooldown {}
+        let cooling = await window.hold(capacity: ample, now: now + .seconds(59))
+        XCTAssertEqual(cooling, .cooldown)
+        let tight = CloudIndexBudget.Capacity(free: CloudIndexBudget.reserve + batch, opportunistic: nil)
+        let after = now + .seconds(61)
+        let paused = await window.hold(capacity: tight, now: after)
+        XCTAssertEqual(paused, .space)
+        try await window.admit([6, 5], capacity: ample, now: after)
+    }
+
+    func testUnknownAndLargeResourcesRequireIsolatedAllowance() async throws {
+        for sizes: [Int?] in [[nil, 10], [batch + 1], [0, batch], [.max, 1]] {
+            let window = CloudIndexWindow()
+            let tight = CloudIndexBudget.Capacity(free: CloudIndexBudget.reserve + batch + 1, opportunistic: nil)
+            do {
+                try await window.admit(sizes, capacity: tight)
+                XCTFail("Never treat unknown or overflowing size as free")
+            } catch CloudIndexWindow.Hold.oversized {}
+            try await window.admit([1], capacity: tight)
+        }
+        for sizes: [Int?] in [[nil], [batch + 1]] {
+            let window = CloudIndexWindow()
+            try await window.admit(sizes, capacity: ample)
+            let hold = await window.hold(capacity: ample)
+            XCTAssertEqual(hold, .cooldown)
+        }
+    }
+
+    @MainActor func testPressureOnlyBlocksCloudAndRecoveryChecksLocalFirst() async throws {
+        let index = AutomaticIndex()
+        let log = OSAllocatedUnfairLock(initialState: [Bool]())
+        let blocked = CloudIndexBudget.Capacity(free: .max, opportunistic: 0)
+        let clear = ample
+        let page: @MainActor @Sendable (Bool) async throws -> Bool = { network in
+            log.withLock { $0.append(network) }
+            XCTAssertEqual(CloudIndexWindow.current != nil, network)
+            return network
+        }
+        _ = try await index.step(network: true, capacity: { blocked }, page: page)
+        XCTAssertEqual(log.withLock { $0 }, [false])
+        XCTAssertEqual(index.status, "iCloudは空き容量待ち")
+        _ = try await index.step(network: false, capacity: { clear }, page: page)
+        XCTAssertNil(index.status)
+        _ = try await index.step(network: true, capacity: { clear }, page: page)
+        XCTAssertEqual(log.withLock { $0 }, [false, false, false, true])
+        _ = try await index.step(network: true, capacity: { clear }, page: { network in
+            XCTAssertFalse(network)
+            return true
+        })
+        XCTAssertNil(CloudIndexWindow.current)
+    }
+
+    @MainActor func testLongLocalSweepSharesTurnsAndContinuesDuringCooldown() async throws {
+        let index = AutomaticIndex()
+        let clear = ample
+        let log = OSAllocatedUnfairLock(initialState: [Bool]())
+        for _ in 0 ..< 10 {
+            let delay = try await index.step(network: true, capacity: { clear }, page: { network in
+                log.withLock { $0.append(network) }
+                if network {
+                    let window = try XCTUnwrap(CloudIndexWindow.current)
+                    try await window.admit([CloudIndexWindow.batch], capacity: clear)
+                }
+                return true
+            })
+            XCTAssertLessThanOrEqual(delay, .seconds(2))
+        }
+        XCTAssertEqual(log.withLock { $0 }, [false, false, false, false, true, false, false, false, false, false])
+    }
+}

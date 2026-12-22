@@ -11,10 +11,16 @@ extension ApplePhotosStore {
         var visited = 0
         var cloud = 0
         var failure = 0
+        var deferred = false
         for key in keys {
             try Task.checkCancellation()
             do {
                 try await assets.append(fingerprint(key, network: network))
+            } catch CloudIndexWindow.Hold.oversized {
+                deferred = true
+            } catch let hold as CloudIndexWindow.Hold {
+                // A batch boundary or pressure leaves this exact page pending.
+                throw hold
             } catch let error as NSError {
                 let required = PHPhotosError.Code.networkAccessRequired.rawValue
                 if error.domain == PHPhotosErrorDomain, error.code == required {
@@ -31,6 +37,7 @@ extension ApplePhotosStore {
             try await Task.sleep(for: .milliseconds(40))
         }
         return try .object([
+            "deferred": .bool(deferred),
             "visited": .number(Double(visited)), "assets": .from(assets),
             "cloud": .number(Double(cloud)), "failure": .number(Double(failure)),
         ])
@@ -44,7 +51,12 @@ extension ApplePhotosStore {
         var record = try describe(asset, scope: key.scope, fullAccess: full)
         let resources = PHAssetResource.assetResources(for: asset)
         guard record.inventoryComplete, record.resources.count == resources.count else { throw CancellationError() }
-        for (index, resource) in resources.enumerated() where record.resources[index].role.isOriginal {
+        let originals = resources.indices.filter { record.resources[$0].role.isOriginal }
+        if network, let window = CloudIndexWindow.current {
+            try await window.admit(originals.map { resources[$0].dataSize })
+        }
+        for index in originals {
+            let resource = resources[index]
             try Task.checkCancellation()
             let result = try await retryCloudRead(network: network) {
                 try await readOriginal(resource, network: network)
