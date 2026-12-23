@@ -128,14 +128,18 @@ import SuwopShell
     func trashApple(_ prompt: AppleTrashPrompt, context: ContentPresentationContext) async throws -> Bool {
         let names = prompt.names.prefix(5).joined(separator: "\n")
         let remaining = prompt.names.count > 5 ? "\nほか \(prompt.names.count - 5) 件" : ""
+        let counterpart = prompt.both
+            ? "Immich のゴミ箱への移動は確認済みです。ここでキャンセルしても、Immich 側は自動で復元されません。"
+            : "削除前に原本を照合します。iCloud の原本はダウンロードされる場合があります。Immich の写真は変更しません。"
         return try await confirm(
             context: context,
-            title: "Apple Photos の写真を削除しますか？",
+            keys: prompt.keys,
+            title: prompt.both ? "次に Apple Photos からも削除しますか？" : "Apple Photos の写真を削除しますか？",
             message: """
             保存先: Apple Photos · \(prompt.names.count) 件
             \(names)\(remaining)
-            削除前に原本を照合します。iCloud の原本はダウンロードされる場合があり、削除開始前は停止できます。
-            iCloud 写真が有効なら、同じアカウントの他の端末からも削除されます。Immich の写真は変更しません。
+            \(counterpart)
+            iCloud 写真が有効なら、同じアカウントの他の端末からも削除されます。
             復元は Apple Photos の「最近削除した項目」を開き、ロックを解除して対象を選び「復元」してください。保持期限や Photos の状態によって復元できない場合があります。
             """,
             action: "Apple Photos から削除"
@@ -164,18 +168,21 @@ import SuwopShell
     func changeTrash(_ prompt: TrashPrompt, context: ContentPresentationContext) async throws -> Bool {
         let names = prompt.names.prefix(5).joined(separator: "\n")
         let remaining = prompt.names.count > 5 ? "\nほか \(prompt.names.count - 5) 件" : ""
+        let counterpart = !prompt.appleKeys.isEmpty
+            ? "原本を再照合します。iCloud から取得する場合があります。移動後に Apple Photos 側を別途確認します。片方だけ完了する場合があります。"
+            : "Apple Photos 側の写真は変更しません。"
         let policy = prompt.retentionDays.map {
             "現在の保持設定は\($0)日です。期間経過やサーバー設定の変更で復元できなくなる場合があります。"
         } ?? "同じ Immich のライブラリへ戻します。"
         return try await confirm(
             context: context,
-            keys: [],
+            keys: prompt.appleKeys,
             title: prompt.action == .trash ? "Immich のゴミ箱に移しますか？" : "Immich の写真を復元しますか？",
             message: """
             \(prompt.names.count) 件 · \(prompt.address)
             \(names)\(remaining)
             \(policy)
-            Apple Photos 側の写真は変更しません。
+            \(counterpart)
             """,
             action: prompt.action == .trash ? "ゴミ箱に移す" : "復元",
             destructive: prompt.action == .trash

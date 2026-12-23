@@ -8,11 +8,16 @@ enum NativeMutationSubmission {
     @MainActor static func permit(
         context: ContentPresentationContext,
         owner: ContentPresentationEpoch,
-        gate: NativeSubmissionGate
+        gate: NativeSubmissionGate,
+        appleTrashKeys: [AssetKey]? = nil
     ) throws -> NativeSubmissionPermit {
         let permit = gate.permit(for: .seconds(30))
         try context.requireOwner(owner)
-        try context.requireCurrent()
+        if let appleTrashKeys {
+            try context.requireAppleTrashCurrent(appleTrashKeys)
+        } else {
+            try context.requireCurrent()
+        }
         try Task.checkCancellation()
         return permit
     }

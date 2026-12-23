@@ -436,7 +436,8 @@
                             Image(systemName: "video.fill")
                         }
                         if photo.badges & 8 != 0 {
-                            Text("RAW").bold()
+                            Text(verbatim: photo.badges & 32 != 0 ? "RAW+JPEG" : "RAW")
+                                .bold().lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                         }
                         if readOnly {
                             Text("表示のみ")

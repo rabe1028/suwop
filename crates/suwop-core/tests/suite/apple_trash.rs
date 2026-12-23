@@ -103,6 +103,7 @@ enum Fault {
     ExportCancelled,
     GenerationAfterJournal,
     GenerationAfterConfirm,
+    HistoryDuringExport,
 }
 #[derive(Default)]
 struct Native {
@@ -199,6 +200,12 @@ impl Native {
                 }
                 ShellOperation::Workspace { .. } => Ok(json!("/tmp/trash-test")),
                 ShellOperation::AppleExport { keys, directory } => {
+                    if matches!(self.fault, Fault::HistoryDuringExport) {
+                        // A full-access iCloud notice during a long original download.
+                        let observation =
+                            core.process_event(Event::AppleHistoryChanged { now: 12. });
+                        assert!(!observation.is_empty());
+                    }
                     if matches!(self.fault, Fault::ExportCancelled) {
                         Err(ShellFailure::Cancelled)
                     } else {
@@ -312,10 +319,7 @@ fn normal_delete_is_independent_of_move_preserves_counterpart_and_other_records(
     assert_eq!(native.persists, 3);
     assert!(view.state.pending_apple_trash.is_empty());
     let canonical = native.saved.as_ref().ok_or("no canonical journal")?;
-    assert_eq!(
-        view.state.snapshots[0].assets,
-        [] as [suwop_core::domain::StoredAsset; 0]
-    );
+    assert_eq!(view.state.snapshots[0].assets, [untouched.clone()]);
     assert_eq!(
         serde_json::to_value(&canonical.receipts).map_err(|e| e.to_string())?,
         original["receipts"]
@@ -564,5 +568,19 @@ fn pending_journal_fences_counterparts_but_allows_unrelated_keys_and_rejects_cor
         assert_eq!(damaged.view().state.snapshots[0].assets.len(), 2);
     }
     assert_eq!(native.writes, 1);
+    Ok(())
+}
+
+#[test]
+fn full_access_history_during_apple_trash_does_not_abort_validated_batch() -> Result<(), String> {
+    let core = core(state());
+    let mut native = Native {
+        fault: Fault::HistoryDuringExport,
+        ..Native::default()
+    };
+    native.run(&core, delete(vec![photo("one").key, photo("two").key]))?;
+    assert!(core.view().error.is_none(), "{:?}", core.view().error);
+    assert_eq!(native.writes, 1);
+    assert_eq!(native.persists, 3);
     Ok(())
 }

@@ -90,6 +90,8 @@ extension LibraryModel {
         let event: [String: JSONValue] = ["type": .string("applySelection"), "action": .object(action)]
         if type == "hideApple" {
             sendHide(event, id: id)
+        } else if type == "trashBoth" {
+            sendBothTrash(event)
         } else {
             send(event)
         }

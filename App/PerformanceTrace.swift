@@ -73,6 +73,11 @@ import SuwopShell
             logger.notice("Main actor delayed \(duration * 1000, privacy: .public) ms")
             signposter.emitEvent("UI responsiveness degradation", "\(duration * 1000, privacy: .public) ms")
         }
+        #if os(macOS)
+            if let telemetry = LocalTelemetry.shared, let name = LocalTelemetry.Phase(rawValue: phase.rawValue) {
+                telemetry.record(name, seconds: duration)
+            }
+        #endif
         guard output != nil else { return }
         // A long-running sync must not create an unbounded diagnostics buffer.
         guard events.count < 200_000 else { dropped += 1

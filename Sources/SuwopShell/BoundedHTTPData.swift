@@ -66,6 +66,11 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(".suwop-download-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporary) }
+        #if os(macOS)
+            if LocalTelemetry.downloadingHint {
+                LocalTelemetry.shared?.staging(temporary)
+            }
+        #endif
         let receiver = BoundedHTTPData(limit: limit, allowRedirects: true, downloadFile: temporary)
         let (_, response) = try await receiver.receive(request, session: session)
         if (200 ..< 300).contains(response.statusCode) {
@@ -201,6 +206,10 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
                 bytes.append(data)
             }
             remaining -= Int64(data.count)
+            #if os(macOS)
+                LocalTelemetry.shared?.add(.receivedBytes, data.count)
+            #endif
+
             lock.unlock()
         } catch {
             result = .failure(error)

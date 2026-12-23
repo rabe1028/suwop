@@ -4,7 +4,7 @@ use crate::{
     trash::{TrashIdentity, TrashItem},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
@@ -17,24 +17,45 @@ struct Policy {
     days: u32,
 }
 #[derive(Deserialize)]
+struct Features {
+    trash: bool,
+}
+#[derive(Deserialize)]
+struct LegacyConfig {
+    #[serde(rename = "trashDays")]
+    days: u32,
+}
+#[derive(Deserialize)]
 struct Restored {
     count: usize,
 }
 
 impl Session {
     pub fn supports_trash(&self) -> Result<(), String> {
-        if !self.version.uses_cursor() {
-            return Err("この操作には Immich 3.2 以降の 3.x が必要です。".into());
+        if !self.version.uses_cursor()
+            && (self.version.major, self.version.minor, self.version.patch) != (2, 7, 5)
+        {
+            return Err("この操作には Immich 2.7.5 または 3.2 以降の 3.x が必要です。".into());
         }
         Ok(())
     }
     pub async fn trash_retention(&self, ctx: &Context) -> Result<u32, String> {
         self.supports_trash()?;
-        let config: Config = self.json(ctx, "config", "GET", None).await?;
-        if !config.trash.enabled || config.trash.days == 0 {
+        let policy = if self.version.uses_cursor() {
+            self.json::<Config>(ctx, "config", "GET", None).await?.trash
+        } else {
+            // A positive day count alone does not imply that trash is enabled.
+            let features: Features = self.json(ctx, "server/features", "GET", None).await?;
+            let config: LegacyConfig = self.json(ctx, "server/config", "GET", None).await?;
+            Policy {
+                enabled: features.trash,
+                days: config.days,
+            }
+        };
+        if !policy.enabled || policy.days == 0 {
             return Err("ゴミ箱が無効、または保持日数が0日のため削除を開始しません。".into());
         }
-        Ok(config.trash.days)
+        Ok(policy.days)
     }
     pub(crate) async fn owned_asset(&self, ctx: &Context, id: &str) -> Result<Asset, String> {
         super::valid_id(id)?;
@@ -51,62 +72,46 @@ impl Session {
         }
         let mut items = Vec::new();
         let mut ids = BTreeSet::new();
-        let mut seen = BTreeSet::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..10_000 {
-            let mut body = json!({"size":500,"withExif":true,"filter":{"trashedAt":{"ne":null},"createdAt":{"lte":super::date_string(now)}},"orderBy":{"field":"fileCreatedAt","direction":"desc"}});
-            if let Some(token) = &cursor {
-                body["cursor"] = json!(token);
-            }
-            let response: Value = self
-                .json(ctx, "search/metadata", "POST", Some(body))
-                .await?;
-            let envelope = response
-                .get("assets")
-                .ok_or("ゴミ箱一覧の形式が不正です。")?;
-            let page: Vec<Asset> = serde_json::from_value(
-                envelope
-                    .get("items")
-                    .cloned()
-                    .ok_or("ゴミ箱一覧がありません。")?,
-            )
-            .map_err(|_| "ゴミ箱一覧を読み取れません。")?;
-            for asset in page {
-                // Metadata searches also include timeline partners. Only our own
-                // rows are actionable, but partner rows must not end pagination.
-                if asset.owner_id != self.user_id {
-                    continue;
+        let cutoff = super::date_string(now);
+        let queries = if self.version.uses_cursor() {
+            vec![
+                json!({"filter":{"trashedAt":{"ne":null},"createdAt":{"lte":cutoff}},"orderBy":{"field":"fileCreatedAt","direction":"desc"}}),
+            ]
+        } else {
+            // The legacy API defaults to timeline. Include archived items,
+            // never expand the query to locked assets.
+            ["timeline","archive"].map(|view| json!({"visibility":view, "trashedBefore":cutoff, "createdBefore":cutoff})).to_vec()
+        };
+        for body in queries {
+            let mut pages = super::search::SearchPages::trash();
+            loop {
+                let (page, more) = pages.fetch(self, ctx, body.clone()).await?;
+                for asset in page {
+                    // Metadata searches also include timeline partners. Only our own
+                    // rows are actionable, but partner rows must not end pagination.
+                    if asset.owner_id != self.user_id {
+                        continue;
+                    }
+                    if !asset.is_trashed {
+                        return Err("ゴミ箱の状態が一致しません。".into());
+                    }
+                    super::valid_id(&asset.id)?;
+                    let identity = TrashIdentity::from_asset(&self.scope, &asset)?;
+                    let record = asset.record(&self.scope, None, None);
+                    if !ids.insert(asset.id.clone()) {
+                        return Err("ゴミ箱一覧に重複した写真があります。".into());
+                    }
+                    items.push(TrashItem {
+                        asset: record,
+                        identity,
+                    });
                 }
-                if !asset.is_trashed {
-                    return Err("ゴミ箱の状態が一致しません。".into());
+                if !more {
+                    break;
                 }
-                super::valid_id(&asset.id)?;
-                let identity = TrashIdentity::from_asset(&self.scope, &asset)?;
-                let record = asset.record(&self.scope, None, None);
-                if !ids.insert(asset.id.clone()) {
-                    return Err("ゴミ箱一覧に重複した写真があります。".into());
-                }
-                items.push(TrashItem {
-                    asset: record,
-                    identity,
-                });
             }
-            let next = envelope
-                .get("nextCursor")
-                .ok_or("ゴミ箱のページ情報がありません。")?;
-            if next.is_null() {
-                return Ok(items);
-            }
-            let token = next
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or("ゴミ箱のページ情報が不正です。")?;
-            if !seen.insert(token.to_string()) {
-                return Err("ゴミ箱のページ情報が循環しています。".into());
-            }
-            cursor = Some(token.into());
         }
-        Err("ゴミ箱のページ上限に達しました。一覧は未完了です。".into())
+        Ok(items)
     }
     pub(crate) async fn restore_selected(
         &self,

@@ -133,6 +133,14 @@ import SuwopShell
         guard epoch.matchesProtection(protectionValue) else { throw CancellationError() }
     }
 
+    /// Only known unrelated library deltas may pass. A global barrier,
+    /// protection reset, unverified delta or change to any target still stops submission.
+    func requireAppleTrashCurrent(_ keys: [AssetKey]) throws {
+        guard !keys.isEmpty, keys.allSatisfy({ $0.provider == .apple }),
+              epoch.matches(value), epoch.matchesProtection(protectionValue),
+              epoch.current(appleRevision, keys: keys) else { throw CancellationError() }
+    }
+
     func requireCurrent(sourceKeys: [AssetKey]? = nil) throws {
         guard permits(sourceKeys: sourceKeys) else { throw CancellationError() }
     }

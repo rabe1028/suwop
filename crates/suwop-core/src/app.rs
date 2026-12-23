@@ -1163,6 +1163,10 @@ pub enum Event {
     RefreshTrash {
         now: f64,
     },
+    TrashBoth {
+        keys: Vec<crate::domain::AssetKey>,
+        id: String,
+    },
     TrashApple {
         keys: Vec<crate::domain::AssetKey>,
         id: String,
@@ -1345,6 +1349,7 @@ pub struct AppleObservation {
 
 #[derive(Debug, Clone, Copy)]
 pub enum AppleContentUpdate {
+    Trash,
     Refresh(suwop_catalog::ChangeSeq),
     Favorite(suwop_catalog::ChangeSeq),
 }
@@ -1417,7 +1422,7 @@ impl Model {
                             if !rows.is_empty() && rows.iter().all(|r| r.existing_assets == suwop_catalog::ExistingAssets::FavoriteOnly)
                     )
             }
-            None => false,
+            Some(AppleContentUpdate::Trash) | None => false,
         }
     }
     #[must_use]
@@ -1962,7 +1967,13 @@ impl Suwop {
         if !model.access.start_apple_check(Some(now)) {
             return Command::done();
         }
-        if model.busy && model.ordinary_selected.active_refresh.is_none() {
+        // Original downloads themselves can emit PHChange. Ordinary trash
+        // checks every target again inside performChanges. Real permission
+        // transitions still unconditionally advance the epoch in apple_changed.
+        if model.busy
+            && model.ordinary_selected.active_refresh.is_none()
+            && !matches!(model.apple_update, Some(AppleContentUpdate::Trash))
+        {
             // Fence writes without withdrawing the verified read grant.
             model
                 .apple_generation
@@ -2035,6 +2046,7 @@ impl Suwop {
             return Command::done();
         }
         model.apple_update = match &event {
+            Event::TrashBoth { .. } | Event::TrashApple { .. } => Some(AppleContentUpdate::Trash),
             Event::Refresh { .. } if model.full_apple_only() => {
                 Some(AppleContentUpdate::Refresh(model.catalog.seq()))
             }

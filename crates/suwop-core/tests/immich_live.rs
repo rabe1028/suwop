@@ -91,11 +91,15 @@ fn real_immich_upload_gps_list_download_stack_sidecar_and_trash() -> Result<(), 
 
 async fn exercise(ctx: &Context, address: &str, key: &str, directory: &Path) -> Result<(), String> {
     let session = immich::connect(ctx, address, key, true).await?;
-    assert!(session.version.uses_cursor());
+    let legacy = session.version.description() == "2.7.5";
+    assert!(legacy || session.version.uses_cursor());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_secs_f64();
+    if legacy {
+        return exercise_legacy_trash(ctx, &session, directory, now).await;
+    }
     Box::pin(external_import::exercise(ctx, &session, directory)).await?;
     let mut ids = Vec::new();
     for (i, pixel) in PIXELS.iter().enumerate() {
@@ -184,6 +188,58 @@ async fn exercise(ctx: &Context, address: &str, key: &str, directory: &Path) -> 
             .any(|b| b.contains("sidecar"))
     );
     Box::pin(exercise_trash(ctx, &session, &ids)).await
+}
+
+async fn exercise_legacy_trash(
+    ctx: &Context,
+    session: &Session,
+    directory: &Path,
+    now: f64,
+) -> Result<(), String> {
+    use sha1::Digest as _;
+    let mut ids = Vec::new();
+    for (i, pixel) in PIXELS.iter().take(2).enumerate() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(pixel)
+            .map_err(|e| e.to_string())?;
+        let path = directory.join(format!("legacy-{i}.png"));
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        let resource = PhotoResource {
+            id: i.to_string(),
+            name: format!("legacy-{i}.png"),
+            role: ResourceRole::Image,
+            sha1: Some(suwop_core::domain::hex(&sha1::Sha1::digest(&bytes))),
+            bytes: Some(bytes.len() as u64),
+        };
+        let file = TransferFile {
+            resource: resource.clone(),
+            path: path.to_string_lossy().into_owned(),
+            signature: FileSignature {
+                sha256: suwop_core::domain::hex(&sha2::Sha256::digest(&bytes)),
+                bytes: bytes.len() as u64,
+            },
+        };
+        ids.push(
+            session
+                .upload(ctx, &file, &fixture_metadata(resource, i, now), now, None)
+                .await?,
+        );
+    }
+    wait_metadata_queues(ctx, session).await?;
+    let _: Value = session
+        .json(
+            ctx,
+            &format!("assets/{}", ids[1]),
+            "PUT",
+            Some(json!({"visibility":"archive"})),
+        )
+        .await?;
+    wait_metadata_queues(ctx, session).await?;
+    assert_eq!(
+        session.asset(ctx, &ids[1]).await?.visibility.as_deref(),
+        Some("archive")
+    );
+    Box::pin(exercise_trash(ctx, session, &ids)).await
 }
 
 async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Result<(), String> {

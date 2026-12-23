@@ -439,6 +439,11 @@ extension InteractiveGallery {
                             .accessibilityIdentifier("hideSelectedApplePhotos")
                         Button("Immich のゴミ箱に移す", role: .destructive) { model.applySelection("trashImmich") }
                             .disabled(!model.selection.actions.contains(.trashImmich))
+                        if model.selection.actions.contains(.trashBoth) {
+                            Button("両方から削除（原本一致のみ）", role: .destructive) {
+                                model.applySelection("trashBoth")
+                            }.accessibilityIdentifier("trashSelectedBoth")
+                        }
                         Button("選択を解除") { model.clearGallerySelection() }
                     } label: { Label("選択した写真の操作", systemImage: "ellipsis.circle") }
                         .disabled(!model.selection.actions.contains(.clear) || model.isBusy || model

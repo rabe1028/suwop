@@ -113,6 +113,27 @@ extension LibraryModel {
     }
 
     private func ordinaryImage(_ key: AssetKey, id: NSString, preview: Bool) async throws -> PlatformImage {
+        do {
+            let image = try await fetchOrdinaryImage(key, id: id, preview: preview)
+            #if os(macOS)
+                if preview {
+                    LocalTelemetry.shared?.add(.previewRequests)
+                }
+            #endif
+            return image
+        } catch {
+            #if os(macOS)
+                if preview, !(error is CancellationError), !Task.isCancelled {
+                    LocalTelemetry.shared?.add(.previewRequests)
+                    LocalTelemetry.shared?.add(.previewFailures)
+                    LocalTelemetry.shared?.log(.previewFailed)
+                }
+            #endif
+            throw error
+        }
+    }
+
+    private func fetchOrdinaryImage(_ key: AssetKey, id: NSString, preview: Bool) async throws -> PlatformImage {
         let span = PerformanceTrace.begin(preview ? .previewRequest : .thumbnailRequest)
         defer { PerformanceTrace.end(span) }
         if (preview ? previews : thumbnails).object(forKey: id) == nil {

@@ -16,6 +16,7 @@ const INVALID: &str = "Immich の一覧のページ境界を確認できませ�
 #[derive(Debug, Default)]
 pub(super) struct SearchPages {
     requests: u32,
+    trash: bool,
     cursor: Option<String>,
     seen: BTreeSet<String>,
     pending: Vec<Window>,
@@ -39,7 +40,8 @@ impl Window {
     fn request(self, mut body: Value) -> Result<Value, String> {
         body["page"] = json!(1);
         body["order"] = json!("desc");
-        body["withDeleted"] = json!(false);
+        let trash = body.get("trashedBefore").is_some();
+        body["withDeleted"] = json!(trash);
         if let Some(ms) = self.start {
             body["createdAfter"] = json!(timestamp(ms)?);
         }
@@ -88,6 +90,13 @@ impl Window {
 }
 
 impl SearchPages {
+    pub(super) fn trash() -> Self {
+        Self {
+            trash: true,
+            ..Self::default()
+        }
+    }
+
     async fn request(
         &mut self,
         session: &Session,
@@ -101,7 +110,9 @@ impl SearchPages {
             return Err("ページ上限に達しました。一覧は未完了です。".into());
         }
         body["withExif"] = json!(true);
-        body["withStacked"] = json!(true);
+        if !self.trash {
+            body["withStacked"] = json!(true);
+        }
         body["size"] = json!(size);
         let mut response: Value = session
             .json(ctx, "search/metadata", "POST", Some(body))

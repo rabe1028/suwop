@@ -33,6 +33,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         Event::Play { .. } => "再生用の原本を準備中…",
         Event::RefreshAlbums => "アルバムの一覧を更新中…",
         Event::RefreshTrash { .. } => "ゴミ箱の一覧を更新中…",
+        Event::TrashBoth { .. } => "両方の原本を確認中…",
         Event::TrashApple { .. } => "Apple Photos の削除を準備中…",
         Event::ResolveAppleTrash { .. } | Event::ResolveTrash { .. } => "削除・復元の結果を確認中…",
         Event::ChangeTrash {

@@ -25,6 +25,7 @@ pub enum SelectionAction {
     Favorite,
     PasteEdits,
     HideApple,
+    TrashBoth,
     TrashApple,
     TrashImmich,
 }
@@ -56,6 +57,11 @@ impl SelectionSummary {
                 }
                 if providers.contains(&Provider::Immich) {
                     actions.push(SelectionAction::TrashImmich);
+                    if providers.contains(&Provider::Apple)
+                        && !providers.contains(&Provider::Amazon)
+                    {
+                        actions.push(SelectionAction::TrashBoth);
+                    }
                 }
             }
         }

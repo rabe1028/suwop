@@ -76,6 +76,7 @@ pub struct TrashOperation {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TrashPrompt {
+    pub apple_keys: Vec<AssetKey>,
     pub action: TrashAction,
     pub address: String,
     pub names: Vec<String>,
@@ -107,6 +108,8 @@ pub enum AppleTrashVisibility {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AppleTrashPrompt {
+    pub both: bool,
+    pub keys: Vec<AssetKey>,
     pub scope: String,
     pub names: Vec<String>,
 }
