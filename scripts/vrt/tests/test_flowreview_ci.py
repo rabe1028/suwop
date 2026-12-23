@@ -297,7 +297,7 @@ class FlowReviewWorkflowTest(TestCase):
             "#!/bin/sh\n"
             'printf \'%s\\n\' "$*" >> "$GH_CALLS"\n'
             'case "$*" in\n'
-            "  api*) echo \"$CURRENT_BASE\" ;;\n"
+            '  api*) echo "$CURRENT_BASE" ;;\n'
             "  *list*) echo '- [Flow review phone](https://example.test/artifacts/4)' ;;\n"
             "  *broken.html*) exit 1 ;;\n"
             "esac\n"
