@@ -297,12 +297,14 @@ class FlowReviewWorkflowTest(TestCase):
             "#!/bin/sh\n"
             'printf \'%s\\n\' "$*" >> "$GH_CALLS"\n'
             'case "$*" in\n'
+            "  api*) echo \"$CURRENT_BASE\" ;;\n"
+            "  *list*) echo '- [Flow review phone](https://example.test/artifacts/4)' ;;\n"
             "  *broken.html*) exit 1 ;;\n"
             "esac\n"
         )
         gh.chmod(0o755)
 
-        def publish():
+        def publish(current_base="main"):
             body = job("flow-review-publish")
             script = re.search(r"(?ms)^        run: \|\n((?:          .+\n?)+)", body)[1]
             env = {
@@ -314,6 +316,8 @@ class FlowReviewWorkflowTest(TestCase):
                 "PR": "7",
                 "REPO": "rabe1028/suwop",
                 "HEAD_SHA": "abc123",
+                "REVIEWED_BASE": "main",
+                "CURRENT_BASE": current_base,
             }
             return subprocess.run(  # noqa: S603
                 ["/bin/bash", "-c", dedent(script)],
@@ -332,10 +336,8 @@ class FlowReviewWorkflowTest(TestCase):
         for profile in ("phone", "mac"):
             call = next(call for call in publishes if f"#Flow review {profile}" in call)
             self.assertIn("--commit abc123", call)
-        self.assertEqual(
-            summary.read_text().count("https://github.com/rabe1028/suwop/pull/7/artifacts"),
-            2,
-        )
+        self.assertIn("(https://example.test/artifacts/4)", summary.read_text())
+        self.assertIn("list 7 -R rabe1028/suwop --commit abc123", calls.read_text())
 
         calls.write_text("")
         summary.write_text("")
@@ -347,7 +349,13 @@ class FlowReviewWorkflowTest(TestCase):
         self.assertEqual(len(publishes), 3)
         self.assertIn("::warning::", result.stdout)
         self.assertIn("broken", result.stdout)
-        self.assertEqual(summary.read_text().count("Flow review"), 2)
+        self.assertIn("(https://example.test/artifacts/4)", summary.read_text())
+
+        calls.write_text("")
+        result = publish(current_base="release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("now targets release", result.stdout)
+        self.assertNotIn("publish", calls.read_text())
 
     def test_review_survives_a_base_build_that_uploaded_no_shards(self):
         review = job("flow-review")

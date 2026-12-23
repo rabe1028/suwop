@@ -1036,19 +1036,25 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEWED_BASE: ${{ github.event.pull_request.base.ref }}
         run: |
+          base="$(gh api "repos/$REPO/pulls/$PR" --jq .base.ref)"
+          if [[ "$base" != "$REVIEWED_BASE" ]]; then
+            echo "::warning::The pull request now targets $base, so the comparison with $REVIEWED_BASE was not published."
+            exit 0
+          fi
           status=0
           for page in "$RUNNER_TEMP/flow-review-pages"/*.html; do
             profile="$(basename "$page" .html)"
-            if gh pr-artifact publish "$PR" -R "$REPO" "${page}#Flow review ${profile}" \
+            if ! gh pr-artifact publish "$PR" -R "$REPO" "${page}#Flow review ${profile}" \
               --commit "$HEAD_SHA"; then
-              printf -- '- [Flow review %s](https://github.com/%s/pull/%s/artifacts)\n' \
-                "$profile" "$REPO" "$PR" >> "$GITHUB_STEP_SUMMARY"
-            else
               echo "::warning::Could not publish the Flow review page for $profile."
               status=1
             fi
           done
+          gh pr-artifact list "$PR" -R "$REPO" --commit "$HEAD_SHA" --json name,url \
+            --jq '.[] | select(.name | startswith("Flow review ")) | "- [\(.name)](\(.url))"' \
+            >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
   # Report a final result even when an upstream suite skips, cancels or fails.
