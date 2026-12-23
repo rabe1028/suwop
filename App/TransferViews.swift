@@ -199,6 +199,16 @@ struct PhotoInfo: View {
                     }
                 }
             }
+            if photo.presence == .both {
+                Section {
+                    Button("両方から削除（原本一致のみ）", role: .destructive) { model.trashBoth(photo) }
+                        .disabled(model.isBusy || !photo.assets
+                            .allSatisfy { model.operationKeys(photo).contains($0.key) })
+                        .accessibilityIdentifier("trashBoth")
+                } footer: {
+                    Text("先に Immich のゴミ箱へ移し、次に Apple Photos 側の削除を確認します。途中で止めると Immich 側だけがゴミ箱に残ります。")
+                }
+            }
             Section("転送について") {
                 Text("コピーはすべての原本を対象にします。RAW＋JPEGは両方を検証します。編集履歴・アルバム・人物認識などのサービス固有情報は移しません。")
                 Text("移動はコピー → 転送先の原本検証 → 確認画面 → 両方を再検証 → 元の削除の順です。検証失敗時は元データを削除しません。")

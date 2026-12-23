@@ -598,6 +598,24 @@ impl Browse<'_> {
         }
         Ok(true)
     }
+    // Derived at read time so existing catalogs need neither a reset nor a
+    // backfill. Only RAW tiles touch the indexed original resource names.
+    fn jpeg_companion(&self, id: i64, visible: Option<&crate::materialize::Photo>) -> Result<bool> {
+        let mut stmt = self.tx.db.prepare_cached(
+            "SELECT a.pk FROM asset a JOIN asset_resource r ON r.asset_pk=a.pk
+             WHERE a.photo_id=? AND a.eligible AND r.role=0
+             AND (r.name LIKE '%.jpg' OR r.name LIKE '%.jpeg' OR r.name LIKE '%.jpe')",
+        )?;
+        let mut rows = stmt.query([id])?;
+        while let Some(row) = rows.next()? {
+            let pk = row.get(0)?;
+            if visible.is_none_or(|photo| photo.members.binary_search(&pk).is_ok()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn tiles(&self, ids: &[i64]) -> Result<Vec<Tile>> {
         let mut stmt=self.tx.db.prepare_cached("SELECT p.sort_instant,p.sort_name,p.flags,p.ungated_flags,p.scope_mask,p.presence_class,p.member_count,p.ungated_members,p.playback,
             a.native_id,a.revision,s.provider,s.name,EXISTS(SELECT 1 FROM selection WHERE asset_pk=a.pk)
@@ -626,7 +644,7 @@ impl Browse<'_> {
             let mut rows =
                 stmt.query(rusqlite::params![id, projected.as_ref().map(|p| p.preview)])?;
             if let Some(r) = rows.next()? {
-                let (badges, members, playback, status) = if let Some(p) = projected {
+                let (mut badges, members, playback, status) = if let Some(p) = &projected {
                     (
                         u8::try_from(p.flags).map_err(|_| StoreError::Storage)?,
                         u32::try_from(p.members.len()).map_err(|_| StoreError::Storage)?,
@@ -645,6 +663,9 @@ impl Browse<'_> {
                         classify(r.get(5)?, r.get(4)?, &self.flags)?,
                     )
                 };
+                if badges & 8 != 0 && self.jpeg_companion(id, projected.as_ref())? {
+                    badges |= 32;
+                }
                 result.push(Tile {
                     candidate: None,
                     cursor: Seek {

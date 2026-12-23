@@ -669,9 +669,13 @@ public enum AppleTrashOutcome: String, Codable, CaseIterable, Sendable {
 }
 
 public struct AppleTrashPrompt: Codable, Sendable {
+    public var both: Bool
+    public var keys: [AssetKey]
     public var names: [String]
     public var scope: String
-    public init(names: [String] = [], scope: String) {
+    public init(both: Bool, keys: [AssetKey] = [], names: [String] = [], scope: String) {
+        self.both = both
+        self.keys = keys
         self.names = names
         self.scope = scope
     }
@@ -4754,6 +4758,7 @@ public enum SelectionAction: String, Codable, CaseIterable, Sendable {
     case `favorite`
     case `pasteEdits`
     case `hideApple`
+    case `trashBoth`
     case `trashApple`
     case `trashImmich`
 }
@@ -5393,11 +5398,13 @@ public struct TrashPage: Codable, Sendable {
 public struct TrashPrompt: Codable, Sendable {
     public var action: TrashAction
     public var address: String
+    public var appleKeys: [AssetKey]
     public var names: [String]
     public var retentionDays: Int64?
-    public init(action: TrashAction, address: String, names: [String] = [], retentionDays: Int64? = nil) {
+    public init(action: TrashAction, address: String, appleKeys: [AssetKey] = [], names: [String] = [], retentionDays: Int64? = nil) {
         self.action = action
         self.address = address
+        self.appleKeys = appleKeys
         self.names = names
         self.retentionDays = retentionDays
     }

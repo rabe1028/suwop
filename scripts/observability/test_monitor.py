@@ -1,0 +1,86 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.observability import monitor
+
+
+def metrics(now, **kw):
+    return {"at": now, "cpuSeconds": now * 0.51, "freeBytes": 40 * monitor.GIB, **kw}
+
+
+class WatchdogTests(unittest.TestCase):
+    def test_sustained_and_recovery(self):
+        state = {}
+        for now in range(0, 931, 30):
+            state = monitor.evaluate(state, 1, metrics(now, active=1), now)
+            self.assertEqual("high_cpu" in state["alerts"], now >= 300)
+            self.assertEqual("matching_stalled" in state["alerts"], now >= 900)
+        moved = monitor.evaluate(state, 1, metrics(960, active=1, temporaryBytes=100), 960)
+        self.assertEqual(moved["alerts"], ["high_cpu"])
+        self.assertFalse(monitor.evaluate(moved, 1, metrics(2000), 2000)["alerts"])
+        self.assertFalse(monitor.evaluate(state, 2, metrics(960), 960)["alerts"])
+        self.assertFalse(monitor.evaluate(state, None, None, 960)["alerts"])
+
+    def test_disconnect_preview_and_recovery(self):
+        state = monitor.evaluate({}, 1, metrics(0), 0)
+        self.assertEqual(monitor.evaluate(state, 1, None, 90)["alerts"], ["telemetry_missing"])
+        state = monitor.evaluate(state, 1, metrics(30, previewRequests=100, previewFailures=1), 30)
+        self.assertFalse(state["alerts"])
+        state = monitor.evaluate(state, 1, metrics(60, previewRequests=101, previewFailures=2), 60)
+        self.assertEqual(state["alerts"], ["preview_errors"])
+
+    def test_identity_and_profile_redaction(self):
+        with (
+            patch.object(monitor, "process", return_value=(10, 0)),
+            patch.object(monitor.subprocess, "run") as command,
+        ):
+            self.assertEqual(monitor.capture(None, 9, 0, []), "target_changed")
+            command.assert_not_called()
+        raw = (
+            "Path: /private/file\nSort by top of stack:\n"
+            "  doWork  (in SuwopmacOS)  32\nBinary Images:\n/private"
+        )
+        self.assertEqual(
+            monitor.symbols(raw), [{"symbol": "doWork", "image": "SuwopmacOS", "samples": 32}]
+        )
+        self.assertIsNone(
+            monitor.decode(
+                json.dumps(
+                    {
+                        "resourceMetrics": [
+                            {
+                                "resource": {
+                                    "attributes": [
+                                        {"key": "service.name", "value": {"stringValue": "suwop"}},
+                                        {"key": "process.pid", "value": {"intValue": "89"}},
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ),
+                99,
+            )
+        )
+
+    def test_throttled_capture(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(monitor, "process", return_value=(10, 20)),
+            patch.object(monitor, "capture", return_value="saved") as capture,
+        ):
+            root = Path(folder)
+            state = {}
+            for now in [2000, 2030, 2060]:
+                sample = metrics(now)
+                sample["freeBytes"] = 28 * monitor.GIB
+                with patch.object(monitor, "latest", return_value=sample):
+                    monitor.update(root, state, now)
+                state = json.loads((root / "status.json").read_text())
+            self.assertEqual(capture.call_count, 1)
+            self.assertEqual(
+                state["events"], [{"at": 2000, "capture": "saved", "alerts": ["low_disk"]}]
+            )

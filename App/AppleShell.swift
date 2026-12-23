@@ -384,7 +384,10 @@ private extension AppleShell {
             let permit: NativeSubmissionPermit
             do {
                 permit = try NativeMutationSubmission.permit(
-                    context: context, owner: presentationEpoch, gate: amazonSubmission
+                    context: context,
+                    owner: presentationEpoch,
+                    gate: amazonSubmission,
+                    appleTrashKeys: assets.map(\.key)
                 )
             } catch is CancellationError {
                 return try .from(AppleTrashResult(applied: false, error: "削除を開始する前に停止しました。"))

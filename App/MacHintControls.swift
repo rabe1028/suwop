@@ -3,7 +3,7 @@
     import UniformTypeIdentifiers
 
     struct MacHintControls: View {
-        let model: LibraryModel
+        @ObservedObject var model: LibraryModel
         @AppStorage("autoIndexApple") private var enabled = true
 
         var body: some View {

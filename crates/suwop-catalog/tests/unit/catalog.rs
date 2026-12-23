@@ -1058,3 +1058,75 @@ fn favorite_cache_is_scoped_to_open_snapshots_and_expires_on_other_writes() -> T
     })?;
     Ok(())
 }
+
+#[test]
+fn raw_jpeg_badge_uses_only_visible_originals() -> Test {
+    fn badge(
+        items: Vec<LibrarySnapshot>,
+        apple_ok: bool,
+    ) -> std::result::Result<u8, Box<dyn std::error::Error>> {
+        let mut fixture = CatalogFixture::new();
+        for s in items {
+            fixture = fixture.snapshot(s);
+        }
+        let catalog = fixture.build()?;
+        Ok(catalog.read(|tx| {
+            let b = tx.browse(crate::browse::Criteria {
+                apple_ok,
+                ..Default::default()
+            })?;
+            let id = tx
+                .db
+                .query_row("SELECT id FROM photo", [], |row| row.get(0))?;
+            let tiles = b.tiles(&[id])?;
+            assert_eq!(tiles.len(), 1);
+            Ok(tiles[0].badges)
+        })?)
+    }
+    let mut raw = asset(Provider::Apple, 1);
+    raw.resources[0].role = ResourceRole::RawImage;
+    raw.resources[0].name = "IMG.RW2".into();
+    assert_eq!(badge(vec![snapshot(raw.clone())], true)?, 8);
+    let mut image = asset(Provider::Immich, 2);
+    image.resources[0].name = "IMG.JpEg".into();
+    assert_eq!(badge(vec![snapshot(image.clone())], true)?, 0);
+    let mut pair = raw.clone();
+    let mut companion = image.resources[0].clone();
+    companion.id = "jpeg".into();
+    pair.resources.push(companion);
+    assert_eq!(badge(vec![snapshot(pair.clone())], true)?, 8 | 32);
+    pair.resources[1].role = ResourceRole::Auxiliary;
+    assert_eq!(badge(vec![snapshot(pair.clone())], true)?, 8);
+    pair.resources[1].role = ResourceRole::Image;
+    pair.resources[1].name = "IMG.HEIC".into();
+    assert_eq!(badge(vec![snapshot(pair)], true)?, 8);
+
+    let mut remote = asset(Provider::Immich, 1);
+    remote.resources = raw.resources.clone();
+    raw.resources[0].name = "IMG.jpg".into();
+    raw.resources[0].role = ResourceRole::Image;
+    let mut apple = snapshot(raw);
+    apple.assets[0].resources.push(PhotoResource {
+        id: "raw".into(),
+        ..remote.resources[0].clone()
+    });
+    for allowed in [false, true] {
+        assert_eq!(
+            badge(vec![apple.clone(), snapshot(remote.clone())], allowed)?,
+            if allowed { 8 | 32 } else { 8 }
+        );
+    }
+
+    for item in [&mut remote, &mut image] {
+        item.immich_stack = ImmichStackState::Stacked;
+        item.immich_stack_membership = Some(ImmichStackMembership {
+            id: "stack".into(),
+            primary_asset_id: "2".into(),
+            asset_count: 2,
+        });
+    }
+    let mut stack = snapshot(remote);
+    stack.assets.push(image);
+    assert_eq!(badge(vec![stack], true)?, 8 | 32);
+    Ok(())
+}

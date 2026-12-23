@@ -75,6 +75,9 @@ extension LibraryModel {
                 async let counts = reader.selectionSummary()
                 async let targets = reader.transferTargets()
                 let summary = try await reader.librarySummary()
+                #if os(macOS)
+                    LocalTelemetry.shared?.gauge(.pending, summary.pendingAppleCount)
+                #endif
                 try Task.checkCancellation()
                 let lostAccess = libraryInfo.map {
                     $0.appleAccess != .unavailable && $0.appleAccess != summary.appleAccess

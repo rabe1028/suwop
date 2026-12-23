@@ -141,6 +141,10 @@ impl Revisions {
             Event::ResolveEditPaste { key, .. } => {
                 s.pending_edit_pastes = c.read(|tx| self.one(tx, &serde_json::to_string(key)?))?;
             }
+            Event::TrashBoth { id, .. } => {
+                s.pending_trash = c.read(|tx| self.one(tx, id))?;
+                s.pending_apple_trash = c.read(|tx| self.one(tx, id))?;
+            }
             Event::ChangeTrash { id, .. } | Event::ResolveTrash { id } => {
                 s.pending_trash = c.read(|tx| self.one(tx, id))?;
             }

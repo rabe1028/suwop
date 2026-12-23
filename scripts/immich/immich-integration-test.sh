@@ -27,9 +27,10 @@ export IMMICH_TEST_PROJECT="${IMMICH_TEST_PROJECT:-suwop-rust-test}"
 COMPOSE=(docker compose -p "$IMMICH_TEST_PROJECT" -f "$ROOT/docker/immich-test/docker-compose.yml")
 export IMMICH_VERSION="${IMMICH_VERSION:-v3.2.4}"
 case "$IMMICH_VERSION" in
+  v2.7.5) IMMICH_DIGEST=sha256:c15bff75068effb03f4355997d03dc7e0fc58720c2b54ad6f7f10d1bc57efaa5 ;;
   v3.2.4) IMMICH_DIGEST=sha256:d317916b28090c33eb36b308464ea391f8b7df1d850fcfea227a39ec879718c2 ;;
   v3.3.3) IMMICH_DIGEST=sha256:bae7664ff3aa4c2c1fcbdcdd86b40b105643c5f861f3e6a770fc760089f25862 ;;
-  *) printf 'Integration acceptance supports explicit v3.2.4 or v3.3.3 only\n' >&2; exit 1 ;;
+  *) printf 'Integration acceptance supports explicit v2.7.5, v3.2.4 or v3.3.3 only\n' >&2; exit 1 ;;
 esac
 export IMMICH_DIGEST
 export IMMICH_TEST_PORT="${IMMICH_TEST_PORT:-2289}"
@@ -107,7 +108,7 @@ from urllib.request import urlopen
 with urlopen(os.environ["SUWOP_IMMICH_URL"] + "/api/server/version", timeout=15) as reply:
     actual = json.load(reply)
 expected = [int(part) for part in os.environ["IMMICH_VERSION"][1:].split(".")]
-if any(type(actual.get(field)) is not int for field in ("major", "minor", "patch")) or [actual.get(field) for field in ("major", "minor", "patch")] != expected or "prerelease" not in actual or actual["prerelease"] is not None:
+if any(type(actual.get(field)) is not int for field in ("major", "minor", "patch")) or [actual.get(field) for field in ("major", "minor", "patch")] != expected or ("prerelease" not in actual and expected != [2, 7, 5]) or actual.get("prerelease") is not None:
     raise SystemExit("Actual server must match the selected stable acceptance release")
 evidence = Path(os.environ["SUWOP_NATIVE_LIVE_EVIDENCE_DIR"])
 evidence.mkdir(parents=True, exist_ok=True)
@@ -133,6 +134,11 @@ run_cases() {
     cargo test --locked -p suwop-core --test immich_live -- "$@"
   fi
 }
+if [[ "$IMMICH_VERSION" == v2.7.5 ]]; then
+  # Isolate the legacy trash contract from the 3.x write matrix.
+  run_cases "${TEST_ARGS[@]}" --exact real_immich_upload_gps_list_download_stack_sidecar_and_trash
+  exit
+fi
 worker_stage inventory
 run_cases "${TEST_ARGS[@]}" --list > "$SUWOP_NATIVE_LIVE_EVIDENCE_DIR/applicable-tests.txt"
 uv run --no-project python - <<'LIST'
