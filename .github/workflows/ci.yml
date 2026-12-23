@@ -920,6 +920,8 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      pages-artifact-id: ${{ steps.retain-pages.outputs.artifact-id }}
     permissions:
       actions: read
       contents: read
@@ -987,7 +989,7 @@ jobs:
         if: needs.flow-base-plan.outputs.app-changed == 'true'
         run: |
           uv run --no-project python -B -m scripts.vrt.flowreview_ci review \
-            "$RUNNER_TEMP/flowreview" "$FLOW_TRACES"
+            "$RUNNER_TEMP/flowreview" "$FLOW_TRACES" "$RUNNER_TEMP/flow-review-pages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
         with:
@@ -997,6 +999,57 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: retain-pages
+        if: ${{ !cancelled() }}
+        with:
+          name: flow-review-pages
+          path: ${{ runner.temp }}/flow-review-pages
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+
+  # Not a checkout: this is the only job allowed to write pull requests, so it runs no repository code.
+  flow-review-publish:
+    name: Flow review publish
+    needs: [flow-review]
+    if: ${{ !cancelled() && needs.flow-review.outputs.pages-artifact-id != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.flow-review.outputs.pages-artifact-id }}
+          path: ${{ runner.temp }}/flow-review-pages
+      - name: Install the PR artifact extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh extension install github/gh-pr-artifact --pin v0.5.1
+      - name: Publish the Flow review pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          for page in "$RUNNER_TEMP/flow-review-pages"/*.html; do
+            profile="$(basename "$page" .html)"
+            if gh pr-artifact publish "$PR" -R "$REPO" "${page}#Flow review ${profile}" \
+              --commit "$HEAD_SHA"; then
+              printf -- '- [Flow review %s](https://github.com/%s/pull/%s/artifacts)\n' \
+                "$profile" "$REPO" "$PR" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Could not publish the Flow review page for $profile."
+              status=1
+            fi
+          done
+          exit "$status"
 
   # Report a final result even when an upstream suite skips, cancels or fails.
   ios-vrt-gate:

@@ -19,7 +19,7 @@ fn load(dir: &str) -> Result<Spec, String> {
 pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> {
     let (flows, args) = args.split_first().ok_or("missing flow directory")?;
     let specific: &[&str] = if command == "review" {
-        &["--out", "--base-flows", "--captions"]
+        &["--out", "--base-flows", "--captions", "--pages"]
     } else {
         &["--cache", "--agent", "--agent-meta"]
     };
@@ -61,7 +61,12 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
         .transpose()?;
     let reviews = compare_profiles(&spec, &base, &head, base_flows.as_ref())?;
     if command == "review" {
-        write_page(&reviews, target, options.get("--captions").map(Path::new))
+        write_page(
+            &reviews,
+            target,
+            options.get("--captions").map(Path::new),
+            options.get("--pages").map(Path::new),
+        )
     } else {
         let (agent, default_meta) = match options.get("--agent") {
             Some(agent) => (*agent, None),

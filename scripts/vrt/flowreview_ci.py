@@ -232,7 +232,7 @@ def flow_profiles(cwd=None):
     return flowreview_output("profiles", FLOWS, cwd=cwd).decode().splitlines()
 
 
-def review_traces(artifact, captured):
+def review_traces(artifact, captured, pages):
     pairs, missing = review_pairs(flow_profiles(), artifact, captured)
     if missing:
         print(
@@ -247,7 +247,17 @@ def review_traces(artifact, captured):
     ):
         pairs.extend(("--base-flows", base_flows))
     subprocess.run(  # noqa: S603
-        [*FLOWREVIEW, "review", FLOWS, *pairs, "--out", str(artifact / "review")], check=True
+        [
+            *FLOWREVIEW,
+            "review",
+            FLOWS,
+            *pairs,
+            "--out",
+            str(artifact / "review"),
+            "--pages",
+            str(pages),
+        ],
+        check=True,
     )
 
 
@@ -278,6 +288,7 @@ def main():
     review = subparsers.add_parser("review")
     review.add_argument("artifact", type=Path)
     review.add_argument("captured", type=Path)
+    review.add_argument("pages", type=Path)
     verified = subparsers.add_parser("verify-head")
     verified.add_argument("jobs", type=Path)
     for command in ("report-head", "verify-settled"):
@@ -314,7 +325,7 @@ def execute(args, suite, counts):
         return
 
     if args.command == "review":
-        review_traces(args.artifact, args.captured)
+        review_traces(args.artifact, args.captured, args.pages)
         return
 
     if args.command != "key" and counts is None:

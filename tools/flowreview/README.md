@@ -52,6 +52,7 @@ Run these Bash commands from the suwop checkout that holds the change, with the 
 - `CONTEXT=<id>` captures one context.
 - Set `SUWOP_SIMULATOR_PRODUCTS=DerivedData/SimulatorProducts/current` after `make simulator-products` to capture head without rebuilding. Keep trace output outside the checkout or under an ignored directory so it doesn't change the product identity between profiles. Base captures still build from source with head's UI tests and runner.
 - In the review page, choose a profile in the header to compare the same screen or transition at another text size, or with the app launched in another language and region.
+- `--pages <dir>` also writes one self-contained `<profile>.html` page per profile. CI publishes those pages to GitHub Pull Request Artifacts so reviewers open the comparison inside the pull request. Viewers must enable Feature preview > Pull Request Artifacts. The full-resolution `flow-review` Actions artifact stays.
 - `flowreview caption VRT/Flows --base … --head … --cache <dir>` accepts the same repeated trace arguments as review and asks a local ACP agent to describe screens whose pairs changed. Pass the cache directory to `review` as `--captions <dir>`.
 
 Ordinary app PRs verify one Japanese standard-size plan. Add `[ci-full]` to the PR body before the next push to run every profile, or `[flow-compare]` on a same-repository app PR to request the full suite and a `flow-review` comparison artifact. See [Apple CI selection](../../docs/ci-efficiency.md#choosing-the-apple-checks).

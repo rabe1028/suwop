@@ -1,8 +1,9 @@
 use super::support::{Flows, profiles_with_tolerance};
 use flowreview::review::layout::layout;
-use flowreview::review::{Change, Review, Status, compare, tree_diff};
+use flowreview::review::{Change, Review, Status, compare, half_size_jpeg, tree_diff};
 use flowreview::trace::Tree;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -1875,4 +1876,143 @@ fn failed_checks_survive_identical_screenshots_and_profiles_must_match() {
             .to_string()
             .contains("captured from other flows and must be captured again")
     );
+}
+
+fn json_block(html: &str, id: &str) -> Value {
+    let payload = html
+        .split_once(&format!("<script type=\"application/json\" id=\"{id}\">"))
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    serde_json::from_str(payload).unwrap()
+}
+
+fn jpeg_dimensions(jpeg: &[u8]) -> (u16, u16) {
+    let mut offset = 2;
+    loop {
+        assert_eq!(jpeg[offset], 0xFF);
+        if jpeg[offset + 1] == 0xC0 {
+            return (
+                u16::from_be_bytes([jpeg[offset + 7], jpeg[offset + 8]]),
+                u16::from_be_bytes([jpeg[offset + 5], jpeg[offset + 6]]),
+            );
+        }
+        let length = usize::from(u16::from_be_bytes([jpeg[offset + 2], jpeg[offset + 3]]));
+        offset += 2 + length;
+    }
+}
+
+#[test]
+fn half_size_jpeg_halves_odd_dimensions_and_keeps_one_pixel_images() {
+    let odd = half_size_jpeg(&rgb((3, 5), &[0; 45])).unwrap();
+    assert_eq!(jpeg_dimensions(&odd), (2, 3));
+    let even = half_size_jpeg(&rgb((4, 2), &[0; 24])).unwrap();
+    assert_eq!(jpeg_dimensions(&even), (2, 1));
+    let single = half_size_jpeg(&rgb((1, 1), &[1, 2, 3])).unwrap();
+    assert_eq!(jpeg_dimensions(&single), (1, 1));
+}
+
+#[test]
+fn base64_encodes_known_vectors_with_every_padding() {
+    let vectors: [(&[u8], &str); 7] = [
+        (b"", ""),
+        (b"f", "Zg=="),
+        (b"fo", "Zm8="),
+        (b"foo", "Zm9v"),
+        (b"foob", "Zm9vYg=="),
+        (b"fooba", "Zm9vYmE="),
+        (b"foobar", "Zm9vYmFy"),
+    ];
+    for (input, encoded) in vectors {
+        assert_eq!(flowreview::base64::encode(input), encoded);
+    }
+}
+
+#[test]
+fn viewer_source_cannot_close_its_script_tag() {
+    let source =
+        fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/viewer/review.js")).unwrap();
+    assert!(!source.contains("</script"));
+}
+
+#[test]
+fn review_without_pages_keeps_the_out_page_inline() {
+    let f = profile_traces();
+    cli(&f, REVIEW_ARGS);
+    let html = fs::read_to_string(f.file("out/index.html")).unwrap();
+    assert!(html.contains("<script>"));
+    assert!(!html.contains("id=\"images\""));
+    assert!(!f.file("pages").exists());
+}
+
+#[test]
+fn review_pages_write_one_self_contained_page_per_profile() {
+    let f = profile_traces();
+    for (dir, photo) in [("base", 100), ("head", 102), ("old", 100), ("new", 101)] {
+        let dir = f.file(dir);
+        fs::write(dir.join("home.png"), rgb((1, 1), &[0, 0, 0])).unwrap();
+        fs::write(dir.join("photo.png"), rgb((1, 1), &[photo, 0, 0])).unwrap();
+    }
+    let mut args = vec![
+        "review", ".", "--base", "base", "--base", "old", "--head", "head", "--head", "new",
+        "--out", "out",
+    ];
+    args.extend(["--pages", "pages"]);
+    cli(&f, &args);
+    for id in ["phone", "mac"] {
+        let html = fs::read_to_string(f.file(&format!("pages/{id}.html"))).unwrap();
+        let data = json_block(&html, "data");
+        assert_eq!(data["profiles"].as_array().unwrap().len(), 1);
+        assert_eq!(data["profiles"][0]["id"], id);
+        let images = json_block(&html, "images");
+        let images = images.as_object().unwrap();
+        let mut keys = BTreeSet::new();
+        for side in ["base", "head"] {
+            for url in data["profiles"][0][side]["shots"]
+                .as_object()
+                .unwrap()
+                .values()
+            {
+                keys.insert(url.as_str().unwrap());
+            }
+        }
+        assert_eq!(images.len(), keys.len());
+        for (key, value) in images {
+            assert!(keys.contains(key.as_str()));
+            assert!(
+                value
+                    .as_str()
+                    .unwrap()
+                    .starts_with("data:image/jpeg;base64,")
+            );
+        }
+        assert_eq!(html.matches("data:image/jpeg;base64,").count(), keys.len());
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("id=\"viewer\""));
+        assert!(html.contains("onerror="));
+        assert!(!html.contains("src=\"shots/"));
+    }
+}
+
+#[test]
+fn review_pages_escape_hostile_labels() {
+    let f = flows();
+    let paths = [path(&[step("Open", "photo", &arrival("photo"))])];
+    let hostile = "</script><img src=x onerror='alert(1)'>&";
+    trace(&f, &f.file("base"), "Original", &paths);
+    trace(&f, &f.file("head"), hostile, &paths);
+    for side in ["base", "head"] {
+        let dir = f.file(side);
+        fs::write(dir.join("home.png"), rgb((1, 1), &[0, 0, 0])).unwrap();
+        fs::write(dir.join("photo.png"), rgb((1, 1), &[1, 2, 3])).unwrap();
+    }
+    let mut args = REVIEW_ARGS.to_vec();
+    args.extend(["--pages", "pages"]);
+    cli(&f, &args);
+    let html = fs::read_to_string(f.file("pages/phone.html")).unwrap();
+    assert!(!html.contains("</script><img"));
+    assert!(!html.contains("<img src=x"));
+    assert!(html.contains("\\u003c/script\\u003e"));
 }

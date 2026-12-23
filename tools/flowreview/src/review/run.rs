@@ -51,15 +51,15 @@ const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
 const SAMPLE_CHUNKS: [&[u8; 4]; 5] = [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"];
 
 #[derive(PartialEq, Eq)]
-struct PngHeader {
-    width: u32,
-    height: u32,
-    depth: u8,
-    color: u8,
+pub(super) struct PngHeader {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) depth: u8,
+    pub(super) color: u8,
 }
 
-struct SamplePng {
-    header: PngHeader,
+pub(super) struct SamplePng {
+    pub(super) header: PngHeader,
     bytes: Vec<u8>,
 }
 
@@ -71,7 +71,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
-fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
+pub(super) fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
     let mut rest = bytes.strip_prefix(&PNG_SIGNATURE).ok_or("not a PNG")?;
     let mut kept = PNG_SIGNATURE.to_vec();
     let mut header = None;
@@ -123,7 +123,7 @@ fn sample_png(bytes: &[u8]) -> Result<SamplePng, PngDecodeErrors> {
     })
 }
 
-fn decode_samples(png: &SamplePng) -> Result<Vec<u8>, PngDecodeErrors> {
+pub(super) fn decode_samples(png: &SamplePng) -> Result<Vec<u8>, PngDecodeErrors> {
     // Not png_set_add_alpha_channel: in zune-png 0.5.2 it overwrites the alpha that tRNS sets for RGB and gray.
     let options = DecoderOptions::default()
         .png_set_confirm_crc(true)

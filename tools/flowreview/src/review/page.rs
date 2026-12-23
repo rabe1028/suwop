@@ -1,6 +1,8 @@
 use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
+use super::thumbnail;
 use super::{Review, Run, Status};
+use crate::base64;
 use crate::caption::publish;
 use crate::model::ContextId;
 use serde::Serialize;
@@ -154,10 +156,82 @@ fn profile_data(
     }))
 }
 
+fn escape(value: &Value) -> Result<String, serde_json::Error> {
+    Ok(serde_json::to_string(value)?
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e"))
+}
+
+fn embedded_images(review: &Review) -> std::io::Result<BTreeMap<String, String>> {
+    let mut images = BTreeMap::new();
+    for (run, base) in [(&review.base, true), (&review.head, false)] {
+        let items = review
+            .states
+            .iter()
+            .map(|state| &state.difference)
+            .chain(review.transitions.iter().map(|edge| &edge.difference));
+        for index in items.filter_map(|difference| {
+            if base {
+                difference.base
+            } else {
+                difference.head
+            }
+        }) {
+            if let Some(capture) = &run.checks[index].capture {
+                let key = format!("shots/{}.png", capture.digest);
+                if images.contains_key(&key) {
+                    continue;
+                }
+                let jpeg = thumbnail::half_size_jpeg(&capture.png()?)?;
+                images.insert(
+                    key,
+                    format!("data:image/jpeg;base64,{}", base64::encode(&jpeg)),
+                );
+            }
+        }
+    }
+    Ok(images)
+}
+
+fn render(
+    data: &Value,
+    images: Option<&BTreeMap<String, String>>,
+) -> Result<String, Box<dyn Error>> {
+    let (images_block, viewer_block) = match images {
+        None => (
+            String::new(),
+            format!(
+                "<script>{}</script>",
+                include_str!("../../viewer/review.js")
+            ),
+        ),
+        Some(images) => (
+            format!(
+                "<script type=\"application/json\" id=\"images\">{}</script>",
+                escape(&serde_json::to_value(images)?)?
+            ),
+            format!(
+                "<script type=\"text/plain\" id=\"viewer\">{}</script>\n<img hidden alt=\"\" src=\"data:,\" onerror=\"var s=document.createElement('script');s.textContent=document.getElementById('viewer').textContent;document.body.appendChild(s)\">",
+                include_str!("../../viewer/review.js")
+            ),
+        ),
+    };
+    Ok(include_str!("../../viewer/index.html")
+        .replace(
+            "{{FLOWREVIEW_STYLE}}",
+            include_str!("../../viewer/style.css"),
+        )
+        .replace("{{FLOWREVIEW_IMAGES}}", &images_block)
+        .replace("{{FLOWREVIEW_VIEWER}}", &viewer_block)
+        .replace("{{FLOWREVIEW_DATA}}", &escape(data)?))
+}
+
 pub fn write_page(
     reviews: &[Review],
     out: &Path,
     cache: Option<&Path>,
+    pages: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
     let mut copied = BTreeSet::new();
     let profiles = reviews
@@ -165,20 +239,22 @@ pub fn write_page(
         .map(|review| profile_data(review, out, cache, &mut copied))
         .collect::<Result<Vec<_>, _>>()?;
     let data = json!({ "profiles": profiles });
-    let safe_json = serde_json::to_string(&data)?
-        .replace('&', "\\u0026")
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e");
-    let html = include_str!("../../viewer/index.html")
-        .replace(
-            "{{FLOWREVIEW_STYLE}}",
-            include_str!("../../viewer/style.css"),
-        )
-        .replace(
-            "{{FLOWREVIEW_SCRIPT}}",
-            include_str!("../../viewer/review.js"),
-        )
-        .replace("{{FLOWREVIEW_DATA}}", &safe_json);
-    publish(out, &out.join("index.html"), html.as_bytes())?;
+    publish(
+        out,
+        &out.join("index.html"),
+        render(&data, None)?.as_bytes(),
+    )?;
+    if let Some(pages) = pages {
+        for (review, profile) in reviews.iter().zip(&profiles) {
+            let images = embedded_images(review)?;
+            let data = json!({ "profiles": [profile] });
+            let html = render(&data, Some(&images))?;
+            publish(
+                pages,
+                &pages.join(format!("{}.html", review.head.profile.id)),
+                html.as_bytes(),
+            )?;
+        }
+    }
     Ok(())
 }

@@ -3,11 +3,13 @@ mod diff;
 pub mod layout;
 mod page;
 mod run;
+mod thumbnail;
 
 pub use captions::{DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed};
 pub use diff::{Change, tree_diff};
 pub use page::write_page;
 pub use run::{Check, Run};
+pub use thumbnail::half_size_jpeg;
 
 use crate::classify::Classification;
 use crate::model::{ContextId, EdgeKey, EntryRoute, ProfileId, Spec, StateRef};
