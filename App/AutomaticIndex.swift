@@ -28,13 +28,19 @@ import SwiftUI
             schedule(library)
         }
 
+        private func hintStatus(_ progress: HintProgress) -> String {
+            let phase = progress.finished ? "指紋の確認完了" : "指紋の確認中"
+            let summary = "\(phase)・候補 \(progress.matched) / \(progress.visited) 件"
+            return progress.deferred > 0 ? "\(summary)・原本取得を保留 \(progress.deferred) 件" : summary
+        }
+
         private func hintStep(_ library: LibraryModel, url: URL) async throws -> Duration {
             guard let scope = hintScope, library.libraryInfo?.hintProgress?.scope == scope else {
                 status = "接続先の変更により指紋の確認を休止中"
                 return .seconds(30)
             }
             if let finished {
-                status = "指紋の確認完了・候補 \(finished.matched) / \(finished.visited) 件"
+                status = hintStatus(finished)
                 return .seconds(300)
             }
             guard let shell = library.shell, let runtime = library.runtime, library.canStartWork, !library.isBusy else {
@@ -74,6 +80,7 @@ import SwiftUI
                 return .seconds(30)
             }
             try Task.checkCancellation()
+            LocalTelemetry.shared?.gauge(.hintDeferred, progress.deferred)
             LocalTelemetry.shared?.gauge(.visited, progress.visited)
             LocalTelemetry.shared?.gauge(.candidates, progress.matched)
             guard after.catalogSeq != before.catalogSeq else {
@@ -81,9 +88,8 @@ import SwiftUI
                 status = "指紋の確認を一時休止中（ライブラリ・接続・空き容量を確認してください）"
                 return .seconds(60)
             }
-            status = "指紋の確認中・候補 \(progress.matched) / \(progress.visited) 件"
+            status = hintStatus(progress)
             if progress.finished {
-                status = "指紋の確認完了・候補 \(progress.matched) / \(progress.visited) 件"
                 LocalTelemetry.shared?.log(.finished)
                 finished = progress
                 library.publish(after)

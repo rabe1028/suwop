@@ -199,3 +199,65 @@ fn no_download_for_split_stack_or_ambiguous_or_limited_sources() {
         assert!(core.process_event(tick()).is_empty());
     }
 }
+
+#[test]
+fn an_unavailable_original_never_confirms_a_pair_and_is_revisited_next_pass() -> Test {
+    for status in [404, 410, 500] {
+        let model = fixture(true);
+        let key = model.state.snapshots[0].assets[0].key.clone();
+        let core = TestCore::catalog_only(model);
+        let raw = answer(&core, core.process_event(tick()), jpeg())?;
+        answer(&core, raw, json!({"status":status}))?;
+        assert!(!hint(&core, &key)?);
+        assert!(core.process_event(tick()).is_empty(), "finish the pass");
+        assert_eq!(core.process_event(tick()).len(), 1, "revisit deferred");
+    }
+    Ok(())
+}
+
+#[test]
+fn transient_or_authorization_failure_never_advances_hint_cursor() -> Test {
+    for status in [200, 401, 403, 429, 502, 503, 504] {
+        let core = TestCore::catalog_only(fixture(false));
+        answer(&core, core.process_event(tick()), json!({"status":status}))?;
+        assert_eq!(core.process_event(tick()).len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_rejections_stop_at_the_same_position_even_after_restart() -> Test {
+    let mut model = fixture(false);
+    for i in 2..=3 {
+        for snapshot in &mut model.state.snapshots {
+            let mut a = snapshot.assets[0].clone();
+            a.key.asset_id = format!("00000000-0000-4000-8000-{i:012}");
+            if a.key.provider == Provider::Immich {
+                a.resources[0].id.clone_from(&a.key.asset_id);
+            }
+            a.resources[0].name = format!("unique-{i}.jpg");
+            snapshot.assets.push(a);
+        }
+    }
+    let snapshots = model.state.snapshots.clone();
+    let core = TestCore::catalog_only(model);
+    for _ in 0..2 {
+        answer(&core, core.process_event(tick()), json!({"status":500}))?;
+    }
+    let mut fresh = TestLibrary::with_catalog(core.catalog.clone());
+    fresh.ready = true;
+    fresh.session = Some(test_session("server"));
+    for s in &snapshots {
+        fresh.access.grant(s);
+    }
+    let resumed = TestCore::resume(TestApp, fresh);
+    answer(
+        &resumed,
+        resumed.process_event(tick()),
+        json!({"status":500}),
+    )?;
+    answer(&resumed, resumed.process_event(tick()), jpeg())?;
+    assert!(resumed.process_event(tick()).is_empty());
+    assert_eq!(resumed.process_event(tick()).len(), 1);
+    Ok(())
+}

@@ -20,6 +20,10 @@ pub struct HintProgress {
     pub after: i64,
     pub visited: u32,
     pub matched: u32,
+    #[serde(default)]
+    pub deferred: u32,
+    #[serde(default)]
+    pub consecutive_failures: u32,
     pub finished: bool,
 }
 
@@ -215,6 +219,14 @@ fn next(
     Ok(None)
 }
 
+// A server rejection contains no data from which a hint could be issued.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Reply {
+    Rejected { status: u16 },
+    Observed(Observation),
+}
+
 #[derive(Deserialize)]
 struct Observation {
     apple: String,
@@ -269,6 +281,8 @@ pub(super) fn start(model: &mut Model, expected_scope: &str) -> Command<Effect, 
     let revision = super::ordinary_revision(Some(&session.scope), snapshot.generations[0]);
     Command::new(move |ctx| async move {
         let mut matched = true;
+        let mut downloaded = false;
+        let mut deferred = false;
         for part in &plan.parts {
             session.ordinary_content_context = Some(OrdinaryContentAuthorization {
                 source_keys: vec![plan.key.clone(), part.remote.clone()],
@@ -290,13 +304,37 @@ pub(super) fn start(model: &mut Model, expected_scope: &str) -> Command<Effect, 
                 bytes: part.bytes,
                 request: Box::new(request),
             };
-            let Ok(reply) = io::<Option<Observation>>(&ctx, op).await else {
+            let Ok(reply) = io::<Option<Reply>>(&ctx, op).await else {
                 return;
             };
-            if !reply.is_some_and(|r| r.matches(part)) {
-                matched = false;
-                break;
+            match reply {
+                Some(Reply::Rejected {
+                    status: 404 | 410 | 500,
+                }) if result.progress.consecutive_failures < 2 => {
+                    // One broken original must not block the rest of this pass.
+                    // Stop at the third consecutive rejection in case the server
+                    // itself is down. Never cache any part of a deferred group.
+                    deferred = true;
+                    matched = false;
+                    break;
+                }
+                Some(Reply::Rejected { .. }) => return,
+                Some(Reply::Observed(value)) => {
+                    downloaded = true;
+                    if value.matches(part) {
+                        continue;
+                    }
+                }
+                None => {}
             }
+            matched = false;
+            break;
+        }
+        if deferred {
+            result.progress.deferred += 1;
+            result.progress.consecutive_failures += 1;
+        } else if downloaded {
+            result.progress.consecutive_failures = 0;
         }
         if matched && let (Ok(k), Ok(v)) = (cache(&result.scope, &plan.key), digest(&plan)) {
             result.observation = Some((k, v));

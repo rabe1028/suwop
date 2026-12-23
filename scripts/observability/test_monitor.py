@@ -24,6 +24,20 @@ class WatchdogTests(unittest.TestCase):
         self.assertFalse(monitor.evaluate(state, 2, metrics(960), 960)["alerts"])
         self.assertFalse(monitor.evaluate(state, None, None, 960)["alerts"])
 
+    def test_short_retries_between_ticks_are_monitored_until_progress_or_stop(self):
+        state = {}
+        for now in range(0, 961, 30):
+            # Each request and cleanup finishes between the 30-second ticks.
+            sample = metrics(now, active=0, hintAttempts=now // 60 + 1, hintSteps=7)
+            state = monitor.evaluate(state, 1, sample, now)
+        self.assertIn("matching_stalled", state["alerts"])
+        moved = metrics(990, active=0, hintAttempts=18, hintSteps=8)
+        self.assertNotIn("matching_stalled", monitor.evaluate(state, 1, moved, 990)["alerts"])
+        for now in range(990, 1141, 30):
+            sample = metrics(now, active=0, hintAttempts=17, hintSteps=7)
+            state = monitor.evaluate(state, 1, sample, now)
+        self.assertNotIn("matching_stalled", state["alerts"])
+
     def test_disconnect_preview_and_recovery(self):
         state = monitor.evaluate({}, 1, metrics(0), 0)
         self.assertEqual(monitor.evaluate(state, 1, None, 90)["alerts"], ["telemetry_missing"])

@@ -14,10 +14,12 @@
         }
 
         public enum Event: String, Sendable {
+            case downloadRejected
             case startup, selected, deselected, paused, finished, failed, cancelled, cleanupFailed, previewFailed
         }
 
         public enum Metric: String, Sendable {
+            case hintHTTPStatus, hintAttempts, hintDeferred
             case visited, candidates, pending, receivedBytes, hintSteps, active, previewRequests, previewFailures
             case dropped, exportFailures, cleanupFailures, cpuSeconds, peakRSSBytes, freeBytes, catalogBytes,
                  temporaryBytes
@@ -156,6 +158,7 @@
                 failed: false
             )
             if phase == .hint {
+                shared.add(.hintAttempts)
                 shared.add(.active)
             }
             var failed = false
