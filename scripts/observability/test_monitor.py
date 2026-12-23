@@ -66,6 +66,30 @@ class WatchdogTests(unittest.TestCase):
             )
         )
 
+    def test_tick_uses_time_after_reading_a_concurrent_sample(self):
+        now = [2000.0]
+
+        def read_sample(*_):
+            now[0] += 0.08
+            return metrics(2000.059)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(monitor, "ROOT", Path(folder)),
+            patch.object(monitor.sys, "argv", ["monitor.py", "tick"]),
+            patch.object(monitor.time, "time", side_effect=lambda: now[0]),
+            patch.object(monitor, "process", return_value=(10, 20)),
+            patch.object(monitor, "latest", side_effect=read_sample),
+            patch.object(monitor, "capture", return_value="unexpected") as capture,
+        ):
+            path = Path(folder) / "status.json"
+            monitor.save(path, {"pid": 10, "started": 1800, "checked": 1970})
+            monitor.main()
+            state = json.loads(path.read_text())
+            self.assertEqual(state["alerts"], [])
+            self.assertEqual(state["metrics"]["at"], 2000.059)
+            capture.assert_not_called()
+
     def test_throttled_capture(self):
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -77,8 +101,11 @@ class WatchdogTests(unittest.TestCase):
             for now in [2000, 2030, 2060]:
                 sample = metrics(now)
                 sample["freeBytes"] = 28 * monitor.GIB
-                with patch.object(monitor, "latest", return_value=sample):
-                    monitor.update(root, state, now)
+                with (
+                    patch.object(monitor, "latest", return_value=sample),
+                    patch.object(monitor.time, "time", return_value=now),
+                ):
+                    monitor.update(root, state)
                 state = json.loads((root / "status.json").read_text())
             self.assertEqual(capture.call_count, 1)
             self.assertEqual(

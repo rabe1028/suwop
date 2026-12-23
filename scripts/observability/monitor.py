@@ -194,9 +194,12 @@ def capture(root, pid, now, alerts):
     return path.name
 
 
-def update(root, previous, now):
+def update(root, previous):
     pid, rss = process()
     metrics = latest(root / "metrics.jsonl", pid) if pid else None
+    # A new sample can arrive during process lookup. Compare it against
+    # the time after the read so an in-flight export never looks future-dated.
+    now = time.time()
     state = evaluate(previous, pid, metrics, now)
     state["rssBytes"] = rss
     history = previous.get("events", [])
@@ -219,9 +222,8 @@ def main():
     os.umask(0o077)
     path = ROOT / "status.json"
     previous = json.loads(path.read_text()) if path.exists() else {}
-    now = time.time()
     if sys.argv[1:] == ["tick"]:
-        update(ROOT, previous, now)
+        update(ROOT, previous)
         return
     if sys.argv[1:] != ["status"]:
         sys.exit("Expected tick or status")
@@ -234,7 +236,7 @@ def main():
         if window[0][3] is not None and window[-1][3] is not None:
             previous["visitedDelta"] = window[-1][3] - window[0][3]
     previous["events"] = previous["events"][-5:]
-    previous["ageSeconds"] = int(now - previous["checked"])
+    previous["ageSeconds"] = int(time.time() - previous["checked"])
     print(json.dumps(previous, indent=2))
     if previous["ageSeconds"] > 100 or previous["alerts"]:
         sys.exit(1)
