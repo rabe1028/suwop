@@ -1,4 +1,5 @@
 pub mod acp;
+pub mod base64;
 pub mod caption;
 pub mod classify;
 pub mod cli;

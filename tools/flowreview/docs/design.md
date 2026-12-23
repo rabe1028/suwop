@@ -192,6 +192,8 @@ After a full head capture and merge on main, Linux's `Flow base save` downloads 
 
 The non-gating Linux `Flow review` job merges any newly captured base shards before verifying or pairing them. It saves the whole set under the pull request's base key only if every matrix profile passes `flowreview verify --settled`. Unsettled base traces still go into the review. The job runs `flowreview review` once when every profile has a base and head trace. It reads base's flows when they pass `flowreview check`, so states and transitions removed by the pull request show as removed. The `flow-review` artifact contains the page and paired traces for local captioning. When the app is unchanged it contains only the head traces, and the job summary says why. In both modes the summary names every matrix profile without a head trace. Fork pull requests get the head shards and merge alongside the iOS UI lanes.
 
+`flowreview review --pages <dir>` also writes one self-contained page per profile. A separate Linux job publishes each page to GitHub Pull Request Artifacts, so reviewers open the comparison inside the pull request without downloading the Actions artifact. Viewers must enable Feature preview > Pull Request Artifacts. The full-resolution `flow-review` Actions artifact stays. The page embeds each screenshot once as a half-size JPEG data URI, because a PR artifact body is capped at 16 MiB and carries no attachments. The viewer source sits in a `text/plain` script and a failing `<img>` event handler turns it into a real script, because GitHub does not run inline scripts but does run inline event handlers.
+
 ```
 trace/
 	trace.json

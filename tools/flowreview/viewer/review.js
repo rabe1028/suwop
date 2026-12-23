@@ -1,6 +1,8 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
 const { profiles } = JSON.parse(byId("data").textContent);
+const images = byId("images");
+const imageMap = images ? JSON.parse(images.textContent) : {};
 let data = profiles[0];
 const names = {
   same: "Same",
@@ -245,7 +247,7 @@ function section(panel, title) {
 }
 function image(url, label) {
   const img = el("img");
-  img.src = url;
+  img.src = imageMap[url] || url;
   img.alt = label + " screenshot";
   return img;
 }

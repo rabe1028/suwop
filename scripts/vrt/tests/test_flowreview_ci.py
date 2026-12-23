@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ from scripts.vrt.flowreview_ci import (
     plan_base,
     prepare_plans,
     review_pairs,
+    review_traces,
     shard_counts,
     shard_matrix,
     use_plan,
@@ -32,6 +34,11 @@ COUNTS = ROOT / "VRT/flow-shards.json"
 def job(name):
     _, _, body = WORKFLOW.read_text().partition(f"\n  {name}:\n")
     return re.split(r"(?m)^  [\w-]+:$", body, maxsplit=1)[0]
+
+
+def jobs():
+    text = WORKFLOW.read_text().partition("\njobs:\n")[2]
+    return dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|\Z)", text))
 
 
 class FlowReviewWorkflowTest(TestCase):
@@ -262,10 +269,93 @@ class FlowReviewWorkflowTest(TestCase):
             retention("flow-base-plan", "name: flow-base-restored\n"),
             retention("flow-base", "name: flow-base-capture-"),
             retention("flow-review", "name: flow-review\n"),
+            retention("flow-review", "name: flow-review-pages\n"),
         }
         self.assertEqual(len(review_inputs), 1)
         self.assertEqual(retention("flow-base-build", "id: retain-products\n"), *review_inputs)
         self.assertEqual(retention("ios-test-build", "id: retain-flow-plans\n"), *review_inputs)
+
+    def test_only_the_publish_job_may_write_pull_requests_and_runs_no_checkout(self):
+        writable = [name for name, body in jobs().items() if "pull-requests: write" in body]
+        self.assertEqual(writable, ["flow-review-publish"])
+        publish = jobs()["flow-review-publish"]
+        self.assertNotIn("actions/checkout", publish)
+        self.assertIn("actions: read", publish)
+
+    def test_publish_script_publishes_every_page_and_survives_one_failure(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        pages = root / "flow-review-pages"
+        pages.mkdir()
+        calls = root / "gh-calls"
+        summary = root / "summary"
+        binary = root / "bin"
+        binary.mkdir()
+        gh = binary / "gh"
+        gh.write_text(
+            "#!/bin/sh\n"
+            'printf \'%s\\n\' "$*" >> "$GH_CALLS"\n'
+            'case "$*" in\n'
+            '  api*) echo "$CURRENT_BASE" ;;\n'
+            "  *list*) echo '- [Flow review phone](https://example.test/artifacts/4)' ;;\n"
+            "  *broken.html*) exit 1 ;;\n"
+            "esac\n"
+        )
+        gh.chmod(0o755)
+
+        def publish(current_base="main"):
+            body = job("flow-review-publish")
+            script = re.search(r"(?ms)^        run: \|\n((?:          .+\n?)+)", body)[1]
+            env = {
+                **os.environ,
+                "PATH": f"{binary}:{os.environ['PATH']}",
+                "GH_CALLS": str(calls),
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "RUNNER_TEMP": str(root),
+                "PR": "7",
+                "REPO": "rabe1028/suwop",
+                "HEAD_SHA": "abc123",
+                "REVIEWED_BASE": "main",
+                "CURRENT_BASE": current_base,
+            }
+            return subprocess.run(  # noqa: S603
+                ["/bin/bash", "-c", dedent(script)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+
+        for name in ("phone", "mac"):
+            (pages / f"{name}.html").write_text("page")
+        result = publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        publishes = [call for call in calls.read_text().splitlines() if "publish" in call]
+        self.assertEqual(len(publishes), 2)
+        for profile in ("phone", "mac"):
+            call = next(call for call in publishes if f"#Flow review {profile}" in call)
+            self.assertIn("--commit abc123", call)
+        self.assertIn("(https://example.test/artifacts/4)", summary.read_text())
+        self.assertIn("list 7 -R rabe1028/suwop --commit abc123", calls.read_text())
+
+        calls.write_text("")
+        summary.write_text("")
+        for name in ("phone", "broken", "mac"):
+            (pages / f"{name}.html").write_text("page")
+        result = publish()
+        self.assertEqual(result.returncode, 1)
+        publishes = [call for call in calls.read_text().splitlines() if "publish" in call]
+        self.assertEqual(len(publishes), 3)
+        self.assertIn("::warning::", result.stdout)
+        self.assertIn("broken", result.stdout)
+        self.assertIn("(https://example.test/artifacts/4)", summary.read_text())
+
+        calls.write_text("")
+        result = publish(current_base="release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("now targets release", result.stdout)
+        self.assertNotIn("publish", calls.read_text())
 
     def test_review_survives_a_base_build_that_uploaded_no_shards(self):
         review = job("flow-review")
@@ -648,3 +738,30 @@ class FlowReviewBaseTest(TestCase):
             ],
         )
         self.assertTrue((artifact / "base/beta/trace.json").is_file())
+
+    def test_review_passes_the_pages_directory(self):
+        artifact = self.root / "artifact"
+        pages = self.root / "pages"
+        self.trace("artifact", "base", "alpha")
+        self.trace("artifact", "head", "alpha")
+        with (
+            patch("scripts.vrt.flowreview_ci.flow_profiles", return_value=["alpha"]),
+            patch("scripts.vrt.flowreview_ci.subprocess.run") as run,
+        ):
+            review_traces(artifact, self.root / "captured", pages)
+        run.assert_called_once_with(
+            [
+                *FLOWREVIEW,
+                "review",
+                FLOWS,
+                "--base",
+                str(artifact / "base/alpha"),
+                "--head",
+                str(artifact / "head/alpha"),
+                "--out",
+                str(artifact / "review"),
+                "--pages",
+                str(pages),
+            ],
+            check=True,
+        )

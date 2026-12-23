@@ -164,7 +164,7 @@ coverage in the PR body before opening the PR or pushing the next commit.
 | Request | Effect |
 | --- | --- |
 | `[ci-full]` | All three profiles, 47 paths and 196 arrivals |
-| `[flow-compare]` | Full suite and optional old-version comparison on a same-repository PR, up to five additional macOS jobs on a cache miss |
+| `[flow-compare]` | Full suite and optional old-version comparison on a same-repository PR, up to five additional macOS jobs on a cache miss. The comparison also publishes one self-contained page per profile to GitHub Pull Request Artifacts; viewers must enable Feature preview > Pull Request Artifacts |
 | Actions → CI → Run workflow | Full suite for the selected ref, useful before release and to refresh settled traces on main |
 
 Editing a PR description alone does not trigger a run. Only the full suite
