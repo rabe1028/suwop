@@ -187,20 +187,22 @@
         }
     }
 
-    private extension LocalTelemetry.Batch {
-        mutating func collect() {
+    extension LocalTelemetry.Batch {
+        mutating func collect(root: URL = LocalTelemetry.directory) {
             var usage = rusage()
             if getrusage(RUSAGE_SELF, &usage) == 0 {
                 values[.peakRSSBytes] = Double(usage.ru_maxrss)
                 values[.cpuSeconds] = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) +
                     Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
             }
-            let root = LocalTelemetry.directory
-            if let free = try? root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity {
-                values[.freeBytes] = Double(free)
-            }
+            // Foundation caches resourceValues on long-lived URLs, including
+            // a transfer's growing file. Query the filesystem on each tick.
+            let files = FileManager.default
+            let volume = try? files.attributesOfFileSystem(forPath: root.path)
+            values[.freeBytes] = (volume?[.systemFreeSize] as? NSNumber)?.doubleValue
             func size(_ url: URL) -> Double {
-                Double((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                let attributes = try? files.attributesOfItem(atPath: url.path)
+                return (attributes?[.size] as? NSNumber)?.doubleValue ?? 0
             }
             values[.catalogBytes] = size(root.appending(path: "catalog.sqlite3")) +
                 size(root.appending(path: "catalog.sqlite3-wal"))

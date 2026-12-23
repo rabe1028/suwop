@@ -47,6 +47,27 @@
             #expect(try LocalExporter.Signal.logs.encode(batch) == nil)
         }
 
+        @Test func diskGaugesIgnoreCachedResourceValues() throws {
+            let files = FileManager.default
+            var root = files.temporaryDirectory.appending(path: UUID().uuidString)
+            try files.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: root) }
+            root.setTemporaryResourceValue(1, forKey: .volumeAvailableCapacityKey)
+            let file = root.appending(path: "growing")
+            try Data([1]).write(to: file)
+            var batch = LocalTelemetry.Batch()
+            batch.staging = file
+            batch.collect(root: root)
+            #expect((batch.values[.freeBytes] ?? 0) > 1)
+            #expect(batch.values[.temporaryBytes] == 1)
+            try Data([1, 2, 3]).write(to: file)
+            batch.collect(root: root)
+            #expect(batch.values[.temporaryBytes] == 3)
+            try files.removeItem(at: file)
+            batch.collect(root: root)
+            #expect(batch.values[.temporaryBytes] == 0)
+        }
+
         @Test func disabledDiagnosticsPreserveResultsAndErrors() async throws {
             #expect(LocalTelemetry.shared == nil)
             let value = await LocalTelemetry.measure(.lookup) { 42 }
