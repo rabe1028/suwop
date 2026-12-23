@@ -64,7 +64,12 @@
                 try await self.authorizedHTTP(input.request, context: context, receivedAt: receipt)
             }
             LocalTelemetry.shared?.staging(url)
-            guard try response["status"].decode(Int.self) == 200 else { throw CancellationError() }
+            let status = try response["status"].decode(Int64.self)
+            LocalTelemetry.shared?.gauge(.hintHTTPStatus, status)
+            guard status == 200 else {
+                LocalTelemetry.shared?.log(.downloadRejected)
+                return .object(["status": .number(Double(status))])
+            }
             let hash = try await LocalTelemetry.measure(.checksum) { try await FileHashRequest.hintChecksum(url) }
             let remote = try await LocalTelemetry.measure(.fingerprint) { try await HintInput.read(url) }
             try Task.checkCancellation()

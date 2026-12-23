@@ -20,6 +20,9 @@ METRICS = {
     "candidates",
     "visited",
     "hintSteps",
+    "hintAttempts",
+    "hintDeferred",
+    "hintHTTPStatus",
     "pending",
     "receivedBytes",
     "freeBytes",
@@ -126,11 +129,19 @@ def evaluate(previous, pid, metrics, now):
             state["hotSince"] = previous.get("hotSince", before["at"])
             if metrics["at"] - state["hotSince"] >= 300:
                 alerts.append("high_cpu")
-        if metrics.get("active") and all(
+        # Fast failed requests may run entirely between ticks. Bridge the
+        # one-minute retry backoff, but do not alert on an idle worker.
+        retry = metrics.get("hintAttempts", 0) > before.get("hintAttempts", 0)
+        active = metrics.get("active") or retry
+        if active:
+            state["lastAttempt"] = metrics["at"]
+        elif metrics["at"] - previous.get("lastAttempt", -121) <= 120:
+            state["lastAttempt"] = previous["lastAttempt"]
+        if "lastAttempt" in state and all(
             metrics.get(k) == before.get(k) for k in ("hintSteps", "temporaryBytes")
         ):
             state["stuckSince"] = previous.get("stuckSince", before["at"])
-            if metrics["at"] - state["stuckSince"] >= 900:
+            if active and metrics["at"] - state["stuckSince"] >= 900:
                 alerts.append("matching_stalled")
         for key in ("exportFailures", "dropped", "cleanupFailures"):
             if metrics.get(key, 0) > before.get(key, 0):

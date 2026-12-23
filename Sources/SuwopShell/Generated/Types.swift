@@ -1487,12 +1487,16 @@ public struct HashResult: Codable, Sendable {
 
 public struct HintProgress: Codable, Sendable {
     public var after: Int64
+    public var consecutive_failures: Int64
+    public var deferred: Int64
     public var finished: Bool
     public var matched: Int64
     public var scope: String
     public var visited: Int64
-    public init(after: Int64, finished: Bool, matched: Int64, scope: String, visited: Int64) {
+    public init(after: Int64, consecutive_failures: Int64, deferred: Int64, finished: Bool, matched: Int64, scope: String, visited: Int64) {
         self.after = after
+        self.consecutive_failures = consecutive_failures
+        self.deferred = deferred
         self.finished = finished
         self.matched = matched
         self.scope = scope
