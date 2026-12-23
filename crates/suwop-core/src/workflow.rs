@@ -26,6 +26,7 @@ mod apple_scan;
 pub const APPLE_HISTORY_ENABLED: bool = cfg!(feature = "apple-history");
 mod apple_trash;
 mod apple_visibility;
+mod both_trash;
 mod collections;
 mod current_media;
 mod current_rendering;
@@ -589,8 +590,11 @@ impl Runtime<'_> {
             Event::Play { keys, id } => Box::pin(async move { self.play(&keys, &id).await }),
             Event::RefreshAlbums => Box::pin(async move { self.refresh_albums().await }),
             Event::RefreshTrash { now } => Box::pin(async move { self.refresh_trash(now).await }),
+            Event::TrashBoth { keys, id } => {
+                Box::pin(async move { self.trash_both(&keys, &id).await })
+            }
             Event::TrashApple { keys, id } => {
-                Box::pin(async move { self.trash_apple(&keys, &id).await })
+                Box::pin(async move { self.trash_apple(&keys, &id, None).await })
             }
             Event::ResolveAppleTrash { id } => {
                 Box::pin(async move { self.resolve_apple_trash(&id).await })

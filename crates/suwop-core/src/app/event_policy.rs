@@ -215,6 +215,7 @@ impl Event {
             Self::Copy { keys, .. }
             | Self::CopyTo { keys, .. }
             | Self::Duplicate { keys, .. }
+            | Self::TrashBoth { keys, .. }
             | Self::TrashApple { keys, .. }
             | Self::ChangeTrash { keys, .. }
             | Self::HideApple { keys, .. }

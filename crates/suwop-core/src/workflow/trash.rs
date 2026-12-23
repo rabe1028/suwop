@@ -40,6 +40,24 @@ impl Runtime<'_> {
         action: TrashAction,
         id: &str,
     ) -> Result<String, String> {
+        if self.trash_immich(keys, action, id, None).await?.is_none() {
+            return Ok("ゴミ箱の操作をキャンセルしました。".into());
+        }
+        Ok(match action {
+            TrashAction::Trash => format!("{} 件を Immich のゴミ箱に移しました。", keys.len()),
+            TrashAction::Restore => {
+                format!("{} 件を Immich のゴミ箱から復元しました。", keys.len())
+            }
+        })
+    }
+
+    pub(super) async fn trash_immich(
+        &mut self,
+        keys: &[AssetKey],
+        action: TrashAction,
+        id: &str,
+        apple: Option<&[crate::domain::StoredAsset]>,
+    ) -> Result<Option<(TrashOperation, Vec<crate::domain::StoredAsset>)>, String> {
         valid_id(id)?;
         if self
             .records
@@ -65,6 +83,11 @@ impl Runtime<'_> {
             self.ctx,
             ShellOperation::ConfirmTrash {
                 prompt: TrashPrompt {
+                    apple_keys: apple
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|asset| asset.key.clone())
+                        .collect(),
                     action,
                     address: session.endpoint.clone(),
                     names: assets
@@ -77,8 +100,13 @@ impl Runtime<'_> {
         )
         .await?;
         if !confirmed {
-            return Ok("ゴミ箱の操作をキャンセルしました。".into());
+            return Ok(None);
         }
+        let verified = if let Some(expected) = apple {
+            self.verify_both_originals(expected, id).await?
+        } else {
+            Vec::new()
+        };
         if action == TrashAction::Trash && Some(session.trash_retention(self.ctx).await?) != days {
             return Err("ゴミ箱の保持設定が変わりました。操作を開始しません。".into());
         }
@@ -91,6 +119,9 @@ impl Runtime<'_> {
             {
                 return Err("確認中に写真が変更されました。一覧を更新してください。".into());
             }
+        }
+        if let Some(expected) = apple {
+            self.validate_both_before_submit(expected, keys).await?;
         }
         let operation = TrashOperation {
             id: id.into(),
@@ -113,12 +144,7 @@ impl Runtime<'_> {
         }
         let fresh = self.verify_trash_result(&session, &operation).await?;
         self.finish_trash(&session, &operation, &fresh).await?;
-        Ok(match action {
-            TrashAction::Trash => format!("{} 件を Immich のゴミ箱に移しました。", keys.len()),
-            TrashAction::Restore => {
-                format!("{} 件を Immich のゴミ箱から復元しました。", keys.len())
-            }
-        })
+        Ok(Some((operation, verified)))
     }
 
     async fn trash_selection(
@@ -234,6 +260,14 @@ impl Runtime<'_> {
         operation: &TrashOperation,
     ) -> Result<Vec<Asset>, String> {
         self.validate_pending_trash(session, operation)?;
+        self.read_trash_result(session, operation).await
+    }
+
+    pub(super) async fn read_trash_result(
+        &self,
+        session: &Session,
+        operation: &TrashOperation,
+    ) -> Result<Vec<Asset>, String> {
         let mut assets = Vec::new();
         for identity in &operation.assets {
             let asset = session

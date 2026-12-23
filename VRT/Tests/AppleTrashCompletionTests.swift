@@ -107,6 +107,30 @@ import XCTest
 }
 
 final class AppleTrashCompletionTests: XCTestCase {
+    @MainActor func testOnlyUnrelatedVerifiedChangesCanPassAppleTrashSubmission() throws {
+        let epoch = ContentPresentationEpoch(independentProviders: [.apple])
+        let gate = NativeSubmissionGate()
+        let target = AssetKey(provider: .apple, scope: "completion", assetID: "target")
+        let other = AssetKey(provider: .apple, scope: "completion", assetID: "other")
+        let context = epoch.beginWorkflow()
+        func submit(_ keys: [AssetKey]) throws {
+            _ = try NativeMutationSubmission.permit(context: context, owner: epoch, gate: gate, appleTrashKeys: keys)
+        }
+        epoch.invalidateApple([other])
+        try submit([target])
+        XCTAssertThrowsError(try submit([target, other]))
+        XCTAssertThrowsError(try submit([]))
+        XCTAssertThrowsError(try NativeMutationSubmission.permit(context: context, owner: epoch, gate: gate))
+        epoch.retireApple()
+        XCTAssertThrowsError(try submit([target]))
+        let refreshed = epoch.beginWorkflow()
+        epoch.invalidate()
+        XCTAssertThrowsError(try refreshed.requireAppleTrashCurrent([target]))
+        let unlocked = epoch.beginWorkflow()
+        epoch.invalidateProtection()
+        XCTAssertThrowsError(try unlocked.requireAppleTrashCurrent([target]))
+    }
+
     @MainActor func testDeletionCompletionQueuesRefreshAfterBusyClearsAndKeepsKnownFailureAndUnknownFence(
     ) async throws {
         for outcome in [TrashCompletionEffects.Outcome.applied, .rejected, .lost] {

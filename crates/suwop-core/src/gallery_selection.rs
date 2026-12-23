@@ -88,6 +88,9 @@ pub enum SelectionCommand {
     HideApple {
         id: String,
     },
+    TrashBoth {
+        id: String,
+    },
     TrashApple {
         id: String,
     },
@@ -200,6 +203,7 @@ impl SelectionCommand {
             Self::PasteEdits { id } => Event::PasteSelectedPhotoEdits { anchors: keys, id },
             Self::EditMetadata { edit, id } => Event::EditMetadata { keys, edit, id },
             Self::HideApple { id } => Event::HideApple { keys, id },
+            Self::TrashBoth { id } => Event::TrashBoth { keys, id },
             Self::TrashApple { id } => Event::TrashApple { keys, id },
             Self::TrashImmich { id } => Event::ChangeTrash {
                 keys,

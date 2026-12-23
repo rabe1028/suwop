@@ -12,7 +12,10 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Runtime<'_> {
-    async fn inspect_apple_trash(&self, keys: &[AssetKey]) -> Result<AppleTrashInspection, String> {
+    pub(super) async fn inspect_apple_trash(
+        &self,
+        keys: &[AssetKey],
+    ) -> Result<AppleTrashInspection, String> {
         self.check_content_generation(keys)?;
         let snapshot: AppleTrashInspection = io(
             self.ctx,
@@ -48,6 +51,7 @@ impl Runtime<'_> {
         &mut self,
         keys: &[AssetKey],
         id: &str,
+        paired: Option<(&crate::trash::TrashOperation, &[StoredAsset])>,
     ) -> Result<String, String> {
         valid_id(id)?;
         if self.check_keys(keys)? != Provider::Apple {
@@ -57,12 +61,17 @@ impl Runtime<'_> {
             return Err("この操作の記録がすでにあります。削除は再送しません。".into());
         }
         let expected: Vec<_> = self.current_assets(keys, CatalogAccess::Full)?;
+        if let Some((_, verified)) = paired {
+            validate_apple_trash(verified, &expected)?;
+        }
         let first = self.inspect_apple_trash(keys).await?;
         validate_ordinary_apple_trash(&expected, &first.assets)?;
         let confirmed: bool = io(
             self.ctx,
             ShellOperation::ConfirmAppleTrash {
                 prompt: AppleTrashPrompt {
+                    both: paired.is_some(),
+                    keys: keys.to_vec(),
                     scope: self.roster.apple_scope.clone(),
                     names: expected.iter().map(|a| a.name.clone()).collect(),
                 },
@@ -75,17 +84,16 @@ impl Runtime<'_> {
         }
         let fresh = self.inspect_apple_trash(keys).await?;
         validate_ordinary_apple_trash(&expected, &fresh.assets)?;
-        self.progress(
-            "削除前に原本を照合しています。iCloud の原本はダウンロードされる場合があります。",
-        );
-        self.workspace(id).await?;
-        let bundle = self.export(keys, "trash-originals").await?;
-        self.check_content_generation(keys)?;
-        validate_apple_trash(&expected, &bundle.assets)?;
-        if bundle.assets.iter().any(|a| !a.fingerprints_complete()) {
-            return Err("原本の識別情報を取得できません。削除は開始しません。".into());
-        }
-        let expected = bundle.assets;
+        let expected = if let Some((remote, verified)) = paired {
+            // Re-read the exact remote trash identities after the second prompt.
+            self.read_trash_result(self.session()?, remote).await?;
+            self.check_content_generation(keys)?;
+            let final_assets = self.current_assets(keys, CatalogAccess::Full)?;
+            validate_apple_trash(verified, &final_assets)?;
+            verified.to_vec()
+        } else {
+            self.export_for_trash(keys, id, &expected).await?
+        };
         let operation = AppleTrashOperation {
             id: id.into(),
             scope: self.roster.apple_scope.clone(),
@@ -97,20 +105,14 @@ impl Runtime<'_> {
         self.records.pending_apple_trash.push(operation.clone());
         self.check_content_generation(keys)?;
         // Any error/cancellation from this point is ambiguous and retains the fence.
-        let result = self.apply_apple_trash(&expected).await?;
-        let mut pending = operation;
-        pending.outcome = if result.applied {
-            AppleTrashOutcome::Applied
-        } else {
-            AppleTrashOutcome::NotApplied
-        };
-        self.save_row(&pending, false, &[])?;
-        *self
-            .records
-            .pending_apple_trash
-            .last_mut()
-            .ok_or(crate::journal_store::ERROR)? = pending;
-        self.finish_apple_trash(id)?;
+        let result = self
+            .apply_apple_trash(&expected)
+            .await
+            .and_then(|result| {
+                self.record_apple_trash(operation, result.applied)?;
+                Ok(result)
+            })
+            .inspect_err(|_| self.invalidate(Provider::Apple))?;
         if !result.applied {
             return Err(result
                 .error
@@ -121,21 +123,59 @@ impl Runtime<'_> {
             keys.len()
         ))
     }
+    pub(super) async fn export_for_trash(
+        &mut self,
+        keys: &[AssetKey],
+        id: &str,
+        expected: &[StoredAsset],
+    ) -> Result<Vec<StoredAsset>, String> {
+        self.progress(
+            "削除前に原本を照合しています。iCloud の原本はダウンロードされる場合があります。",
+        );
+        self.workspace(id).await?;
+        let bundle = self.export(keys, "trash-originals").await?;
+        self.check_content_generation(keys)?;
+        validate_apple_trash(expected, &bundle.assets)?;
+        if bundle.assets.iter().any(|a| !a.fingerprints_complete()) {
+            return Err("原本の識別情報を取得できません。削除は開始しません。".into());
+        }
+        // A concurrent history commit can withdraw the grant or change a
+        // selected row while PhotoKit is fetching an iCloud original.
+        let current = self.current_assets(keys, CatalogAccess::Full)?;
+        validate_apple_trash(&current, &bundle.assets)?;
+        Ok(bundle.assets)
+    }
+    fn record_apple_trash(
+        &mut self,
+        operation: AppleTrashOperation,
+        applied: bool,
+    ) -> Result<(), String> {
+        let id = operation.id.clone();
+        let mut pending = operation;
+        pending.outcome = if applied {
+            AppleTrashOutcome::Applied
+        } else {
+            AppleTrashOutcome::NotApplied
+        };
+        self.save_row(&pending, false, &[])?;
+        *self
+            .records
+            .pending_apple_trash
+            .last_mut()
+            .ok_or(crate::journal_store::ERROR)? = pending;
+        self.finish_apple_trash(&id)
+    }
     async fn apply_apple_trash(
         &mut self,
         assets: &[StoredAsset],
     ) -> Result<AppleTrashResult, String> {
-        let result = io(
+        io(
             self.ctx,
             ShellOperation::AppleTrashApply {
                 assets: assets.to_vec(),
             },
         )
-        .await;
-        // Keep the admitted presentation valid until the native submission
-        // boundary. The durable journal already fences overlapping writes.
-        self.invalidate(Provider::Apple);
-        result
+        .await
     }
     fn finish_apple_trash(&mut self, id: &str) -> Result<(), String> {
         let operation = self
@@ -160,8 +200,10 @@ impl Runtime<'_> {
                 tx.invalidate_albums(Provider::Apple, Some(&operation.scope))
             })
             .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        // The transaction already removed exactly the acknowledged keys.
+        // Do not close or re-grant the library for unrelated photos.
         self.access
-            .invalidate_scope(Provider::Apple, &operation.scope);
+            .revoke_albums(Some(Provider::Apple), Some(&operation.scope));
         self.records.pending_apple_trash.retain(|o| o.id != id);
         Ok(())
     }

@@ -74,13 +74,16 @@ fn state(trashed: bool) -> Result<CatalogFixture, String> {
     })
 }
 fn core(state: CatalogFixture) -> TestCore {
+    with_session(state, session())
+}
+fn with_session(state: CatalogFixture, remote: Session) -> TestCore {
     TestCore::new_with(
         TestApp,
         TestLibrary {
             state,
             model: suwop_core::app::Model {
                 ready: true,
-                session: Some(session()),
+                session: Some(remote),
                 ..suwop_core::app::Model::default()
             },
         },
@@ -107,10 +110,16 @@ enum Fault {
     LoseWrite,
     LoseReadback,
     InvalidRestoreCount,
+    CancelApple,
+    ChangedExport,
+    RestoredEarly,
+    LostApple,
 }
 
 #[derive(Default)]
 struct Shell {
+    steps: Vec<&'static str>,
+    apple_writes: usize,
     faults: BTreeSet<Fault>,
     photo: Value,
     extra: BTreeMap<String, Value>,
@@ -140,6 +149,9 @@ impl Shell {
             let Effect::Io(mut request) = effects.remove(0);
             let result = match &request.operation {
                 ShellOperation::ConfirmTrash { prompt } => {
+                    if !prompt.apple_keys.is_empty() {
+                        self.steps.push("confirm remote");
+                    }
                     assert!(prompt.names.iter().any(|name| name == "edited.jpg"));
                     assert_eq!(prompt.address, "https://photos.example/api");
                     if self.faults.contains(&Fault::ChangeDuringConfirmation) {
@@ -156,7 +168,7 @@ impl Shell {
                     }
                     self.http(http)
                 }
-                _ => return Err(format!("unexpected effect: {:?}", request.operation)),
+                operation => self.apple_effect(core, operation),
             };
             let (value, error) = match result {
                 Ok(value) => (Some(value), None),
@@ -175,6 +187,58 @@ impl Shell {
         }
         Ok(())
     }
+    fn apple_effect(
+        &mut self,
+        core: &TestCore,
+        operation: &ShellOperation,
+    ) -> Result<Value, String> {
+        let mut apple = paired_state()?.snapshots[0].assets[0].clone();
+        match operation {
+            ShellOperation::AppleTrashInspect { keys, .. } => {
+                assert_eq!(keys, std::slice::from_ref(&apple.key));
+                Ok(
+                    json!({"scope":"apple","fullAccess":true,"assets":[{"asset":apple,"burst":false,"canDelete":true,"fullAccess":true,"live":false,"shared":false}]}),
+                )
+            }
+            ShellOperation::Workspace { .. } => Ok(json!("/tmp/test-only")),
+            ShellOperation::Cleanup { .. } => Ok(Value::Null),
+            ShellOperation::AppleExport { directory, .. } => {
+                self.steps.push("hash");
+                if self.faults.contains(&Fault::ChangedExport) {
+                    apple.resources[0].sha1 = Some("9".repeat(40));
+                }
+                let file = suwop_core::domain::TransferFile {
+                    resource: apple.resources[0].clone(),
+                    path: format!("{directory}/test.jpg"),
+                    signature: suwop_core::domain::FileSignature {
+                        sha256: "2".repeat(64),
+                        bytes: 12,
+                    },
+                };
+                Ok(json!({"assets":[apple],"files":[file]}))
+            }
+            ShellOperation::ConfirmAppleTrash { prompt } => {
+                assert!(prompt.both);
+                assert_eq!(self.writes, 1);
+                assert_eq!(self.photo["isTrashed"], true);
+                self.steps.push("confirm apple");
+                if self.faults.contains(&Fault::RestoredEarly) {
+                    self.photo["isTrashed"] = json!(false);
+                }
+                Ok(json!(!self.faults.contains(&Fault::CancelApple)))
+            }
+            ShellOperation::AppleTrashApply { .. } => {
+                core.require_stage::<suwop_core::trash::AppleTrashOperation>(|r| r.id == OP);
+                self.steps.push("apple");
+                self.apple_writes += 1;
+                if self.faults.contains(&Fault::LostApple) {
+                    return Err("unknown".into());
+                }
+                Ok(json!({"applied":true,"error":null}))
+            }
+            _ => Err(format!("unexpected effect: {operation:?}")),
+        }
+    }
     fn http(&mut self, request: &HttpRequest) -> Result<Value, String> {
         assert_eq!(
             request.headers.get("x-api-key").map(String::as_str),
@@ -183,7 +247,12 @@ impl Shell {
         assert!(request.files.is_empty() && request.download_path.is_none());
         self.requests.push(request.clone());
         let mut body = Value::Null;
-        if request.url.ends_with("/config") {
+        if request.url.ends_with("/server/features") {
+            body = json!({"trash": !self.faults.contains(&Fault::Disabled)});
+        } else if request.url.ends_with("/server/config") {
+            self.policies += 1;
+            body = json!({"trashDays":if self.faults.contains(&Fault::ZeroDays) {0} else if self.faults.contains(&Fault::ChangePolicy) && self.policies > 1 {1} else {30}});
+        } else if request.url.ends_with("/config") {
             assert_eq!(request.method, "GET");
             self.policies += 1;
             body = json!({"trash":{"enabled": !self.faults.contains(&Fault::Disabled), "days":if self.faults.contains(&Fault::ZeroDays) {0} else if self.faults.contains(&Fault::ChangePolicy) && self.policies > 1 {1} else {30}}});
@@ -223,6 +292,7 @@ impl Shell {
                     json!({"ids":ids})
                 })
             );
+            self.steps.push("remote");
             self.writes += 1;
             self.photo["isTrashed"] = json!(deleting);
             self.photo["updatedAt"] = json!("written");
@@ -783,4 +853,134 @@ pub(super) fn session() -> Session {
             patch: 4,
         },
     }
+}
+
+#[test]
+fn legacy_trash_requires_verified_release_and_stable_nonzero_retention() -> Result<(), String> {
+    for fault in [
+        Fault::Disabled,
+        Fault::ZeroDays,
+        Fault::ChangePolicy,
+        Fault::Foreign,
+    ] {
+        let mut remote = session();
+        remote.version = Version {
+            major: 2,
+            minor: 7,
+            patch: 5,
+        };
+        let core = with_session(state(false)?, remote);
+        let mut shell = Shell::new(false);
+        shell.faults.insert(fault);
+        shell.run(&core, change(TrashAction::Trash))?;
+        assert!(core.view().error.is_some());
+        assert_eq!(shell.writes, 0);
+        assert!(core.view().state.pending_trash.is_empty());
+    }
+    let mut remote = session();
+    remote.version = Version {
+        major: 2,
+        minor: 7,
+        patch: 4,
+    };
+    assert!(remote.supports_trash().is_err());
+    Ok(())
+}
+
+fn paired_state() -> Result<CatalogFixture, String> {
+    let mut library = state(false)?;
+    let apple = &mut library.snapshots[0].assets[0];
+    apple.apple_visibility = suwop_core::domain::AppleVisibility::Visible;
+    apple.immich_visibility = None;
+    Ok(library)
+}
+
+fn both_event(library: &CatalogFixture) -> Event {
+    Event::TrashBoth {
+        keys: library
+            .snapshots
+            .iter()
+            .flat_map(|s| s.assets.iter().map(|a| a.key.clone()))
+            .collect(),
+        id: OP.into(),
+    }
+}
+
+#[test]
+fn both_trash_is_ordered_verified_and_never_retries_partial_failure() -> Result<(), String> {
+    for (fault, remote, apple) in [
+        (None, 1, 1),
+        (Some(Fault::Cancel), 0, 0),
+        (Some(Fault::ChangedExport), 0, 0),
+        (Some(Fault::LoseWrite), 1, 0),
+        (Some(Fault::LoseReadback), 1, 0),
+        (Some(Fault::CancelApple), 1, 0),
+        (Some(Fault::RestoredEarly), 1, 0),
+        (Some(Fault::LostApple), 1, 1),
+    ] {
+        let library = paired_state()?;
+        let event = both_event(&library);
+        let core = core(library);
+        let mut shell = Shell::new(false);
+        shell.faults.extend(fault);
+        shell.run(&core, event)?;
+        let view = core.view();
+        assert_eq!(
+            (shell.writes, shell.apple_writes),
+            (remote, apple),
+            "{fault:?}, {:?}, {:?}",
+            view.error,
+            shell.steps
+        );
+        if fault.is_none() {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(
+                shell.steps,
+                ["confirm remote", "hash", "remote", "confirm apple", "apple"]
+            );
+        }
+        if fault == Some(Fault::CancelApple) {
+            assert!(view.status.contains("確認済み"));
+        }
+        if matches!(fault, Some(Fault::LoseWrite | Fault::LoseReadback)) {
+            assert_eq!(view.state.pending_trash.len(), 1);
+            assert!(!shell.steps.contains(&"confirm apple"));
+        }
+        if fault == Some(Fault::LostApple) {
+            assert_eq!(view.state.pending_apple_trash.len(), 1);
+        }
+    }
+    Ok(())
+}
+#[test]
+fn both_trash_rejects_candidates_missing_members_and_partial_raw_pairs_before_confirm()
+-> Result<(), String> {
+    for mode in 0..4 {
+        let mut library = paired_state()?;
+        let apple = &mut library.snapshots[0].assets[0];
+        match mode {
+            0 => apple.resources[0].sha1 = None,
+            1 => apple.resources[0].sha1 = Some("2".repeat(40)),
+            2 => {
+                let mut raw = apple.resources[0].clone();
+                raw.id = "raw".into();
+                raw.role = suwop_core::domain::ResourceRole::RawImage;
+                raw.sha1 = Some("3".repeat(40));
+                apple.resources.push(raw);
+            }
+            _ => {}
+        }
+        let mut event = both_event(&library);
+        if mode == 3
+            && let Event::TrashBoth { keys, .. } = &mut event
+        {
+            keys.pop();
+        }
+        let core = core(library);
+        let mut shell = Shell::new(false);
+        shell.run(&core, event)?;
+        assert!(core.view().error.is_some());
+        assert_eq!(shell.steps, [] as [&str; 0]);
+    }
+    Ok(())
 }

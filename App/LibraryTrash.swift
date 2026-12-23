@@ -2,6 +2,22 @@ import Foundation
 import SuwopShell
 
 extension LibraryModel {
+    func trashBoth(_ photo: UnifiedPhoto) {
+        do {
+            try sendBothTrash([
+                "type": .string("trashBoth"),
+                "keys": .from(photo.assets.map(\.key)),
+                "id": .string(UUID().uuidString),
+            ])
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
+    func sendBothTrash(_ event: [String: JSONValue]) {
+        send(event) { [weak self] _ in
+            self?.refreshAfterAppleTrash()
+        }
+    }
+
     func trashOnApple(_ photos: [UnifiedPhoto]) {
         let keys = Set(photos.flatMap { $0.assets.filter { $0.key.provider == .apple }.map(\.key) })
         do {

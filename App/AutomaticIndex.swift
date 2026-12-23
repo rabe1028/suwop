@@ -19,6 +19,7 @@ import SwiftUI
         private var untilStatus = 0
 
         func setHints(_ url: URL?, library: LibraryModel) {
+            LocalTelemetry.shared?.log(url == nil ? .deselected : .selected)
             hintScope = url == nil ? nil : library.libraryInfo?.hintProgress?.scope
             untilStatus = 0
             hintLibrary = url
@@ -39,6 +40,18 @@ import SwiftUI
             guard let shell = library.shell, let runtime = library.runtime, library.canStartWork, !library.isBusy else {
                 return .seconds(5)
             }
+            return try await LocalTelemetry.measure(.hint) {
+                try await self.runHint(library, shell: shell, runtime: runtime, url: url, scope: scope)
+            }
+        }
+
+        private func runHint(
+            _ library: LibraryModel,
+            shell: AppleShell,
+            runtime: RustRuntime,
+            url: URL,
+            scope: String
+        ) async throws -> Duration {
             shell.hintLibrary = url
             let before = try await runtime.snapshot()
             try Task.checkCancellation()
@@ -46,6 +59,9 @@ import SwiftUI
             try await library.resolveRequests(requests, context: shell.beginWorkflow(), publishing: false)
             try Task.checkCancellation()
             let after = try await runtime.snapshot()
+            if after.catalogSeq != before.catalogSeq {
+                LocalTelemetry.shared?.add(.hintSteps)
+            }
             // A library summary includes per-scope totals. Sample progress without
             // recounting the library or reloading the gallery after every file.
             if !requests.isEmpty, after.catalogSeq != before.catalogSeq, untilStatus > 0 {
@@ -58,13 +74,17 @@ import SwiftUI
                 return .seconds(30)
             }
             try Task.checkCancellation()
+            LocalTelemetry.shared?.gauge(.visited, progress.visited)
+            LocalTelemetry.shared?.gauge(.candidates, progress.matched)
             guard after.catalogSeq != before.catalogSeq else {
+                LocalTelemetry.shared?.log(.paused)
                 status = "指紋の確認を一時休止中（ライブラリ・接続・空き容量を確認してください）"
                 return .seconds(60)
             }
             status = "指紋の確認中・候補 \(progress.matched) / \(progress.visited) 件"
             if progress.finished {
                 status = "指紋の確認完了・候補 \(progress.matched) / \(progress.visited) 件"
+                LocalTelemetry.shared?.log(.finished)
                 finished = progress
                 library.publish(after)
             }
@@ -119,7 +139,13 @@ import SwiftUI
                     #endif
                     let pending = library.pendingAppleCount
                     delay = try await step(network: network) { cloud in
-                        try await library.indexNextPage(network: cloud)
+                        #if os(macOS)
+                            try await LocalTelemetry.measure(cloud ? .cloudPage : .localPage) {
+                                try await library.indexNextPage(network: cloud)
+                            }
+                        #else
+                            try await library.indexNextPage(network: cloud)
+                        #endif
                     }
                     if pending != library.pendingAppleCount {
                         delay = max(.seconds(2), delay)

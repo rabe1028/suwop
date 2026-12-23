@@ -41,21 +41,37 @@
             _ = try await ordinaryContent.validate(
                 keys: authorization.sourceKeys, context: context, expectedRevision: authorization.expectedRevision
             )
-            guard let apple = try await HintInput.validate(input, library: library) else { return .null }
+            guard let apple = try await LocalTelemetry.measure(
+                .lookup,
+                { try await HintInput.validate(input, library: library) }
+            ) else { return .null }
             try Task.checkCancellation()
             guard library == hintLibrary,
                   CloudIndexBudget.capacity().permits(Int(input.bytes)) else { throw CancellationError() }
             let directory = try operationWorkspaces.create(id: UUID().uuidString)
-            defer { try? operationWorkspaces.remove(path: directory) }
+            defer {
+                let start = ProcessInfo.processInfo.systemUptime
+                do { try operationWorkspaces.remove(path: directory) } catch {
+                    LocalTelemetry.shared?.log(.cleanupFailed)
+                }
+                LocalTelemetry.shared?.staging(nil)
+                LocalTelemetry.shared?.record(.cleanup, seconds: ProcessInfo.processInfo.systemUptime - start)
+            }
             let url = URL(fileURLWithPath: directory).appendingPathComponent("original")
             input.request.downloadPath = url.path
             input.request.downloadByteLimit = input.bytes
-            let response = try await authorizedHTTP(input.request, context: context, receivedAt: receipt)
+            let response = try await LocalTelemetry.measure(.download) {
+                try await self.authorizedHTTP(input.request, context: context, receivedAt: receipt)
+            }
+            LocalTelemetry.shared?.staging(url)
             guard try response["status"].decode(Int.self) == 200 else { throw CancellationError() }
-            let hash = try await FileHashRequest.hintChecksum(url)
-            let remote = try await HintInput.read(url)
+            let hash = try await LocalTelemetry.measure(.checksum) { try await FileHashRequest.hintChecksum(url) }
+            let remote = try await LocalTelemetry.measure(.fingerprint) { try await HintInput.read(url) }
             try Task.checkCancellation()
-            guard library == hintLibrary, try await HintInput.validate(input, library: library) == apple
+            guard library == hintLibrary, try await LocalTelemetry.measure(
+                .revalidate,
+                { try await HintInput.validate(input, library: library) }
+            ) == apple
             else { throw CancellationError() }
             return .object([
                 "apple": .string(apple), "remote": .string(remote),
