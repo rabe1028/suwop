@@ -692,6 +692,18 @@ pub enum Event {
     DisconnectAmazonConnection {
         scope: String,
     },
+    SetAutoCopy {
+        destination: crate::browser::GalleryDestinationKey,
+        mode: crate::query::CopyMode,
+    },
+    CopyNext {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        #[serde(default)]
+        repair: Option<crate::query::RawGap>,
+        id: String,
+        now: f64,
+    },
     SetConnectionName {
         destination: crate::browser::GalleryDestinationKey,
         name: String,
@@ -1259,6 +1271,10 @@ pub enum Event {
     DisconnectImmichConnection {
         scope: String,
     },
+    SharedIndex {
+        rows: Vec<crate::query::shared_index::IndexTicket>,
+        clear: bool,
+    },
     AppleHints {
         scope: String,
     },
@@ -1659,6 +1675,21 @@ impl Suwop {
     fn reduce(event: Event, model: &mut Model) -> Command<Effect, Event> {
         // A catalog observation is independent of private presentation state.
         match event {
+            Event::SharedIndex { rows, clear } => {
+                if let Some(scope) = auto_index::scope(model) {
+                    if let Err(error) = model
+                        .catalog
+                        .write(|tx| crate::query::shared_index::accept(tx, &scope, &rows, clear))
+                    {
+                        model.error = Some(crate::journal_store::failure(&model.access, error));
+                    }
+                } else {
+                    model.error = Some(
+                        "索引を適用できません。フルアクセスと処理状況を確認してください。".into(),
+                    );
+                }
+                return Command::done();
+            }
             Event::AppleHints { scope } => return apple_hints::start(model, &scope),
             Event::AppleHinted { result } => return apple_hints::finish(model, *result),
             Event::AutoIndex { network, now } => return auto_index::start(model, network, now),

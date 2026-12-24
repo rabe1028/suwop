@@ -200,6 +200,7 @@ impl AmazonBackend {
             stage,
             bundle,
             now: _,
+            existing_jpeg: _,
         } = request;
         if receipt.destination_scope != self.connection.scope {
             return Err("Amazon Photosのアカウントが一致しません。".into());

@@ -35,6 +35,23 @@ final class ArchiveSceneConfirmationTests: XCTestCase {
     private let scene = "22222222-2222-4222-8222-222222222222"
     private let otherScene = "33333333-3333-4333-8333-333333333333"
 
+    @MainActor func testDelayedCopyConfirmationStaysOnInitiatingWindowOrFailsClosed() {
+        let registry = NativeScenePresentationAnchors()
+        let owner = window(), other = window()
+        defer {
+            owner.close()
+            other.close()
+        }
+        let context = ContentPresentationEpoch().beginWorkflow(confirmationSceneID: scene)
+        registry.register(sceneID: scene, window: owner)
+        other.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(registry.confirmationOwner(for: context.confirmationSceneID) === owner)
+        owner.orderOut(nil)
+        XCTAssertNil(registry.confirmationOwner(for: context.confirmationSceneID))
+        registry.unregister(sceneID: scene, window: owner)
+        XCTAssertNil(registry.confirmationOwner(for: context.confirmationSceneID))
+    }
+
     @MainActor func testUnregisteredHiddenAndStaleContextOwnersCancelWithoutFallback() async throws {
         let registry = NativeScenePresentationAnchors()
         let service = MacImmichArchiveConfirmation(anchors: registry)

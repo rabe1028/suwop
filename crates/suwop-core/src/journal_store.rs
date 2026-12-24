@@ -117,6 +117,7 @@ impl Revisions {
         match event {
             Event::Copy { keys, id, .. }
             | Event::CopyTo { keys, id, .. }
+            | Event::CopyNext { keys, id, .. }
             | Event::CopyToConnection { keys, id, .. } => c.read(|tx| {
                 s.pending_uploads = self.select(tx, |r: &crate::immich::PendingUpload| {
                     keys.contains(&r.source.key)

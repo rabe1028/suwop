@@ -44,6 +44,11 @@ private struct LibrarySceneRoot: View {
             .environment(\.protectionSceneID, sceneID)
             .background(NativeScenePresentationAnchor(sceneID: sceneID))
             .task { model.start() }
+            .task(id: visible) {
+                if visible {
+                    await model.copyWhileVisible()
+                }
+            }
             .onChange(of: phase, initial: true) { _, phase in
                 if phase == .active {
                     model.sceneBecameActive(returningFromBackground: wasBackgrounded)

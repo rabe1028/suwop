@@ -251,6 +251,8 @@ impl Event {
             | Self::CancelOrdinaryLivePair { .. }
             | Self::RetryOrdinaryLivePairCleanup { .. }
             | Self::OrdinaryLivePairCompleted { .. }
+            | Self::SetAutoCopy { .. }
+            | Self::CopyNext { .. }
             | Self::SetConnectionName { .. }
             | Self::CopyToConnection { .. }
             | Self::ResolveAmazonUploads { .. }
@@ -308,6 +310,7 @@ impl Event {
             | Self::ClearGallerySelection
             | Self::BrowseOrganizationPeople
             | Self::OrganizationPeopleFinished { .. }
+            | Self::SharedIndex { .. }
             | Self::AppleHints { .. }
             | Self::AppleHinted { .. }
             | Self::AutoIndex { .. }

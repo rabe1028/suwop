@@ -286,8 +286,14 @@ impl WriteTx<'_> {
                 let mut fresh = std::borrow::Cow::Borrowed(a);
                 if let Some((pk, _, _)) = old {
                     self.touch_old(pk)?;
-                    if mode == Upsert::Scan {
-                        preserve(&load(self.db, pk)?, fresh.to_mut());
+                    if mode == Upsert::Scan || p == Provider::Apple {
+                        let previous = load(self.db, pk)?;
+                        if mode == Upsert::Scan {
+                            preserve(&previous, fresh.to_mut());
+                        }
+                        if p == Provider::Apple {
+                            self.update_past(pk, &previous, &fresh, duplicate)?;
+                        }
                     }
                 }
                 let pk = self.store(scope, &fresh, hash, duplicate, old.map(|v| v.0))?;
@@ -438,6 +444,7 @@ impl WriteTx<'_> {
         Ok(n)
     }
     pub(crate) fn remove(&mut self, pk: i64) -> Result<()> {
+        self.clear_past(pk)?;
         self.touch_old(pk)?;
         self.db
             .prepare_cached(
@@ -535,6 +542,23 @@ impl ReadTx<'_> {
         after: i64,
         through: i64,
     ) -> Result<Vec<(i64, AssetKey)>> {
+        self.pending_page(scope, after, through, false)
+    }
+    pub fn automatic_page(
+        &self,
+        scope: &str,
+        after: i64,
+        through: i64,
+    ) -> Result<Vec<(i64, AssetKey)>> {
+        self.pending_page(scope, after, through, true)
+    }
+    fn pending_page(
+        &self,
+        scope: &str,
+        after: i64,
+        through: i64,
+        automatic: bool,
+    ) -> Result<Vec<(i64, AssetKey)>> {
         let mut query = self.db.prepare_cached(
             "SELECT a.pk,a.native_id FROM scope s JOIN asset a ON a.scope_id=s.id
              WHERE s.provider=? AND s.name=? AND a.pk>? AND a.pk<=? AND a.eligible AND a.photo_id IS NOT NULL
@@ -542,6 +566,9 @@ impl ReadTx<'_> {
              AND a.apple_visibility=? AND a.inventory_complete AND NOT a.is_offline
              AND NOT EXISTS (SELECT 1 FROM fence f WHERE f.provider=s.provider
                  AND f.scope=s.name AND f.native_id=a.native_id)
+             AND NOT EXISTS (SELECT 1 FROM kv WHERE key='apple.past.v1.'||a.pk)
+             AND (NOT ?6 OR NOT EXISTS (SELECT 1 FROM kv k WHERE k.key='apple.shared.v1.'||a.pk
+                 AND k.body=cast(a.scan_hash as text)))
              ORDER BY a.pk LIMIT 16",
         )?;
         query
@@ -551,7 +578,8 @@ impl ReadTx<'_> {
                     scope,
                     after,
                     through,
-                    AppleVisibility::Visible as i64
+                    AppleVisibility::Visible as i64,
+                    automatic
                 ],
                 |r| {
                     Ok((

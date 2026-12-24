@@ -26,6 +26,7 @@ mod apple_scan;
 pub const APPLE_HISTORY_ENABLED: bool = cfg!(feature = "apple-history");
 mod apple_trash;
 mod apple_visibility;
+mod auto_copy;
 mod both_trash;
 mod collections;
 mod current_media;
@@ -109,6 +110,7 @@ struct Runtime<'a> {
     session: Option<Session>,
     workspace: Option<String>,
     editing_token: Option<String>,
+    copy_plan: Option<auto_copy::Plan>,
     scoped_import: Option<crate::browser::GalleryDestinationKey>,
     /// Abilities installed in place of the real services (test seam).
     injected_registry: Option<Registry>,
@@ -188,6 +190,7 @@ pub(crate) async fn run_in_library(
         session,
         workspace: None,
         editing_token: None,
+        copy_plan: None,
         scoped_import: None,
         injected_registry: None,
     };
@@ -492,6 +495,25 @@ impl Runtime<'_> {
             Event::DisconnectImmichConnection { scope } => {
                 Box::pin(async move { self.disconnect_immich_connection(&scope).await })
             }
+            Event::ForgetUploadRecord { key } => {
+                Box::pin(async move { self.forget_upload_record(&key).await })
+            }
+            Event::ForgetUploadIntent { scope, token } => {
+                Box::pin(async move { self.forget_upload_intent(&scope, &token).await })
+            }
+            Event::SetAutoCopy { destination, mode } => {
+                Box::pin(async move { self.set_copy(&destination, mode) })
+            }
+            Event::CopyNext {
+                keys,
+                destination,
+                repair,
+                id,
+                now,
+            } => Box::pin(async move {
+                self.copy_next(&keys, &destination, repair.as_ref(), &id, now)
+                    .await
+            }),
             Event::SetConnectionName { destination, name } => {
                 Box::pin(async move { self.set_connection_name(destination, &name) })
             }
@@ -537,20 +559,18 @@ impl Runtime<'_> {
                 self.refresh(permission, now).await?;
                 Ok("一覧を更新しました。".into())
             }),
-            event @ (Event::Configure { .. }
+            event @ (Event::ForgetUploadRecord { .. }
+            | Event::ForgetUploadIntent { .. }
+            | Event::Configure { .. }
             | Event::Disconnect
             | Event::AddImmichConnection { .. }
             | Event::ActivateImmichConnection { .. }
             | Event::DisconnectImmichConnection { .. }
+            | Event::SetAutoCopy { .. }
+            | Event::CopyNext { .. }
             | Event::SetConnectionName { .. }
             | Event::CopyToConnection { .. }) => self.execute_scoped_connection_event(event),
             Event::Index { id } => Box::pin(async move { self.index(&id).await }),
-            Event::ForgetUploadRecord { key } => {
-                Box::pin(async move { self.forget_upload_record(&key).await })
-            }
-            Event::ForgetUploadIntent { scope, token } => {
-                Box::pin(async move { self.forget_upload_intent(&scope, &token).await })
-            }
             Event::SetFavorite {
                 keys,
                 value,
@@ -1775,6 +1795,19 @@ impl Runtime<'_> {
         let mut bundle = self.export(keys, "source").await?;
         self.check_transfer_trash(&bundle.assets, Some((destination, importer.scope())))?;
         bundle.block_duplicates();
+        let existing_jpeg = if let Some(plan) = self.copy_plan.take() {
+            match self.verify_plan(&bundle, &plan).await? {
+                auto_copy::Decision::Skip => {
+                    self.copy_plan = Some(plan);
+                    return Ok(());
+                }
+                auto_copy::Decision::Transfer(jpeg) => jpeg,
+            }
+        } else {
+            None
+        };
+        // A destination preflight may outlive the Apple access it started with.
+        self.check_content_generation(keys)?;
         // The reducer admits the receipt; its save must complete before import.
         let step = crate::transfer_lifecycle::start(TransferReceipt {
             id: id.into(),
@@ -1796,6 +1829,7 @@ impl Runtime<'_> {
             .import(
                 importer,
                 ImportRequest {
+                    existing_jpeg: existing_jpeg.as_ref(),
                     receipt: &step.receipt,
                     stage,
                     bundle: &bundle,
@@ -1803,20 +1837,22 @@ impl Runtime<'_> {
                 },
             )
             .await?;
-        let mut verification = self.export_readback(&created.0, "verify").await?;
-        let mut verified =
-            crate::transfer_lifecycle::verify_copy(&step.receipt, &created.0, &verification)?;
-        if self
-            .stack_verified_pair(&step.receipt, &mut verification)
-            .await?
-        {
-            verified =
-                crate::transfer_lifecycle::verify_copy(&step.receipt, &created.0, &verification)?;
+        self.finish_verified_copy(&step.receipt, &created.0, rev)
+            .await
+    }
+    async fn finish_verified_copy(
+        &self,
+        receipt: &TransferReceipt,
+        created: &[AssetKey],
+        rev: suwop_catalog::stage::RowRev,
+    ) -> Result<(), String> {
+        let mut verification = self.export_readback(created, "verify").await?;
+        let mut verified = crate::transfer_lifecycle::verify_copy(receipt, created, &verification)?;
+        if self.stack_verified_pair(receipt, &mut verification).await? {
+            verified = crate::transfer_lifecycle::verify_copy(receipt, created, &verification)?;
         }
-        let step = crate::transfer_lifecycle::reduce(
-            &step.receipt,
-            LifecycleEvent::CopyVerified(verified),
-        )?;
+        let step =
+            crate::transfer_lifecycle::reduce(receipt, LifecycleEvent::CopyVerified(verified))?;
         self.catalog
             .persist_receipt_result(&step.receipt, rev)
             .map_err(|e| self.receipt_error(e))?;

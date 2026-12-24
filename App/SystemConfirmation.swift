@@ -236,7 +236,14 @@ import SuwopShell
                 activeKeys = keys
                 waiting = continuation
                 presentationID = id
-                do { try open(title: title, message: message, action: action, destructive: destructive, id: id)
+                do {
+                    try open(
+                        title: title,
+                        message: message,
+                        action: action,
+                        destructive: destructive,
+                        sceneID: context.confirmationSceneID
+                    )
                 } catch {
                     finish(id: id, error: error)
                 }
@@ -244,7 +251,10 @@ import SuwopShell
         } onCancel: { Task { @MainActor [weak self] in self?.cancel(id: id) } }
     }
 
-    private func open(title: String, message: String, action: String, destructive: Bool, id: UUID) throws {
+    private func open(
+        title: String, message: String, action: String, destructive: Bool, sceneID: String?
+    ) throws {
+        guard let id = presentationID else { throw CancellationError() }
         #if os(iOS)
             guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive }),
@@ -263,7 +273,7 @@ import SuwopShell
             self.alert = alert
             presenter.present(alert, animated: true)
         #else
-            guard let window = NSApp.keyWindow ?? NSApp.mainWindow
+            guard let window = NativeScenePresentationAnchors.shared.confirmationOwner(for: sceneID)
             else { throw SuwopError("確認を表示するウインドウがありません。") }
             let alert = NSAlert()
             alert.messageText = title
@@ -273,7 +283,10 @@ import SuwopShell
             alert.addButton(withTitle: action)
             self.alert = alert
             alert.beginSheetModal(for: window) { [weak self] response in
-                Task { @MainActor in self?.finish(id: id, confirmed: response == .alertSecondButtonReturn) }
+                Task { @MainActor in
+                    let current = sceneID.map { NativeScenePresentationAnchors.shared.window(for: $0) === window }
+                    self?.finish(id: id, confirmed: response == .alertSecondButtonReturn && current != false)
+                }
             }
         #endif
     }

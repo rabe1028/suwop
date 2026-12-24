@@ -5,6 +5,7 @@ struct ViewerNotices: View {
     let model: LibraryModel
     let photo: UnifiedPhoto
     let record: AssetReply?
+    @State private var sceneID = UUID().uuidString
 
     var body: some View {
         if model.selectedPresentation(photo) != nil {
@@ -14,6 +15,18 @@ struct ViewerNotices: View {
         if model.pairedPresentation(photo) != nil {
             Text("表示と Live Photo の再生のみ。共有・編集・転送はできません。")
                 .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinaryLivePairReadOnly")
+        }
+        if let gap = model.info(photo)?.rawGaps.first {
+            RepairRawButton(model: model, gap: gap, sceneID: sceneID)
+            #if os(macOS)
+                .background(NativeScenePresentationAnchor(sceneID: sceneID))
+            #endif
+        }
+        if record?.pastIndex == true, record?.asset?.key == model.displayedSource(photo)?.key {
+            Text("変更前に原本を照合済み（現在の原本は未確認）").font(.caption)
+        }
+        if record?.sharedIndex == true, record?.asset?.key == model.displayedSource(photo)?.key {
+            Text("共有索引あり（この端末では未照合）").font(.caption)
         }
         #if os(macOS)
             if record?.appleHint == true, record?.asset?.key == model.displayedSource(photo)?.key {

@@ -9,6 +9,7 @@ struct ConnectionView: View {
     @State private var allowHTTP = false
     @State private var showAmazonLogin = false
     @State private var reconnectingAmazonScope: String?
+    @State private var copyDestination: GalleryDestinationKey?
     @State private var renaming: GalleryDestinationKey?
     @State private var connectionName = ""
     @State private var loadingSavedKey = false
@@ -179,6 +180,17 @@ struct ConnectionView: View {
                 Text("60文字以内で入力します。空欄にすると標準の表示名に戻ります。")
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
+            .sheet(isPresented: Binding(
+                get: { copyDestination != nil }, set: {
+                    if !$0 {
+                        copyDestination = nil
+                    }
+                }
+            )) {
+                if let copyDestination {
+                    AutomaticCopySettings(model: model, destination: copyDestination)
+                }
+            }
             .onAppear {
                 if let settings = model.connection {
                     address = settings.address
@@ -218,15 +230,18 @@ struct ConnectionView: View {
             }
             Spacer()
             Menu {
+                Button("自動コピーと原本の確認…") { copyDestination = destination }
+                    .accessibilityIdentifier("automaticCopySettings")
                 Button("名前を変更") {
                     connectionName = model.view?.connectionNames.first { $0.key == destination }?.name ?? ""
                     renaming = destination
                 }
                 actions()
             } label: {
-                Image(systemName: "ellipsis.circle").accessibilityHidden(true)
+                Image(systemName: "ellipsis.circle")
             }
-            .accessibilityLabel(model.connectionTitle(destination))
+            .accessibilityLabel(model.connectionTitle(destination) + "の接続操作")
+            .accessibilityIdentifier("connectionOptions")
             .disabled(model.isBusy)
         }
     }

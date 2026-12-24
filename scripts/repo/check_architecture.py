@@ -71,6 +71,14 @@ def violations(root: Path) -> list[str]:
                 continue
             relative = path.relative_to(root).as_posix()
             source = path.read_text()
+            # Only file encryption. The archive adapter must still not import
+            # the module wholesale or implement any original matching hashes.
+            if relative == "Sources/SuwopShell/IndexArchive.swift":
+                source = re.sub(
+                    r"(?m)^ *import (?:enum CryptoKit\.AES|struct CryptoKit\.SymmetricKey)$",
+                    "",
+                    source,
+                )
             exception = METHOD_EXCEPTIONS.get(relative)
             if exception:
                 source = source.replace(exception, "", 1)

@@ -26,6 +26,7 @@ impl ImmichBackend {
         request: ImportRequest<'_>,
     ) -> Result<CreatedCopies, String> {
         let ImportRequest {
+            existing_jpeg,
             receipt,
             stage,
             bundle,
@@ -78,6 +79,13 @@ impl ImmichBackend {
             .iter()
             .filter(|f| f.resource.role != ResourceRole::LiveVideo)
         {
+            if let Some(jpeg) = existing_jpeg
+                && file.resource.role == ResourceRole::Image
+            {
+                window.check_destination(std::slice::from_ref(jpeg))?;
+                keys.insert(jpeg.clone());
+                continue;
+            }
             let attach = if file.resource.role == ResourceRole::Image {
                 live_id.as_deref()
             } else {

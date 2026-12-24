@@ -835,12 +835,16 @@ public struct AssetReply: Codable, Sendable {
     public var archiveAction: ImmichArchiveActionHint?
     public var asset: StoredAsset?
     public var liveCandidate: Bool
+    public var pastIndex: Bool?
+    public var sharedIndex: Bool?
     public var visibilityAction: ImmichVisibilityActionHint?
-    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, visibilityAction: ImmichVisibilityActionHint? = nil) {
+    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, pastIndex: Bool? = nil, sharedIndex: Bool? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
         self.appleHint = appleHint
         self.archiveAction = archiveAction
         self.asset = asset
         self.liveCandidate = liveCandidate
+        self.pastIndex = pastIndex
+        self.sharedIndex = sharedIndex
         self.visibilityAction = visibilityAction
     }
 }
@@ -1033,6 +1037,35 @@ public struct Coordinates: Codable, Sendable {
     public init(latitude: Double, longitude: Double) {
         self.latitude = latitude
         self.longitude = longitude
+    }
+}
+
+public enum CopyMode: String, Codable, CaseIterable, Sendable {
+    case `off`
+    case `newOnly`
+    case `includeExisting`
+    case `rawGaps`
+    case `rawThenNew`
+}
+
+public struct CopyStatus: Codable, Sendable {
+    public var advance: Bool
+    public var available: Bool
+    public var copied: Int64
+    public var destination: GalleryDestinationKey
+    public var mode: CopyMode
+    public var next: AssetKey?
+    public var paused: Bool
+    public var skipped: Int64
+    public init(advance: Bool, available: Bool, copied: Int64, destination: GalleryDestinationKey, mode: CopyMode, next: AssetKey? = nil, paused: Bool, skipped: Int64) {
+        self.advance = advance
+        self.available = available
+        self.copied = copied
+        self.destination = destination
+        self.mode = mode
+        self.next = next
+        self.paused = paused
+        self.skipped = skipped
     }
 }
 
@@ -2640,6 +2673,33 @@ public struct ImportReadback: Codable, Sendable {
     }
 }
 
+public struct IndexExport: Codable, Sendable {
+    public var after: Int64
+    public init(after: Int64) {
+        self.after = after
+    }
+}
+
+public struct IndexPage: Codable, Sendable {
+    public var more: Int64?
+    public var reused: Int64
+    public var rows: [IndexTicket]
+    public init(more: Int64? = nil, reused: Int64, rows: [IndexTicket] = []) {
+        self.more = more
+        self.reused = reused
+        self.rows = rows
+    }
+}
+
+public struct IndexTicket: Codable, Sendable {
+    public var local: String
+    public var stamp: String
+    public init(local: String, stamp: String) {
+        self.local = local
+        self.stamp = stamp
+    }
+}
+
 public struct InferenceSelection: Codable, Sendable {
     public var analysis: AnalysisStatus?
     public var inference: InferenceStatus?
@@ -2799,12 +2859,14 @@ public struct LibraryCounts: Codable, Sendable {
 
 public struct LibraryInfo: Codable, Sendable {
     public var appleAccess: ScanAccess
+    public var autoCopies: [CopyStatus]
     public var destinations: [GalleryDestination]
     public var hintProgress: HintProgress?
     public var pendingAppleCount: Int64
     public var scopes: [ScopeCount]
-    public init(appleAccess: ScanAccess, destinations: [GalleryDestination] = [], hintProgress: HintProgress? = nil, pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
+    public init(appleAccess: ScanAccess, autoCopies: [CopyStatus] = [], destinations: [GalleryDestination] = [], hintProgress: HintProgress? = nil, pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
         self.appleAccess = appleAccess
+        self.autoCopies = autoCopies
         self.destinations = destinations
         self.hintProgress = hintProgress
         self.pendingAppleCount = pendingAppleCount
@@ -4071,7 +4133,8 @@ public struct PhotoInfo: Codable, Sendable {
     public var operationKeys: [AssetKey]
     public var presence: Presence
     public var previewChoices: [PreviewChoice]
-    public init(albums: [AlbumKey] = [], appleHideKeys: [AssetKey] = [], description: String, editingTargets: [EditingTarget] = [], id: Int64, media: PlaybackKind? = nil, members: [StoredAsset] = [], metadataTargets: [MetadataTarget] = [], moveSources: [GalleryDestinationKey] = [], operationKeys: [AssetKey] = [], presence: Presence, previewChoices: [PreviewChoice] = []) {
+    public var rawGaps: [RawGap]
+    public init(albums: [AlbumKey] = [], appleHideKeys: [AssetKey] = [], description: String, editingTargets: [EditingTarget] = [], id: Int64, media: PlaybackKind? = nil, members: [StoredAsset] = [], metadataTargets: [MetadataTarget] = [], moveSources: [GalleryDestinationKey] = [], operationKeys: [AssetKey] = [], presence: Presence, previewChoices: [PreviewChoice] = [], rawGaps: [RawGap] = []) {
         self.albums = albums
         self.appleHideKeys = appleHideKeys
         self.description = description
@@ -4084,6 +4147,7 @@ public struct PhotoInfo: Codable, Sendable {
         self.operationKeys = operationKeys
         self.presence = presence
         self.previewChoices = previewChoices
+        self.rawGaps = rawGaps
     }
 }
 
@@ -4449,6 +4513,41 @@ public enum Provider: String, Codable, CaseIterable, Sendable {
     case `apple`
     case `immich`
     case `amazon`
+}
+
+public struct RawGap: Codable, Sendable {
+    public var bytes: Int64
+    public var jpeg: AssetKey
+    public var name: String
+    public var resumeRaw: AssetKey?
+    public var source: AssetKey
+    public init(bytes: Int64, jpeg: AssetKey, name: String, resumeRaw: AssetKey? = nil, source: AssetKey) {
+        self.bytes = bytes
+        self.jpeg = jpeg
+        self.name = name
+        self.resumeRaw = resumeRaw
+        self.source = source
+    }
+}
+
+public struct RawGapPage: Codable, Sendable {
+    public var gaps: [RawGap]
+    public var more: Int64?
+    public init(gaps: [RawGap] = [], more: Int64? = nil) {
+        self.gaps = gaps
+        self.more = more
+    }
+}
+
+public struct RawGapSearch: Codable, Sendable {
+    public var after: Int64
+    public var destination: GalleryDestinationKey
+    public var search: String
+    public init(after: Int64, destination: GalleryDestinationKey, search: String) {
+        self.after = after
+        self.destination = destination
+        self.search = search
+    }
 }
 
 public struct ReceiptCursor: Codable, Sendable {

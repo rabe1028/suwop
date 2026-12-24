@@ -24,6 +24,15 @@
             NativeSceneAnchorChanges.notify(sceneID: sceneID)
         }
 
+        /// A delayed confirmation must stay on the initiating sheet, including
+        /// while another app or scene owns keyboard focus.
+        func confirmationOwner(for sceneID: String?) -> NSWindow? {
+            guard let sceneID else { return NSApp.keyWindow ?? NSApp.mainWindow }
+            guard let owner = window(for: sceneID), owner.isVisible, !owner.isMiniaturized,
+                  owner.attachedSheet == nil else { return nil }
+            return owner
+        }
+
         func window(for sceneID: String) -> NSWindow? {
             windows[sceneID]?.value
         }

@@ -132,18 +132,18 @@ pub(super) fn start(model: &Model, network: bool, now: f64) -> Command<Effect, E
         }
         cursor.network = network;
         if latest > cursor.latest {
-            let new = tx.pending_apple(&scope, cursor.latest, latest)?;
+            let new = tx.automatic_page(&scope, cursor.latest, latest)?;
             if !new.is_empty() {
                 return Ok((new, cursor, Lane::New));
             }
         }
         while let Some(pk) = cursor.changed.pop_first() {
-            let edits = tx.pending_apple(&scope, pk.saturating_sub(1), pk)?;
+            let edits = tx.automatic_page(&scope, pk.saturating_sub(1), pk)?;
             if !edits.is_empty() {
                 return Ok((edits, cursor, Lane::Changed));
             }
         }
-        let mut keys = tx.pending_apple(&scope, cursor.after, cursor.through)?;
+        let mut keys = tx.automatic_page(&scope, cursor.after, cursor.through)?;
         if keys.is_empty() && (now >= cursor.retry || cursor.retry > now + RETRY_SECONDS) {
             cursor = Cursor {
                 latest,
@@ -151,7 +151,7 @@ pub(super) fn start(model: &Model, network: bool, now: f64) -> Command<Effect, E
                 network,
                 ..Cursor::default()
             };
-            keys = tx.pending_apple(&scope, 0, latest)?;
+            keys = tx.automatic_page(&scope, 0, latest)?;
         }
         Ok((keys, cursor, Lane::Sweep))
     });

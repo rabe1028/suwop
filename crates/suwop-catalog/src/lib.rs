@@ -5,10 +5,12 @@ pub mod unify;
 
 mod assets;
 mod changes;
+mod copy;
 mod epoch;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
 mod materialize;
+mod past;
 mod pool;
 mod scan;
 mod selection;

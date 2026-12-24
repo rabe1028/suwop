@@ -56,6 +56,8 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         Event::AddImmichConnection { .. } => "Immich の接続先を確認中…",
         Event::ActivateImmichConnection { .. } => "Immich の接続先を切り替え中…",
         Event::DisconnectImmichConnection { .. } => "Immich の接続先を解除中…",
+        Event::SetAutoCopy { .. } => "自動コピーの設定を保存中…",
+        Event::CopyNext { .. } => "Apple Photosの原本を確認中…",
         Event::SetConnectionName { .. } => "保存先の表示名を保存中…",
         Event::ResolveAmazonUploads { .. } => "Amazon Photosの保存結果を照合中…",
         Event::Copy { .. } | Event::CopyTo { .. } | Event::CopyToConnection { .. } => {
@@ -155,6 +157,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::AppleChanged
         | Event::AppleAlbumsChanged
         | Event::AppleHistoryChanged { .. }
+        | Event::SharedIndex { .. }
         | Event::AppleHints { .. }
         | Event::AppleHinted { .. }
         | Event::AutoIndex { .. }
