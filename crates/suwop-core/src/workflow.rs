@@ -1837,20 +1837,22 @@ impl Runtime<'_> {
                 },
             )
             .await?;
-        let mut verification = self.export_readback(&created.0, "verify").await?;
-        let mut verified =
-            crate::transfer_lifecycle::verify_copy(&step.receipt, &created.0, &verification)?;
-        if self
-            .stack_verified_pair(&step.receipt, &mut verification)
-            .await?
-        {
-            verified =
-                crate::transfer_lifecycle::verify_copy(&step.receipt, &created.0, &verification)?;
+        self.finish_verified_copy(&step.receipt, &created.0, rev)
+            .await
+    }
+    async fn finish_verified_copy(
+        &self,
+        receipt: &TransferReceipt,
+        created: &[AssetKey],
+        rev: suwop_catalog::stage::RowRev,
+    ) -> Result<(), String> {
+        let mut verification = self.export_readback(created, "verify").await?;
+        let mut verified = crate::transfer_lifecycle::verify_copy(receipt, created, &verification)?;
+        if self.stack_verified_pair(receipt, &mut verification).await? {
+            verified = crate::transfer_lifecycle::verify_copy(receipt, created, &verification)?;
         }
-        let step = crate::transfer_lifecycle::reduce(
-            &step.receipt,
-            LifecycleEvent::CopyVerified(verified),
-        )?;
+        let step =
+            crate::transfer_lifecycle::reduce(receipt, LifecycleEvent::CopyVerified(verified))?;
         self.catalog
             .persist_receipt_result(&step.receipt, rev)
             .map_err(|e| self.receipt_error(e))?;

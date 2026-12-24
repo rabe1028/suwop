@@ -1,7 +1,7 @@
 import Foundation
 
 extension AppleShell {
-    func beginWorkflow() -> ContentPresentationContext {
-        presentationEpoch.beginWorkflow()
+    func beginWorkflow(confirmationSceneID: String? = nil) -> ContentPresentationContext {
+        presentationEpoch.beginWorkflow(confirmationSceneID: confirmationSceneID)
     }
 }

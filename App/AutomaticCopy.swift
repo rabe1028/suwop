@@ -34,12 +34,14 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
-    func repairRaw(_ gap: RawGap) {
+    func repairRaw(_ gap: RawGap, sceneID: String) {
         let destination = GalleryDestinationKey(provider: gap.jpeg.provider, scope: gap.jpeg.scope)
-        copyNext(destination: destination, key: gap.source, repair: gap)
+        copyNext(destination: destination, key: gap.source, repair: gap, sceneID: sceneID)
     }
 
-    private func copyNext(destination: GalleryDestinationKey, key: AssetKey?, repair: RawGap? = nil) {
+    private func copyNext(
+        destination: GalleryDestinationKey, key: AssetKey?, repair: RawGap? = nil, sceneID: String? = nil
+    ) {
         do {
             var event: [String: JSONValue] = try [
                 "type": .string("copyNext"), "destination": .from(destination),
@@ -49,7 +51,7 @@ extension LibraryModel {
             if let repair {
                 event["repair"] = try .from(repair)
             }
-            send(event) { [weak self] success in
+            send(event, confirmationSceneID: sceneID) { [weak self] success in
                 if success, repair != nil {
                     self?.deferredRefreshes.library = true
                 } else if success, key != nil {
@@ -76,6 +78,7 @@ struct AutomaticCopySettings: View {
     @ObservedObject var model: LibraryModel
     let destination: GalleryDestinationKey
     @Environment(\.dismiss) private var dismiss
+    @State private var sceneID = UUID().uuidString
     @State private var proposed: CopyMode?
 
     private var rule: CopyStatus? {
@@ -113,7 +116,7 @@ struct AutomaticCopySettings: View {
                     }
                 }.disabled(model.isBusy)
                 if destination.provider == .immich {
-                    RawGapList(model: model, destination: destination)
+                    RawGapList(model: model, destination: destination, sceneID: sceneID)
                 }
                 if let error = model.errorMessage {
                     Text(error).foregroundStyle(.red)
@@ -142,6 +145,7 @@ struct AutomaticCopySettings: View {
             }
         }
         #if os(macOS)
+        .background(NativeScenePresentationAnchor(sceneID: sceneID))
         .frame(minWidth: 560, minHeight: 540)
         #endif
     }
@@ -150,21 +154,32 @@ struct AutomaticCopySettings: View {
 struct RepairRawButton: View {
     @ObservedObject var model: LibraryModel
     let gap: RawGap
+    let sceneID: String
     @State private var confirming = false
 
+    private var resuming: Bool {
+        gap.resumeRaw != nil
+    }
+
     var body: some View {
-        Button("Immichに不足RAWをコピー・\(gap.name)") { confirming = true }
+        Button((resuming ? "送信済みRAWの確認を再開・" : "Immichに不足RAWをコピー・") + gap.name) { confirming = true }
             .accessibilityIdentifier("repairMissingRaw")
             .disabled(model.isBusy)
-            .alert("不足しているRAWをコピーしますか？", isPresented: $confirming) {
-                Button("コピーしてスタックにする") { model.repairRaw(gap) }
+            .alert(resuming ? "送信済みの原本を確認しますか？" : "不足しているRAWをコピーしますか？", isPresented: $confirming) {
+                Button(resuming ? "確認してスタックにする" : "コピーしてスタックにする") {
+                    model.repairRaw(gap, sceneID: sceneID)
+                }
                 Button("キャンセル", role: .cancel) {}
             } message: {
                 let target = GalleryDestinationKey(provider: gap.jpeg.provider, scope: gap.jpeg.scope)
                 let size = ByteCountFormatter.string(fromByteCount: gap.bytes, countStyle: .file)
-                Text(
-                    "\(model.connectionTitle(target)) に \(gap.name)（\(size)）を送り、既存のJPEGと組にします。Apple Photosの原本は残ります。"
-                )
+                if resuming {
+                    Text("\(model.connectionTitle(target)) の \(gap.name) とJPEGを再送せず照合し、スタックの作成を再開します。")
+                } else {
+                    Text(
+                        "\(model.connectionTitle(target)) に \(gap.name)（\(size)）を送り、既存のJPEGと組にします。Apple Photosの原本は残ります。"
+                    )
+                }
             }
     }
 }
@@ -172,13 +187,14 @@ struct RepairRawButton: View {
 private struct RawGapList: View {
     @ObservedObject var model: LibraryModel
     let destination: GalleryDestinationKey
+    let sceneID: String
     @State private var search = ""
     @State private var page: RawGapPage?
     @State private var error: String?
     @State private var after: Int64 = 0
 
     var body: some View {
-        Section("ImmichにRAWがない写真") {
+        Section("Immichの不足RAWと中断したコピー") {
             Text("原本照合済みで、スタックに入っていないJPEGが1件だけある組を表示します。")
                 .font(.caption)
             TextField("原本のファイル名で検索", text: $search)
@@ -188,7 +204,7 @@ private struct RawGapList: View {
                 Text(error)
             } else if let page {
                 ForEach(page.gaps, id: \.source) { gap in
-                    RepairRawButton(model: model, gap: gap)
+                    RepairRawButton(model: model, gap: gap, sceneID: sceneID)
                 }
                 if page.gaps.isEmpty {
                     Text("このページに該当する写真はありません。")

@@ -133,17 +133,13 @@ impl Runtime<'_> {
         Ok("Apple Photosからの自動コピーを設定しました。".into())
     }
 
-    pub(super) async fn copy_next(
-        &mut self,
+    fn copy_candidate(
+        &self,
         keys: &[AssetKey],
         target: &Target,
         manual: Option<&RawGap>,
-        id: &str,
-        now: f64,
-    ) -> Result<String, String> {
-        self.check_copy_scope(target)?;
-        let (mut rule, after, expected) = self
-            .catalog
+    ) -> Result<(Option<Rule>, i64, Option<RawGap>), String> {
+        self.catalog
             .read(|tx| {
                 let (rule, after) = if manual.is_some() {
                     (None, 0)
@@ -181,7 +177,29 @@ impl Runtime<'_> {
                 }
                 Ok((rule, after, expected))
             })
-            .map_err(|_| STALE)?;
+            .map_err(|_| STALE.to_owned())
+    }
+
+    pub(super) async fn copy_next(
+        &mut self,
+        keys: &[AssetKey],
+        target: &Target,
+        manual: Option<&RawGap>,
+        id: &str,
+        now: f64,
+    ) -> Result<String, String> {
+        self.check_copy_scope(target)?;
+        if let Some(row) = manual
+            && let Some(raw) = &row.resume_raw
+        {
+            if keys != std::slice::from_ref(&row.source)
+                || row.source.scope != self.roster.apple_scope
+            {
+                return Err(STALE.into());
+            }
+            return self.resume_raw_pair(target, row, raw, id).await;
+        }
+        let (mut rule, after, expected) = self.copy_candidate(keys, target, manual)?;
         if !keys.is_empty() {
             if let Some(r) = &mut rule {
                 r.paused = true;
@@ -235,6 +253,91 @@ impl Runtime<'_> {
             "コピー先の原本を検証しました。Apple Photosの原本は残っています。"
         }
         .into())
+    }
+
+    /// Explicit repair only. No asset upload path, new receipt or Move authority.
+    async fn resume_raw_pair(
+        &mut self,
+        target: &Target,
+        row: &RawGap,
+        raw: &AssetKey,
+        id: &str,
+    ) -> Result<String, String> {
+        let source = std::slice::from_ref(&row.source);
+        let keys = [row.jpeg.clone(), raw.clone()];
+        self.check_catalog_source(source)?;
+        self.check_catalog_source(&keys)?;
+        self.check_sources(source)?;
+        let [pending] = self.records.pending_uploads.as_slice() else {
+            return Err(STALE.into());
+        };
+        if pending.key != *raw || !self.records.upload_intents.is_empty() {
+            return Err(STALE.into());
+        }
+        let pending = pending.clone();
+        let saved = self
+            .catalog
+            .read(|tx| {
+                let asset = tx.asset(&row.source)?.ok_or(StoreError::Stale)?;
+                if copy::manual_gap(tx, &asset, target)?.as_ref() != Some(row) {
+                    return Err(StoreError::Stale);
+                }
+                let mut matches = tx.receipts_touching(source)?.into_iter().filter(|r| {
+                    r.phase == super::TransferPhase::Copying
+                        && r.intent == TransferIntent::Copy
+                        && r.destination_provider == Provider::Immich
+                        && r.destination_scope == target.scope
+                        && r.source.as_slice() == std::slice::from_ref(&pending.source)
+                        && r.signatures.contains(&pending.signature)
+                });
+                let receipt = matches.next().ok_or(StoreError::Stale)?;
+                if matches.next().is_some() {
+                    return Err(StoreError::Stale);
+                }
+                tx.receipt(&receipt.id)?.ok_or(StoreError::Stale)
+            })
+            .map_err(|_| STALE)?;
+        let receipt = saved.value;
+        self.workspace(id).await?;
+        let bundle = self.export(source, "source").await?;
+        let [apple] = bundle.assets.as_slice() else {
+            return Err(STALE.into());
+        };
+        if !apple.same_content_evidence(&pending.source)
+            || bundle.signatures() != receipt.signatures
+        {
+            return Err(STALE.into());
+        }
+        let file = bundle
+            .files
+            .iter()
+            .find(|f| f.resource == pending.resource && f.signature == pending.signature)
+            .ok_or(STALE)?;
+        let pair = self.export(&keys, "pair").await?;
+        crate::transfer_lifecycle::verify_copy(&receipt, &keys, &pair)?;
+        if pair.assets.iter().any(|a| {
+            a.immich_stack != ImmichStackState::Unstacked
+                || a.immich_visibility != Some(suwop_catalog::model::ImmichVisibility::Timeline)
+                || a.originals().count() != 1
+        }) {
+            return Err(STALE.into());
+        }
+        self.check_transfer_trash(&bundle.assets, Some((Provider::Immich, &target.scope)))?;
+        self.check_transfer_trash(&pair.assets, None)?;
+        self.check_content_generation(source)?;
+        let backend =
+            super::ImmichBackend::new(self.immich_session_for_scope(&target.scope).await?);
+        self.scoped_import = Some(target.clone());
+        let result = backend
+            .resume_upload(&self.read_io(), self, file, &pending)
+            .await;
+        self.scoped_import = None;
+        if result? != raw.asset_id {
+            return Err(STALE.into());
+        }
+        self.finish_verified_copy(&receipt, &keys, saved.rev)
+            .await?;
+        Ok("送信済みのRAWとJPEGを確認し、スタックにしました。".into())
     }
 
     async fn amazon_overlap(&self, bundle: &TransferBundle, scope: &str) -> Result<bool, String> {

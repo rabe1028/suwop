@@ -59,12 +59,13 @@ import SuwopShell
         self.independentProviders = independentProviders
     }
 
-    func beginWorkflow() -> ContentPresentationContext {
+    func beginWorkflow(confirmationSceneID: String? = nil) -> ContentPresentationContext {
         ContentPresentationContext(
             epoch: self,
             value: value,
             protectionValue: protectionValue,
-            appleRevision: appleRevision
+            appleRevision: appleRevision,
+            confirmationSceneID: confirmationSceneID
         )
     }
 
@@ -107,6 +108,7 @@ import SuwopShell
     fileprivate let value: UInt64
     fileprivate let protectionValue: UInt64
     fileprivate let appleRevision: UInt64
+    let confirmationSceneID: String?
 
     func belongs(to epoch: ContentPresentationEpoch) -> Bool {
         self.epoch === epoch

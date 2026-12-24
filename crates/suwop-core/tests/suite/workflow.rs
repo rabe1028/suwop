@@ -45,6 +45,7 @@ enum UploadFault {
 #[derive(Clone, Copy)]
 enum ObserveWrite {
     Post,
+    Created,
     Put,
     /// Apple access changes right after `DeletingSource` is saved.
     Deletion,
@@ -349,7 +350,9 @@ impl Shell {
             }
             _ => {}
         }
-        if let Some(which @ (ObserveWrite::Post | ObserveWrite::Put)) = self.observe_write {
+        if let Some(which @ (ObserveWrite::Post | ObserveWrite::Created | ObserveWrite::Put)) =
+            self.observe_write
+        {
             self.observe_write = None;
             let generation = core.apple_generation.clone();
             let sink = core.commits.clone();
@@ -362,6 +365,9 @@ impl Shell {
                 }
                 if matches!(which, ObserveWrite::Post)
                     && family == JournalFamily::UploadIntent as i64
+                    || matches!(which, ObserveWrite::Created)
+                        && family == JournalFamily::PendingUpload as i64
+                        && phase == suwop_core::immich::UploadPhase::MetadataPending as i64
                     || matches!(which, ObserveWrite::Put)
                         && family == JournalFamily::PendingUpload as i64
                         && phase == suwop_core::immich::UploadPhase::MetadataStarted as i64

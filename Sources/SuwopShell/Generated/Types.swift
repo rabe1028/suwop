@@ -4488,11 +4488,13 @@ public struct RawGap: Codable, Sendable {
     public var bytes: Int64
     public var jpeg: AssetKey
     public var name: String
+    public var resumeRaw: AssetKey?
     public var source: AssetKey
-    public init(bytes: Int64, jpeg: AssetKey, name: String, source: AssetKey) {
+    public init(bytes: Int64, jpeg: AssetKey, name: String, resumeRaw: AssetKey? = nil, source: AssetKey) {
         self.bytes = bytes
         self.jpeg = jpeg
         self.name = name
+        self.resumeRaw = resumeRaw
         self.source = source
     }
 }

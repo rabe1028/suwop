@@ -37,6 +37,8 @@ pub struct CopyStatus {
 pub struct RawGap {
     pub source: AssetKey,
     pub jpeg: AssetKey,
+    #[serde(default)]
+    pub resume_raw: Option<AssetKey>,
     pub name: String,
     pub bytes: u64,
 }
@@ -102,6 +104,27 @@ pub(crate) fn source_ok(tx: &ReadTx<'_>, a: &StoredAsset) -> Result<bool> {
 }
 
 pub(crate) fn gap(tx: &ReadTx<'_>, a: &StoredAsset, target: &Target) -> Result<Option<RawGap>> {
+    inspect(tx, a, target, false)
+}
+
+pub(crate) fn manual_gap(
+    tx: &ReadTx<'_>,
+    a: &StoredAsset,
+    target: &Target,
+) -> Result<Option<RawGap>> {
+    let row = inspect(tx, a, target, true)?;
+    if row.as_ref().is_some_and(|g| g.resume_raw.is_none()) && held(tx, a, target)? {
+        return Ok(None);
+    }
+    Ok(row)
+}
+
+fn inspect(
+    tx: &ReadTx<'_>,
+    a: &StoredAsset,
+    target: &Target,
+    manual: bool,
+) -> Result<Option<RawGap>> {
     if target.provider != Provider::Immich
         || !a.fingerprints_complete()
         || a.originals().count() != 2
@@ -138,9 +161,6 @@ pub(crate) fn gap(tx: &ReadTx<'_>, a: &StoredAsset, target: &Target) -> Result<O
         || !tx.can_operate(&remote.key, true)?
         || tx.visible_id(&remote.key, true)?.is_none()
         || !tx.fences(std::slice::from_ref(&remote.key))?.is_empty()
-        || !tx
-            .original_matches(target.provider, &target.scope, r)?
-            .is_empty()
         || tx
             .original_matches(Provider::Apple, &a.key.scope, j)?
             .iter()
@@ -148,7 +168,38 @@ pub(crate) fn gap(tx: &ReadTx<'_>, a: &StoredAsset, target: &Target) -> Result<O
     {
         return Ok(None);
     }
+    let raw_matches = tx.original_matches(target.provider, &target.scope, r)?;
+    let resume_raw = match raw_matches.as_slice() {
+        [] => None,
+        [member]
+            if manual
+                && member.key != remote.key
+                && member.immich_stack == ImmichStackState::Unstacked
+                && member.immich_visibility == remote.immich_visibility
+                && member.fingerprints_complete()
+                && member.originals().count() == 1
+                && member
+                    .originals()
+                    .any(|x| x.role == ResourceRole::RawImage && x.bytes == raw.bytes)
+                && tx.can_operate(&member.key, true)?
+                && tx.visible_id(&member.key, true)?.is_some()
+                && tx.fences(std::slice::from_ref(&member.key))?.is_empty()
+                && tx
+                    .journal::<crate::immich::PendingUpload>(&serde_json::to_string(&member.key)?)?
+                    .is_some_and(|p| {
+                        p.value.key == member.key
+                            && p.value.source.key == a.key
+                            && p.value.source.revision == a.revision
+                            && p.value.resource == *raw
+                            && p.value.live_id.is_none()
+                    }) =>
+        {
+            Some(member.key.clone())
+        }
+        _ => return Ok(None),
+    };
     Ok(Some(RawGap {
+        resume_raw,
         source: a.key.clone(),
         jpeg: remote.key.clone(),
         name: raw.name.clone(),
@@ -195,8 +246,7 @@ impl RawGapSearch {
         };
         for (_, key) in page {
             if let Some(a) = tx.asset(&key)?
-                && let Some(row) = gap(tx, &a, &self.destination)?
-                && !held(tx, &a, &self.destination)?
+                && let Some(row) = manual_gap(tx, &a, &self.destination)?
             {
                 gaps.push(row);
             }

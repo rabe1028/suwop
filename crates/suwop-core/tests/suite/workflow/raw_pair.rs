@@ -664,3 +664,41 @@ fn raw_backfill_keeps_activation_boundary_through_pause_and_new_arrivals() -> Re
     assert_eq!((shell.writes, shell.deleted), (1, 0));
     Ok(())
 }
+
+#[test]
+fn explicit_recovery_of_uploaded_raw_does_not_post_either_original() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    let gap = find_gaps(&core)?.pop().ok_or("gap")?;
+    shell.observe_write = Some(ObserveWrite::Created);
+    shell.run(&core, repair_event(gap.clone()))?;
+    assert_eq!(core.receipt("repair")?.phase, TransferPhase::Copying);
+    assert_eq!((shell.writes, shell.metadata_writes), (1, 0));
+    let mut raw = core.asset(&gap.jpeg)?;
+    raw.key.asset_id = RAW.into();
+    raw.resources = vec![shell.source.files[1].resource.clone()];
+    raw.name = raw.resources[0].name.clone();
+    let key = raw.key.clone();
+    core.catalog
+        .write(|tx| {
+            let scope = tx.scope(Provider::Immich, "immich")?;
+            tx.upsert_assets(scope, &[raw], suwop_catalog::Upsert::Verified)
+        })
+        .map_err(|e| e.to_string())?;
+    let row = find_gaps(&core)?.pop().ok_or("pending pair")?;
+    assert_eq!(row.resume_raw, Some(key));
+    shell.run(&core, repair_event(gap))?;
+    assert!(core.view().error.is_some());
+    shell.confirm = Some(true);
+    shell.run(&core, repair_event(row.clone()))?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(core.receipt("repair")?.phase, TransferPhase::Copied);
+    assert!(core.view().state.pending_uploads.is_empty());
+    shell.run(&core, repair_event(row))?;
+    assert!(core.view().error.is_some());
+    assert_eq!(
+        (shell.writes, shell.metadata_writes, shell.deleted),
+        (1, 1, 0)
+    );
+    assert_eq!(shell.pair.ok_or("pair")?.stacks, 1);
+    Ok(())
+}

@@ -1,6 +1,10 @@
 import Foundation
 import SuwopShell
 
+@Observable @MainActor final class GalleryNavigation {
+    var returnCursor: Cursor?
+}
+
 struct LibraryHistory {
     struct Page {
         let after: Int64?

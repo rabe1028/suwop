@@ -5,6 +5,7 @@ struct ViewerNotices: View {
     let model: LibraryModel
     let photo: UnifiedPhoto
     let record: AssetReply?
+    @State private var sceneID = UUID().uuidString
 
     var body: some View {
         if model.selectedPresentation(photo) != nil {
@@ -16,7 +17,10 @@ struct ViewerNotices: View {
                 .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinaryLivePairReadOnly")
         }
         if let gap = model.info(photo)?.rawGaps.first {
-            RepairRawButton(model: model, gap: gap)
+            RepairRawButton(model: model, gap: gap, sceneID: sceneID)
+            #if os(macOS)
+                .background(NativeScenePresentationAnchor(sceneID: sceneID))
+            #endif
         }
         #if os(macOS)
             if record?.appleHint == true, record?.asset?.key == model.displayedSource(photo)?.key {

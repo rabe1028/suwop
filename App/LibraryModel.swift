@@ -3,10 +3,6 @@ import Photos
 import SuwopShell
 import SwiftUI
 
-@Observable @MainActor final class GalleryNavigation {
-    var returnCursor: Cursor?
-}
-
 @MainActor final class LibraryModel: ObservableObject {
     @Published private(set) var view: ShellView?
     let progress = LibraryProgress()
@@ -323,6 +319,7 @@ extension LibraryModel {
     func send(
         _ event: [String: JSONValue],
         preservingError: Bool = false,
+        confirmationSceneID: String? = nil,
         completion: (@MainActor (Bool) -> Void)? = nil
     ) {
         guard canStartWork, let runtime else {
@@ -337,7 +334,7 @@ extension LibraryModel {
         if !preservingError {
             errorMessage = nil
         }
-        let presentationContext = shell?.beginWorkflow()
+        let presentationContext = shell?.beginWorkflow(confirmationSceneID: confirmationSceneID)
         work = Task {
             defer {
                 preservingDiagnostic = false
