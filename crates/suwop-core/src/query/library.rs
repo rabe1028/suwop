@@ -41,6 +41,8 @@ pub struct AssetReply {
     pub apple_hint: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_index: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub past_index: Option<bool>,
     pub live_candidate: bool,
     pub archive_action: Option<crate::immich_archive::ImmichArchiveActionHint>,
 }
@@ -173,15 +175,16 @@ impl AssetRecord {
                         .any(|r| r.role == crate::domain::ResourceRole::LiveVideo)
             });
         let apple_hint = crate::app::apple_hints::shown(tx, s, asset.as_ref())?.then_some(true);
+        let mut past_index = None;
         let shared_index = if let Some(a) = &asset
             && a.key.provider == Provider::Apple
             && s.roster.iter().any(|(p, name, grant)| {
                 *p == Provider::Apple && name == &a.key.scope && *grant == ScanAccess::Full
             })
             && !a.fingerprints_complete()
-            && tx.shared_mark(&a.key)?
         {
-            Some(true)
+            past_index = tx.past_mark(&a.key)?.then_some(true);
+            (past_index.is_none() && tx.shared_mark(&a.key)?).then_some(true)
         } else {
             None
         };
@@ -190,6 +193,7 @@ impl AssetRecord {
             visibility_action,
             apple_hint,
             shared_index,
+            past_index,
             live_candidate,
             archive_action,
         })

@@ -56,7 +56,9 @@ impl IndexExport {
         for (_, key) in page {
             if let Some(a) = tx.asset(&key)?
                 && super::copy::source_ok(tx, &a)?
-                && (a.fingerprints_complete() || crate::app::apple_hints::shown(tx, s, Some(&a))?)
+                && (a.fingerprints_complete()
+                    || tx.past_mark(&key)?
+                    || crate::app::apple_hints::shown(tx, s, Some(&a))?)
             {
                 rows.push(IndexTicket {
                     local: key.asset_id,

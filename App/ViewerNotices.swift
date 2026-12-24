@@ -22,6 +22,9 @@ struct ViewerNotices: View {
                 .background(NativeScenePresentationAnchor(sceneID: sceneID))
             #endif
         }
+        if record?.pastIndex == true, record?.asset?.key == model.displayedSource(photo)?.key {
+            Text("変更前に原本を照合済み（現在の原本は未確認）").font(.caption)
+        }
         if record?.sharedIndex == true, record?.asset?.key == model.displayedSource(photo)?.key {
             Text("共有索引あり（この端末では未照合）").font(.caption)
         }

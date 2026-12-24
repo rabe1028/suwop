@@ -1130,3 +1130,6 @@ fn raw_jpeg_badge_uses_only_visible_originals() -> Test {
     assert_eq!(badge(vec![stack], true)?, 8 | 32);
     Ok(())
 }
+
+#[path = "past.rs"]
+mod past;

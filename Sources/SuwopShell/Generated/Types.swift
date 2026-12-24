@@ -835,13 +835,15 @@ public struct AssetReply: Codable, Sendable {
     public var archiveAction: ImmichArchiveActionHint?
     public var asset: StoredAsset?
     public var liveCandidate: Bool
+    public var pastIndex: Bool?
     public var sharedIndex: Bool?
     public var visibilityAction: ImmichVisibilityActionHint?
-    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, sharedIndex: Bool? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
+    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, pastIndex: Bool? = nil, sharedIndex: Bool? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
         self.appleHint = appleHint
         self.archiveAction = archiveAction
         self.asset = asset
         self.liveCandidate = liveCandidate
+        self.pastIndex = pastIndex
         self.sharedIndex = sharedIndex
         self.visibilityAction = visibilityAction
     }
