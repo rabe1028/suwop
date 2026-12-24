@@ -66,6 +66,7 @@ private extension CopyMode {
         case .off: "オフ"
         case .newOnly: "これから一覧に追加される写真・動画"
         case .includeExisting: "既存の写真・動画も含める"
+        case .rawThenNew: "不足RAWを補完し、今後の写真・動画もコピー"
         case .rawGaps: "JPEGだけ保存済みのRAWを補完"
         }
     }
@@ -88,7 +89,9 @@ struct AutomaticCopySettings: View {
                     Text("自動コピー・" + (rule?.mode ?? .off).title).font(.headline)
                     if let rule {
                         Text("コピー確認済み \(rule.copied) 件・見送り \(rule.skipped) 件")
-                        if rule.paused {
+                        if rule.paused, model.isBusy {
+                            Text("コピーの処理中です。")
+                        } else if rule.paused {
                             Text("中断または失敗したため停止中。転送履歴と保存先の状態を確認してください。未確定の書き込みは自動再送しません。")
                                 .foregroundStyle(.orange)
                             Button("確認して再開") { proposed = rule.mode }
@@ -98,7 +101,8 @@ struct AutomaticCopySettings: View {
                         Button("自動コピーをオフにする") { model.setCopy(.off, destination: destination) }
                     }
                     ForEach(CopyMode.allCases, id: \.self) { mode in
-                        if mode != .off, mode != rule?.mode, mode != .rawGaps || destination.provider == .immich {
+                        let immichOnly = mode == .rawGaps || mode == .rawThenNew
+                        if mode != .off, mode != rule?.mode, !immichOnly || destination.provider == .immich {
                             Button(mode.title) { proposed = mode }
                         }
                     }

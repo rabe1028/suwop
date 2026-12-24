@@ -1806,6 +1806,8 @@ impl Runtime<'_> {
         } else {
             None
         };
+        // A destination preflight may outlive the Apple access it started with.
+        self.check_content_generation(keys)?;
         // The reducer admits the receipt; its save must complete before import.
         let step = crate::transfer_lifecycle::start(TransferReceipt {
             id: id.into(),

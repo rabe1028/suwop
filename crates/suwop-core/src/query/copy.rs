@@ -15,6 +15,7 @@ pub enum CopyMode {
     NewOnly,
     IncludeExisting,
     RawGaps,
+    RawThenNew,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -61,6 +62,11 @@ pub(crate) struct Rule {
     pub target: Target,
     pub mode: CopyMode,
     pub after: i64,
+    // Freeze the old library at opt-in, even over app restarts.
+    #[serde(default)]
+    pub raw_through: Option<i64>,
+    #[serde(default)]
+    pub interruptions: u8,
     pub copied: u32,
     pub skipped: u32,
     pub paused: bool,
@@ -216,11 +222,21 @@ pub(crate) fn overlaps(tx: &ReadTx<'_>, a: &StoredAsset, target: &Target) -> Res
 
 impl Rule {
     pub(crate) fn step(&self, tx: &ReadTx<'_>) -> Result<(i64, Option<AssetKey>)> {
-        let raw = self.mode == CopyMode::RawGaps;
+        let boundary = if self.mode == CopyMode::RawThenNew {
+            Some(self.raw_through.ok_or(StoreError::Invalid)?)
+        } else {
+            None
+        };
+        let raw = self.mode == CopyMode::RawGaps || boundary.is_some();
         let mut after = self.after;
         let page = tx.apple_copy_page(&self.apple, self.after, raw, "")?;
         let short = page.len() < 128;
         for (pk, k) in page {
+            if let Some(end) = boundary
+                && pk > end
+            {
+                return Ok((end, None));
+            }
             after = pk;
             let Some(a) = tx.asset(&k)? else { continue };
             if !source_ok(tx, &a)? || held(tx, &a, &self.target)? {
@@ -234,7 +250,10 @@ impl Rule {
             return Ok((pk, Some(k)));
         }
         if short {
-            after = after.max(tx.latest_apple_pk(&self.apple)?);
+            after = match boundary {
+                Some(end) => end,
+                None => after.max(tx.latest_apple_pk(&self.apple)?),
+            };
         }
         Ok((after, None))
     }

@@ -85,7 +85,9 @@ impl Runtime<'_> {
             return Ok("自動コピーを停止しました。".into());
         }
         self.check_copy_scope(target)?;
-        if mode == CopyMode::RawGaps && target.provider != Provider::Immich {
+        if matches!(mode, CopyMode::RawGaps | CopyMode::RawThenNew)
+            && target.provider != Provider::Immich
+        {
             return Err(STALE.into());
         }
         let apple = self.roster.apple_scope.clone();
@@ -98,6 +100,11 @@ impl Runtime<'_> {
                 {
                     return Ok(r);
                 }
+                let raw_through = if mode == CopyMode::RawThenNew {
+                    Some(tx.latest_apple_pk(&apple)?)
+                } else {
+                    None
+                };
                 let after = if mode == CopyMode::NewOnly {
                     tx.latest_apple_pk(&apple)?
                 } else {
@@ -106,8 +113,14 @@ impl Runtime<'_> {
                 Ok(Rule {
                     apple,
                     target: target.clone(),
-                    mode,
+                    mode: if raw_through == Some(0) {
+                        CopyMode::NewOnly
+                    } else {
+                        mode
+                    },
                     after,
+                    raw_through,
+                    interruptions: 0,
                     copied: 0,
                     skipped: 0,
                     paused: false,
@@ -115,6 +128,7 @@ impl Runtime<'_> {
             })
             .map_err(|_| STALE)?;
         rule.paused = false;
+        rule.interruptions = 0;
         self.save_rule(target, Some(rule))?;
         Ok("Apple Photosからの自動コピーを設定しました。".into())
     }
@@ -177,12 +191,39 @@ impl Runtime<'_> {
                 target: target.clone(),
                 expected,
             });
-            self.copy_to_scoped(keys, target, TransferIntent::Copy, id, now)
-                .await?;
+            if let Err(error) = self
+                .copy_to_scoped(keys, target, TransferIntent::Copy, id, now)
+                .await
+            {
+                // Fetching an iCloud original can emit PHChange. Re-enter from
+                // the unchanged cursor only before receipt admission. A saved
+                // receipt may precede a remote write with a lost response.
+                if let Some(mut r) = rule
+                    && r.interruptions < 2
+                    && self.read_io().check_apple().as_ref().err() == Some(&error)
+                    && self
+                        .catalog
+                        .read(|tx| tx.receipt(id))
+                        .is_ok_and(|row| row.is_none())
+                {
+                    r.interruptions += 1;
+                    r.paused = false;
+                    self.save_rule(target, Some(r))?;
+                    return Ok(
+                        "写真の変更を検出したため、送信前に原本とアクセスを再確認します。".into(),
+                    );
+                }
+                return Err(error);
+            }
         }
         let skipped = self.copy_plan.is_some();
         if let Some(mut r) = rule {
             r.after = after;
+            r.interruptions = 0;
+            if r.raw_through == Some(after) {
+                r.mode = CopyMode::NewOnly;
+                r.raw_through = None;
+            }
             r.paused = false;
             r.skipped += u32::from(skipped);
             r.copied += u32::from(!keys.is_empty() && !skipped);

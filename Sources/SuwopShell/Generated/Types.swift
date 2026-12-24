@@ -1041,6 +1041,7 @@ public enum CopyMode: String, Codable, CaseIterable, Sendable {
     case `newOnly`
     case `includeExisting`
     case `rawGaps`
+    case `rawThenNew`
 }
 
 public struct CopyStatus: Codable, Sendable {

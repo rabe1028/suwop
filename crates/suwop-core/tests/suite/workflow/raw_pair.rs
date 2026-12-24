@@ -535,3 +535,132 @@ fn raw_rule_drains_verified_pair_and_switches_off() -> Result<(), String> {
     assert!(status()?.is_empty());
     Ok(())
 }
+
+fn copy_status(core: &TestCore) -> Result<suwop_core::query::CopyStatus, String> {
+    core.catalog
+        .read(|tx| LibrarySummary {}.read(tx, &copy_session(), 0))
+        .map_err(|e| e.to_string())?
+        .auto_copies
+        .pop()
+        .ok_or("missing rule".into())
+}
+fn automatic_event(core: &TestCore) -> Result<Event, String> {
+    Ok(Event::CopyNext {
+        keys: copy_status(core)?.next.into_iter().collect(),
+        destination: target(),
+        repair: None,
+        id: "worker".into(),
+        now: 101.,
+    })
+}
+fn interrupt_export(core: &TestCore, shell: &mut Shell) -> Result<(), String> {
+    let mut effects = core.process_event(automatic_event(core)?);
+    loop {
+        let [Effect::Io(request)] = effects.as_slice() else {
+            return Err("expected source read".into());
+        };
+        let export = matches!(request.operation, ShellOperation::AppleExport { .. });
+        let reply = shell.handle(request.operation.clone())?;
+        if export {
+            core.apple_generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        effects = resolve_scan(core, &mut effects, reply)?;
+        if export {
+            return shell.drain(core, effects);
+        }
+    }
+}
+
+#[test]
+fn notice_before_receipt_replans_without_replaying_a_write() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    shell.run(
+        &core,
+        Event::SetAutoCopy {
+            destination: target(),
+            mode: CopyMode::RawGaps,
+        },
+    )?;
+    let next = copy_status(&core)?.next;
+    interrupt_export(&core, &mut shell)?;
+    assert_eq!(shell.writes, 0);
+    assert_eq!(core.view().error, None);
+    assert_eq!(copy_status(&core)?.next, next);
+    shell.run(&core, automatic_event(&core)?)?;
+    assert_eq!(copy_status(&core)?.copied, 1);
+    assert_eq!(shell.writes, 1);
+    Ok(())
+}
+#[test]
+fn repeated_interruption_or_started_journal_stays_paused() -> Result<(), String> {
+    for started in [false, true] {
+        let (core, mut shell) = partial();
+        shell.run(
+            &core,
+            Event::SetAutoCopy {
+                destination: target(),
+                mode: CopyMode::RawGaps,
+            },
+        )?;
+        if started {
+            shell.observe_write = Some(ObserveWrite::Post);
+            shell.run(&core, automatic_event(&core)?)?;
+            assert_eq!(core.receipt("worker")?.phase, TransferPhase::Copying);
+        } else {
+            for _ in 0..3 {
+                interrupt_export(&core, &mut shell)?;
+            }
+        }
+        assert!(core.view().error.is_some());
+        assert!(copy_status(&core)?.paused);
+        assert_eq!(shell.writes, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn raw_backfill_keeps_activation_boundary_through_pause_and_new_arrivals() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    let insert = |id: &str| -> Result<AssetKey, String> {
+        let mut asset = Shell::new().source.assets[0].clone();
+        asset.key.asset_id = id.to_owned();
+        asset.resources[0].sha1 = None;
+        let key = asset.key.clone();
+        core.catalog
+            .write(|tx| {
+                let scope = tx.scope(Provider::Apple, "apple")?;
+                tx.upsert_assets(scope, &[asset], suwop_catalog::Upsert::Verified)?;
+                tx.set_apple_gate(true)
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(key)
+    };
+    let _existing = insert("already-here")?;
+    let enable = Event::SetAutoCopy {
+        destination: target(),
+        mode: CopyMode::RawThenNew,
+    };
+    shell.run(&core, enable.clone())?;
+    let added = insert("new-during-backfill")?;
+    for _ in 0..3 {
+        interrupt_export(&core, &mut shell)?;
+    }
+    assert!(copy_status(&core)?.paused);
+    shell.run(&core, enable)?;
+    assert_eq!(
+        copy_status(&core)?.next,
+        Some(shell.source.assets[0].key.clone())
+    );
+    shell.run(&core, automatic_event(&core)?)?;
+    assert_eq!(core.view().error, None);
+    let status = copy_status(&core)?;
+    assert!(status.advance && status.next.is_none());
+    shell.run(&core, automatic_event(&core)?)?;
+    let ready = copy_status(&core)?;
+    assert_eq!(ready.mode, CopyMode::NewOnly);
+    assert_eq!(ready.next, Some(added));
+    assert_eq!(ready.copied, 1);
+    assert_eq!((shell.writes, shell.deleted), (1, 0));
+    Ok(())
+}
