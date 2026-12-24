@@ -227,6 +227,8 @@ pub(crate) trait ImportWindow: Send {
 
 #[derive(Debug)]
 pub(crate) struct ImportRequest<'a> {
+    /// JPEG already downloaded and compared with the Apple transfer bundle.
+    pub existing_jpeg: Option<&'a AssetKey>,
     /// The complete receipt whose `Copying` stage was saved; never inferred.
     pub receipt: &'a TransferReceipt,
     pub stage: suwop_catalog::stage::DurableStage,

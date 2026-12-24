@@ -13,6 +13,8 @@ pub struct PhotoDetail {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PhotoInfo {
+    #[serde(default)]
+    pub raw_gaps: Vec<super::RawGap>,
     pub id: i64,
     pub members: Vec<StoredAsset>,
     pub presence: Presence,
@@ -194,7 +196,9 @@ impl PhotoDetail {
         } else {
             vec![]
         };
+        let raw_gaps = viewer_gaps(tx, s, &photo.assets, &operation_keys)?;
         Ok(PhotoInfo {
+            raw_gaps,
             id: self.id,
             media: crate::media::kind(&photo),
             members: photo.assets,
@@ -209,4 +213,30 @@ impl PhotoDetail {
             apple_hide_keys,
         })
     }
+}
+
+fn viewer_gaps(
+    tx: &ReadTx<'_>,
+    s: &SessionSnapshot,
+    assets: &[StoredAsset],
+    operation_keys: &[AssetKey],
+) -> Result<Vec<super::RawGap>> {
+    let mut raw_gaps = Vec::new();
+    if let Some((scope, _)) = &s.immich {
+        let target = GalleryDestinationKey {
+            provider: crate::domain::Provider::Immich,
+            scope: scope.clone(),
+        };
+        for a in assets {
+            if a.key.provider == crate::domain::Provider::Apple
+                && super::copy::full(s, &a.key.scope, &target)
+                && let Some(gap) = super::copy::gap(tx, a, &target)?
+                && operation_keys.contains(&gap.jpeg)
+                && !super::copy::held(tx, a, &target)?
+            {
+                raw_gaps.push(gap);
+            }
+        }
+    }
+    Ok(raw_gaps)
 }

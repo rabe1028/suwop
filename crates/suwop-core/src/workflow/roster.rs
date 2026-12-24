@@ -76,6 +76,7 @@ impl Runtime<'_> {
                         Provider::Apple => true,
                     };
                     if !keep {
+                        super::auto_copy::forget(tx, header.provider, &header.name)?;
                         tx.forget_inventory(header.provider, &header.name)?;
                     }
                 }

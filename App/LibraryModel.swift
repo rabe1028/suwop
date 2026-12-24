@@ -49,6 +49,7 @@ import SwiftUI
     private var enqueuedHistoryNotice = false
     var appleHistoryEnabled = (try? CoreBridge.utility(29, input: .null).decode(Bool.self)) == true
     let automaticIndex = AutomaticIndex()
+    var copiesNeedRefresh = false
     @Published private(set) var work: Task<Void, Never>? {
         didSet { automaticIndex.schedule(self) }
     }

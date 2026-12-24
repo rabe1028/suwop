@@ -251,6 +251,8 @@ impl Event {
             | Self::CancelOrdinaryLivePair { .. }
             | Self::RetryOrdinaryLivePairCleanup { .. }
             | Self::OrdinaryLivePairCompleted { .. }
+            | Self::SetAutoCopy { .. }
+            | Self::CopyNext { .. }
             | Self::SetConnectionName { .. }
             | Self::CopyToConnection { .. }
             | Self::ResolveAmazonUploads { .. }

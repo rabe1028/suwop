@@ -172,6 +172,7 @@ mod selected_read_resume_tests {
                 session: Some(session.clone()),
                 workspace: None,
                 editing_token: None,
+                copy_plan: None,
                 scoped_import: None,
                 injected_registry: None,
             };

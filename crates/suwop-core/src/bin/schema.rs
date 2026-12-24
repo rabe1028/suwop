@@ -47,6 +47,8 @@ struct Protocol {
     organization_records: suwop_core::query::OrganizationRecords,
     record_group_summary: suwop_core::query::RecordGroupSummary,
     record_entry: suwop_core::query::RecordEntry,
+    raw_gap_search: suwop_core::query::RawGapSearch,
+    raw_gap_page: suwop_core::query::RawGapPage,
     library_info: suwop_core::query::LibraryInfo,
     scope_count: suwop_core::query::ScopeCount,
     asset_record: suwop_core::query::AssetRecord,

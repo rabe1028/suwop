@@ -9,6 +9,8 @@ pub struct LibrarySummary {}
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInfo {
+    #[serde(default)]
+    pub auto_copies: Vec<super::CopyStatus>,
     pub apple_access: ScanAccess,
     pub destinations: Vec<crate::browser::GalleryDestination>,
     pub pending_apple_count: u32,
@@ -115,6 +117,7 @@ impl LibrarySummary {
             })
             .collect();
         Ok(LibraryInfo {
+            auto_copies: super::copy::statuses(tx, s, &library.apple_scope)?,
             hint_progress: if apple_access == ScanAccess::Full {
                 crate::app::apple_hints::progress(tx, s)?
             } else {

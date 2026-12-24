@@ -86,6 +86,7 @@ impl OriginalImport for AppleBackend {
                 stage,
                 bundle,
                 now: _,
+                existing_jpeg: _,
             } = request;
             let plan = apple_import_plan(bundle)?;
             authorize_import(stage, receipt, bundle)?;

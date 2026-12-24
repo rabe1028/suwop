@@ -103,6 +103,7 @@ impl Shell {
                 let update = pair.fault == Fault::UpdateTime && pair.downloads >= 1;
                 let changed = pair.fault == Fault::ChangeBytes && pair.downloads >= 1;
                 let mut body = self.remote_asset();
+                body["visibility"] = json!("timeline");
                 if live && raw {
                     body["type"] = json!("VIDEO");
                 } else if live {
@@ -302,5 +303,235 @@ fn unpublished_live_parent_checks_its_link_without_making_a_raw_stack() -> Resul
     assert_eq!(shell.writes, 2);
     assert_eq!(shell.pair.ok_or("pair")?.stacks, 0);
     assert_eq!(core.receipt("receipt")?.phase, TransferPhase::Copied);
+    Ok(())
+}
+
+use suwop_core::{
+    browser::GalleryDestinationKey,
+    query::{CopyMode, LibrarySummary, RawGap, RawGapSearch},
+    session::SessionSnapshot,
+};
+
+fn target() -> GalleryDestinationKey {
+    GalleryDestinationKey {
+        provider: Provider::Immich,
+        scope: "immich".into(),
+    }
+}
+fn copy_session() -> SessionSnapshot {
+    SessionSnapshot {
+        ready: true,
+        apple_ok: true,
+        immich: Some(("immich".into(), test_session("immich").version)),
+        roster: vec![
+            (Provider::Apple, "apple".into(), ScanAccess::Full),
+            (Provider::Immich, "immich".into(), ScanAccess::Full),
+        ]
+        .into(),
+        ..Default::default()
+    }
+}
+fn partial() -> (TestCore, Shell) {
+    let mut shell = Shell::raw_pair();
+    shell.pair = Some(Pair {
+        published: true,
+        ..Pair::default()
+    });
+    let mut jpeg = shell.source.assets[0].clone();
+    jpeg.key = AssetKey {
+        provider: Provider::Immich,
+        scope: "immich".into(),
+        asset_id: ID.into(),
+    };
+    jpeg.resources.truncate(1);
+    jpeg.immich_stack = suwop_core::domain::ImmichStackState::Unstacked;
+    jpeg.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+    let settings = suwop_core::app::ConnectionSettings {
+        address: "https://test/api".into(),
+        credential_id: "key".into(),
+        allow_http: false,
+    };
+    let core = core_from_state(CatalogFixture {
+        schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+        apple_scope: "apple".into(),
+        connection: Some(settings.clone()),
+        immich_connections: vec![suwop_core::connections::ImmichConnection {
+            scope: "immich".into(),
+            settings,
+            version: test_session("immich").version,
+        }],
+        snapshots: vec![
+            LibrarySnapshot {
+                provider: Provider::Apple,
+                scope: "apple".into(),
+                assets: shell.source.assets.clone(),
+                access: ScanAccess::Full,
+                scanned_at: Some(1.0),
+            },
+            LibrarySnapshot {
+                provider: Provider::Immich,
+                scope: "immich".into(),
+                assets: vec![jpeg],
+                access: ScanAccess::Full,
+                scanned_at: Some(1.0),
+            },
+        ],
+        ..CatalogFixture::default()
+    });
+    (core, shell)
+}
+fn find_gaps(core: &TestCore) -> Result<Vec<RawGap>, String> {
+    core.catalog
+        .read(|tx| {
+            RawGapSearch {
+                destination: target(),
+                search: "test.jpg".into(),
+                after: 0,
+            }
+            .read(tx, &copy_session(), 0)
+        })
+        .map(|p| p.gaps)
+        .map_err(|e| e.to_string())
+}
+fn repair_event(row: RawGap) -> Event {
+    Event::CopyNext {
+        keys: vec![row.source.clone()],
+        destination: target(),
+        repair: Some(row),
+        id: "repair".into(),
+        now: 100.,
+    }
+}
+
+#[test]
+fn missing_raw_reuses_original_jpeg_and_verifies_stack_once() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    let gap = find_gaps(&core)?.pop().ok_or("no gap")?;
+    assert_eq!(gap.name, "test.dng");
+    shell.run(&core, repair_event(gap.clone()))?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(
+        (shell.writes, shell.metadata_writes, shell.deleted),
+        (1, 1, 0)
+    );
+    assert_eq!(shell.uploaded_name, "test.dng");
+    assert_eq!(shell.pair.as_ref().ok_or("pair")?.stacks, 1);
+    let receipt = core.receipt("repair")?;
+    assert_eq!(receipt.intent, TransferIntent::Copy);
+    assert_eq!(receipt.phase, TransferPhase::Copied);
+    assert_eq!(find_gaps(&core)?, Vec::<RawGap>::new());
+    shell.run(&core, repair_event(gap))?;
+    assert_eq!(shell.writes, 1);
+    Ok(())
+}
+#[test]
+fn automatic_repair_persists_and_never_replays_an_uncertain_post() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    shell.run(
+        &core,
+        Event::SetAutoCopy {
+            destination: target(),
+            mode: CopyMode::RawGaps,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    let status = || {
+        core.catalog
+            .read(|tx| LibrarySummary {}.read(tx, &copy_session(), 0))
+            .map_err(|e| e.to_string())?
+            .auto_copies
+            .pop()
+            .ok_or("no status".to_string())
+    };
+    let key = status()?.next.ok_or("no candidate")?;
+    shell.upload_fault = UploadFault::PostLost;
+    let run = Event::CopyNext {
+        keys: vec![key],
+        destination: target(),
+        repair: None,
+        id: "repair".into(),
+        now: 100.,
+    };
+    shell.run(&core, run.clone())?;
+    assert_eq!(shell.writes, 1);
+    assert!(status()?.paused);
+    shell.run(&core, run)?;
+    assert_eq!(shell.writes, 1);
+    assert_eq!(shell.deleted, 0);
+    Ok(())
+}
+#[test]
+fn new_only_excludes_prior_photos_and_wrong_jpeg_is_not_accepted() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    shell.run(
+        &core,
+        Event::SetAutoCopy {
+            destination: target(),
+            mode: CopyMode::NewOnly,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    let summary = core
+        .catalog
+        .read(|tx| LibrarySummary {}.read(tx, &copy_session(), 0))
+        .map_err(|e| e.to_string())?;
+    assert!(!summary.auto_copies.first().ok_or("rule")?.advance);
+    let mut gap = find_gaps(&core)?.pop().ok_or("no gap")?;
+    gap.jpeg.asset_id = RAW.into();
+    shell.run(&core, repair_event(gap))?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.writes, 0);
+    Ok(())
+}
+
+#[test]
+fn repair_rechecks_jpeg_before_sending_raw() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    let gap = find_gaps(&core)?.pop().ok_or("no gap")?;
+    shell.pair.as_mut().ok_or("pair")?.fault = Fault::ChangeBytes;
+    shell.run(&core, repair_event(gap))?;
+    assert!(core.view().error.is_some());
+    assert_eq!(
+        (shell.writes, shell.metadata_writes, shell.deleted),
+        (0, 0, 0)
+    );
+    assert_eq!(shell.pair.ok_or("pair")?.stacks, 0);
+    Ok(())
+}
+
+#[test]
+fn raw_rule_drains_verified_pair_and_switches_off() -> Result<(), String> {
+    let (core, mut shell) = partial();
+    let status = || {
+        core.catalog
+            .read(|tx| LibrarySummary {}.read(tx, &copy_session(), 0))
+            .map(|summary| summary.auto_copies)
+            .map_err(|e| e.to_string())
+    };
+    let set = |mode| Event::SetAutoCopy {
+        destination: target(),
+        mode,
+    };
+    shell.run(&core, set(CopyMode::RawGaps))?;
+    let key = status()?.pop().ok_or("rule")?.next.ok_or("no candidate")?;
+    shell.run(
+        &core,
+        Event::CopyNext {
+            keys: vec![key],
+            destination: target(),
+            repair: None,
+            id: "raw-auto".into(),
+            now: 100.,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    let result = status()?.pop().ok_or("rule")?;
+    assert_eq!(
+        (result.copied, result.skipped, result.paused, result.advance),
+        (1, 0, false, false)
+    );
+    assert_eq!((shell.writes, shell.deleted), (1, 0));
+    shell.run(&core, set(CopyMode::Off))?;
+    assert!(status()?.is_empty());
     Ok(())
 }

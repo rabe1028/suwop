@@ -132,6 +132,7 @@ impl Reader {
                 20 => read!(OrganizationRecollections),
                 21 => read!(OrganizationRecords),
                 22 => read!(LibrarySummary),
+                30 => read!(suwop_core::query::RawGapSearch),
                 23 => read!(AssetRecord),
                 24 => read!(CollectionPage),
                 25 => read!(AlbumMembers),
@@ -253,7 +254,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(29))
+            .entry(1000 + kind.min(30))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -501,8 +502,8 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(30), 0);
-        for kind in 1..=29 {
+        assert_eq!(crate::input_limits::query_bytes(31), 0);
+        for kind in 1..=30 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));

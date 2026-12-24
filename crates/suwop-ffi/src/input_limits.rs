@@ -9,7 +9,7 @@ use std::{collections::BTreeSet, fmt};
 pub const QUERY_RESPONSE: usize = 256 * 1024;
 pub fn query_bytes(kind: u32) -> usize {
     match kind {
-        1 | 2 | 29 => 16 * 1024,
+        1 | 2 | 29 | 30 => 16 * 1024,
         3 | 6 | 8 | 9 | 13..=15 | 17 | 19..=28 => 32 * 1024,
         4 => 12 * 1024,
         5 | 10 => 128 * 1024,

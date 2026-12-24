@@ -197,6 +197,8 @@ pub enum WindowDeltaReply {
         seq: u64,
     },
 }
+pub(crate) mod copy;
+pub use copy::{CopyMode, CopyStatus, RawGap, RawGapPage, RawGapSearch};
 mod photo;
 pub use photo::*;
 mod albums;

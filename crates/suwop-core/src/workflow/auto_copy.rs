@@ -1,0 +1,281 @@
+//! One copy per foreground workflow. Persist a pause *before* any outbound
+//! write. A crash or lost acknowledgement must never queue an automatic retry.
+use super::{AssetKey, Provider, Runtime, ScanAccess, TransferBundle, TransferIntent};
+use crate::{
+    browser::GalleryDestinationKey as Target,
+    domain::{ImmichStackState, ResourceRole},
+    query::{
+        CopyMode, RawGap,
+        copy::{self, CONFIG, Rule},
+    },
+};
+use suwop_catalog::{StoreError, WriteTx};
+
+const STALE: &str = "自動コピーの対象が変わりました。一覧と接続設定を確認してください。";
+
+pub(super) struct Plan {
+    target: Target,
+    expected: Option<RawGap>,
+}
+
+pub(super) enum Decision {
+    Skip,
+    Transfer(Option<AssetKey>),
+}
+
+pub(super) fn forget(
+    tx: &mut WriteTx<'_>,
+    provider: Provider,
+    scope: &str,
+) -> Result<(), StoreError> {
+    if let Some(mut row) = tx.read().kv::<Vec<Rule>>(CONFIG)? {
+        row.value
+            .retain(|r| r.target.provider != provider || r.target.scope != scope);
+        tx.put_kv(CONFIG, &row.value, Some(row.rev))?;
+    }
+    Ok(())
+}
+
+impl Runtime<'_> {
+    fn save_rule(&self, target: &Target, rule: Option<Rule>) -> Result<(), String> {
+        self.catalog
+            .write(|tx| {
+                let row = tx.read().kv::<Vec<Rule>>(CONFIG)?;
+                let rev = row.as_ref().map(|r| r.rev);
+                let mut rows = row.map_or_else(Vec::new, |r| r.value);
+                rows.retain(|r| r.target != *target);
+                if let Some(rule) = rule {
+                    rows.push(rule);
+                }
+                tx.put_kv(CONFIG, &rows, rev)?;
+                Ok(())
+            })
+            .map_err(|e| crate::journal_store::failure(&self.access, e))?;
+        Ok(())
+    }
+
+    fn check_copy_scope(&self, target: &Target) -> Result<(), String> {
+        if self
+            .access
+            .access(Provider::Apple, &self.roster.apple_scope)
+            != ScanAccess::Full
+            || self.access.access(target.provider, &target.scope) != ScanAccess::Full
+            || !(match target.provider {
+                Provider::Apple => false,
+                Provider::Immich => self
+                    .roster
+                    .immich_connections
+                    .iter()
+                    .any(|c| c.scope == target.scope),
+                Provider::Amazon => self
+                    .roster
+                    .amazon_connections
+                    .iter()
+                    .any(|c| c.scope == target.scope),
+            })
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_copy(&self, target: &Target, mode: CopyMode) -> Result<String, String> {
+        if mode == CopyMode::Off {
+            self.save_rule(target, None)?;
+            return Ok("自動コピーを停止しました。".into());
+        }
+        self.check_copy_scope(target)?;
+        if mode == CopyMode::RawGaps && target.provider != Provider::Immich {
+            return Err(STALE.into());
+        }
+        let apple = self.roster.apple_scope.clone();
+        let mut rule = self
+            .catalog
+            .read(|tx| {
+                if let Some(r) = copy::rules(tx)?
+                    .into_iter()
+                    .find(|r| r.target == *target && r.apple == apple && r.mode == mode)
+                {
+                    return Ok(r);
+                }
+                let after = if mode == CopyMode::NewOnly {
+                    tx.latest_apple_pk(&apple)?
+                } else {
+                    0
+                };
+                Ok(Rule {
+                    apple,
+                    target: target.clone(),
+                    mode,
+                    after,
+                    copied: 0,
+                    skipped: 0,
+                    paused: false,
+                })
+            })
+            .map_err(|_| STALE)?;
+        rule.paused = false;
+        self.save_rule(target, Some(rule))?;
+        Ok("Apple Photosからの自動コピーを設定しました。".into())
+    }
+
+    pub(super) async fn copy_next(
+        &mut self,
+        keys: &[AssetKey],
+        target: &Target,
+        manual: Option<&RawGap>,
+        id: &str,
+        now: f64,
+    ) -> Result<String, String> {
+        self.check_copy_scope(target)?;
+        let (mut rule, after, expected) = self
+            .catalog
+            .read(|tx| {
+                let (rule, after) = if manual.is_some() {
+                    (None, 0)
+                } else {
+                    let rule = copy::rules(tx)?
+                        .into_iter()
+                        .find(|r| {
+                            r.target == *target && !r.paused && r.apple == self.roster.apple_scope
+                        })
+                        .ok_or(StoreError::Stale)?;
+                    let (after, next) = rule.step(tx)?;
+                    if after <= rule.after || next.as_slice() != keys {
+                        return Err(StoreError::Stale);
+                    }
+                    (Some(rule), after)
+                };
+                if keys.is_empty() && rule.is_some() {
+                    return Ok((rule, after, None));
+                }
+                let [key] = keys else {
+                    return Err(StoreError::Invalid);
+                };
+                let a = tx.asset(key)?.ok_or(StoreError::Stale)?;
+                if key.scope != self.roster.apple_scope
+                    || !copy::source_ok(tx, &a)?
+                    || copy::held(tx, &a, target)?
+                {
+                    return Err(StoreError::Stale);
+                }
+                let expected = copy::gap(tx, &a, target)?;
+                if let Some(row) = manual
+                    && expected.as_ref() != Some(row)
+                {
+                    return Err(StoreError::Stale);
+                }
+                Ok((rule, after, expected))
+            })
+            .map_err(|_| STALE)?;
+        if !keys.is_empty() {
+            if let Some(r) = &mut rule {
+                r.paused = true;
+                self.save_rule(target, Some(r.clone()))?;
+            }
+            self.copy_plan = Some(Plan {
+                target: target.clone(),
+                expected,
+            });
+            self.copy_to_scoped(keys, target, TransferIntent::Copy, id, now)
+                .await?;
+        }
+        let skipped = self.copy_plan.is_some();
+        if let Some(mut r) = rule {
+            r.after = after;
+            r.paused = false;
+            r.skipped += u32::from(skipped);
+            r.copied += u32::from(!keys.is_empty() && !skipped);
+            self.save_rule(target, Some(r))?;
+        }
+        Ok(if keys.is_empty() || skipped {
+            "コピーが必要な原本を確認しました。"
+        } else {
+            "コピー先の原本を検証しました。Apple Photosの原本は残っています。"
+        }
+        .into())
+    }
+
+    async fn amazon_overlap(&self, bundle: &TransferBundle, scope: &str) -> Result<bool, String> {
+        for file in &bundle.files {
+            crate::amazon::formats::check_resource(&file.resource)?;
+            let hash: crate::amazon::Hash = super::io(
+                self.ctx,
+                super::ShellOperation::AmazonHashFile {
+                    path: file.path.clone(),
+                },
+            )
+            .await?;
+            if hash.signature != file.signature {
+                return Err(STALE.into());
+            }
+            if self
+                .catalog
+                .read(|tx| tx.amazon_overlap(scope, &hash.md5, hash.signature.bytes))
+                .map_err(|_| STALE)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) async fn verify_plan(
+        &self,
+        bundle: &TransferBundle,
+        plan: &Plan,
+    ) -> Result<Decision, String> {
+        let [a] = bundle.assets.as_slice() else {
+            return Err(STALE.into());
+        };
+        self.check_copy_scope(&plan.target)?;
+        let (gap, overlap) = self
+            .catalog
+            .read(|tx| {
+                if !copy::source_ok(tx, a)? || !a.fingerprints_complete() {
+                    return Err(StoreError::Stale);
+                }
+                Ok((
+                    copy::gap(tx, a, &plan.target)?,
+                    copy::overlaps(tx, a, &plan.target)?,
+                ))
+            })
+            .map_err(|_| STALE)?;
+        if plan.expected.is_some() && gap != plan.expected {
+            return Err(STALE.into());
+        }
+        let Some(gap) = gap else {
+            return Ok(
+                if overlap
+                    || (plan.target.provider == Provider::Amazon
+                        && self.amazon_overlap(bundle, &plan.target.scope).await?)
+                {
+                    Decision::Skip
+                } else {
+                    Decision::Transfer(None)
+                },
+            );
+        };
+        self.check_catalog_source(std::slice::from_ref(&gap.jpeg))?;
+        let jpeg = self.export(std::slice::from_ref(&gap.jpeg), "jpeg").await?;
+        let [remote] = jpeg.assets.as_slice() else {
+            return Err(STALE.into());
+        };
+        let [file] = jpeg.files.as_slice() else {
+            return Err(STALE.into());
+        };
+        if remote.immich_stack != ImmichStackState::Unstacked
+            || remote.immich_visibility != Some(suwop_catalog::model::ImmichVisibility::Timeline)
+            || file.resource.role != ResourceRole::Image
+            || !bundle
+                .files
+                .iter()
+                .any(|f| f.resource.role == ResourceRole::Image && f.signature == file.signature)
+        {
+            return Err(
+                "既存のJPEGの原本一致とスタック状態を確認できないため、RAWは送信しません。".into(),
+            );
+        }
+        Ok(Decision::Transfer(Some(gap.jpeg)))
+    }
+}

@@ -15,6 +15,9 @@ struct ViewerNotices: View {
             Text("表示と Live Photo の再生のみ。共有・編集・転送はできません。")
                 .font(.caption).padding(.horizontal).accessibilityIdentifier("ordinaryLivePairReadOnly")
         }
+        if let gap = model.info(photo)?.rawGaps.first {
+            RepairRawButton(model: model, gap: gap)
+        }
         #if os(macOS)
             if record?.appleHint == true, record?.asset?.key == model.displayedSource(photo)?.key {
                 Text("Immichに指紋の一致候補あり（原本は未確認）").font(.caption)

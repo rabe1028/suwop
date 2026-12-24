@@ -2282,3 +2282,134 @@ fn incomplete_or_repeated_amazon_pages_keep_only_committed_records_unavailable()
     }
     Ok(())
 }
+
+#[test]
+fn automatic_apple_copy_is_scoped_verified_and_does_not_repeat() -> Result<(), String> {
+    let mut fixture = state("photo.jpg")?;
+    let target = suwop_core::browser::GalleryDestinationKey {
+        provider: Provider::Amazon,
+        scope: connection()?.scope,
+    };
+    fixture.snapshots.push(LibrarySnapshot {
+        provider: Provider::Amazon,
+        scope: target.scope.clone(),
+        access: ScanAccess::Full,
+        scanned_at: Some(1.0),
+        assets: vec![],
+    });
+    let core = core_from(fixture);
+    let mut shell = Shell::default();
+    shell.run(
+        &core,
+        Event::SetAutoCopy {
+            destination: target.clone(),
+            mode: suwop_core::query::CopyMode::IncludeExisting,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    let event = Event::CopyNext {
+        keys: vec![source("photo.jpg")?.key],
+        destination: target,
+        repair: None,
+        id: "copy".into(),
+        now: 1.0,
+    };
+    shell.run(&core, event.clone())?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shell.posts, 1);
+    assert_eq!(core.receipt("copy")?.phase, TransferPhase::Copied);
+    shell.run(&core, event)?;
+    assert_eq!(shell.posts, 1);
+    Ok(())
+}
+
+#[test]
+fn automatic_copy_checks_unindexed_amazon_inventory_before_post() -> Result<(), String> {
+    let mut fixture = state("photo.jpg")?;
+    let target = suwop_core::browser::GalleryDestinationKey {
+        provider: Provider::Amazon,
+        scope: connection()?.scope,
+    };
+    let remote = serde_json::from_value::<Node>(node(false))
+        .map_err(|e| e.to_string())?
+        .record(&connection()?);
+    assert!(remote.resources[0].sha1.is_none());
+    fixture.snapshots.push(LibrarySnapshot {
+        provider: Provider::Amazon,
+        scope: target.scope.clone(),
+        access: ScanAccess::Full,
+        scanned_at: Some(1.0),
+        assets: vec![remote],
+    });
+    let core = core_from(fixture);
+    let mut shell = Shell::default();
+    shell.run(
+        &core,
+        Event::SetAutoCopy {
+            destination: target.clone(),
+            mode: suwop_core::query::CopyMode::IncludeExisting,
+        },
+    )?;
+    shell.run(
+        &core,
+        Event::CopyNext {
+            keys: vec![source("photo.jpg")?.key],
+            destination: target,
+            repair: None,
+            id: "copy".into(),
+            now: 1.0,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shell.posts, 0);
+    Ok(())
+}
+
+#[test]
+fn new_only_sends_later_insertions_even_if_capture_date_is_old() -> Result<(), String> {
+    let mut fixture = state("photo.jpg")?;
+    let mut original = fixture.snapshots[0].assets.remove(0);
+    original.captured_at = Some(10.0);
+    let target = suwop_core::browser::GalleryDestinationKey {
+        provider: Provider::Amazon,
+        scope: connection()?.scope,
+    };
+    fixture.snapshots.push(LibrarySnapshot {
+        provider: Provider::Amazon,
+        scope: target.scope.clone(),
+        access: ScanAccess::Full,
+        scanned_at: Some(1.0),
+        assets: vec![],
+    });
+    let core = core_from(fixture);
+    let mut shell = Shell::default();
+    shell.run(
+        &core,
+        Event::SetAutoCopy {
+            destination: target.clone(),
+            mode: suwop_core::query::CopyMode::NewOnly,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    let key = original.key.clone();
+    core.catalog
+        .write(|tx| {
+            let scope = tx.scope(Provider::Apple, "apple")?;
+            tx.upsert_assets(scope, &[original], suwop_catalog::Upsert::Verified)?;
+            tx.set_apple_gate(true)
+        })
+        .map_err(|e| e.to_string())?;
+    shell.run(
+        &core,
+        Event::CopyNext {
+            keys: vec![key],
+            destination: target,
+            repair: None,
+            id: "copy".into(),
+            now: 100.0,
+        },
+    )?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shell.posts, 1);
+    Ok(())
+}

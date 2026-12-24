@@ -178,6 +178,10 @@ public final class LibraryQuery: WindowReading {
         try await read(21, request)
     }
 
+    public func rawGaps(_ request: RawGapSearch) async throws -> RawGapPage {
+        try await read(30, request)
+    }
+
     public func librarySummary() async throws -> LibraryInfo {
         try await submit(summary: true) { [self] _ in try readNow(22, [String: String]()) }
     }

@@ -692,6 +692,18 @@ pub enum Event {
     DisconnectAmazonConnection {
         scope: String,
     },
+    SetAutoCopy {
+        destination: crate::browser::GalleryDestinationKey,
+        mode: crate::query::CopyMode,
+    },
+    CopyNext {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        #[serde(default)]
+        repair: Option<crate::query::RawGap>,
+        id: String,
+        now: f64,
+    },
     SetConnectionName {
         destination: crate::browser::GalleryDestinationKey,
         name: String,
