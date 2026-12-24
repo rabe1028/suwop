@@ -286,7 +286,6 @@ impl WriteTx<'_> {
                 self.set_full_access(ScopeId(scope), true)?;
             }
         }
-        self.restore_past(scope)?;
         self.detach_confirmed_removed(scope)?;
         self.db
             .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;

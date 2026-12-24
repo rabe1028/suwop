@@ -337,6 +337,10 @@ impl WriteTx<'_> {
         self.project(pk, k)
     }
     pub fn set_full_access(&mut self, scope: ScopeId, full: bool) -> Result<()> {
+        // An unchanged PhotoKit token grants access without finishing a scan.
+        if full {
+            self.restore_past(scope.0)?;
+        }
         let changed = self.db.execute(
             if full {
                 "INSERT OR IGNORE INTO full_access VALUES(?)"

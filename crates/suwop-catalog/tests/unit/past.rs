@@ -119,14 +119,16 @@ fn past_seed_requires_completed_unambiguous_receipt_and_runs_once() -> Test {
         if case == 2 {
             r.source[0].resources[1].sha1 = None;
         }
-        let mut fixture = CatalogFixture::new()
-            .snapshot(snapshot(a.clone()))
-            .receipt(r.clone());
+        let mut fixture = CatalogFixture::new().receipt(r.clone());
         if case == 3 {
             r.id = "other".into();
             fixture = fixture.receipt(r);
         }
         let c = fixture.build()?;
+        let mut limited = snapshot(a.clone());
+        limited.access = ScanAccess::Limited;
+        c.write(|tx| tx.fixture_snapshot(&limited))?;
+        assert!(!c.read(|tx| tx.past_mark(&a.key))?);
         scan(&c, &a)?;
         assert_eq!(c.read(|tx| tx.past_mark(&a.key))?, case == 0);
         assert!(
@@ -138,5 +140,32 @@ fn past_seed_requires_completed_unambiguous_receipt_and_runs_once() -> Test {
         scan(&c, &a)?;
         assert!(!c.read(|tx| tx.past_mark(&a.key))?);
     }
+    Ok(())
+}
+
+#[test]
+fn past_seed_on_unchanged_photokit_token_without_scan() -> Test {
+    let old = pair();
+    let a = observation(&old);
+    let mut r = receipt(&old, &asset(Provider::Immich, 2));
+    r.phase = TransferPhase::Copied;
+    let c = CatalogFixture::new()
+        .snapshot(snapshot(a.clone()))
+        .receipt(r)
+        .build()?;
+    // Simulate a pre-upgrade catalog with a durable token but no session grant.
+    let scope = c
+        .write(|tx| {
+            let scope = tx.scope(Provider::Apple, &a.key.scope)?;
+            tx.set_full_access(scope, false)?;
+            tx.db
+                .execute("DELETE FROM kv WHERE key='apple.pastSeed.v1'", [])?;
+            Ok(scope)
+        })?
+        .value;
+    assert!(!c.read(|tx| tx.past_mark(&a.key))?);
+    c.write(|tx| tx.set_full_access(scope, true))?;
+    assert!(c.read(|tx| tx.past_mark(&a.key))?);
+    assert_eq!(c.read(|tx| tx.asset(&a.key))?, Some(a));
     Ok(())
 }
