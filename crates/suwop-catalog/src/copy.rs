@@ -71,3 +71,56 @@ impl ReadTx<'_> {
         rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
 }
+
+// Apple scope is immutable in a catalog. A change to the local revision
+// invalidates this scheduling mark without touching any origin evidence.
+impl crate::WriteTx<'_> {
+    pub fn defer_shared(&mut self, a: &crate::model::StoredAsset) -> crate::Result<()> {
+        let Some(pk) = assets::lookup(self.db, &a.key)? else {
+            return Err(crate::StoreError::Stale);
+        };
+        let hash: i64 = self
+            .db
+            .prepare_cached("SELECT scan_hash FROM asset WHERE pk=?")?
+            .query_row([pk], |r| r.get(0))?;
+        let key = format!("apple.shared.v1.{pk}");
+        let rev = self.read().kv::<i64>(&key)?.map(|v| v.rev);
+        self.put_kv(&key, &hash, rev)?;
+        Ok(())
+    }
+    pub fn clear_shared_index(&mut self) -> crate::Result<()> {
+        self.db.execute(
+            "DELETE FROM kv WHERE key GLOB 'apple.shared.v1.*' OR key='apple.index.v1'",
+            [],
+        )?;
+        Ok(())
+    }
+}
+impl ReadTx<'_> {
+    pub fn shared_mark(&self, key: &AssetKey) -> Result<bool> {
+        let Some(pk) = assets::lookup(self.db, key)? else {
+            return Ok(false);
+        };
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM asset a JOIN kv k
+         ON k.key='apple.shared.v1.'||a.pk AND k.body=cast(a.scan_hash as text) WHERE a.pk=?)",
+                [pk],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+    }
+
+    pub fn shared_count(&self, scope: &str) -> crate::Result<u32> {
+        self.db
+            .query_row(
+                "SELECT count(*) FROM scope s JOIN asset a ON a.scope_id=s.id
+          JOIN kv k ON k.key='apple.shared.v1.'||a.pk AND k.body=cast(a.scan_hash as text)
+          WHERE s.provider=? AND s.name=? AND a.eligible AND a.photo_id IS NOT NULL
+          AND NOT a.fingerprints_complete AND a.apple_visibility=1 AND a.operate_blocks=0",
+                params![Provider::Apple as i64, scope],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+    }
+}

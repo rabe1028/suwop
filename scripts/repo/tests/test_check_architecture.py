@@ -6,6 +6,17 @@ from scripts.repo.check_architecture import ROOT, violations
 
 
 class ArchitectureTest(TestCase):
+    def test_index_archive_may_encrypt_but_not_hash(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "Sources/SuwopShell/IndexArchive.swift"
+            file.parent.mkdir(parents=True)
+            file.write_text("import enum CryptoKit.AES\nimport struct CryptoKit.SymmetricKey")
+            self.assertEqual(violations(root), [])
+            for bad in ("import CryptoKit", "import struct CryptoKit.SHA256", "SHA256.hash()"):
+                file.write_text(bad)
+                self.assertTrue(violations(root))
+
     def test_rejects_swift_domain_comparisons(self):
         cases = (
             ("view?.state.schemaVersion == 12", "library schema comparisons"),

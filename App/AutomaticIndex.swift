@@ -9,6 +9,17 @@ import SwiftUI
     private var localPages = 0
     private(set) var status: String?
 
+    private var transfers = Set<UUID>()
+
+    func transfer(_ id: UUID, active: Bool, library: LibraryModel) {
+        if active {
+            transfers.insert(id)
+        } else {
+            transfers.remove(id)
+        }
+        schedule(library)
+    }
+
     private var scenes = Set<String>()
     private var worker: Task<Void, Never>?
     private var network = false
@@ -116,7 +127,7 @@ import SwiftUI
         worker?.cancel()
         worker = nil
         status = nil
-        guard !scenes.isEmpty, !library.hasLaneWork else { return }
+        guard transfers.isEmpty, !scenes.isEmpty, !library.hasLaneWork else { return }
         worker = Task(priority: .background) { [weak self, weak library, network] in
             // Download notifications can interrupt the same page. Yield to
             // history, then re-read through the normal revision and grant checks.

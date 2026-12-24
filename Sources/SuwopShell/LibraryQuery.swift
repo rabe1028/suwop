@@ -178,6 +178,10 @@ public final class LibraryQuery: WindowReading {
         try await read(21, request)
     }
 
+    public func sharedIndexPage(after: Int64) async throws -> IndexPage {
+        try await read(31, IndexExport(after: after))
+    }
+
     public func rawGaps(_ request: RawGapSearch) async throws -> RawGapPage {
         try await read(30, request)
     }

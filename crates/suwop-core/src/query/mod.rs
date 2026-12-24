@@ -1,4 +1,5 @@
 mod anchors;
+pub mod shared_index;
 pub use anchors::*;
 mod changes;
 mod gallery;

@@ -10,6 +10,7 @@ import SwiftUI
 struct InteractiveGallery: View {
     @ObservedObject var model: LibraryModel
     private let sceneID: String
+    @State private var showSharedIndex = false
     @State private var showImport = false
     @State private var showImportHistory = false
     @State private var showProtected = false
@@ -130,6 +131,7 @@ struct InteractiveGallery: View {
                 timeline: timeline
             )
         ) { browsingTabs }.equatable()
+            .sheet(isPresented: $showSharedIndex) { SharedIndexView(model: model) }
             .sheet(isPresented: $model.showSettings) { ConnectionView(model: model) }
             .sheet(isPresented: $model.showTransfers) { TransfersView(model: model) }
             .sheet(isPresented: $model.showAppleTrash) { AppleTrashView(model: model) }
@@ -372,6 +374,9 @@ private extension InteractiveGallery {
             Button("ファイルを取り込む…", systemImage: "square.and.arrow.down") { showImport = true }
                 .modifier(DisabledWhileBusy(model: model))
             Button("一覧を更新", systemImage: "arrow.clockwise") { model.refresh(requestPermission: true) }
+                .modifier(DisabledWhileBusy(model: model))
+            Button("照合索引を共有…") { showSharedIndex = true }
+                .disabled(model.libraryInfo?.appleAccess != .full)
                 .modifier(DisabledWhileBusy(model: model))
             AutomaticIndexControls(index: model.automaticIndex, pending: model.pendingAppleCount)
             #if os(macOS)

@@ -835,12 +835,14 @@ public struct AssetReply: Codable, Sendable {
     public var archiveAction: ImmichArchiveActionHint?
     public var asset: StoredAsset?
     public var liveCandidate: Bool
+    public var sharedIndex: Bool?
     public var visibilityAction: ImmichVisibilityActionHint?
-    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, visibilityAction: ImmichVisibilityActionHint? = nil) {
+    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, sharedIndex: Bool? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
         self.appleHint = appleHint
         self.archiveAction = archiveAction
         self.asset = asset
         self.liveCandidate = liveCandidate
+        self.sharedIndex = sharedIndex
         self.visibilityAction = visibilityAction
     }
 }
@@ -2666,6 +2668,33 @@ public struct ImportReadback: Codable, Sendable {
         self.id = id
         self.keys = keys
         self.operation = operation
+    }
+}
+
+public struct IndexExport: Codable, Sendable {
+    public var after: Int64
+    public init(after: Int64) {
+        self.after = after
+    }
+}
+
+public struct IndexPage: Codable, Sendable {
+    public var more: Int64?
+    public var reused: Int64
+    public var rows: [IndexTicket]
+    public init(more: Int64? = nil, reused: Int64, rows: [IndexTicket] = []) {
+        self.more = more
+        self.reused = reused
+        self.rows = rows
+    }
+}
+
+public struct IndexTicket: Codable, Sendable {
+    public var local: String
+    public var stamp: String
+    public init(local: String, stamp: String) {
+        self.local = local
+        self.stamp = stamp
     }
 }
 

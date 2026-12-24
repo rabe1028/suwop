@@ -361,3 +361,80 @@ fn auto_index_deferred_video_allows_smaller_asset_then_retries_after_recovery() 
     assert_eq!(keys(&retry, true)?, expected);
     Ok(())
 }
+
+#[test]
+fn shared_index_only_defers_matching_automatic_reads_across_restart() -> Result<(), String> {
+    use suwop_core::{query::shared_index::IndexExport, session::SessionSnapshot};
+    let shell = Shell::new();
+    let mut mac = index_failure_model(&shell);
+    mac.state.snapshots[0].assets[0] = shell.source.assets[0].clone();
+    let mac = TestCore::catalog_only(mac);
+    let mut session = SessionSnapshot {
+        ready: true,
+        apple_ok: true,
+        roster: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
+        ..Default::default()
+    };
+    let export = IndexExport { after: 0 };
+    let rows = mac
+        .catalog
+        .read(|tx| export.read(tx, &session, 0))
+        .map_err(|e| e.to_string())?
+        .rows;
+    assert_eq!(rows.len(), 1);
+    session.apple_ok = false;
+    assert!(mac.catalog.read(|tx| export.read(tx, &session, 0)).is_err());
+    session.apple_ok = true;
+    let model = index_failure_model(&shell);
+    let listing = model.state.snapshots[0].clone();
+    let phone = TestCore::catalog_only(model);
+    let mut tickets = rows;
+    tickets[0].local = "second".into();
+    let mut wrong = tickets[0].clone();
+    wrong.local.clone_from(&listing.assets[0].key.asset_id);
+    wrong.stamp.push('0');
+    tickets.push(wrong);
+    assert!(
+        phone
+            .process_event(Event::SharedIndex {
+                rows: tickets,
+                clear: false
+            })
+            .is_empty()
+    );
+    let page = phone
+        .catalog
+        .read(|tx| export.read(tx, &session, 0))
+        .map_err(|e| e.to_string())?;
+    assert_eq!(page.reused, 1);
+    let key = listing.assets[1].key.clone();
+    let reply = phone
+        .catalog
+        .read(|tx| suwop_core::query::AssetRecord { key }.read(tx, &session, 0))
+        .map_err(|e| e.to_string())?;
+    assert_eq!(reply.shared_index, Some(true));
+    assert!(reply.asset.is_some_and(|a| !a.fingerprints_complete()));
+    assert!(page.rows.is_empty());
+    let mut fresh = TestLibrary::with_catalog(phone.catalog.clone());
+    fresh.ready = true;
+    fresh.access.grant(&listing);
+    drop(phone);
+    let phone = TestCore::resume(TestApp, fresh);
+    for network in [false, true] {
+        let work = phone.process_event(tick(network));
+        assert_eq!(
+            keys(&work, network)?,
+            std::slice::from_ref(&listing.assets[0].key)
+        );
+    }
+    assert!(
+        phone
+            .process_event(Event::SharedIndex {
+                rows: vec![],
+                clear: true
+            })
+            .is_empty()
+    );
+    assert_eq!(keys(&phone.process_event(tick(false)), false)?.len(), 2);
+    Ok(())
+}

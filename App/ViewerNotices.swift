@@ -22,6 +22,9 @@ struct ViewerNotices: View {
                 .background(NativeScenePresentationAnchor(sceneID: sceneID))
             #endif
         }
+        if record?.sharedIndex == true, record?.asset?.key == model.displayedSource(photo)?.key {
+            Text("共有索引あり（この端末では未照合）").font(.caption)
+        }
         #if os(macOS)
             if record?.appleHint == true, record?.asset?.key == model.displayedSource(photo)?.key {
                 Text("Immichに指紋の一致候補あり（原本は未確認）").font(.caption)
