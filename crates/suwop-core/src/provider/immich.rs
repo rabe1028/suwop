@@ -20,6 +20,8 @@ use crate::{
     workflow::HashResult,
 };
 
+pub(crate) const CHANGED: &str = "読み出し中に写真が変更されました。";
+
 /// Hydrate one freshly enumerated owned asset: its sidecar inventory and
 /// stack membership, bound to the operation's access epoch.
 pub(crate) async fn hydrate(
@@ -125,7 +127,6 @@ impl ImmichBackend {
             }
             let mut after = session.asset(io.ctx(), &key.asset_id).await?;
             if native.updated_at != after.updated_at || native.checksum != after.checksum {
-                const CHANGED: &str = "読み出し中に写真が変更されました。";
                 if !matches!(request.purpose, OrdinaryContentPurpose::DestinationReadback) {
                     return Err(CHANGED.into());
                 }

@@ -118,6 +118,7 @@ impl Event {
             | Self::ChoosePreview { .. }
             | Self::AppleAlbumsChanged
             | Self::AppleHistoryChanged { .. }
+            | Self::OriginalsExported
             | Self::AppleCheckCompleted { .. }
             | Self::AppleScanProgress { .. }
             | Self::BrowseHistory { .. } => EventPolicy {
@@ -252,6 +253,8 @@ impl Event {
             | Self::RetryOrdinaryLivePairCleanup { .. }
             | Self::OrdinaryLivePairCompleted { .. }
             | Self::SetAutoCopy { .. }
+            | Self::VerifyOriginals { .. }
+            | Self::CopyOriginals { .. }
             | Self::CopyNext { .. }
             | Self::SetConnectionName { .. }
             | Self::CopyToConnection { .. }

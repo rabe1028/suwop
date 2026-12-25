@@ -182,6 +182,9 @@ impl ImmichBackend {
         session.upload_request(file, source, now, live_id)?;
         let token: String = shell(io.ctx(), ShellOperation::RandomId).await?;
         valid_id(&token)?;
+        // RandomId yielded to the shell. A change during that await must
+        // not leave an ambiguous upload marker for a POST we never issued.
+        io.check(std::slice::from_ref(&source.key))?;
         let intent = UploadIntent {
             scope: session.scope.clone(),
             token,

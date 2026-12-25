@@ -8,6 +8,10 @@ extension LibraryModel {
         while !Task.isCancelled {
             do {
                 try await Task.sleep(for: .seconds(8))
+                #if os(macOS)
+                    await OriginalCopyLaunch.run(self)
+                #endif
+                try Task.checkCancellation()
                 guard canStartWork, !isBusy, errorMessage == nil, let rules = libraryInfo?.autoCopies else { continue }
                 guard let rule = rules.first(where: \.advance) else {
                     if copiesNeedRefresh {

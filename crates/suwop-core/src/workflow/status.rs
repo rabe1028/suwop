@@ -60,9 +60,11 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         Event::CopyNext { .. } => "Apple Photosの原本を確認中…",
         Event::SetConnectionName { .. } => "保存先の表示名を保存中…",
         Event::ResolveAmazonUploads { .. } => "Amazon Photosの保存結果を照合中…",
-        Event::Copy { .. } | Event::CopyTo { .. } | Event::CopyToConnection { .. } => {
-            "写真の転送元を確認中…"
-        }
+        Event::VerifyOriginals { .. } => "保存済みの原本を再確認中…",
+        Event::CopyOriginals { .. }
+        | Event::Copy { .. }
+        | Event::CopyTo { .. }
+        | Event::CopyToConnection { .. } => "写真の転送元を確認中…",
         Event::CompleteMove { .. } => "移動の検証と転送元の削除を進めています…",
         Event::HideApple { .. } => "Apple Photos の非表示変更を準備中…",
         Event::UnhideApple { .. } => "Apple Photos の再表示を準備中…",
@@ -164,6 +166,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::ScopedCloudFinished { .. }
         | Event::AutoIndex { .. }
         | Event::AutoIndexed { .. }
+        | Event::OriginalsExported
         | Event::AppleCheckCompleted { .. }
         | Event::PrivateMediaKeyCaptured { .. }
         | Event::ImmichVisibilityPrepared { .. }
