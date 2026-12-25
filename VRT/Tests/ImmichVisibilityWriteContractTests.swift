@@ -45,8 +45,14 @@ final class ImmichVisibilityWriteContractTests: XCTestCase {
         fixture.server.serverVersion = .object([
             "major": .number(3), "minor": .number(2), "patch": .number(4), "prerelease": .null,
         ])
+        // An idle snapshot from opening the library may arrive while the
+        // prepare command is queued. Require a fresh probe after the change.
+        let start = fixture.server.routes.count
         fixture.prepare(.locked)
-        try await fixture.settle { !model.immichLocked.visibility.busy && !model.immichLocked.busy }
+        try await fixture.settle {
+            fixture.server.routes.dropFirst(start).contains("GET server/version")
+                && !model.immichLocked.visibility.busy && !model.immichLocked.busy
+        }
         let current = try await model.fixtureRecord(key).visibilityAction
         XCTAssertEqual(current?.writeAvailability, .unsupported)
         XCTAssertFalse(current?.canLock ?? true)
