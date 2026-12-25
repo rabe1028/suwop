@@ -16,6 +16,7 @@ const STALE: &str = "自動コピーの対象が変わりました。一覧と�
 pub(super) struct Plan {
     target: Target,
     expected: Option<RawGap>,
+    approved: Option<crate::domain::StoredAsset>,
 }
 
 pub(super) enum Decision {
@@ -180,6 +181,136 @@ impl Runtime<'_> {
             .map_err(|_| STALE.to_owned())
     }
 
+    /// Confirm an interrupted Copy using published, ordinary reads only.
+    /// Neither uploads nor stack creation are allowed on this path.
+    pub(super) async fn verify_originals(
+        &mut self,
+        keys: &[AssetKey],
+        id: &str,
+        workspace: &str,
+    ) -> Result<String, String> {
+        if !self.records.upload_intents.is_empty() || !self.records.pending_uploads.is_empty() {
+            return Err(STALE.into());
+        }
+        let (saved, destination) = self
+            .catalog
+            .read(|tx| {
+                let saved = tx.receipt(id)?.ok_or(StoreError::Stale)?;
+                let receipt = &saved.value;
+                let [source] = receipt.source.as_slice() else {
+                    return Err(StoreError::Stale);
+                };
+                if receipt.phase != super::TransferPhase::Copying
+                    || receipt.intent != TransferIntent::Copy
+                    || receipt.destination_provider != Provider::Immich
+                    || !receipt.destination.is_empty()
+                    || keys != std::slice::from_ref(&source.key)
+                    || source.key.scope != self.roster.apple_scope
+                    || !copy::source_ok(tx, source)?
+                    || !tx.asset(&source.key)?.is_some_and(|a| {
+                        a.revision == source.revision
+                            && a.originals().eq(source.originals())
+                            && a.content_visible()
+                    })
+                {
+                    return Err(StoreError::Stale);
+                }
+                let mut destination = Vec::new();
+                for r in source.originals() {
+                    let rows = tx.original_matches(
+                        Provider::Immich,
+                        &receipt.destination_scope,
+                        r.sha1.as_deref().ok_or(StoreError::Stale)?,
+                    )?;
+                    let [asset] = rows.as_slice() else {
+                        return Err(StoreError::Stale);
+                    };
+                    if !tx.can_operate(&asset.key, true)?
+                        || asset.originals().count() != 1
+                        || !asset
+                            .originals()
+                            .any(|m| m.bytes == r.bytes && m.role == r.role)
+                    {
+                        return Err(StoreError::Stale);
+                    }
+                    destination.push(asset.key.clone());
+                }
+                Ok((saved, destination))
+            })
+            .map_err(|_| STALE)?;
+        let receipt = saved.value;
+        self.check_copy_scope(&Target {
+            provider: Provider::Immich,
+            scope: receipt.destination_scope.clone(),
+        })?;
+        self.workspace(workspace).await?;
+        let fresh = self.export(&destination, "verify").await?;
+        self.check_content_generation(keys)?;
+        let verified = crate::transfer_lifecycle::verify_copy(&receipt, &destination, &fresh)?;
+        super::raw_stack::verify_move_pairs(&receipt, &fresh)?;
+        let step = crate::transfer_lifecycle::reduce(
+            &receipt,
+            super::LifecycleEvent::CopyVerified(verified),
+        )?;
+        self.catalog
+            .persist_receipt_result(&step.receipt, saved.rev)
+            .map_err(|e| self.receipt_error(e))?;
+        Ok("保存済みの原本を再確認しました。".into())
+    }
+
+    /// One explicit selection. A changed source, partial overlap, or old
+    /// receipt requires a new review. Never convert it into a gap repair.
+    pub(super) async fn copy_originals(
+        &mut self,
+        keys: &[AssetKey],
+        target: &Target,
+        revision: &str,
+        originals: &[(ResourceRole, String, u64)],
+        id: &str,
+        now: f64,
+    ) -> Result<String, String> {
+        let [key] = keys else {
+            return Err(STALE.into());
+        };
+        if key.provider != Provider::Apple
+            || target.provider != Provider::Immich
+            || key.scope != self.roster.apple_scope
+            || originals.is_empty()
+        {
+            return Err(STALE.into());
+        }
+        self.check_copy_scope(target)?;
+        let approved = self
+            .catalog
+            .read(|tx| {
+                let a = tx.asset(key)?.ok_or(StoreError::Stale)?;
+                if !copy::source_ok(tx, &a)?
+                    || !a.fingerprints_complete()
+                    || a.revision != revision
+                    || !a
+                        .originals()
+                        .map(|r| (r.role, r.sha1.as_deref(), r.bytes))
+                        .eq(originals
+                            .iter()
+                            .map(|(role, hash, bytes)| (*role, Some(hash.as_str()), Some(*bytes))))
+                    || !tx.receipts_touching(keys)?.is_empty()
+                    || copy::overlaps(tx, &a, target)?
+                {
+                    return Err(StoreError::Stale);
+                }
+                Ok(a)
+            })
+            .map_err(|_| STALE)?;
+        self.copy_plan = Some(Plan {
+            target: target.clone(),
+            expected: None,
+            approved: Some(approved),
+        });
+        self.copy_to_scoped(keys, target, TransferIntent::Copy, id, now)
+            .await?;
+        Ok("指定した原本をコピーし、保存先で検証しました。".into())
+    }
+
     pub(super) async fn copy_next(
         &mut self,
         keys: &[AssetKey],
@@ -208,6 +339,7 @@ impl Runtime<'_> {
             self.copy_plan = Some(Plan {
                 target: target.clone(),
                 expected,
+                approved: None,
             });
             if let Err(error) = self
                 .copy_to_scoped(keys, target, TransferIntent::Copy, id, now)
@@ -364,6 +496,41 @@ impl Runtime<'_> {
         Ok(false)
     }
 
+    async fn confirm_export(&self, a: &crate::domain::StoredAsset) -> Result<(), String> {
+        use crate::app::{Event, ShellOperation, io};
+        // A download can enqueue a history notice after its last byte. This
+        // delay only reduces false interruptions. The observation below,
+        // under the restored generation fence, is mandatory even without it.
+        let _: serde_json::Value = io(self.ctx, ShellOperation::Wait { milliseconds: 500 }).await?;
+        self.ctx.send_event(Event::OriginalsExported);
+        let keys = std::slice::from_ref(&a.key);
+        self.check_content_generation(keys)?;
+        let observed: Vec<crate::domain::StoredAsset> = io(
+            self.ctx,
+            ShellOperation::AppleMetadataObserve {
+                keys: keys.to_vec(),
+            },
+        )
+        .await?;
+        self.check_content_generation(keys)?;
+        let [fresh] = observed.as_slice() else {
+            return Err(STALE.into());
+        };
+        if fresh.key != a.key
+            || fresh.revision != a.revision
+            || !fresh.content_visible()
+            || !fresh.inventory_complete
+            || fresh.is_offline
+            || !fresh
+                .originals()
+                .map(|r| (&r.id, &r.name, r.role))
+                .eq(a.originals().map(|r| (&r.id, &r.name, r.role)))
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
     pub(super) async fn verify_plan(
         &self,
         bundle: &TransferBundle,
@@ -372,6 +539,9 @@ impl Runtime<'_> {
         let [a] = bundle.assets.as_slice() else {
             return Err(STALE.into());
         };
+        if plan.approved.is_some() {
+            self.confirm_export(a).await?;
+        }
         self.check_copy_scope(&plan.target)?;
         let (gap, overlap) = self
             .catalog
@@ -385,6 +555,17 @@ impl Runtime<'_> {
                 ))
             })
             .map_err(|_| STALE)?;
+        if let Some(approved) = &plan.approved {
+            if overlap
+                || gap.is_some()
+                || a.key != approved.key
+                || a.revision != approved.revision
+                || !a.originals().eq(approved.originals())
+            {
+                return Err(STALE.into());
+            }
+            return Ok(Decision::Transfer(None));
+        }
         if plan.expected.is_some() && gap != plan.expected {
             return Err(STALE.into());
         }

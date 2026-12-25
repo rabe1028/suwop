@@ -121,3 +121,36 @@ position は verified + failed + skipped です。position + deferred が total 
 容量や取得量の制限による読み込み前の待機は試行回数に含めません。
 同じ引数で再起動すると同じリストの続きから再開します。完了済みのリストを再度作り直したり、
 失敗や除外を照合済みとみなしたりすることはありません。
+
+### macOS で Apple の静止画原本を指定範囲から一度だけコピーする
+
+Apple と Immich の接続が各 1 件でフルアクセスのときに使う。先に同期を済ませ、
+対象範囲を確認して Suwop を終了する。上限は現在のカタログの Apple 行番号で、
+枚数や撮影日時ではない。カタログの再作成後は上限を取り直す。
+
+```sh
+uv run --no-project python -m scripts.observability.originals --through-pk "$through" --limit 100
+```
+
+原本の照合が済み、Immich に片方も見つからず、転送記録や操作制限がない
+候補を行番号順で最大 100 件選ぶ。通常は集計だけを表示する。対象の件数、
+ペア数、ファイル数、バイト数を確認し、表示した sha256 を digest に指定する。
+次の起動で実際に送信する。iCloud の原本取得が発生することがある。
+
+```sh
+uv run --no-project python -m scripts.observability.originals --through-pk "$through" --limit 100 --stage "$digest" &&
+  open "$HOME/Applications/Suwop.app" --args "--suwop-copy-originals=$digest"
+```
+
+対象と接続先を含むファイルはアプリのデータ領域に所有者限定で作成する。
+5 分以内に読み込むと消費される。期限切れのファイルは送信されない。
+Suwop は各項目の原本を再確認し、通常のコピーと同じ手順で保存先を読み戻す。
+RAW ペアは両方を送りスタックを確認する。編集履歴や補助データの移行、
+Apple 側の削除は行わない。中断した場合は転送履歴と保存先を確認し、
+再同期してから再集計する。開始済みの記録がある項目は自動再送しない。
+
+送信済みで検証だけ中断した場合は、一覧を更新し、上の両コマンドの
+`--through-pk "$through"` を `--verify-pk "$pk"` に替える。該当する
+未完了のコピー記録が 1 件だけで、保存先の各原本も一意に特定できる場合に、
+保存先から読み戻して照合する。アップロードやスタックの作成は行わない。
+`--through-pk` と併用した場合は再検証を先に行い、失敗したら後続の送信を止める。

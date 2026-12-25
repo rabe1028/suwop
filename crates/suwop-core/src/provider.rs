@@ -37,7 +37,7 @@ mod immich_upload;
 
 pub(crate) use amazon::AmazonBackend;
 pub(crate) use apple::AppleBackend;
-pub(crate) use immich::{ImmichBackend, hydrate as hydrate_immich};
+pub(crate) use immich::{CHANGED as IMMICH_READ_CHANGED, ImmichBackend, hydrate as hydrate_immich};
 
 pub(crate) type Io<'a, T, E = String> = BoxFuture<'a, Result<T, E>>;
 

@@ -13,6 +13,7 @@ enum Fault {
     ReadbackFailed,
     UpdateTime,
     ChangeBytes,
+    Enrich,
 }
 #[derive(Default, PartialEq)]
 enum Kind {
@@ -102,12 +103,17 @@ impl Shell {
                 };
                 let update = pair.fault == Fault::UpdateTime && pair.downloads >= 1;
                 let changed = pair.fault == Fault::ChangeBytes && pair.downloads >= 1;
+                let enrich = pair.fault == Fault::Enrich && pair.downloads >= 1;
                 let mut body = self.remote_asset();
                 body["visibility"] = json!("timeline");
                 if live && raw {
                     body["type"] = json!("VIDEO");
                 } else if live {
                     body["livePhotoVideoId"] = json!(RAW);
+                }
+                if enrich {
+                    body["updatedAt"] = json!("1970-01-01T00:00:12Z");
+                    body["exifInfo"]["timeZone"] = json!("Asia/Tokyo");
                 }
                 if update {
                     body["updatedAt"] = json!("1970-01-01T00:00:12Z");
@@ -332,9 +338,12 @@ fn copy_session() -> SessionSnapshot {
     }
 }
 fn partial() -> (TestCore, Shell) {
+    original_copy_fixture(true)
+}
+fn original_copy_fixture(published: bool) -> (TestCore, Shell) {
     let mut shell = Shell::raw_pair();
     shell.pair = Some(Pair {
-        published: true,
+        published,
         ..Pair::default()
     });
     let mut jpeg = shell.source.assets[0].clone();
@@ -371,7 +380,7 @@ fn partial() -> (TestCore, Shell) {
             LibrarySnapshot {
                 provider: Provider::Immich,
                 scope: "immich".into(),
-                assets: vec![jpeg],
+                assets: if published { vec![jpeg] } else { vec![] },
                 access: ScanAccess::Full,
                 scanned_at: Some(1.0),
             },
@@ -699,6 +708,229 @@ fn explicit_recovery_of_uploaded_raw_does_not_post_either_original() -> Result<(
         (shell.writes, shell.metadata_writes, shell.deleted),
         (1, 1, 0)
     );
+    assert_eq!(shell.pair.ok_or("pair")?.stacks, 1);
+    Ok(())
+}
+
+fn copy_originals_event(shell: &Shell, id: &str) -> Event {
+    let a = &shell.source.assets[0];
+    Event::CopyOriginals {
+        keys: vec![a.key.clone()],
+        destination: target(),
+        revision: a.revision.clone(),
+        originals: a
+            .originals()
+            .map(|r| {
+                (
+                    r.role,
+                    r.sha1.clone().unwrap_or_default(),
+                    r.bytes.unwrap_or_default(),
+                )
+            })
+            .collect(),
+        id: id.into(),
+        now: 100.,
+    }
+}
+
+#[test]
+fn planned_originals_verify_both_members_once_and_never_delete() -> Result<(), String> {
+    let (core, mut shell) = original_copy_fixture(false);
+    shell.run(&core, copy_originals_event(&shell, "planned"))?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(core.receipt("planned")?.phase, TransferPhase::Copied);
+    assert_eq!(core.receipt("planned")?.intent, TransferIntent::Copy);
+    shell.run(&core, copy_originals_event(&shell, "another"))?;
+    assert!(core.view().error.is_some());
+    assert_eq!(
+        (
+            shell.writes,
+            shell.deleted,
+            shell.pair.ok_or("pair")?.stacks
+        ),
+        (2, 0, 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn planned_originals_reject_stale_partial_or_changed_export_before_upload() -> Result<(), String> {
+    for case in 0..5 {
+        let (core, mut shell) = original_copy_fixture(case == 0);
+        let mut event = copy_originals_event(&shell, "planned");
+        if let Event::CopyOriginals {
+            originals,
+            revision,
+            ..
+        } = &mut event
+        {
+            match case {
+                1 => revision.push('!'),
+                2 => originals.truncate(1),
+                3 => originals[0].2 += 1,
+                4 => shell.source.assets[0].revision.push('!'),
+                _ => {}
+            }
+        }
+        shell.run(&core, event)?;
+        assert!(core.view().error.is_some());
+        assert_eq!((shell.writes, shell.deleted), (0, 0));
+        assert!(core.receipt("planned").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn planned_originals_authority_change_while_allocating_token_leaves_no_upload_intent()
+-> Result<(), String> {
+    let (core, mut shell) = original_copy_fixture(false);
+    let mut effects = core.process_event(copy_originals_event(&shell, "planned"));
+    loop {
+        let [Effect::Io(request)] = effects.as_slice() else {
+            return Err("expected token request".into());
+        };
+        let token = matches!(request.operation, ShellOperation::RandomId);
+        let reply = shell.handle(request.operation.clone())?;
+        if token {
+            core.apple_generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        effects = resolve_scan(&core, &mut effects, reply)?;
+        if token {
+            shell.drain(&core, effects)?;
+            break;
+        }
+    }
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.writes, 0);
+    assert!(core.view().state.upload_intents.is_empty());
+    Ok(())
+}
+
+#[test]
+fn planned_originals_reobserve_after_download_and_restore_the_fence() -> Result<(), String> {
+    for case in 0..5 {
+        let (core, mut shell) = original_copy_fixture(false);
+        let mut effects = core.process_event(copy_originals_event(&shell, "planned"));
+        let mut observed = false;
+        while let [Effect::Io(request)] = effects.as_slice() {
+            let reply = match &request.operation {
+                ShellOperation::AppleExport { .. } => {
+                    let event = if case == 3 {
+                        Event::AppleChanged
+                    } else {
+                        Event::AppleHistoryChanged { now: 101. }
+                    };
+                    let notice = core.process_event(event);
+                    resolve_notice(&core, &mut shell, notice)?;
+                    shell.handle(request.operation.clone())?
+                }
+                ShellOperation::AppleMetadataObserve { .. } => {
+                    observed = true;
+                    let mut a = shell.source.assets[0].clone();
+                    match case {
+                        1 => a.apple_visibility = suwop_core::domain::AppleVisibility::Hidden,
+                        2 => a.revision.push('!'),
+                        4 => {
+                            let notice =
+                                core.process_event(Event::AppleHistoryChanged { now: 102. });
+                            resolve_notice(&core, &mut shell, notice)?;
+                        }
+                        _ => {}
+                    }
+                    json!([a])
+                }
+                _ => shell.handle(request.operation.clone())?,
+            };
+            effects = resolve_scan(&core, &mut effects, reply)?;
+            if observed {
+                shell.drain(&core, effects)?;
+                break;
+            }
+        }
+        if case == 0 {
+            assert!(observed);
+            assert_eq!(core.view().error, None);
+            assert_eq!(core.receipt("planned")?.phase, TransferPhase::Copied);
+        } else {
+            assert!(core.view().error.is_some(), "case {case}");
+            assert_eq!(shell.writes, 0);
+            assert!(core.receipt("planned").is_err());
+        }
+    }
+    Ok(())
+}
+
+fn resolve_notice(
+    core: &TestCore,
+    shell: &mut Shell,
+    mut effects: Vec<Effect>,
+) -> Result<(), String> {
+    while let [Effect::Io(request)] = effects.as_slice() {
+        let reply = shell.handle(request.operation.clone())?;
+        effects = resolve_scan(core, &mut effects, reply)?;
+    }
+    assert!(effects.is_empty());
+    Ok(())
+}
+
+#[test]
+fn planned_originals_repeat_only_the_download_after_exif_enrichment() -> Result<(), String> {
+    let (core, mut shell) = original_copy_fixture(false);
+    shell.pair.as_mut().ok_or("pair")?.fault = Fault::Enrich;
+    shell.run(&core, copy_originals_event(&shell, "planned"))?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(core.receipt("planned")?.phase, TransferPhase::Copied);
+    assert_eq!((shell.writes, shell.deleted), (2, 0));
+    let pair = shell.pair.ok_or("pair")?;
+    assert!(pair.downloads >= 3);
+    assert_eq!(pair.stacks, 1);
+    Ok(())
+}
+
+#[test]
+fn planned_originals_confirm_existing_pair_without_any_new_write() -> Result<(), String> {
+    let (core, mut shell) = original_copy_fixture(false);
+    shell.pair.as_mut().ok_or("pair")?.fault = Fault::Lost;
+    shell.run(&core, copy_originals_event(&shell, "planned"))?;
+    assert_eq!(core.receipt("planned")?.phase, TransferPhase::Copying);
+    let source = shell.source.assets[0].clone();
+    let verify = || Event::VerifyOriginals {
+        keys: vec![source.key.clone()],
+        id: "planned".into(),
+        workspace: "check".into(),
+    };
+    shell.run(&core, verify())?;
+    assert!(core.view().error.is_some());
+    let mut rows = Vec::new();
+    for (r, id) in source.originals().zip([ID, RAW]) {
+        let mut asset = source.clone();
+        asset.key = AssetKey {
+            provider: Provider::Immich,
+            scope: "immich".into(),
+            asset_id: id.into(),
+        };
+        asset.name = r.name.clone();
+        asset.resources = vec![r.clone()];
+        asset.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+        rows.push(asset);
+    }
+    core.catalog
+        .write(|tx| {
+            let scope = tx.scope(Provider::Immich, "immich")?;
+            tx.upsert_assets(scope, &rows, suwop_catalog::Upsert::Verified)
+        })
+        .map_err(|e| e.to_string())?;
+    let writes = (shell.writes, shell.metadata_writes, shell.deleted);
+    shell.pair.as_mut().ok_or("pair")?.published = true;
+    shell.pair.as_mut().ok_or("pair")?.stacked = false;
+    shell.run(&core, verify())?;
+    assert!(core.view().error.is_some());
+    shell.pair.as_mut().ok_or("pair")?.stacked = true;
+    shell.run(&core, verify())?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(core.receipt("planned")?.phase, TransferPhase::Copied);
+    assert_eq!(writes, (shell.writes, shell.metadata_writes, shell.deleted));
     assert_eq!(shell.pair.ok_or("pair")?.stacks, 1);
     Ok(())
 }

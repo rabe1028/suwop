@@ -149,6 +149,7 @@ impl Shell {
             }
             ShellOperation::Workspace { .. } => Ok(json!("/tmp/test-workspace")),
             ShellOperation::Cleanup { .. } => Ok(Value::Null),
+            ShellOperation::AppleMetadataObserve { .. } => Ok(json!(self.source.assets)),
             ShellOperation::AppleExport { .. } => {
                 serde_json::to_value(&self.source).map_err(|e| e.to_string().into())
             }

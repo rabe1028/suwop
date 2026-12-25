@@ -297,7 +297,7 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
         4 => hash_file(input, hash_reader)?,
         21 => hash_file(input, hash_amazon_reader)?,
         30 => hash_file(input, hint_checksum)?,
-        3..=15 | 20..=24 | 29 => execute(action, input)?,
+        3..=15 | 20..=24 | 29 | 31 => execute(action, input)?,
         _ => return execute_core(handle, action, input),
     };
     serde_json::to_vec(&value).map_err(|e| e.to_string().into())
@@ -311,6 +311,15 @@ pub unsafe extern "C" fn suwop_free(value: *mut c_char) {
         drop(unsafe { CString::from_raw(value) });
     }
 }
+fn plan_digest(input: &str) -> Result<Value, String> {
+    // Hash exactly the bytes that the shell will parse, never reopen the path.
+    let plan: String = serde_json::from_str(input).map_err(|_| input_limits::ERROR)?;
+    if plan.len() > 1_048_576 || !plan.is_ascii() {
+        return Err(input_limits::ERROR.into());
+    }
+    Ok(Value::String(hex(&sha2::Sha256::digest(plan.as_bytes()))))
+}
+
 fn execute(action: u32, input: &str) -> Result<Value, String> {
     match action {
         20 => {
@@ -318,6 +327,7 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
                 &serde_json::from_str(input).map_err(|_| "Amazon Photos要求が不正です。")?,
             );
         }
+        31 => return plan_digest(input),
         23 => return verify_current_media_input(input),
         29 => return Ok(Value::Bool(suwop_core::workflow::APPLE_HISTORY_ENABLED)),
         24 => {
@@ -925,6 +935,17 @@ mod tests {
         assert_eq!(probe["method"], "GET");
         assert_eq!(probe["url"], "https://photos.example/api/users/me");
         assert_eq!(probe["headers"]["x-api-key"], "fixture-key");
+        Ok(())
+    }
+
+    #[test]
+    fn original_plan_digest_uses_decoded_ascii_bytes() -> Result<(), String> {
+        assert_eq!(
+            execute(31, r#""abc""#)?,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(execute(31, "[]").is_err());
+        assert!(execute(31, r#""写真""#).is_err());
         Ok(())
     }
 

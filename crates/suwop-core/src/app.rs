@@ -698,6 +698,19 @@ pub enum Event {
         destination: crate::browser::GalleryDestinationKey,
         mode: crate::query::CopyMode,
     },
+    VerifyOriginals {
+        keys: Vec<crate::domain::AssetKey>,
+        id: String,
+        workspace: String,
+    },
+    CopyOriginals {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        revision: String,
+        originals: Vec<(crate::domain::ResourceRole, String, u64)>,
+        id: String,
+        now: f64,
+    },
     CopyNext {
         keys: Vec<crate::domain::AssetKey>,
         destination: crate::browser::GalleryDestinationKey,
@@ -1329,6 +1342,8 @@ pub enum Event {
         now: f64,
     },
     #[serde(skip)]
+    OriginalsExported,
+    #[serde(skip)]
     AppleCheckCompleted {
         error: Option<String>,
     },
@@ -1376,6 +1391,7 @@ pub struct AppleObservation {
 #[derive(Debug, Clone, Copy)]
 pub enum AppleContentUpdate {
     Trash,
+    PreparingOriginals,
     Refresh(suwop_catalog::ChangeSeq),
     Favorite(suwop_catalog::ChangeSeq),
 }
@@ -1448,7 +1464,9 @@ impl Model {
                             if !rows.is_empty() && rows.iter().all(|r| r.existing_assets == suwop_catalog::ExistingAssets::FavoriteOnly)
                     )
             }
-            Some(AppleContentUpdate::Trash) | None => false,
+            Some(AppleContentUpdate::Trash | AppleContentUpdate::PreparingOriginals) | None => {
+                false
+            }
         }
     }
     #[must_use]
@@ -1712,6 +1730,15 @@ impl Suwop {
             Event::AutoIndexed { batch } => return auto_index::finish(model, batch),
             Event::AppleAlbumsChanged => {
                 model.apple_observation.albums_pending = true;
+                return Command::done();
+            }
+            Event::OriginalsExported => {
+                if matches!(
+                    model.apple_update,
+                    Some(AppleContentUpdate::PreparingOriginals)
+                ) {
+                    model.apple_update = None;
+                }
                 return Command::done();
             }
             Event::AppleHistoryChanged { now } => return Self::observe_apple(model, now),
@@ -2015,11 +2042,15 @@ impl Suwop {
             return Command::done();
         }
         // Original downloads themselves can emit PHChange. Ordinary trash
-        // checks every target again inside performChanges. Real permission
-        // transitions still unconditionally advance the epoch in apple_changed.
+        // checks every target again inside performChanges. A planned copy
+        // re-arms the fence before a fresh PhotoKit observation and any write.
+        // Real permission transitions always advance the epoch in apple_changed.
         if model.busy
             && model.ordinary_selected.active_refresh.is_none()
-            && !matches!(model.apple_update, Some(AppleContentUpdate::Trash))
+            && !matches!(
+                model.apple_update,
+                Some(AppleContentUpdate::Trash | AppleContentUpdate::PreparingOriginals)
+            )
         {
             // Fence writes without withdrawing the verified read grant.
             model
@@ -2093,6 +2124,7 @@ impl Suwop {
             return Command::done();
         }
         model.apple_update = match &event {
+            Event::CopyOriginals { .. } => Some(AppleContentUpdate::PreparingOriginals),
             Event::TrashBoth { .. } | Event::TrashApple { .. } => Some(AppleContentUpdate::Trash),
             Event::Refresh { .. } if model.full_apple_only() => {
                 Some(AppleContentUpdate::Refresh(model.catalog.seq()))

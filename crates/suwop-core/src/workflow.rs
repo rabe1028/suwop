@@ -504,6 +504,22 @@ impl Runtime<'_> {
             Event::SetAutoCopy { destination, mode } => {
                 Box::pin(async move { self.set_copy(&destination, mode) })
             }
+            Event::VerifyOriginals {
+                keys,
+                id,
+                workspace,
+            } => Box::pin(async move { self.verify_originals(&keys, &id, &workspace).await }),
+            Event::CopyOriginals {
+                keys,
+                destination,
+                revision,
+                originals,
+                id,
+                now,
+            } => Box::pin(async move {
+                self.copy_originals(&keys, &destination, &revision, &originals, &id, now)
+                    .await
+            }),
             Event::CopyNext {
                 keys,
                 destination,
@@ -567,6 +583,8 @@ impl Runtime<'_> {
             | Event::ActivateImmichConnection { .. }
             | Event::DisconnectImmichConnection { .. }
             | Event::SetAutoCopy { .. }
+            | Event::VerifyOriginals { .. }
+            | Event::CopyOriginals { .. }
             | Event::CopyNext { .. }
             | Event::SetConnectionName { .. }
             | Event::CopyToConnection { .. }) => self.execute_scoped_connection_event(event),
@@ -1847,7 +1865,20 @@ impl Runtime<'_> {
         created: &[AssetKey],
         rev: suwop_catalog::stage::RowRev,
     ) -> Result<(), String> {
-        let mut verification = self.export_readback(created, "verify").await?;
+        let mut verification = match self.export_readback(created, "verify").await {
+            Err(error)
+                if error == crate::provider::IMMICH_READ_CHANGED
+                    && receipt.intent == TransferIntent::Copy
+                    && receipt.destination_provider == Provider::Immich =>
+            {
+                // Immich can finish EXIF extraction during readback. Discard
+                // the entire observation and hash a new download. Never replay
+                // an import, reuse a path, or weaken a Move or source check.
+                let _: Value = io(self.ctx, ShellOperation::Wait { milliseconds: 1500 }).await?;
+                self.export_readback(created, "verify-settled").await?
+            }
+            result => result?,
+        };
         let mut verified = crate::transfer_lifecycle::verify_copy(receipt, created, &verification)?;
         if self.stack_verified_pair(receipt, &mut verification).await? {
             verified = crate::transfer_lifecycle::verify_copy(receipt, created, &verification)?;
