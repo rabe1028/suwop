@@ -37,6 +37,7 @@ fn keys(effects: &[Effect], network: bool) -> Result<&[AssetKey], String> {
     let ShellOperation::AppleFingerprint {
         keys,
         network: allowed,
+        ..
     } = &request.operation
     else {
         return Err("index must not export files".into());
@@ -436,5 +437,299 @@ fn shared_index_only_defers_matching_automatic_reads_across_restart() -> Result<
             .is_empty()
     );
     assert_eq!(keys(&phone.process_event(tick(false)), false)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn auto_index_rechecks_only_saturated_legacy_prefix_locally_once() -> Result<(), String> {
+    for cloud_first in [true, false] {
+        let shell = Shell::new();
+        let mut model = index_failure_model(&shell);
+        let mut tail = model.state.snapshots[0].assets[0].clone();
+        tail.key.asset_id = "tail".into();
+        model.state.snapshots[0].assets.push(tail);
+        let listing = model.state.snapshots[0].clone();
+        let core = TestCore::catalog_only(model);
+        let expected = keys(&core.process_event(tick(false)), false)?.to_vec();
+        let cloud = json!({"network":true,"after":2,"verified":2,"latest":130,"through":130,
+            "changed":(3..=130).collect::<Vec<_>>(),"retry":500.0});
+        let local = json!({"network":false,"after":3,"latest":3,"through":3,"retry":500.0});
+        let (mut row, other) = if cloud_first {
+            (cloud, local)
+        } else {
+            (local, cloud)
+        };
+        row["other"] = other;
+        core.catalog
+            .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+            .map_err(|e| e.to_string())?;
+        let mut page = core.process_event(tick(false));
+        assert_eq!(keys(&page, false)?, &expected[..2]);
+        answer(&core, &mut page, 1, &[])?;
+        let mut fresh = TestLibrary::with_catalog(core.catalog.clone());
+        fresh.ready = true;
+        fresh.access.grant(&listing);
+        drop(core);
+        let core = TestCore::resume(TestApp, fresh);
+        let mut page = core.process_event(tick(false));
+        assert_eq!(keys(&page, false)?, &expected[1..2]);
+        let mut local = shell.source.assets[0].clone();
+        local.key = expected[1].clone();
+        answer(&core, &mut page, 1, &[local])?;
+        assert!(core.asset(&expected[1])?.fingerprints_complete());
+        assert!(core.process_event(tick(false)).is_empty());
+        let saved = core
+            .catalog
+            .read(|tx| tx.kv::<serde_json::Value>("apple.index.v1"))
+            .map_err(|e| e.to_string())?
+            .ok_or("missing progress")?
+            .value;
+        for (before, after) in [(&row, &saved), (&row["other"], &saved["other"])] {
+            for field in ["after", "latest", "through", "retry"] {
+                assert_eq!(before[field], after[field]);
+            }
+        }
+        assert_eq!(saved["recheck"]["visited"], 2);
+        assert_eq!(saved["recheck"]["verified"], 1);
+        let retry = core.process_event(Event::AutoIndex {
+            network: false,
+            now: 501.,
+        });
+        assert_eq!(
+            keys(&retry, false)?,
+            &[expected[0].clone(), expected[2].clone()]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn auto_index_overflow_in_new_lane_and_empty_recheck_do_not_rewind() -> Result<(), String> {
+    let mut shell = Shell::new();
+    let model = index_failure_model(&shell);
+    let mut listing = model.state.snapshots[0].assets.clone();
+    let core = TestCore::catalog_only(model);
+    let order = keys(&core.process_event(tick(false)), false)?.to_vec();
+    let row = json!({"network":false,"after":1,"through":1,"latest":130,"retry":500.0,
+        "changed":(3..=130).collect::<Vec<_>>()});
+    core.catalog
+        .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+        .map_err(|e| e.to_string())?;
+    listing
+        .iter_mut()
+        .find(|a| a.key == order[1])
+        .ok_or("missing")?
+        .revision = "changed".into();
+    shell.source.assets = listing;
+    shell.run(
+        &core,
+        Event::Refresh {
+            permission: false,
+            now: 105.,
+        },
+    )?;
+    let mut page = core.process_event(tick(false));
+    assert_eq!(keys(&page, false)?, &order[1..]);
+    core.catalog
+        .write(|tx| tx.remove_assets(&order[1..]))
+        .map_err(|e| e.to_string())?;
+    answer(&core, &mut page, 1, &[])?;
+    assert!(core.process_event(tick(false)).is_empty());
+    let saved = core
+        .catalog
+        .read(|tx| tx.kv::<serde_json::Value>("apple.index.v1"))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing progress")?
+        .value;
+    assert_eq!(saved["recheck"]["visited"], 0);
+    assert_eq!(saved["recheck"]["after"], 2);
+    assert_eq!(saved["after"], 1);
+    Ok(())
+}
+
+fn cloud_recheck(through: i64) -> Event {
+    Event::ScopedCloud {
+        through,
+        session: "test".into(),
+    }
+}
+
+#[test]
+fn auto_index_scoped_cloud_excludes_tail_and_does_not_enable_regular_cloud() -> Result<(), String> {
+    let shell = Shell::new();
+    let model = index_failure_model(&shell);
+    let listing = model.state.snapshots[0].clone();
+    let core = TestCore::catalog_only(model);
+    let order = keys(&core.process_event(tick(false)), false)?.to_vec();
+    assert!(core.process_event(cloud_recheck(1)).is_empty());
+    let row = json!({"network":false,"after":2,"through":2,"latest":2,"retry":500.0,
+        "recheck":{"through":1,"after":1,"cloud":1,"visited":1,"verified":0}});
+    core.catalog
+        .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+        .map_err(|e| e.to_string())?;
+    for end in [-1, 0, 2] {
+        assert!(core.process_event(cloud_recheck(end)).is_empty());
+    }
+    let mut page = core.process_event(cloud_recheck(1));
+    assert_eq!(keys(&page, true)?, &order[..1]);
+    assert!(
+        matches!(&page[0],Effect::Io(req) if matches!(&req.operation,ShellOperation::AppleFingerprint{expected:Some(revision),..} if revision==&listing.assets[0].revision))
+    );
+    core.catalog
+        .write(|tx| tx.put_kv("race", &true, None))
+        .map_err(|e| e.to_string())?;
+    answer(&core, &mut page, 1, &shell.source.assets)?;
+    assert!(!core.asset(&order[0])?.fingerprints_complete());
+    let mut fresh = TestLibrary::with_catalog(core.catalog.clone());
+    fresh.ready = true;
+    fresh.access.grant(&listing);
+    drop(core);
+    let core = TestCore::resume(TestApp, fresh);
+    assert!(core.process_event(tick(false)).is_empty());
+    let mut retry = core.process_event(cloud_recheck(1));
+    assert_eq!(keys(&retry, true)?, &order[..1]);
+    answer(&core, &mut retry, 1, &shell.source.assets)?;
+    assert!(core.asset(&order[0])?.fingerprints_complete());
+    assert!(!core.asset(&order[1])?.fingerprints_complete());
+    assert!(core.process_event(cloud_recheck(1)).is_empty());
+    Ok(())
+}
+
+#[test]
+fn auto_index_scoped_cloud_does_not_follow_edits_or_incomplete_local_passes() -> Result<(), String>
+{
+    let mut shell = Shell::new();
+    let model = index_failure_model(&shell);
+    let mut listing = model.state.snapshots[0].assets.clone();
+    let core = TestCore::catalog_only(model);
+    let order = keys(&core.process_event(tick(false)), false)?.to_vec();
+    let row = json!({"network":false,"after":2,"through":2,"latest":2,"retry":500.0,
+        "recheck":{"through":2,"after":1,"cloud":1,"visited":1,"verified":0}});
+    core.catalog
+        .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+        .map_err(|e| e.to_string())?;
+    assert!(core.process_event(cloud_recheck(2)).is_empty());
+    let mut page = core.process_event(tick(false));
+    assert_eq!(keys(&page, false)?, &order[1..]);
+    answer(&core, &mut page, 1, &[])?;
+    let mut page = core.process_event(cloud_recheck(2));
+    assert_eq!(keys(&page, true)?, &order[..1]);
+    listing[1].revision = "different".into();
+    shell.source.assets = listing;
+    shell.run(
+        &core,
+        Event::Refresh {
+            permission: false,
+            now: 105.,
+        },
+    )?;
+    answer(&core, &mut page, 1, &[])?;
+    let mut retry = core.process_event(cloud_recheck(2));
+    assert_eq!(keys(&retry, true)?, &order[..1]);
+    answer(&core, &mut retry, 1, &[])?;
+    assert!(core.process_event(cloud_recheck(2)).is_empty());
+    Ok(())
+}
+
+#[test]
+fn auto_index_scoped_cloud_bounds_missing_callbacks_across_ticks() -> Result<(), String> {
+    let core = TestCore::catalog_only(index_failure_model(&Shell::new()));
+    let row = json!({"network":false,"after":2,"through":2,"latest":2,"retry":500.0,
+        "recheck":{"through":2,"after":2,"cloud":2,"visited":2,"verified":0}});
+    core.catalog
+        .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+        .map_err(|e| e.to_string())?;
+    for _ in 0..3 {
+        let mut page = core.process_event(cloud_recheck(2));
+        let [Effect::Io(request)] = page.as_mut_slice() else {
+            return Err("expected retry".into());
+        };
+        core.resolve(
+            request,
+            ShellResponse {
+                value: None,
+                error: Some(ShellFailure::Cancelled),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    assert!(core.process_event(cloud_recheck(2)).is_empty());
+    assert!(core.process_event(tick(false)).is_empty());
+    let next = core.process_event(Event::ScopedCloud {
+        through: 2,
+        session: "new launch".into(),
+    });
+    assert_eq!(keys(&next, true)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn auto_index_scoped_cloud_defers_large_original_until_explicit_resume() -> Result<(), String> {
+    let shell = Shell::new();
+    let core = TestCore::catalog_only(index_failure_model(&shell));
+    let order = keys(&core.process_event(tick(false)), false)?.to_vec();
+    let row = json!({"network":false,"after":2,"through":2,"latest":2,"retry":500.0,
+        "recheck":{"through":2,"after":2,"cloud":2,"visited":2,"verified":0}});
+    core.catalog
+        .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+        .map_err(|e| e.to_string())?;
+    let mut first = core.process_event(cloud_recheck(2));
+    let [Effect::Io(request)] = first.as_mut_slice() else {
+        return Err("missing cloud page".into());
+    };
+    core.resolve(
+        request,
+        ShellResponse {
+            value: Some(json!({"visited":1,"assets":[],"deferred":true})),
+            error: None,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let mut second = core.process_event(cloud_recheck(2));
+    assert_eq!(keys(&second, true)?, &order[1..]);
+    answer(&core, &mut second, 1, &shell.source.assets[1..])?;
+    assert!(core.process_event(cloud_recheck(2)).is_empty());
+    assert!(!core.asset(&order[0])?.fingerprints_complete());
+    let retry = core.process_event(Event::ScopedCloud {
+        through: 2,
+        session: "resume".into(),
+    });
+    assert_eq!(keys(&retry, true)?, &order[..1]);
+    Ok(())
+}
+
+#[test]
+fn auto_index_scoped_cloud_budget_holds_do_not_exhaust_native_attempts() -> Result<(), String> {
+    let shell = Shell::new();
+    let core = TestCore::catalog_only(index_failure_model(&shell));
+    let order = keys(&core.process_event(tick(false)), false)?.to_vec();
+    let row = json!({"network":false,"after":2,"through":2,"latest":2,"retry":500.0,
+        "recheck":{"through":2,"after":2,"cloud":2,"visited":2,"verified":0}});
+    core.catalog
+        .write(|tx| tx.put_kv("apple.index.v1", &row, None))
+        .map_err(|e| e.to_string())?;
+    for held in [true, false, true, true, false, true] {
+        let mut page = core.process_event(cloud_recheck(2));
+        assert_eq!(keys(&page, true)?, &order[..1]);
+        let [Effect::Io(request)] = page.as_mut_slice() else {
+            return Err("expected a retry".into());
+        };
+        let response = if held {
+            ShellResponse {
+                value: Some(json!({"visited":0,"assets":[],"held":true})),
+                error: None,
+            }
+        } else {
+            ShellResponse {
+                value: None,
+                error: Some(ShellFailure::Cancelled),
+            }
+        };
+        core.resolve(request, response).map_err(|e| e.to_string())?;
+    }
+    let mut retry = core.process_event(cloud_recheck(2));
+    assert_eq!(keys(&retry, true)?, &order[..1]);
+    answer(&core, &mut retry, 1, &shell.source.assets)?;
+    assert!(core.asset(&order[0])?.fingerprints_complete());
     Ok(())
 }

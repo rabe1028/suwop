@@ -2,6 +2,55 @@ use crate::{ReadTx, Result, ScopeId, WriteTx, model::ScanAccess};
 use rusqlite::params;
 use serde::{Serialize, de::DeserializeOwned};
 impl WriteTx<'_> {
+    /// Reconcile a complete validated snapshot. A `PhotoKit` resource download
+    /// can signal a collection change without changing any memberships.
+    pub fn refresh_albums<'a, T: Serialize, P: Serialize + 'a>(
+        &mut self,
+        scope: ScopeId,
+        access: ScanAccess,
+        collections: &T,
+        albums: impl Iterator<Item = (&'a str, &'a str, &'a P, &'a [crate::model::AssetKey])>,
+    ) -> Result<()> {
+        self.changes.album_writes += 1;
+        self.db.execute(
+            "INSERT OR REPLACE INTO album_scope VALUES(?,?,?)",
+            params![scope.0, access as i64, serde_json::to_string(collections)?],
+        )?;
+        let mut retained = Vec::new();
+        for (ordinal, (key, title, permissions, members)) in albums.enumerate() {
+            let ordinal = i64::try_from(ordinal).map_err(|_| crate::StoreError::Invalid)?;
+            let id = self.db.query_row(
+                "INSERT INTO album(scope_id,native_id,ordinal,title,body) VALUES(?,?,?,?,?)
+                 ON CONFLICT(scope_id,native_id) DO UPDATE SET ordinal=excluded.ordinal,
+                    title=excluded.title, body=excluded.body RETURNING id",
+                params![
+                    scope.0,
+                    key,
+                    ordinal,
+                    title,
+                    serde_json::to_string(permissions)?
+                ],
+                |row| row.get::<_, i64>(0),
+            )?;
+            retained.push(id);
+            if !self.read().same_members(id, members)? {
+                self.db
+                    .execute("DELETE FROM album_member WHERE album_id=?", [id])?;
+                for (index, batch) in members.chunks(512).enumerate() {
+                    let ids = batch.iter().map(|k| k.asset_id.clone()).collect::<Vec<_>>();
+                    let offset =
+                        i64::try_from(index * 512).map_err(|_| crate::StoreError::Invalid)?;
+                    self.put_members(id, offset, &ids)?;
+                }
+            }
+        }
+        self.db.execute(
+            "DELETE FROM album WHERE scope_id=? AND id NOT IN (SELECT value FROM json_each(?))",
+            params![scope.0, serde_json::to_string(&retained)?],
+        )?;
+        Ok(())
+    }
+
     pub fn put_album_scope<T: Serialize>(
         &mut self,
         scope: ScopeId,
@@ -50,6 +99,24 @@ impl WriteTx<'_> {
     }
 }
 impl ReadTx<'_> {
+    fn same_members(&self, album: i64, members: &[crate::model::AssetKey]) -> Result<bool> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT ordinal,native_id FROM album_member WHERE album_id=? ORDER BY ordinal",
+        )?;
+        let mut rows = stmt.query([album])?;
+        for (index, key) in (0_i64..).zip(members) {
+            let Some(row) = rows.next()? else {
+                return Ok(false);
+            };
+            if row.get::<_, i64>(0)? != index
+                || row.get_ref(1)? != rusqlite::types::ValueRef::Text(key.asset_id.as_bytes())
+            {
+                return Ok(false);
+            }
+        }
+        Ok(rows.next()?.is_none())
+    }
+
     pub fn album<T: DeserializeOwned>(&self, scope: ScopeId, id: &str) -> Result<T> {
         Ok(serde_json::from_str(&self.db.query_row(
             "SELECT body FROM album WHERE scope_id=? AND native_id=?",

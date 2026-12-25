@@ -1133,3 +1133,83 @@ fn raw_jpeg_badge_uses_only_visible_originals() -> Test {
 
 #[path = "past.rs"]
 mod past;
+
+#[test]
+fn album_refresh_retains_unchanged_members_but_replaces_order_and_removals() -> Test {
+    let root = fixture::Temp::new()?;
+    let c = Catalog::open(&root.0)?;
+    let keys = (0..520)
+        .map(|i| asset(Provider::Apple, i).key)
+        .collect::<Vec<_>>();
+    c.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        let old = [
+            ("one", "old", &false, keys.as_slice()),
+            ("two", "next", &true, &keys[..2]),
+        ];
+        tx.refresh_albums(scope, ScanAccess::Full, &vec!["first"], old.into_iter())?;
+        let id: i64 = tx
+            .db
+            .query_row("SELECT id FROM album WHERE native_id='one'", [], |r| {
+                r.get(0)
+            })?;
+        // Renaming, reordering albums and changing permissions must not
+        // rewrite an unchanged list, even beyond the first page.
+        tx.db.execute_batch(
+            "CREATE TEMP TRIGGER reject_member_delete BEFORE DELETE ON album_member
+           WHEN OLD.album_id=(SELECT id FROM album WHERE native_id='one')
+           BEGIN SELECT RAISE(ABORT,'unexpected deletion'); END;
+           CREATE TEMP TRIGGER reject_member_insert BEFORE INSERT ON album_member
+           WHEN NEW.album_id=(SELECT id FROM album WHERE native_id='one')
+           BEGIN SELECT RAISE(ABORT,'unexpected insertion'); END;",
+        )?;
+        let changed = [
+            ("three", "empty", &true, &keys[..0]),
+            ("one", "renamed", &true, keys.as_slice()),
+        ];
+        tx.refresh_albums(
+            scope,
+            ScanAccess::Limited,
+            &vec!["second"],
+            changed.into_iter(),
+        )?;
+        assert!(tx.read().album::<bool>(scope, "one")?);
+        assert_eq!(
+            tx.read().album_scope::<Vec<String>>(scope)?.0,
+            ScanAccess::Limited
+        );
+        assert_eq!(tx.read().members(id, 512)?.len(), 8);
+        assert!(tx.read().album::<bool>(scope, "two").is_err());
+        tx.db.execute_batch(
+            "DROP TRIGGER reject_member_delete; DROP TRIGGER reject_member_insert;",
+        )?;
+        let mut reordered = keys.clone();
+        reordered.swap(517, 518);
+        for list in [reordered.as_slice(), &keys[..2], &keys[..0], &keys[..4]] {
+            tx.refresh_albums(
+                scope,
+                ScanAccess::Full,
+                &(),
+                [("one", "title", &true, list)].into_iter(),
+            )?;
+            let start = if list.len() > 512 { 512 } else { 0 };
+            assert_eq!(
+                tx.read()
+                    .members(id, i64::try_from(start).map_err(|_| StoreError::Invalid)?)?,
+                list.iter()
+                    .skip(start)
+                    .map(|k| k.asset_id.clone())
+                    .collect::<Vec<_>>()
+            );
+        }
+        tx.refresh_albums(
+            scope,
+            ScanAccess::Full,
+            &(),
+            std::iter::empty::<(&str, &str, &bool, &[AssetKey])>(),
+        )?;
+        assert_eq!(tx.read().members(id, 0)?, Vec::<String>::new());
+        Ok(())
+    })?;
+    Ok(())
+}

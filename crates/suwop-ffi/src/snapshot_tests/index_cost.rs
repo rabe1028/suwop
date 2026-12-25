@@ -133,6 +133,7 @@ fn measure(assets: u32, indexed: u32) -> Result<()> {
         let ShellOperation::AppleFingerprint {
             keys,
             network: true,
+            ..
         } = &fingerprint.operation
         else {
             return Err("expected Apple fingerprint".into());

@@ -313,6 +313,8 @@ impl Event {
             | Self::SharedIndex { .. }
             | Self::AppleHints { .. }
             | Self::AppleHinted { .. }
+            | Self::ScopedCloud { .. }
+            | Self::ScopedCloudFinished { .. }
             | Self::AutoIndex { .. }
             | Self::AutoIndexed { .. }
             | Self::Index { .. }

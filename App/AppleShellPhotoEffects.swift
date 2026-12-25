@@ -106,7 +106,15 @@ extension AppleShell {
         for key in keys {
             try store.validate(key)
         }
-        return try await ApplePhotosStore.fingerprints(keys, network: data["network"].decode(Bool.self))
+        let expected = try data["expected"].decode(String?.self)
+        if expected != nil {
+            guard keys.count == 1, ScopedCloudLaunch.through != nil else { throw CancellationError() }
+        }
+        return try await ApplePhotosStore.fingerprints(
+            keys,
+            network: data["network"].decode(Bool.self),
+            expected: expected
+        )
     }
 
     private func basicPhotoEffect(_ type: AppleShellRoute.PhotoLibrary, data: JSONValue) async throws -> JSONValue {

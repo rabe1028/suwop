@@ -362,7 +362,7 @@ fn checkpoint(
             begin = Some(cpu()?);
         }
         if !matches!(effects.as_slice(), [Effect::Io(r)]
-            if matches!(&r.operation, ShellOperation::AppleFingerprint { keys, network: true } if keys == std::slice::from_ref(&a.key)))
+            if matches!(&r.operation, ShellOperation::AppleFingerprint { keys, network: true,.. } if keys == std::slice::from_ref(&a.key)))
         {
             return Err("unexpected fingerprint request".into());
         }

@@ -58,3 +58,66 @@ status は最終観測、PID、RSS、CPU 使用率（1コアで100%）、空き�
 ~~~sh
 uv run --no-project python -m scripts.observability.setup disable
 ~~~
+
+## 写真の照合進捗を端末上で読む
+
+リポジトリのルートで実行します。アプリを停止する必要はありません。
+
+~~~sh
+uv run --no-project python -m scripts.observability.sync
+uv run --no-project python -m scripts.observability.sync --through-pk 3164 --samples 10 --interval 30
+~~~
+
+標準出力は JSON Lines（version 1）。各行はカタログの1回の読み取りトランザクションです。
+写真、接続設定、ファイル名、個別の識別子は出力しません。PhotoKit やサーバーへの
+問い合わせ、照合開始、カタログの移行や初期化は行いません。--catalog PATH では別の
+カタログも読み取れます。終了コードは成功が0、読み取り不可・非対応のスキーマが1、
+引数エラーが2、中断が130です。
+
+- apple は保存済みの Apple アセット数です。total は現在の原本ハッシュが揃った
+  verified、過去の候補だけがある historical、残る unverified の合計です。
+  unverified には指紋候補、共有索引、非表示や操作制限のある行も含みます。
+  verifiedWithImmichMember は verified のうち同じカタログ写真にハッシュが揃った
+  Immich アセットも含まれる件数です。サーバーの現存確認や移動・削除の許可には使えません。
+- --through-pk N は同じカタログ内で Apple の行番号が N 以下の範囲を追うための
+  上限です。過去の走査で照合できた個体のリストは再現できません。
+  checkpoints は範囲指定によらず端末全体の進捗です。local、cloud、recheck は
+  端末内、iCloud 許可時、端末内再確認の各走査で、未開始は null またはゼロです。
+  after と through は行番号、visited は試行件数、verified は確定件数、
+  cloud はネットワークが必要で保留した件数です。通常走査の after は対象が
+  ない末尾まで進まないことがあります。再確認の終了後も未確認は残り得ます。
+- telemetry はこの Mac の監視処理から別に取得した直近100秒以内のサンプルです。
+  未観測、古い場合、別カタログ指定時は null です。at は Unix 秒、cpuPercent は
+  1コアで100%、容量はバイトです。receivedBytes は iCloud 専用の通信量ではありません。
+  PID が変わった場合は CPU 時間などの累積値を分けて扱います。
+
+変更待ちがあふれた場合、通常走査の進捗を保ったまま端末内でその範囲を再確認します。
+従来の記録にはあふれた行番号がないため、初回は iCloud の変更待ちが上限に達し、
+同走査で照合実績がある場合に両走査が通過した範囲を対象にします。端末内に原本が
+なければ保留し、再確認自体が iCloud のダウンロードを要求することはありません。
+
+### Macで完了した再確認の範囲に限ってiCloudから原本を取得する
+
+これは上記の読み取り専用コマンドとは別の、署名済みアプリの起動オプションです。
+Appleの原本の自動照合をオン、通常のiCloud取得をオフにして、アプリを終了してから
+次のように実行します。数値には対象カタログの checkpoints.recheck.through を指定します。
+
+~~~sh
+open "$HOME/Applications/Suwop.app" --args --suwop-recheck-icloud-through=3164
+~~~
+
+通常の画面も開きます。実行ファイルの直接起動では写真権限が反映されない場合があります。
+フルアクセスがあり、端末内での再確認が完了してネットワーク
+要求による保留が存在する場合のみ、その上限までの自動照合対象を最大8192件まで固定します。
+上限が異なる場合は動作しません。過去・共有索引による保留、確定済み、対象外の写真は含めません。
+原本は1件ずつ取得し、通常の空き容量・温度・バッチ制限を適用します。
+写真アプリにキャッシュが残り得ます。アプリ終了で停止し、通常起動ではこの許可を引き継ぎません。
+
+checkpoints.scopedCloud は固定した件数 total、処理済み位置 position、確定 verified、
+失敗 failed、変更等で除外した skipped、容量不足で末尾に回した deferred を返します。
+position は verified + failed + skipped です。position + deferred が total に達すると
+今回の処理は終了します。deferred は同じ引数で再起動したときに再試行します。
+応答を確定できなかった試行が同じ位置で3回、または失敗が3件連続するとその起動中は停止します。
+容量や取得量の制限による読み込み前の待機は試行回数に含めません。
+同じ引数で再起動すると同じリストの続きから再開します。完了済みのリストを再度作り直したり、
+失敗や除外を照合済みとみなしたりすることはありません。

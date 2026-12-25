@@ -5,7 +5,11 @@ import SuwopShell
 extension ApplePhotosStore {
     /// Run fetches off the UI actor. Read one resource at a time, and yield
     /// between assets even if an entire page happens to be resident.
-    nonisolated static func fingerprints(_ keys: [AssetKey], network: Bool) async throws -> JSONValue {
+    nonisolated static func fingerprints(
+        _ keys: [AssetKey],
+        network: Bool,
+        expected: String? = nil
+    ) async throws -> JSONValue {
         let started = ContinuousClock.now
         var assets: [StoredAsset] = []
         var visited = 0
@@ -15,11 +19,15 @@ extension ApplePhotosStore {
         for key in keys {
             try Task.checkCancellation()
             do {
-                try await assets.append(fingerprint(key, network: network))
+                try await assets.append(fingerprint(key, network: network, expected: expected))
             } catch CloudIndexWindow.Hold.oversized {
                 deferred = true
             } catch let hold as CloudIndexWindow.Hold {
-                // A batch boundary or pressure leaves this exact page pending.
+                // Admission failed before any PhotoKit read. Tell the scoped
+                // journal to refund this attempt, preserving its retry limit.
+                if expected != nil, keys.count == 1 {
+                    return .object(["held": .bool(true), "visited": .number(0), "assets": .array([])])
+                }
                 throw hold
             } catch let error as NSError {
                 let required = PHPhotosError.Code.networkAccessRequired.rawValue
@@ -43,12 +51,19 @@ extension ApplePhotosStore {
         ])
     }
 
-    private nonisolated static func fingerprint(_ key: AssetKey, network: Bool) async throws -> StoredAsset {
+    private nonisolated static func fingerprint(
+        _ key: AssetKey,
+        network: Bool,
+        expected: String?
+    ) async throws -> StoredAsset {
         let asset = try fetch(key.assetID)
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let full = status == .authorized
         guard full || status == .limited else { throw CancellationError() }
         var record = try describe(asset, scope: key.scope, fullAccess: full)
+        if let expected {
+            guard full, !asset.isHidden, record.revision == expected else { throw CancellationError() }
+        }
         let resources = PHAssetResource.assetResources(for: asset)
         guard record.inventoryComplete, record.resources.count == resources.count else { throw CancellationError() }
         let originals = resources.indices.filter { record.resources[$0].role.isOriginal }

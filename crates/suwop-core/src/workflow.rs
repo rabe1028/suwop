@@ -715,6 +715,7 @@ impl Runtime<'_> {
             ShellOperation::AppleFingerprint {
                 keys: vec![key.clone()],
                 network: true,
+                expected: None,
             },
         )
         .await?;

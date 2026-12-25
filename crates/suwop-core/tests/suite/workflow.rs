@@ -715,6 +715,7 @@ fn index_counts_eligible_assets_and_publishes_at_checkpoints() -> Result<(), Str
                 ShellOperation::AppleFingerprint {
                     keys,
                     network: true,
+                    ..
                 } => {
                     assert_eq!(keys.len(), 1);
                     assert!(keys[0].asset_id.parse::<usize>().is_ok_and(|n| n < ITEMS));
