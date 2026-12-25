@@ -160,6 +160,8 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::SharedIndex { .. }
         | Event::AppleHints { .. }
         | Event::AppleHinted { .. }
+        | Event::ScopedCloud { .. }
+        | Event::ScopedCloudFinished { .. }
         | Event::AutoIndex { .. }
         | Event::AutoIndexed { .. }
         | Event::AppleCheckCompleted { .. }

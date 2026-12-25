@@ -419,6 +419,8 @@ pub enum ShellOperation {
     AppleFingerprint {
         keys: Vec<crate::domain::AssetKey>,
         network: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
     AppleExport {
@@ -1282,6 +1284,14 @@ pub enum Event {
     AppleHinted {
         result: Box<apple_hints::Completion>,
     },
+    ScopedCloud {
+        through: i64,
+        session: String,
+    },
+    #[serde(skip)]
+    ScopedCloudFinished {
+        reply: Box<auto_index::scoped::Reply>,
+    },
     AutoIndex {
         network: bool,
         now: f64,
@@ -1692,6 +1702,12 @@ impl Suwop {
             }
             Event::AppleHints { scope } => return apple_hints::start(model, &scope),
             Event::AppleHinted { result } => return apple_hints::finish(model, *result),
+            Event::ScopedCloud { through, session } => {
+                return auto_index::scoped::start(model, through, &session);
+            }
+            Event::ScopedCloudFinished { reply } => {
+                return auto_index::scoped::finish(model, &reply);
+            }
             Event::AutoIndex { network, now } => return auto_index::start(model, network, now),
             Event::AutoIndexed { batch } => return auto_index::finish(model, batch),
             Event::AppleAlbumsChanged => {

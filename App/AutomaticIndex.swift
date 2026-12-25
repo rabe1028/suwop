@@ -2,6 +2,23 @@ import Foundation
 import SuwopShell
 import SwiftUI
 
+/// This option is intentionally process-local. A checkpoint on disk cannot opt the next launch in.
+enum ScopedCloudLaunch {
+    static let session = UUID().uuidString
+    static let through: Int? = {
+        #if os(macOS)
+            let flag = "--suwop-recheck-icloud-through="
+            let values = CommandLine.arguments.filter { $0.hasPrefix(flag) }
+            guard values.count == 1, let option = values.first,
+                  let value = Int(option.dropFirst(flag.count)), value > 0,
+                  value <= 9_007_199_254_740_991 else { return nil }
+            return value
+        #else
+            return nil
+        #endif
+    }()
+}
+
 /// One worker per library, regardless of window count. The foreground lanes
 /// always preempt PhotoKit reads and never wait for the next scheduling tick.
 @Observable @MainActor final class AutomaticIndex {
@@ -128,7 +145,8 @@ import SwiftUI
         worker = nil
         status = nil
         guard transfers.isEmpty, !scenes.isEmpty, !library.hasLaneWork else { return }
-        worker = Task(priority: .background) { [weak self, weak library, network] in
+        let priority: TaskPriority = ScopedCloudLaunch.through == nil ? .background : .utility
+        worker = Task(priority: priority) { [weak self, weak library, network] in
             // Download notifications can interrupt the same page. Yield to
             // history, then re-read through the normal revision and grant checks.
             var delay = Duration.seconds(network && afterObservation ? 1 : 5)
@@ -155,7 +173,7 @@ import SwiftUI
                         }
                     #endif
                     let pending = library.pendingAppleCount
-                    delay = try await step(network: network) { cloud in
+                    delay = try await step(network: network || ScopedCloudLaunch.through != nil) { cloud in
                         #if os(macOS)
                             try await LocalTelemetry.measure(cloud ? .cloudPage : .localPage) {
                                 try await library.indexNextPage(network: cloud)
@@ -236,12 +254,37 @@ private extension LibraryModel {
         try Task.checkCancellation()
         guard canStartWork, !isBusy, let runtime, libraryInfo?.appleAccess == .full,
               pendingAppleCount > 0 else { return false }
-        let requests = try await runtime.update(.object([
-            "type": .string("autoIndex"),
-            "network": .bool(network),
-            "now": .number(Date().timeIntervalSince1970),
-        ]))
+        let event: JSONValue = if network, let through = ScopedCloudLaunch.through {
+            .object([
+                "type": .string("scopedCloud"),
+                "through": .number(Double(through)),
+                "session": .string(ScopedCloudLaunch.session),
+            ])
+        } else {
+            .object([
+                "type": .string("autoIndex"),
+                "network": .bool(network),
+                "now": .number(Date().timeIntervalSince1970),
+            ])
+        }
+        let requests = try await runtime.update(event)
         guard !requests.isEmpty else { return false }
+        #if os(macOS)
+            // Only a user-launched recovery page resists App Nap. Never hold the
+            // activity over a cooldown or inhibit system sleep.
+            let info = ProcessInfo.processInfo
+            let activity = ScopedCloudLaunch.through.map { _ in
+                info.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep,
+                    reason: "Suwop original verification"
+                )
+            }
+            defer {
+                if let activity {
+                    info.endActivity(activity)
+                }
+            }
+        #endif
         try await resolveRequests(requests, context: shell?.beginWorkflow(), publishing: false)
         let snapshot = try await runtime.snapshot()
         guard !isBusy else { return false }
@@ -270,6 +313,8 @@ struct AutomaticIndexControls: View {
         #if os(macOS)
             if index.hintLibrary != nil {
                 Text("指紋の確認モード・iCloudの自動取得は停止中")
+            } else if ScopedCloudLaunch.through != nil {
+                Text("指定範囲の再照合にのみiCloudを使用（今回の起動中）")
             } else {
                 cloudToggle
             }
