@@ -9,7 +9,6 @@ use crate::{
 };
 
 use crate::session::STORAGE_ERROR;
-use suwop_catalog::StoreError;
 
 impl Runtime<'_> {
     pub(super) async fn refresh_albums(&mut self) -> Result<String, String> {
@@ -39,25 +38,19 @@ impl Runtime<'_> {
             self.catalog
                 .write(|tx| {
                     let scope = tx.scope(provider, &snapshot.scope)?;
-                    tx.put_album_scope(scope, snapshot.access, &snapshot.collections)?;
-                    for (ordinal, album) in snapshot.albums.iter().enumerate() {
-                        let id = tx.put_album(
-                            scope,
-                            &album.key.album_id,
-                            i64::try_from(ordinal).map_err(|_| StoreError::Invalid)?,
-                            &album.title,
-                            &album.permissions,
-                        )?;
-                        for (index, batch) in album.members.chunks(512).enumerate() {
-                            let ids = batch.iter().map(|k| k.asset_id.clone()).collect::<Vec<_>>();
-                            tx.put_members(
-                                id,
-                                i64::try_from(index * 512).map_err(|_| StoreError::Invalid)?,
-                                &ids,
-                            )?;
-                        }
-                    }
-                    Ok(())
+                    tx.refresh_albums(
+                        scope,
+                        snapshot.access,
+                        &snapshot.collections,
+                        snapshot.albums.iter().map(|album| {
+                            (
+                                album.key.album_id.as_str(),
+                                album.title.as_str(),
+                                &album.permissions,
+                                album.members.as_slice(),
+                            )
+                        }),
+                    )
                 })
                 .map_err(|e| crate::journal_store::failure(&self.access, e))?;
             self.access.grant_albums(&snapshot);
