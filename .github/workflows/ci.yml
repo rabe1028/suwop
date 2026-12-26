@@ -431,7 +431,7 @@ jobs:
           retention-days: 14
       # upload-artifact drops file modes; a tarball keeps executables and bundle symlinks.
       - name: Pack simulator test products
-        run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C DerivedData/SimulatorProducts/current .
+        run: tar --options gzip:compression-level=1 -czf "$RUNNER_TEMP/simulator-products.tgz" -C DerivedData/SimulatorProducts/current .
       - name: Retain this attempt's simulator test products
         id: retain-products
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -800,7 +800,7 @@ jobs:
           SUWOP_DEFER_PHOTOKIT: '1'
         run: exec bash scripts/vrt/flowreview-base.sh base
       - name: Pack base simulator test products
-        run: tar -czf "$RUNNER_TEMP/simulator-products.tgz" -C base/DerivedData/SimulatorProducts/current .
+        run: tar --options gzip:compression-level=1 -czf "$RUNNER_TEMP/simulator-products.tgz" -C base/DerivedData/SimulatorProducts/current .
       # Not the 30-day rerun window: the review inputs these feed expire after 14 days.
       - name: Retain base simulator test products
         id: retain-products
