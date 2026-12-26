@@ -156,6 +156,13 @@ fn with_same_channels(left: Vec<u8>, right: Vec<u8>, pixels: usize) -> (Vec<u8>,
     }
 }
 
+pub(super) struct SamplePair {
+    pub(super) left: Vec<u8>,
+    pub(super) right: Vec<u8>,
+    pub(super) width: usize,
+    pub(super) height: usize,
+}
+
 impl Capture {
     pub(super) fn png(&self) -> io::Result<Vec<u8>> {
         let bytes = fs::read(&self.shot)
@@ -178,30 +185,44 @@ impl Capture {
         })
     }
 
-    pub(super) fn within_tolerance(&self, other: &Self, tolerance: u8) -> io::Result<bool> {
+    pub(super) fn sample_pair(&self, other: &Self) -> io::Result<Option<SamplePair>> {
         let (left_bytes, right_bytes) = (self.png()?, other.png()?);
         let left = self.decoding(sample_png(&left_bytes))?;
         let right = other.decoding(sample_png(&right_bytes))?;
         if left.header != right.header || left.header.depth != 8 {
-            return Ok(false);
+            return Ok(None);
         }
-        let Some(pixels) =
-            usize::try_from(u64::from(left.header.width) * u64::from(left.header.height))
-                .ok()
-                .filter(|&pixels| pixels > 0)
-        else {
-            return Ok(false);
+        let (Ok(width), Ok(height)) = (
+            usize::try_from(left.header.width),
+            usize::try_from(left.header.height),
+        ) else {
+            return Ok(None);
+        };
+        let Some(pixels) = width.checked_mul(height).filter(|&pixels| pixels > 0) else {
+            return Ok(None);
         };
         let (left_samples, right_samples) = with_same_channels(
             self.decoding(decode_samples(&left))?,
             other.decoding(decode_samples(&right))?,
             pixels,
         );
-        Ok(left_samples.len() == right_samples.len()
-            && left_samples
+        Ok(
+            (left_samples.len() == right_samples.len()).then_some(SamplePair {
+                left: left_samples,
+                right: right_samples,
+                width,
+                height,
+            }),
+        )
+    }
+
+    pub(super) fn within_tolerance(&self, other: &Self, tolerance: u8) -> io::Result<bool> {
+        Ok(self.sample_pair(other)?.is_some_and(|pair| {
+            pair.left
                 .iter()
-                .zip(&right_samples)
-                .all(|(a, b)| a.abs_diff(*b) <= tolerance))
+                .zip(&pair.right)
+                .all(|(a, b)| a.abs_diff(*b) <= tolerance)
+        }))
     }
 }
 

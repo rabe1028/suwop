@@ -1,8 +1,15 @@
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::Write;
 
-pub const NODE_WIDTH: i64 = 184;
-pub const NODE_HEIGHT: i64 = 64;
+pub const NODE_WIDTH: i64 = 150;
+pub const NODE_HEIGHT: i64 = 300;
+const COLUMNS: usize = 5;
+const COLUMN_GAP: i64 = 112;
+const ROW_GAP: i64 = 28;
+const LANE_HEIGHT: i64 = 24;
+const MARGIN: i64 = 16;
+const SIDE_MARGIN: i64 = 48;
 
 #[derive(Debug, Serialize)]
 pub struct Node {
@@ -116,86 +123,94 @@ fn number(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX / 1024)
 }
 
+fn routed(points: &[(i64, i64)]) -> String {
+    let mut path = String::new();
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let command = if i == 0 { 'M' } else { 'L' };
+        let _ = write!(path, "{command} {x} {y} ");
+    }
+    path.trim_end().to_owned()
+}
+
 #[must_use]
 pub fn layout(nodes: &[usize], entries: &[usize], edges: &[(usize, usize, usize)]) -> Layout {
     let mut ids: BTreeSet<_> = nodes.iter().copied().collect();
     let mut outgoing = BTreeMap::<_, Vec<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
-    let mut totals = BTreeMap::new();
     for &(_, from, to) in edges {
         ids.extend([from, to]);
         outgoing.entry(from).or_default().push(to);
         neighbors.entry(from).or_default().insert(to);
         neighbors.entry(to).or_default().insert(from);
-        *totals.entry((from, to)).or_insert(0i64) += 1;
     }
     let ranks = distance(&ids, entries, &outgoing);
-    let rows = levels(&ranks, &neighbors);
-    let columns = number(rows.iter().map(Vec::len).max().unwrap_or(1));
-    let span = NODE_WIDTH + 80;
-    let parallel_padding = totals.values().max().map_or(0, |count| (count - 1) * 58);
-    let width = span * columns + 40 + 2 * parallel_padding;
+    let columns = levels(&ranks, &neighbors);
+    let direct = |from: &usize, to: &usize| {
+        ranks[to] == ranks[from] + 1 && ranks[to] / COLUMNS == ranks[from] / COLUMNS
+    };
+    let mut lanes = vec![0; columns.len().div_ceil(COLUMNS)];
+    for (_, from, to) in edges.iter().filter(|(_, from, to)| !direct(from, to)) {
+        lanes[ranks[from].min(ranks[to]) / COLUMNS] += 1;
+    }
+    let mut bands = Vec::new();
+    let mut top = MARGIN;
+    for (band, columns) in columns.chunks(COLUMNS).enumerate() {
+        let rows = number(columns.iter().map(Vec::len).max().unwrap_or(0));
+        let bottom = top + rows * (NODE_HEIGHT + ROW_GAP);
+        bands.push((top, bottom));
+        top = bottom + lanes[band] * LANE_HEIGHT + ROW_GAP;
+    }
+    let widest = number(columns.len().clamp(1, COLUMNS));
     let mut graph = Layout {
-        width,
-        height: 166 * number(rows.len()) + 40,
+        width: widest * NODE_WIDTH + (widest - 1) * COLUMN_GAP + 2 * SIDE_MARGIN,
+        height: top,
         nodes: BTreeMap::new(),
         links: Vec::new(),
     };
-    for (rank, row) in rows.iter().enumerate() {
-        for (i, &id) in row.iter().enumerate() {
-            let x = (width - (number(row.len()) - 1) * span) / 2 + number(i) * span;
-            graph.nodes.insert(
-                id,
-                Node {
-                    id,
-                    rank,
-                    x,
-                    y: 70 + 166 * number(rank),
-                },
-            );
+    for (rank, column) in columns.iter().enumerate() {
+        for (row, &id) in column.iter().enumerate() {
+            let x =
+                SIDE_MARGIN + NODE_WIDTH / 2 + number(rank % COLUMNS) * (NODE_WIDTH + COLUMN_GAP);
+            let y =
+                bands[rank / COLUMNS].0 + NODE_HEIGHT / 2 + number(row) * (NODE_HEIGHT + ROW_GAP);
+            graph.nodes.insert(id, Node { id, rank, x, y });
         }
     }
     let mut parallel = BTreeMap::new();
-    let mut back_lane = 0;
+    let mut used = vec![0; bands.len()];
     for &(id, from, to) in edges {
-        let a = &graph.nodes[&from];
-        let b = &graph.nodes[&to];
-        let arc = b.rank <= a.rank;
-        let ax = a.x;
-        let bx = b.x;
-        let ay = a.y;
-        let by = b.y;
+        let (a, b) = (&graph.nodes[&from], &graph.nodes[&to]);
+        let (start, end) = (a.x + NODE_WIDTH / 2, b.x - NODE_WIDTH / 2);
+        let arc = !direct(&from, &to);
         let (path, label_x, label_y) = if arc {
-            let lane = width + 56 + back_lane * 124;
-            back_lane += 1;
-            graph.width = lane + 72;
-            let start = ay + NODE_HEIGHT / 2;
-            let end = by - NODE_HEIGHT / 2;
-            let lower_radius = (lane - ax) / 2;
-            let upper_radius = (lane - bx) / 2;
+            let band = a.rank.min(b.rank) / COLUMNS;
+            let lane = used[band];
+            used[band] += 1;
+            let y = bands[band].1 + lane * LANE_HEIGHT;
+            let inset = 14 + lane % 4 * 6;
+            let (exit, enter) = (a.y + 48 + lane % 4 * 10, b.y + 48 + lane % 4 * 10);
             (
-                format!(
-                    "M {ax} {start} A {lower_radius} 32 0 0 0 {lane} {start} V {end} A {upper_radius} 32 0 0 0 {bx} {end}"
-                ),
-                lane,
-                i64::midpoint(ay, by),
+                routed(&[
+                    (start, exit),
+                    (start + inset, exit),
+                    (start + inset, y),
+                    (end - inset, y),
+                    (end - inset, enter),
+                    (end, enter),
+                ]),
+                i64::midpoint(start, end),
+                y,
             )
         } else {
             let n = parallel.entry((from, to)).or_insert(0i64);
-            let shift = (2 * *n - totals[&(from, to)] + 1) * 58;
+            let shift = *n * 64;
             *n += 1;
-            let start = ay + NODE_HEIGHT / 2;
-            let end = by - NODE_HEIGHT / 2;
             let mid = i64::midpoint(start, end);
-            let center = i64::midpoint(ax, bx);
+            let (ay, by) = (a.y - 40 + shift, b.y - 40 + shift);
             (
-                format!(
-                    "M {ax} {start} C {} {mid} {} {mid} {bx} {end}",
-                    ax + shift,
-                    bx + shift
-                ),
-                center + 3 * shift / 4,
+                format!("M {start} {ay} C {mid} {ay} {mid} {by} {end} {by}"),
                 mid,
+                i64::midpoint(ay, by),
             )
         };
         graph.links.push(Link {

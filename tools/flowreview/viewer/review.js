@@ -20,8 +20,13 @@ const differenceCount = (profile) =>
   profile.contexts.reduce((n, c) => n + c.differences, 0);
 const short = (text, n) =>
   [...text].length > n ? [...text].slice(0, n - 1).join("") + "…" : text;
+const GALLERY_LIMIT = 12;
+const view = { mode: "Side by side", outline: true, large: false };
 let context = null;
 let selected = null;
+let queue = [];
+let fromGallery = false;
+let wholeGallery = false;
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -61,6 +66,177 @@ function contextSummary(item) {
     (item.inconclusive ? " · " + item.inconclusive + " inconclusive" : "")
   );
 }
+function entryOf(key) {
+  const index = Number(key.slice(1));
+  if (key.startsWith("s")) {
+    const item = data.states[index];
+    return { key, item, title: item.title, id: item.id, place: item.id };
+  }
+  const item = data.edges[index];
+  return {
+    key,
+    item,
+    title: item.key.name,
+    id: item.key.from + " → " + item.key.to,
+    place: item.key.from,
+  };
+}
+function contextOf(place) {
+  return data.contexts.find((c) => place.startsWith(c.id + "/"));
+}
+function rankOf(place) {
+  const nodes = Object.values(contextOf(place).graph.nodes);
+  return nodes.find((n) => data.states[n.id].id === place)?.rank ?? 0;
+}
+function looksDifferent({ item: { difference } }) {
+  return !difference.paired || pixelSummary(difference) !== "Pixels match";
+}
+function reviewQueue() {
+  const entries = data.to_review.map(entryOf);
+  return data.contexts
+    .filter((c) => c.differences)
+    .sort((a, b) => b.differences - b.inconclusive - (a.differences - a.inconclusive))
+    .flatMap((c) =>
+      entries
+        .filter((e) => contextOf(e.place) === c)
+        .sort((a, b) => rankOf(a.place) - rankOf(b.place)),
+    )
+    .sort((a, b) => looksDifferent(b) - looksDifferent(a));
+}
+function shotsOf(difference) {
+  return {
+    base: data.base.shots[difference.base],
+    head: data.head.shots[difference.head],
+    area: data.areas[difference.head],
+  };
+}
+function share(area) {
+  const percent = (100 * area.pixels) / (area.width * area.height);
+  return (percent < 0.1 ? "<0.1" : percent.toFixed(1)) + "% of pixels";
+}
+function pixelSummary(difference) {
+  const { base, head, area } = shotsOf(difference);
+  if (area?.pixels) return share(area);
+  return area || base === head ? "Pixels match" : "Images differ in size or format";
+}
+function differenceSummary(d) {
+  return (
+    [
+      d.paired ? pixelSummary(d) : "",
+      d.changes.length ? plural(d.changes.length, "tree change") : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || names[d.status]
+  );
+}
+function framed(url, label, area) {
+  const frame = el("span", undefined, "shot");
+  frame.append(image(url, label));
+  for (const { left, top, right, bottom } of area?.regions ?? []) {
+    const outline = el("span", undefined, "outline");
+    outline.style.left = (100 * left) / area.width + "%";
+    outline.style.top = (100 * top) / area.height + "%";
+    outline.style.width = (100 * (right - left)) / area.width + "%";
+    outline.style.height = (100 * (bottom - top)) / area.height + "%";
+    frame.append(outline);
+  }
+  return frame;
+}
+function galleryCard(entry) {
+  const d = entry.item.difference;
+  const { base, head, area } = shotsOf(d);
+  const card = el("button", undefined, "review-card");
+  card.type = "button";
+  card.dataset.key = entry.key;
+  const pair = el("span", undefined, "thumbs");
+  for (const [label, url] of [
+    ["Base", base],
+    ["Head", head],
+  ]) {
+    const side = el("span", undefined, "thumb");
+    side.append(
+      el("span", label, "side"),
+      url ? framed(url, label, area) : el("span", "Not reached", "no-shot"),
+    );
+    pair.append(side);
+  }
+  card.append(
+    el("strong", entry.title),
+    el("span", names[d.status], "badge " + statusClass(d.status)),
+    pair,
+    el("span", differenceSummary(d), "node-sub"),
+  );
+  card.onclick = () => {
+    fromGallery = true;
+    visit(entry.key);
+  };
+  return card;
+}
+function galleryCards(entries) {
+  const block = el("div");
+  let owner = null;
+  let cards = null;
+  for (const entry of entries) {
+    const next = contextOf(entry.place);
+    if (next !== owner) {
+      owner = next;
+      cards = el("div", undefined, "review-cards");
+      block.append(el("h3", owner.title), cards);
+    }
+    cards.append(galleryCard(entry));
+  }
+  return block;
+}
+function gallery() {
+  const panel = byId("gallery");
+  panel.replaceChildren();
+  panel.hidden = context !== null;
+  if (context) return;
+  const visible = queue.filter(looksDifferent);
+  const hidden = queue.filter((entry) => !looksDifferent(entry));
+  panel.append(
+    el(
+      "h2",
+      visible.length
+        ? plural(visible.length, "screen") + (visible.length === 1 ? " looks" : " look") + " different"
+        : "No screen looks different in this profile",
+    ),
+    galleryCards(wholeGallery ? visible : visible.slice(0, GALLERY_LIMIT)),
+  );
+  if (!wholeGallery && visible.length > GALLERY_LIMIT) {
+    const more = el("button", "Show all " + visible.length + " screens", "more");
+    more.type = "button";
+    more.onclick = () => {
+      wholeGallery = true;
+      gallery();
+      panel.querySelectorAll(".review-card")[GALLERY_LIMIT].focus();
+    };
+    panel.append(more);
+  }
+  if (!hidden.length) return;
+  const group = el("details");
+  group.append(
+    el("summary", "Same pixels, different accessibility tree or unsettled · " + hidden.length),
+    galleryCards(hidden),
+  );
+  panel.append(group);
+}
+function filmstrip(item) {
+  const strip = el("span", undefined, "strip");
+  const states = Object.values(item.graph.nodes)
+    .sort((a, b) => a.rank - b.rank)
+    .map((n) => data.states[n.id])
+    .filter((s) => s.id.startsWith(item.id + "/"));
+  for (const state of states) {
+    const { base, head } = shotsOf(state.difference);
+    if (!(head || base)) continue;
+    const img = image(head || base, state.title);
+    img.title = state.title;
+    img.className = statusClass(state.difference.status);
+    strip.append(img);
+  }
+  return strip;
+}
 function overview() {
   const panel = byId("overview");
   panel.replaceChildren();
@@ -68,6 +244,7 @@ function overview() {
   byId("connections").hidden = context !== null || !data.map.links.length;
   byId("scroll").hidden = context === null && !data.map.links.length;
   if (context) return;
+  panel.append(el("h2", "All contexts"));
   for (const [status, title] of [
     ["changed", "Changed"],
     ["inconclusive", "Inconclusive"],
@@ -81,7 +258,7 @@ function overview() {
     const group = el("details");
     group.open = status !== "missing";
     group.append(el("summary", title + " · " + items.length));
-    const cards = el("div", undefined, "cards");
+    const cards = el("div", undefined, "cards" + (status === "missing" ? " plain" : ""));
     for (const item of items) {
       const card = el("button", undefined, "card " + status);
       card.type = "button";
@@ -89,6 +266,7 @@ function overview() {
         el("strong", item.title),
         el("span", contextSummary(item), "node-sub"),
       );
+      if (status !== "missing") card.append(filmstrip(item));
       card.onclick = () => openContext(item);
       cards.append(card);
     }
@@ -96,15 +274,60 @@ function overview() {
     panel.append(group);
   }
 }
+function lines(text, width, limit) {
+  const rows = [""];
+  for (const word of text.split(" ")) {
+    const last = rows.length - 1;
+    const joined = rows[last] ? rows[last] + " " + word : word;
+    if ([...joined].length <= width || !rows[last]) rows[last] = joined;
+    else rows.push(word);
+  }
+  if (rows.length > limit)
+    rows.splice(limit - 1, rows.length, rows.slice(limit - 1).join(" "));
+  return rows.map((row) => short(row, width));
+}
+function label(rows, x, y, className) {
+  const text = svg("text", { x, y, "text-anchor": "middle", class: className });
+  rows.forEach((row, i) =>
+    text.append(svg("tspan", { x, dy: i ? 14 : 0 }, row)),
+  );
+  return text;
+}
+function nodePicture(difference) {
+  const { base, head, area } = shotsOf(difference);
+  const group = svg("g", { class: "node-picture" });
+  const url = head || base;
+  if (!url) {
+    group.append(label(["No screenshot"], 0, -26, "node-sub"));
+    return group;
+  }
+  group.append(
+    svg("image", { x: -69, y: -146, width: 138, height: 232, href: imageMap[url] || url }),
+  );
+  if (!area) return group;
+  const scale = Math.min(138 / area.width, 232 / area.height);
+  for (const { left, top, right, bottom } of area.regions)
+    group.append(
+      svg("rect", {
+        class: "node-outline",
+        x: (left - area.width / 2) * scale,
+        y: (top - area.height / 2) * scale - 30,
+        width: (right - left) * scale,
+        height: (bottom - top) * scale,
+      }),
+    );
+  return group;
+}
 function graph() {
+  gallery();
   overview();
   const map = context === null;
   const layout = map ? data.map : context.graph;
   const g = byId("graph");
   g.replaceChildren();
-  g.setAttribute("width", layout.width);
-  g.setAttribute("height", layout.height);
   g.setAttribute("viewBox", [0, 0, layout.width, layout.height].join(" "));
+  g.style.maxWidth = layout.width + "px";
+  g.style.minWidth = Math.min(layout.width, 0.6 * layout.width + 80) + "px";
   const defs = svg("defs", {});
   const marker = svg("marker", {
     id: "arrow",
@@ -125,6 +348,7 @@ function graph() {
     const group = svg("g", {
       class: "edge " + statusClass(edge.difference.status) + active,
     });
+    const rows = link.arc ? [short(key.name, 40)] : lines(key.name, 16, 4);
     group.append(
       svg("path", { class: "edge-hit", d: link.path }),
       svg("path", {
@@ -132,19 +356,14 @@ function graph() {
         d: link.path,
         "marker-end": "url(#arrow)",
       }),
-      svg(
-        "text",
-        { x: link.label_x, y: link.label_y, "text-anchor": "middle" },
-        short(key.name, 19),
-      ),
+      label(rows, link.label_x, link.arc ? link.label_y + 4 : link.label_y + 4 - rows.length * 14),
     );
     action(
       group,
       key.from + " → " + key.to + " · " + key.name + " · " + names[edge.difference.status],
       () => {
-        if (map)
-          openContext(data.contexts.find((c) => key.from.startsWith(c.id + "/")));
-        inspect("e" + link.id);
+        fromGallery = false;
+        visit("e" + link.id);
       },
     );
     g.append(group);
@@ -157,7 +376,7 @@ function graph() {
       : item.difference.status;
     const sub = map
       ? contextSummary(item)
-      : (external ? item.id + " · " : "") + names[status];
+      : (external ? contextOf(item.id).title + " · " : "") + names[status];
     const group = svg("g", {
       class:
         "node " +
@@ -166,28 +385,29 @@ function graph() {
         (selected === "s" + node.id ? " active" : ""),
       transform: "translate(" + node.x + "," + node.y + ")",
     });
+    const first = map
+      ? Object.values(item.graph.nodes)
+          .filter((n) => data.states[n.id].id.startsWith(item.id + "/"))
+          .sort((a, b) => a.rank - b.rank)[0]
+      : node;
+    const rows = lines(item.title, 19, 3);
     group.append(
-      svg("rect", { x: -92, y: -32, width: 184, height: 64, rx: 9 }),
-      svg(
-        "text",
-        { x: 0, y: -3, "text-anchor": "middle" },
-        short(item.title, 21),
-      ),
-      svg(
-        "text",
-        { x: 0, y: 17, "text-anchor": "middle", class: "node-sub" },
-        short(sub, 26),
-      ),
+      svg("rect", { class: "node-box", x: -75, y: -150, width: 150, height: 300, rx: 9 }),
+      first ? nodePicture(data.states[first.id].difference) : "",
+      label(rows, 0, 122 - rows.length * 7),
+      label([short(sub, 24)], 0, 144, "node-sub"),
     );
-    action(group, item.title + " · " + sub, () =>
-      map ? openContext(item) : inspect("s" + node.id),
-    );
+    action(group, item.title + " · " + sub, () => {
+      if (map) return openContext(item);
+      fromGallery = false;
+      inspect("s" + node.id);
+    });
     g.append(group);
-    for (const label of group.querySelectorAll("text")) {
-      const letters = [...label.textContent];
-      while (letters.length && label.getComputedTextLength() > 168) {
+    for (const text of group.querySelectorAll("tspan")) {
+      const letters = [...text.textContent];
+      while (letters.length && text.getComputedTextLength() > 142) {
         letters.pop();
-        label.textContent = letters.join("") + "…";
+        text.textContent = letters.join("") + "…";
       }
     }
   }
@@ -203,11 +423,10 @@ function openContext(next) {
   selected = null;
   byId("detail").hidden = true;
   byId("detail").replaceChildren();
-  byId("workspace").classList.remove("open");
   byId("home").closest("nav").hidden = !next;
   byId("picker").hidden = !next;
   byId("crumb").textContent = next ? "/  " + next.id : "";
-  byId("title").textContent = next ? next.title : "Context map";
+  byId("title").textContent = next ? next.title : "Overview";
   const count = next
     ? next.differences
     : differenceCount(data);
@@ -296,65 +515,92 @@ function image(url, label) {
   const img = el("img");
   img.src = imageMap[url] || url;
   img.alt = label + " screenshot";
+  img.decoding = "async";
   return img;
 }
-function pictures(block, base, head) {
-  const controls = el("div", undefined, "controls");
-  const stage = el("div");
-  const buttons = [];
-  function show(mode) {
-    buttons.forEach((b) =>
-      b.setAttribute("aria-pressed", String(mode === b.textContent)),
+function layered({ base, head, area }, mode) {
+  const stack = el("div", undefined, "stack" + (mode === "Blink" ? " blink" : ""));
+  const layers = [
+    ["Base", base],
+    ["Head", head],
+  ].map(([label, url]) => {
+    const layer = el("div", undefined, "layer");
+    layer.append(framed(url, label, area), el("span", label, "tag"));
+    return layer;
+  });
+  stack.append(...layers);
+  if (mode === "Blink") return stack;
+  const slider = el("input");
+  slider.type = "range";
+  slider.value = "50";
+  slider.setAttribute("aria-label", "Divider between base on the left and head on the right");
+  const divider = el("span", undefined, "divider");
+  slider.oninput = () => {
+    layers[1].style.clipPath = "inset(0 0 0 " + slider.value + "%)";
+    divider.style.left = slider.value + "%";
+  };
+  slider.oninput();
+  stack.append(slider, divider);
+  return stack;
+}
+function sideBySide({ base, head, area }) {
+  const pair = el("div", undefined, "pair");
+  for (const [label, url] of [
+    ["Base", base],
+    ["Head", head],
+  ]) {
+    const fig = el("figure");
+    fig.append(
+      el("figcaption", label),
+      url ? framed(url, label, area) : el("p", "No screenshot", "no-shot"),
     );
-    stage.replaceChildren();
-    if (mode === "Side by side") {
-      const pair = el("div", undefined, "pair");
-      for (const [label, url] of [
-        ["Base", base],
-        ["Head", head],
-      ]) {
-        const fig = el("figure");
-        const box = el("div", undefined, "picture");
-        box.append(
-          url ? image(url, label) : el("p", "No screenshot", "secondary"),
-        );
-        fig.append(el("figcaption", label), box);
-        pair.append(fig);
-      }
-      stage.append(pair);
-    } else {
-      const box = el(
-        "div",
-        undefined,
-        "picture stack" + (mode === "Blink" ? " blink" : ""),
-      );
-      const after = image(head, "Head");
-      box.append(image(base, "Base"), after);
-      stage.append(box);
-      if (mode === "Overlay") {
-        const slider = el("input");
-        slider.type = "range";
-        slider.value = "50";
-        slider.setAttribute("aria-label", "Head screenshot opacity");
-        after.style.opacity = "0.5";
-        slider.oninput = () => {
-          after.style.opacity = slider.value / 100;
-        };
-        const line = el("div", undefined, "slider");
-        line.append("Base", slider, "Head");
-        stage.append(line);
-      }
-    }
+    pair.append(fig);
   }
-  for (const mode of ["Side by side", "Overlay", "Blink"]) {
-    const b = el("button", mode);
-    b.disabled = mode !== "Side by side" && !(base && head);
-    b.onclick = () => show(mode);
-    controls.append(b);
-    buttons.push(b);
+  return pair;
+}
+function pictures(block, shots) {
+  const controls = el("div", undefined, "controls");
+  const stage = el("div", undefined, "stage");
+  const both = shots.base && shots.head;
+  const toggle = (text, pressed, disabled, onclick) => {
+    const button = el("button", text);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(pressed));
+    button.disabled = disabled;
+    button.onclick = onclick;
+    controls.append(button);
+  };
+  function show() {
+    const mode = both ? view.mode : "Side by side";
+    controls.replaceChildren();
+    for (const choice of ["Side by side", "Swipe", "Blink"])
+      toggle(choice, choice === mode, choice !== "Side by side" && !both, () => {
+        view.mode = choice;
+        show();
+      });
+    controls.append(el("span", undefined, "gap"));
+    toggle("Outline changes", view.outline, !shots.area?.regions.length, () => {
+      view.outline = !view.outline;
+      show();
+    });
+    toggle("Enlarge", view.large, false, () => {
+      view.large = !view.large;
+      show();
+    });
+    stage.className =
+      "stage" + (view.outline ? "" : " no-outline") + (view.large ? " large" : "");
+    byId("detail").classList.toggle("large", view.large);
+    stage.replaceChildren(
+      mode === "Side by side" ? sideBySide(shots) : layered(shots, mode),
+    );
   }
   block.append(controls, stage);
-  show("Side by side");
+  show();
+}
+function rounded(field, value) {
+  return field === "frame" && value != null
+    ? value.replace(/\d+\.\d{3,}/g, (n) => String(Number(Number(n).toFixed(2))))
+    : value;
 }
 function changeRow(element, field, before, after) {
   const row = el("div", undefined, "change");
@@ -364,48 +610,84 @@ function changeRow(element, field, before, after) {
   if (after != null) row.append(el("ins", after));
   return row;
 }
+function visit(key) {
+  const owner = contextOf(entryOf(key).place);
+  if (owner !== context) openContext(owner);
+  inspect(key);
+}
+function step(offset) {
+  const next = queue[queue.findIndex((e) => e.key === selected) + offset];
+  if (selected && next && queue.some((e) => e.key === selected)) visit(next.key);
+}
+function closeDetail() {
+  if (!fromGallery) {
+    openContext(context);
+    byId("items").focus();
+    return;
+  }
+  const key = selected;
+  wholeGallery ||= queue.findIndex((e) => e.key === key) >= GALLERY_LIMIT;
+  openContext(null);
+  const card = byId("gallery").querySelector('[data-key="' + key + '"]');
+  const group = card?.closest("details");
+  if (group) group.open = true;
+  card?.focus({ preventScroll: true });
+  card?.scrollIntoView({ block: "center" });
+}
+function detailHeader(key, d) {
+  const header = el("div", undefined, "detail-head");
+  const position = queue.findIndex((e) => e.key === key);
+  const buttons = el("div", undefined, "steps");
+  if (position >= 0) {
+    buttons.append(el("span", position + 1 + " of " + queue.length, "secondary"));
+    for (const [text, offset] of [
+      ["← Previous", -1],
+      ["Next →", 1],
+    ]) {
+      const button = el("button", text);
+      button.type = "button";
+      button.disabled = !queue[position + offset];
+      button.onclick = () => step(offset);
+      buttons.append(button);
+    }
+  }
+  const close = el("button", fromGallery ? "Back to all screens" : "Close");
+  close.type = "button";
+  close.onclick = closeDetail;
+  buttons.append(close);
+  header.append(el("span", names[d.status], "badge " + statusClass(d.status)), buttons);
+  return header;
+}
 function inspect(key, focus = true) {
   if (!key) {
     openContext(context);
     return;
   }
   selected = key;
+  const { item, title, id } = entryOf(key);
   const index = Number(key.slice(1));
   const state = key.startsWith("s");
-  const item = state ? data.states[index] : data.edges[index];
   const d = item.difference;
-  const panel = byId("detail");
-  panel.replaceChildren();
-  panel.hidden = false;
-  byId("workspace").classList.add("open");
+  const page = byId("detail");
+  page.replaceChildren();
+  page.hidden = false;
   byId("items").value = key;
-  const header = el("div", undefined, "detail-head");
-  const close = el("button", "Close");
-  close.onclick = () => {
-    openContext(context);
-    byId("items").focus();
-  };
-  header.append(
-    el("span", names[d.status], "badge " + statusClass(d.status)),
-    close,
-  );
-  panel.append(
-    header,
-    el("h2", state ? item.title : item.key.name),
-    el("p", state ? item.id : item.key.from + " → " + item.key.to, "secondary"),
-  );
-  const base = data.base.shots[d.base],
-    head = data.head.shots[d.head];
+  const body = el("div", undefined, "detail-body");
+  const panel = el("div", undefined, "notes");
+  page.append(detailHeader(key, d), el("h2", title), el("p", id, "secondary"), body);
+  const shots = shotsOf(d);
   const representative = data.base.checks[d.base];
-  const screenshots = section(panel, "Screenshots");
+  const screenshots = section(body, "Screenshots");
+  body.append(panel);
   screenshots.append(el(
     "p",
     plural(d.compared, "position") + " compared · " + d.changed + " changed" +
       (d.one_sided ? " · " + d.one_sided + " reached on one side" : "") +
+      (shots.area?.pixels ? " · " + share(shots.area) + " differ" : "") +
       (representative ? " · Showing " + representative.path + " / " + representative.step : ""),
     "secondary",
   ));
-  pictures(screenshots, base, head);
+  pictures(screenshots, shots);
   if (data.head.mask.length)
     screenshots.append(el(
       "p",
@@ -442,7 +724,9 @@ function inspect(key, focus = true) {
   }
   const tree = section(panel, "Accessibility tree");
   for (const c of d.changes)
-    tree.append(changeRow(c.element, c.field, c.before, c.after));
+    tree.append(
+      changeRow(c.element, c.field, rounded(c.field, c.before), rounded(c.field, c.after)),
+    );
   if (!d.changes.length)
     tree.append(
       el(
@@ -453,26 +737,33 @@ function inspect(key, focus = true) {
         "secondary",
       ),
     );
-  checks(section(panel, "Arrival checks"), (c) =>
+  const arrivals = (c) =>
     state
       ? c.expected === item.id
       : c.edge?.from === item.key.from &&
         c.edge?.to === item.key.to &&
-        c.edge?.name === item.key.name,
+        c.edge?.name === item.key.name;
+  const block = el("details");
+  block.open = ["base", "head"].some((side) =>
+    data[side].checks.some((c) => arrivals(c) && !c.passed),
   );
+  block.append(el("summary", "Arrival checks"));
+  checks(block, arrivals);
+  page.append(block);
   graph();
   if (focus) {
-    panel.focus({ preventScroll: true });
-    if (window.matchMedia("(max-width:900px)").matches)
-      panel.scrollIntoView({ block: "start" });
+    page.focus({ preventScroll: true });
+    page.scrollIntoView({ block: "start" });
   }
 }
 function switchProfile(next) {
   const contextId = context?.id;
+  wholeGallery = false;
   const state = selected?.startsWith("s");
   const index = Number(selected?.slice(1));
   const item = selected && (state ? data.states[index] : data.edges[index]);
   data = next;
+  queue = reviewQueue();
   for (const button of byId("profiles").children)
     button.setAttribute("aria-pressed", String(button.title === data.id));
   byId("revision").textContent =
@@ -497,6 +788,13 @@ function switchProfile(next) {
   }
 }
 byId("home").onclick = () => openContext(null);
+document.addEventListener("keydown", (event) => {
+  if (byId("detail").hidden || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.target.closest("input, select, #scroll")) return;
+  if (event.key === "ArrowLeft") step(-1);
+  else if (event.key === "ArrowRight") step(1);
+  else if (event.key === "Escape") closeDetail();
+});
 byId("scroll").addEventListener("pointerdown", (event) => {
   const pane = event.currentTarget;
   if (event.pointerType !== "mouse" || event.button !== 0) return;
@@ -515,7 +813,10 @@ byId("scroll").addEventListener("pointerdown", (event) => {
     { once: true },
   );
 });
-byId("items").onchange = (event) => inspect(event.target.value);
+byId("items").onchange = (event) => {
+  fromGallery = false;
+  inspect(event.target.value);
+};
 if (profiles.length > 1) {
   const switcher = byId("profiles");
   switcher.hidden = false;

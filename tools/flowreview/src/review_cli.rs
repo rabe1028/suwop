@@ -1,5 +1,6 @@
 use flowreview::review::{
-    DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed, compare_profiles, write_page,
+    DEFAULT_AGENT, DEFAULT_AGENT_META, PAGE_LIMIT, Pages, caption_changed, compare_profiles,
+    write_page,
 };
 use flowreview::{model::Spec, spec};
 use std::collections::BTreeMap;
@@ -65,7 +66,10 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> 
             &reviews,
             target,
             options.get("--captions").map(Path::new),
-            options.get("--pages").map(Path::new),
+            options.get("--pages").map(|dir| Pages {
+                dir: Path::new(dir),
+                limit: PAGE_LIMIT,
+            }),
         )
     } else {
         let (agent, default_meta) = match options.get("--agent") {

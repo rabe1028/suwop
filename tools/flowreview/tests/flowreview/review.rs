@@ -1,6 +1,8 @@
 use super::support::{Flows, profiles_with_tolerance};
-use flowreview::review::layout::layout;
-use flowreview::review::{Change, Review, Status, compare, half_size_jpeg, tree_diff};
+use flowreview::review::layout::{NODE_HEIGHT, NODE_WIDTH, layout};
+use flowreview::review::{
+    Change, Compression, Pages, Review, Status, compare, jpeg, tree_diff, write_page,
+};
 use flowreview::trace::Tree;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -242,15 +244,47 @@ fn layout_uses_entry_distances_neighbor_order_and_back_arcs() {
     assert_eq!(graph.nodes[&3].rank, 2);
     assert_eq!(graph.nodes[&4].rank, 2);
     assert_eq!(
-        graph.nodes[&1].x < graph.nodes[&2].x,
-        graph.nodes[&4].x < graph.nodes[&3].x
+        graph.nodes[&1].y < graph.nodes[&2].y,
+        graph.nodes[&4].y < graph.nodes[&3].y
     );
     assert!(graph.links[..4].iter().all(|e| !e.arc));
-    assert!(
-        graph.links[4..]
-            .iter()
-            .all(|e| e.arc && e.path.contains(" A "))
-    );
+    assert!(graph.links[4..].iter().all(|e| e.arc));
+}
+
+#[test]
+fn layout_wraps_a_long_flow_into_rows_that_stay_inside_the_graph() {
+    let ids: Vec<_> = (0..14).collect();
+    let edges: Vec<_> = (0..13)
+        .map(|i| (i, i, i + 1))
+        .chain([(13, 13, 0)])
+        .collect();
+    let graph = layout(&ids, &[0], &edges);
+    let five = layout(&ids[..5], &[0], &edges[..4]);
+    assert_eq!(graph.width, five.width);
+    assert_eq!(graph.nodes[&5].x, graph.nodes[&0].x);
+    assert!(graph.nodes[&5].y - graph.nodes[&0].y > NODE_HEIGHT);
+    let wrapped: Vec<_> = graph.links.iter().filter(|e| e.arc).map(|e| e.id).collect();
+    assert_eq!(wrapped, [4, 9, 13]);
+    let lanes: BTreeSet<_> = graph
+        .links
+        .iter()
+        .filter(|e| e.arc)
+        .map(|e| e.label_y)
+        .collect();
+    assert_eq!(lanes.len(), 3);
+    for lane in lanes {
+        assert!(lane < graph.height);
+        assert!(
+            graph
+                .nodes
+                .values()
+                .all(|n| (n.y - lane).abs() > NODE_HEIGHT / 2)
+        );
+    }
+    for node in graph.nodes.values() {
+        assert!(node.x >= NODE_WIDTH / 2 && node.x + NODE_WIDTH / 2 <= graph.width);
+        assert!(node.y >= NODE_HEIGHT / 2 && node.y + NODE_HEIGHT / 2 <= graph.height);
+    }
 }
 
 fn arrival(name: &str) -> Value {
@@ -1920,7 +1954,7 @@ fn jpeg_dimensions(jpeg: &[u8]) -> (u16, u16) {
     let mut offset = 2;
     loop {
         assert_eq!(jpeg[offset], 0xFF);
-        if jpeg[offset + 1] == 0xC0 {
+        if matches!(jpeg[offset + 1], 0xC0 | 0xC2) {
             return (
                 u16::from_be_bytes([jpeg[offset + 7], jpeg[offset + 8]]),
                 u16::from_be_bytes([jpeg[offset + 5], jpeg[offset + 6]]),
@@ -1932,13 +1966,108 @@ fn jpeg_dimensions(jpeg: &[u8]) -> (u16, u16) {
 }
 
 #[test]
-fn half_size_jpeg_halves_odd_dimensions_and_keeps_one_pixel_images() {
-    let odd = half_size_jpeg(&rgb((3, 5), &[0; 45])).unwrap();
-    assert_eq!(jpeg_dimensions(&odd), (2, 3));
-    let even = half_size_jpeg(&rgb((4, 2), &[0; 24])).unwrap();
-    assert_eq!(jpeg_dimensions(&even), (2, 1));
-    let single = half_size_jpeg(&rgb((1, 1), &[1, 2, 3])).unwrap();
-    assert_eq!(jpeg_dimensions(&single), (1, 1));
+fn jpeg_scales_odd_dimensions_and_keeps_one_pixel_images() {
+    let size = |(width, height): (usize, usize), percent| {
+        let png = rgb((width, height), &vec![0; width * height * 3]);
+        let compression = Compression {
+            percent,
+            quality: 80,
+        };
+        jpeg_dimensions(&jpeg(&png, compression).unwrap())
+    };
+    assert_eq!(size((3, 5), 50), (2, 3));
+    assert_eq!(size((4, 2), 50), (2, 1));
+    assert_eq!(size((8, 12), 75), (6, 9));
+    assert_eq!(size((8, 12), 100), (8, 12));
+    assert_eq!(size((1, 1), 25), (1, 1));
+}
+
+fn base64_decode(text: &str) -> Vec<u8> {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut bits, mut count, mut out) = (0usize, 0, Vec::new());
+    for value in text.chars().map_while(|c| alphabet.find(c)) {
+        bits = bits << 6 | value;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push(u8::try_from(bits >> count & 0xFF).unwrap());
+        }
+        bits &= 0xFFFF;
+    }
+    out
+}
+
+fn noise(size: usize, seed: u32) -> Vec<u8> {
+    let mut value = seed;
+    let samples: Vec<_> = (0..size * size * 3)
+        .map(|_| {
+            value = value.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            value.to_be_bytes()[0]
+        })
+        .collect();
+    rgb((size, size), &samples)
+}
+
+#[test]
+fn pages_keep_changed_screens_sharpest_and_shrink_images_to_fit_the_limit() {
+    let f = photo_traces();
+    for side in ["base", "head"] {
+        fs::write(f.file(&format!("{side}/home.png")), noise(80, 1)).unwrap();
+    }
+    screenshot_pair(&f, &noise(80, 2), &noise(80, 3));
+    let review = compare(&f.load(), &f.file("base"), &f.file("head"), None).unwrap();
+    let reviews = [review];
+    let write = |name: &str, limit| {
+        let dir = f.file(name);
+        write_page(
+            &reviews,
+            &f.file("out"),
+            None,
+            Some(Pages { dir: &dir, limit }),
+        )
+        .unwrap();
+        fs::read_to_string(dir.join("phone.html")).unwrap()
+    };
+    let widths = |html: &str| {
+        let data = json_block(html, "data");
+        let images = json_block(html, "images");
+        let width = |side: &str, check: &str| {
+            let url = data["profiles"][0][side]["shots"][check].as_str().unwrap();
+            let encoded = images[url].as_str().unwrap().split_once(',').unwrap().1;
+            jpeg_dimensions(&base64_decode(encoded)).0
+        };
+        [width("head", "0"), width("base", "1"), width("head", "1")]
+    };
+    let roomy = write("roomy", usize::MAX);
+    assert_eq!(widths(&roomy), [60, 80, 80]);
+    let limit = roomy.len() - 1;
+    let tight = write("tight", limit);
+    assert_eq!(widths(&tight), [40, 80, 80]);
+    assert!(tight.len() <= limit);
+    let [same, base, head] = widths(&write("smallest", 0));
+    assert!(same < base && base == head && head < 40);
+}
+
+#[test]
+fn page_outlines_changed_regions_and_lists_each_changed_screen_once() {
+    let f = photo_traces();
+    set_tolerance(&f, 2);
+    let base = vec![100; 100 * 100 * 3];
+    let mut head = base.clone();
+    for (x, y, value) in [(10, 10, 103), (11, 11, 200), (90, 80, 0), (50, 50, 102)] {
+        head[(y * 100 + x) * 3] = value;
+    }
+    screenshot_pair(&f, &rgb((100, 100), &base), &rgb((100, 100), &head));
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    assert_eq!(data["to_review"], json!(["s1"]));
+    assert_eq!(
+        data["areas"],
+        json!({"1": {"width": 100, "height": 100, "pixels": 3, "regions": [
+            {"left": 10, "top": 10, "right": 12, "bottom": 12},
+            {"left": 90, "top": 80, "right": 92, "bottom": 82},
+        ]}})
+    );
 }
 
 #[test]
