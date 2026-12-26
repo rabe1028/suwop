@@ -985,7 +985,7 @@ fn review_pairs_by_profile_in_either_order_and_lists_all_profiles() {
             assert_eq!(profile["appearance"], appearance);
             assert_eq!(profile["base"]["profile"], id);
             assert_eq!(profile["head"]["profile"], id);
-            assert_eq!(profile["map"]["nodes"]["0"]["id"], 0);
+            assert_eq!(profile["map"]["nodes"], json!({}));
             assert_eq!(profile["contexts"][0]["id"], "library");
             assert_eq!(profile["states"][1]["difference"]["status"], status);
             assert_eq!(profile["edges"][0]["difference"]["status"], status);
@@ -1788,6 +1788,33 @@ fn review_refuses_profiles_captured_over_different_contexts() {
         "{stderr}"
     );
     assert!(!f.file("out").exists());
+}
+
+#[test]
+fn unplanned_contexts_are_not_differences_but_planned_unreached_items_are() {
+    let f = fixture_flows(true, FAILURE_LAUNCH);
+    let paths = [path(&[step(
+        "Open",
+        "photo",
+        &json!({"outcome":{"kind":"not_run"}}),
+    )])];
+    for dir in ["base", "head"] {
+        trace(&f, &f.file(dir), "Same", &paths);
+        let file = f.file(dir).join("trace.json");
+        let mut trace: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        trace["plan_digest"] = f.plan_digest("phone", Some("library")).into();
+        fs::write(&file, trace.to_string()).unwrap();
+    }
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    let contexts = &data["contexts"];
+    assert_eq!(contexts[0]["id"], "library");
+    assert_eq!(contexts[0]["planned"], true);
+    assert_eq!(contexts[0]["differences"], 2);
+    assert_eq!(contexts[1]["id"], "second");
+    assert_eq!(contexts[1]["planned"], false);
+    assert_eq!(contexts[1]["differences"], 0);
+    assert_eq!(data["map"]["nodes"], json!({}));
 }
 
 #[test]
