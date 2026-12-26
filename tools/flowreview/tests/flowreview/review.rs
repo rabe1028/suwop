@@ -2113,6 +2113,27 @@ fn a_visible_change_represents_a_state_over_an_earlier_tree_only_change() {
 }
 
 #[test]
+fn an_unsettled_visible_change_represents_a_state_over_a_tree_only_change() {
+    let f = two_opens();
+    let mut moving = arrival("other");
+    moving["snapshot"]["settled"] = false.into();
+    let paths = two_open_paths(&arrival("photo"), &moving);
+    for (side, label, value) in [("base", "Before", 0), ("head", "After", 200)] {
+        let dir = f.file(side);
+        trace(&f, &dir, label, &paths);
+        fs::write(dir.join("photo.png"), rgb((1, 1), &[1, 2, 3])).unwrap();
+        fs::write(dir.join("other.png"), rgb((1, 1), &[value, 0, 0])).unwrap();
+        fs::copy(dir.join("photo.json"), dir.join("other.json")).unwrap();
+    }
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    let states = data["states"].as_array().unwrap();
+    let photo = states.iter().find(|s| s["id"] == "library/photo").unwrap();
+    assert_eq!(photo["difference"]["status"], "changed");
+    assert_eq!(photo["difference"]["head"], 4);
+}
+
+#[test]
 fn a_settled_change_represents_a_state_over_an_earlier_unsettled_frame() {
     let f = two_opens();
     let mut moving = arrival("photo");

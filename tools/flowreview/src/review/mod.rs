@@ -81,6 +81,7 @@ enum PositionDifference {
         status: Status,
         changes: Vec<Change>,
         looks_different: bool,
+        settled: bool,
     },
 }
 
@@ -105,7 +106,7 @@ fn compare_position(base: &Check, head: &Check, tolerance: u8) -> io::Result<Pos
             };
             let settled = base.screenshot_settled && head.screenshot_settled;
             // Not an error for an undecodable pair here: the status of a tree change needs no pixels.
-            let looks_different = settled && !matches!(same_pixels, Ok(true));
+            let looks_different = !matches!(same_pixels, Ok(true));
             let status = if !changes.is_empty() {
                 Status::Changed
             } else if !settled {
@@ -119,6 +120,7 @@ fn compare_position(base: &Check, head: &Check, tolerance: u8) -> io::Result<Pos
                 status,
                 changes,
                 looks_different,
+                settled,
             }
         }
     })
@@ -131,7 +133,7 @@ fn difference(
 ) -> Difference {
     let (mut reached_base, mut reached_head) = (false, false);
     let (mut paired, mut first_changed, mut first_one_sided) = (None, None, None);
-    let mut first_visible = None;
+    let (mut first_visible, mut first_moving) = (None, None);
     let (mut compared, mut mismatches, mut one_sided) = (0, 0, 0);
     let mut inconclusive = false;
     for &i in positions {
@@ -149,12 +151,17 @@ fn difference(
             PositionDifference::Paired {
                 status,
                 looks_different,
+                settled,
                 ..
             } => {
                 (reached_base, reached_head) = (true, true);
                 paired.get_or_insert(i);
                 if *looks_different && *status == Status::Changed {
-                    first_visible.get_or_insert(i);
+                    if *settled {
+                        first_visible.get_or_insert(i);
+                    } else {
+                        first_moving.get_or_insert(i);
+                    }
                 }
                 compared += 1;
                 if *status == Status::Changed {
@@ -175,6 +182,7 @@ fn difference(
         (true, true) => Status::Same,
     };
     let representative = first_visible
+        .or(first_moving)
         .or(first_changed)
         .or(first_one_sided)
         .or(paired)
