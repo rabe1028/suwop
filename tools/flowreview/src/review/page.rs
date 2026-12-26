@@ -1,6 +1,7 @@
 use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
 use super::regions::{ChangedArea, changed_area};
+use super::repeats::{Screen, repeats};
 use super::run::Capture;
 use super::thumbnail::{self, Compression};
 use super::{Difference, Review, Run, Status};
@@ -60,22 +61,30 @@ fn changed_areas(review: &Review) -> BTreeMap<usize, ChangedArea> {
     areas
 }
 
-fn to_review(review: &Review) -> Vec<String> {
+fn to_review<'a>(review: &'a Review, areas: &BTreeMap<usize, ChangedArea>) -> Vec<Screen<'a>> {
     let mut shown = BTreeSet::new();
-    let mut keys = Vec::new();
+    let mut screens = Vec::new();
+    let screen = |key, difference: &'a Difference| Screen {
+        key,
+        difference,
+        visible: difference
+            .head
+            .and_then(|i| areas.get(&i))
+            .is_some_and(|area| area.pixels != 0),
+    };
     for (i, state) in review.states.iter().enumerate() {
         if differs(&state.difference) {
             shown.insert(state.difference.head);
-            keys.push(format!("s{i}"));
+            screens.push(screen(format!("s{i}"), &state.difference));
         }
     }
     for (i, edge) in review.transitions.iter().enumerate() {
         let position = edge.difference.head;
         if differs(&edge.difference) && (position.is_none() || shown.insert(position)) {
-            keys.push(format!("e{i}"));
+            screens.push(screen(format!("e{i}"), &edge.difference));
         }
     }
-    keys
+    screens
 }
 
 fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
@@ -201,10 +210,14 @@ fn profile_data(
         }
     }
     let profile = &review.head.profile;
+    let areas = changed_areas(review);
+    let screens = to_review(review, &areas);
+    let repeats = repeats(&screens);
+    let keys: Vec<_> = screens.into_iter().map(|screen| screen.key).collect();
     Ok(json!({
         "id": profile.id, "language": profile.language, "region": profile.region,
         "text_size": profile.text_size, "appearance": profile.appearance,
-        "map": map, "contexts": contexts, "to_review": to_review(review), "areas": changed_areas(review), "states": review.states, "edges": review.transitions,
+        "map": map, "contexts": contexts, "to_review": keys, "repeats": repeats, "areas": areas, "states": review.states, "edges": review.transitions,
         "base": run_data(&review.base, &base), "head": run_data(&review.head, &head), "captions": captions
     }))
 }

@@ -2156,6 +2156,115 @@ fn a_settled_change_represents_a_state_over_an_earlier_unsettled_frame() {
 }
 
 #[test]
+fn a_position_that_one_side_never_reached_represents_a_state_over_a_tree_only_change() {
+    let f = two_opens();
+    let photo = arrival("photo");
+    for (side, label, second) in [
+        ("base", "Before", photo.clone()),
+        ("head", "After", not_run()),
+    ] {
+        let dir = f.file(side);
+        trace(&f, &dir, label, &two_open_paths(&photo, &second));
+        fs::write(dir.join("photo.png"), rgb((1, 1), &[1, 2, 3])).unwrap();
+    }
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    let states = data["states"].as_array().unwrap();
+    let photo = states.iter().find(|s| s["id"] == "library/photo").unwrap();
+    let difference = &photo["difference"];
+    assert_eq!(difference["status"], "changed");
+    assert_eq!(difference["changed"], 1);
+    assert_eq!(difference["base"], 4);
+    assert_eq!(difference["paired"], false);
+}
+
+fn repeats(home: [(Value, u8); 2], photo: [(Value, u8); 2]) -> Value {
+    let f = photo_traces();
+    for (id, sides) in [("home", home), ("photo", photo)] {
+        for (side, (root, sample)) in ["base", "head"].into_iter().zip(sides) {
+            let dir = f.file(side);
+            artifact(&dir, id, "", &rgb((1, 1), &[sample, 0, 0]));
+            let tree = json!({"root": root, "probes": []}).to_string();
+            fs::write(dir.join(format!("{id}.json")), tree).unwrap();
+        }
+    }
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    assert_eq!(data["to_review"], json!(["s0", "s1"]));
+    data["repeats"].clone()
+}
+
+fn with_child(mut root: Value, child: &Value) -> Value {
+    root["children"] = json!([child]);
+    root
+}
+
+#[test]
+fn a_screen_repeats_the_one_that_shows_all_its_changes() {
+    let badge = unnamed(element("", "New"));
+    let home = [
+        (element("home", "Before"), 0),
+        (element("home", "After"), 200),
+    ];
+    let photo = [
+        (element("photo", "Before"), 0),
+        (with_child(element("photo", "After"), &badge), 200),
+    ];
+    assert_eq!(repeats(home, photo), json!({"s0": "s1"}));
+}
+
+#[test]
+fn a_moved_element_does_not_keep_a_screen_from_repeating_another() {
+    let relabeled = |id: &str, width: u32| {
+        let mut after = element(id, "After");
+        after["frame"]["width"] = width.into();
+        [(element(id, "Before"), 0), (after, 200)]
+    };
+    assert_eq!(
+        repeats(relabeled("home", 2), relabeled("photo", 3)),
+        json!({"s1": "s0"})
+    );
+}
+
+#[test]
+fn a_screen_with_a_change_of_its_own_repeats_no_other() {
+    let with_badge = |id: &str, label: &str| {
+        let after = with_child(element(id, "After"), &unnamed(element("", label)));
+        [(element(id, "Before"), 0), (after, 200)]
+    };
+    let overlapping = repeats(with_badge("home", "New"), with_badge("photo", "Old"));
+    assert_eq!(overlapping, json!({}));
+
+    let shown = [
+        (element("photo", "Before"), 0),
+        (element("photo", "After"), 200),
+    ];
+    let own_text = [
+        (element("home", "Before"), 0),
+        (element("home", "Other"), 200),
+    ];
+    assert_eq!(repeats(own_text, shown.clone()), json!({}));
+
+    let mut wide = element("home", "Home");
+    wide["frame"]["width"] = 2.into();
+    let frame_only = [(element("home", "Home"), 0), (wide, 200)];
+    assert_eq!(repeats(frame_only, shown.clone()), json!({}));
+
+    let same_pixels = [
+        (element("home", "Before"), 0),
+        (element("home", "After"), 0),
+    ];
+    assert_eq!(repeats(same_pixels, shown), json!({}));
+
+    let disabled = |id: &str| {
+        let mut off = element(id, "Same");
+        off["enabled"] = false.into();
+        [(element(id, "Same"), 0), (off, 200)]
+    };
+    assert_eq!(repeats(disabled("home"), disabled("photo")), json!({}));
+}
+
+#[test]
 fn page_outlines_changed_regions_and_lists_each_changed_screen_once() {
     let f = photo_traces();
     set_tolerance(&f, 2);

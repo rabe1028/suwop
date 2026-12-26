@@ -103,7 +103,12 @@ function reviewQueue() {
         .filter((e) => contextOf(e.place) === c)
         .sort((a, b) => rankOf(a.place) - rankOf(b.place)),
     )
-    .sort((a, b) => looksDifferent(b) - looksDifferent(a));
+    .filter((e) => !data.repeats[e.key])
+    .sort((a, b) => looksDifferent(b) - looksDifferent(a))
+    .flatMap((lead) => [
+      lead,
+      ...entries.filter((e) => data.repeats[e.key] === lead.key),
+    ]);
 }
 function shotsOf(difference) {
   return {
@@ -168,11 +173,29 @@ function galleryCard(entry) {
     pair,
     el("span", differenceSummary(d), "node-sub"),
   );
-  card.onclick = () => {
-    fromGallery = true;
-    visit(entry.key);
-  };
+  card.onclick = () => openFromGallery(entry.key);
   return card;
+}
+function openFromGallery(key) {
+  fromGallery = true;
+  visit(key);
+}
+function repeatedScreens(lead) {
+  const entries = queue.filter((e) => data.repeats[e.key] === lead.key);
+  const block = el("div", undefined, "repeats");
+  const strip = el("div", undefined, "repeat-strip");
+  block.append(el("p", "Same changes on " + plural(entries.length, "more screen"), "secondary"), strip);
+  for (const { key, item, title, place } of entries) {
+    const { base, head, area } = shotsOf(item.difference);
+    const button = el("button", undefined, "repeat");
+    button.type = "button";
+    button.dataset.key = key;
+    button.title = contextOf(place).title + " · " + title;
+    button.append(framed(head || base, title, area), el("span", title));
+    button.onclick = () => openFromGallery(key);
+    strip.append(button);
+  }
+  return block;
 }
 function galleryCards(entries) {
   const block = el("div");
@@ -185,7 +208,11 @@ function galleryCards(entries) {
       cards = el("div", undefined, "review-cards");
       block.append(el("h3", owner.title), cards);
     }
-    cards.append(galleryCard(entry));
+    const cell = el("div", undefined, "review-item");
+    cell.append(galleryCard(entry));
+    if (Object.values(data.repeats).includes(entry.key))
+      cell.append(repeatedScreens(entry));
+    cards.append(cell);
   }
   return block;
 }
@@ -194,19 +221,24 @@ function gallery() {
   panel.replaceChildren();
   panel.hidden = context !== null;
   if (context) return;
-  const visible = queue.filter(looksDifferent);
-  const hidden = queue.filter((entry) => !looksDifferent(entry));
+  const leads = queue.filter((entry) => !data.repeats[entry.key]);
+  const visible = leads.filter(looksDifferent);
+  const hidden = leads.filter((entry) => !looksDifferent(entry));
+  const screens = (entries) =>
+    queue.filter((e) => entries.some((lead) => lead.key === (data.repeats[e.key] ?? e.key))).length;
+  const count = screens(visible);
+  const grouped = count === visible.length ? "" : " · " + plural(visible.length, "distinct change");
   panel.append(
     el(
       "h2",
       visible.length
-        ? plural(visible.length, "screen") + (visible.length === 1 ? " looks" : " look") + " different"
+        ? plural(count, "screen") + (count === 1 ? " looks" : " look") + " different" + grouped
         : "No screen looks different in this profile",
     ),
     galleryCards(wholeGallery ? visible : visible.slice(0, GALLERY_LIMIT)),
   );
   if (!wholeGallery && visible.length > GALLERY_LIMIT) {
-    const more = el("button", "Show all " + visible.length + " screens", "more");
+    const more = el("button", "Show all " + visible.length + (grouped ? " distinct changes" : " screens"), "more");
     more.type = "button";
     more.onclick = () => {
       wholeGallery = true;
@@ -218,7 +250,7 @@ function gallery() {
   if (!hidden.length) return;
   const group = el("details");
   group.append(
-    el("summary", "No visible change: accessibility tree, unsettled or not reached · " + hidden.length),
+    el("summary", "No visible change: accessibility tree, unsettled or not reached · " + screens(hidden)),
     galleryCards(hidden),
   );
   panel.append(group);
@@ -632,9 +664,13 @@ function closeDetail() {
     return;
   }
   const key = selected;
-  wholeGallery ||= queue.findIndex((e) => e.key === key) >= GALLERY_LIMIT;
+  const find = () => byId("gallery").querySelector('[data-key="' + key + '"]');
   openContext(null);
-  const card = byId("gallery").querySelector('[data-key="' + key + '"]');
+  if (!find()) {
+    wholeGallery = true;
+    gallery();
+  }
+  const card = find();
   const group = card?.closest("details");
   if (group) group.open = true;
   card?.focus({ preventScroll: true });

@@ -3,6 +3,7 @@ mod diff;
 pub mod layout;
 mod page;
 mod regions;
+mod repeats;
 mod run;
 mod thumbnail;
 
@@ -183,8 +184,8 @@ fn difference(
     };
     let representative = first_visible
         .or(first_moving)
-        .or(first_changed)
         .or(first_one_sided)
+        .or(first_changed)
         .or(paired)
         .or_else(|| positions.first().copied());
     let (paired, changes) = match representative.map(|i| &comparisons[i]) {

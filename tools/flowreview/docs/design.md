@@ -262,7 +262,7 @@ Arrivals pair by plan path and step, including step 0 for a launch. A state incl
 
 For a position reached on both sides, a tree difference means changed. If the trees match but either frame didn't settle, the position is inconclusive. Otherwise equal PNG digests mean same. Different digests mean changed when tolerance is zero. With a positive tolerance, review reads both PNG headers and counts the pair as same only when both have the same width, height, and color type, both have 8-bit depth, and no sample differs by more than the tolerance. It decodes samples only after the headers match. A PNG must start with its only `IHDR`, and review reads chunks up to the first `IEND`, where the decoder also stops, so a chunk after the end cannot change the header that review compares. The decoder sees only the chunks that decide samples (`IHDR`, `PLTE`, `tRNS`, `IDAT`, `IEND`), because zune-png inflates `iCCP` and `zTXt` metadata without a limit: a trace with a 1 MiB `zTXt` chunk that inflates to 1 GiB peaked at 2.2 GB before this and at 51 MB after. When only one side has a `tRNS` chunk, the decoder gives that side an alpha channel that the other lacks, so review adds an opaque alpha to the other side before it compares samples. Review checks the CRC of every chunk up to `IEND`, including the ones it drops, and the zlib checksum, so a corrupted file is not compared. A decode failure names the file and stops review. A compared pair holds both images' samples in memory at once, about 2 × width × height × channels bytes: 25 MB for two 1206 × 2622 RGBA screenshots. zune-png's default limit of 16,384 pixels per side is the only bound, so replaying an untrusted trace can need several GiB.
 
-A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first settled changed pair whose pixels differ, otherwise the first unsettled one, otherwise the first changed pair, otherwise the first one-sided position, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles and any nonzero screenshot tolerance.
+A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first settled changed pair whose pixels differ, otherwise the first unsettled one, otherwise the first one-sided position, otherwise the first changed pair, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles and any nonzero screenshot tolerance.
 
 With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same, including inconclusive items. States and transitions that the profile's plan does not visit are not differences.
 
@@ -412,7 +412,7 @@ pub struct ProbeResult { pub matcher: Matcher, pub matched: u32, pub hittable: u
 pub enum Classification { Known(StateRef), Unknown(Fingerprint), Ambiguous(Vec<StateRef>) }   // PR 3
 ```
 
-The page embeds one entry per `Review`, ordered by profile id. Each entry carries its own graph, base and head run data, and cached captions. Screenshot URLs point into one shared `shots/` directory keyed by PNG digest. `to_review` names states and transitions by index, and `areas` holds the changed regions by check index.
+The page embeds one entry per `Review`, ordered by profile id. Each entry carries its own graph, base and head run data, and cached captions. Screenshot URLs point into one shared `shots/` directory keyed by PNG digest. `to_review` names states and transitions by index, `repeats` maps a screen to the one that already shows all its changes, and `areas` holds the changed regions by check index.
 
 ```json
 {
@@ -421,7 +421,7 @@ The page embeds one entry per `Review`, ordered by profile id. Each entry carrie
       "id": "iphone-ax3-ja", "language": "ja", "region": "JP",
       "text_size": "AX3", "appearance": "light",
       "map": {}, "contexts": [], "states": [], "edges": [],
-      "to_review": ["s0", "e3"], "areas": {},
+      "to_review": ["s0", "e3"], "repeats": {"e3": "s0"}, "areas": {},
       "base": {}, "head": {}, "captions": {}
     }
   ]

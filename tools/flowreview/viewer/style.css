@@ -265,6 +265,35 @@ select {
   padding: 12px;
   text-align: left;
 }
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.review-item .secondary {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.repeat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.repeat {
+  width: 84px;
+  padding: 5px;
+}
+.repeat .shot {
+  margin: auto;
+}
+.repeat > span:last-child {
+  display: block;
+  overflow: hidden;
+  margin-top: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .review-card .thumbs,
 .review-card .node-sub {
   grid-column: 1 / -1;
