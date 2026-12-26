@@ -238,24 +238,44 @@ struct Shot<'a> {
 }
 
 fn embedded_shots(review: &Review) -> Vec<Shot<'_>> {
-    let mut shots = BTreeMap::<&str, Shot<'_>>::new();
+    let mut captures = BTreeMap::new();
+    let mut differing = BTreeSet::new();
+    let mut pairs = Vec::new();
     for difference in differences(review) {
-        for (run, index) in [
+        let pair: Vec<_> = [
             (&review.base, difference.base),
             (&review.head, difference.head),
-        ] {
-            if let Some(capture) = index.and_then(|i| run.checks[i].capture.as_ref()) {
-                shots
-                    .entry(&capture.digest)
-                    .or_insert(Shot {
-                        capture,
-                        differs: false,
-                    })
-                    .differs |= differs(difference);
+        ]
+        .into_iter()
+        .filter_map(|(run, index)| run.checks[index?].capture.as_ref())
+        .collect();
+        for capture in &pair {
+            captures.insert(capture.digest.as_str(), *capture);
+            if differs(difference) {
+                differing.insert(capture.digest.as_str());
             }
         }
+        pairs.push(pair);
     }
-    shots.into_values().collect()
+    // Not one pass: a pair must share one scale, and a screenshot can belong to several pairs.
+    loop {
+        let known = differing.len();
+        for pair in &pairs {
+            if pair.iter().any(|c| differing.contains(c.digest.as_str())) {
+                differing.extend(pair.iter().map(|c| c.digest.as_str()));
+            }
+        }
+        if differing.len() == known {
+            break;
+        }
+    }
+    captures
+        .into_iter()
+        .map(|(digest, capture)| Shot {
+            capture,
+            differs: differing.contains(digest),
+        })
+        .collect()
 }
 
 fn data_uri(shot: &Shot<'_>, (differing, same): (Compression, Compression)) -> io::Result<String> {

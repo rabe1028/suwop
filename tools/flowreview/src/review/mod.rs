@@ -77,7 +77,11 @@ enum PositionDifference {
     Neither,
     BaseOnly,
     HeadOnly,
-    Paired(Status, Vec<Change>),
+    Paired {
+        status: Status,
+        changes: Vec<Change>,
+        looks_different: bool,
+    },
 }
 
 fn reached(check: &Check) -> Option<&run::Capture> {
@@ -93,18 +97,28 @@ fn compare_position(base: &Check, head: &Check, tolerance: u8) -> io::Result<Pos
         (None, Some(_)) => PositionDifference::HeadOnly,
         (Some(left), Some(right)) => {
             let changes = tree_diff(&left.tree, &right.tree);
+            let same_pixels = || {
+                Ok::<_, io::Error>(
+                    left.digest == right.digest
+                        || (tolerance > 0 && left.within_tolerance(right, tolerance)?),
+                )
+            };
+            // Not an error for an undecodable pair here: the status of a tree change needs no pixels.
+            let looks_different = !same_pixels().unwrap_or(false);
             let status = if !changes.is_empty() {
                 Status::Changed
             } else if !base.screenshot_settled || !head.screenshot_settled {
                 Status::Inconclusive
-            } else if left.digest == right.digest
-                || (tolerance > 0 && left.within_tolerance(right, tolerance)?)
-            {
+            } else if same_pixels()? {
                 Status::Same
             } else {
                 Status::Changed
             };
-            PositionDifference::Paired(status, changes)
+            PositionDifference::Paired {
+                status,
+                changes,
+                looks_different,
+            }
         }
     })
 }
@@ -116,6 +130,7 @@ fn difference(
 ) -> Difference {
     let (mut reached_base, mut reached_head) = (false, false);
     let (mut paired, mut first_changed, mut first_one_sided) = (None, None, None);
+    let mut first_visible = None;
     let (mut compared, mut mismatches, mut one_sided) = (0, 0, 0);
     let mut inconclusive = false;
     for &i in positions {
@@ -130,9 +145,16 @@ fn difference(
                 first_one_sided.get_or_insert(i);
                 one_sided += 1;
             }
-            PositionDifference::Paired(status, _) => {
+            PositionDifference::Paired {
+                status,
+                looks_different,
+                ..
+            } => {
                 (reached_base, reached_head) = (true, true);
                 paired.get_or_insert(i);
+                if *looks_different && *status != Status::Same {
+                    first_visible.get_or_insert(i);
+                }
                 compared += 1;
                 if *status == Status::Changed {
                     first_changed.get_or_insert(i);
@@ -151,12 +173,13 @@ fn difference(
         (true, true) if inconclusive => Status::Inconclusive,
         (true, true) => Status::Same,
     };
-    let representative = first_changed
+    let representative = first_visible
+        .or(first_changed)
         .or(first_one_sided)
         .or(paired)
         .or_else(|| positions.first().copied());
     let (paired, changes) = match representative.map(|i| &comparisons[i]) {
-        Some(PositionDifference::Paired(_, changes)) => (true, changes.clone()),
+        Some(PositionDifference::Paired { changes, .. }) => (true, changes.clone()),
         _ => (false, Vec::new()),
     };
     Difference {

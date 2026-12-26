@@ -137,11 +137,13 @@ pub fn layout(nodes: &[usize], entries: &[usize], edges: &[(usize, usize, usize)
     let mut ids: BTreeSet<_> = nodes.iter().copied().collect();
     let mut outgoing = BTreeMap::<_, Vec<_>>::new();
     let mut neighbors = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut totals = BTreeMap::new();
     for &(_, from, to) in edges {
         ids.extend([from, to]);
         outgoing.entry(from).or_default().push(to);
         neighbors.entry(from).or_default().insert(to);
         neighbors.entry(to).or_default().insert(from);
+        *totals.entry((from, to)).or_insert(0i64) += 1;
     }
     let ranks = distance(&ids, entries, &outgoing);
     let columns = levels(&ranks, &neighbors);
@@ -203,10 +205,12 @@ pub fn layout(nodes: &[usize], entries: &[usize], edges: &[(usize, usize, usize)
             )
         } else {
             let n = parallel.entry((from, to)).or_insert(0i64);
-            let shift = *n * 64;
+            let gaps = totals[&(from, to)] - 1;
+            let step = 64.min(200 / gaps.max(1));
+            let shift = (-40).min(-step * gaps / 2) + *n * step;
             *n += 1;
             let mid = i64::midpoint(start, end);
-            let (ay, by) = (a.y - 40 + shift, b.y - 40 + shift);
+            let (ay, by) = (a.y + shift, b.y + shift);
             (
                 format!("M {start} {ay} C {mid} {ay} {mid} {by} {end} {by}"),
                 mid,

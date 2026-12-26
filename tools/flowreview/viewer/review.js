@@ -89,7 +89,9 @@ function rankOf(place) {
   return nodes.find((n) => data.states[n.id].id === place)?.rank ?? 0;
 }
 function looksDifferent({ item: { difference } }) {
-  return !difference.paired || pixelSummary(difference) !== "Pixels match";
+  if (difference.paired) return pixelSummary(difference) !== "Pixels match";
+  const { base, head } = shotsOf(difference);
+  return difference.status !== "unreached_in_both" && Boolean(base || head);
 }
 function reviewQueue() {
   const entries = data.to_review.map(entryOf);
@@ -216,7 +218,7 @@ function gallery() {
   if (!hidden.length) return;
   const group = el("details");
   group.append(
-    el("summary", "Same pixels, different accessibility tree or unsettled · " + hidden.length),
+    el("summary", "No visible change: accessibility tree, unsettled or not reached · " + hidden.length),
     galleryCards(hidden),
   );
   panel.append(group);
@@ -363,7 +365,8 @@ function graph() {
       key.from + " → " + key.to + " · " + key.name + " · " + names[edge.difference.status],
       () => {
         fromGallery = false;
-        visit("e" + link.id);
+        if (map) openContext(contextOf(key.from));
+        inspect("e" + link.id);
       },
     );
     g.append(group);
@@ -567,7 +570,10 @@ function pictures(block, shots) {
     button.type = "button";
     button.setAttribute("aria-pressed", String(pressed));
     button.disabled = disabled;
-    button.onclick = onclick;
+    button.onclick = () => {
+      onclick();
+      [...controls.children].find((b) => b.textContent === text).focus();
+    };
     controls.append(button);
   };
   function show() {
@@ -790,10 +796,10 @@ function switchProfile(next) {
 byId("home").onclick = () => openContext(null);
 document.addEventListener("keydown", (event) => {
   if (byId("detail").hidden || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "Escape") return closeDetail();
   if (event.target.closest("input, select, #scroll")) return;
   if (event.key === "ArrowLeft") step(-1);
   else if (event.key === "ArrowRight") step(1);
-  else if (event.key === "Escape") closeDetail();
 });
 byId("scroll").addEventListener("pointerdown", (event) => {
   const pane = event.currentTarget;

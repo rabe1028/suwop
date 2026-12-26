@@ -252,6 +252,16 @@ fn layout_uses_entry_distances_neighbor_order_and_back_arcs() {
 }
 
 #[test]
+fn layout_keeps_many_parallel_transitions_on_their_screens() {
+    let edges: Vec<_> = (0..8).map(|i| (i, 0, 1)).collect();
+    let graph = layout(&[0, 1], &[0], &edges);
+    let heights: BTreeSet<_> = graph.links.iter().map(|e| e.label_y).collect();
+    assert_eq!(heights.len(), 8);
+    let node = &graph.nodes[&1];
+    assert!(heights.iter().all(|y| (y - node.y).abs() < NODE_HEIGHT / 2));
+}
+
+#[test]
 fn layout_wraps_a_long_flow_into_rows_that_stay_inside_the_graph() {
     let ids: Vec<_> = (0..14).collect();
     let edges: Vec<_> = (0..13)
@@ -2046,6 +2056,60 @@ fn pages_keep_changed_screens_sharpest_and_shrink_images_to_fit_the_limit() {
     assert!(tight.len() <= limit);
     let [same, base, head] = widths(&write("smallest", 0));
     assert!(same < base && base == head && head < 40);
+}
+
+#[test]
+fn both_sides_of_a_pair_share_one_scale() {
+    let f = photo_traces();
+    set_tolerance(&f, 2);
+    let gray = |value| rgb((80, 80), &vec![value; 80 * 80 * 3]);
+    let shared = gray(100);
+    fs::write(f.file("base/home.png"), &shared).unwrap();
+    fs::write(f.file("head/home.png"), gray(101)).unwrap();
+    screenshot_pair(&f, &shared, &gray(200));
+    let review = compare(&f.load(), &f.file("base"), &f.file("head"), None).unwrap();
+    let dir = f.file("pages");
+    let pages = Pages {
+        dir: &dir,
+        limit: usize::MAX,
+    };
+    write_page(&[review], &f.file("out"), None, Some(pages)).unwrap();
+    let images = json_block(
+        &fs::read_to_string(dir.join("phone.html")).unwrap(),
+        "images",
+    );
+    for image in images.as_object().unwrap().values() {
+        let encoded = image.as_str().unwrap().split_once(',').unwrap().1;
+        assert_eq!(jpeg_dimensions(&base64_decode(encoded)).0, 80);
+    }
+}
+
+#[test]
+fn a_visible_change_represents_a_state_over_an_earlier_tree_only_change() {
+    let f = two_opens();
+    let paths = two_open_paths(&arrival("photo"), &arrival("other"));
+    for (side, label, other) in [("base", "Before", 0), ("head", "After", 200)] {
+        let dir = f.file(side);
+        trace(&f, &dir, label, &paths);
+        artifact(&dir, "photo", label, &rgb((1, 1), &[1, 2, 3]));
+        artifact(&dir, "other", "Same", &rgb((1, 1), &[other, 0, 0]));
+        fs::write(
+            dir.join("other.json"),
+            json!({"root": element("photo", "Same"), "probes": []}).to_string(),
+        )
+        .unwrap();
+    }
+    cli(&f, REVIEW_ARGS);
+    let data = page_data(&f);
+    let photo = data["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "library/photo")
+        .unwrap();
+    assert_eq!(photo["difference"]["head"], 4);
+    assert_eq!(photo["difference"]["changed"], 2);
+    assert_eq!(data["areas"]["4"]["pixels"], 1);
 }
 
 #[test]
