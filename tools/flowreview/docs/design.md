@@ -246,7 +246,7 @@ A fingerprint is the sorted set of `(role, id)` pairs of the elements that have 
 
 ## Comparison
 
-flowreview groups states by `context/state` and transitions by `(from, name, to)`. It compares accessibility trees whenever both arrivals reached the state, even if the PNGs match. A state gets a caption only when a position that both sides reached changed. The caption describes that pair. A state that changed only because one side never reached a position gets no caption, so the agent never compares a screen with a capture of the wrong state. Checks run on every arrival.
+flowreview groups states by `context/state` and transitions by `(from, name, to)`. It compares accessibility trees whenever both arrivals reached the state, even if the PNGs match. A state gets a caption only when the page shows it as a pair that both sides reached, and that pair changed. A state shown by a position that one side never reached gets no caption, so the agent never compares a screen with a capture of the wrong state. Checks run on every arrival.
 
 | Layer | Input | Result | Deterministic |
 | --- | --- | --- | --- |
@@ -262,11 +262,13 @@ Arrivals pair by plan path and step, including step 0 for a launch. A state incl
 
 For a position reached on both sides, a tree difference means changed. If the trees match but either frame didn't settle, the position is inconclusive. Otherwise equal PNG digests mean same. Different digests mean changed when tolerance is zero. With a positive tolerance, review reads both PNG headers and counts the pair as same only when both have the same width, height, and color type, both have 8-bit depth, and no sample differs by more than the tolerance. It decodes samples only after the headers match. A PNG must start with its only `IHDR`, and review reads chunks up to the first `IEND`, where the decoder also stops, so a chunk after the end cannot change the header that review compares. The decoder sees only the chunks that decide samples (`IHDR`, `PLTE`, `tRNS`, `IDAT`, `IEND`), because zune-png inflates `iCCP` and `zTXt` metadata without a limit: a trace with a 1 MiB `zTXt` chunk that inflates to 1 GiB peaked at 2.2 GB before this and at 51 MB after. When only one side has a `tRNS` chunk, the decoder gives that side an alpha channel that the other lacks, so review adds an opaque alpha to the other side before it compares samples. Review checks the CRC of every chunk up to `IEND`, including the ones it drops, and the zlib checksum, so a corrupted file is not compared. A decode failure names the file and stops review. A compared pair holds both images' samples in memory at once, about 2 × width × height × channels bytes: 25 MB for two 1206 × 2622 RGBA screenshots. zune-png's default limit of 16,384 pixels per side is the only bound, so replaying an untrusted trace can need several GiB.
 
-A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first settled changed pair whose pixels differ, otherwise the first unsettled one, otherwise the first changed pair, otherwise the first one-sided position, otherwise the first pair, otherwise the first position. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles and any nonzero screenshot tolerance.
+A state or transition is unreached on a side only if no position reaches it on that side. When both sides reach it, any changed pair or any position reached on only one side makes the item changed, then any inconclusive pair makes it inconclusive, and otherwise it is same. The detail panel counts compared, changed, and one-sided positions and shows the first settled changed pair whose pixels differ, otherwise the first unsettled one, otherwise the first one-sided position, otherwise the first changed pair, otherwise the first pair, otherwise the first position. When it shows a one-sided position, it still lists the tree changes of the first changed pair and says that they come from another arrival. The panel reports matching tree fields only when it shows a pair that both sides reached, and it notes the profile's masked rectangles and any nonzero screenshot tolerance.
 
 With `--base-flows`, a state or transition declared only by base appears as removed. A context's difference count includes each of its states and outgoing transitions whose status is other than same, including inconclusive items. States and transitions that the profile's plan does not visit are not differences.
 
-The overview opens with the screens to review, each as a base and head pair grouped by context. Screens that look different come first. Screens with the same pixels, whose accessibility tree differs or whose frame did not settle, and planned screens that neither side reached sit in a collapsed group below, because they outnumbered the visible changes in a real comparison. A transition is listed only when no listed state already shows the same position. Previous, Next, and the left and right arrow keys step through the same list in the detail panel.
+The overview opens with the screens to review, each as a base and head pair grouped by context, except the repeats described below. Screens that look different come first. Screens with the same pixels, whose accessibility tree differs or whose frame did not settle, and planned screens that neither side reached sit in a collapsed group below, because they outnumbered the visible changes in a real comparison. A transition is listed only when no listed state already shows the same position. Previous, Next, and the left and right arrow keys step through the same list in the detail panel.
+
+One text change can repeat on many screens. A screen whose tree changes all appear on another listed screen sits under that screen's card as one small picture with its own outlines and, if pixels changed, their share, even when it belongs to another context. An element's changed frame doesn't count, because one longer label moves its neighbors by a different amount on each screen. A screen keeps its own card when its screenshot differs in size or format, when one side didn't reach it on some path, when it has more outlined regions than that card, when only one of the two has changed pixels, or when it has no tree change besides frames.
 
 Review outlines the changed regions. It decodes a differing pair, marks each cell of a grid 50 cells across that holds a pixel over the tolerance, joins cells up to two apart, and merges overlapping boxes. More than 12 boxes become one. The outline and the share of changed pixels are a guide and never decide a status, so a pair that cannot be decoded or that differs in size or format has no outline and is listed as looking different.
 
@@ -412,7 +414,7 @@ pub struct ProbeResult { pub matcher: Matcher, pub matched: u32, pub hittable: u
 pub enum Classification { Known(StateRef), Unknown(Fingerprint), Ambiguous(Vec<StateRef>) }   // PR 3
 ```
 
-The page embeds one entry per `Review`, ordered by profile id. Each entry carries its own graph, base and head run data, and cached captions. Screenshot URLs point into one shared `shots/` directory keyed by PNG digest. `to_review` names states and transitions by index, and `areas` holds the changed regions by check index.
+The page embeds one entry per `Review`, ordered by profile id. Each entry carries its own graph, base and head run data, and cached captions. Screenshot URLs point into one shared `shots/` directory keyed by PNG digest. `to_review` names states and transitions by index, `repeats` maps a screen to the one that already shows all its changes, and `areas` holds the changed regions by check index.
 
 ```json
 {
@@ -421,7 +423,7 @@ The page embeds one entry per `Review`, ordered by profile id. Each entry carrie
       "id": "iphone-ax3-ja", "language": "ja", "region": "JP",
       "text_size": "AX3", "appearance": "light",
       "map": {}, "contexts": [], "states": [], "edges": [],
-      "to_review": ["s0", "e3"], "areas": {},
+      "to_review": ["s0", "e3"], "repeats": {"e3": "s0"}, "areas": {},
       "base": {}, "head": {}, "captions": {}
     }
   ]

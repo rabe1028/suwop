@@ -79,6 +79,7 @@ import SwiftUI
     let ordinarySelected = OrdinarySelectedImageSession()
     let ordinaryLivePairImages = OrdinaryLivePairImageSession()
 
+    var makeOperationID: @MainActor () -> String = { UUID().uuidString }
     var beforeAppleChange: (@MainActor () throws -> Void)?
     var beforeGallerySelection: (@MainActor () throws -> Void)?
     var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool) async throws -> PlatformImage = loadShellThumbnail

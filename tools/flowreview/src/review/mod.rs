@@ -3,6 +3,7 @@ mod diff;
 pub mod layout;
 mod page;
 mod regions;
+mod repeats;
 mod run;
 mod thumbnail;
 
@@ -183,14 +184,19 @@ fn difference(
     };
     let representative = first_visible
         .or(first_moving)
-        .or(first_changed)
         .or(first_one_sided)
+        .or(first_changed)
         .or(paired)
         .or_else(|| positions.first().copied());
-    let (paired, changes) = match representative.map(|i| &comparisons[i]) {
-        Some(PositionDifference::Paired { changes, .. }) => (true, changes.clone()),
-        _ => (false, Vec::new()),
+    let changes_at = |position: Option<usize>| match &comparisons[position?] {
+        PositionDifference::Paired { changes, .. } => Some(changes.clone()),
+        _ => None,
     };
+    let shown = changes_at(representative);
+    let paired = shown.is_some();
+    let changes = shown
+        .or_else(|| changes_at(first_changed))
+        .unwrap_or_default();
     Difference {
         status,
         base: representative,

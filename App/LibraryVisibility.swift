@@ -8,7 +8,7 @@ extension LibraryModel {
     }
 
     func hideOnApple(_ keys: [AssetKey], presentHistory: (@MainActor () -> Void)? = nil) {
-        let id = UUID().uuidString
+        let id = makeOperationID()
         do {
             let event: [String: JSONValue] = try [
                 "type": .string("hideApple"),
@@ -47,7 +47,7 @@ extension LibraryModel {
         send([
             "type": .string("unhideApple"),
             "recordID": .string(operation.id),
-            "id": .string(UUID().uuidString),
+            "id": .string(makeOperationID()),
         ]) { [weak self] _ in self?.refreshAfterAppleVisibility() }
     }
 }

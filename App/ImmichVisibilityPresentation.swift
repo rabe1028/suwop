@@ -61,6 +61,7 @@ extension SelectedConfiguration {
     private var pendingSceneID: String?
     var currentSession: (@MainActor (String) -> ImmichLockedView?)?
     var sendEvent: (@MainActor ([String: JSONValue]) -> Void)?
+    var makeOperationID: @MainActor () -> String = { UUID().uuidString }
 
     func stageLock(key: AssetKey, sceneID: String) {
         pendingKey = key
@@ -96,7 +97,7 @@ extension SelectedConfiguration {
         busy = true
         sendEvent?([
             "type": .string("prepareImmichVisibility"), "key": (try? .from(key)) ?? .null,
-            "to": .string(to.rawValue), "operationID": .string(UUID().uuidString),
+            "to": .string(to.rawValue), "operationID": .string(makeOperationID()),
             "grantID": .string(grant), "sceneID": .string(sceneID),
         ])
     }

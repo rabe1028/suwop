@@ -194,13 +194,9 @@ import SuwopShell
     }
 
     func prepare(_ to: ImmichArchiveDestination, operationID: String? = nil) {
-        if let operationID {
-            model?.immichArchive.prepare(
-                key: ImmichArchiveFixtureServer.key, to: to, sceneID: Self.sceneID, operationID: operationID
-            )
-        } else {
-            model?.immichArchive.prepare(key: ImmichArchiveFixtureServer.key, to: to, sceneID: Self.sceneID)
-        }
+        model?.immichArchive.prepare(
+            key: ImmichArchiveFixtureServer.key, to: to, sceneID: Self.sceneID, operationID: operationID
+        )
     }
 
     func drainNonmutatingCleanup(_ initial: [EffectRequest]) async throws {

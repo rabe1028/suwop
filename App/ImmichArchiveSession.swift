@@ -15,6 +15,7 @@ import SuwopShell
     private var pendingCommands = 0
     private var coreBusy = false
     var beforeCommand: (@MainActor () async -> Void)?
+    var makeOperationID: @MainActor () -> String = { UUID().uuidString }
     var executeEffect: AppleShell.SessionExecutor = AppleShell.executeSessionEffect
 
     func configure(runtime: RustRuntime, shell: AppleShell, publish: @escaping @MainActor (RuntimeSnapshot) -> Void) {
@@ -88,13 +89,12 @@ import SuwopShell
         commands.resume()
     }
 
-    func prepare(
-        key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String = UUID().uuidString
-    ) {
+    func prepare(key: AssetKey, to: ImmichArchiveDestination, sceneID: String, operationID: String? = nil) {
         guard !busy else { return }
         command([
             "type": .string("prepareImmichArchive"), "key": (try? .from(key)) ?? .null,
-            "to": .string(to.rawValue), "operationID": .string(operationID), "sceneID": .string(sceneID),
+            "to": .string(to.rawValue), "operationID": .string(operationID ?? makeOperationID()),
+            "sceneID": .string(sceneID),
         ], sceneID: sceneID)
     }
 

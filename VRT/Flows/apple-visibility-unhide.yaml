@@ -52,6 +52,9 @@ states:
         - {role: button, label: Apple Photos で再表示}
         - {role: button, label: Apple Photos で非表示}
         - {role: button, id: hideSelectedApplePhotos}
+    expect:
+      - {role: staticText, label: {prefix: "操作 ID: 00000001-"}}
+      - {role: staticText, label: {prefix: "操作 ID: 00000002-"}}
 transitions:
   - from: gallery
     to: unknown-record
