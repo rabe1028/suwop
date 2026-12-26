@@ -70,7 +70,7 @@ import SwiftUI
                     if VRTLaunch.arguments.contains("--selected-linked-after-mutation") {
                         created.server.configurationAfterMutation = .live
                     }
-                    _ = try await created.start()
+                    try await created.start().numberOperationsInOrder()
                     if VRTLaunch.arguments.contains("--reject-next-intent") {
                         created.persistFault = .nextIntentAfterApplied
                     }

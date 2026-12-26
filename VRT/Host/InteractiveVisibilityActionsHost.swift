@@ -96,6 +96,7 @@ import UIKit
                     thumbnailEffect: { _, _ in Self.thumbnail() },
                     executeEffect: { try await effects.execute($0, context: $1) }
                 )
+                library.numberOperationsInOrder()
                 library.send(["type": .string("initialize"), "scope": .string("visibility-product")])
                 try await settle(library)
                 library.refresh()

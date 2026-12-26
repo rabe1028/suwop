@@ -54,7 +54,7 @@ import SwiftUI
                     if lostReply {
                         created.server.fault = .lostResponse
                     }
-                    _ = try await created.start()
+                    try await created.start().numberOperationsInOrder()
                     created.shell.presentArchiveConfirmation = created.shell.archiveConfirmation.present
                     fixture = created
                 } catch { print("IMMICH_ARCHIVE_FIXTURE_FAILED") }
