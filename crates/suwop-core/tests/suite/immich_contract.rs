@@ -99,6 +99,14 @@ fn scan_with_peak(
     version: Version,
     pages: Vec<Value>,
 ) -> Result<(Vec<HttpRequest>, suwop_core::app::Inspection, usize), String> {
+    scan_with_motion(version, pages, None)
+}
+
+fn scan_with_motion(
+    version: Version,
+    pages: Vec<Value>,
+    mut motion: Option<Value>,
+) -> Result<(Vec<HttpRequest>, suwop_core::app::Inspection, usize), String> {
     let session = Session {
         ordinary_content_guard: None,
         ordinary_content_context: None,
@@ -148,6 +156,12 @@ fn scan_with_peak(
                     || http.url.ends_with("sync/full-sync")
                 {
                     pages.pop_front().ok_or("missing response fixture")?
+                } else if http
+                    .url
+                    .ends_with("/assets/00000000-0000-4000-8000-000000000002")
+                    && let Some(value) = motion.take()
+                {
+                    value
                 } else {
                     json!([])
                 };
@@ -568,6 +582,55 @@ fn mobile_asset(n: u32) -> Value {
     a["visibility"] = json!("timeline");
     a["stack"] = Value::Null;
     a
+}
+
+#[test]
+fn mobile_sync_resolves_only_the_linked_hidden_live_video_without_publishing_it()
+-> Result<(), String> {
+    let mut parent = mobile_asset(1);
+    let mut motion = mobile_asset(2);
+    parent["livePhotoVideoId"] = motion["id"].clone();
+    motion["type"] = json!("VIDEO");
+    motion["visibility"] = json!("hidden");
+    motion["originalFileName"] = json!("paired.mov");
+    for (field, value, valid) in [
+        ("visibility", json!("hidden"), true),
+        ("visibility", json!("locked"), false),
+        ("ownerId", json!("other"), false),
+        ("id", mobile_asset(3)["id"].clone(), false),
+        ("isTrashed", json!(true), false),
+        ("type", json!("IMAGE"), false),
+        ("isOffline", json!(true), false),
+        ("checksum", json!("bad"), false),
+    ] {
+        let mut reply = motion.clone();
+        reply[field] = value;
+        let (seen, view, _) = scan_with_motion(
+            mobile_version(),
+            vec![json!([parent]), json!([])],
+            Some(reply),
+        )?;
+        assert!(view.error.is_none(), "{field}: {:?}", view.error);
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[1].method, "GET");
+        assert!(
+            seen[1]
+                .url
+                .ends_with("/assets/00000000-0000-4000-8000-000000000002")
+        );
+        let assets = &view
+            .state
+            .snapshots
+            .iter()
+            .find(|s| s.provider == Provider::Immich)
+            .ok_or("missing scan")?
+            .assets;
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].key.asset_id, parent["id"]);
+        assert_eq!(assets[0].inventory_complete, valid, "{field}");
+        assert_eq!(assets[0].resources[1].sha1.is_some(), valid, "{field}");
+    }
+    Ok(())
 }
 
 #[test]

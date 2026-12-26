@@ -38,7 +38,37 @@ pub(crate) async fn hydrate(
     let mut hydrated = asset.clone();
     session.hydrate_stack(io.ctx(), &mut hydrated).await;
     io.check(&[])?;
-    Ok(hydrated.record(&session.scope, None, files.as_deref()))
+    let mut record = hydrated.record(&session.scope, None, files.as_deref());
+    // Immich 2.7 excludes hidden motion assets from full-sync. Read only
+    // metadata for the exact companion referenced by this visible parent.
+    // It never becomes a separate catalog entry or an independent grant.
+    if session.version.major == 2
+        && session.version.minor == 7
+        && asset.media_type == "IMAGE"
+        && !asset.is_offline
+        && !asset.is_trashed
+        && matches!(asset.visibility.as_deref(), Some("timeline" | "archive"))
+        && let Some(id) = asset.live_photo_video_id.as_deref()
+        && id != asset.id
+    {
+        let mut linked = session.clone();
+        if let Some(context) = &mut linked.ordinary_content_context {
+            context.source_keys = vec![record.key.clone()];
+        }
+        let motion = linked.asset(io.ctx(), id).await;
+        io.check(&[])?;
+        session.check_content_guard()?;
+        if let Ok(video) = motion
+            && video.media_type == "VIDEO"
+            && video.visibility.as_deref() == Some("hidden")
+            && !video.is_offline
+            && video.live_photo_video_id.is_none()
+            && crate::domain::normalize_sha1(Some(&video.checksum)).is_some()
+        {
+            hydrated.complete_live(&mut record, &video);
+        }
+    }
+    Ok(record)
 }
 
 pub(crate) struct ImmichBackend {

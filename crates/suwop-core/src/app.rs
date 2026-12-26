@@ -710,6 +710,20 @@ pub enum Event {
         destination: crate::browser::GalleryDestinationKey,
         mode: crate::query::CopyMode,
     },
+    InspectOriginals {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        id: String,
+        revision: String,
+    },
+    RepairRawStack {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        id: String,
+        revision: String,
+        jpeg: crate::domain::AssetKey,
+        raw: crate::domain::AssetKey,
+    },
     DiagnoseAppleRaw {
         keys: Vec<crate::domain::AssetKey>,
         destination: crate::browser::GalleryDestinationKey,
@@ -2141,7 +2155,9 @@ impl Suwop {
             return Command::done();
         }
         model.apple_update = match &event {
-            Event::CopyOriginals { .. } => Some(AppleContentUpdate::PreparingOriginals),
+            Event::InspectOriginals { .. }
+            | Event::RepairRawStack { .. }
+            | Event::CopyOriginals { .. } => Some(AppleContentUpdate::PreparingOriginals),
             Event::TrashBoth { .. } | Event::TrashApple { .. } => Some(AppleContentUpdate::Trash),
             Event::Refresh { .. } if model.full_apple_only() => {
                 Some(AppleContentUpdate::Refresh(model.catalog.seq()))
