@@ -26,6 +26,7 @@ extension ShellOperation {
         case `appleImportStaged`
         case `appleMetadataBatchVerified`
         case `appleMetadataObserve`
+        case `appleRawInspect`
         case `appleReversionInspect`
         case `appleRevert`
         case `appleScanClose`
@@ -102,6 +103,7 @@ extension ShellOperation {
         case `scheduleImmichLockedMediaAcquisitionExpiry`
         case `shareFiles`
         case `sharingWorkspace`
+        case `showRawDiagnosis`
         case `stageImportFiles`
         case `wait`
         case `workspace`

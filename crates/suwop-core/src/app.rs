@@ -312,6 +312,18 @@ pub enum ShellOperation {
     ConfirmAppleTrash {
         prompt: crate::trash::AppleTrashPrompt,
     },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    AppleRawInspect { source: crate::domain::AssetKey },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ShowRawDiagnosis {
+        name: String,
+        #[serde(rename = "rawBytes")]
+        raw_bytes: u64,
+        #[serde(rename = "jpegBytes")]
+        jpeg_bytes: u64,
+        albums: u64,
+        destination: String,
+    },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     AppleTrashApply {
         assets: Vec<crate::domain::StoredAsset>,
@@ -697,6 +709,11 @@ pub enum Event {
     SetAutoCopy {
         destination: crate::browser::GalleryDestinationKey,
         mode: crate::query::CopyMode,
+    },
+    DiagnoseAppleRaw {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        id: String,
     },
     VerifyOriginals {
         keys: Vec<crate::domain::AssetKey>,

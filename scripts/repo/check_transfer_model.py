@@ -20,6 +20,7 @@ MODEL = ROOT / "formal/transfer_lifecycle.qnt"
 OVERLAP_MODEL = ROOT / "formal/overlapping_moves.qnt"
 METADATA_MODEL = ROOT / "formal/move_metadata.qnt"
 PAGINATION_MODEL = ROOT / "formal/immich_pagination.qnt"
+RAW_PREFLIGHT_MODEL = ROOT / "formal/apple_raw_replacement.qnt"
 CONFIG = ROOT / "formal/tlc.json"
 QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
@@ -259,6 +260,7 @@ def main() -> int:
             + OVERLAP_MODEL.read_bytes()
             + METADATA_MODEL.read_bytes()
             + PAGINATION_MODEL.read_bytes()
+            + RAW_PREFLIGHT_MODEL.read_bytes()
             + CONFIG.read_bytes()
         ).hexdigest()
 
@@ -296,6 +298,42 @@ def main() -> int:
             OVERLAP_MODEL,
             "step",
             "independentScopesNeverBothSubmitted",
+            "counterexample",
+            "positive_witness",
+        ),
+        (RAW_PREFLIGHT_MODEL, "step", "safety", "passed", "safety"),
+        (
+            RAW_PREFLIGHT_MODEL,
+            "unsafeStaleEvidenceStep",
+            "freshReport",
+            "counterexample",
+            "control",
+        ),
+        (
+            RAW_PREFLIGHT_MODEL,
+            "unsafeIncompleteEvidenceStep",
+            "completeReport",
+            "counterexample",
+            "control",
+        ),
+        (
+            RAW_PREFLIGHT_MODEL,
+            "unsafeLegacyWriteStep",
+            "noWrites",
+            "counterexample",
+            "control",
+        ),
+        (
+            RAW_PREFLIGHT_MODEL,
+            "step",
+            "neverDiagnosedAfterReattachment",
+            "counterexample",
+            "positive_witness",
+        ),
+        (
+            RAW_PREFLIGHT_MODEL,
+            "step",
+            "neverRejectedAfterBytesChange",
             "counterexample",
             "positive_witness",
         ),

@@ -372,27 +372,42 @@ private extension AppleShell {
         }
     }
 
+    private func applyAppleTrash(
+        _ data: JSONValue, context: ContentPresentationContext
+    ) async throws -> JSONValue {
+        let assets = try data["assets"].decode([StoredAsset].self)
+        guard let first = assets.first else { throw SuwopError("写真を選択してください。") }
+        let permit: NativeSubmissionPermit
+        do {
+            permit = try NativeMutationSubmission.permit(
+                context: context,
+                owner: presentationEpoch,
+                gate: amazonSubmission,
+                appleTrashKeys: assets.map(\.key)
+            )
+        } catch is CancellationError {
+            return try .from(AppleTrashResult(applied: false, error: "削除を開始する前に停止しました。"))
+        }
+        return try await .from(appleStore(scope: first.key.scope).ordinaryTrash(assets, permit: permit))
+    }
+
     func appleJournalEffect(
         _ type: AppleShellRoute.AppleJournal, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
         switch type {
+        case .showRawDiagnosis:
+            try context.requireCurrent()
+            #if os(macOS)
+                try showRawDiagnosis(data)
+            #endif
+            return .null
+        case .appleRawInspect:
+            try context.requireCurrent()
+            let source = try data["source"].decode(AssetKey.self)
+            return try appleStore(scope: source.scope).inspectRawPair(source)
         case .confirmAppleTrash: return try await .from(confirmation
                 .trashApple(data["prompt"].decode(AppleTrashPrompt.self), context: context))
-        case .appleTrashApply:
-            let assets = try data["assets"].decode([StoredAsset].self)
-            guard let first = assets.first else { throw SuwopError("写真を選択してください。") }
-            let permit: NativeSubmissionPermit
-            do {
-                permit = try NativeMutationSubmission.permit(
-                    context: context,
-                    owner: presentationEpoch,
-                    gate: amazonSubmission,
-                    appleTrashKeys: assets.map(\.key)
-                )
-            } catch is CancellationError {
-                return try .from(AppleTrashResult(applied: false, error: "削除を開始する前に停止しました。"))
-            }
-            return try await .from(appleStore(scope: first.key.scope).ordinaryTrash(assets, permit: permit))
+        case .appleTrashApply: return try await applyAppleTrash(data, context: context)
         case .appleTrashInspect: return try .from(appleStore(scope: requiredString(data, "scope"))
                 .inspectTrash(data["keys"].decode([AssetKey].self)))
         case .confirmImmichArchive:

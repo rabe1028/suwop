@@ -41,6 +41,7 @@ pub(crate) mod journal;
 mod media;
 mod metadata_admission;
 mod metadata_extended;
+mod raw_savings;
 mod raw_stack;
 #[cfg(test)]
 mod registry_tests;
@@ -504,6 +505,11 @@ impl Runtime<'_> {
             Event::SetAutoCopy { destination, mode } => {
                 Box::pin(async move { self.set_copy(&destination, mode) })
             }
+            Event::DiagnoseAppleRaw {
+                keys,
+                destination,
+                id,
+            } => Box::pin(async move { self.diagnose_apple_raw(&keys, &destination, &id).await }),
             Event::VerifyOriginals {
                 keys,
                 id,
@@ -583,6 +589,7 @@ impl Runtime<'_> {
             | Event::ActivateImmichConnection { .. }
             | Event::DisconnectImmichConnection { .. }
             | Event::SetAutoCopy { .. }
+            | Event::DiagnoseAppleRaw { .. }
             | Event::VerifyOriginals { .. }
             | Event::CopyOriginals { .. }
             | Event::CopyNext { .. }

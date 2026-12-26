@@ -65,6 +65,8 @@ public enum AppleShellRoute: Hashable, Sendable {
         case confirmAppleVisibility
         case appleVisibilityApply
         case appleVisibilityInspect
+        case appleRawInspect
+        case showRawDiagnosis
         case confirmAppleTrash
         case appleTrashApply
         case appleTrashInspect
@@ -210,6 +212,8 @@ public extension ShellOperation.Kind {
         case .confirmAppleVisibility: .appleJournal(.confirmAppleVisibility)
         case .appleVisibilityApply: .appleJournal(.appleVisibilityApply)
         case .appleVisibilityInspect: .appleJournal(.appleVisibilityInspect)
+        case .appleRawInspect: .appleJournal(.appleRawInspect)
+        case .showRawDiagnosis: .appleJournal(.showRawDiagnosis)
         case .confirmAppleTrash: .appleJournal(.confirmAppleTrash)
         case .appleTrashApply: .appleJournal(.appleTrashApply)
         case .appleTrashInspect: .appleJournal(.appleTrashInspect)

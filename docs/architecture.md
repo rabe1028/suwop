@@ -181,3 +181,5 @@ Immich 2.7.5 のゴミ箱には server/features と server/config の両方を�
 timeline と archive を分けて検索します。3.2 以降の 3.x では従来のカーソルを使います。
 
 Mac の任意の計測については[ローカル診断](local-observability.md)を参照してください。
+
+macOS の [RAW＋JPEG 診断](raw-savings.md)は、両サービスの原本と Apple の通常アルバムの所属を再確認する読み取り専用の処理です。結果から削除許可や移動記録を作成する経路はありません。

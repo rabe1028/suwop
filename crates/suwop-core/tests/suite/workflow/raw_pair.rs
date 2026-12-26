@@ -934,3 +934,5 @@ fn planned_originals_confirm_existing_pair_without_any_new_write() -> Result<(),
     assert_eq!(shell.pair.ok_or("pair")?.stacks, 1);
     Ok(())
 }
+
+mod raw_savings;
