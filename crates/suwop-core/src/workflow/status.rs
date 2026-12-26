@@ -60,6 +60,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         Event::CopyNext { .. } => "Apple Photosの原本を確認中…",
         Event::SetConnectionName { .. } => "保存先の表示名を保存中…",
         Event::ResolveAmazonUploads { .. } => "Amazon Photosの保存結果を照合中…",
+        Event::SaveAppleRaw { .. } => "Apple と Immich の原本を照合中…",
         Event::VerifyOriginals { .. } => "保存済みの原本を再確認中…",
         Event::CopyOriginals { .. }
         | Event::Copy { .. }

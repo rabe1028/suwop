@@ -55,7 +55,7 @@ impl Runtime<'_> {
         Ok(())
     }
 
-    fn check_copy_scope(&self, target: &Target) -> Result<(), String> {
+    pub(super) fn check_copy_scope(&self, target: &Target) -> Result<(), String> {
         if self
             .access
             .access(Provider::Apple, &self.roster.apple_scope)

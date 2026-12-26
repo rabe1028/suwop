@@ -297,6 +297,10 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
         4 => hash_file(input, hash_reader)?,
         21 => hash_file(input, hash_amazon_reader)?,
         30 => hash_file(input, hint_checksum)?,
+        32 => {
+            suwop_core::workflow::raw_savings::validate_submission(input)?;
+            Value::Bool(true)
+        }
         3..=15 | 20..=24 | 29 | 31 => execute(action, input)?,
         _ => return execute_core(handle, action, input),
     };

@@ -43,6 +43,8 @@ private let expectedRoutes: [AppleShellRoute: String] = [
     .appleJournal(.confirmAppleVisibility): "confirmAppleVisibility",
     .appleJournal(.appleVisibilityApply): "appleVisibilityApply",
     .appleJournal(.appleVisibilityInspect): "appleVisibilityInspect",
+    .appleJournal(.appleRawReplacement): "appleRawReplacement",
+    .appleJournal(.confirmRawSavings): "confirmRawSavings",
     .appleJournal(.confirmAppleTrash): "confirmAppleTrash",
     .appleJournal(.appleTrashApply): "appleTrashApply",
     .appleJournal(.appleTrashInspect): "appleTrashInspect",

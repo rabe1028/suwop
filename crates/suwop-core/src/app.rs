@@ -313,6 +313,25 @@ pub enum ShellOperation {
         prompt: crate::trash::AppleTrashPrompt,
     },
     #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
+    AppleRawReplacement {
+        action: String,
+        source: crate::domain::AssetKey,
+        replacement: Option<crate::domain::AssetKey>,
+        expected: Option<Box<crate::workflow::raw_savings::Inspection>>,
+        file: Option<Box<crate::domain::TransferFile>>,
+        #[serde(rename = "jpegName")]
+        jpeg_name: String,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = false)))]
+    ConfirmRawSavings {
+        action: String,
+        name: String,
+        #[serde(rename = "jpegName")]
+        jpeg_name: String,
+        bytes: u64,
+        destination: String,
+    },
+    #[cfg_attr(feature = "swift-schema", schemars(extend("x-suwop-completes-after-cancellation" = true)))]
     AppleTrashApply {
         assets: Vec<crate::domain::StoredAsset>,
     },
@@ -697,6 +716,12 @@ pub enum Event {
     SetAutoCopy {
         destination: crate::browser::GalleryDestinationKey,
         mode: crate::query::CopyMode,
+    },
+    SaveAppleRaw {
+        keys: Vec<crate::domain::AssetKey>,
+        destination: crate::browser::GalleryDestinationKey,
+        id: String,
+        intent: TransferIntent,
     },
     VerifyOriginals {
         keys: Vec<crate::domain::AssetKey>,

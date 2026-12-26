@@ -35,7 +35,7 @@ fn unchanged_original(old: &StoredAsset, new: &StoredAsset) -> bool {
         && new.inventory_complete
 }
 
-fn paired(a: &StoredAsset, b: &StoredAsset) -> bool {
+pub(super) fn paired(a: &StoredAsset, b: &StoredAsset) -> bool {
     a.key != b.key
         && a.immich_stack_membership.as_ref().is_some_and(|m| {
             m.asset_count == 2

@@ -208,20 +208,21 @@ fn inspect(
 }
 
 pub(crate) fn held(tx: &ReadTx<'_>, a: &StoredAsset, target: &Target) -> Result<bool> {
-    Ok(tx
-        .receipts_touching(std::slice::from_ref(&a.key))?
-        .iter()
-        .any(|r| {
-            matches!(
-                r.phase,
-                TransferPhase::DeletingSource | TransferPhase::DeletionUncertain
-            ) || (r.destination_provider == target.provider
-                && r.destination_scope == target.scope
-                && (r.phase == TransferPhase::Copying
-                    || r.source
-                        .iter()
-                        .any(|x| x.key == a.key && x.revision == a.revision)))
-        }))
+    Ok(crate::workflow::raw_savings::held(tx, &a.key, target)?
+        || tx
+            .receipts_touching(std::slice::from_ref(&a.key))?
+            .iter()
+            .any(|r| {
+                matches!(
+                    r.phase,
+                    TransferPhase::DeletingSource | TransferPhase::DeletionUncertain
+                ) || (r.destination_provider == target.provider
+                    && r.destination_scope == target.scope
+                    && (r.phase == TransferPhase::Copying
+                        || r.source
+                            .iter()
+                            .any(|x| x.key == a.key && x.revision == a.revision)))
+            }))
 }
 
 impl RawGapSearch {
