@@ -227,7 +227,7 @@ class FlowReviewWorkflowTest(TestCase):
         build, shard = job("flow-base-build"), job("flow-base")
         self.assertIn("run: exec bash scripts/vrt/flowreview-base.sh base", build)
         self.assertIn(
-            'tar -czf "$RUNNER_TEMP/simulator-products.tgz"'
+            'tar --options gzip:compression-level=1 -czf "$RUNNER_TEMP/simulator-products.tgz"'
             " -C base/DerivedData/SimulatorProducts/current .",
             build,
         )
