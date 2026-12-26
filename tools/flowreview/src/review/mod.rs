@@ -97,19 +97,20 @@ fn compare_position(base: &Check, head: &Check, tolerance: u8) -> io::Result<Pos
         (None, Some(_)) => PositionDifference::HeadOnly,
         (Some(left), Some(right)) => {
             let changes = tree_diff(&left.tree, &right.tree);
-            let same_pixels = || {
-                Ok::<_, io::Error>(
-                    left.digest == right.digest
-                        || (tolerance > 0 && left.within_tolerance(right, tolerance)?),
-                )
+            let same_bytes = left.digest == right.digest;
+            let same_pixels = if same_bytes {
+                Ok(true)
+            } else {
+                left.within_tolerance(right, tolerance)
             };
+            let settled = base.screenshot_settled && head.screenshot_settled;
             // Not an error for an undecodable pair here: the status of a tree change needs no pixels.
-            let looks_different = !same_pixels().unwrap_or(false);
+            let looks_different = settled && !matches!(same_pixels, Ok(true));
             let status = if !changes.is_empty() {
                 Status::Changed
-            } else if !base.screenshot_settled || !head.screenshot_settled {
+            } else if !settled {
                 Status::Inconclusive
-            } else if same_pixels()? {
+            } else if same_bytes || (tolerance > 0 && same_pixels?) {
                 Status::Same
             } else {
                 Status::Changed
@@ -152,7 +153,7 @@ fn difference(
             } => {
                 (reached_base, reached_head) = (true, true);
                 paired.get_or_insert(i);
-                if *looks_different && *status != Status::Same {
+                if *looks_different && *status == Status::Changed {
                     first_visible.get_or_insert(i);
                 }
                 compared += 1;
