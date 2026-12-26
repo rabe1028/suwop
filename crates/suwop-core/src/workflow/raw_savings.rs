@@ -1,6 +1,6 @@
-//! One explicitly selected Apple asset. Creation and deletion have separate
-//! durable, single-use phases. A lost reply never grants a new write permit.
-use super::{AssetKey, Provider, Runtime, ShellOperation, TransferIntent, io};
+//! Read-only RAW+JPEG preflight. An identical JPEG can reacquire the
+//! other resource through iCloud, even after an initial JPEG-only read.
+use super::{AssetKey, Provider, Runtime, ShellOperation, io};
 use crate::{
     browser::GalleryDestinationKey as Target,
     domain::{
@@ -8,32 +8,24 @@ use crate::{
         describe_apple,
     },
 };
-use serde::{Deserialize, Serialize};
-use suwop_catalog::{StoreError, model::ImmichVisibility, stage::RowRev};
+use serde::Deserialize;
+use suwop_catalog::{StoreError, model::ImmichVisibility};
 
-const STALE: &str = "原本・表示状態・メタデータを確認できません。元のペアは削除しません。";
+const STALE: &str =
+    "未編集の RAW＋JPEG と写真へのフルアクセスが必要です。原本や表示状態も確認してください。";
 const ALBUM: &str =
-    "編集できないアルバム、または所属・並び順の変更があります。元のペアは削除しません。";
+    "編集できない通常アルバム、共有アルバム、または所属の変更を検出しました。診断を中止しました。";
 const STACK: &str = "Immich で同じ JPEG と RAW だけのスタックを確認できません。";
-const UNKNOWN: &str =
-    "前回の写真変更の結果が不明です。自動で再実行しません。写真アプリで確認してください。";
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct Album {
     id: String,
     editable: bool,
-    smart: bool,
-    source: Option<u64>,
-    replacement: Option<u64>,
-    order: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-pub struct Inspection {
+#[derive(Clone, Debug, Deserialize)]
+struct Inspection {
     source: AppleFacts,
-    replacement: Option<AppleFacts>,
     jpeg: bool,
     albums: Vec<Album>,
 }
@@ -76,85 +68,18 @@ impl Inspection {
                     .all(|role| old.resources.iter().any(|r| r.role == *role)),
             STALE,
         )?;
-        if let Some(facts) = &self.replacement {
-            let new = safe_asset(facts)?;
-            require(
-                new.key != old.key
-                    && new.key.scope == old.key.scope
-                    && same_metadata(old, new)
-                    && matches!(new.resources.as_slice(), [r] if r.role==ResourceRole::Image),
-                STALE,
-            )?;
-        }
-        for album in &self.albums {
-            let index = album.source.ok_or(ALBUM)?;
-            require(
-                album.editable
-                    && !album.smart
-                    && !album.id.is_empty()
-                    && album.order.len() == 64
-                    && if self.replacement.is_some() {
-                        album.replacement.is_some() && album.replacement == index.checked_add(1)
-                    } else {
-                        album.replacement.is_none()
-                    },
-                ALBUM,
-            )?;
-        }
-        Ok(())
+        require(
+            self.albums.iter().all(|a| a.editable && !a.id.is_empty())
+                && self.albums.windows(2).all(|pair| pair[0].id < pair[1].id),
+            ALBUM,
+        )
     }
 
     fn follows(&self, before: &Self) -> Result<(), String> {
         self.validate()?;
-        before.validate()?;
         require(self.source.asset == before.source.asset, STALE)?;
-        require(
-            self.albums.len() == before.albums.len()
-                && self
-                    .albums
-                    .iter()
-                    .zip(&before.albums)
-                    .all(|(a, b)| a.id == b.id && a.source == b.source && a.order == b.order),
-            ALBUM,
-        )
+        require(self.albums == before.albums, ALBUM)
     }
-}
-
-/// Called from inside `PhotoKit`'s changes block before issuing any request.
-pub fn validate_submission(input: &str) -> Result<(), String> {
-    #[derive(Deserialize)]
-    struct Check {
-        expected: Inspection,
-        fresh: Inspection,
-    }
-    let Check { expected, fresh } = serde_json::from_str(input).map_err(|_| STALE)?;
-    fresh.follows(&expected)?;
-    require(
-        fresh.replacement.map(|a| a.asset) == expected.replacement.map(|a| a.asset),
-        STALE,
-    )
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-enum Phase {
-    NotCreated,
-    Creating,
-    Created,
-    Deleting,
-    Archived,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Receipt {
-    intent: TransferIntent,
-    phase: Phase,
-    original: Inspection,
-    jpeg_name: String,
-    replacement: Option<AssetKey>,
-    destination: Target,
-    remote: Vec<AssetKey>,
-    jpeg: FileSignature,
-    raw: FileSignature,
 }
 
 fn file(bundle: &TransferBundle, role: ResourceRole) -> Result<&TransferFile, String> {
@@ -209,6 +134,5 @@ fn verify_apple(bundle: &TransferBundle, expected: &StoredAsset) -> Result<(), S
 }
 
 mod run;
-pub(crate) use run::{held, notice};
 #[cfg(test)]
 mod tests;

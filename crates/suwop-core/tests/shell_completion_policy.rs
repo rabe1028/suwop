@@ -23,7 +23,6 @@ fn exported_completion_policy_matches_existing_dispatch() -> Result<(), Box<dyn 
         .ok_or("completion operation tags must be strings")?;
     let expected = BTreeSet::from([
         "appleEditClose",
-        "appleRawReplacement",
         "appleScanClose",
         "appleTrashApply",
         "appleVisibilityApply",

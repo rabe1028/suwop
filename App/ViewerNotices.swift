@@ -22,11 +22,6 @@ struct ViewerNotices: View {
                 .background(NativeScenePresentationAnchor(sceneID: sceneID))
             #endif
         }
-        #if os(macOS)
-            if let notice = record?.rawSavings, record?.asset?.key == model.displayedSource(photo)?.key {
-                Text(verbatim: notice).font(.caption).textSelection(.enabled)
-            }
-        #endif
         if record?.pastIndex == true, record?.asset?.key == model.displayedSource(photo)?.key {
             Text("変更前に原本を照合済み（現在の原本は未確認）").font(.caption)
         }

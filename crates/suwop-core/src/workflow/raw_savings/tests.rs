@@ -1,11 +1,8 @@
-use super::{
-    ALBUM, Album, Inspection, STACK, STALE, validate_submission, verify_apple, verify_stack,
-};
+use super::{ALBUM, Album, Inspection, STACK, STALE, verify_apple, verify_stack};
 use crate::domain::{
     AppleFacts, AppleVisibility, AssetKey, FileSignature, ImmichStackMembership, ImmichStackState,
     PhotoResource, Provider, ResourceRole, StoredAsset, TransferBundle, TransferFile,
 };
-use serde_json::json;
 use suwop_catalog::model::ImmichVisibility;
 
 fn jpeg() -> PhotoResource {
@@ -78,30 +75,12 @@ fn apple_facts(id: &str, resources: Vec<PhotoResource>) -> AppleFacts {
 fn inspection() -> Inspection {
     Inspection {
         source: apple_facts("old/L0/001", vec![jpeg(), raw()]),
-        replacement: None,
         jpeg: true,
         albums: vec![Album {
             id: "album/L0/001".into(),
             editable: true,
-            smart: false,
-            source: Some(3),
-            replacement: None,
-            order: "a".repeat(64),
         }],
     }
-}
-
-fn with_replacement() -> Inspection {
-    let mut input = inspection();
-    let mut resource = jpeg();
-    resource.name = "Suwop-1bf0652f-c2d2-4316-bd38-7636fca5cca0.JPG".into();
-    input.replacement = Some(apple_facts("new/L0/001", vec![resource]));
-    input.albums[0].replacement = Some(4);
-    input
-}
-
-fn check_submission(expected: &Inspection, fresh: &Inspection) -> Result<(), String> {
-    validate_submission(&json!({ "expected": expected, "fresh": fresh }).to_string())
 }
 
 #[test]
@@ -130,58 +109,19 @@ fn inspection_requires_editable_regular_albums() {
     assert_eq!(fresh.validate(), Err(ALBUM.into()));
 
     let mut fresh = expected;
-    fresh.albums[0].smart = true;
-    assert_eq!(fresh.validate(), Err(ALBUM.into()));
-}
-
-#[test]
-fn inspection_requires_distinct_replacement_with_original_metadata_and_album_position()
--> Result<(), String> {
-    let before = inspection();
-    let expected = with_replacement();
-    assert_eq!(expected.follows(&before), Ok(()));
-
-    let mut fresh = expected.clone();
-    let replacement = fresh.replacement.as_mut().ok_or("replacement missing")?;
-    replacement.asset.key.clone_from(&before.source.asset.key);
-    assert_eq!(fresh.validate(), Err(STALE.into()));
-
-    let mut fresh = expected.clone();
-    let replacement = fresh.replacement.as_mut().ok_or("replacement missing")?;
-    replacement.asset.latitude = None;
-    assert_eq!(fresh.validate(), Err(STALE.into()));
-
-    let mut fresh = expected;
-    fresh.albums[0].replacement = Some(5);
-    assert_eq!(fresh.validate(), Err(ALBUM.into()));
-    Ok(())
-}
-
-#[test]
-fn submission_rejects_metadata_album_and_replacement_races() -> Result<(), String> {
-    let expected = with_replacement();
-    assert_eq!(check_submission(&expected, &expected), Ok(()));
-
-    // Both Apple assets individually agree, but the inspected metadata is stale.
-    let mut fresh = expected.clone();
-    fresh.source.asset.is_favorite = false;
-    let replacement = fresh.replacement.as_mut().ok_or("replacement missing")?;
-    replacement.asset.is_favorite = false;
-    assert_eq!(check_submission(&expected, &fresh), Err(STALE.into()));
-
-    let mut fresh = expected.clone();
-    fresh.albums[0].order = "b".repeat(64);
-    assert_eq!(check_submission(&expected, &fresh), Err(ALBUM.into()));
-
-    let mut fresh = expected.clone();
     fresh.albums.clear();
-    assert_eq!(check_submission(&expected, &fresh), Err(ALBUM.into()));
+    assert_eq!(fresh.follows(&inspection()), Err(ALBUM.into()));
+}
 
-    let mut fresh = expected.clone();
-    let replacement = fresh.replacement.as_mut().ok_or("replacement missing")?;
-    replacement.asset.revision = "new-revision-since-inspection".into();
-    assert_eq!(check_submission(&expected, &fresh), Err(STALE.into()));
-    Ok(())
+#[test]
+fn diagnosis_rejects_metadata_drift_or_ambiguous_album_inventory() {
+    let before = inspection();
+    let mut fresh = before.clone();
+    fresh.source.asset.is_favorite = !fresh.source.asset.is_favorite;
+    assert_eq!(fresh.follows(&before), Err(STALE.into()));
+    let mut fresh = before.clone();
+    fresh.albums.push(fresh.albums[0].clone());
+    assert_eq!(fresh.validate(), Err(ALBUM.into()));
 }
 
 fn transfer_file(resource: PhotoResource) -> TransferFile {

@@ -336,7 +336,7 @@ extension PhotoViewer {
                     model.duplicatePhoto(from: source.key, to: destination, current: current)
                 }
                 #if os(macOS)
-                    RawSavingsMenu(model: model, source: source.key, record: sourceRecord)
+                    RawDiagnosisMenu(model: model, source: source.key, record: sourceRecord)
                 #endif
             }
             Button("編集をコピー", systemImage: "doc.on.doc") { copyingEdits = true }

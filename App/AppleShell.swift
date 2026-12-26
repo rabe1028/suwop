@@ -395,19 +395,16 @@ private extension AppleShell {
         _ type: AppleShellRoute.AppleJournal, data: JSONValue, context: ContentPresentationContext
     ) async throws -> JSONValue {
         switch type {
-        case .confirmRawSavings:
+        case .showRawDiagnosis:
             try context.requireCurrent()
             #if os(macOS)
-                return try confirmRawSavings(data)
-            #else
-                return .bool(false)
+                try showRawDiagnosis(data)
             #endif
-        case .appleRawReplacement:
+            return .null
+        case .appleRawInspect:
+            try context.requireCurrent()
             let source = try data["source"].decode(AssetKey.self)
-            let permit = try NativeMutationSubmission.permit(
-                context: context, owner: presentationEpoch, gate: amazonSubmission
-            )
-            return try await appleStore(scope: source.scope).rawReplacement(data, permit: permit)
+            return try appleStore(scope: source.scope).inspectRawPair(source)
         case .confirmAppleTrash: return try await .from(confirmation
                 .trashApple(data["prompt"].decode(AppleTrashPrompt.self), context: context))
         case .appleTrashApply: return try await applyAppleTrash(data, context: context)

@@ -111,9 +111,9 @@ iPhone は同期済みの識別子を使い、構成が一致した項目だけ�
 
 ## コピーと移動
 
-### Apple Photos に JPEG を残して RAW を Immich に保管（macOS）
+### RAW＋JPEG の保管状況を診断（macOS）
 
-コピー済みの RAW＋JPEG を1組ずつ確認できます。Apple Photos を表示元にしてビューアの編集メニューから「RAW を Immich に保管」を選びます。新しい JPEG の追加と元のペアの削除は別の操作です。[別端末での確認と、引き継げない情報](docs/raw-savings.md)を確認してから使用してください。
+ビューアで Apple Photos を表示元にして、編集メニューの「RAW＋JPEG の保管状況を診断」から Immich の接続先を選びます。両方のサービスから原本を読み、同じ2件だけのスタックかを照合します。写真の作成・削除は行いません。[診断の条件と iCloud 写真の制限](docs/raw-savings.md)を参照してください。
 
 ### Apple Photos からの自動コピーと RAW の補完
 

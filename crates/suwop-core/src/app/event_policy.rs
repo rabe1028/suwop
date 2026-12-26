@@ -253,7 +253,7 @@ impl Event {
             | Self::RetryOrdinaryLivePairCleanup { .. }
             | Self::OrdinaryLivePairCompleted { .. }
             | Self::SetAutoCopy { .. }
-            | Self::SaveAppleRaw { .. }
+            | Self::DiagnoseAppleRaw { .. }
             | Self::VerifyOriginals { .. }
             | Self::CopyOriginals { .. }
             | Self::CopyNext { .. }

@@ -26,7 +26,7 @@ extension ShellOperation {
         case `appleImportStaged`
         case `appleMetadataBatchVerified`
         case `appleMetadataObserve`
-        case `appleRawReplacement`
+        case `appleRawInspect`
         case `appleReversionInspect`
         case `appleRevert`
         case `appleScanClose`
@@ -51,7 +51,6 @@ extension ShellOperation {
         case `confirmImmichLivePlacement`
         case `confirmImmichVisibility`
         case `confirmPasteEdits`
-        case `confirmRawSavings`
         case `confirmReversion`
         case `confirmTrash`
         case `confirmUploadResume`
@@ -104,6 +103,7 @@ extension ShellOperation {
         case `scheduleImmichLockedMediaAcquisitionExpiry`
         case `shareFiles`
         case `sharingWorkspace`
+        case `showRawDiagnosis`
         case `stageImportFiles`
         case `wait`
         case `workspace`
@@ -113,7 +113,6 @@ extension ShellOperation {
 
     static let completionEffects: Set<String> = [
         "appleEditClose",
-        "appleRawReplacement",
         "appleScanClose",
         "appleTrashApply",
         "appleVisibilityApply",
@@ -839,16 +838,14 @@ public struct AssetReply: Codable, Sendable {
     public var asset: StoredAsset?
     public var liveCandidate: Bool
     public var pastIndex: Bool?
-    public var rawSavings: String?
     public var sharedIndex: Bool?
     public var visibilityAction: ImmichVisibilityActionHint?
-    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, pastIndex: Bool? = nil, rawSavings: String? = nil, sharedIndex: Bool? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
+    public init(appleHint: Bool? = nil, archiveAction: ImmichArchiveActionHint? = nil, asset: StoredAsset? = nil, liveCandidate: Bool, pastIndex: Bool? = nil, sharedIndex: Bool? = nil, visibilityAction: ImmichVisibilityActionHint? = nil) {
         self.appleHint = appleHint
         self.archiveAction = archiveAction
         self.asset = asset
         self.liveCandidate = liveCandidate
         self.pastIndex = pastIndex
-        self.rawSavings = rawSavings
         self.sharedIndex = sharedIndex
         self.visibilityAction = visibilityAction
     }

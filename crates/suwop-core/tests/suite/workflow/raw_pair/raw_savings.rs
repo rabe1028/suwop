@@ -1,36 +1,29 @@
 use super::*;
-use suwop_core::{
-    domain::{AppleFacts, ImmichStackMembership, ImmichStackState},
-    workflow::raw_savings::validate_submission,
-};
+use suwop_core::domain::{AppleFacts, ImmichStackMembership, ImmichStackState};
 
 const OPERATION: &str = "88888888-8888-4888-8888-888888888888";
-const JPEG_NAME: &str = "Suwop-88888888-8888-4888-8888-888888888888.jpg";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum RawFault {
     #[default]
     None,
-    LostCreate,
-    CreateNotApplied,
-    LostDelete,
-    DeleteNotApplied,
-    ReusedCloudMaster,
-    ReplacementBytes,
+    InvalidPair,
+    MetadataDrift,
+    AlbumUnavailable,
+    AlbumDrift,
     Stack,
-    AlbumOrder,
+    RemoteBytes,
 }
 
-struct RawSavings {
+struct RawDiagnosis {
     shell: Shell,
-    replacement: TransferBundle,
-    confirmed: bool,
     fault: RawFault,
-    creates: usize,
-    deletes: usize,
+    inspections: usize,
+    cleanups: usize,
+    reports: Vec<(String, u64, u64, u64, String)>,
 }
 
-impl RawSavings {
+impl RawDiagnosis {
     fn fixture() -> (TestCore, Self) {
         let (core, mut shell) = original_copy_fixture(true);
         shell.pair = Some(Pair {
@@ -39,18 +32,6 @@ impl RawSavings {
             ..Pair::default()
         });
         let original = &shell.source.assets[0];
-        let mut jpeg = original.clone();
-        jpeg.key.asset_id = "new-photo".into();
-        jpeg.revision = "replacement-revision".into();
-        jpeg.name = JPEG_NAME.into();
-        jpeg.resources.truncate(1);
-        jpeg.resources[0].name = JPEG_NAME.into();
-        let mut file = shell.source.files[0].clone();
-        file.resource = jpeg.resources[0].clone();
-        let replacement = TransferBundle {
-            assets: vec![jpeg],
-            files: vec![file],
-        };
         let remote: Vec<_> = original
             .originals()
             .zip([ID, RAW])
@@ -84,30 +65,29 @@ impl RawSavings {
             core,
             Self {
                 shell,
-                replacement,
-                confirmed: true,
                 fault: RawFault::None,
-                creates: 0,
-                deletes: 0,
+                inspections: 0,
+                cleanups: 0,
+                reports: vec![],
             },
         )
     }
 
-    fn run(&mut self, core: &TestCore, replacement: bool) -> Result<(), String> {
-        let key = if replacement {
-            self.replacement.assets[0].key.clone()
-        } else {
-            self.shell.source.assets[0].key.clone()
-        };
-        let mut effects = core.process_event(Event::SaveAppleRaw {
+    fn source(&self) -> AssetKey {
+        self.shell.source.assets[0].key.clone()
+    }
+
+    fn run(&mut self, core: &TestCore, key: AssetKey) -> Result<(), String> {
+        let seq = core.catalog.seq();
+        let inspections = self.inspections;
+        let mut effects = core.process_event(Event::DiagnoseAppleRaw {
             keys: vec![key],
             destination: target(),
-            intent: TransferIntent::Move,
             id: OPERATION.into(),
         });
         while let Some(effect) = effects.pop() {
             let Effect::Io(mut request) = effect;
-            let response = match self.handle(core, request.operation.clone()) {
+            let response = match self.handle(request.operation.clone(), inspections) {
                 Ok(value) => ShellResponse {
                     value: Some(value),
                     error: None,
@@ -123,304 +103,178 @@ impl RawSavings {
             );
         }
         assert!(!core.view().busy);
+        assert_eq!(core.catalog.seq(), seq, "diagnosis changed the catalog");
         Ok(())
     }
 
     fn handle(
         &mut self,
-        core: &TestCore,
         operation: ShellOperation,
+        prior_inspections: usize,
     ) -> Result<Value, ShellFailure> {
         match operation {
-            ShellOperation::ConfirmRawSavings {
-                action, jpeg_name, ..
-            } => {
-                assert_eq!(jpeg_name, JPEG_NAME);
-                assert!(matches!(
-                    action.as_str(),
-                    "prepare" | "created" | "confirm" | "archived"
-                ));
-                Ok(json!(self.confirmed))
-            }
-            ShellOperation::AppleExport { keys, .. }
-                if keys == [self.replacement.assets[0].key.clone()] =>
-            {
-                let mut bundle = self.replacement.clone();
-                if self.fault == RawFault::ReplacementBytes {
-                    bundle.files[0].signature.sha256 = "b".repeat(64);
+            ShellOperation::AppleRawInspect { source } => {
+                assert_eq!(source, self.source());
+                self.inspections += 1;
+                let after = self.inspections > prior_inspections + 1;
+                let mut asset = self.shell.source.assets[0].clone();
+                if after && self.fault == RawFault::MetadataDrift {
+                    asset.is_favorite = !asset.is_favorite;
                 }
-                Ok(json!(bundle))
-            }
-            ShellOperation::AppleRawReplacement {
-                action,
-                source,
-                replacement,
-                expected,
-                file,
-                jpeg_name,
-            } => {
-                assert_eq!(source, self.shell.source.assets[0].key);
-                let source = self.shell.source.assets[0].clone();
-                let replacement = replacement.map(|key| {
-                    let mut asset = self.replacement.assets[0].clone();
-                    if self.fault == RawFault::ReusedCloudMaster {
-                        asset.resources.clone_from(&source.resources);
-                    }
-                    assert_eq!(key, asset.key);
-                    facts(asset)
-                });
-                let fresh = json!({
-                    "source": facts(source),
-                    "replacement": replacement,
+                if self.fault == RawFault::InvalidPair {
+                    asset.resources.truncate(1);
+                }
+                let facts = AppleFacts {
+                    asset,
+                    full_access: true,
+                    can_delete: true,
+                    burst: false,
+                    shared: false,
+                    live: false,
+                };
+                let id = if after && self.fault == RawFault::AlbumDrift {
+                    "other-album"
+                } else {
+                    "album"
+                };
+                Ok(json!({
+                    "source": facts,
                     "jpeg": true,
-                    "albums": [{
-                        "id": "album",
-                        "editable": true,
-                        "smart": false,
-                        "source": 3,
-                        "replacement": replacement.as_ref().map(|_| 4),
-                        "order": if self.fault == RawFault::AlbumOrder { "b".repeat(64) } else { "a".repeat(64) },
-                    }]
-                });
-                if action == "inspect" {
-                    assert!(expected.is_none() && file.is_none());
-                    return Ok(fresh);
-                }
-                assert_eq!(jpeg_name, JPEG_NAME);
-                validate_submission(&json!({"expected":expected,"fresh":fresh}).to_string())?;
-                match action.as_str() {
-                    "create" => {
-                        assert_eq!(
-                            phase(core, &self.shell.source.assets[0].key)?,
-                            Some("Creating".into())
-                        );
-                        assert!(replacement.is_none());
-                        self.create_replacement(core, file.ok_or("create needs a JPEG")?.as_ref())
-                    }
-                    "delete" => {
-                        assert_eq!(
-                            phase(core, &self.shell.source.assets[0].key)?,
-                            Some("Deleting".into())
-                        );
-                        assert!(replacement.is_some() && file.is_none());
-                        self.deletes += 1;
-                        if self.fault == RawFault::LostDelete {
-                            return Err("lost delete callback".into());
-                        }
-                        if self.fault == RawFault::DeleteNotApplied {
-                            return Ok(json!({"notApplied":"PhotoKit did not commit the change"}));
-                        }
-                        Ok(json!(true))
-                    }
-                    _ => unreachable!("unexpected PhotoKit action {action}"),
-                }
+                    "albums": [{"id": id, "editable": self.fault != RawFault::AlbumUnavailable}],
+                }))
+            }
+            ShellOperation::ShowRawDiagnosis {
+                name,
+                raw_bytes,
+                jpeg_bytes,
+                albums,
+                destination,
+            } => {
+                assert_eq!(self.inspections, prior_inspections + 2);
+                self.reports
+                    .push((name, raw_bytes, jpeg_bytes, albums, destination));
+                Ok(Value::Null)
             }
             ShellOperation::Http(ref request) => {
-                assert_eq!(request.method, "GET", "Immich must stay read-only");
+                assert_eq!(request.method, "GET", "Immich write during diagnosis");
                 self.shell.handle(operation)
             }
+            ShellOperation::Cleanup { ref path } => {
+                assert_eq!(path, "/tmp/test-workspace");
+                self.cleanups += 1;
+                self.shell.handle(operation)
+            }
+            ShellOperation::HashFile { .. }
+                if self.fault == RawFault::RemoteBytes
+                    && self.shell.pair.as_ref().is_some_and(|pair| pair.raw) =>
+            {
+                let mut signature = self.shell.source.files[1].signature.clone();
+                signature.sha256 = "b".repeat(64);
+                Ok(json!(HashResult {
+                    sha1: "2".repeat(40),
+                    signature,
+                }))
+            }
             ShellOperation::Workspace { .. }
-            | ShellOperation::Cleanup { .. }
             | ShellOperation::AppleExport { .. }
             | ShellOperation::HashFile { .. } => self.shell.handle(operation),
-            other => unreachable!("unexpected effect in RAW savings: {other:?}"),
+            other => unreachable!("unexpected effect during read-only RAW diagnosis: {other:?}"),
         }
     }
-
-    fn create_replacement(
-        &mut self,
-        core: &TestCore,
-        file: &TransferFile,
-    ) -> Result<Value, ShellFailure> {
-        assert_eq!(file.resource.role, ResourceRole::Image);
-        assert_eq!(file.signature, self.shell.source.files[0].signature);
-        self.creates += 1;
-        if self.fault == RawFault::LostCreate {
-            return Err("lost create callback".into());
-        }
-        if self.fault == RawFault::CreateNotApplied {
-            return Ok(json!({"notApplied":"No photo added"}));
-        }
-        let apple = &self.replacement.assets;
-        core.catalog
-            .write(|tx| {
-                let scope = tx.scope(Provider::Apple, "apple")?;
-                tx.upsert_assets(scope, apple, suwop_catalog::Upsert::Verified)
-            })
-            .map_err(|error| error.to_string())?;
-        Ok(json!(self.replacement.assets[0].key))
-    }
-}
-
-fn facts(asset: StoredAsset) -> AppleFacts {
-    AppleFacts {
-        asset,
-        full_access: true,
-        can_delete: true,
-        burst: false,
-        shared: false,
-        live: false,
-    }
-}
-
-fn phase(core: &TestCore, source: &AssetKey) -> Result<Option<String>, String> {
-    core.catalog
-        .read(|tx| {
-            tx.kv::<Value>(&format!("raw.move.{}", source.id()))
-                .map(|row| row.and_then(|r| r.value["phase"].as_str().map(str::to_owned)))
-        })
-        .map_err(|error| error.to_string())
 }
 
 #[test]
-fn cancel_create_then_cancel_finish_and_resume_with_replacement() -> Result<(), String> {
-    let (core, mut native) = RawSavings::fixture();
-    let source = native.shell.source.assets[0].key.clone();
-    native.confirmed = false;
-    native.run(&core, false)?;
-    assert_eq!(core.view().error, None);
-    assert_eq!(phase(&core, &source)?, None);
-    assert_eq!((native.creates, native.deletes), (0, 0));
+fn diagnoses_verified_pair_and_repeats_the_reads_without_mutation() -> Result<(), String> {
+    let (core, mut native) = RawDiagnosis::fixture();
+    let report = ("test.jpg".into(), 12, 12, 1, "https://test/api".into());
+    let source = native.source();
 
-    native.confirmed = true;
-    native.run(&core, false)?;
+    native.run(&core, source.clone())?;
     assert_eq!(core.view().error, None);
-    assert_eq!(phase(&core, &source)?, Some("Created".into()));
-    assert_eq!((native.creates, native.deletes), (1, 0));
+    assert_eq!(native.reports, std::slice::from_ref(&report));
+    assert_eq!((native.inspections, native.cleanups), (2, 1));
+    let reads = native.shell.http_requests;
+    assert!(reads > 0);
+    assert_eq!(native.shell.pair.as_ref().ok_or("pair")?.downloads, 2);
 
-    native.confirmed = false;
-    native.run(&core, true)?;
+    native.run(&core, source)?;
     assert_eq!(core.view().error, None);
-    assert_eq!(phase(&core, &source)?, Some("Created".into()));
-    assert_eq!((native.creates, native.deletes), (1, 0));
-
-    native.confirmed = true;
-    native.run(&core, true)?;
-    assert_eq!(core.view().error, None);
-    assert_eq!(phase(&core, &source)?, Some("Archived".into()));
-    native.run(&core, true)?;
-    assert_eq!(core.view().error, None);
-    assert_eq!((native.creates, native.deletes), (1, 1));
+    assert_eq!(native.reports, [report.clone(), report]);
+    assert_eq!((native.inspections, native.cleanups), (4, 2));
+    assert_eq!(native.shell.http_requests, reads * 2);
+    assert_eq!(native.shell.pair.as_ref().ok_or("pair")?.downloads, 4);
     Ok(())
 }
 
 #[test]
-fn a_definite_rejection_needs_new_consent_and_copy_never_authorizes_creation() -> Result<(), String>
-{
-    let (core, mut native) = RawSavings::fixture();
-    let source = native.shell.source.assets[0].key.clone();
-    let effects = core.process_event(Event::SaveAppleRaw {
-        keys: vec![source.clone()],
-        destination: target(),
-        intent: TransferIntent::Copy,
-        id: OPERATION.into(),
-    });
-    assert!(effects.is_empty());
-    assert!(core.view().error.is_some());
-    assert!(phase(&core, &source)?.is_none());
-    native.fault = RawFault::CreateNotApplied;
-    native.run(&core, false)?;
-    assert!(core.view().error.is_some());
-    assert_eq!(phase(&core, &source)?.as_deref(), Some("NotCreated"));
-    native.fault = RawFault::None;
-    native.confirmed = false;
-    native.run(&core, false)?;
-    assert_eq!(native.creates, 1);
-    native.confirmed = true;
-    native.run(&core, false)?;
-    assert_eq!(phase(&core, &source)?.as_deref(), Some("Created"));
-    assert_eq!((native.creates, native.deletes), (2, 0));
-    Ok(())
-}
-
-#[test]
-fn a_new_local_id_that_reuses_the_pair_is_never_a_jpeg_replacement() -> Result<(), String> {
-    let (core, mut native) = RawSavings::fixture();
-    native.fault = RawFault::ReusedCloudMaster;
-    native.run(&core, false)?;
-    assert!(core.view().error.is_some_and(|e| e.contains("JPEG 単体")));
-    native.run(&core, true)?;
-    assert!(core.view().error.is_some_and(|e| e.contains("JPEG 単体")));
-    assert_eq!((native.creates, native.deletes), (1, 0));
-    Ok(())
-}
-
-#[test]
-fn a_lost_native_reply_never_reissues_create_or_delete() -> Result<(), String> {
-    for lose in [RawFault::LostCreate, RawFault::LostDelete] {
-        let (core, mut native) = RawSavings::fixture();
-        let source = native.shell.source.assets[0].key.clone();
-        let deleting = lose == RawFault::LostDelete;
-        if deleting {
-            native.run(&core, false)?;
-            assert_eq!(core.view().error, None);
-        }
-        native.fault = lose;
-        native.run(&core, deleting)?;
-        assert!(core.view().error.is_some(), "{lose:?}");
-        let uncertain = if deleting { "Deleting" } else { "Creating" };
-        assert_eq!(phase(&core, &source)?.as_deref(), Some(uncertain));
-        assert_eq!((native.creates, native.deletes), (1, usize::from(deleting)));
-
-        native.fault = RawFault::None;
-        native.run(&core, false)?;
-        assert!(core.view().error.is_some(), "{lose:?}");
-        if deleting {
-            native.run(&core, true)?;
-            assert!(core.view().error.is_some(), "{lose:?}");
-        }
-        assert_eq!(phase(&core, &source)?.as_deref(), Some(uncertain));
-        assert_eq!((native.creates, native.deletes), (1, usize::from(deleting)));
-    }
-    Ok(())
-}
-
-#[test]
-fn confirmed_no_write_restores_created_for_a_new_manual_confirmation() -> Result<(), String> {
-    let (core, mut native) = RawSavings::fixture();
-    let source = native.shell.source.assets[0].key.clone();
-    native.run(&core, false)?;
-    assert_eq!(core.view().error, None);
-
-    native.fault = RawFault::DeleteNotApplied;
-    native.run(&core, true)?;
-    assert!(core.view().error.is_some());
-    assert_eq!(phase(&core, &source)?, Some("Created".into()));
-    assert_eq!((native.creates, native.deletes), (1, 1));
-
-    native.fault = RawFault::None;
-    native.confirmed = false;
-    native.run(&core, true)?;
-    assert_eq!(core.view().error, None);
-    assert_eq!((native.creates, native.deletes), (1, 1));
-
-    native.confirmed = true;
-    native.run(&core, true)?;
-    assert_eq!(core.view().error, None);
-    assert_eq!(phase(&core, &source)?, Some("Archived".into()));
-    assert_eq!((native.creates, native.deletes), (1, 2));
-    Ok(())
-}
-
-#[test]
-fn finish_refuses_stack_content_or_album_drift_before_deletion() -> Result<(), String> {
-    for drift in [
+fn withholds_report_when_source_or_archive_proof_fails() -> Result<(), String> {
+    for fault in [
+        RawFault::InvalidPair,
+        RawFault::MetadataDrift,
+        RawFault::AlbumUnavailable,
+        RawFault::AlbumDrift,
         RawFault::Stack,
-        RawFault::ReplacementBytes,
-        RawFault::AlbumOrder,
+        RawFault::RemoteBytes,
     ] {
-        let (core, mut native) = RawSavings::fixture();
-        let source = native.shell.source.assets[0].key.clone();
-        native.run(&core, false)?;
-        assert_eq!(core.view().error, None);
-        native.fault = drift;
-        if drift == RawFault::Stack {
+        let (core, mut native) = RawDiagnosis::fixture();
+        native.fault = fault;
+        if fault == RawFault::Stack {
             native.shell.pair.as_mut().ok_or("pair")?.stacked = false;
         }
-        native.run(&core, true)?;
-        assert!(core.view().error.is_some(), "{drift:?}");
-        assert_eq!(phase(&core, &source)?, Some("Created".into()));
-        assert_eq!((native.creates, native.deletes), (1, 0), "{drift:?}");
+        native.run(&core, native.source())?;
+        assert!(core.view().error.is_some(), "{fault:?}");
+        assert!(native.reports.is_empty(), "{fault:?}");
+        if matches!(fault, RawFault::InvalidPair | RawFault::AlbumUnavailable) {
+            assert_eq!((native.inspections, native.cleanups), (1, 0), "{fault:?}");
+            assert_eq!(native.shell.http_requests, 0);
+        } else {
+            assert_eq!(native.cleanups, 1, "{fault:?}");
+        }
+        if matches!(fault, RawFault::MetadataDrift | RawFault::AlbumDrift) {
+            assert_eq!(native.inspections, 2, "{fault:?}");
+            assert_eq!(native.shell.pair.as_ref().ok_or("pair")?.downloads, 2);
+        }
     }
     Ok(())
+}
+
+#[test]
+fn rejects_an_unknown_source_before_inspection() -> Result<(), String> {
+    let (core, mut native) = RawDiagnosis::fixture();
+    let mut source = native.source();
+    source.asset_id = "missing-photo".into();
+    native.run(&core, source)?;
+    assert!(core.view().error.is_some());
+    assert_eq!(native.reports, []);
+    assert_eq!(native.inspections, 0);
+    assert_eq!(native.shell.http_requests, 0);
+    Ok(())
+}
+
+#[test]
+fn retired_raw_mutation_commands_are_rejected_at_the_serialized_boundary() {
+    let (_, native) = RawDiagnosis::fixture();
+    let event = serde_json::from_value::<Event>(json!({
+        "type": "saveAppleRaw",
+        "keys": [native.source()],
+        "destination": target(),
+        "id": OPERATION,
+        "intent": TransferIntent::Move,
+    }));
+    assert!(event.is_err_and(|error| error.to_string().contains("unknown variant")));
+
+    for action in ["inspect", "create", "delete"] {
+        let operation = serde_json::from_value::<ShellOperation>(json!({
+            "type": "appleRawReplacement",
+            "data": {
+                "action": action,
+                "source": native.source(),
+                "replacement": null,
+                "expected": null,
+                "file": null,
+                "jpegName": "Suwop-old.jpg",
+            },
+        }));
+        assert!(operation.is_err_and(|error| error.to_string().contains("unknown variant")));
+    }
 }

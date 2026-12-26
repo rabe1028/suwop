@@ -35,8 +35,6 @@ pub struct AssetRecord {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AssetReply {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw_savings: Option<String>,
     pub asset: Option<StoredAsset>,
     pub visibility_action: Option<crate::immich_visibility::ImmichVisibilityActionHint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,7 +189,6 @@ impl AssetRecord {
             None
         };
         Ok(AssetReply {
-            raw_savings: crate::workflow::raw_savings::notice(tx, asset.as_ref())?,
             asset,
             visibility_action,
             apple_hint,

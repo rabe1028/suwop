@@ -1,189 +1,103 @@
-// One Apple RAW+JPEG replacement. Readback facts compare against the durable
-// operation record. Any one fact may fail per execution, including after approval.
-// Immich is read-only. The model represents operator attestation as input;
-// it cannot check iCloud sync or whether the operator saw the stated filename.
-// Native bytes, provider behavior and races after final readback are outside
-// the model.
+// Read-only Apple RAW+JPEG preflight. A diagnostic report describes one
+// fresh comparison of visible source resources and an exact Immich stack.
+// Reattachment is environmental: the preflight never writes to either library
+// or creates a receipt. PhotoKit and Immich I/O are abstracted as read facts.
 module apple_raw_replacement {
   type State = {
-    intent: str,
-    phase: str,
-    permit: str,
-    pending: str,
-    createdId: int,
-    candidateId: int,
-    attestedFilename: str,
-    attestationLocation: str,
-    readback: Set[str],
-    approved: bool,
-    sourcePresent: bool,
-    createRequests: int,
-    deleteRequests: int,
-    createWasRecorded: bool,
-    deleteWasRecorded: bool,
-    deletionReadback: Set[str]
+    available: Set[str],
+    observation: Set[str],
+    isFresh: bool,
+    attempts: int,
+    reattached: bool,
+    firstReadMissingRAW: bool,
+    everReported: bool,
+    report: bool,
+    reportedFacts: Set[str],
+    reportedFresh: bool,
+    writeRequests: Set[str]
   }
   var s: State
-  val noId = -1
-  val sourceId = 0
-  val newId = 1
-  val sourceFilename = "source.jpg"
-  val replacementFilename = "unique-replacement.jpg"
-  val unrelatedFilename = "unrelated.jpg"
 
-  val requiredReadback = Set(
-    "Apple source JPEG SHA-256", "Apple source RAW SHA-256",
-    "Apple replacement is JPEG-only", "Apple replacement JPEG SHA-256",
-    "Apple replacement metadata", "Apple replacement albums",
-    "Immich JPEG visible and accessible", "Immich RAW visible and accessible",
-    "Immich JPEG SHA-256", "Immich RAW SHA-256",
-    "Immich exact two-member stack", "Immich stable member IDs and roles"
+  val requiredFacts = Set(
+    "Apple source visible", "Apple source resource pair complete",
+    "Apple source album membership complete",
+    "Immich exact two-member stack with stable IDs and roles",
+    "Immich members visible and accessible", "JPEG hashes match", "RAW hashes match"
   )
+  val sourceWithoutRAW = requiredFacts.exclude(Set("Apple source resource pair complete"))
+  val writes = Set("Create", "Replace", "Delete", "PersistReceipt")
 
   action init = {
-    nondet intent = Set("Move", "Copy", "Legacy").oneOf()
+    nondet available = Set(requiredFacts, sourceWithoutRAW).oneOf()
     s' = {
-      intent: intent, phase: "Idle", permit: "None", pending: "None",
-      createdId: noId, candidateId: noId, attestedFilename: "", attestationLocation: "None",
-      readback: requiredReadback, approved: false, sourcePresent: true,
-      createRequests: 0, deleteRequests: 0,
-      createWasRecorded: true, deleteWasRecorded: true, deletionReadback: Set()
+      available: available, observation: Set(), isFresh: false, attempts: 0,
+      reattached: false, firstReadMissingRAW: false, everReported: false,
+      report: false, reportedFacts: Set(), reportedFresh: false,
+      writeRequests: Set()
     }
   }
 
-  // Saving the pre-mutation record grants a volatile, single-use permit.
-  action persistCreation = all {
-    s.phase == "Idle", s.intent == "Move",
-    s' = { ...s, phase: "Creating", permit: "Create" }
-  }
-
-  action submitCreation(allowRetry: bool): bool = all {
-    s.pending == "None",
-    (s.phase == "Creating" and s.permit == "Create") or
-      (allowRetry and s.phase == "CreationUncertain" and s.createRequests == 1),
-    s' = { ...s, permit: "None", pending: "Create",
-      createRequests: s.createRequests + 1,
-      createWasRecorded: s.createWasRecorded and s.phase == "Creating" }
-  }
-
-  // Applied effects can outlive the process. The durable record gets a
-  // candidate ID only when the creation result is known and saved.
-  action finishCreation = {
-    nondet id = Set(noId, sourceId, newId).oneOf()
-    nondet recorded = Set(false, true).oneOf()
-    val known = s.phase == "Creating" and recorded and id != noId
+  // Model loss of each required fact independently. Removing either digest
+  // fact includes original bytes changing after a successful comparison.
+  action invalidateFacts = {
+    nondet fact = s.available.oneOf()
     all {
-      s.pending == "Create",
-      s' = { ...s, pending: "None", createdId: id,
-        candidateId: if (known) id else noId,
-        phase: if (known) "Created" else "CreationUncertain" }
+      s.available == requiredFacts,
+      s' = { ...s, available: s.available.exclude(Set(fact)), isFresh: false }
     }
   }
 
-  val knownReplacement = s.candidateId != noId and s.candidateId != sourceId and
-    s.candidateId == s.createdId
-  // The distinct candidate ID and unique filename refer to the same JPEG.
-  val cloudConfirmed = s.candidateId == newId and
-    s.attestedFilename == replacementFilename and
-    Set("OtherDevice", "iCloud.com").contains(s.attestationLocation)
-
-  action attestICloud = {
-    nondet location = Set("SameDevice", "OtherDevice", "iCloud.com").oneOf()
-    nondet filename = Set(sourceFilename, replacementFilename, unrelatedFilename).oneOf()
-    all {
-      s.phase == "Created",
-      s' = { ...s, attestedFilename: filename, attestationLocation: location }
-    }
+  // An initially incomplete iCloud pair may become readable after a pause
+  // or a failed preflight. Its appearance does not refresh an earlier read.
+  action reattach = all {
+    s.available == sourceWithoutRAW,
+    s' = { ...s, available: requiredFacts, isFresh: false, reattached: true }
   }
 
-  action invalidateReadback = {
-    nondet missing = requiredReadback.oneOf()
-    all {
-      Set("Created", "Approved", "Deleting").contains(s.phase),
-      s.readback == requiredReadback,
-      s' = { ...s, readback: s.readback.exclude(Set(missing)) }
-    }
+  action readEvidence = s' = { ...s, observation: s.available, isFresh: true }
+
+  action diagnose(requireFresh: bool, requireComplete: bool): bool = {
+    val report = (s.isFresh or not(requireFresh)) and
+      (s.observation == requiredFacts or not(requireComplete))
+    s' = { ...s, attempts: if (s.attempts < 2) s.attempts + 1 else s.attempts,
+      firstReadMissingRAW: s.firstReadMissingRAW or
+        (s.attempts == 0 and s.isFresh and s.observation == sourceWithoutRAW and not(report)),
+      report: report, everReported: s.everReported or report, reportedFacts: s.observation, reportedFresh: s.isFresh,
+      isFresh: false }
   }
 
-  action approveDeletion = all {
-    s.phase == "Created", s.intent == "Move", s.sourcePresent,
-    knownReplacement, cloudConfirmed, s.readback == requiredReadback,
-    s' = { ...s, phase: "Approved", approved: true }
-  }
-
-  action persistDeletion = all {
-    s.phase == "Approved",
-    s' = { ...s, phase: "Deleting", permit: "Delete" }
-  }
-
-  // Treat the final source/destination readback and dispatch as one step.
-  action submitDeletion(requireFreshReadback: bool, allowRetry: bool): bool = all {
-    s.sourcePresent, s.pending == "None",
-    (s.phase == "Deleting" and s.permit == "Delete") or
-      (allowRetry and s.phase == "DeletionUncertain" and s.deleteRequests == 1),
-    not(requireFreshReadback) or s.readback == requiredReadback,
-    s' = { ...s, permit: "None", pending: "Delete",
-      deleteRequests: s.deleteRequests + 1, deletionReadback: s.readback,
-      deleteWasRecorded: s.deleteWasRecorded and s.phase == "Deleting" }
-  }
-
-  action finishDeletion = {
-    nondet applied = Set(false, true).oneOf()
-    nondet recorded = Set(false, true).oneOf()
-    all {
-      s.pending == "Delete",
-      s' = { ...s, pending: "None", sourcePresent: s.sourcePresent and not(applied),
-        phase: if (s.phase == "Deleting" and applied and recorded) "Replaced"
-          else "DeletionUncertain" }
-    }
-  }
-
-  // Crash and restart discard volatile authority. A pending native call may
-  // still finish, but neither an unspent permit nor a lost result is retried.
-  action crash = any {
-    all {
-      s.phase == "Creating",
-      s' = { ...s, phase: "CreationUncertain", permit: "None" }
-    },
-    all {
-      s.phase == "Deleting",
-      s' = { ...s, phase: "DeletionUncertain", permit: "None" }
-    },
-    // Recovered approval must be obtained again before recording deletion.
-    all {
-      s.phase == "Approved",
-      s' = { ...s, phase: "Created", approved: false }
-    }
-  }
-
+  // Legacy entry points and repeat calls may occur after a successful
+  // diagnosis. They provide no authorization and leave the libraries alone.
+  action callLegacy = s' = { ...s, report: false, isFresh: false }
   action step = any {
-    persistCreation, submitCreation(false), finishCreation, attestICloud,
-    invalidateReadback, approveDeletion, persistDeletion, submitDeletion(true, false),
-    finishDeletion, crash, s' = s
+    invalidateFacts, reattach, readEvidence, diagnose(true, true), callLegacy, s' = s
   }
 
-  val durableBeforeMutations = s.createWasRecorded and s.deleteWasRecorded
-  val noCreationRetry = s.createRequests <= 1
-  val noDeletionRetry = s.deleteRequests <= 1
-  val freshReadbackBeforeDeletion =
-    s.deleteRequests == 0 or s.deletionReadback == requiredReadback
-  val explicitMoveBeforeMutation = s.createRequests == 0 or s.intent == "Move"
-  val verifiedAndApprovedBeforeDeletion = s.deleteRequests == 0 or all {
-    s.intent == "Move", s.approved, knownReplacement, cloudConfirmed
-  }
-  val deletionMatchesOutcome = all {
-    not(s.sourcePresent) implies s.deleteRequests > 0,
-    (s.phase == "Replaced") implies not(s.sourcePresent)
-  }
-  val safety = all {
-    durableBeforeMutations, noCreationRetry, noDeletionRetry,
-    freshReadbackBeforeDeletion, explicitMoveBeforeMutation,
-    verifiedAndApprovedBeforeDeletion, deletionMatchesOutcome
+  val noWrites = s.writeRequests == Set()
+  val freshReport = s.report implies s.reportedFresh
+  val completeReport = s.report implies s.reportedFacts == requiredFacts
+  val safety = all { noWrites, freshReport, completeReport }
+
+  action unsafeStaleEvidenceStep = any { step, diagnose(false, true) }
+  action unsafeIncompleteEvidenceStep = any { step, diagnose(true, false) }
+  action unsafeLegacyWriteStep = any {
+    step, {
+      nondet request = writes.oneOf()
+      all {
+        s.report, s.attempts == 2,
+        s' = { ...s, writeRequests: s.writeRequests.union(Set(request)) }
+      }
+    }
   }
 
-  action unsafeStaleReadbackStep = any { step, submitDeletion(false, false) }
-  action unsafeRetryStep = any { step, submitCreation(true), submitDeletion(true, true) }
+  // A failed first attempt followed by reattachment and new evidence can
+  // reach a successful second diagnostic report.
+  val neverDiagnosedAfterReattachment =
+    not(s.report and s.firstReadMissingRAW and s.reattached and s.attempts == 2)
 
-  // The safe step must reach a recorded replacement with the old pair removed.
-  val neverReplaced = s.phase != "Replaced"
+  val neverRejectedAfterBytesChange = not(all {
+    s.attempts == 2, s.everReported, s.reportedFresh, not(s.report),
+    not(s.reportedFacts.contains("RAW hashes match")),
+    s.reportedFacts.union(Set("RAW hashes match")) == requiredFacts
+  })
 }

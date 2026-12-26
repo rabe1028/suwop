@@ -182,4 +182,4 @@ timeline と archive を分けて検索します。3.2 以降の 3.x では従�
 
 Mac の任意の計測については[ローカル診断](local-observability.md)を参照してください。
 
-macOS で Immich に保管した RAW の分だけ Apple Photos の容量を減らす手順と制限は、[Apple Photos に JPEG だけを残す](raw-savings.md)を参照してください。
+macOS の [RAW＋JPEG 診断](raw-savings.md)は、両サービスの原本と Apple の通常アルバムの所属を再確認する読み取り専用の処理です。結果から削除許可や移動記録を作成する経路はありません。
