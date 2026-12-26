@@ -198,6 +198,7 @@ function option(value, label) {
   return node;
 }
 function openContext(next) {
+  const moved = next !== context;
   context = next;
   selected = null;
   byId("detail").hidden = true;
@@ -238,6 +239,7 @@ function openContext(next) {
   }
   graph();
   byId("scroll").scrollTo(0, 0);
+  if (moved) byId("title").scrollIntoView({ block: "nearest" });
 }
 function classification(c) {
   if (!c) return "No snapshot";
