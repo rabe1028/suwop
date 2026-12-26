@@ -72,7 +72,10 @@ states:
         - {role: button, id: closeImmichArchive}
         - {role: staticText, label: 表示先を変更しました。}
         - {role: staticText, label: アーカイブ → タイムライン}
-    expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]
+    expect:
+      - {role: staticText, label: "最後に確認した表示先: タイムライン"}
+      - {role: staticText, label: 記録 00000001}
+      - {role: staticText, label: 記録 00000002}
     forbid:
       - {role: secureTextField, id: immichLockedPIN}
       - {role: secureTextField, id: immichLockedPassword}

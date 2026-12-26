@@ -85,7 +85,7 @@ extension LibraryModel {
     func applySelection(_ type: String, _ parameters: [String: JSONValue] = [:]) {
         var action = parameters
         action["type"] = .string(type)
-        let id = UUID().uuidString
+        let id = makeOperationID()
         action["id"] = .string(id)
         let event: [String: JSONValue] = ["type": .string("applySelection"), "action": .object(action)]
         if type == "hideApple" {

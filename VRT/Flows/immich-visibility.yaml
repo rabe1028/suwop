@@ -72,6 +72,9 @@ states:
       all:
         - {role: staticText, label: "最後に確認した表示先: タイムライン"}
         - {role: staticText, label: ロック → タイムライン}
+    expect:
+      - {role: staticText, label: 記録 00000001}
+      - {role: staticText, label: 記録 00000002}
   gallery-timeline:
     title: Gallery after the timeline change
     only: {language: en, text_size: L}
