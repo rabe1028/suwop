@@ -49,7 +49,8 @@ fn request(review: &Review, state: &StateReview) -> io::Result<CaptionRequest> {
 }
 
 pub(super) fn has_changed_pair(state: &StateReview) -> bool {
-    state.difference.status == Status::Changed && state.difference.changed > 0
+    let d = &state.difference;
+    d.status == Status::Changed && d.paired && d.changed > 0
 }
 
 pub fn caption_changed(

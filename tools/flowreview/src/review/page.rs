@@ -1,7 +1,7 @@
 use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
 use super::regions::{ChangedArea, changed_area};
-use super::repeats::{Screen, repeats};
+use super::repeats::{Pixels, Screen, repeats};
 use super::run::Capture;
 use super::thumbnail::{self, Compression};
 use super::{Difference, Review, Run, Status};
@@ -61,16 +61,34 @@ fn changed_areas(review: &Review) -> BTreeMap<usize, ChangedArea> {
     areas
 }
 
+fn pixels(
+    review: &Review,
+    areas: &BTreeMap<usize, ChangedArea>,
+    difference: &Difference,
+) -> Pixels {
+    let digest = |run: &Run, index: Option<usize>| {
+        let capture = run.checks[index?].capture.as_ref()?;
+        Some(capture.digest.clone())
+    };
+    match difference.head.and_then(|i| areas.get(&i)) {
+        Some(area) if area.pixels != 0 => Pixels::Outlined {
+            regions: area.regions.len(),
+        },
+        Some(_) => Pixels::Match,
+        None if digest(&review.base, difference.base) == digest(&review.head, difference.head) => {
+            Pixels::Match
+        }
+        None => Pixels::Incomparable,
+    }
+}
+
 fn to_review<'a>(review: &'a Review, areas: &BTreeMap<usize, ChangedArea>) -> Vec<Screen<'a>> {
     let mut shown = BTreeSet::new();
     let mut screens = Vec::new();
     let screen = |key, difference: &'a Difference| Screen {
         key,
         difference,
-        visible: difference
-            .head
-            .and_then(|i| areas.get(&i))
-            .is_some_and(|area| area.pixels != 0),
+        pixels: pixels(review, areas, difference),
     };
     for (i, state) in review.states.iter().enumerate() {
         if differs(&state.difference) {

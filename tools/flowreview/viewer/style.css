@@ -286,7 +286,7 @@ select {
 .repeat .shot {
   margin: auto;
 }
-.repeat > span:last-child {
+.repeat > span:not(.shot) {
   display: block;
   overflow: hidden;
   margin-top: 5px;
@@ -530,6 +530,7 @@ svg {
 .large .detail-body {
   grid-template-columns: minmax(0, 1fr);
 }
+#title:focus,
 #detail:focus {
   outline: none;
 }

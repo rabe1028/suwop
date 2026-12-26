@@ -2176,10 +2176,35 @@ fn a_position_that_one_side_never_reached_represents_a_state_over_a_tree_only_ch
     assert_eq!(difference["changed"], 1);
     assert_eq!(difference["base"], 4);
     assert_eq!(difference["paired"], false);
+    assert_eq!(difference["changes"][0]["after"], "After");
+}
+
+#[test]
+fn a_state_shown_by_a_one_sided_position_gets_no_caption() {
+    let f = two_opens();
+    let photo = arrival("photo");
+    for (side, label, second) in [
+        ("base", "Before", photo.clone()),
+        ("head", "After", not_run()),
+    ] {
+        trace(&f, &f.file(side), label, &two_open_paths(&photo, &second));
+        fs::write(f.file(side).join("photo.png"), rgb((1, 1), &[1, 2, 3])).unwrap();
+    }
+    let sides = [".", "--base", "base", "--head", "head"];
+    let caption = ["--agent", "sh missing-agent.sh", "--cache", "cache"];
+    cli(&f, &[&["caption"][..], &sides, &caption].concat());
+    let review = ["--out", "out", "--captions", "cache"];
+    cli(&f, &[&["review"][..], &sides, &review].concat());
+    assert_eq!(page_data(&f)["captions"], json!({}));
 }
 
 fn repeats(home: [(Value, u8); 2], photo: [(Value, u8); 2]) -> Value {
     let f = photo_traces();
+    write_screens(&f, home, photo);
+    repeats_of(&f)
+}
+
+fn write_screens(f: &Flows, home: [(Value, u8); 2], photo: [(Value, u8); 2]) {
     for (id, sides) in [("home", home), ("photo", photo)] {
         for (side, (root, sample)) in ["base", "head"].into_iter().zip(sides) {
             let dir = f.file(side);
@@ -2188,15 +2213,30 @@ fn repeats(home: [(Value, u8); 2], photo: [(Value, u8); 2]) -> Value {
             fs::write(dir.join(format!("{id}.json")), tree).unwrap();
         }
     }
-    cli(&f, REVIEW_ARGS);
-    let data = page_data(&f);
-    assert_eq!(data["to_review"], json!(["s0", "s1"]));
-    data["repeats"].clone()
 }
 
-fn with_child(mut root: Value, child: &Value) -> Value {
-    root["children"] = json!([child]);
+fn repeats_of(f: &Flows) -> Value {
+    cli(f, REVIEW_ARGS);
+    let data = page_data(f);
+    let id = |key: &str| {
+        let index: usize = key.strip_prefix('s').unwrap().parse().unwrap();
+        data["states"][index]["id"].clone()
+    };
+    let repeats = data["repeats"].as_object().unwrap();
+    repeats
+        .iter()
+        .map(|(key, lead)| (id(key), id(lead.as_str().unwrap())))
+        .map(|(screen, lead)| (screen.as_str().unwrap().to_owned(), lead))
+        .collect()
+}
+
+fn with_children(mut root: Value, children: &[Value]) -> Value {
+    root["children"] = json!(children);
     root
+}
+
+fn relabeled(id: &str) -> [(Value, u8); 2] {
+    [(element(id, "Before"), 0), (element(id, "After"), 200)]
 }
 
 #[test]
@@ -2208,9 +2248,12 @@ fn a_screen_repeats_the_one_that_shows_all_its_changes() {
     ];
     let photo = [
         (element("photo", "Before"), 0),
-        (with_child(element("photo", "After"), &badge), 200),
+        (with_children(element("photo", "After"), &[badge]), 200),
     ];
-    assert_eq!(repeats(home, photo), json!({"s0": "s1"}));
+    assert_eq!(
+        repeats(home, photo),
+        json!({"library/home": "library/photo"})
+    );
 }
 
 #[test]
@@ -2222,23 +2265,20 @@ fn a_moved_element_does_not_keep_a_screen_from_repeating_another() {
     };
     assert_eq!(
         repeats(relabeled("home", 2), relabeled("photo", 3)),
-        json!({"s1": "s0"})
+        json!({"library/photo": "library/home"})
     );
 }
 
 #[test]
 fn a_screen_with_a_change_of_its_own_repeats_no_other() {
     let with_badge = |id: &str, label: &str| {
-        let after = with_child(element(id, "After"), &unnamed(element("", label)));
+        let after = with_children(element(id, "After"), &[unnamed(element("", label))]);
         [(element(id, "Before"), 0), (after, 200)]
     };
     let overlapping = repeats(with_badge("home", "New"), with_badge("photo", "Old"));
     assert_eq!(overlapping, json!({}));
 
-    let shown = [
-        (element("photo", "Before"), 0),
-        (element("photo", "After"), 200),
-    ];
+    let shown = relabeled("photo");
     let own_text = [
         (element("home", "Before"), 0),
         (element("home", "Other"), 200),
@@ -2262,6 +2302,80 @@ fn a_screen_with_a_change_of_its_own_repeats_no_other() {
         [(element(id, "Same"), 0), (off, 200)]
     };
     assert_eq!(repeats(disabled("home"), disabled("photo")), json!({}));
+}
+
+#[test]
+fn a_second_copy_of_an_added_control_is_a_change_of_its_own() {
+    let retry = unnamed(element("", "Retry"));
+    let added = |id: &str, count: usize| {
+        let after = with_children(element(id, "Same"), &vec![retry.clone(); count]);
+        [(element(id, "Same"), 0), (after, 200)]
+    };
+    assert_eq!(
+        repeats(added("home", 1), added("photo", 2)),
+        json!({"library/home": "library/photo"})
+    );
+    assert_eq!(
+        repeats(added("home", 2), added("photo", 2)),
+        json!({"library/photo": "library/home"})
+    );
+
+    let mut more = added("home", 1);
+    more[1].0["label"] = "After".into();
+    let badge = unnamed(element("", "New"));
+    more[1].0["children"].as_array_mut().unwrap().push(badge);
+    assert_eq!(repeats(more, added("photo", 2)), json!({}));
+}
+
+#[test]
+fn a_screen_with_more_changed_regions_repeats_no_other() {
+    let f = photo_traces();
+    write_screens(&f, relabeled("home"), relabeled("photo"));
+    let picture = |changed: &[usize]| {
+        let mut samples = vec![0; 100 * 100 * 3];
+        for pixel in changed {
+            samples[pixel * 3] = 200;
+        }
+        rgb((100, 100), &samples)
+    };
+    for id in ["home", "photo"] {
+        fs::write(f.file(&format!("base/{id}.png")), picture(&[])).unwrap();
+        fs::write(f.file(&format!("head/{id}.png")), picture(&[0])).unwrap();
+    }
+    assert_eq!(repeats_of(&f), json!({"library/photo": "library/home"}));
+    fs::write(f.file("head/photo.png"), picture(&[0, 9999])).unwrap();
+    assert_eq!(repeats_of(&f), json!({}));
+}
+
+#[test]
+fn a_resized_screenshot_repeats_no_other() {
+    let f = photo_traces();
+    let mut home = relabeled("home");
+    home[1].1 = 0;
+    write_screens(&f, home, relabeled("photo"));
+    fs::write(f.file("head/photo.png"), rgb((1, 2), &[0; 6])).unwrap();
+    assert_eq!(repeats_of(&f), json!({}));
+    fs::write(f.file("head/home.png"), rgb((1, 2), &[0; 6])).unwrap();
+    assert_eq!(repeats_of(&f), json!({}));
+}
+
+#[test]
+fn a_screen_that_one_side_misses_on_some_path_repeats_no_other() {
+    let f = two_opens();
+    let photo = arrival("photo");
+    let mut other_paths = Vec::new();
+    for (side, second) in [("base", photo.clone()), ("head", not_run())] {
+        let paths = two_open_paths(&photo, &second);
+        trace(&f, &f.file(side), "Same", &paths);
+        other_paths.push(two_open_paths(&photo, &photo));
+    }
+    write_screens(&f, relabeled("home"), relabeled("photo"));
+    assert_eq!(repeats_of(&f), json!({}));
+    for (side, paths) in ["base", "head"].into_iter().zip(&other_paths) {
+        trace(&f, &f.file(side), "Same", paths);
+    }
+    write_screens(&f, relabeled("home"), relabeled("photo"));
+    assert_eq!(repeats_of(&f), json!({"library/photo": "library/home"}));
 }
 
 #[test]

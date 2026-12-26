@@ -184,14 +184,18 @@ function repeatedScreens(lead) {
   const entries = queue.filter((e) => data.repeats[e.key] === lead.key);
   const block = el("div", undefined, "repeats");
   const strip = el("div", undefined, "repeat-strip");
-  block.append(el("p", "Same changes on " + plural(entries.length, "more screen"), "secondary"), strip);
+  block.append(el("p", "Same tree changes on " + plural(entries.length, "more screen"), "secondary"), strip);
   for (const { key, item, title, place } of entries) {
     const { base, head, area } = shotsOf(item.difference);
     const button = el("button", undefined, "repeat");
     button.type = "button";
     button.dataset.key = key;
     button.title = contextOf(place).title + " · " + title;
-    button.append(framed(head || base, title, area), el("span", title));
+    button.append(
+      framed(head || base, title, area),
+      el("span", title),
+      area?.pixels ? el("span", share(area).replace(" of pixels", ""), "node-sub") : "",
+    );
     button.onclick = () => openFromGallery(key);
     strip.append(button);
   }
@@ -666,14 +670,14 @@ function closeDetail() {
   const key = selected;
   const find = () => byId("gallery").querySelector('[data-key="' + key + '"]');
   openContext(null);
-  if (!find()) {
+  if (!find() && queue.some((e) => e.key === key)) {
     wholeGallery = true;
     gallery();
   }
-  const card = find();
+  const card = find() ?? byId("gallery").querySelector(".review-card");
   const group = card?.closest("details");
   if (group) group.open = true;
-  card?.focus({ preventScroll: true });
+  (card ?? byId("title")).focus({ preventScroll: true });
   card?.scrollIntoView({ block: "center" });
 }
 function detailHeader(key, d) {
@@ -765,6 +769,10 @@ function inspect(key, focus = true) {
     );
   }
   const tree = section(panel, "Accessibility tree");
+  if (!d.paired && d.changes.length)
+    tree.append(
+      el("p", "One side did not reach the displayed position. These changes come from another arrival.", "secondary"),
+    );
   for (const c of d.changes)
     tree.append(
       changeRow(c.element, c.field, rounded(c.field, c.before), rounded(c.field, c.after)),
