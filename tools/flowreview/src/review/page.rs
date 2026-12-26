@@ -1,6 +1,8 @@
 use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
-use super::thumbnail;
+use super::regions::{ChangedArea, changed_area};
+use super::run::Capture;
+use super::thumbnail::{self, Compression};
 use super::{Difference, Review, Run, Status};
 use crate::base64;
 use crate::caption::publish;
@@ -9,7 +11,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::io;
 use std::path::Path;
+use std::thread;
+
+type Images = BTreeMap<String, String>;
 
 #[derive(Debug, Serialize)]
 struct ContextGraph<'a> {
@@ -27,6 +33,49 @@ fn unplanned(difference: &Difference) -> bool {
 
 fn differs(difference: &Difference) -> bool {
     difference.status != Status::Same && !unplanned(difference)
+}
+
+fn differences(review: &Review) -> impl Iterator<Item = &Difference> {
+    review
+        .states
+        .iter()
+        .map(|state| &state.difference)
+        .chain(review.transitions.iter().map(|edge| &edge.difference))
+}
+
+fn changed_areas(review: &Review) -> BTreeMap<usize, ChangedArea> {
+    let mut areas = BTreeMap::new();
+    for difference in differences(review).filter(|d| d.paired && differs(d)) {
+        let Some(i) = difference.head.filter(|i| !areas.contains_key(i)) else {
+            continue;
+        };
+        if let (Some(base), Some(head)) = (
+            &review.base.checks[i].capture,
+            &review.head.checks[i].capture,
+        ) && let Some(area) = changed_area(base, head, review.head.profile.tolerance)
+        {
+            areas.insert(i, area);
+        }
+    }
+    areas
+}
+
+fn to_review(review: &Review) -> Vec<String> {
+    let mut shown = BTreeSet::new();
+    let mut keys = Vec::new();
+    for (i, state) in review.states.iter().enumerate() {
+        if differs(&state.difference) {
+            shown.insert(state.difference.head);
+            keys.push(format!("s{i}"));
+        }
+    }
+    for (i, edge) in review.transitions.iter().enumerate() {
+        let position = edge.difference.head;
+        if differs(&edge.difference) && (position.is_none() || shown.insert(position)) {
+            keys.push(format!("e{i}"));
+        }
+    }
+    keys
 }
 
 fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
@@ -94,6 +143,10 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
     (layout(&[], &launches, &bridges), contexts)
 }
 
+fn url(capture: &Capture) -> String {
+    format!("shots/{}.png", capture.digest)
+}
+
 fn shots(
     review: &Review,
     run: &Run,
@@ -101,15 +154,10 @@ fn shots(
     out: &Path,
     copied: &mut BTreeSet<String>,
 ) -> std::io::Result<BTreeMap<usize, String>> {
-    let items = review
-        .states
-        .iter()
-        .map(|s| &s.difference)
-        .chain(review.transitions.iter().map(|e| &e.difference));
     let mut urls = BTreeMap::new();
-    for i in items.filter_map(|d| if base { d.base } else { d.head }) {
+    for i in differences(review).filter_map(|d| if base { d.base } else { d.head }) {
         if let Some(capture) = &run.checks[i].capture {
-            let url = format!("shots/{}.png", capture.digest);
+            let url = url(capture);
             if copied.insert(capture.digest.clone()) {
                 publish(&out.join("shots"), &out.join(&url), &capture.png()?)?;
             }
@@ -156,7 +204,7 @@ fn profile_data(
     Ok(json!({
         "id": profile.id, "language": profile.language, "region": profile.region,
         "text_size": profile.text_size, "appearance": profile.appearance,
-        "map": map, "contexts": contexts, "states": review.states, "edges": review.transitions,
+        "map": map, "contexts": contexts, "to_review": to_review(review), "areas": changed_areas(review), "states": review.states, "edges": review.transitions,
         "base": run_data(&review.base, &base), "head": run_data(&review.head, &head), "captions": captions
     }))
 }
@@ -168,41 +216,120 @@ fn escape(value: &Value) -> Result<String, serde_json::Error> {
         .replace('>', "\\u003e"))
 }
 
-fn embedded_images(review: &Review) -> std::io::Result<BTreeMap<String, String>> {
-    let mut images = BTreeMap::new();
-    for (run, base) in [(&review.base, true), (&review.head, false)] {
-        let items = review
-            .states
+// Not the 16 MiB that GitHub allows: escaping the page for the API adds to its size.
+pub const PAGE_LIMIT: usize = 15 * 1024 * 1024;
+
+const fn compression(percent: usize, quality: u8) -> Compression {
+    Compression { percent, quality }
+}
+
+const COMPRESSIONS: [(Compression, Compression); 6] = [
+    (compression(100, 82), compression(75, 80)),
+    (compression(100, 80), compression(50, 80)),
+    (compression(75, 80), compression(50, 70)),
+    (compression(50, 80), compression(50, 70)),
+    (compression(50, 70), compression(34, 70)),
+    (compression(34, 60), compression(25, 60)),
+];
+
+struct Shot<'a> {
+    capture: &'a Capture,
+    differs: bool,
+}
+
+fn embedded_shots(review: &Review) -> Vec<Shot<'_>> {
+    let mut captures = BTreeMap::new();
+    let mut differing = BTreeSet::new();
+    let mut pairs = Vec::new();
+    for difference in differences(review) {
+        let pair: Vec<_> = [
+            (&review.base, difference.base),
+            (&review.head, difference.head),
+        ]
+        .into_iter()
+        .filter_map(|(run, index)| run.checks[index?].capture.as_ref())
+        .collect();
+        for capture in &pair {
+            captures.insert(capture.digest.as_str(), *capture);
+            if differs(difference) {
+                differing.insert(capture.digest.as_str());
+            }
+        }
+        pairs.push(pair);
+    }
+    // Not one pass: a pair must share one scale, and a screenshot can belong to several pairs.
+    loop {
+        let known = differing.len();
+        for pair in &pairs {
+            if pair.iter().any(|c| differing.contains(c.digest.as_str())) {
+                differing.extend(pair.iter().map(|c| c.digest.as_str()));
+            }
+        }
+        if differing.len() == known {
+            break;
+        }
+    }
+    captures
+        .into_iter()
+        .map(|(digest, capture)| Shot {
+            capture,
+            differs: differing.contains(digest),
+        })
+        .collect()
+}
+
+fn data_uri(shot: &Shot<'_>, (differing, same): (Compression, Compression)) -> io::Result<String> {
+    let compression = if shot.differs { differing } else { same };
+    let jpeg = thumbnail::jpeg(&shot.capture.png()?, compression)?;
+    Ok(format!("data:image/jpeg;base64,{}", base64::encode(&jpeg)))
+}
+
+fn data_uris(shots: &[Shot<'_>], compressions: (Compression, Compression)) -> io::Result<Images> {
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    let encode = |shots: &[Shot<'_>]| {
+        shots
             .iter()
-            .map(|state| &state.difference)
-            .chain(review.transitions.iter().map(|edge| &edge.difference));
-        for index in items.filter_map(|difference| {
-            if base {
-                difference.base
-            } else {
-                difference.head
-            }
-        }) {
-            if let Some(capture) = &run.checks[index].capture {
-                let key = format!("shots/{}.png", capture.digest);
-                if images.contains_key(&key) {
-                    continue;
-                }
-                let jpeg = thumbnail::half_size_jpeg(&capture.png()?)?;
-                images.insert(
-                    key,
-                    format!("data:image/jpeg;base64,{}", base64::encode(&jpeg)),
-                );
-            }
+            .map(|shot| Ok((url(shot.capture), data_uri(shot, compressions)?)))
+            .collect::<io::Result<Vec<_>>>()
+    };
+    let parts = thread::scope(|scope| {
+        let handles: Vec<_> = shots
+            .chunks(shots.len().div_ceil(workers).max(1))
+            .map(|chunk| scope.spawn(move || encode(chunk)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("screenshot encoder panicked")))
+            })
+            .collect::<io::Result<Vec<_>>>()
+    })?;
+    Ok(parts.into_iter().flatten().collect())
+}
+
+fn embedded_size(images: &Images) -> usize {
+    let punctuation = r#""":"","#.len();
+    images
+        .iter()
+        .map(|(url, data)| url.len() + data.len() + punctuation)
+        .sum()
+}
+
+fn embedded_images(review: &Review, limit: usize) -> io::Result<Images> {
+    let shots = embedded_shots(review);
+    let mut images = Images::new();
+    for compressions in COMPRESSIONS {
+        images = data_uris(&shots, compressions)?;
+        if embedded_size(&images) <= limit {
+            break;
         }
     }
     Ok(images)
 }
 
-fn render(
-    data: &Value,
-    images: Option<&BTreeMap<String, String>>,
-) -> Result<String, Box<dyn Error>> {
+fn render(data: &Value, images: Option<&Images>) -> Result<String, Box<dyn Error>> {
     let (images_block, viewer_block) = match images {
         None => (
             String::new(),
@@ -232,11 +359,17 @@ fn render(
         .replace("{{FLOWREVIEW_DATA}}", &escape(data)?))
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Pages<'a> {
+    pub dir: &'a Path,
+    pub limit: usize,
+}
+
 pub fn write_page(
     reviews: &[Review],
     out: &Path,
     cache: Option<&Path>,
-    pages: Option<&Path>,
+    pages: Option<Pages<'_>>,
 ) -> Result<(), Box<dyn Error>> {
     let mut copied = BTreeSet::new();
     let profiles = reviews
@@ -249,14 +382,15 @@ pub fn write_page(
         &out.join("index.html"),
         render(&data, None)?.as_bytes(),
     )?;
-    if let Some(pages) = pages {
+    if let Some(Pages { dir, limit }) = pages {
         for (review, profile) in reviews.iter().zip(&profiles) {
-            let images = embedded_images(review)?;
             let data = json!({ "profiles": [profile] });
+            let without_images = render(&data, Some(&Images::new()))?.len();
+            let images = embedded_images(review, limit.saturating_sub(without_images))?;
             let html = render(&data, Some(&images))?;
             publish(
-                pages,
-                &pages.join(format!("{}.html", review.head.profile.id)),
+                dir,
+                &dir.join(format!("{}.html", review.head.profile.id)),
                 html.as_bytes(),
             )?;
         }

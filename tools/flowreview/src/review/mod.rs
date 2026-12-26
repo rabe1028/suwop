@@ -2,14 +2,15 @@ mod captions;
 mod diff;
 pub mod layout;
 mod page;
+mod regions;
 mod run;
 mod thumbnail;
 
 pub use captions::{DEFAULT_AGENT, DEFAULT_AGENT_META, caption_changed};
 pub use diff::{Change, tree_diff};
-pub use page::write_page;
+pub use page::{PAGE_LIMIT, Pages, write_page};
 pub use run::{Check, Run};
-pub use thumbnail::half_size_jpeg;
+pub use thumbnail::{Compression, jpeg};
 
 use crate::classify::Classification;
 use crate::model::{ContextId, EdgeKey, EntryRoute, ProfileId, Spec, StateRef};
@@ -76,7 +77,12 @@ enum PositionDifference {
     Neither,
     BaseOnly,
     HeadOnly,
-    Paired(Status, Vec<Change>),
+    Paired {
+        status: Status,
+        changes: Vec<Change>,
+        looks_different: bool,
+        settled: bool,
+    },
 }
 
 fn reached(check: &Check) -> Option<&run::Capture> {
@@ -92,18 +98,30 @@ fn compare_position(base: &Check, head: &Check, tolerance: u8) -> io::Result<Pos
         (None, Some(_)) => PositionDifference::HeadOnly,
         (Some(left), Some(right)) => {
             let changes = tree_diff(&left.tree, &right.tree);
+            let same_bytes = left.digest == right.digest;
+            let same_pixels = if same_bytes {
+                Ok(true)
+            } else {
+                left.within_tolerance(right, tolerance)
+            };
+            let settled = base.screenshot_settled && head.screenshot_settled;
+            // Not an error for an undecodable pair here: the status of a tree change needs no pixels.
+            let looks_different = !matches!(same_pixels, Ok(true));
             let status = if !changes.is_empty() {
                 Status::Changed
-            } else if !base.screenshot_settled || !head.screenshot_settled {
+            } else if !settled {
                 Status::Inconclusive
-            } else if left.digest == right.digest
-                || (tolerance > 0 && left.within_tolerance(right, tolerance)?)
-            {
+            } else if same_bytes || (tolerance > 0 && same_pixels?) {
                 Status::Same
             } else {
                 Status::Changed
             };
-            PositionDifference::Paired(status, changes)
+            PositionDifference::Paired {
+                status,
+                changes,
+                looks_different,
+                settled,
+            }
         }
     })
 }
@@ -115,6 +133,7 @@ fn difference(
 ) -> Difference {
     let (mut reached_base, mut reached_head) = (false, false);
     let (mut paired, mut first_changed, mut first_one_sided) = (None, None, None);
+    let (mut first_visible, mut first_moving) = (None, None);
     let (mut compared, mut mismatches, mut one_sided) = (0, 0, 0);
     let mut inconclusive = false;
     for &i in positions {
@@ -129,9 +148,21 @@ fn difference(
                 first_one_sided.get_or_insert(i);
                 one_sided += 1;
             }
-            PositionDifference::Paired(status, _) => {
+            PositionDifference::Paired {
+                status,
+                looks_different,
+                settled,
+                ..
+            } => {
                 (reached_base, reached_head) = (true, true);
                 paired.get_or_insert(i);
+                if *looks_different && *status == Status::Changed {
+                    if *settled {
+                        first_visible.get_or_insert(i);
+                    } else {
+                        first_moving.get_or_insert(i);
+                    }
+                }
                 compared += 1;
                 if *status == Status::Changed {
                     first_changed.get_or_insert(i);
@@ -150,12 +181,14 @@ fn difference(
         (true, true) if inconclusive => Status::Inconclusive,
         (true, true) => Status::Same,
     };
-    let representative = first_changed
+    let representative = first_visible
+        .or(first_moving)
+        .or(first_changed)
         .or(first_one_sided)
         .or(paired)
         .or_else(|| positions.first().copied());
     let (paired, changes) = match representative.map(|i| &comparisons[i]) {
-        Some(PositionDifference::Paired(_, changes)) => (true, changes.clone()),
+        Some(PositionDifference::Paired { changes, .. }) => (true, changes.clone()),
         _ => (false, Vec::new()),
     };
     Difference {
