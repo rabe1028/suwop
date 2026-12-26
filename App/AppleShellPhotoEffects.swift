@@ -108,7 +108,8 @@ extension AppleShell {
         }
         let expected = try data["expected"].decode(String?.self)
         if expected != nil {
-            guard keys.count == 1, ScopedCloudLaunch.through != nil else { throw CancellationError() }
+            guard keys.count == 1, ScopedCloudLaunch.through != nil || CloudIndexWindow.current != nil
+            else { throw CancellationError() }
         }
         return try await ApplePhotosStore.fingerprints(
             keys,

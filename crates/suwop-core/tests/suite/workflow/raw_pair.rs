@@ -694,7 +694,20 @@ fn explicit_recovery_of_uploaded_raw_does_not_post_either_original() -> Result<(
         })
         .map_err(|e| e.to_string())?;
     let row = find_gaps(&core)?.pop().ok_or("pending pair")?;
-    assert_eq!(row.resume_raw, Some(key));
+    assert_eq!(row.resume_raw, Some(key.clone()));
+    shell.run(
+        &core,
+        Event::RepairRawStack {
+            keys: vec![gap.source.clone()],
+            destination: target(),
+            id: "99999999-9999-4999-8999-999999999999".into(),
+            revision: core.asset(&gap.source)?.revision,
+            jpeg: gap.jpeg.clone(),
+            raw: key,
+        },
+    )?;
+    assert!(core.view().error.is_some());
+    assert_eq!(shell.pair.as_ref().ok_or("pair")?.stacks, 0);
     shell.run(&core, repair_event(gap))?;
     assert!(core.view().error.is_some());
     shell.confirm = Some(true);
@@ -936,3 +949,4 @@ fn planned_originals_confirm_existing_pair_without_any_new_write() -> Result<(),
 }
 
 mod raw_savings;
+mod repair;

@@ -154,3 +154,28 @@ Apple 側の削除は行わない。中断した場合は転送履歴と保存�
 未完了のコピー記録が 1 件だけで、保存先の各原本も一意に特定できる場合に、
 保存先から読み戻して照合する。アップロードやスタックの作成は行わない。
 `--through-pk` と併用した場合は再検証を先に行い、失敗したら後続の送信を止める。
+
+### macOS で原本を指定して検査し、既存の RAW スタックを修復する
+
+Apple と Immich の接続が各 1 件でフルアクセスのときに使う。同期後の同じ
+カタログ内の行番号を指定する。検査は Apple の行を最大 100 件、スタック修復は
+Apple の行と Immich に既にある JPEG、RAW の行をそれぞれ 1 件指定する。
+
+```sh
+uv run --no-project python -m scripts.observability.audit inspect "$apple_pk"
+uv run --no-project python -m scripts.observability.audit stack "$apple_pk" --jpeg "$jpeg_pk" --raw "$raw_pk"
+```
+
+CLI はカタログを読み取り専用で開き、件数と計画の SHA-256 を表示する。対象と
+操作を確認して Suwop を終了し、実行したい方のコマンドに `--stage "$digest"`
+を追加する。計画が一致すると所有者限定の起動ファイルが作成される。5 分以内に
+署名済みアプリを次のように起動する。
+
+```sh
+open "$HOME/Applications/Suwop.app" --args "--suwop-audit-originals=$digest"
+```
+
+原本を確認する際に iCloud から取得する場合がある。スタック修復では、
+Apple の原本と指定した Immich 側の原本を照合してから、条件が揃った場合のみ
+Immich のスタックの関連付けを変更する。検査とスタック修復のどちらも写真の
+アップロードや削除は行わない。失敗した時点で後続の処理を停止する。

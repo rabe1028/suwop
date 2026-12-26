@@ -117,6 +117,8 @@ impl Revisions {
         match event {
             Event::Copy { keys, id, .. }
             | Event::CopyTo { keys, id, .. }
+            | Event::InspectOriginals { keys, id, .. }
+            | Event::RepairRawStack { keys, id, .. }
             | Event::DiagnoseAppleRaw { keys, id, .. }
             | Event::VerifyOriginals { keys, id, .. }
             | Event::CopyOriginals { keys, id, .. }

@@ -108,10 +108,19 @@ impl Runtime<'_> {
         if pairs.is_empty() {
             return Ok(false);
         }
-        let session = self
-            .immich_session_for_scope(&receipt.destination_scope)
-            .await?;
-        let source: Vec<_> = receipt.source.iter().map(|a| a.key.clone()).collect();
+        self.join_pairs(&receipt.source, &receipt.destination_scope, assets, pairs)
+            .await
+    }
+
+    pub(super) async fn join_pairs(
+        &self,
+        originals: &[StoredAsset],
+        scope: &str,
+        assets: &mut [StoredAsset],
+        pairs: Vec<[usize; 2]>,
+    ) -> Result<bool, String> {
+        let session = self.immich_session_for_scope(scope).await?;
+        let source: Vec<_> = originals.iter().map(|a| a.key.clone()).collect();
         for [jpeg, raw] in pairs {
             if paired(&assets[jpeg], &assets[raw]) {
                 continue;
@@ -132,7 +141,7 @@ impl Runtime<'_> {
             }
             self.check_key_fences(&keys)?;
             self.check_content_generation(&source)?;
-            self.check_transfer_trash(&receipt.source, Some((Provider::Immich, &session.scope)))?;
+            self.check_transfer_trash(originals, Some((Provider::Immich, &session.scope)))?;
             let _: Value = session
                 .json(
                     self.ctx,

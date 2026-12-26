@@ -41,6 +41,7 @@ pub(crate) mod journal;
 mod media;
 mod metadata_admission;
 mod metadata_extended;
+mod original_audit;
 mod raw_savings;
 mod raw_stack;
 #[cfg(test)]
@@ -505,6 +506,26 @@ impl Runtime<'_> {
             Event::SetAutoCopy { destination, mode } => {
                 Box::pin(async move { self.set_copy(&destination, mode) })
             }
+            Event::InspectOriginals {
+                keys,
+                destination,
+                id,
+                revision,
+            } => Box::pin(async move {
+                self.inspect_originals(&keys, &destination, &id, &revision)
+                    .await
+            }),
+            Event::RepairRawStack {
+                keys,
+                destination,
+                id,
+                revision,
+                jpeg,
+                raw,
+            } => Box::pin(async move {
+                self.repair_raw_stack(&keys, &destination, &id, &revision, &[jpeg, raw])
+                    .await
+            }),
             Event::DiagnoseAppleRaw {
                 keys,
                 destination,
@@ -554,6 +575,25 @@ impl Runtime<'_> {
         }
     }
 
+    fn execute_visibility_event(
+        &mut self,
+        event: Event,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + '_>>
+    {
+        match event {
+            Event::HideApple { keys, id } => {
+                Box::pin(async move { self.hide_apple(&keys, &id).await })
+            }
+            Event::UnhideApple { record_id, id } => {
+                Box::pin(async move { self.unhide_apple(&record_id, &id).await })
+            }
+            Event::InspectAppleVisibility { record_id } => {
+                Box::pin(async move { self.inspect_visibility_record(&record_id).await })
+            }
+            _ => Box::pin(async move { Err("不正な操作です。".into()) }),
+        }
+    }
+
     fn execute_ready(
         &mut self,
         event: Event,
@@ -568,15 +608,9 @@ impl Runtime<'_> {
             | Event::DisconnectAmazonConnection { .. }
             | Event::ResolveAmazonUploads { .. }
             | Event::CopyTo { .. }) => self.execute_provider_event(event),
-            Event::HideApple { keys, id } => {
-                Box::pin(async move { self.hide_apple(&keys, &id).await })
-            }
-            Event::UnhideApple { record_id, id } => {
-                Box::pin(async move { self.unhide_apple(&record_id, &id).await })
-            }
-            Event::InspectAppleVisibility { record_id } => {
-                Box::pin(async move { self.inspect_visibility_record(&record_id).await })
-            }
+            event @ (Event::HideApple { .. }
+            | Event::UnhideApple { .. }
+            | Event::InspectAppleVisibility { .. }) => self.execute_visibility_event(event),
             Event::Refresh { permission, now } => Box::pin(async move {
                 self.refresh(permission, now).await?;
                 Ok("一覧を更新しました。".into())
@@ -589,6 +623,8 @@ impl Runtime<'_> {
             | Event::ActivateImmichConnection { .. }
             | Event::DisconnectImmichConnection { .. }
             | Event::SetAutoCopy { .. }
+            | Event::InspectOriginals { .. }
+            | Event::RepairRawStack { .. }
             | Event::DiagnoseAppleRaw { .. }
             | Event::VerifyOriginals { .. }
             | Event::CopyOriginals { .. }
