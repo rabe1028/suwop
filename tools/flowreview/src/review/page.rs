@@ -1,7 +1,7 @@
 use super::captions::{CachedCaption, cached, has_changed_pair};
 use super::layout::{Layout, layout};
 use super::thumbnail;
-use super::{Review, Run, Status};
+use super::{Difference, Review, Run, Status};
 use crate::base64;
 use crate::caption::publish;
 use crate::model::ContextId;
@@ -15,9 +15,18 @@ use std::path::Path;
 struct ContextGraph<'a> {
     id: &'a ContextId,
     title: &'a str,
+    planned: bool,
     differences: usize,
     inconclusive: usize,
     graph: Layout,
+}
+
+fn unplanned(difference: &Difference) -> bool {
+    difference.status == Status::UnreachedInBoth && difference.base.is_none()
+}
+
+fn differs(difference: &Difference) -> bool {
+    difference.status != Status::Same && !unplanned(difference)
 }
 
 fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
@@ -40,6 +49,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
         let mut local = Vec::new();
         let mut entries = Vec::new();
         let mut edges = Vec::new();
+        let mut planned = false;
         let mut differences = 0;
         let mut inconclusive = 0;
         if context.launch {
@@ -55,7 +65,8 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
             if state.entry {
                 entries.push(i);
             }
-            differences += usize::from(state.difference.status != Status::Same);
+            planned |= !unplanned(&state.difference);
+            differences += usize::from(differs(&state.difference));
             inconclusive += usize::from(state.difference.status == Status::Inconclusive);
         }
         for (i, edge) in review.transitions.iter().enumerate() {
@@ -64,7 +75,7 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
                 edges.push((i, state_ids[&key.from], state_ids[&key.to]));
             }
             if key.from.context == *id {
-                differences += usize::from(edge.difference.status != Status::Same);
+                differences += usize::from(differs(&edge.difference));
                 inconclusive += usize::from(edge.difference.status == Status::Inconclusive);
                 if key.to.context != *id {
                     bridges.push((i, context_ids[id], context_ids[&key.to.context]));
@@ -74,19 +85,13 @@ fn graphs(review: &Review) -> (Layout, Vec<ContextGraph<'_>>) {
         contexts.push(ContextGraph {
             id,
             title: &context.title,
+            planned,
             differences,
             inconclusive,
             graph: layout(&local, &entries, &edges),
         });
     }
-    (
-        layout(
-            &(0..contexts.len()).collect::<Vec<_>>(),
-            &launches,
-            &bridges,
-        ),
-        contexts,
-    )
+    (layout(&[], &launches, &bridges), contexts)
 }
 
 fn shots(

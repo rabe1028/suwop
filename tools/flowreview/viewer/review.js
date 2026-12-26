@@ -49,7 +49,55 @@ function action(group, title, callback) {
     }
   });
 }
+function contextStatus(item) {
+  if (!item.planned && !item.differences) return "missing";
+  if (item.differences > item.inconclusive) return "changed";
+  return item.inconclusive ? "inconclusive" : "same";
+}
+function contextSummary(item) {
+  if (contextStatus(item) === "missing") return "Not captured";
+  return (
+    plural(item.differences, "difference") +
+    (item.inconclusive ? " · " + item.inconclusive + " inconclusive" : "")
+  );
+}
+function overview() {
+  const panel = byId("overview");
+  panel.replaceChildren();
+  panel.hidden = context !== null;
+  byId("connections").hidden = context !== null || !data.map.links.length;
+  byId("scroll").hidden = context === null && !data.map.links.length;
+  if (context) return;
+  for (const [status, title] of [
+    ["changed", "Changed"],
+    ["inconclusive", "Inconclusive"],
+    ["same", "Same"],
+    ["missing", "Not captured in this profile"],
+  ]) {
+    const items = data.contexts
+      .filter((c) => contextStatus(c) === status)
+      .sort((a, b) => b.differences - a.differences);
+    if (!items.length) continue;
+    const group = el("details");
+    group.open = status !== "missing";
+    group.append(el("summary", title + " · " + items.length));
+    const cards = el("div", undefined, "cards");
+    for (const item of items) {
+      const card = el("button", undefined, "card " + status);
+      card.type = "button";
+      card.append(
+        el("strong", item.title),
+        el("span", contextSummary(item), "node-sub"),
+      );
+      card.onclick = () => openContext(item);
+      cards.append(card);
+    }
+    group.append(cards);
+    panel.append(group);
+  }
+}
 function graph() {
+  overview();
   const map = context === null;
   const layout = map ? data.map : context.graph;
   const g = byId("graph");
@@ -105,13 +153,10 @@ function graph() {
     const item = map ? data.contexts[node.id] : data.states[node.id];
     const external = !map && !item.id.startsWith(context.id + "/");
     const status = map
-      ? item.differences > item.inconclusive
-        ? "changed"
-        : item.inconclusive ? "inconclusive" : "same"
+      ? contextStatus(item)
       : item.difference.status;
     const sub = map
-      ? plural(item.differences, "difference") +
-        (item.inconclusive ? " · " + item.inconclusive + " inconclusive" : "")
+      ? contextSummary(item)
       : (external ? item.id + " · " : "") + names[status];
     const group = svg("g", {
       class:
@@ -153,6 +198,7 @@ function option(value, label) {
   return node;
 }
 function openContext(next) {
+  const moved = next !== context;
   context = next;
   selected = null;
   byId("detail").hidden = true;
@@ -193,6 +239,7 @@ function openContext(next) {
   }
   graph();
   byId("scroll").scrollTo(0, 0);
+  if (moved) byId("title").scrollIntoView({ block: "nearest" });
 }
 function classification(c) {
   if (!c) return "No snapshot";
@@ -450,6 +497,24 @@ function switchProfile(next) {
   }
 }
 byId("home").onclick = () => openContext(null);
+byId("scroll").addEventListener("pointerdown", (event) => {
+  const pane = event.currentTarget;
+  if (event.pointerType !== "mouse" || event.button !== 0) return;
+  if (event.target.closest(".node, .edge")) return;
+  const { scrollLeft, scrollTop } = pane;
+  const move = (next) =>
+    pane.scrollTo(
+      scrollLeft + event.clientX - next.clientX,
+      scrollTop + event.clientY - next.clientY,
+    );
+  pane.setPointerCapture(event.pointerId);
+  pane.addEventListener("pointermove", move);
+  pane.addEventListener(
+    "lostpointercapture",
+    () => pane.removeEventListener("pointermove", move),
+    { once: true },
+  );
+});
 byId("items").onchange = (event) => inspect(event.target.value);
 if (profiles.length > 1) {
   const switcher = byId("profiles");
