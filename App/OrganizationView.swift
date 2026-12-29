@@ -7,15 +7,12 @@ struct OrganizationBrowserView: View {
     @ObservedObject var model: LibraryModel
     let sceneID: String
 
-    @State private var placeAfter: Int64?
-    @State private var duplicateAfter: String?
-    @State private var places: [RecordGroupSummary] = []
+    @State private var places = RowPages<RecordGroupSummary>()
     @State private var dates: [RecordGroupSummary] = []
-    @State private var duplicates: [RecordGroupSummary] = []
+    @State private var duplicates = RowPages<RecordGroupSummary>()
     @State private var reference: OrganizationDate?
 
     private func load() async {
-        guard let query = model.query else { return }
         let calendar = Calendar(identifier: .gregorian)
         let today = Date()
         let date = OrganizationDate(
@@ -24,20 +21,34 @@ struct OrganizationBrowserView: View {
             timeZone: calendar.timeZone.identifier,
             year: Int64(calendar.component(.year, from: today))
         )
-        do {
-            let locations = try await query.organizationPlaces(.init(after: placeAfter, limit: 100))
+        await model.reading { query in
             let years = try await query.organizationRecollections(.init(reference: date))
-            let copies = try await query.organizationDuplicates(.init(after: duplicateAfter, limit: 100))
             try Task.checkCancellation()
             reference = date
-            places = locations
             dates = years
-            duplicates = copies
-        } catch {
-            if !Task.isCancelled {
-                model.errorMessage = error.userFacingMessage
-            }
         }
+        await model.reload(places, placePage)
+        await model.reload(duplicates, duplicatePage)
+    }
+
+    private func placePage(
+        _ query: LibraryQuery, after last: RecordGroupSummary?, limit: Int64
+    ) async throws -> [RecordGroupSummary] {
+        var after: Int64?
+        if case let .place(cell) = last?.group {
+            after = cell.cell
+        }
+        return try await query.organizationPlaces(.init(after: after, limit: limit))
+    }
+
+    private func duplicatePage(
+        _ query: LibraryQuery, after last: RecordGroupSummary?, limit: Int64
+    ) async throws -> [RecordGroupSummary] {
+        var after: String?
+        if case let .duplicate(group) = last?.group {
+            after = group.signature
+        }
+        return try await query.organizationDuplicates(.init(after: after, limit: limit))
     }
 
     var body: some View {
@@ -48,18 +59,13 @@ struct OrganizationBrowserView: View {
             Section {
                 Text("位置情報を近い座標でまとめています。地名や施設の特定は行いません。")
                     .foregroundStyle(.secondary)
-                ForEach(places, id: \.identifier) { row in
+                ForEach(places.rows, id: \.identifier) { row in
                     if let latitude = row.latitude, let longitude = row.longitude {
                         link(row, title: coordinate(latitude, longitude), prefix: "organizationPlace")
                     }
                 }
-                if placeAfter != nil {
-                    Button("最初に戻る") { placeAfter = nil }
-                }
-                if places.count == 100, case let .place(cell) = places.last?.group {
-                    Button("次の撮影場所") { placeAfter = cell.cell }
-                }
-                if places.isEmpty {
+                MoreRows(model: model, pages: places, read: placePage)
+                if places.rows.isEmpty {
                     Text("位置情報のある写真はありません")
                 }
             } header: { Label("撮影場所", systemImage: "mappin.and.ellipse") }
@@ -77,16 +83,11 @@ struct OrganizationBrowserView: View {
             Section {
                 Text("登録された原本情報が一致するコピーです。写真の編集・説明・アルバムなどは異なる場合があります。ここでは確認だけ行い、削除・統合は行いません。")
                     .foregroundStyle(.secondary)
-                ForEach(duplicates, id: \.identifier) { row in
+                ForEach(duplicates.rows, id: \.identifier) { row in
                     link(row, title: "一致する原本", prefix: "organizationDuplicate")
                 }
-                if duplicateAfter != nil {
-                    Button("最初に戻る") { duplicateAfter = nil }
-                }
-                if duplicates.count == 100, case let .duplicate(group) = duplicates.last?.group {
-                    Button("次の重複コピー") { duplicateAfter = group.signature }
-                }
-                if duplicates.isEmpty {
+                MoreRows(model: model, pages: duplicates, read: duplicatePage)
+                if duplicates.rows.isEmpty {
                     Text("登録された原本情報が一致するコピーはありません")
                 }
             } header: { Label("重複コピーの確認", systemImage: "doc.on.doc") }
@@ -97,7 +98,7 @@ struct OrganizationBrowserView: View {
         }
         .navigationTitle("見つける")
         .accessibilityIdentifier("organizationBrowser")
-        .task(id: "\(model.catalogSeq)|\(placeAfter ?? .min)|\(duplicateAfter ?? "")") { await load() }
+        .task(id: model.catalogSeq) { await load() }
         .task {
             guard !Task.isCancelled else { return }
             model.refreshOrganization()
@@ -183,12 +184,11 @@ private struct OrganizationMembersView: View {
 
     @State private var reviewing: Review?
 
-    @State private var rows: [RecordEntry] = []
-    @State private var after: Int64?
+    @State private var pages = RowPages<RecordEntry>()
 
     private var members: [OrganizationMember] {
         switch reference {
-        case .group: rows.map(\.member)
+        case .group: pages.rows.map(\.member)
         case .person: reference.person(in: model.view?.people)?.members ?? []
         }
     }
@@ -222,15 +222,10 @@ private struct OrganizationMembersView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if after != nil {
-                    Button("先頭") { after = nil }
-                }
-                if rows.count == 100 {
-                    Button("次の写真") { after = rows.last?.ordinal }
-                }
                 ForEach(Array(members.enumerated()), id: \.offset) { _, member in
                     memberButton(member)
                 }
+                MoreRows(model: model, pages: pages, read: memberPage)
             }
         }
         .accessibilityIdentifier("organizationMembers")
@@ -238,19 +233,17 @@ private struct OrganizationMembersView: View {
         .sheet(item: $reviewing) { review in
             OrganizationMemberReview(model: model, member: review.member, sceneID: sceneID)
         }
-        .task(id: "\(model.catalogSeq)|\(after ?? -1)") {
-            guard case let .group(group, _) = reference, let query = model.query else { return }
-            rows = []
-            do {
-                let page = try await query.organizationRecords(.init(after: after, group: group.group, limit: 100))
-                try Task.checkCancellation()
-                rows = page
-            } catch {
-                if !Task.isCancelled {
-                    model.errorMessage = error.userFacingMessage
-                }
-            }
+        .task(id: model.catalogSeq) {
+            pages.removeAll()
+            await model.reload(pages, memberPage)
         }
+    }
+
+    private func memberPage(
+        _ query: LibraryQuery, after last: RecordEntry?, limit: Int64
+    ) async throws -> [RecordEntry] {
+        guard case let .group(group, _) = reference else { return [] }
+        return try await query.organizationRecords(.init(after: last?.ordinal, group: group.group, limit: limit))
     }
 
     private func memberButton(_ member: OrganizationMember) -> some View {

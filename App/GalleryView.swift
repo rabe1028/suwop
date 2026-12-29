@@ -10,14 +10,8 @@ import SwiftUI
 struct InteractiveGallery: View {
     @ObservedObject var model: LibraryModel
     private let sceneID: String
-    @State private var showSharedIndex = false
-    @State private var showImport = false
-    @State private var showImportHistory = false
-    @State private var showProtected = false
-    @State private var showImmichLocked = false
-    @State private var showLiveReads = false
+    @State private var sheet: GallerySheet?
     @State private var showOrganization = false
-    @State private var showImmichArchive = false
     @State private var tab = 0
     @State private var filter: PhotoFilter = .all
     @State private var destination: GalleryDestinationKey?
@@ -131,79 +125,18 @@ struct InteractiveGallery: View {
                 timeline: timeline
             )
         ) { browsingTabs }.equatable()
-            .sheet(isPresented: $showSharedIndex) { SharedIndexView(model: model) }
+            .sheet(item: $sheet) { GallerySheetContent(model: model, sheet: $0, sceneID: sceneID) }
             .sheet(isPresented: $model.showSettings) { ConnectionView(model: model) }
             .sheet(isPresented: $model.showTransfers) { TransfersView(model: model) }
             .sheet(isPresented: $model.showAppleTrash) { AppleTrashView(model: model) }
             .sheet(isPresented: $model.showAppleVisibility) { AppleVisibilityView(model: model) }
-    }
-
-    private var privacySheets: some View {
-        librarySheets
-            .sheet(isPresented: $showProtected) { ProtectedPhotosView(session: model.protection, sceneID: sceneID) }
-            .sheet(isPresented: $showImmichArchive) {
-                ImmichArchiveViewScreen(session: model.immichArchive, sceneID: sceneID)
-            }
-            .sheet(isPresented: $showImmichLocked) { ImmichLockedPhotosView(
-                session: model.immichLocked,
-                sceneID: sceneID
-            ) }
-            .sheet(isPresented: $showLiveReads) { liveReadsSheet }
-    }
-
-    private var liveReadsSheet: some View {
-        NavigationStack {
-            List {
-                LivePlacementCleanupPanel(cleanup: model.view?.livePlacementCleanup) {
-                    model.immichLocked.retryLivePlacementCleanup(captureID: $0)
-                }
-                OrdinaryLivePairImageCleanupPanel(session: model.ordinaryLivePairImages)
-                OrdinaryLiveReadPanel(
-                    ordinary: model.view?.ordinaryLiveActions ?? [],
-                    progress: model.view?.ordinaryLiveProgress,
-                    discover: { model.immichLocked.discoverOrdinaryLivePairs() },
-                    cancel: { model.immichLocked.cancelOrdinaryLivePair(requestID: $0) },
-                    refresh: { model.immichLocked.ordinaryLivePair(type: "refreshOrdinaryLivePair", parent: $0) },
-                    play: { model.immichLocked.ordinaryLivePair(type: "playOrdinaryLivePair", parent: $0) },
-                    cleanup: { model.immichLocked.cleanupOrdinaryLivePair(requestID: $0) }
-                )
-            }.navigationTitle("Live Photo の通常再生")
-                .toolbar { Button("閉じる") { showLiveReads = false } }
-        }
-    }
-
-    private var importSheets: some View {
-        privacySheets
-            .sheet(isPresented: $showImportHistory) {
-                NavigationStack {
-                    ImportHistoryView(
-                        records: model.importHistory,
-                        notices: model.view?.importNotices ?? [],
-                        inspect: { model.inspectImport(id: $0) }
-                    )
-                    .safeAreaInset(edge: .bottom) { HistoryNavigation(model: model, family: .import) }
-                    .task(id: model.catalogSeq) {
-                        await model.readHistory(.import)
-                    }
-                    .toolbar { Button("閉じる") { showImportHistory = false } }
-                }
-            }
-            .sheet(isPresented: $showImport) {
-                ExternalImportView(stage: { urls, operation in
-                    try await model.stageExternalImport(urls, operation: operation)
-                }, discard: { operation in
-                    await model.discardUnsubmittedImport(operation)
-                }, submit: { operation, destination, items in
-                    model.importExternalFiles(operation: operation, destination: destination, items: items)
-                })
-            }
             .sheet(isPresented: $model.showTrash) { TrashView(model: model) }
             .sheet(isPresented: $model.showEditPasteRecords) { EditPasteRecordsView(model: model) }
     }
 
     private var content: some View {
-        importSheets
-            .libraryErrorAlert(model, active: viewer == nil && !model.showTransfers)
+        librarySheets
+            .libraryErrorAlert(model)
             .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmIndex, titleVisibility: .visible) {
                 Button("原本を照合") { model.indexOriginals() }
             } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }
@@ -371,11 +304,11 @@ private extension InteractiveGallery {
                 Text("多く表示").tag(5)
             }
             Divider()
-            Button("ファイルを取り込む…", systemImage: "square.and.arrow.down") { showImport = true }
+            Button("ファイルを取り込む…", systemImage: "square.and.arrow.down") { sheet = .importFiles }
                 .modifier(DisabledWhileBusy(model: model))
             Button("一覧を更新", systemImage: "arrow.clockwise") { model.refresh(requestPermission: true) }
                 .modifier(DisabledWhileBusy(model: model))
-            Button("照合索引を共有…") { showSharedIndex = true }
+            Button("照合索引を共有…") { sheet = .sharedIndex }
                 .disabled(model.libraryInfo?.appleAccess != .full)
                 .modifier(DisabledWhileBusy(model: model))
             AutomaticIndexControls(index: model.automaticIndex, pending: model.pendingAppleCount)
@@ -538,19 +471,19 @@ private extension InteractiveGallery {
 
     private var recordsMenu: some View {
         Menu("記録と案内", systemImage: "clock.arrow.circlepath") {
-            Button("取り込み・複製の記録", systemImage: "clock") { showImportHistory = true }
+            Button("取り込み・複製の記録", systemImage: "clock") { sheet = .importHistory }
             Button("Apple Photos の削除と復元案内", systemImage: "trash") { model.showAppleTrash = true }
                 .modifier(DisabledWhileBusy(model: model))
             Button("Apple Photos の非表示変更と再表示案内", systemImage: "eye.slash") {
                 model.showAppleVisibility = true
             }.accessibilityIdentifier("appleVisibilityHistory")
-            Button("このアプリで保護した写真", systemImage: "lock") { showProtected = true }
+            Button("このアプリで保護した写真", systemImage: "lock") { sheet = .protected }
                 .accessibilityIdentifier("protectedPhotosHistory")
-            Button("Immich のアーカイブ変更記録", systemImage: "archivebox") { showImmichArchive = true }
+            Button("Immich のアーカイブ変更記録", systemImage: "archivebox") { sheet = .immichArchive }
                 .accessibilityIdentifier("immichArchiveHistory")
-            Button("Live Photo の通常再生", systemImage: "livephoto") { showLiveReads = true }
+            Button("Live Photo の通常再生", systemImage: "livephoto") { sheet = .liveReads }
                 .accessibilityIdentifier("ordinaryLivePairHistory")
-            Button("Immich のロック写真", systemImage: "lock.rectangle") { showImmichLocked = true }
+            Button("Immich のロック写真", systemImage: "lock.rectangle") { sheet = .immichLocked }
                 .accessibilityIdentifier("immichLockedPhotosHistory")
             Button("Immich の最近削除した項目", systemImage: "trash") { model.showTrash = true }
                 .modifier(DisabledWhileBusy(model: model))

@@ -71,9 +71,6 @@ struct CollectionBrowserView: View {
                     after = page.dropLast().last?.ordinal
                 }
             }
-            if let error = model.errorMessage {
-                Text(error).foregroundStyle(.red)
-            }
         }
         .task(id: "\(model.catalogSeq)-\(after ?? -1)") {
             guard let scope = model.view?.appleScope, let query = model.query else { return }
@@ -109,11 +106,11 @@ struct CollectionBrowserView: View {
         } message: { Text("子フォルダーとアルバムも削除されます。写真と動画の原本はライブラリに残ります。") }
         .sheet(isPresented: $moving) {
             if let parent {
-                CollectionMoveView(model: model, key: parent)
+                CollectionMoveView(model: model, key: parent).libraryErrorAlert(model)
             }
         }
         .sheet(isPresented: $ordering) {
-            orderingSheet
+            orderingSheet.libraryErrorAlert(model)
         }
     }
 

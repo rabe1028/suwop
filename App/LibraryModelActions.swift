@@ -263,7 +263,10 @@ extension LibraryModel {
         view?.canTransfer == true && !hasLaneWork
     }
 
-    func configure(address: String, apiKey: String, allowHTTP: Bool, adding: Bool = false) {
+    /// Returns the identifier the saved connection will carry.
+    @discardableResult func configure(
+        address: String, apiKey: String, allowHTTP: Bool, adding: Bool = false
+    ) -> String {
         immichArchive.revokeForConnectionChange()
         immichLocked.close()
         let id = UUID().uuidString
@@ -287,7 +290,7 @@ extension LibraryModel {
                 "now": .number(now),
             ])
         }
-        showSettings = false
+        return id
     }
 
     func changeImmichConnection(_ type: String, scope: String? = nil) {

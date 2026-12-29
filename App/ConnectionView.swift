@@ -16,6 +16,7 @@ struct ConnectionView: View {
     @State private var loadingAmazon = false
     @State private var amazonError: String?
     @State private var keyError: String?
+    @State private var connecting: String?
     var body: some View {
         NavigationStack {
             Form {
@@ -99,6 +100,12 @@ struct ConnectionView: View {
                         saveImmich(adding: false)
                     }
                     .accessibilityIdentifier("immichSave").disabled(immichInputDisabled)
+                    if connecting != nil, model.isBusy {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("接続を確認中…").foregroundStyle(.secondary)
+                        }
+                    }
                     if let version = model.serverVersion {
                         Text("接続中: Immich \(version)").font(.caption)
                     }
@@ -159,6 +166,7 @@ struct ConnectionView: View {
                 AmazonLoginView { account in
                     model.configureAmazon(account, replacing: reconnectingAmazonScope)
                 }
+                .libraryErrorAlert(model)
             }
             .alert(
                 "接続の名前",
@@ -191,6 +199,16 @@ struct ConnectionView: View {
                     AutomaticCopySettings(model: model, destination: copyDestination)
                 }
             }
+            .onChange(of: isConnected) { _, connected in
+                if connected {
+                    dismiss()
+                }
+            }
+            .onChange(of: model.isBusy) { _, busy in
+                if !busy {
+                    connecting = nil
+                }
+            }
             .onAppear {
                 if let settings = model.connection {
                     address = settings.address
@@ -198,8 +216,9 @@ struct ConnectionView: View {
                 }
             }
         }
+        .libraryErrorAlert(model)
         #if os(macOS)
-        .frame(minWidth: 540, minHeight: 600)
+            .frame(minWidth: 540, minHeight: 600)
         #endif
     }
 
@@ -208,9 +227,12 @@ struct ConnectionView: View {
             key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var isConnected: Bool {
+        model.configuredImmich.contains { $0.settings.credentialID == connecting }
+    }
+
     private func saveImmich(adding: Bool) {
-        model.configure(address: address, apiKey: key, allowHTTP: allowHTTP, adding: adding)
-        key = ""
+        connecting = model.configure(address: address, apiKey: key, allowHTTP: allowHTTP, adding: adding)
     }
 
     private func sendConnectionAction(_ type: String, _ scope: String) {

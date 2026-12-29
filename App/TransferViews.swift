@@ -5,6 +5,8 @@ struct TransfersView: View {
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var pending: TransferReceipt?
+    @State private var receipts = RowPages<ReceiptSummary>(size: 50)
+
     var body: some View {
         NavigationStack {
             List {
@@ -36,10 +38,7 @@ struct TransfersView: View {
                         }
                     }
                 }
-                if model.receipts.count == 50, let last = model.receipts.last {
-                    Button("次の転送記録") { Task { await readReceipts(.init(createdAt: last.createdAt, id: last.id)) } }
-                }
-                ForEach(model.receipts, id: \.id) { receipt in
+                ForEach(receipts.rows, id: \.id) { receipt in
                     Section {
                         Text(receipt.names.first ?? "写真").font(.headline)
                         Text(receipt.createdAt, style: .date).font(.caption).foregroundStyle(.secondary)
@@ -74,6 +73,7 @@ struct TransfersView: View {
                         }
                     }
                 }
+                MoreRows(model: model, pages: receipts, read: receiptPage)
             }
             .overlay {
                 if hasNoRecords, !model.isBusy {
@@ -84,7 +84,8 @@ struct TransfersView: View {
                 await model.readHistory(.uploadIntent)
                 await model.readHistory(.pendingUpload)
             }
-            .task(id: model.catalogSeq) { await readReceipts(nil) }
+            .task(id: model.catalogSeq) { await model.reload(receipts, receiptPage) }
+            .onChange(of: model.query.map(ObjectIdentifier.init)) { receipts.removeAll() }
             .libraryErrorAlert(model)
             .navigationTitle("転送履歴・移動確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
@@ -112,20 +113,16 @@ struct TransfersView: View {
         #endif
     }
 
-    private func readReceipts(_ after: ReceiptCursor?) async {
-        do {
-            let page = try await model.query?.receipts(.init(after: after, limit: 50))
-            try Task.checkCancellation()
-            model.receipts = page ?? []
-        } catch {
-            if !Task.isCancelled {
-                model.errorMessage = error.userFacingMessage
-            }
-        }
+    private func receiptPage(
+        _ query: LibraryQuery, after last: ReceiptSummary?, limit: Int64
+    ) async throws -> [ReceiptSummary] {
+        try await query.receipts(.init(
+            after: last.map { .init(createdAt: $0.createdAt, id: $0.id) }, limit: limit
+        ))
     }
 
     private var hasNoRecords: Bool {
-        model.receipts.isEmpty && model.pendingUploads.isEmpty && model.uploadIntents.isEmpty
+        receipts.rows.isEmpty && model.pendingUploads.isEmpty && model.uploadIntents.isEmpty
     }
 
     private func phase(_ phase: TransferPhase) -> String {

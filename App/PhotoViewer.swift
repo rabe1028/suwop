@@ -255,7 +255,7 @@ extension PhotoViewer {
                 位置情報を除く場合は再書き出しします。原本には位置情報などのメタデータ、Live Photoの動画、RAWが含まれます。
                 """)
             }
-            .libraryErrorAlert(model, active: !showInfo)
+            .libraryErrorAlert(model)
         #if os(macOS)
             .frame(minWidth: 700, minHeight: 580)
         #endif

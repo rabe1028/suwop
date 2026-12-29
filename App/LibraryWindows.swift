@@ -5,15 +5,14 @@ import SuwopShell
     var returnCursor: Cursor?
 }
 
-struct LibraryHistory {
+@MainActor struct LibraryHistory {
     struct Page {
         let after: Int64?
         let window: JournalWindow
     }
 
     var pages: [HistoryFamily: Page] = [:]
-    var trashWindow = TrashWindow()
-    var trashAfter: Int64?
+    let trash = RowPages<TrashRow>()
     var trashCounts: TrashCounts?
 
     subscript(family: HistoryFamily) -> [JournalEntry]? {
@@ -23,7 +22,7 @@ struct LibraryHistory {
 
 extension LibraryModel {
     var trashRows: [TrashRow] {
-        history.trashWindow.rows
+        history.trash.rows
     }
 
     var trashCounts: TrashCounts? {
@@ -42,11 +41,9 @@ extension LibraryModel {
         libraryInfo = nil
         albums = []
         detail = nil
-        receipts = []
         transferTargets = []
         history = LibraryHistory()
         historyRequests = [:]
-        trashRequest = nil
     }
 
     func updateWindows(_ snapshot: RuntimeSnapshot) {
@@ -180,25 +177,19 @@ extension LibraryModel {
         }
     }
 
-    func readTrash(after: Int64? = nil) async {
-        guard let query else { return }
-        let token = UUID()
-        trashRequest = token
-        do {
+    func readTrash() async {
+        await reading { query in
             let summary = try await query.trashSummary()
-            var page = TrashWindow()
-            if let scope = summary.verified ?? summary.scopes.first?.key {
-                page = try await query.trashWindow(.init(after: after, limit: 100, scope: scope))
-            }
             try Task.checkCancellation()
-            guard self.query === query, trashRequest == token else { return }
-            history.trashCounts = summary
-            history.trashAfter = after
-            history.trashWindow = page
-        } catch {
-            if !Task.isCancelled {
-                errorMessage = error.userFacingMessage
+            if self.query === query {
+                history.trashCounts = summary
             }
         }
+        await reload(history.trash, trashPage)
+    }
+
+    func trashPage(_ query: LibraryQuery, after last: TrashRow?, limit: Int64) async throws -> [TrashRow] {
+        guard let scope = trashCounts?.verified ?? trashCounts?.scopes.first?.key else { return [] }
+        return try await query.trashWindow(.init(after: last?.ordinal, limit: limit, scope: scope)).rows
     }
 }
