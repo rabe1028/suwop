@@ -883,16 +883,18 @@ public struct BrowserOptions: Codable, Sendable {
     public var presence: Presence?
     public var provider: Provider?
     public var query: String
+    public var referenceDay: Int64?
     public var sort: PhotoSort
     public var source: WindowSource?
     public var timeZone: String?
-    public init(destination: GalleryDestinationKey? = nil, filter: PhotoFilter, originalMatch: OriginalMatchFilter? = nil, presence: Presence? = nil, provider: Provider? = nil, query: String, sort: PhotoSort, source: WindowSource? = nil, timeZone: String? = nil) {
+    public init(destination: GalleryDestinationKey? = nil, filter: PhotoFilter, originalMatch: OriginalMatchFilter? = nil, presence: Presence? = nil, provider: Provider? = nil, query: String, referenceDay: Int64? = nil, sort: PhotoSort, source: WindowSource? = nil, timeZone: String? = nil) {
         self.destination = destination
         self.filter = filter
         self.originalMatch = originalMatch
         self.presence = presence
         self.provider = provider
         self.query = query
+        self.referenceDay = referenceDay
         self.sort = sort
         self.source = source
         self.timeZone = timeZone

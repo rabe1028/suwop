@@ -7,7 +7,7 @@ use crate::{
     privacy::PublishedLibrary,
 };
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PhotoFilter {
@@ -64,6 +64,9 @@ pub struct BrowserOptions {
     /// Filter the existing unified rows by exact storage membership.
     pub destination: Option<GalleryDestinationKey>,
     pub time_zone: Option<String>,
+    /// The local day, such as 20261227, that "昨日" and "先月" count from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_day: Option<i32>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]

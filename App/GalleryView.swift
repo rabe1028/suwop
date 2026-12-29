@@ -466,6 +466,7 @@ extension InteractiveGallery {
             filter: filter,
             originalMatch: originalMatch,
             query: query,
+            referenceDay: LocalDay().number,
             sort: sort,
             timeZone: TimeZone.current.identifier
         ))

@@ -1,11 +1,18 @@
-use super::{Phrase, fold, interpret, same_kana};
+use super::{Phrase, day, fold, interpret, same_kana};
 use suwop_catalog::{model::Provider, search::Term};
 
-fn terms(query: &str) -> Vec<Term> {
-    interpret(query)
+const WEDNESDAY: i32 = 20_261_223;
+const SUNDAY: i32 = 20_261_227;
+
+fn terms_on(query: &str, today: i32) -> Vec<Term> {
+    interpret(query, day(today))
         .into_iter()
         .map(Phrase::into_term)
         .collect()
+}
+
+fn terms(query: &str) -> Vec<Term> {
+    terms_on(query, WEDNESDAY)
 }
 
 fn is_text(term: &Term, text: &str) -> bool {
@@ -17,8 +24,185 @@ fn is_text(term: &Term, text: &str) -> bool {
 }
 
 #[test]
+fn dates_with_a_year_are_exact_days_or_written_so() {
+    for (query, from, to) in [
+        ("2025年", 20_250_101, 20_251_231),
+        ("２０２５年", 20_250_101, 20_251_231),
+        ("2025年7月", 20_250_701, 20_250_731),
+        ("2025年7月10日", 20_250_710, 20_250_710),
+        ("2025年七月", 20_250_701, 20_250_731),
+        ("令和7年", 20_250_101, 20_251_231),
+        ("令和元年", 20_190_101, 20_191_231),
+        ("平成30年8月", 20_180_801, 20_180_831),
+        ("昭和60年", 19_850_101, 19_851_231),
+        ("大正15年", 19_260_101, 19_261_231),
+        ("2010年代", 20_100_101, 20_191_231),
+        ("90年代", 19_900_101, 19_991_231),
+        ("00年代", 20_000_101, 20_091_231),
+    ] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert_eq!(found[0].days, [(from, to)], "{query}");
+        assert_eq!(found[0].text, Some(fold(query)));
+        assert!(found[0].whole_numbers, "{query}");
+    }
+}
+
+#[test]
+fn a_number_like_a_date_is_also_a_word() {
+    for (query, from, to) in [
+        ("2025", 20_250_101, 20_251_231),
+        ("202507", 20_250_701, 20_250_731),
+        ("20250710", 20_250_710, 20_250_710),
+    ] {
+        let found = interpret(query, None);
+        assert_eq!(found.len(), 1, "{query}");
+        assert_eq!(found[0].album_words(), Some(query));
+        assert_eq!(found[0].term.days, [(from, to)], "{query}");
+        assert_eq!(found[0].term.text.as_deref(), Some(query));
+        assert!(!found[0].term.whole_numbers, "{query}");
+    }
+    for query in ["1234", "202513", "20250732", "2025071", "20250710_1.jpg"] {
+        assert!(is_text(&terms(query)[0], query), "{query}");
+    }
+    assert_eq!(terms("2025の夏").len(), 2);
+}
+
+#[test]
+fn separated_dates_also_match_names() {
+    for (query, from, to) in [
+        ("2025/7", 20_250_701, 20_250_731),
+        ("2025-07-10", 20_250_710, 20_250_710),
+        ("2025.7.10", 20_250_710, 20_250_710),
+    ] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert_eq!(found[0].days, [(from, to)], "{query}");
+        assert_eq!(found[0].text.as_deref(), Some(query));
+    }
+}
+
+#[test]
+fn months_without_a_year_match_every_year() {
+    for (query, from, to) in [
+        ("7月", 701, 731),
+        ("十二月", 1201, 1231),
+        ("7月10日", 710, 710),
+        ("7/10", 710, 710),
+    ] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert_eq!(found[0].yearly, [(from, to)], "{query}");
+        assert_eq!(found[0].text.as_deref(), Some(query));
+    }
+}
+
+#[test]
+fn impossible_dates_stay_text() {
+    for query in [
+        "13月",
+        "2025年13月40日",
+        "7月32日",
+        "13/40",
+        "3日",
+        "95年代",
+    ] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert!(is_text(&found[0], query), "{query}");
+    }
+}
+
+#[test]
+fn relative_days_count_from_the_day_of_the_search() {
+    for (query, from, to) in [
+        ("今日", 20_261_223, 20_261_223),
+        ("昨日", 20_261_222, 20_261_222),
+        ("きのう", 20_261_222, 20_261_222),
+        ("一昨日", 20_261_221, 20_261_221),
+        ("今週", 20_261_220, 20_261_227),
+        ("先週", 20_261_213, 20_261_220),
+        ("先々週", 20_261_206, 20_261_213),
+        ("先週末", 20_261_219, 20_261_220),
+        ("今月", 20_261_201, 20_261_231),
+        ("先月", 20_261_101, 20_261_130),
+        ("先々月", 20_261_001, 20_261_031),
+        ("今年", 20_260_101, 20_261_231),
+        ("去年", 20_250_101, 20_251_231),
+        ("昨年", 20_250_101, 20_251_231),
+        ("一昨年", 20_240_101, 20_241_231),
+        ("最近", 20_261_123, 20_261_223),
+        ("3日前", 20_261_220, 20_261_220),
+        ("二週間前", 20_261_206, 20_261_213),
+        ("3か月前", 20_260_901, 20_260_930),
+        ("十ヶ月前", 20_260_201, 20_260_228),
+        ("5年前", 20_210_101, 20_211_231),
+    ] {
+        let expected = Term {
+            days: vec![(from, to)],
+            ..Term::default()
+        };
+        assert_eq!(terms(query), [expected], "{query}");
+    }
+}
+
+#[test]
+fn the_same_time_of_another_year_is_one_period() {
+    for (query, from, to) in [
+        ("去年の今日", 20_251_223, 20_251_223),
+        ("1年前の今日", 20_251_223, 20_251_223),
+        ("3年前の今月", 20_231_201, 20_231_231),
+        ("去年の今週", 20_251_221, 20_251_228),
+        ("去年の今頃", 20_251_209, 20_260_106),
+    ] {
+        let expected = Term {
+            days: vec![(from, to)],
+            ..Term::default()
+        };
+        assert_eq!(terms(query), [expected], "{query}");
+    }
+    assert_eq!(
+        terms_on("去年の今日", 20_240_229)[0].days,
+        [(20_230_228, 20_230_228)]
+    );
+    let found = terms("去年の今日子");
+    assert_eq!(found[0].days, [(20_250_101, 20_251_231)]);
+    assert!(is_text(&found[1], "今日子"));
+}
+
+#[test]
+fn a_week_includes_both_sunday_and_monday_starts() {
+    for (query, from, to) in [
+        ("今週", 20_261_221, 20_270_102),
+        ("先週", 20_261_214, 20_261_226),
+        ("先週末", 20_261_219, 20_261_220),
+    ] {
+        assert_eq!(terms_on(query, SUNDAY)[0].days, [(from, to)], "{query}");
+    }
+}
+
+#[test]
+fn relative_words_are_text_without_a_day() {
+    let found = interpret("去年 2025年", None);
+    assert_eq!(found.len(), 2);
+    assert!(is_text(&found[0].term, "去年"));
+    assert_eq!(found[1].term.days, [(20_250_101, 20_251_231)]);
+}
+
+#[test]
 fn words_that_begin_like_a_condition_stay_whole() {
-    for query in ["木の実", "動画編集", "rawson", "の", "海の動画集"] {
+    for query in [
+        "木の実",
+        "夏祭り",
+        "春日",
+        "今日子",
+        "今年度",
+        "動画編集",
+        "rawson",
+        "の",
+        "7月号",
+        "海の動画集",
+    ] {
         let found = terms(query);
         assert_eq!(found.len(), 1, "{query}");
         assert!(is_text(&found[0], query), "{query}");
@@ -27,21 +211,52 @@ fn words_that_begin_like_a_condition_stay_whole() {
 
 #[test]
 fn a_sentence_splits_into_conditions_and_words() {
+    let found = terms("去年の夏の海");
+    assert_eq!(found.len(), 3);
+    assert_eq!(found[0].days, [(20_250_101, 20_251_231)]);
+    assert_eq!(found[1].yearly, [(601, 831)]);
+    assert!(is_text(&found[2], "海"));
+
+    let found = terms("2025年7月の動画");
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].days, [(20_250_701, 20_250_731)]);
+    assert_eq!(found[1].flags, 2);
+
     let found = terms("海の動画");
     assert_eq!(found.len(), 2);
     assert!(is_text(&found[0], "海"));
     assert_eq!(found[1].flags, 2);
 
-    let found = terms("お気に入り 動画");
-    assert_eq!(found, terms("お気に入り動画"));
+    let found = terms("昨日撮った写真");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].days, [(20_261_222, 20_261_222)]);
+
+    let found = terms("去年 夏");
+    assert_eq!(found, terms("去年夏"));
+}
+
+#[test]
+fn words_about_when_a_photo_was_taken_add_nothing() {
+    for (query, plain) in [
+        ("2025年撮影の写真", "2025年"),
+        ("2025年に撮影した写真", "2025年"),
+        ("去年の夏ごろに撮った写真", "去年夏"),
+        ("去年の夏ごろ撮った動画", "去年夏 動画"),
+        ("夏の頃の海", "夏 海"),
+        ("夏頃の海", "夏 海"),
+        ("夏ごろ、海", "夏 海"),
+        ("去年に海", "去年 海"),
+    ] {
+        assert_eq!(terms(query), terms(plain), "{query}");
+    }
 }
 
 #[test]
 fn only_one_connector_is_taken_from_a_word() {
     for (query, word) in [
-        ("動画ののれん", "のれん"),
-        ("動画にに", "に"),
-        ("動画のコロッケ", "コロッケ"),
+        ("夏ののれん", "のれん"),
+        ("冬にに", "に"),
+        ("冬のコロッケ", "コロッケ"),
     ] {
         let found = terms(query);
         assert_eq!(found.len(), 2, "{query}");
@@ -51,7 +266,15 @@ fn only_one_connector_is_taken_from_a_word() {
 
 #[test]
 fn a_condition_is_recognized_in_either_kana() {
-    for (query, plain) in [("びでお", "ビデオ"), ("オ気ニ入リ", "お気に入り")] {
+    for (query, plain) in [
+        ("くりすます", "クリスマス"),
+        ("はろうぃんの海", "ハロウィンの海"),
+        ("びでお", "ビデオ"),
+        ("オ気ニ入リ", "お気に入り"),
+        ("キノウ", "きのう"),
+        ("オトトシ", "おととし"),
+        ("去年ノ今日", "去年の今日"),
+    ] {
         assert_eq!(terms(query), terms(plain), "{query}");
     }
 }
@@ -90,6 +313,7 @@ fn live_alone_is_a_word() {
 #[test]
 fn photo_words_add_nothing_beside_other_words() {
     assert_eq!(terms("海の写真"), terms("海"));
+    assert_eq!(terms("夏の写真"), terms("夏"));
     assert!(is_text(&terms("写真")[0], "写真"));
 }
 
@@ -128,4 +352,11 @@ fn very_long_words_are_one_text() {
     let found = terms(&query);
     assert_eq!(found.len(), 1);
     assert!(is_text(&found[0], &query));
+}
+
+#[test]
+fn days_reject_impossible_calendar_values() {
+    assert!(day(20_260_229).is_none());
+    assert!(day(-1).is_none());
+    assert!(day(20_240_229).is_some());
 }

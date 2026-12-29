@@ -162,7 +162,7 @@ CREATE INDEX photo_undated ON photo(id, flags, ungated_flags, scope_mask, ungate
 CREATE INDEX photo_by_name ON photo(sort_name, id, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class);
 
 CREATE TABLE photo_text (photo_id INTEGER PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
-	text TEXT NOT NULL,                       -- names, resource names, description, date terms of every member
+	text TEXT NOT NULL,                       -- names, resource names and description of every member; dates are searched through local_day
 	ungated_text TEXT);                       -- the same over non-Apple members; NULL when it equals text
 CREATE TABLE photo_stat (gated INTEGER PRIMARY KEY CHECK(gated IN (0,1)),
 	total INTEGER NOT NULL, favorites INTEGER NOT NULL, videos INTEGER NOT NULL, live INTEGER NOT NULL, raw INTEGER NOT NULL);
@@ -368,7 +368,7 @@ With change tokens (§6.2) the gate changes as follows.
 
 **Derived fields while the gate is closed.** A photo with Apple and non-Apple members is shown through its non-Apple members only. Row assembly drops members that are not presentable and picks the preview among the rest.
 
-- Only the sort key may reflect a gated Apple member: `sort_instant`, `local_day` and `sort_name`, that is, the tile's position and its date section.
+- Only the sort key may reflect a gated Apple member: `sort_instant`, `local_day` and `sort_name`, that is, the tile's position and its date section. A date search follows `local_day` too, also during a scan, so it finds a photo in the section that shows it.
 - Everything a user reads or counts comes from presentable members only: preview, playback, badges, title, member count and every detail field; flag filters and their totals (`ungated_flags`); summary counts (`photo_stat` row 1); text search (`photo_text.ungated_text`). A photo whose only members are gated Apple assets is neither shown nor counted.
 
 That rule is OD-B. With token checks the gate is closed only from launch to the first check and during a full-scan fallback.

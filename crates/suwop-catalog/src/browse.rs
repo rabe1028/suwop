@@ -366,7 +366,7 @@ impl Browse<'_> {
             crate::materialize::zone(db)?,
         )))
     }
-    fn matches_scan(&self, id: i64, mask: i64) -> Result<bool> {
+    fn matches_scan(&self, id: i64, mask: i64, section: Option<i64>) -> Result<bool> {
         if !self.scanning || mask.cast_unsigned() & self.flags.providers[0] == 0 {
             return Ok(true);
         }
@@ -376,9 +376,10 @@ impl Browse<'_> {
         if c.unfiltered() {
             return Ok(true);
         }
-        let Some(p) = self.projected(id)? else {
+        let Some(mut p) = self.projected(id)? else {
             return Ok(false);
         };
+        p.day = section;
         if c.require != 0 && p.flags & i64::from(c.require) == 0
             || p.flags & i64::from(c.exclude) != 0
         {
@@ -563,7 +564,7 @@ impl Browse<'_> {
         let mut stmt = self.tx.db.prepare_cached(sql)?;
         let mut rows = stmt.query(params_from_iter(args))?;
         while let Some(r) = rows.next()? {
-            if !self.matches_scan(r.get(3)?, r.get(4)?)? {
+            if !self.matches_scan(r.get(3)?, r.get(4)?, r.get(0)?)? {
                 continue;
             }
             if let Some(allowed) = &self.criteria.allowed {
@@ -887,13 +888,13 @@ impl Browse<'_> {
         }
         let order = if reverse { "DESC" } else { "ASC" };
         let sql = format!(
-            "SELECT photo.id,m.ordinal,scope_mask,presence_class FROM album_member m JOIN asset a ON a.native_id=m.native_id AND a.scope_id=(SELECT scope_id FROM album WHERE id={id}) JOIN photo ON photo.id=a.photo_id WHERE {predicate} AND NOT EXISTS(SELECT 1 FROM asset other JOIN album_member prior ON prior.native_id=other.native_id AND prior.album_id=m.album_id WHERE other.photo_id=a.photo_id AND other.scope_id=a.scope_id AND prior.ordinal<m.ordinal) ORDER BY m.ordinal {order}"
+            "SELECT photo.id,m.ordinal,scope_mask,presence_class,local_day FROM album_member m JOIN asset a ON a.native_id=m.native_id AND a.scope_id=(SELECT scope_id FROM album WHERE id={id}) JOIN photo ON photo.id=a.photo_id WHERE {predicate} AND NOT EXISTS(SELECT 1 FROM asset other JOIN album_member prior ON prior.native_id=other.native_id AND prior.album_id=m.album_id WHERE other.photo_id=a.photo_id AND other.scope_id=a.scope_id AND prior.ordinal<m.ordinal) ORDER BY m.ordinal {order}"
         );
         let mut stmt = self.tx.db.prepare_cached(&sql)?;
         let mut rows = stmt.query(params_from_iter(args))?;
         while let Some(r) = rows.next()? {
             let id = r.get(0)?;
-            if !self.matches_scan(id, r.get(2)?)? {
+            if !self.matches_scan(id, r.get(2)?, r.get(4)?)? {
                 continue;
             }
             if let Some(allowed) = &self.criteria.allowed
