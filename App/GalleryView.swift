@@ -21,7 +21,6 @@ struct InteractiveGallery: View {
     @State private var viewer: ViewerRequest?
     @State private var navigation = GalleryNavigation()
     @State private var confirmIndex = false
-    @State private var creatingAlbum = false
     @AppStorage("galleryDensity") private var density = 3
     @State private var timeline: Grouping = .all
 
@@ -57,7 +56,12 @@ struct InteractiveGallery: View {
         TabView(selection: $tab) {
             library.tabItem { Label("ライブラリ", systemImage: "photo.on.rectangle") }.tag(0)
             GalleryTab(selected: tab == 1) {
-                GalleryModelContent(model: model) { collections }
+                GalleryCollections(
+                    model: model,
+                    sceneID: sceneID,
+                    presented: tab == 1,
+                    showsOrganization: $showOrganization
+                )
             }.tabItem { Label("コレクション", systemImage: "square.stack") }.tag(1)
             GalleryTab(selected: tab == 2) {
                 PhotoSearchView(
@@ -97,7 +101,6 @@ struct InteractiveGallery: View {
                 tab: tab,
                 empty: model.browser?.total == 0,
                 noMatches: model.gallery?.layout?.total == 0,
-                creatingAlbum: creatingAlbum,
                 showOrganization: showOrganization,
                 selecting: selecting.wrappedValue,
                 filter: filter,
@@ -309,48 +312,6 @@ private extension InteractiveGallery {
         return originalMatch?.title ?? "絞り込み"
     }
 
-    var collections: some View {
-        NavigationStack {
-            List {
-                Section("ライブラリ") {
-                    collectionRow(.all, count: model.browser?.total ?? 0)
-                    collectionRow(.favorites, count: model.browser?.favorites ?? 0)
-                }
-                Section("メディアタイプ") {
-                    collectionRow(.videos, count: model.browser?.videos ?? 0)
-                    collectionRow(.live, count: model.browser?.live ?? 0)
-                    collectionRow(.raw, count: model.browser?.raw ?? 0)
-                }
-                AlbumsSection(model: model, creating: $creatingAlbum)
-                Section("整理") {
-                    Button { showOrganization = true } label: {
-                        Label("見つける：場所・思い出・重複コピー", systemImage: "sparkle.magnifyingglass")
-                    }.accessibilityIdentifier("organizationCollection")
-                    Button("Apple Photos の非表示変更と再表示案内", systemImage: "eye.slash") {
-                        model.showAppleVisibility = true
-                    }.accessibilityIdentifier("appleVisibilityCollectionHistory")
-                    Button("Immich の最近削除した項目", systemImage: "trash") { model.showTrash = true }
-                        .modifier(DisabledWhileBusy(model: model))
-                }
-            }.navigationTitle("コレクション")
-                .navigationDestination(isPresented: $showOrganization) {
-                    OrganizationBrowserView(model: model, sceneID: sceneID)
-                }
-                .onChange(of: showOrganization) { _, presented in
-                    if !presented {
-                        model.endOrganizationBrowse()
-                    }
-                }
-                .onChange(of: tab) { _, value in
-                    if value != 1 {
-                        showOrganization = false
-                    }
-                }
-                .task { model.refreshAlbums() }
-                .sheet(isPresented: $creatingAlbum) { AlbumCreationView(model: model) }
-        }
-    }
-
     private var recordsMenu: some View {
         Menu("記録と案内", systemImage: "clock.arrow.circlepath") {
             Button("取り込み・複製の記録", systemImage: "clock") { sheet = .importHistory }
@@ -371,19 +332,5 @@ private extension InteractiveGallery {
                 .modifier(DisabledWhileBusy(model: model))
             Button("編集のコピーと貼り付け結果", systemImage: "doc.on.clipboard") { model.showEditPasteRecords = true }
         }.accessibilityIdentifier("recordsMenu")
-    }
-
-    func collectionRow(_ value: PhotoFilter, count: Int64) -> some View {
-        Button { destination = nil
-            originalMatch = nil
-            filter = value
-            tab = 0
-        } label: {
-            HStack { Label(value.title, systemImage: value.symbol)
-                Spacer()
-                Text(count.formatted()).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
-        }.foregroundStyle(.primary)
     }
 }

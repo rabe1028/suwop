@@ -35,7 +35,6 @@ extension LibraryModel {
         catalogSeq = -1
         selection = SelectionCounts(assets: 0, photos: 0)
         libraryInfo = nil
-        albums = []
         details.withdraw()
         transferTargets = []
         history = LibraryHistory()
@@ -139,21 +138,6 @@ extension LibraryModel {
         let window = makeWindow(request, reader: query)
         gallery = window
         Task { await window.reload() }
-    }
-
-    func readAlbums(after: AlbumCursor? = nil) async {
-        guard let query else { return }
-        do {
-            let rows = try await query.albums(.init(after: after, limit: 100))
-            try Task.checkCancellation()
-            if self.query === query {
-                albums = rows
-            }
-        } catch {
-            if !Task.isCancelled {
-                errorMessage = error.userFacingMessage
-            }
-        }
     }
 
     func readHistory(_ family: HistoryFamily, after: Int64? = nil) async {

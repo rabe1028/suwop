@@ -17,7 +17,6 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let tab: Int
         let empty: Bool
         let noMatches: Bool
-        let creatingAlbum: Bool
         let showOrganization: Bool
         let selecting: Bool
         let filter: PhotoFilter
@@ -45,17 +44,6 @@ struct DisabledWhileBusy: ViewModifier {
 
     func body(content: Content) -> some View {
         content.disabled(model.isBusy)
-    }
-}
-
-/// Collections and selection depend on fast-changing counts and actions.
-/// Observe the full model there rather than rebuilding every toolbar.
-struct GalleryModelContent<Content: View>: View {
-    @ObservedObject var model: LibraryModel
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        content()
     }
 }
 

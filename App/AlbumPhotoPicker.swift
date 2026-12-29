@@ -9,23 +9,61 @@ struct AlbumPhotoPicker: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                VStack {
-                    Text("\(key.provider.title) にある写真を追加します。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Button("キャンセル", role: .cancel) { dismiss() }
-                        Spacer()
-                        Button("\(selected.count) 枚を追加") {
+            AlbumGrid(model: model, key: key, candidates: true, selecting: true, selected: $selected) { _ in }
+                .navigationTitle("写真を追加").inlineTitle()
+                .navigationSubtitle(selected.isEmpty ? key.provider.title : "\(selected.count) 枚を選択")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("追加") {
                             model.editAlbum(key, action: .add, keys: Array(selected))
                             dismiss()
                         }.disabled(selected.isEmpty || model.isBusy)
-                    }.buttonStyle(.bordered)
-                    AlbumGrid(model: model, key: key, candidates: true, selecting: true, selected: $selected) { _ in }
-                }.padding(.horizontal)
-            }.navigationTitle("写真を追加")
-                .onChange(of: model.catalogSeq) { selected.removeAll() }
+                    }
+                }
+                .task(id: model.catalogSeq) { await model.forgetStale(from: $selected, adding: true, album: key) }
         }
+    }
+}
+
+extension LibraryModel {
+    /// An album refuses all the photos when one of them has joined or left it in the meantime.
+    func forgetStale(from chosen: Binding<Set<AssetKey>>, adding: Bool, album: AlbumKey) async {
+        let asked = chosen.wrappedValue
+        guard let query, !asked.isEmpty else { return }
+        if let members = try? await query.members(of: album, among: asked), !Task.isCancelled {
+            chosen.wrappedValue.subtract(adding ? members : asked.subtracting(members))
+        }
+        await forgetRemoved(from: chosen)
+    }
+
+    private func forgetRemoved(from chosen: Binding<Set<AssetKey>>) async {
+        guard let query else { return }
+        for key in chosen.wrappedValue {
+            guard let reply = try? await query.assetRecord(.init(key: key)), !Task.isCancelled else { return }
+            if reply.asset == nil {
+                chosen.wrappedValue.remove(key)
+            }
+        }
+    }
+}
+
+private extension LibraryQuery {
+    /// Nil while the album is being read again.
+    func members(of album: AlbumKey, among keys: Set<AssetKey>) async throws -> Set<AssetKey>? {
+        guard try await isKnown(album) else { return nil }
+        var members = Set<AssetKey>()
+        var after: Int64?
+        repeat {
+            let page = try await albumMembers(.init(after: after, key: album, limit: 512))
+            members.formUnion(keys.intersection(page.map(\.key)))
+            after = page.count == 512 ? page.last?.ordinal : nil
+        } while after != nil && members.count < keys.count
+        return try await isKnown(album) ? members : nil
+    }
+
+    private func isKnown(_ album: AlbumKey) async throws -> Bool {
+        try await albums(.init(key: album, limit: 1)).first?.fullAccess == true
     }
 }
 

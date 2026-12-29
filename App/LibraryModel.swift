@@ -11,7 +11,6 @@ import SwiftUI
     @Published var gallery: PhotoWindow?
     @Published var selection = SelectionCounts(assets: 0, photos: 0)
     @Published var libraryInfo: LibraryInfo?
-    @Published var albums: [AlbumSummary] = []
     @Published var transferTargets: [TransferTarget] = []
     @Published var history = LibraryHistory()
     var historyRequests: [HistoryFamily: UUID] = [:]

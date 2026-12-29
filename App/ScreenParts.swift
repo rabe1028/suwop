@@ -72,6 +72,22 @@ struct MediaKindLabel: View {
     }
 }
 
+struct PanelRow: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(.tint).frame(width: 28)
+            Text(title).multilineTextAlignment(.leading)
+            Spacer()
+            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .contentShape(.rect)
+    }
+}
+
 extension View {
     func leadingTitle() -> some View {
         #if os(iOS)

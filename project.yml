@@ -203,6 +203,7 @@ targets:
       - path: VRT/Host/ImmichLockedFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureServer.swift
       - path: VRT/Host/ImmichLockedPhotoFixture.swift
+      - path: VRT/Tests/AlbumSelectionTests.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BoundedJoinTests.swift
