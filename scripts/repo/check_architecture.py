@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CRATE_LAYERS = {
     "suwop-domain": set(),
     "suwop-catalog": {"suwop-domain"},
-    "suwop-core": {"suwop-catalog"},
+    "suwop-core": {"suwop-catalog", "suwop-domain"},
     "suwop-local-store": {"suwop-catalog", "suwop-core"},
     "suwop-ffi": {"suwop-catalog", "suwop-core", "suwop-local-store"},
 }

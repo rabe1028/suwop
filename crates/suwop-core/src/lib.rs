@@ -25,7 +25,7 @@ pub mod session;
 pub mod sharing;
 pub mod staged_image;
 pub mod tokenizer;
-pub mod transfer_lifecycle;
+pub use suwop_domain::transfer_lifecycle;
 mod transfer_presentation;
 pub mod transport;
 pub mod trash;

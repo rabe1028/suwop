@@ -4,8 +4,8 @@
 
 `crates/suwop-core` の `Suwop` は Crux の `App` を実装します。Swift から Event を受け、Rust の Model を更新し、ViewModel と ShellOperation の effect を返します。Swift は effect の入出力を実行して応答を Rust に戻します。状態の判断と操作の順序は Rust にあります。
 
-- `crates/suwop-domain`: 写真・転送記録の型、同じ写真の統合、保存状態の判定、操作の禁止の種類、ハッシュの引き継ぎ条件。入出力と他の suwop クレートに依存しません。
-- `domain.rs`: RAW/JPEG の多重度、削除条件、PhotoKit 入出力計画。
+- `crates/suwop-domain`: 写真・転送記録の型、同じ写真の統合、保存状態の判定、操作の禁止の種類、ハッシュの引き継ぎ条件、RAW/JPEG の多重度、削除条件、PhotoKit 入出力計画。入出力と他の suwop クレートに依存しません。
+- `crates/suwop-domain/src/transfer_lifecycle.rs`: 転送記録の遷移表。ワークフローの状態変更とカタログへの保存が同じ `receipt_change` を通ります。
 - `workflow.rs`: 接続、走査、照合、コピー、移動、履歴保存。
 - `sharing.rs` / `workflow/sharing.rs`: 共有元の選択、原本の検証、共有ファイルの名前と作業領域の寿命。
 - `metadata.rs` / `workflow/metadata.rs`: 保存先ごとの日時・位置情報、入力・権限の検証、保存結果の再取得。

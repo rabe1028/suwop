@@ -21,9 +21,9 @@
 //! is [`recover`] to `DeletionUncertain`, and deletion is never issued again.
 use std::collections::BTreeSet;
 
-use crate::domain::{
-    AssetKey, StoredAsset, TransferBundle, TransferIntent, TransferPhase, TransferReceipt,
-    verify_destination, verify_source,
+use crate::{
+    model::{AssetKey, FileSignature, StoredAsset, TransferPhase, TransferReceipt},
+    transfer::{TransferBundle, verify_destination, verify_source},
 };
 
 /// Destination originals freshly read back and matched against one receipt.
@@ -126,14 +126,74 @@ fn keys(assets: &[StoredAsset]) -> BTreeSet<&AssetKey> {
     assets.iter().map(|a| &a.key).collect()
 }
 
+/// What saving one receipt over the previous one means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptChange {
+    CopyStarted,
+    CopyVerified,
+    DeletionAuthorized,
+    /// Valid only with proof that the native deletion was never issued.
+    DeletionCancelled,
+    DeletionSettled,
+}
+
+fn describes_a_transfer(receipt: &TransferReceipt) -> bool {
+    !receipt.id.is_empty()
+        && !receipt.source.is_empty()
+        && !receipt.signatures.is_empty()
+        && receipt.signatures.iter().all(FileSignature::valid)
+}
+
+fn is_new_copy(receipt: &TransferReceipt) -> bool {
+    receipt.phase == TransferPhase::Copying
+        && receipt.destination.is_empty()
+        && keys(&receipt.source).len() == receipt.source.len()
+}
+
+fn copied_to_its_destination(receipt: &TransferReceipt) -> bool {
+    !receipt.destination.is_empty()
+        && receipt.destination.iter().all(|a| {
+            a.key.provider == receipt.destination_provider
+                && a.key.scope == receipt.destination_scope
+        })
+}
+
+/// The one transition table. Both the reducer and the store apply it, so a
+/// receipt that skips the reducer still cannot be saved out of order.
+#[must_use]
+pub fn receipt_change(
+    prior: Option<&TransferReceipt>,
+    next: &TransferReceipt,
+) -> Option<ReceiptChange> {
+    use TransferPhase::{Copied, Copying, DeletingSource, DeletionUncertain, Moved};
+    if !describes_a_transfer(next) {
+        return None;
+    }
+    let Some(prior) = prior else {
+        return is_new_copy(next).then_some(ReceiptChange::CopyStarted);
+    };
+    let mut expected = prior.clone();
+    expected.phase = next.phase;
+    let change = match (prior.phase, next.phase) {
+        (Copying, Copied) if copied_to_its_destination(next) => {
+            expected.destination.clone_from(&next.destination);
+            ReceiptChange::CopyVerified
+        }
+        (Copied, DeletingSource)
+            if prior.move_blockers().is_empty() && !prior.destination.is_empty() =>
+        {
+            ReceiptChange::DeletionAuthorized
+        }
+        (DeletingSource, Copied) => ReceiptChange::DeletionCancelled,
+        (DeletingSource, Moved | DeletionUncertain) => ReceiptChange::DeletionSettled,
+        _ => return None,
+    };
+    (expected == *next).then_some(change)
+}
+
 /// Admit a new receipt. Nothing may be written before it is saved.
 pub fn start(receipt: TransferReceipt) -> Result<Step, String> {
-    if receipt.phase != TransferPhase::Copying
-        || !receipt.destination.is_empty()
-        || receipt.source.is_empty()
-        || receipt.signatures.is_empty()
-        || keys(&receipt.source).len() != receipt.source.len()
-    {
+    if receipt_change(None, &receipt).is_none() {
         return Err("転送記録を開始できません。書込みは開始しません。".into());
     }
     Ok(Step {
@@ -227,6 +287,7 @@ impl DeletionAuthority {
 
 pub fn reduce(receipt: &TransferReceipt, event: LifecycleEvent) -> Result<Step, String> {
     let mut next = receipt.clone();
+    let rejected = || "この転送記録の状態では実行できません。元データは残します。".to_owned();
     let effect = match (receipt.phase, event) {
         (TransferPhase::Copying, LifecycleEvent::CopyVerified(verified))
             if verified.receipt == *receipt =>
@@ -236,10 +297,7 @@ pub fn reduce(receipt: &TransferReceipt, event: LifecycleEvent) -> Result<Step, 
             LifecycleEffect::Persist
         }
         (TransferPhase::Copied, LifecycleEvent::AuthorizeDeletion(authority))
-            if receipt.intent == TransferIntent::Move
-                && receipt.move_blockers().is_empty()
-                && !receipt.destination.is_empty()
-                && authority.receipt == *receipt =>
+            if authority.receipt == *receipt =>
         {
             next.phase = TransferPhase::DeletingSource;
             LifecycleEffect::PersistThenDelete(DeletionAttempt {
@@ -265,10 +323,9 @@ pub fn reduce(receipt: &TransferReceipt, event: LifecycleEvent) -> Result<Step, 
             next.phase = TransferPhase::DeletionUncertain;
             LifecycleEffect::Persist
         }
-        _ => {
-            return Err("この転送記録の状態では実行できません。元データは残します。".into());
-        }
+        _ => return Err(rejected()),
     };
+    receipt_change(Some(receipt), &next).ok_or_else(rejected)?;
     Ok(Step {
         receipt: next,
         effect,
@@ -278,8 +335,8 @@ pub fn reduce(receipt: &TransferReceipt, event: LifecycleEvent) -> Result<Step, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{
-        AppleVisibility, FileSignature, ImmichStackState, PhotoResource, Provider, ResourceRole,
+    use crate::model::{
+        AppleVisibility, ImmichStackState, PhotoResource, Provider, ResourceRole, TransferIntent,
     };
 
     fn asset(provider: Provider, id: &str) -> StoredAsset {
@@ -390,5 +447,78 @@ mod tests {
         assert_eq!(recovered.receipt.phase, TransferPhase::DeletionUncertain);
         assert!(recover(&copied(TransferIntent::Move)).is_none());
         Ok(())
+    }
+
+    #[test]
+    fn only_listed_phase_changes_can_be_saved() {
+        use TransferPhase::{Copied, Copying, DeletingSource, DeletionUncertain, Moved};
+        let phases = [Copying, Copied, DeletingSource, Moved, DeletionUncertain];
+        for from in phases {
+            for to in phases {
+                let mut prior = copied(TransferIntent::Move);
+                prior.phase = from;
+                let mut next = prior.clone();
+                next.phase = to;
+                let expected = match (from, to) {
+                    (Copying, Copied) => Some(ReceiptChange::CopyVerified),
+                    (Copied, DeletingSource) => Some(ReceiptChange::DeletionAuthorized),
+                    (DeletingSource, Copied) => Some(ReceiptChange::DeletionCancelled),
+                    (DeletingSource, Moved | DeletionUncertain) => {
+                        Some(ReceiptChange::DeletionSettled)
+                    }
+                    _ => None,
+                };
+                assert_eq!(
+                    receipt_change(Some(&prior), &next),
+                    expected,
+                    "{from:?} {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_saved_receipt_keeps_every_field_but_its_phase() {
+        let prior = copied(TransferIntent::Move);
+        let mut next = prior.clone();
+        next.phase = TransferPhase::DeletingSource;
+        let edits: [fn(&mut TransferReceipt); 5] = [
+            |r| r.created_at = 2.0,
+            |r| r.intent = TransferIntent::Copy,
+            |r| r.source[0].revision = "edited".into(),
+            |r| r.destination.clear(),
+            |r| r.destination_scope = "other".into(),
+        ];
+        for edit in edits {
+            let mut changed = next.clone();
+            edit(&mut changed);
+            assert_eq!(receipt_change(Some(&prior), &changed), None);
+        }
+    }
+
+    #[test]
+    fn a_copy_receipt_never_becomes_a_deletion() {
+        let prior = copied(TransferIntent::Copy);
+        let mut next = prior.clone();
+        next.phase = TransferPhase::DeletingSource;
+        assert_eq!(receipt_change(Some(&prior), &next), None);
+    }
+
+    #[test]
+    fn a_new_receipt_needs_distinct_sources_and_valid_signatures() {
+        let mut new = copied(TransferIntent::Move);
+        new.phase = TransferPhase::Copying;
+        new.destination.clear();
+        assert_eq!(receipt_change(None, &new), Some(ReceiptChange::CopyStarted));
+        let mut repeated = new.clone();
+        repeated.source.push(repeated.source[0].clone());
+        assert_eq!(receipt_change(None, &repeated), None);
+        let mut unsigned = new;
+        unsigned.signatures = [FileSignature {
+            sha256: "short".into(),
+            bytes: 3,
+        }]
+        .into();
+        assert_eq!(receipt_change(None, &unsigned), None);
     }
 }

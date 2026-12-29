@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+suwop-domain = { path = "../suwop-domain", version = "0.1.0" }
 suwop-catalog = { path = "../suwop-catalog", version = "0.1.0" }
 futures = "0.3"
 getrandom = "0.2.17"
@@ -33,7 +34,7 @@ ureq = { version = "3", features = ["json"] }
 apple-history = []
 test-support = ["suwop-catalog/test-support"]
 typegen = ["crux_core/typegen"]
-swift-schema = ["dep:schemars", "suwop-catalog/swift-schema"]
+swift-schema = ["dep:schemars", "suwop-domain/swift-schema"]
 
 [[bin]]
 name = "schema"

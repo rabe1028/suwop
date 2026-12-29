@@ -1,9 +1,6 @@
-use crate::{
-    Catalog, Result, StoreError, WriteTx, assets,
-    fences::FenceKind,
-    model::{AssetKey, TransferPhase},
-};
+use crate::{Catalog, Result, StoreError, WriteTx, assets, fences::FenceKind, model::AssetKey};
 use rusqlite::params;
+use suwop_domain::transfer_lifecycle;
 impl Catalog {
     pub fn recover_open(&self) -> Result<()> {
         self.write(|tx| {
@@ -102,9 +99,9 @@ impl WriteTx<'_> {
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for id in ids {
-            let mut r = self.read().receipt(&id)?.ok_or(StoreError::Invalid)?;
-            r.value.phase = TransferPhase::DeletionUncertain;
-            self.put_receipt(&r.value, Some(r.rev))?;
+            let saved = self.read().receipt(&id)?.ok_or(StoreError::Invalid)?;
+            let step = transfer_lifecycle::recover(&saved.value).ok_or(StoreError::Invalid)?;
+            self.put_receipt(&step.receipt, Some(saved.rev))?;
         }
         self.db.execute(
             "UPDATE journal INDEXED BY journal_active
