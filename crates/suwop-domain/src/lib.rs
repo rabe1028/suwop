@@ -1,6 +1,7 @@
 pub mod apple;
 pub mod fingerprint;
 pub mod model;
+pub mod operability;
 pub mod presence;
 pub mod protection;
 pub mod timeline;

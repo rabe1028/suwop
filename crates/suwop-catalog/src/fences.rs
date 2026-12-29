@@ -4,8 +4,8 @@ use crate::{
 };
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeSet;
-use suwop_domain::protection::witness;
 pub use suwop_domain::protection::{Fence, FenceKind};
+use suwop_domain::{operability::operable, protection::witness};
 
 const KINDS: [FenceKind; 9] = [
     FenceKind::AppProtected,
@@ -77,18 +77,23 @@ impl ReadTx<'_> {
         let Some(pk) = assets::lookup(self.db, k)? else {
             return Ok(false);
         };
-        Ok(self
+        let (eligible, operate_blocks, duplicate, seen) = self
             .db
             .prepare_cached(
-                "SELECT eligible AND (?2 OR (operate_blocks=0 AND duplicate_in_scan=0)) AND
-             (?3 OR EXISTS(SELECT 1 FROM scan_seen
-             WHERE scope_id=asset.scope_id AND asset_pk=asset.pk)) FROM asset
-             WHERE pk=?1",
+                "SELECT eligible, operate_blocks, duplicate_in_scan,
+             EXISTS(SELECT 1 FROM scan_seen
+             WHERE scope_id=asset.scope_id AND asset_pk=asset.pk) FROM asset
+             WHERE pk=?",
             )?
-            .query_row(
-                params![pk, present, apple_ok || k.provider != Provider::Apple],
-                |r| r.get(0),
-            )?)
+            .query_row([pk], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, bool>(3)?))
+            })?;
+        let permitted = if present {
+            eligible
+        } else {
+            operable(eligible, operate_blocks, duplicate)
+        };
+        Ok(permitted && (seen || apple_ok || k.provider != Provider::Apple))
     }
 }
 impl WriteTx<'_> {
@@ -293,10 +298,9 @@ impl WriteTx<'_> {
         }
         let pk = AssetPk(assets::lookup(self.db, key)?.ok_or(StoreError::Invalid)?);
         self.grant_presentation(pk, true)?;
-        self.db.execute(
-            "UPDATE asset SET eligible=1 WHERE pk=? AND NOT duplicate_in_scan AND hard_blocks=? AND operate_blocks=hard_blocks",
-            params![pk.0, i64::try_from(holds.len()).map_err(|_| StoreError::Invalid)?],
-        )?;
+        let live_holds = i64::try_from(holds.len()).map_err(|_| StoreError::Invalid)?;
+        let admission = self.admission(pk.0)?.ok_or(StoreError::Invalid)?;
+        self.set_eligible(pk.0, admission.eligible_despite_live_holds(live_holds))?;
         self.prefer_preview(pk)
     }
     pub fn grant_key_presentation(&mut self, key: &AssetKey, grant: bool) -> Result<()> {

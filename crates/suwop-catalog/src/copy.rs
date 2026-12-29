@@ -1,4 +1,5 @@
 //! Bounded reads for one source library and one destination account.
+use crate::operable::{operable, readable_original};
 use crate::{
     ReadTx, Result, assets,
     model::{AssetKey, Provider, StoredAsset},
@@ -47,14 +48,12 @@ impl ReadTx<'_> {
         raw_only: bool,
         search: &str,
     ) -> Result<Vec<(i64, AssetKey)>> {
-        let mut q=self.db.prepare_cached("SELECT a.pk,a.native_id FROM asset a JOIN scope s ON a.scope_id=s.id
-          WHERE s.provider=?1 AND s.name=?2 AND a.pk>?3 AND a.eligible AND a.photo_id IS NOT NULL
-            AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND a.apple_visibility=1
-            AND a.inventory_complete AND NOT a.is_offline
-            AND NOT EXISTS (SELECT 1 FROM fence f WHERE f.provider=s.provider AND f.scope=s.name AND f.native_id=a.native_id)
+        let mut q=self.db.prepare_cached(concat!("SELECT a.pk,a.native_id FROM asset a JOIN scope s ON a.scope_id=s.id
+          WHERE s.provider=?1 AND s.name=?2 AND a.pk>?3 AND ", readable_original!("a", "s"), "
+            AND a.apple_visibility=1
             AND (NOT ?4 OR (a.fingerprints_complete AND EXISTS (SELECT 1 FROM asset_resource r WHERE r.asset_pk=a.pk AND r.role=1)))
             AND (?5='' OR EXISTS (SELECT 1 FROM asset_resource n WHERE n.asset_pk=a.pk AND instr(lower(n.name),lower(?5))>0))
-          ORDER BY a.pk LIMIT 128")?;
+          ORDER BY a.pk LIMIT 128"))?;
         let rows = q.query_map(
             params![Provider::Apple as i64, scope, after, raw_only, search],
             |r| {
@@ -114,10 +113,14 @@ impl ReadTx<'_> {
     pub fn shared_count(&self, scope: &str) -> crate::Result<u32> {
         self.db
             .query_row(
-                "SELECT count(*) FROM scope s JOIN asset a ON a.scope_id=s.id
+                concat!(
+                    "SELECT count(*) FROM scope s JOIN asset a ON a.scope_id=s.id
           JOIN kv k ON k.key='apple.shared.v1.'||a.pk AND k.body=cast(a.scan_hash as text)
-          WHERE s.provider=? AND s.name=? AND a.eligible AND a.photo_id IS NOT NULL
-          AND NOT a.fingerprints_complete AND a.apple_visibility=1 AND a.operate_blocks=0",
+          WHERE s.provider=? AND s.name=? AND ",
+                    operable!("a"),
+                    " AND a.photo_id IS NOT NULL
+          AND NOT a.fingerprints_complete AND a.apple_visibility=1"
+                ),
                 params![Provider::Apple as i64, scope],
                 |r| r.get(0),
             )

@@ -1,3 +1,4 @@
+use crate::operable::operable;
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
     model::{AssetKey, Presence, Provider},
@@ -744,7 +745,7 @@ pub struct Member {
 
 impl ReadTx<'_> {
     pub fn photo_members(&self, id: i64, open: bool) -> Result<Vec<Member>> {
-        let mut stmt=self.db.prepare_cached("SELECT a.pk,a.description,a.operate_blocks=0 AND NOT a.duplicate_in_scan FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk")?;
+        let mut stmt=self.db.prepare_cached(concat!("SELECT a.pk,a.description,", operable!("a"), " FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk"))?;
         let mut rows = stmt.query(params![id, open])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {

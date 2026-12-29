@@ -1,3 +1,4 @@
+use crate::operable::operable;
 use crate::{ReadTx, Result, assets, model::StoredAsset};
 use rusqlite::{params, params_from_iter, types::Value};
 #[derive(Debug)]
@@ -6,7 +7,10 @@ pub enum Group {
     Duplicate(Vec<u8>),
     Day(i64, i64),
 }
-const VISIBLE: &str = "a.eligible AND NOT a.is_offline AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND coalesce(a.immich_visibility,0)=0 AND ((1<<s.bit)&?1)<>0 AND (?2 OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))";
+const VISIBLE: &str = concat!(
+    operable!("a"),
+    " AND NOT a.is_offline AND coalesce(a.immich_visibility,0)=0 AND ((1<<s.bit)&?1)<>0 AND (?2 OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))"
+);
 impl ReadTx<'_> {
     pub fn places(
         &self,

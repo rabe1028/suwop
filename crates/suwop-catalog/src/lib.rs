@@ -10,6 +10,7 @@ mod epoch;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
 mod materialize;
+mod operable;
 mod past;
 mod pool;
 mod scan;
@@ -61,6 +62,9 @@ type Result<T> = std::result::Result<T, StoreError>;
 pub mod albums;
 pub mod fences;
 pub mod journal;
+#[cfg(test)]
+#[path = "../tests/unit/operable.rs"]
+mod operable_agreement;
 mod outbox;
 pub mod receipts;
 mod recover;
