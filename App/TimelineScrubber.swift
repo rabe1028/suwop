@@ -79,6 +79,11 @@ struct TimelineScrubber: View {
         case month(Cursor)
     }
 
+    private struct Hold: Equatable {
+        let grab: CGFloat
+        let fraction: CGFloat
+    }
+
     private static let thumb: CGFloat = 52
     let window: PhotoWindow
     let row: Int
@@ -87,11 +92,14 @@ struct TimelineScrubber: View {
     let scroll: (Target) -> Void
     @State private var months = TimelineMonths()
     @State private var shown = false
-    @State private var held: CGFloat?
-    @State private var grab: CGFloat = 0
+    @GestureState private var hold: Hold?
+
+    private var place: CGFloat {
+        min(1, max(0, CGFloat(row) / CGFloat(max(1, lastRow))))
+    }
 
     private var fraction: CGFloat {
-        held ?? min(1, max(0, CGFloat(row) / CGFloat(max(1, lastRow))))
+        hold?.fraction ?? place
     }
 
     private var total: Int {
@@ -99,6 +107,10 @@ struct TimelineScrubber: View {
     }
 
     private var month: TimelineMonths.Month? {
+        month(at: fraction)
+    }
+
+    private func month(at fraction: CGFloat) -> TimelineMonths.Month? {
         months.month(at: Int(fraction * CGFloat(max(0, total - 1))))
     }
 
@@ -106,7 +118,7 @@ struct TimelineScrubber: View {
         GeometryReader { geometry in
             let track = max(1, geometry.size.height - Self.thumb)
             ZStack(alignment: .topTrailing) {
-                if held != nil {
+                if hold != nil {
                     years(track)
                 }
                 handle.offset(y: fraction * track)
@@ -117,9 +129,14 @@ struct TimelineScrubber: View {
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
         .animation(.easeOut(duration: 0.2), value: shown)
-        .sensoryFeedback(.selection, trigger: month) { _, _ in held != nil }
-        .task(id: moving || held != nil) {
-            if moving || held != nil {
+        .sensoryFeedback(.selection, trigger: month) { _, _ in hold != nil }
+        .onChange(of: hold?.fraction) { previous, next in
+            if let next {
+                follow(next, from: previous ?? place)
+            }
+        }
+        .task(id: moving || hold != nil) {
+            if moving || hold != nil {
                 shown = true
             } else {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -144,7 +161,7 @@ struct TimelineScrubber: View {
 
     private var handle: some View {
         HStack(spacing: 10) {
-            if held != nil, let month {
+            if hold != nil, let month {
                 Text(month.title)
                     .font(.headline).monospacedDigit()
                     .padding(.horizontal, 16).padding(.vertical, 10)
@@ -180,18 +197,17 @@ struct TimelineScrubber: View {
     }
 
     private func drag(_ track: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global).onChanged { value in
-            if held == nil {
-                grab = fraction * track - value.startLocation.y
-            }
-            let previous = month
-            let next = min(1, max(0, (value.location.y + grab) / track))
-            held = next
-            if window.grouping == .all {
-                scroll(.row(Int((next * CGFloat(lastRow)).rounded())))
-            } else if let month, month != previous {
-                scroll(.month(month.start))
-            }
-        }.onEnded { _ in held = nil }
+        DragGesture(minimumDistance: 0, coordinateSpace: .global).updating($hold) { value, hold, _ in
+            let grab = hold?.grab ?? (place * track - value.startLocation.y)
+            hold = Hold(grab: grab, fraction: min(1, max(0, (value.location.y + grab) / track)))
+        }
+    }
+
+    private func follow(_ next: CGFloat, from previous: CGFloat) {
+        if window.grouping == .all {
+            scroll(.row(Int((next * CGFloat(lastRow)).rounded())))
+        } else if let month = month(at: next), month != self.month(at: previous) {
+            scroll(.month(month.start))
+        }
     }
 }

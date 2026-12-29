@@ -1,17 +1,41 @@
 import SuwopShell
 import SwiftUI
 
+/// A screen that appears again keeps its window, and with it the place in the photos.
+@Observable @MainActor final class ListedPhotos {
+    private(set) var window: PhotoWindow?
+    private var opened: ObjectIdentifier?
+
+    func follow(_ model: LibraryModel, spec: BrowserOptions) async {
+        guard let query = model.query else {
+            window?.close()
+            window = nil
+            opened = nil
+            return
+        }
+        guard opened != ObjectIdentifier(query) else { return }
+        let next = model.makeWindow(.init(grouping: .all, spec: spec), reader: query)
+        await next.open()
+        if !Task.isCancelled {
+            window = next
+            opened = ObjectIdentifier(query)
+        }
+    }
+}
+
 struct PhotoListScreen: View {
     @ObservedObject var model: LibraryModel
     let title: String
     let spec: BrowserOptions
     let sceneID: String
-    @State private var window: PhotoWindow?
-    /// A screen that appears again keeps its window, and with it the place in the photos.
-    @State private var opened: ObjectIdentifier?
+    @State private var photos = ListedPhotos()
     @State private var screen = UUID()
     @State private var navigation = GalleryNavigation()
     @State private var viewer: ViewerRequest?
+
+    private var window: PhotoWindow? {
+        photos.window
+    }
 
     private var selection: Binding<Bool> {
         model.selecting(on: screen)
@@ -43,15 +67,7 @@ struct PhotoListScreen: View {
         .safeAreaBar(edge: .bottom) { LibraryBar(model: model, selecting: selecting) }
         .tabBarHidden(selecting)
         .photoViewer($viewer, model: model, sceneID: sceneID)
-        .task(id: model.query.map(ObjectIdentifier.init)) {
-            guard let query = model.query, opened != ObjectIdentifier(query) else { return }
-            let next = model.makeWindow(.init(grouping: .all, spec: spec), reader: query)
-            await next.open()
-            if !Task.isCancelled {
-                window = next
-                opened = ObjectIdentifier(query)
-            }
-        }
+        .task(id: model.query.map(ObjectIdentifier.init)) { await photos.follow(model, spec: spec) }
         .onDisappear { selection.wrappedValue = false }
     }
 

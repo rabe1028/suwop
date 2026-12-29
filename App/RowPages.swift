@@ -102,6 +102,7 @@ extension LibraryModel {
         _ pages: RowPages<Row>,
         _ read: @MainActor (LibraryQuery, Row?, Int64) async throws -> [Row]
     ) async {
+        guard query != nil else { return pages.removeAll() }
         await reading { query in try await pages.reload { try await read(query, $0, $1) } }
     }
 }

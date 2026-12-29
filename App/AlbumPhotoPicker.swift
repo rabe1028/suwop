@@ -67,6 +67,25 @@ private extension LibraryQuery {
     }
 }
 
+/// Reads that answer in the order they were asked, until all of them are called off.
+@MainActor final class OrderedReads {
+    private var last: Task<Void, Never>?
+
+    func add(_ read: @escaping @MainActor () async -> Void) {
+        let previous = last
+        last = Task {
+            await withTaskCancellationHandler { await previous?.value } onCancel: { previous?.cancel() }
+            if !Task.isCancelled {
+                await read()
+            }
+        }
+    }
+
+    func cancel() {
+        last?.cancel()
+    }
+}
+
 struct AlbumGrid: View {
     @ObservedObject var model: LibraryModel
     let key: AlbumKey
@@ -75,9 +94,8 @@ struct AlbumGrid: View {
     @Binding var selected: Set<AssetKey>
     var navigation: GalleryNavigation?
     let open: (PhotoTile) -> Void
-    @State private var window: PhotoWindow?
-    @State private var opened: ObjectIdentifier?
-    @State private var selectionRead: Task<Void, Never>?
+    @State private var photos = ListedPhotos()
+    @State private var memberReads = OrderedReads()
 
     private func isSelected(_ tile: PhotoTile) -> Bool {
         selected.contains(tile.candidate ?? tile.preview.key)
@@ -98,17 +116,15 @@ struct AlbumGrid: View {
     /// Copies of one photo can be in the album more than once. They are chosen together.
     private func chooseMembers(of tile: PhotoTile, _ isSelected: Bool) {
         guard let query = model.query else { return }
-        let previous = selectionRead
         let seq = model.catalogSeq
-        selectionRead = Task {
-            await previous?.value
+        memberReads.add {
             do {
                 var keys = Set<AssetKey>()
                 var after: Int64?
                 while true {
                     let page = try await query.albumMembers(.init(after: after, key: key, limit: 512, photoId: tile.id))
                     try Task.checkCancellation()
-                    guard seq == model.catalogSeq, selecting else { return }
+                    guard seq == model.catalogSeq else { return }
                     keys.formUnion(page.map(\.key))
                     guard page.count == 512 else { break }
                     after = page.last?.ordinal
@@ -128,7 +144,7 @@ struct AlbumGrid: View {
 
     var body: some View {
         Group {
-            if let window {
+            if let window = photos.window {
                 WindowedPhotoGrid(
                     model: model,
                     window: window,
@@ -149,21 +165,14 @@ struct AlbumGrid: View {
             }
         }
         .task(id: model.query.map(ObjectIdentifier.init)) {
-            guard let query = model.query, opened != ObjectIdentifier(query) else { return }
-            let spec = BrowserOptions(
+            await photos.follow(model, spec: BrowserOptions(
                 filter: .all,
                 query: "",
                 sort: .newest,
                 source: candidates ? .albumCandidates(key) : .album(key)
-            )
-            let grid = model.makeWindow(.init(grouping: .all, spec: spec), reader: query)
-            await grid.open()
-            if !Task.isCancelled {
-                window = grid
-                opened = ObjectIdentifier(query)
-            }
+            ))
         }
-        .onChange(of: selecting) { _, _ in selectionRead?.cancel() }
-        .onDisappear { selectionRead?.cancel() }
+        .onChange(of: selecting) { _, _ in memberReads.cancel() }
+        .onDisappear { memberReads.cancel() }
     }
 }

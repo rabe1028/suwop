@@ -56,6 +56,12 @@ import SwiftUI
         }
     }
 
+    /// A drag that is taken away while it goes on does not always end.
+    func stopChoosing() {
+        choosing?.cancel()
+        endSweep()
+    }
+
     func endSweep() {
         speed = 0
         scrolling?.cancel()

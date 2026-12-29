@@ -169,6 +169,50 @@ import XCTest
         XCTAssertNil(search.relatedFailure)
     }
 
+    func testAPhotoHiddenWhileTheAnswerArrivesIsNotListed() async throws {
+        let library = try await DatedLibrary([0, 1, 2])
+        let tiles = try await [library.tile(2), library.tile(1), library.tile(0)]
+        let spec = BrowserOptions(filter: .all, query: "", sort: .newest)
+        let found = try await PhotoSearch.photos(in: library.model, matching: spec) {
+            try await library.contain([0, 2])
+            return tiles.map { SemanticHit(asset: $0.preview.key, distance: 0, tile: $0) }
+        }
+        XCTAssertEqual(found.map(\.id), [tiles[0].id, tiles[2].id])
+    }
+
+    func testPhotosThatCannotBeConfirmedAreRemovedUntilTheNextSearch() async throws {
+        let library = try await DatedLibrary(Array(0 ..< 10))
+        let store = try LocalStore(root: library.root)
+        try await SyntheticContent.index(store)
+        let semantic = SyntheticContent.search(in: store)
+        semantic.library = library.model
+        await semantic.restore()
+        let search = PhotoSearch()
+        search.typed = "海"
+        await answer(search, in: library)
+        await search.relate(using: semantic)
+        XCTAssertEqual(search.related.count, 10)
+
+        let query = library.model.query
+        library.model.query = try await Self.endedQuery()
+        let refresh = Task { await search.refreshRelated(library: library.model) }
+        refresh.cancel()
+        await refresh.value
+        XCTAssertEqual(search.related.count, 10, "A read that was called off says nothing")
+        await search.refreshRelated(library: library.model)
+        XCTAssertTrue(search.related.isEmpty)
+
+        library.model.query = query
+        await search.relate(using: semantic)
+        XCTAssertEqual(search.related.count, 10)
+    }
+
+    private static func endedQuery() async throws -> LibraryQuery {
+        let runtime = try RustRuntime(root: FixtureCatalog.directory())
+        let snapshot = try await runtime.snapshot()
+        return try XCTUnwrap(snapshot.query)
+    }
+
     func testRelativeDaysFollowTheCalendar() async throws {
         let library = try await DatedLibrary([0])
         let search = PhotoSearch()

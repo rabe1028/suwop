@@ -104,11 +104,12 @@ import SuwopShell
     }
 
     func refreshRelated(library: LibraryModel) async {
-        guard let query = library.query, !related.isEmpty, let request = relatedRequest,
-              let tiles = try? await query.tiles(.init(ids: related.map(\.id), spec: Self.options(request))).tiles,
-              !Task.isCancelled, relatedRequest == request else { return }
-        let updated = Dictionary(tiles.map { ($0.id, $0) }) { first, _ in first }
-        related = related.compactMap { updated[$0.id] }
+        guard let query = library.query, !related.isEmpty, let request = relatedRequest else { return }
+        let listed = try? await Self.listed(related, for: Self.options(request), in: query)
+        if !Task.isCancelled, relatedRequest == request {
+            related = listed ?? []
+            relatedRequest = listed == nil ? nil : request
+        }
     }
 
     func relate(using semantic: SemanticSearchModel?) async {
@@ -126,9 +127,12 @@ import SuwopShell
         relating = true
         guard await paused(for: .milliseconds(250)) else { return }
         do {
-            let hits = try await semantic.similar(to: answer.outline.content, within: answer.spec)
+            guard let library = semantic.library else { throw CancellationError() }
+            let found = try await Self.photos(in: library, matching: answer.spec) {
+                try await semantic.similar(to: answer.outline.content, within: answer.spec)
+            }
             try Task.checkCancellation()
-            related = Self.distinctPhotos(hits)
+            related = found
             relatedFailure = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -138,6 +142,28 @@ import SuwopShell
         }
         relatedRequest = answer.request
         relating = false
+    }
+
+    /// Photos can be hidden while the question is answered.
+    static func photos(
+        in library: LibraryModel, matching spec: BrowserOptions, asking: () async throws -> [SemanticHit]
+    ) async throws -> [PhotoTile] {
+        var seq = library.catalogSeq
+        var found = try await distinctPhotos(asking())
+        while seq != library.catalogSeq, !found.isEmpty {
+            seq = library.catalogSeq
+            guard let query = library.query else { throw CancellationError() }
+            found = try await listed(found, for: spec, in: query)
+        }
+        return found
+    }
+
+    private static func listed(
+        _ photos: [PhotoTile], for spec: BrowserOptions, in query: LibraryQuery
+    ) async throws -> [PhotoTile] {
+        let tiles = try await query.tiles(.init(ids: photos.map(\.id), spec: spec)).tiles
+        let current = Dictionary(tiles.map { ($0.id, $0) }) { first, _ in first }
+        return photos.compactMap { current[$0.id] }
     }
 
     private func forgetRelated() {

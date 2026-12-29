@@ -117,8 +117,8 @@ struct WindowedPhotoGrid<Header: View>: View {
         .onChange(of: current) { _, _ in pass(screen) }
         .onChange(of: window.visibleTile?.id) { _, _ in pass(screen) }
         .onChange(of: window) { _, _ in start(screen) }
-        .onChange(of: selecting) { _, _ in place.choosing?.cancel() }
-        .onDisappear { place.choosing?.cancel() }
+        .onChange(of: selecting) { _, _ in place.stopChoosing() }
+        .onDisappear { place.stopChoosing() }
         #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 thumbnailObservation?(.viewport($0))
@@ -240,8 +240,7 @@ private extension WindowedPhotoGrid {
     func start(_ screen: PhotoGridScreen) {
         window.resize(screen.metrics.columns)
         place.jump?.cancel()
-        place.choosing?.cancel()
-        place.endSweep()
+        place.stopChoosing()
         place.edge = 0
         position.scrollTo(edge: .top)
         navigation?.passed(nil, showsDay: true)

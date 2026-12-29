@@ -155,6 +155,9 @@ targets:
           - PrivateVideoRenewalCancellationTests.swift
           - PrivateVideoRenewalOrderingTests.swift
           - PrivateVideoRenewalQuiescenceTests.swift
+          - InterruptedDragTests.swift
+          - OffscreenWindow.swift
+          - ViewerZoomTests.swift
       - path: NativeAcceptance/PrivateLiveTests/PrivateLiveSurfaceTests.swift
     dependencies:
       - target: SuwopVRTHost
@@ -212,18 +215,22 @@ targets:
       - path: VRT/Tests/ConnectionTitleTests.swift
       - path: VRT/Tests/DatedLibrary.swift
       - path: VRT/Tests/EffectBatchTests.swift
+      - path: VRT/Tests/ForegroundAuthorizationTests.swift
       - path: VRT/Tests/ImportCaptureDateTests.swift
       - path: VRT/Tests/ImportObserverOrderingTests.swift
       - path: VRT/Tests/ImportSubmissionTests.swift
       - path: VRT/Tests/ImmichLockedCommandOrderingTests.swift
       - path: VRT/Tests/ImmichLockedPhotosTests.swift
       - path: VRT/Tests/ImmichThumbnailIdentityTests.swift
+      - path: VRT/Tests/InterruptedDragTests.swift
       - path: VRT/Tests/IsolatedHostFixtureTestCase.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift
+      - path: VRT/Tests/LibraryRecoveryTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift
       - path: VRT/Tests/MetadataSubmissionTests.swift
       - path: VRT/Tests/NativeSubmissionGateTests.swift
+      - path: VRT/Tests/OffscreenWindow.swift
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift
@@ -239,6 +246,7 @@ targets:
       - path: VRT/Tests/PrivateVideoRenewalOrderingTests.swift
       - path: VRT/Tests/PrivateVideoRenewalQuiescenceTests.swift
       - path: VRT/Tests/PrivateVideoRenewalTests.swift
+      - path: VRT/Tests/ListedPhotosTests.swift
       - path: VRT/Tests/RowPagesTests.swift
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
@@ -247,6 +255,7 @@ targets:
       - path: VRT/Tests/TimelineMonthsTests.swift
       - path: VRT/Tests/TransferSubmissionTests.swift
       - path: VRT/Tests/ViewerPhotosTests.swift
+      - path: VRT/Tests/ViewerZoomTests.swift
     dependencies:
       - target: SuwopHostLogicSupport
       - package: SuwopShell
