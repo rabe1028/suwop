@@ -15,7 +15,7 @@ use std::sync::{
 pub struct DurableOperationModel {
     pub archive: DurableOperationState,
     pub visibility: DurableOperationState,
-    pub(crate) used_ids: suwop_catalog::session::Rows,
+    pub(crate) used_ids: suwop_repository::session::Rows,
 }
 
 #[derive(Debug, Default)]
@@ -53,7 +53,7 @@ pub(crate) enum RecoveryReadback {
 }
 
 impl RecoveryReadback {
-    fn accept(&self, c: &suwop_catalog::Catalog) -> bool {
+    fn accept(&self, c: &suwop_repository::Catalog) -> bool {
         match self {
             Self::Archive {
                 generation,

@@ -4,9 +4,9 @@
 
 `crates/suwop-core` の `Suwop` は Crux の `App` を実装します。Swift から Event を受け、Rust の Model を更新し、ViewModel と ShellOperation の effect を返します。Swift は effect の入出力を実行して応答を Rust に戻します。状態の判断と操作の順序は Rust にあります。
 
-- `crates/suwop-domain`: 写真・転送記録の型、同じ写真の統合、保存状態の判定、操作の禁止の種類、ハッシュの引き継ぎ条件、RAW/JPEG の多重度、削除条件、PhotoKit 入出力計画。入出力と他の suwop クレートに依存しません。
+- `crates/suwop-domain`: 写真・転送記録の型、同じ写真の統合、保存状態の判定、操作の禁止の種類、ハッシュの引き継ぎ条件、RAW/JPEG の多重度、削除条件、PhotoKit 入出力計画、意味検索のモデルとトークン化。入出力と他の suwop クレートに依存しません。
 - `crates/suwop-domain/src/transfer_lifecycle.rs`: 転送記録の遷移表。ワークフローの状態変更とカタログへの保存が同じ `receipt_change` を通ります。
-- `crates/suwop-domain/src/operability.rs`: 写真を表示できるか、操作できるか、選択できるかの判定。一覧の問い合わせは `suwop-catalog/src/operable.rs` の SQL 条件を使い、両者の一致をテストで確認します。
+- `crates/suwop-domain/src/operability.rs`: 写真を表示できるか、操作できるか、選択できるかの判定。一覧の問い合わせは `suwop-repository/src/operable.rs` の SQL 条件を使い、両者の一致をテストで確認します。
 - `crates/suwop-domain/src/scan.rs` / `analysis_target.rs`: スキャンを終えてよい条件と変更トークンを使える条件、意味検索の対象にする条件と写真の識別子。
 - `crates/suwop-domain/src/journal.rs`: 操作記録が満たす条件。保存済みの記録は `JournalFacts` を通して参照し、カタログが保存と同じトランザクションの中で答えます。
 - `workflow.rs`: 接続、走査、照合、コピー、移動、履歴保存。
@@ -40,10 +40,10 @@ PoC では Crux の `JsonFfiFormat` を小さな C ABI で公開します。Rust
 
 ## SQLite カタログ
 
-`suwop-catalog` が SQLite の起動処理・表示用の索引・操作記録・変更通知を管理します。同一性と保存状態は `suwop-domain` の関数で判定し、結果を同じトランザクションで保存します。
+`suwop-repository` が SQLite の起動処理・表示用の索引・操作記録・変更通知を管理します。同一性と保存状態は `suwop-domain` の関数で判定し、結果を同じトランザクションで保存します。
 クレート間で許可する依存は `scripts/repo/check_architecture.py` の `CRATE_LAYERS` に列挙し、`make check` で検査します。
 同じ保存先を開く画面は書き込み接続を共有します。画面ごとにカーソルと表示範囲を持ち、変更番号を用いて必要なページを取り直します。
-`suwop-local-store` は同じデータベースの解析専用テーブルを更新します。写真の変更と解析ジョブの登録は同一トランザクションで確定します。
+`suwop-repository/src/analysis_store` は同じデータベースの解析専用テーブルだけを更新します。Swift からの要求は `suwop-core/src/local_store.rs` が受け付けます。写真の変更と解析ジョブの登録は同一トランザクションで確定します。
 
 Immich と Amazon の走査で確認済みの ID は書き込み接続の一時テーブルで管理し、接続を閉じると破棄します。Apple の確認済み ID は、他の接続からも読み込み途中の写真を表示できるようにカタログ内に記録します。
 
@@ -51,7 +51,7 @@ Apple Photos の全件走査では、`AppleScanOpen` が最初のページを返
 
 iOS と macOS では `apple-history` を標準で有効にしています。完全アクセスで保存済みトークンがあるとき、`AppleChanges` で差分を照会します。更新対象のうち非表示を除いた取得結果にない ID はカタログから外します。変更が1万件を超える場合、履歴が取得できない場合、制限付きアクセスでは全件走査に戻ります。全件走査の開始時に以前のトークンを無効化します。差分の適用中は以前のトークンを保持し、最後の確定時だけ進めます。Rustのブリッジ操作29でビルドの差分取得可否を確認します。無効な場合は変更通知の時点で表示を無効化して全件取得します。有効な場合は通知から2秒以内に対象が確定しなければAppleの表示を無効化します。差分取得が有効で同じ完全アクセスのまま通知が届いた場合は、差分の照会中も検証済みの一覧を保持します。権限の変化や全件走査への切り替え時には表示を制限します。
 
-開発版の世代番号は `suwop-catalog/src/epoch.rs` にあります。古い世代ではカタログを再作成し、接続・保護・操作履歴を引き継ぎません。新しい世代の読み込みは拒否します。検証用の保存先は実データと分離してください。
+開発版の世代番号は `suwop-repository/src/epoch.rs` にあります。古い世代ではカタログを再作成し、接続・保護・操作履歴を引き継ぎません。新しい世代の読み込みは拒否します。検証用の保存先は実データと分離してください。
 
 ## 移動と永続化
 

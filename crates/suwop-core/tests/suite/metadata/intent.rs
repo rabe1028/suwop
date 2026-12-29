@@ -1,10 +1,10 @@
 use super::*;
-use suwop_catalog::{
+use suwop_core::metadata::{MetadataEdit, MetadataOutcome, MetadataRecord};
+use suwop_repository::{
     CommitError, StoreError,
     fixture::{UnknownCommit, fail_journal},
     journal::JournalFamily,
 };
-use suwop_core::metadata::{MetadataEdit, MetadataOutcome, MetadataRecord};
 const ID: &str = "bbbbcccc-dddd-4eee-8fff-111122223333";
 fn attempt(core: &TestCore, native: &mut DurableMetadataNative) -> Result<(), String> {
     run_durable_metadata(
@@ -72,7 +72,7 @@ fn unreadable_intent_fences_the_session_until_reopen() -> Result<(), String> {
     assert_eq!(native.writes, 0);
     let held = || {
         c.catalog
-            .read(|tx| tx.session_keys(suwop_catalog::fences::FenceKind::MetadataIntentHold))
+            .read(|tx| tx.session_keys(suwop_repository::fences::FenceKind::MetadataIntentHold))
             .map_err(|e| e.to_string())
     };
     assert!(held()?.contains(&native.current.key));

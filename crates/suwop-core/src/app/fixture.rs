@@ -62,7 +62,7 @@ pub struct CatalogFixture {
 }
 
 use crate::workflow::roster::Roster as Accounts;
-use suwop_catalog::{
+use suwop_repository::{
     StoreError,
     settings::{ConnectionRow, Roster},
 };

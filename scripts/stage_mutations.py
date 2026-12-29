@@ -6,7 +6,7 @@ from pathlib import Path
 
 CORE = Path("crates/suwop-core/src")
 STORE = CORE / "journal_store.rs"
-STAGE = Path("crates/suwop-catalog/src/stage.rs")
+STAGE = Path("crates/suwop-repository/src/stage.rs")
 JOURNALS = {
     "Metadata": "native_metadata_changes_only_the_selected_field_and_preserves_transfer_history",
     "Amazon": "uploaded_original_requires_saved_journal_and_round_trip_sha256",
@@ -37,7 +37,7 @@ def mutations():
             STORE,
             old,
             (
-                f"if {guard} && R::FAMILY == suwop_catalog::journal::JournalFamily::{family} "
+                f"if {guard} && R::FAMILY == suwop_repository::journal::JournalFamily::{family} "
                 "{ return Ok(()); } " + old
             ),
         )

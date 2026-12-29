@@ -45,8 +45,8 @@ pub(super) fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapsho
 }
 
 use std::sync::Arc;
-use suwop_catalog::Catalog;
 use suwop_core::app::{CatalogFixture, TestApp, TestLibrary};
+use suwop_repository::Catalog;
 
 pub(super) struct TestCore {
     core: crux_core::Core<TestApp>,
@@ -65,7 +65,7 @@ impl TestCore {
     #[expect(clippy::expect_used, reason = "catalog fixture")]
     pub fn catalog_only(mut model: TestLibrary) -> Self {
         let state = std::mem::take(&mut model.state);
-        let mut fixture = suwop_catalog::fixture::CatalogFixture::new();
+        let mut fixture = suwop_repository::fixture::CatalogFixture::new();
         for s in &state.snapshots {
             fixture = fixture.snapshot(s.clone());
         }
@@ -103,11 +103,13 @@ impl TestCore {
         let commits = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = commits.clone();
         let weak = Arc::downgrade(&model.catalog);
-        suwop_catalog::fixture::on_journal_commit(move |c, family, phase| {
+        suwop_repository::fixture::on_journal_commit(move |c, family, phase| {
             if std::ptr::eq(c, weak.as_ptr()) {
                 let mut snapshot = state.clone();
                 read_journals(c, &mut snapshot).expect("read committed journals");
-                if family == suwop_catalog::journal::JournalFamily::AppleTrash as i64 && phase < 0 {
+                if family == suwop_repository::journal::JournalFamily::AppleTrash as i64
+                    && phase < 0
+                {
                     for scope in &mut snapshot.snapshots {
                         scope.assets.retain(|a| {
                             c.read(|tx| tx.asset(&a.key))
@@ -145,19 +147,19 @@ impl TestCore {
         self.catalog
             .fail_commit(
                 1,
-                suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+                suwop_repository::CommitError::Rejected(suwop_repository::StoreError::Storage),
             )
             .map_err(|e| e.to_string())
     }
-    pub fn reject(&self, f: suwop_catalog::journal::JournalFamily, n: usize) {
-        suwop_catalog::fixture::fail_journal(
+    pub fn reject(&self, f: suwop_repository::journal::JournalFamily, n: usize) {
+        suwop_repository::fixture::fail_journal(
             &self.catalog,
             f,
             n,
-            suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+            suwop_repository::CommitError::Rejected(suwop_repository::StoreError::Storage),
         );
     }
-    pub fn require_stage<R: suwop_catalog::journal::JournalRecord>(
+    pub fn require_stage<R: suwop_repository::journal::JournalRecord>(
         &self,
         matches: impl Fn(&R) -> bool,
     ) {
@@ -218,7 +220,7 @@ pub(super) fn preview_catalog(state: &CatalogFixture, key: &AssetKey) -> Arc<Cat
         tx.put_kv("apple.scope", &state.apple_scope, None)?;
         for s in &state.snapshots {
             let scope = tx.scope(s.provider, &s.scope)?;
-            tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+            tx.upsert_assets(scope, &s.assets, suwop_repository::Upsert::Verified)?;
         }
         tx.set_apple_gate(true)?;
         let pk = tx.read().asset_pk(key)?;

@@ -194,7 +194,7 @@ impl Runtime<'_> {
                 let Some(row) = tx
                     .albums_page(
                         true,
-                        suwop_catalog::browse::AlbumAccess::CANONICAL,
+                        suwop_repository::browse::AlbumAccess::CANONICAL,
                         (0, 0),
                         1,
                         Some((key.provider, &key.scope, &key.album_id)),

@@ -1,16 +1,21 @@
 [package]
-name = "suwop-local-store"
+name = "suwop-repository"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-suwop-catalog = { path = "../suwop-catalog", version = "0.1.0" }
-suwop-core = { path = "../suwop-core", version = "0.1.0" }
-serde.workspace = true
-serde_json = { workspace = true, features = ["float_roundtrip"] }
-sha2.workspace = true
 rusqlite = { version = "=0.40.1", features = ["bundled"] }
+suwop-domain = { path = "../suwop-domain", version = "0.1.0" }
+sha2.workspace = true
+chrono-tz.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde.workspace = true
+
+[features]
+perf = []
+test-support = ["rusqlite/trace"]
+swift-schema = ["suwop-domain/swift-schema"]
 
 [dev-dependencies]
 suwop-core = { path = "../suwop-core", version = "0.1.0", features = ["test-support"] }

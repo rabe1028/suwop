@@ -1454,18 +1454,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
-name = "suwop-catalog"
-version = "0.1.0"
-dependencies = [
- "chrono-tz",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "suwop-domain",
-]
-
-[[package]]
 name = "suwop-core"
 version = "0.1.0"
 dependencies = [
@@ -1480,9 +1468,9 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
- "suwop-catalog",
  "suwop-core",
  "suwop-domain",
+ "suwop-repository",
  "ureq",
  "url",
 ]
@@ -1510,21 +1498,21 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
- "suwop-catalog",
  "suwop-core",
- "suwop-local-store",
+ "suwop-repository",
 ]
 
 [[package]]
-name = "suwop-local-store"
+name = "suwop-repository"
 version = "0.1.0"
 dependencies = [
+ "chrono-tz",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
- "suwop-catalog",
  "suwop-core",
+ "suwop-domain",
  "tempfile",
 ]
 

@@ -387,7 +387,7 @@ fn run(
     input: MetadataInput,
 ) -> Result<(), String> {
     if matches!(native.fault, Fault::Persist) {
-        core.reject(suwop_catalog::journal::JournalFamily::Metadata, 2);
+        core.reject(suwop_repository::journal::JournalFamily::Metadata, 2);
     }
     let edit = match input.action {
         MetadataAction::SetCapturedAt => {
@@ -874,7 +874,7 @@ fn run_durable_metadata(
     event: Event,
 ) -> Result<(), String> {
     if native.fail_final_save || native.preflight == Some(PreflightFault::ClosureSaveFailure) {
-        core.reject(suwop_catalog::journal::JournalFamily::Metadata, 2);
+        core.reject(suwop_repository::journal::JournalFamily::Metadata, 2);
     }
     let mut requests = core.process_event(event);
     loop {
@@ -902,7 +902,7 @@ fn run_durable_metadata(
             core.catalog
                 .fail_commit(
                     1,
-                    suwop_catalog::CommitError::Unknown(suwop_catalog::StoreError::Storage),
+                    suwop_repository::CommitError::Unknown(suwop_repository::StoreError::Storage),
                 )
                 .map_err(|e| e.to_string())?;
         }
@@ -1333,7 +1333,7 @@ fn metadata_and_editor_offers_match_dispatch_under_each_uncertainty() -> Result<
                 tx.upsert_assets(
                     scope,
                     &state.snapshots[0].assets,
-                    suwop_catalog::Upsert::Verified,
+                    suwop_repository::Upsert::Verified,
                 )?;
                 tx.set_apple_gate(true)?;
                 tx.fixture_journal(&state.metadata_operations[0])

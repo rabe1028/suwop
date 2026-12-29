@@ -6,7 +6,7 @@ use crate::{
     domain::{ImmichStackState, ResourceRole, TransferFile},
     query::copy,
 };
-use suwop_catalog::{StoreError, model::ImmichVisibility};
+use suwop_repository::{StoreError, model::ImmichVisibility};
 
 const STALE: &str = "対象の原本を確認できません。一覧を更新してください。";
 const PAIR: &str = "同じ原本の未結合の組を確認できません。Immich のスタックを確認してください。";

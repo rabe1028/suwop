@@ -62,9 +62,9 @@ impl ImmichEditFixture for ImageTransform {
 }
 
 pub(super) fn read_journals(
-    c: &suwop_catalog::Catalog,
+    c: &suwop_repository::Catalog,
     s: &mut suwop_core::app::CatalogFixture,
-) -> Result<(), suwop_catalog::StoreError> {
+) -> Result<(), suwop_repository::StoreError> {
     c.read(|tx|{
         for snapshot in &mut s.snapshots{
             for a in &mut snapshot.assets{

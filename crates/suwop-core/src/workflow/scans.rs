@@ -1,5 +1,5 @@
 use super::{LibrarySnapshot, Provider, Runtime};
-use suwop_catalog::{CommitError, ScanEnd};
+use suwop_repository::{CommitError, ScanEnd};
 
 impl Runtime<'_> {
     pub(super) fn begin_refresh(&self) -> Result<(), String> {
@@ -39,7 +39,7 @@ impl Runtime<'_> {
         &self,
         provider: Provider,
         name: &str,
-    ) -> Result<suwop_catalog::ScanId, String> {
+    ) -> Result<suwop_repository::ScanId, String> {
         let scan = self
             .catalog
             .write(|tx| {
@@ -55,7 +55,7 @@ impl Runtime<'_> {
 
     pub(super) fn finish_remote(
         &self,
-        scan: suwop_catalog::ScanId,
+        scan: suwop_repository::ScanId,
         provider: Provider,
         scope: &str,
         access: crate::domain::ScanAccess,
@@ -84,7 +84,7 @@ impl Runtime<'_> {
 
     pub(super) fn finish_listing(
         &self,
-        scan: suwop_catalog::ScanId,
+        scan: suwop_repository::ScanId,
         end: &ScanEnd,
         apple: bool,
     ) -> Result<(), CommitError> {

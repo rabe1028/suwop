@@ -43,7 +43,7 @@ pub(crate) struct Source {
     session: Session,
     connection: Value,
     history: i64,
-    catalog: Arc<suwop_catalog::Catalog>,
+    catalog: Arc<suwop_repository::Catalog>,
     epoch: Arc<AtomicU64>,
     epoch_expected: u64,
     ordinary: Arc<AtomicU64>,
@@ -141,7 +141,7 @@ impl Source {
             self.catalog
                 .read(|tx| {
                     if tx.live_revision()? != self.history {
-                        return Err(suwop_catalog::StoreError::Stale);
+                        return Err(suwop_repository::StoreError::Stale);
                     }
                     crate::journal_store::Revisions::default().select(tx, |b: &super::Batch| {
                         b.intent.resources.iter().any(|r| r.initial.key == *key)
@@ -196,7 +196,7 @@ impl Source {
                     Ok(tx
                         .fences(std::slice::from_ref(key))?
                         .iter()
-                        .any(|(_, k)| *k == suwop_catalog::fences::FenceKind::AppProtected))
+                        .any(|(_, k)| *k == suwop_repository::fences::FenceKind::AppProtected))
                 })
                 .unwrap_or(true)
         }) {

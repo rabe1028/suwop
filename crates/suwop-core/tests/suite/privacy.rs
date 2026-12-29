@@ -674,7 +674,7 @@ fn compact_content_authority_matches_gallery_and_reads_fresh_generation()
             tx.upsert_assets(
                 scope,
                 &model.state.snapshots[0].assets,
-                suwop_catalog::Upsert::Verified,
+                suwop_repository::Upsert::Verified,
             )?;
             tx.set_apple_gate(true)?;
             Ok(())
@@ -740,11 +740,11 @@ fn protected_parent_lookup_token_is_redacted_from_nested_records()
 fn seed_receipts(
     model: &TestLibrary,
     canonical: &CatalogFixture,
-) -> Result<(), suwop_catalog::CommitError> {
+) -> Result<(), suwop_repository::CommitError> {
     model.catalog.write(|tx| {
         for snapshot in &canonical.snapshots {
             let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
-            tx.upsert_assets(scope, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
+            tx.upsert_assets(scope, &snapshot.assets, suwop_repository::Upsert::Verified)?;
         }
         for r in &canonical.receipts {
             tx.fixture_receipt(r)?;

@@ -1,6 +1,6 @@
 use super::{Catalog, PhotoTiles, Result, StoreError, WindowDelta, WindowDeltaReply};
 use crate::{browser::PhotoFilter, session::SessionSnapshot};
-use suwop_catalog::{ChangeSeq, Changes, PhotoId};
+use suwop_repository::{ChangeSeq, Changes, PhotoId};
 
 impl WindowDelta {
     pub fn read(&self, catalog: &Catalog, session: &SessionSnapshot) -> Result<WindowDeltaReply> {
@@ -57,7 +57,7 @@ impl WindowDelta {
             })
         })
     }
-    pub(super) fn touches_layout(&self, sets: &[suwop_catalog::ChangeSet]) -> bool {
+    pub(super) fn touches_layout(&self, sets: &[suwop_repository::ChangeSet]) -> bool {
         let flags = match self.spec.filter {
             PhotoFilter::All => 0,
             PhotoFilter::Favorites => 1,

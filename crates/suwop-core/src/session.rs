@@ -72,8 +72,8 @@ impl SessionSnapshot {
     clippy::expect_used,
     reason = "Only infallible standalone and Default constructors use this. FFI opens fallibly."
 )]
-pub(crate) fn temporary_catalog() -> Arc<suwop_catalog::Catalog> {
-    suwop_catalog::Catalog::open_temp().expect("temporary catalog unavailable")
+pub(crate) fn temporary_catalog() -> Arc<suwop_repository::Catalog> {
+    suwop_repository::Catalog::open_temp().expect("temporary catalog unavailable")
 }
 
 type Roster = Vec<(Provider, String, ScanAccess)>;
@@ -202,7 +202,7 @@ impl SessionAccess {
 
     pub(crate) fn revoke(
         &self,
-        catalog: &suwop_catalog::Catalog,
+        catalog: &suwop_repository::Catalog,
         provider: Option<Provider>,
     ) -> Result<(), String> {
         if provider.is_none() {
@@ -238,7 +238,7 @@ impl SessionAccess {
 pub(crate) const STORAGE_ERROR: &str = "写真の一覧を保存できませんでした。";
 
 use crate::{app::Model, domain::AssetKey, immich_visibility::ImmichVisibilityOperation};
-use suwop_catalog::{fences::FenceKind, journal::JournalRecord};
+use suwop_repository::{fences::FenceKind, journal::JournalRecord};
 
 impl SessionAccess {
     pub(crate) fn registered(&self, provider: Provider, scope: &str) -> bool {
@@ -353,7 +353,7 @@ impl Model {
 
 #[cfg(test)]
 pub(crate) fn seed(
-    catalog: &suwop_catalog::Catalog,
+    catalog: &suwop_repository::Catalog,
     access: &SessionAccess,
     state: &CatalogFixture,
 ) {
@@ -386,7 +386,7 @@ pub(crate) fn seed(
                 tx.put_connections(&roster)?;
                 for s in &state.snapshots {
                     let scope = tx.scope(s.provider, &s.scope)?;
-                    tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+                    tx.upsert_assets(scope, &s.assets, suwop_repository::Upsert::Verified)?;
                     if s.provider == Provider::Apple {
                         tx.set_apple_gate(true)?;
                     }
@@ -404,11 +404,11 @@ pub(crate) fn seed(
 }
 
 #[derive(Debug)]
-pub(crate) struct SessionMap<T>(suwop_catalog::session::Rows, std::marker::PhantomData<T>);
+pub(crate) struct SessionMap<T>(suwop_repository::session::Rows, std::marker::PhantomData<T>);
 impl<T> Default for SessionMap<T> {
     fn default() -> Self {
         Self(
-            suwop_catalog::session::Rows::default(),
+            suwop_repository::session::Rows::default(),
             std::marker::PhantomData,
         )
     }
@@ -433,7 +433,7 @@ impl<T: serde::Serialize + serde::de::DeserializeOwned> SessionMap<T> {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    pub(crate) fn page(&self, after: i64) -> Result<Vec<(i64, T)>, suwop_catalog::StoreError> {
+    pub(crate) fn page(&self, after: i64) -> Result<Vec<(i64, T)>, suwop_repository::StoreError> {
         self.0.page(after)
     }
     pub(crate) fn values(&self) -> impl Iterator<Item = T> {
@@ -449,9 +449,9 @@ impl<T: serde::Serialize + serde::de::DeserializeOwned> SessionMap<T> {
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn inspect(
-    catalog: &suwop_catalog::Catalog,
+    catalog: &suwop_repository::Catalog,
     access: &SessionAccess,
-) -> Result<CatalogFixture, suwop_catalog::StoreError> {
+) -> Result<CatalogFixture, suwop_repository::StoreError> {
     use crate::albums::{AlbumKey, AlbumSnapshot, StoredAlbum};
     let mut state = catalog.read(|tx| {
         let mut s = tx.connections::<CatalogFixture>()?;
@@ -462,7 +462,7 @@ pub(crate) fn inspect(
         s.receipts.reverse();
         let albums = tx.albums_page(
             true,
-            suwop_catalog::browse::AlbumAccess::CANONICAL,
+            suwop_repository::browse::AlbumAccess::CANONICAL,
             (-1, -1),
             512,
             None,

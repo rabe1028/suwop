@@ -10,6 +10,7 @@ use suwop_core::{
     },
     protection::PersistentProtectedEntry,
 };
+use suwop_repository::journal::JournalFamily;
 
 const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
 const SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -354,8 +355,8 @@ impl Shell {
     }
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         match self.fault {
-            Fault::Journal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 1),
-            Fault::ReleaseJournal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 2),
+            Fault::Journal => core.reject(JournalFamily::Amazon, 1),
+            Fault::ReleaseJournal => core.reject(JournalFamily::Amazon, 2),
             _ => {}
         }
         let revision = || {
@@ -365,7 +366,7 @@ impl Shell {
         };
         let previous = revision()?;
         if matches!(self.fault, Fault::Persist | Fault::PersistReplyLost) {
-            use suwop_catalog::{CommitError, StoreError};
+            use suwop_repository::{CommitError, StoreError};
             core.catalog
                 .fail_commit(
                     1,
@@ -2395,7 +2396,7 @@ fn new_only_sends_later_insertions_even_if_capture_date_is_old() -> Result<(), S
     core.catalog
         .write(|tx| {
             let scope = tx.scope(Provider::Apple, "apple")?;
-            tx.upsert_assets(scope, &[original], suwop_catalog::Upsert::Verified)?;
+            tx.upsert_assets(scope, &[original], suwop_repository::Upsert::Verified)?;
             tx.set_apple_gate(true)
         })
         .map_err(|e| e.to_string())?;

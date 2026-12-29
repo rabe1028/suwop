@@ -6,15 +6,16 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use suwop_core::local_store::{Command, Request, dispatch};
 use suwop_core::{
     analysis::{AnalysisBudget, EmbeddingInput},
     app::CatalogFixture,
     domain::{AssetKey, Provider, ScanAccess},
 };
-use suwop_local_store::{Command, Request, Store, dispatch, wake};
+use suwop_repository::analysis_store::{InferenceAdmission, Store, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 fn seed(root: &Path, state: &CatalogFixture) -> Result {
-    use suwop_catalog::{Catalog, ScanEnd};
+    use suwop_repository::{Catalog, ScanEnd};
     let db = Catalog::open(root)?;
     db.write(|tx| {
         tx.put_connections(state)?;
@@ -624,16 +625,9 @@ fn inference_pauses_durably_and_restarts_only_unfinished_photos() -> Result {
         2048 << 20,
         false,
         false,
-        suwop_local_store::InferenceAdmission::Analysis
+        InferenceAdmission::Analysis
     )?);
-    assert!(store.admit_inference(
-        &key,
-        0,
-        2048 << 20,
-        false,
-        false,
-        suwop_local_store::InferenceAdmission::Query
-    )?);
+    assert!(store.admit_inference(&key, 0, 2048 << 20, false, false, InferenceAdmission::Query)?);
     assert_eq!(store.pending(&key, 32)?.len(), 1);
     store.set_inference_budget(&key, 1536 << 20)?;
     let paused = store.inference_status(&key)?.ok_or("missing inference")?;
@@ -646,7 +640,7 @@ fn inference_pauses_durably_and_restarts_only_unfinished_photos() -> Result {
         2048 << 20,
         false,
         true,
-        suwop_local_store::InferenceAdmission::Preview
+        InferenceAdmission::Preview
     )?);
     let after_preview = store.inference_status(&key)?.ok_or("missing inference")?;
     assert_eq!(after_preview.state, "running");
@@ -657,7 +651,7 @@ fn inference_pauses_durably_and_restarts_only_unfinished_photos() -> Result {
         2048 << 20,
         false,
         true,
-        suwop_local_store::InferenceAdmission::Analysis
+        InferenceAdmission::Analysis
     )?);
     assert_eq!(
         store

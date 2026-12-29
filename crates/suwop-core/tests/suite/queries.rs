@@ -1,4 +1,3 @@
-use suwop_catalog::{CommitError, Upsert, fixture::CatalogFixture};
 use suwop_core::{
     albums::{AlbumKey, AlbumPermissions},
     browser::{BrowserOptions, GalleryDestinationKey, PhotoFilter},
@@ -7,6 +6,7 @@ use suwop_core::{
     session::SessionSnapshot,
     synthetic,
 };
+use suwop_repository::{CommitError, Upsert, fixture::CatalogFixture};
 type Test = Result<(), Box<dyn std::error::Error>>;
 fn session() -> SessionSnapshot {
     SessionSnapshot {
@@ -1096,7 +1096,7 @@ fn older_hide_uses_latest_visibility_even_on_another_page() -> Test {
 
 #[test]
 fn apple_metadata_readback_preserves_competing_write_and_privacy_fences() -> Test {
-    use suwop_catalog::fences::FenceKind;
+    use suwop_repository::fences::FenceKind;
     let data = synthetic::generate(246, 200);
     let c = CatalogFixture::new()
         .snapshot(data.snapshots[0].clone())

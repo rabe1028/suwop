@@ -244,7 +244,7 @@ impl JournalPage {
         Ok(self.window(tx, session, seq)?.rows)
     }
 
-    fn collect<R: suwop_catalog::journal::JournalRecord>(
+    fn collect<R: suwop_repository::journal::JournalRecord>(
         &self,
         tx: &ReadTx<'_>,
         mut project: impl FnMut(R) -> Result<Option<HistoryRecord>>,
@@ -360,7 +360,7 @@ fn protected(tx: &ReadTx<'_>, key: &AssetKey) -> Result<bool> {
     Ok(tx
         .fences(std::slice::from_ref(key))?
         .iter()
-        .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::AppProtected))
+        .any(|(_, kind)| *kind == suwop_repository::fences::FenceKind::AppProtected))
 }
 impl HistoryRecord {
     fn present(&self, tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<bool> {
@@ -378,8 +378,10 @@ impl HistoryRecord {
                 for key in &m.keys {
                     // Native readback does not publish tentative edits to the history UI.
                     if !visible(key)?
-                        || tx
-                            .session_held(suwop_catalog::fences::FenceKind::MetadataInFlight, key)?
+                        || tx.session_held(
+                            suwop_repository::fences::FenceKind::MetadataInFlight,
+                            key,
+                        )?
                     {
                         return Ok(false);
                     }

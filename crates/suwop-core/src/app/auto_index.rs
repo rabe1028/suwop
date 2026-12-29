@@ -3,7 +3,7 @@
 pub(crate) mod scoped;
 use super::{Command, Effect, Event, Gate, Model, Provider, ScanAccess, ShellOperation, io};
 use crate::domain::{AssetKey, StoredAsset};
-use suwop_catalog::{ChangeSeq, StoreError, WriteTx};
+use suwop_repository::{ChangeSeq, StoreError, WriteTx};
 
 const CURSOR: &str = "apple.index.v1";
 const CHANGE_LIMIT: usize = 128;

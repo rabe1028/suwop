@@ -102,7 +102,7 @@ impl SourceDeletion for AppleBackend {
     fn delete<'a>(
         &'a self,
         io: ReadIo<'a>,
-        stage: suwop_catalog::stage::DurableStage,
+        stage: suwop_repository::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> BoxFuture<'a, DeletionOutcome> {
         Box::pin(async move {

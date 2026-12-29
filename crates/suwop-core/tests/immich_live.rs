@@ -261,7 +261,7 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
             .collect(),
         ..crate::common::full_snapshot(Provider::Immich, session.scope.clone(), now)
     };
-    let catalog = suwop_catalog::fixture::CatalogFixture::new()
+    let catalog = suwop_repository::fixture::CatalogFixture::new()
         .snapshot(snapshot.clone())
         .build()
         .map_err(|e| e.to_string())?;
@@ -1420,7 +1420,7 @@ impl LiveCore {
         let commits = Arc::new(AtomicUsize::new(0));
         let count = commits.clone();
         let weak = Arc::downgrade(&catalog);
-        suwop_catalog::fixture::on_journal_commit(move |c, _, _| {
+        suwop_repository::fixture::on_journal_commit(move |c, _, _| {
             if std::ptr::eq(c, weak.as_ptr()) {
                 count.fetch_add(1, Ordering::Relaxed);
             }
@@ -1433,7 +1433,7 @@ impl LiveCore {
 }
 #[derive(Clone)]
 struct LiveJournal {
-    catalog: Arc<suwop_catalog::Catalog>,
+    catalog: Arc<suwop_repository::Catalog>,
     commits: Arc<AtomicUsize>,
 }
 impl LiveJournal {

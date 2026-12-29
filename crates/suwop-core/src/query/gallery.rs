@@ -7,7 +7,7 @@ use crate::{
     session::SessionSnapshot,
 };
 use sha2::{Digest, Sha256};
-use suwop_catalog::{
+use suwop_repository::{
     ReadTx,
     browse::{Browse, Criteria, Seek, Tile},
 };

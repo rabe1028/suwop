@@ -15,13 +15,13 @@ use crate::{
     trash::{AppleTrashOperation, AppleTrashOutcome, TrashOperation},
 };
 use std::{borrow::Cow, collections::BTreeSet};
-use suwop_catalog::{
-    StoreError,
-    settings::{ConnectionRow, Roster},
-};
 use suwop_domain::{
     journal::{InvalidRecord, JournalFacts, JournalFamily, JournalRecord, Promotion, RefKind},
     protection::{Fence, FenceKind},
+};
+use suwop_repository::{
+    StoreError,
+    settings::{ConnectionRow, Roster},
 };
 fn valid<T>(r: Result<T, String>) -> Result<T, InvalidRecord> {
     r.map_err(|_| InvalidRecord)

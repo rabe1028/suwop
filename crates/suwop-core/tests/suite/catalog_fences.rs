@@ -1,8 +1,4 @@
 use std::collections::BTreeSet;
-use suwop_catalog::{
-    Catalog, CommitError, ScanEnd, StoreError, Upsert, fences::FenceKind, fixture::UnknownCommit,
-    journal::JournalRecord,
-};
 use suwop_core::{
     app::CatalogFixture,
     apple_visibility::VisibilityOutcome,
@@ -11,6 +7,10 @@ use suwop_core::{
     immich_visibility::ImmichVisibility,
     journal_records::content_access,
     synthetic,
+};
+use suwop_repository::{
+    Catalog, CommitError, ScanEnd, StoreError, Upsert, fences::FenceKind, fixture::UnknownCommit,
+    journal::JournalRecord,
 };
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -803,7 +803,7 @@ fn every_journal_stage_is_recovered_after_reopen() -> Test {
 
 #[test]
 fn batch_stages_and_removals_settle_every_attempt_or_none() -> Test {
-    use suwop_catalog::{
+    use suwop_repository::{
         journal::JournalFamily,
         stage::JournalChange::{Remove, Stage},
     };

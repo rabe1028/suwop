@@ -1,7 +1,7 @@
 //! Durable per-photo failures and explicit, reversible analysis exclusion.
-use crate::{Result, Store, error};
+use crate::analysis_store::{Result, Store, error};
 use rusqlite::{OptionalExtension, params};
-use suwop_core::inference::{self, InferenceStatus};
+use suwop_domain::inference::{self, InferenceStatus};
 
 impl Store {
     /// Obsolete jobs do not pause a newer source revision or generation.
@@ -49,7 +49,7 @@ impl Store {
         let reason: Option<String> = tx.query_row("SELECT j.reason FROM jobs j JOIN models m ON m.latest=j.generation JOIN inference_runs i ON i.model=m.id WHERE j.id=?1 AND m.id=?2 AND j.state='awaiting' AND j.reason IS NOT NULL AND i.state='paused'",params![id,key],|r|r.get(0)).optional().map_err(error)?;
         let reason =
             reason.ok_or("The failed photo is no longer current; refresh or resume analysis")?;
-        crate::jobs::exclude_job(&tx, key, id, &reason)?;
+        crate::analysis_store::jobs::exclude_job(&tx, key, id, &reason)?;
         tx.execute(
             "UPDATE inference_runs SET state='running',error=NULL,budget=?2 WHERE model=?1",
             params![key, i64::try_from(budget).map_err(error)?],

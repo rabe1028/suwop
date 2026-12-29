@@ -1,7 +1,7 @@
 # Local catalog and model-specific vector indexes
 
 The application persists metadata to `Application Support/Suwop/catalog.sqlite3`.
-Rust opens the catalog through `suwop-catalog` and commits asset and outbox
+Rust opens the catalog through `suwop-repository` and commits asset and outbox
 changes together. SQLite uses WAL and FULL synchronization. Workers use
 separate connections for analysis writes. Metadata commits do not acquire the
 analysis lock. A development build recreates an older catalog, losing settings,

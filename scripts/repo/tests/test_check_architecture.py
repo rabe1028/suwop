@@ -71,8 +71,8 @@ class ArchitectureTest(TestCase):
             ("suwop-domain", '[dependencies]\nserde = "1"', []),
             (
                 "suwop-domain",
-                '[dependencies]\nsuwop-catalog = "0.1"',
-                ["suwop-domain must not depend on suwop-catalog"],
+                '[dependencies]\nsuwop-repository = "0.1"',
+                ["suwop-domain must not depend on suwop-repository"],
             ),
             (
                 "suwop-domain",
@@ -80,16 +80,16 @@ class ArchitectureTest(TestCase):
                 ["domain must stay free of I/O libraries, found rusqlite"],
             ),
             (
-                "suwop-catalog",
+                "suwop-repository",
                 '[dependencies.hidden]\npackage = "suwop-core"',
-                ["suwop-catalog must not depend on suwop-core"],
+                ["suwop-repository must not depend on suwop-core"],
             ),
             (
-                "suwop-catalog",
+                "suwop-repository",
                 '[target."cfg(unix)".dependencies]\nsuwop-ffi = "0.1"',
-                ["suwop-catalog must not depend on suwop-ffi"],
+                ["suwop-repository must not depend on suwop-ffi"],
             ),
-            ("suwop-catalog", '[dev-dependencies]\nsuwop-core = "0.1"', []),
+            ("suwop-repository", '[dev-dependencies]\nsuwop-core = "0.1"', []),
             ("suwop-new", "", ["declare the layer of suwop-new in CRATE_LAYERS"]),
         )
         for crate, body, expected in cases:
@@ -101,7 +101,7 @@ class ArchitectureTest(TestCase):
                 self.assertEqual(violations(root), [f"{relative}: {e}" for e in expected])
 
     def test_catalog_keeps_sqlite_types_private(self):
-        relative = Path("crates/suwop-catalog/src/lib.rs")
+        relative = Path("crates/suwop-repository/src/lib.rs")
         with TemporaryDirectory() as temp:
             root = Path(temp)
             probe = root / relative

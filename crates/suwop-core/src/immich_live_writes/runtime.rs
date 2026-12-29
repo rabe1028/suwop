@@ -670,7 +670,7 @@ fn drained_complete(
     }))
 }
 
-fn refresh_live(model: &mut Model) -> Result<(), suwop_catalog::StoreError> {
+fn refresh_live(model: &mut Model) -> Result<(), suwop_repository::StoreError> {
     model
         .catalog
         .read(crate::journal_store::live_revision)

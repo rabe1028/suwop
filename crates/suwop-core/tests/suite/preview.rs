@@ -118,7 +118,7 @@ fn finish(core: &super::common::TestCore, state: &CatalogFixture) {
                     tx.scan_batch(scan, &s.assets, &[])?;
                     tx.finish_scan(
                         scan,
-                        &suwop_catalog::ScanEnd::Full {
+                        &suwop_repository::ScanEnd::Full {
                             access: s.access,
                             scanned_at: 1.,
                             token: None,

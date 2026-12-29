@@ -83,7 +83,7 @@ impl Runtime<'_> {
                 let _ = self.catalog.write(|tx| {
                     tx.set_fences(
                         id,
-                        suwop_catalog::fences::FenceKind::MetadataIntentHold,
+                        suwop_repository::fences::FenceKind::MetadataIntentHold,
                         keys,
                     )
                 });

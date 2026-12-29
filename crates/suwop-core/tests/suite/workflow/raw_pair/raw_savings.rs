@@ -43,7 +43,7 @@ impl RawDiagnosis {
                     asset_id: id.into(),
                 };
                 asset.resources = vec![resource.clone()];
-                asset.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+                asset.immich_visibility = Some(suwop_repository::model::ImmichVisibility::Timeline);
                 asset.immich_stack = ImmichStackState::Stacked;
                 asset.immich_stack_membership = Some(ImmichStackMembership {
                     id: STACK.into(),
@@ -57,7 +57,7 @@ impl RawDiagnosis {
             core.catalog
                 .write(|tx| {
                     let scope = tx.scope(Provider::Immich, "immich")?;
-                    tx.upsert_assets(scope, &remote, suwop_catalog::Upsert::Verified)
+                    tx.upsert_assets(scope, &remote, suwop_repository::Upsert::Verified)
                 })
                 .is_ok()
         );

@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn a_saved_stage_authorizes_only_its_own_complete_plan()
     -> Result<(), Box<dyn std::error::Error>> {
-        let c = suwop_catalog::Catalog::open_temp()?;
+        let c = suwop_repository::Catalog::open_temp()?;
         let mut saved = receipt("receipt", TransferPhase::Copying);
         saved.source.push(serde_json::from_value(serde_json::json!({
             "key":{"provider":"apple","scope":"apple","assetID":"a"},"name":"a","revision":"1","resources":[],"isFavorite":false,"inventoryComplete":true,"isOffline":false,"deletionBlockers":[]

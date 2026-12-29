@@ -153,17 +153,17 @@ impl Shell {
             )
         {
             if matches!(self.persistence_fault, Some(PersistenceFault::AfterWrite)) {
-                suwop_catalog::fixture::lose_settlement(
+                suwop_repository::fixture::lose_settlement(
                     &core.catalog,
-                    suwop_catalog::journal::JournalFamily::Protection,
+                    suwop_repository::journal::JournalFamily::Protection,
                     1,
                 );
             } else {
-                suwop_catalog::fixture::fail_journal(
+                suwop_repository::fixture::fail_journal(
                     &core.catalog,
-                    suwop_catalog::journal::JournalFamily::Protection,
+                    suwop_repository::journal::JournalFamily::Protection,
                     1,
-                    suwop_catalog::CommitError::Unknown(suwop_catalog::StoreError::Storage),
+                    suwop_repository::CommitError::Unknown(suwop_repository::StoreError::Storage),
                 );
                 self.effects.push("persist");
             }
@@ -336,7 +336,7 @@ fn authentication_is_required_before_either_provider_membership_can_be_persisted
 
 #[test]
 fn protection_never_commits_only_one_selected_copy() -> Result<(), Box<dyn std::error::Error>> {
-    use suwop_catalog::journal::JournalFamily;
+    use suwop_repository::journal::JournalFamily;
     for landed in [false, true] {
         let initial = saved();
         let keys = initial
@@ -350,7 +350,7 @@ fn protection_never_commits_only_one_selected_copy() -> Result<(), Box<dyn std::
         shell.activate(&c)?;
         shell.authenticate(&c, ProtectedPurpose::Protect)?;
         if landed {
-            suwop_catalog::fixture::lose_settlement(&c.catalog, JournalFamily::Protection, 1);
+            suwop_repository::fixture::lose_settlement(&c.catalog, JournalFamily::Protection, 1);
         } else {
             c.reject(JournalFamily::Protection, 2);
         }
@@ -1667,7 +1667,7 @@ fn protection_removes_every_ordinary_query_path() -> Result<(), Box<dyn std::err
     use suwop_core::{browser::BrowserOptions, query::*, session::SessionSnapshot};
     let snapshot = saved().snapshots.remove(0);
     let key = snapshot.assets[0].key.clone();
-    let catalog = suwop_catalog::fixture::CatalogFixture::new()
+    let catalog = suwop_repository::fixture::CatalogFixture::new()
         .snapshot(snapshot.clone())
         .build()?;
     catalog.write(|tx| {

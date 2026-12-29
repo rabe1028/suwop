@@ -290,7 +290,7 @@ fn respond(handle: u64, action: u32, input: &str) -> Result<Vec<u8>, CallFailure
             let mut calls = CALL_BYTES.lock().map_err(|_| BRIDGE_FAILURE.to_owned())?;
             return serde_json::to_vec(&json!({
                 "calls": std::mem::take(&mut *calls),
-                "commitMs": suwop_catalog::Catalog::take_commit_ms()
+                "commitMs": suwop_repository::Catalog::take_commit_ms()
             }))
             .map_err(|_| BRIDGE_FAILURE.to_owned().into());
         }
@@ -413,8 +413,8 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             return color_plan(input);
         }
         15 => {
-            return suwop_local_store::dispatch(
-                suwop_local_store::Request::decode(input)
+            return suwop_core::local_store::dispatch(
+                suwop_core::local_store::Request::decode(input)
                     .map_err(|_| "カタログへの要求が不正です。")?,
             );
         }

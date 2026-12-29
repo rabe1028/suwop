@@ -76,7 +76,7 @@ impl IndexExport {
 }
 
 pub(crate) fn accept(
-    tx: &mut suwop_catalog::WriteTx<'_>,
+    tx: &mut suwop_repository::WriteTx<'_>,
     scope: &str,
     rows: &[IndexTicket],
     clear: bool,

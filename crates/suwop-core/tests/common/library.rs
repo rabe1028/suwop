@@ -120,7 +120,7 @@ fn catalog_reopen_keeps_named_accounts_albums_and_trash_without_verification()
             tx.upsert_assets(
                 id,
                 std::slice::from_ref(asset),
-                suwop_catalog::Upsert::Verified,
+                suwop_repository::Upsert::Verified,
             )?;
         }
         tx.set_apple_gate(true)
@@ -311,7 +311,7 @@ fn apple_change_requires_a_new_album_read_even_after_asset_access_returns()
     let snapshot = super::common::snapshot(apple.clone(), suwop_core::domain::ScanAccess::Full);
     lib.catalog.write(|tx| {
         let id = tx.scope(Provider::Apple, "apple")?;
-        tx.upsert_assets(id, &snapshot.assets, suwop_catalog::Upsert::Verified)?;
+        tx.upsert_assets(id, &snapshot.assets, suwop_repository::Upsert::Verified)?;
         tx.set_apple_gate(true)
     })?;
     lib.model.access.grant(&snapshot);
@@ -340,7 +340,7 @@ fn apple_change_requires_a_new_album_read_even_after_asset_access_returns()
 #[test]
 fn pending_trash_queries_follow_stages_fences_and_the_apple_gate()
 -> Result<(), Box<dyn std::error::Error>> {
-    use suwop_catalog::fences::FenceKind;
+    use suwop_repository::fences::FenceKind;
     let lib = TestLibrary::new()?;
     let data = suwop_core::synthetic::generate(246, 20);
     let apple = &data.pending_apple_trash[0];

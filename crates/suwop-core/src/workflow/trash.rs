@@ -22,7 +22,7 @@ impl Runtime<'_> {
                     tx.put_trash(
                         id,
                         &item.identity.key.asset_id,
-                        i64::try_from(i).map_err(|_| suwop_catalog::StoreError::Invalid)?,
+                        i64::try_from(i).map_err(|_| suwop_repository::StoreError::Invalid)?,
                         item,
                     )?;
                     tx.remove_assets(std::slice::from_ref(&item.identity.key))?;
@@ -324,7 +324,7 @@ impl Runtime<'_> {
                     tx.append_trash(scope, &item.identity.key.asset_id, item)?;
                 }
                 if !records.is_empty() {
-                    tx.upsert_assets(scope, &records, suwop_catalog::Upsert::Verified)?;
+                    tx.upsert_assets(scope, &records, suwop_repository::Upsert::Verified)?;
                 }
                 Ok(())
             })

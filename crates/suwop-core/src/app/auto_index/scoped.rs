@@ -6,7 +6,7 @@ use super::{
 use crate::domain::{AssetKey, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use suwop_catalog::{ChangeSeq, ReadTx, StoreError};
+use suwop_repository::{ChangeSeq, ReadTx, StoreError};
 
 const JOB: &str = "apple.recheckCloud.v1";
 const LIMIT: usize = 8192;

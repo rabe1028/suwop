@@ -195,7 +195,7 @@ fn partial_unknown_history_is_opaque_current_account_bound_and_source_fenced() -
     record.destination_keys = vec![key("unscanned-new-id")];
     record.created = Some(true);
     let fixture = |scope: &str, record: &ImportJournal| -> Result<Model, String> {
-        let catalog = suwop_catalog::fixture::CatalogFixture::new()
+        let catalog = suwop_repository::fixture::CatalogFixture::new()
             .build()
             .map_err(|_| "catalog")?;
         catalog

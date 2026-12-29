@@ -100,7 +100,7 @@ pub(crate) fn unsupported(provider: Provider, ability: Ability) -> String {
 /// generations captured when the operation started.
 #[derive(Clone)]
 pub(crate) struct ReadIo<'a> {
-    catalog: Arc<suwop_catalog::Catalog>,
+    catalog: Arc<suwop_repository::Catalog>,
     ctx: &'a Context,
     ordinary: Arc<AtomicU64>,
     ordinary_expected: u64,
@@ -111,7 +111,7 @@ pub(crate) struct ReadIo<'a> {
 impl<'a> ReadIo<'a> {
     pub(crate) fn new(
         ctx: &'a Context,
-        catalog: Arc<suwop_catalog::Catalog>,
+        catalog: Arc<suwop_repository::Catalog>,
         ordinary: (Arc<AtomicU64>, u64),
         apple: (Arc<AtomicU64>, u64),
     ) -> Self {
@@ -231,7 +231,7 @@ pub(crate) struct ImportRequest<'a> {
     pub existing_jpeg: Option<&'a AssetKey>,
     /// The complete receipt whose `Copying` stage was saved; never inferred.
     pub receipt: &'a TransferReceipt,
-    pub stage: suwop_catalog::stage::DurableStage,
+    pub stage: suwop_repository::stage::DurableStage,
     pub bundle: &'a TransferBundle,
     pub now: f64,
 }
@@ -258,7 +258,7 @@ pub(crate) trait OriginalImport: Send + Sync {
 /// The saved `Copying` stage must be this exact receipt, and the bundle must
 /// be exactly its sources.
 pub(crate) fn authorize_import(
-    stage: suwop_catalog::stage::DurableStage,
+    stage: suwop_repository::stage::DurableStage,
     receipt: &TransferReceipt,
     bundle: &TransferBundle,
 ) -> Result<(), String> {
@@ -280,7 +280,7 @@ pub(crate) enum DeletionOutcome {
     /// Stopped before the native deletion; the unconsumed attempt is the proof.
     NotSubmitted(
         DeletionAttempt,
-        Box<suwop_catalog::stage::DurableStage>,
+        Box<suwop_repository::stage::DurableStage>,
         String,
     ),
     /// Issued, or possibly issued, with the native result.
@@ -291,7 +291,7 @@ pub(crate) trait SourceDeletion: Send + Sync {
     fn delete<'a>(
         &'a self,
         io: ReadIo<'a>,
-        stage: suwop_catalog::stage::DurableStage,
+        stage: suwop_repository::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> BoxFuture<'a, DeletionOutcome>;
 }
@@ -301,7 +301,7 @@ pub(crate) trait SourceDeletion: Send + Sync {
 /// between; once submitted, non-submission can no longer be claimed.
 pub(crate) fn submit_deletion(
     io: &ReadIo<'_>,
-    stage: suwop_catalog::stage::DurableStage,
+    stage: suwop_repository::stage::DurableStage,
     attempt: DeletionAttempt,
 ) -> Result<SubmittedDeletion, DeletionOutcome> {
     if let Err(error) = allow_deletion(attempt.sources())

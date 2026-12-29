@@ -1,7 +1,6 @@
 use super::common;
 use super::common::TestCore;
 use serde_json::{Value, json};
-use suwop_catalog::journal::JournalFamily;
 use suwop_core::{
     app::{
         CatalogFixture, Effect, Event, ShellFailure, ShellOperation, ShellResponse, TestApp,
@@ -16,6 +15,7 @@ use suwop_core::{
         AppleTrashInspection, AppleTrashOutcome, AppleTrashResult, validate_ordinary_apple_trash,
     },
 };
+use suwop_repository::journal::JournalFamily;
 const OP: &str = "33333333-3333-4333-8333-333333333333";
 fn photo(id: &str) -> StoredAsset {
     StoredAsset {
@@ -158,7 +158,7 @@ impl Native {
             Fault::FinishSave => core.reject(JournalFamily::AppleTrash, 3),
             Fault::GenerationAfterJournal => {
                 let generation = core.apple_generation.clone();
-                suwop_catalog::fixture::on_journal_commit(move |_, _, _| {
+                suwop_repository::fixture::on_journal_commit(move |_, _, _| {
                     generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }

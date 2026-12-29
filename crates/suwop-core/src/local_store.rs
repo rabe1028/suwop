@@ -1,10 +1,11 @@
-use crate::{
-    InferenceAdmission, Result, Store, analysis_store::UNSUPPORTED_CATALOG_VERSION, error,
-};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::Value;
 use std::path::Path;
-use suwop_core::analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput};
+use suwop_domain::analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput};
+use suwop_domain::connection::ConnectionSettings;
+use suwop_repository::analysis_store::{
+    InferenceAdmission, Result, Store, UNSUPPORTED_CATALOG_VERSION,
+};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -123,9 +124,9 @@ commands! {
         soft_tokens: u32,
     },
     ValidateEmbeddingInput {
-        expected: Box<suwop_catalog::model::StoredAsset>,
-        fresh: Box<suwop_catalog::model::StoredAsset>,
-        connection: Option<suwop_core::app::ConnectionSettings>,
+        expected: Box<suwop_repository::model::StoredAsset>,
+        fresh: Box<suwop_repository::model::StoredAsset>,
+        connection: Option<ConnectionSettings>,
     },
     Register {
         model: AnalysisModel,
@@ -173,7 +174,7 @@ pub fn dispatch(request: Request) -> Result<Value> {
     let value = execute(&mut store, request.command)?;
     // A worker-start failure must not misreport a durable metadata commit as failed.
     // Subsequent calls/startup retry. Job state remains durable in SQLite.
-    let _worker = crate::wake(&store.root);
+    let _worker = suwop_repository::analysis_store::wake(store.root());
     Ok(value)
 }
 fn execute(store: &mut Store, command: Command) -> Result<Value> {
@@ -182,7 +183,7 @@ fn execute(store: &mut Store, command: Command) -> Result<Value> {
         Command::SelectInference { dimensions } => json(store.select_inference(dimensions)?)?,
         Command::CompatibleInferenceStatuses => json(store.compatible_inference_statuses()?)?,
         Command::InferenceSpec { dimensions } => {
-            json(suwop_core::inference::specification(dimensions)?)?
+            json(crate::inference::specification(dimensions)?)?
         }
         Command::ConfigureInference { dimensions, budget } => {
             json(store.configure_inference(dimensions, budget)?)?
@@ -227,12 +228,10 @@ fn execute(store: &mut Store, command: Command) -> Result<Value> {
             )
         }
         Command::ProjectEmbedding { vector, dimensions } => {
-            json(suwop_core::inference::project(&vector, dimensions)?)?
+            json(crate::inference::project(&vector, dimensions)?)?
         }
-        Command::QueryTokens { text } => json(suwop_core::inference::query_tokens(&text)?)?,
-        Command::ImageTokens { soft_tokens } => {
-            json(suwop_core::inference::image_tokens(soft_tokens)?)?
-        }
+        Command::QueryTokens { text } => json(crate::inference::query_tokens(&text)?)?,
+        Command::ImageTokens { soft_tokens } => json(crate::inference::image_tokens(soft_tokens)?)?,
         Command::ValidateEmbeddingInput {
             expected,
             fresh,
@@ -247,7 +246,7 @@ fn execute(store: &mut Store, command: Command) -> Result<Value> {
 }
 
 fn json(value: impl Serialize) -> Result<Value> {
-    serde_json::to_value(value).map_err(error)
+    serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
 fn execute_analysis(store: &mut Store, command: Command) -> Result<Value> {

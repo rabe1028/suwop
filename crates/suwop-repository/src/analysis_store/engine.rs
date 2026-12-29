@@ -1,9 +1,9 @@
 //! Int8 vectors in the catalog. Publication and vector writes share one transaction.
-use crate::{Result, Store, error, jobs::normalized, worker::STEP_FAILURE};
+use crate::analysis_store::{Result, Store, error, jobs::normalized, worker::STEP_FAILURE};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::fs::File;
 
-use suwop_core::analysis::{AnalysisBudget, SimilarityHit};
+use suwop_domain::analysis::{AnalysisBudget, SimilarityHit};
 
 #[derive(Debug)]
 struct Chunk {
@@ -61,7 +61,7 @@ impl Store {
         let Some((generation, model, config, budget)) = candidate else {
             return Ok(None);
         };
-        let config: suwop_core::analysis::AnalysisModel =
+        let config: suwop_domain::analysis::AnalysisModel =
             serde_json::from_str(&config).map_err(error)?;
         let budget: AnalysisBudget = serde_json::from_str(&budget).map_err(error)?;
         let limit = i64::try_from(budget.rows(config.dimensions)?).map_err(error)?;

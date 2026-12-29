@@ -1,21 +1,25 @@
-use crate::{Result, error};
+use crate::analysis_store::{Result, error};
 use rusqlite::Connection;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-pub(crate) const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
+pub const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
 
 #[derive(Debug)]
 pub struct Store {
     pub(crate) root: PathBuf,
     pub(crate) db: Connection,
-    pub(crate) catalog: Option<std::sync::Arc<suwop_catalog::Catalog>>,
+    pub(crate) catalog: Option<std::sync::Arc<crate::Catalog>>,
 }
 impl Store {
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
     pub fn open(root: &Path) -> Result<Self> {
-        let catalog = suwop_catalog::Catalog::open(root).map_err(|e| match e {
-            suwop_catalog::StoreError::UnsupportedCatalogVersion => UNSUPPORTED_CATALOG_VERSION,
+        let catalog = crate::Catalog::open(root).map_err(|e| match e {
+            crate::StoreError::UnsupportedCatalogVersion => UNSUPPORTED_CATALOG_VERSION,
             _ => "Local catalog could not be opened",
         })?;
         let mut store = Self::open_existing(root)?;
@@ -45,7 +49,7 @@ impl Store {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(error)?;
-        if version == suwop_catalog::CATALOG_EPOCH {
+        if version == crate::CATALOG_EPOCH {
             db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; PRAGMA secure_delete=FAST;
             CREATE TEMP VIEW assets AS SELECT analysis_id AS id, revision FROM asset WHERE analysis_id IS NOT NULL;").map_err(error)?;
             return Ok(Self {

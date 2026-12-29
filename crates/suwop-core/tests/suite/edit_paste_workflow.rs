@@ -271,9 +271,9 @@ impl Native {
     }
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         match self.fault {
-            Fault::Journal => core.reject(suwop_catalog::journal::JournalFamily::EditPaste, 1),
+            Fault::Journal => core.reject(suwop_repository::journal::JournalFamily::EditPaste, 1),
             Fault::CompletionPersist => {
-                core.reject(suwop_catalog::journal::JournalFamily::EditPaste, 2);
+                core.reject(suwop_repository::journal::JournalFamily::EditPaste, 2);
             }
             _ => {}
         }

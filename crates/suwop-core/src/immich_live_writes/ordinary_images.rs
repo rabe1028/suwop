@@ -93,7 +93,7 @@ struct Work {
     proof: VerifiedPair,
     access: Option<PairImageAccess>,
     publishing: bool,
-    related: Arc<suwop_catalog::session::Rows>,
+    related: Arc<suwop_repository::session::Rows>,
 }
 #[derive(Debug, Clone)]
 pub struct Completion {

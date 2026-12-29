@@ -44,7 +44,7 @@ pub struct RecordEntry {
     pub member: crate::organization::OrganizationMember,
 }
 use crate::organization::OrganizationDate;
-use suwop_catalog::organization::Group;
+use suwop_repository::organization::Group;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(

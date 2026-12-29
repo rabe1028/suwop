@@ -64,7 +64,7 @@ for family, name in cases.items():
     else:
         boundary = b"        let expected = self.get(r);"
     early = (
-        f"        if {condition} && R::FAMILY == suwop_catalog::journal::JournalFamily::{family}"
+        f"        if {condition} && R::FAMILY == suwop_repository::journal::JournalFamily::{family}"
         f' && std::thread::current().name() == Some("{name}") {{ return Ok(()); }}\n'
     ).encode()
     assert mutant.count(boundary) == 1

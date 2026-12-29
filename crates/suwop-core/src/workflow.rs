@@ -52,7 +52,7 @@ mod scans;
 mod sharing;
 mod status;
 pub(crate) use status::initial_status;
-pub(crate) fn metadata_event_blocked(event: &Event, catalog: &suwop_catalog::Catalog) -> bool {
+pub(crate) fn metadata_event_blocked(event: &Event, catalog: &suwop_repository::Catalog) -> bool {
     metadata_admission::blocked(event, catalog)
 }
 mod trash;
@@ -75,7 +75,7 @@ enum CatalogAccess {
 #[derive(Debug, Clone)]
 pub struct Outcome {
     pub(crate) refresh_committed: bool,
-    pub(crate) ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
+    pub(crate) ordinary_selected: std::sync::Arc<suwop_repository::session::Rows>,
     pub preview_to_select: Option<AssetKey>,
     pub ready: bool,
     pub session: Option<Session>,
@@ -89,12 +89,12 @@ enum RefreshStatus {
 struct Runtime<'a> {
     roster: roster::Roster,
     revisions: crate::journal_store::Revisions,
-    catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    catalog: std::sync::Arc<suwop_repository::Catalog>,
     access: crate::session::SessionAccess,
     refresh: RefreshStatus,
     records: Box<crate::journal_store::OperationRows>,
     owned_metadata: Option<String>,
-    ordinary_selected: std::sync::Arc<suwop_catalog::session::Rows>,
+    ordinary_selected: std::sync::Arc<suwop_repository::session::Rows>,
     denied_content: BTreeSet<AssetKey>,
     ordinary_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     started_ordinary_generation: u64,
@@ -136,7 +136,7 @@ pub async fn run(ctx: &Context, event: Event, model: &crate::app::Model) -> Outc
 }
 
 pub(crate) struct Library {
-    pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    pub catalog: std::sync::Arc<suwop_repository::Catalog>,
     pub access: crate::session::SessionAccess,
     pub ready: bool,
     pub session: Option<Session>,
@@ -848,7 +848,7 @@ impl Runtime<'_> {
         self.publish_progress("記録を保存しました。", true);
         Ok(format!("原本の照合が完了しました（失敗 {failures} 件）。"))
     }
-    fn save_row<R: suwop_catalog::journal::JournalRecord>(
+    fn save_row<R: suwop_repository::journal::JournalRecord>(
         &mut self,
         r: &R,
         native: bool,
@@ -1042,7 +1042,11 @@ impl Runtime<'_> {
         result.map(|_| ())
     }
 
-    fn stage_live_page(&self, scan: suwop_catalog::ScanId, page: &[Asset]) -> Result<bool, String> {
+    fn stage_live_page(
+        &self,
+        scan: suwop_repository::ScanId,
+        page: &[Asset],
+    ) -> Result<bool, String> {
         let mut related = page
             .iter()
             .filter(|a| a.live_photo_video_id.is_some() || a.media_type == "VIDEO")
@@ -1064,7 +1068,7 @@ impl Runtime<'_> {
     fn complete_live_pairs(
         &self,
         session: &Session,
-        scan: suwop_catalog::ScanId,
+        scan: suwop_repository::ScanId,
     ) -> Result<(), String> {
         let mut after = String::new();
         loop {
@@ -1115,7 +1119,7 @@ impl Runtime<'_> {
         session: &Session,
         now: f64,
         assets: &[Asset],
-        scan: suwop_catalog::ScanId,
+        scan: suwop_repository::ScanId,
         count: &mut usize,
     ) -> Result<(), String> {
         let mut records = Vec::new();
@@ -1262,8 +1266,8 @@ impl Runtime<'_> {
                     Ok(tx.fences(std::slice::from_ref(key))?.iter().any(|(_, k)| {
                         matches!(
                             k,
-                            suwop_catalog::fences::FenceKind::AppProtected
-                                | suwop_catalog::fences::FenceKind::LiveHeld
+                            suwop_repository::fences::FenceKind::AppProtected
+                                | suwop_repository::fences::FenceKind::LiveHeld
                         )
                     }))
                 })
@@ -1404,7 +1408,7 @@ impl Runtime<'_> {
         self.catalog
             .read(|tx| {
                 keys.iter()
-                    .map(|k| tx.asset(k)?.ok_or(suwop_catalog::StoreError::Invalid))
+                    .map(|k| tx.asset(k)?.ok_or(suwop_repository::StoreError::Invalid))
                     .collect()
             })
             .map_err(|_| refresh.into())
@@ -1434,7 +1438,7 @@ impl Runtime<'_> {
         }
     }
     fn denied(&self, key: &AssetKey) -> bool {
-        use suwop_catalog::fences::FenceKind::{AppProtected, ImmichVisibility};
+        use suwop_repository::fences::FenceKind::{AppProtected, ImmichVisibility};
         self.denied_content.contains(key)
             || self
                 .catalog
@@ -1452,7 +1456,7 @@ impl Runtime<'_> {
                 .unwrap_or(true)
     }
     fn blocked_content(&self, keys: &[AssetKey]) -> bool {
-        use suwop_catalog::fences::FenceKind::{
+        use suwop_repository::fences::FenceKind::{
             AppProtected, AppleVisibility, ImmichVisibility, LiveHeld,
         };
         self.catalog
@@ -1521,7 +1525,7 @@ impl Runtime<'_> {
                 Ok(tx
                     .fences(keys)?
                     .iter()
-                    .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::TrashPending))
+                    .any(|(_, kind)| *kind == suwop_repository::fences::FenceKind::TrashPending))
             })
             .map_err(|_| crate::journal_store::ERROR)?
         {
@@ -1822,8 +1826,8 @@ impl Runtime<'_> {
         let receipts = self.receipts_touching(keys)?;
         trash_fence::uncertain_source_fence(&receipts, keys)
     }
-    fn receipt_error(&self, error: suwop_catalog::CommitError) -> String {
-        if matches!(error, suwop_catalog::CommitError::Unknown(_)) {
+    fn receipt_error(&self, error: suwop_repository::CommitError) -> String {
+        if matches!(error, suwop_repository::CommitError::Unknown(_)) {
             self.access.mark_uncertain();
         }
         STORAGE_ERROR.into()
@@ -1906,7 +1910,7 @@ impl Runtime<'_> {
         &self,
         receipt: &TransferReceipt,
         created: &[AssetKey],
-        rev: suwop_catalog::stage::RowRev,
+        rev: suwop_repository::stage::RowRev,
     ) -> Result<(), String> {
         let mut verification = match self.export_readback(created, "verify").await {
             Err(error)
@@ -1934,7 +1938,7 @@ impl Runtime<'_> {
         Ok(())
     }
     async fn complete_move(&mut self, id: &str, workspace: &str) -> Result<(), String> {
-        let suwop_catalog::journal::Versioned {
+        let suwop_repository::journal::Versioned {
             value: receipt,
             rev,
         } = self
@@ -1979,7 +1983,7 @@ impl Runtime<'_> {
             .read(|tx| {
                 for key in source_keys.iter().chain(&destination_keys) {
                     if !tx.can_operate(key, true)? {
-                        return Err(suwop_catalog::StoreError::Invalid);
+                        return Err(suwop_repository::StoreError::Invalid);
                     }
                 }
                 Ok(())

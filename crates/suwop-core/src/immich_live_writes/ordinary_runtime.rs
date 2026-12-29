@@ -33,7 +33,7 @@ pub struct State {
     epoch: Arc<AtomicU64>,
     proofs: ordinary::Proofs,
     work: Option<Work>,
-    used: suwop_catalog::session::Rows,
+    used: suwop_repository::session::Rows,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -190,9 +190,9 @@ pub(crate) fn has_image_proof(
 pub(crate) fn image_related_proofs(
     model: &Model,
     selected: &PairPresentation,
-) -> Option<Arc<suwop_catalog::session::Rows>> {
+) -> Option<Arc<suwop_repository::session::Rows>> {
     let evaluation = ordinary::Evaluation::new(model);
-    let rows = Arc::new(suwop_catalog::session::Rows::default());
+    let rows = Arc::new(suwop_repository::session::Rows::default());
     for p in model
         .ordinary_live
         .proofs
@@ -209,7 +209,10 @@ pub(crate) fn image_related_proofs(
     }
     Some(rows)
 }
-pub(crate) fn invalidate_image_proofs(model: &mut Model, captured: &suwop_catalog::session::Rows) {
+pub(crate) fn invalidate_image_proofs(
+    model: &mut Model,
+    captured: &suwop_repository::session::Rows,
+) {
     let mut after = 0;
     loop {
         let Ok(page) = captured.page::<(AssetKey, String)>(after) else {
@@ -256,7 +259,7 @@ pub(super) fn publish_parent(
         .catalog
         .write(|tx| {
             let scope = tx.scope(parent.key.provider, &parent.key.scope)?;
-            tx.upsert_assets(scope, &assets, suwop_catalog::Upsert::Verified)?;
+            tx.upsert_assets(scope, &assets, suwop_repository::Upsert::Verified)?;
             tx.grant_live_parent(&parent.key)?;
             Ok(())
         })
@@ -457,7 +460,7 @@ fn refresh_all(model: &mut Model, request: &str) -> Command<Effect, Event> {
     let Some(session) = model.session.as_ref() else {
         return fail(model);
     };
-    let parents = suwop_catalog::session::Rows::default();
+    let parents = suwop_repository::session::Rows::default();
     if model
         .catalog
         .read(|tx| {

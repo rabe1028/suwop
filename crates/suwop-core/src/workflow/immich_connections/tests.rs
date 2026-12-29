@@ -247,7 +247,9 @@ fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRow
                 catalog
                     .fail_commit(
                         1,
-                        suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage)
+                        suwop_repository::CommitError::Rejected(
+                            suwop_repository::StoreError::Storage
+                        )
                     )
                     .is_ok()
             );

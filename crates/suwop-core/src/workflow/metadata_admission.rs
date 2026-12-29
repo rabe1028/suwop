@@ -3,15 +3,15 @@ use crate::{
     domain::AssetKey,
 };
 
-pub(super) fn blocked(event: &Event, catalog: &suwop_catalog::Catalog) -> bool {
+pub(super) fn blocked(event: &Event, catalog: &suwop_repository::Catalog) -> bool {
     let blocked_keys = |keys: &[AssetKey]| {
         catalog
             .read(|tx| {
                 Ok(tx.fences(keys)?.iter().any(|(_, k)| {
                     matches!(
                         k,
-                        suwop_catalog::fences::FenceKind::MetadataIntentHold
-                            | suwop_catalog::fences::FenceKind::MetadataInFlight
+                        suwop_repository::fences::FenceKind::MetadataIntentHold
+                            | suwop_repository::fences::FenceKind::MetadataInFlight
                     )
                 }))
             })
@@ -79,7 +79,7 @@ mod tests {
                 catalog
                     .write(|tx| tx.set_fences(
                         "intent",
-                        suwop_catalog::fences::FenceKind::MetadataIntentHold,
+                        suwop_repository::fences::FenceKind::MetadataIntentHold,
                         &[held]
                     ))
                     .is_ok()

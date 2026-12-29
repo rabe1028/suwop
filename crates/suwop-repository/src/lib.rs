@@ -1,3 +1,4 @@
+pub mod analysis_store;
 pub mod browse;
 pub mod organization;
 pub use suwop_domain::model;

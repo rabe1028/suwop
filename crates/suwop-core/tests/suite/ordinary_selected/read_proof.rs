@@ -750,12 +750,12 @@ fn check_preview_menu(c: &TestCore, apple: &AssetKey) -> Result<(), String> {
         .read(|tx| {
             let id = tx
                 .visible_id(&key(), true)?
-                .ok_or(suwop_catalog::StoreError::Stale)?;
+                .ok_or(suwop_repository::StoreError::Stale)?;
             let query = suwop_core::query::PhotoDetail { id };
             let can_switch = |session: &suwop_core::session::SessionSnapshot| {
                 let detail = query.read(tx, session, 0)?;
                 assert_eq!(detail.operation_keys, std::slice::from_ref(apple));
-                Ok::<_, suwop_catalog::StoreError>(
+                Ok::<_, suwop_repository::StoreError>(
                     detail
                         .preview_choices
                         .iter()
@@ -1308,7 +1308,7 @@ fn canonical_protection_and_revision_progress_revoke_only_current_read_authority
                     let scope = tx.scope(Provider::Immich, &key().scope)?;
                     for s in &changed.snapshots {
                         if s.provider == Provider::Immich {
-                            tx.upsert_assets(scope, &s.assets, suwop_catalog::Upsert::Verified)?;
+                            tx.upsert_assets(scope, &s.assets, suwop_repository::Upsert::Verified)?;
                         }
                     }
                 }

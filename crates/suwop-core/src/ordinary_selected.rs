@@ -68,7 +68,7 @@ pub struct OrdinarySelectedModel {
         StagedImageTicket,
     >,
     images: Vec<OrdinarySelectedImageAccess>,
-    used_requests: suwop_catalog::session::Rows,
+    used_requests: suwop_repository::session::Rows,
 }
 pub(crate) fn proof_id(proof: &VerifiedPresentation) -> String {
     proof.proof_id.clone()
@@ -142,7 +142,7 @@ pub(crate) fn public_library_from(
     }
     public
 }
-fn install(model: &mut crate::app::Model, proofs: &suwop_catalog::session::Rows) {
+fn install(model: &mut crate::app::Model, proofs: &suwop_repository::session::Rows) {
     let mut after = 0;
     while let Ok(page) = proofs.page::<VerifiedPresentation>(after) {
         if page.is_empty() {

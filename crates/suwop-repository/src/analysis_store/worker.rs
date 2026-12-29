@@ -1,5 +1,5 @@
 //! Native workers retire when idle. Wake delivery and retirement share one lock.
-use crate::{Result, Store, error};
+use crate::analysis_store::{Result, Store, error};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},

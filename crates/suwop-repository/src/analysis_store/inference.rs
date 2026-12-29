@@ -1,10 +1,10 @@
-use crate::{Result, Store, error};
+use crate::analysis_store::{Result, Store, error};
 use rusqlite::{OptionalExtension, params};
-use suwop_catalog::model::{Provider, StoredAsset};
-use suwop_core::{
+use suwop_domain::{
     analysis::{AnalysisBudget, AnalysisStatus},
-    app::ConnectionSettings,
+    connection::ConnectionSettings,
     inference::{self, InferenceSelection, InferenceStatus},
+    model::{Provider, StoredAsset},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +49,7 @@ impl Store {
         let Some(json) = json else {
             return Ok(None);
         };
-        let model: suwop_core::analysis::AnalysisModel =
+        let model: suwop_domain::analysis::AnalysisModel =
             serde_json::from_str(&json).map_err(error)?;
         if !inference::specification(model.dimensions).is_ok_and(|spec| spec.model == model) {
             return Ok(None);

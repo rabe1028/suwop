@@ -87,7 +87,7 @@ fn enable_read_only_previews(
     s: &SessionSnapshot,
     snapshots: &[crate::domain::LibrarySnapshot],
 ) -> Result<()> {
-    use suwop_catalog::fences::FenceKind;
+    use suwop_repository::fences::FenceKind;
     let full_immich_scope = s.immich.as_ref().and_then(|(scope, _)| {
         crate::domain::LibrarySnapshot::full_in_scope(
             snapshots,

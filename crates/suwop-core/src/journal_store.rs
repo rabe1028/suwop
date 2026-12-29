@@ -2,7 +2,7 @@
 use crate::app::CatalogFixture;
 use crate::{domain::StoredAsset, session::SessionAccess};
 use std::collections::BTreeMap;
-use suwop_catalog::{
+use suwop_repository::{
     Catalog, CommitError, ReadTx, StoreError, journal::JournalRecord, stage::RowRev,
 };
 
@@ -214,9 +214,9 @@ impl Revisions {
     pub fn batch<R: JournalRecord>(
         &mut self,
         c: &Catalog,
-        changes: &[suwop_catalog::stage::JournalChange<'_, R>],
+        changes: &[suwop_repository::stage::JournalChange<'_, R>],
     ) -> Result<(), CommitError> {
-        use suwop_catalog::stage::JournalChange;
+        use suwop_repository::stage::JournalChange;
         if changes.is_empty() {
             return Ok(());
         }
@@ -326,7 +326,7 @@ pub(crate) fn published(model: &crate::app::TestLibrary) -> CatalogFixture {
 }
 use crate::domain::AssetKey;
 use std::{collections::BTreeSet, sync::Arc};
-use suwop_catalog::fences::FenceKind;
+use suwop_repository::fences::FenceKind;
 #[derive(Debug, Default)]
 pub struct SessionFences(Option<(Arc<Catalog>, FenceKind, SessionAccess)>);
 impl SessionFences {
@@ -354,7 +354,7 @@ impl SessionFences {
     }
     fn change(
         &self,
-        update: impl FnOnce(&mut suwop_catalog::WriteTx<'_>, FenceKind) -> Result<(), StoreError>,
+        update: impl FnOnce(&mut suwop_repository::WriteTx<'_>, FenceKind) -> Result<(), StoreError>,
     ) -> bool {
         let Some((c, k, a)) = &self.0 else {
             return false;

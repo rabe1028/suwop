@@ -98,7 +98,7 @@ impl TestApp {
                                         .collect::<Vec<_>>();
                                     tx.fences(&keys).is_ok_and(|f| {
                                         !f.iter().any(|(_, kind)| {
-                                            use suwop_catalog::fences::FenceKind;
+                                            use suwop_repository::fences::FenceKind;
                                             matches!(
                                                 kind,
                                                 FenceKind::AppProtected
@@ -422,8 +422,8 @@ fn public_media(
 }
 
 fn preview_keys(
-    tx: &suwop_catalog::ReadTx<'_>,
-) -> Result<Vec<crate::domain::AssetKey>, suwop_catalog::StoreError> {
+    tx: &suwop_repository::ReadTx<'_>,
+) -> Result<Vec<crate::domain::AssetKey>, suwop_repository::StoreError> {
     tx.preview_keys()
 }
 fn photo_preview_choices(
@@ -551,7 +551,7 @@ impl From<Model> for TestLibrary {
 }
 impl TestLibrary {
     #[must_use]
-    pub fn with_catalog(catalog: std::sync::Arc<suwop_catalog::Catalog>) -> Self {
+    pub fn with_catalog(catalog: std::sync::Arc<suwop_repository::Catalog>) -> Self {
         Self {
             model: Model::with_catalog(catalog),
             state: CatalogFixture::default(),
@@ -571,7 +571,7 @@ impl std::ops::DerefMut for TestLibrary {
 }
 
 impl CatalogFixture {
-    pub fn install(&self, model: &Model) -> Result<(), suwop_catalog::CommitError> {
+    pub fn install(&self, model: &Model) -> Result<(), suwop_repository::CommitError> {
         let access = &model.access;
         model.catalog.write(|tx| {
             if !self.apple_scope.is_empty() && tx.read().kv::<String>("apple.scope")?.is_none() {
@@ -588,7 +588,7 @@ impl CatalogFixture {
                 }
             }
             for snapshot in &self.albums {
-                use suwop_catalog::StoreError;
+                use suwop_repository::StoreError;
                 let scope = tx.scope(snapshot.provider, &snapshot.scope)?;
                 tx.put_album_scope(scope, snapshot.access, &snapshot.collections)?;
                 for (ordinal, album) in snapshot.albums.iter().enumerate() {

@@ -167,7 +167,7 @@ pub struct ProtectionModel {
     pub image: Option<ProtectedImageAccess>,
     pub pending_image: Option<StagedImageTicket>,
     pub denied: crate::journal_store::SessionFences,
-    pub used_ids: suwop_catalog::session::Rows,
+    pub used_ids: suwop_repository::session::Rows,
     pub error: Option<String>,
 }
 
@@ -236,7 +236,9 @@ fn current_asset(model: &Model, key: &AssetKey) -> Option<StoredAsset> {
     model
         .catalog
         .read(|tx| {
-            use suwop_catalog::fences::FenceKind::{AppleVisibility, ImmichVisibility, LiveHeld};
+            use suwop_repository::fences::FenceKind::{
+                AppleVisibility, ImmichVisibility, LiveHeld,
+            };
             if tx
                 .fences(std::slice::from_ref(key))?
                 .iter()
@@ -284,7 +286,7 @@ pub(crate) fn overlay<'a>(
         .chain(
             &model
                 .catalog
-                .read(|tx| tx.session_keys(suwop_catalog::fences::FenceKind::MetadataIntentHold))
+                .read(|tx| tx.session_keys(suwop_repository::fences::FenceKind::MetadataIntentHold))
                 .unwrap_or_default(),
         )
     {
@@ -486,7 +488,7 @@ fn mutate(
             .map(|id| {
                 let row = tx
                     .journal::<PersistentProtectedEntry>(id)?
-                    .ok_or(suwop_catalog::StoreError::Invalid)?;
+                    .ok_or(suwop_repository::StoreError::Invalid)?;
                 revisions.record(&row.value, row.rev);
                 Ok(row.value)
             })
@@ -1040,12 +1042,12 @@ mod connection_revocation_tests {
     }
 }
 fn commit_membership(
-    catalog: &suwop_catalog::Catalog,
+    catalog: &suwop_repository::Catalog,
     mut revisions: crate::journal_store::Revisions,
     before: &[PersistentProtectedEntry],
     changed: &[PersistentProtectedEntry],
 ) -> ProtectedPersistOutcome {
-    use suwop_catalog::stage::JournalChange;
+    use suwop_repository::stage::JournalChange;
     let mut batch = Vec::new();
     for row in before {
         if !changed.iter().any(|x| x.id == row.id) {
@@ -1062,7 +1064,7 @@ fn commit_membership(
     }
     match revisions.batch(catalog, &batch) {
         Ok(()) => ProtectedPersistOutcome::Applied,
-        Err(suwop_catalog::CommitError::Unknown(_)) => ProtectedPersistOutcome::Unknown,
+        Err(suwop_repository::CommitError::Unknown(_)) => ProtectedPersistOutcome::Unknown,
         Err(_) => ProtectedPersistOutcome::NotApplied,
     }
 }

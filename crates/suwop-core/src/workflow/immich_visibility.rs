@@ -85,14 +85,14 @@ pub(crate) async fn prepare(
     })
 }
 pub(crate) struct Journal {
-    catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    catalog: std::sync::Arc<suwop_repository::Catalog>,
     revisions: crate::journal_store::Revisions,
 }
 impl Journal {
     pub(crate) fn open(
         model: &crate::app::Model,
         key: &AssetKey,
-    ) -> Result<(Self, Vec<ImmichVisibilityOperation>), suwop_catalog::StoreError> {
+    ) -> Result<(Self, Vec<ImmichVisibilityOperation>), suwop_repository::StoreError> {
         let mut revisions = crate::journal_store::Revisions::default();
         let immich_visibility_operations = model
             .catalog
@@ -116,7 +116,7 @@ fn persist(
     bool,
     Option<Box<crate::immich_archive::RecoveryProof>>,
 ) {
-    use suwop_catalog::stage::JournalChange;
+    use suwop_repository::stage::JournalChange;
     let mut changes = Vec::new();
     for row in desired {
         let prior = before.iter().find(|r| r.id == row.id);
@@ -142,15 +142,15 @@ fn persist(
             let _ = journal
                 .catalog
                 .write(|tx| tx.put_kv(key, &false, Some(row.rev)));
-            Err(suwop_catalog::CommitError::Unknown(
-                suwop_catalog::StoreError::Storage,
+            Err(suwop_repository::CommitError::Unknown(
+                suwop_repository::StoreError::Storage,
             ))
         } else {
             result
         }
     };
     if let Err(e) = result {
-        let uncertain = matches!(e, suwop_catalog::CommitError::Unknown(_));
+        let uncertain = matches!(e, suwop_repository::CommitError::Unknown(_));
         let proof = (uncertain
             && capability.kind() == super::ImmichVisibilityOperationKind::OrdinaryArchive)
             .then(|| {

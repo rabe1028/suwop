@@ -354,7 +354,7 @@ fn original_copy_fixture(published: bool) -> (TestCore, Shell) {
     };
     jpeg.resources.truncate(1);
     jpeg.immich_stack = suwop_core::domain::ImmichStackState::Unstacked;
-    jpeg.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+    jpeg.immich_visibility = Some(suwop_repository::model::ImmichVisibility::Timeline);
     let settings = suwop_core::app::ConnectionSettings {
         address: "https://test/api".into(),
         credential_id: "key".into(),
@@ -639,7 +639,7 @@ fn raw_backfill_keeps_activation_boundary_through_pause_and_new_arrivals() -> Re
         core.catalog
             .write(|tx| {
                 let scope = tx.scope(Provider::Apple, "apple")?;
-                tx.upsert_assets(scope, &[asset], suwop_catalog::Upsert::Verified)?;
+                tx.upsert_assets(scope, &[asset], suwop_repository::Upsert::Verified)?;
                 tx.set_apple_gate(true)
             })
             .map_err(|e| e.to_string())?;
@@ -690,7 +690,7 @@ fn explicit_recovery_of_uploaded_raw_does_not_post_either_original() -> Result<(
     core.catalog
         .write(|tx| {
             let scope = tx.scope(Provider::Immich, "immich")?;
-            tx.upsert_assets(scope, &[raw], suwop_catalog::Upsert::Verified)
+            tx.upsert_assets(scope, &[raw], suwop_repository::Upsert::Verified)
         })
         .map_err(|e| e.to_string())?;
     let row = find_gaps(&core)?.pop().ok_or("pending pair")?;
@@ -925,13 +925,13 @@ fn planned_originals_confirm_existing_pair_without_any_new_write() -> Result<(),
         };
         asset.name = r.name.clone();
         asset.resources = vec![r.clone()];
-        asset.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+        asset.immich_visibility = Some(suwop_repository::model::ImmichVisibility::Timeline);
         rows.push(asset);
     }
     core.catalog
         .write(|tx| {
             let scope = tx.scope(Provider::Immich, "immich")?;
-            tx.upsert_assets(scope, &rows, suwop_catalog::Upsert::Verified)
+            tx.upsert_assets(scope, &rows, suwop_repository::Upsert::Verified)
         })
         .map_err(|e| e.to_string())?;
     let writes = (shell.writes, shell.metadata_writes, shell.deleted);
