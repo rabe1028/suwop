@@ -34,6 +34,8 @@
     "SuwopVRTUI/OrganizationUITests/testAX3ActualPeopleReadFailureHiddenExclusionAndPendingLeave": 18,
     "SuwopVRTUI/OrganizationUITests/testActualOrganizationNavigationAndRevocation": 38,
     "SuwopVRTUI/OrganizationUITests/testActualPeopleReadFailureHiddenExclusionAndPendingLeave": 30,
+    "SuwopVRTUI/PrivateLiveUITests/testActualAX3LiveInspectAuthenticationPlaybackStopAndClose": 20,
+    "SuwopVRTUI/PrivateLiveUITests/testActualLiveInspectAuthenticationPlaybackStopAndClose": 19,
     "SuwopVRTUI/PrivateLiveUITests/testCancelledActualInspectionCannotResumeFromLateReply": 19,
     "SuwopVRTUI/PrivateLiveUITests/testRealRustRejectsForeignMotionOwnerWithReadableFailureAndNoOriginals": 18,
     "SuwopVRTUI/PrivateMediaCleanupUITests/testLiveCleanupRecoveryRemainsReachableFromLockedAX3Form": 57,

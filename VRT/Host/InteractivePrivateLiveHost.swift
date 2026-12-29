@@ -162,7 +162,7 @@ import UIKit
                 let capturedBegin = view.playbackBeginsForTesting
                 var rendered = false
                 let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
-                    rendered = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+                    rendered = view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
                 }
                 let stillCurrent = view.actualPlaybackForTesting && view.consumerID == capturedConsumer
                     && view.publicationForTesting == capturedPublication
