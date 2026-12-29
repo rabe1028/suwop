@@ -1,3 +1,4 @@
+pub mod analysis_target;
 pub mod apple;
 pub mod fingerprint;
 pub mod journal;
@@ -5,6 +6,7 @@ pub mod model;
 pub mod operability;
 pub mod presence;
 pub mod protection;
+pub mod scan;
 pub mod timeline;
 pub mod transfer;
 pub mod transfer_lifecycle;

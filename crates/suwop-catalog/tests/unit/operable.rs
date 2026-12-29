@@ -1,6 +1,9 @@
-use crate::operable::{operable, readable_original};
+use crate::operable::{operable, readable_original, selectable};
 use rusqlite::{Connection, params};
-use suwop_domain::operability::operable;
+use suwop_domain::{
+    model::Provider,
+    operability::{operable, selectable},
+};
 
 type Test = std::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -22,6 +25,34 @@ fn list_queries_and_the_rule_agree_on_every_combination() -> Test {
                         Ok((r.get(0)?, r.get(1)?))
                     })?;
                 let expected = operable(eligible, operate_blocks, duplicate);
+                assert_eq!(listed, expected);
+                assert_eq!(excluded, !expected);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_queries_and_the_rule_agree_on_every_combination() -> Test {
+    let db = Connection::open_in_memory()?;
+    let mut query = db.prepare(concat!(
+        "SELECT ",
+        selectable!("a", "s", "?1"),
+        ",NOT ",
+        selectable!("a", "s", "?1"),
+        " FROM (SELECT 1 AS eligible,?2 AS operate_blocks,0 AS duplicate_in_scan) a",
+        " JOIN (SELECT ?3 AS provider) s"
+    ))?;
+    for provider in [Provider::Apple, Provider::Immich, Provider::Amazon] {
+        for operate_blocks in 0..2 {
+            for apple_open in [false, true] {
+                let (listed, excluded): (bool, bool) = query
+                    .query_row(params![apple_open, operate_blocks, provider as i64], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                let expected =
+                    selectable(operable(true, operate_blocks, false), provider, apple_open);
                 assert_eq!(listed, expected);
                 assert_eq!(excluded, !expected);
             }

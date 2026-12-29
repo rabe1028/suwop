@@ -148,14 +148,9 @@ impl ReadTx<'_> {
         let (access, body) = self.db.query_row(
             "SELECT access,collections FROM album_scope WHERE scope_id=?",
             [scope.0],
-            |r| Ok((r.get::<_, u8>(0)?, r.get::<_, String>(1)?)),
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
         )?;
-        let access = match access {
-            0 => ScanAccess::Full,
-            1 => ScanAccess::Limited,
-            2 => ScanAccess::Unavailable,
-            _ => return Err(crate::StoreError::Invalid),
-        };
+        let access = crate::scan::access(access).map_err(|_| crate::StoreError::Invalid)?;
         Ok((access, serde_json::from_str(&body)?))
     }
 }

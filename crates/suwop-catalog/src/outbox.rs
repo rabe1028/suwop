@@ -3,30 +3,45 @@ use crate::{
     model::{AssetKey, Provider},
 };
 use rusqlite::params;
-use sha2::{Digest, Sha256};
+use suwop_domain::{
+    analysis_target::{AnalysisCandidate, analysis_id},
+    operability::Blocks,
+};
 impl WriteTx<'_> {
     pub(crate) fn project(&self, pk: i64, key: &AssetKey) -> Result<()> {
         if key.provider == Provider::Amazon {
             return Ok(());
         }
         let json = serde_json::to_string(key)?;
-        // A limited scan can remove and later reinsert the same native key.
-        // Use the stable identity for exclusions, jobs and shard ownership.
-        let id = crate::model::hex(&Sha256::digest(json.as_bytes()));
-        let previous: Option<String> = self
+        let id = analysis_id(key)?;
+        let (previous, candidate): (Option<String>, _) = self
             .db
-            .prepare_cached("SELECT analysis_id FROM asset WHERE pk=?")?
-            .query_row([pk], |row| row.get(0))?;
-        self.db
             .prepare_cached(
-                "UPDATE asset
-             SET analysis_id=CASE WHEN eligible AND
-             hard_blocks+soft_blocks+duplicate_in_scan=0 AND EXISTS(SELECT 1
-             FROM scope
-             WHERE id=asset.scope_id AND (access<>2 OR EXISTS(SELECT 1
-             FROM active_scan WHERE scope_id=scope.id))) THEN ? END WHERE pk=?",
+                "SELECT a.analysis_id, a.eligible, a.hard_blocks, a.soft_blocks,
+             a.operate_blocks, a.duplicate_in_scan, s.access,
+             EXISTS(SELECT 1 FROM active_scan WHERE scope_id=s.id)
+             FROM asset a JOIN scope s ON s.id=a.scope_id WHERE a.pk=?",
             )?
-            .execute(params![id, pk])?;
+            .query_row([pk], |row| {
+                Ok((
+                    row.get(0)?,
+                    AnalysisCandidate {
+                        provider: key.provider,
+                        eligible: row.get(1)?,
+                        blocks: Blocks {
+                            hard: row.get(2)?,
+                            soft: row.get(3)?,
+                            operate: row.get(4)?,
+                        },
+                        duplicate_in_scan: row.get(5)?,
+                        library: crate::scan::access(row.get(6)?)?,
+                        scanning: row.get(7)?,
+                    },
+                ))
+            })?;
+        self.db
+            .prepare_cached("UPDATE asset SET analysis_id=? WHERE pk=?")?
+            .execute(params![candidate.analyzable().then_some(&id), pk])?;
         self.db
             .prepare_cached(
                 "INSERT OR IGNORE INTO analysis_asset_keys SELECT analysis_id, ?
