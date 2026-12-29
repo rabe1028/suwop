@@ -51,7 +51,10 @@ def mutations():
             test,
             STAGE,
             old,
-            (f"if r.phase == {phase} {{ Ok(expected.unwrap_or(0) + 1) }} else {{ {old} }}"),
+            (
+                f"if r.phase == crate::model::TransferPhase::{phase} "
+                f"{{ Ok(expected.unwrap_or(0) + 1) }} else {{ {old} }}"
+            ),
         )
     yield (
         "check_deletion",
