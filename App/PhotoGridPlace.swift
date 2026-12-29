@@ -122,20 +122,23 @@ extension View {
     /// A drag that does not begin on the photos is left to what it began on.
     func onPhotoSweep(
         enabled: Bool,
+        pinch: some Gesture,
         begins: @escaping @MainActor (CGPoint) -> Bool,
         moved: @escaping @MainActor (CGPoint?) -> Void
     ) -> some View {
         #if os(iOS)
-            gesture(SweepPan(enabled: enabled, begins: begins, moved: moved))
+            simultaneousGesture(pinch).gesture(SweepPan(enabled: enabled, begins: begins, moved: moved))
         #else
-            gesture(
+            // The photos are buttons, which keep a drag from a gesture without priority.
+            // Outside of the pinch, the drag would be reported only after it has ended.
+            highPriorityGesture(
                 DragGesture(minimumDistance: 6).onChanged { drag in
                     if begins(drag.startLocation) {
                         moved(drag.location)
                     }
                 }.onEnded { _ in moved(nil) },
                 isEnabled: enabled
-            )
+            ).simultaneousGesture(pinch)
         #endif
     }
 }

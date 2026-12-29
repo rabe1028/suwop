@@ -72,8 +72,7 @@ struct WindowedPhotoGrid<Header: View>: View {
         photos(screen)
             .onChange(of: screen.metrics, initial: true) { previous, next in reflow(from: previous, to: next) }
             .task(id: PhotoArrival(navigation, window: window)) { await arrive(screen) }
-            .simultaneousGesture(pinch)
-            .onPhotoSweep(enabled: selecting) { place.edge + $0.y >= headerHeight } moved: {
+            .onPhotoSweep(enabled: selecting, pinch: pinch) { place.edge + $0.y >= headerHeight } moved: {
                 sweep(at: $0, screen: screen)
             }
             .overlay(alignment: .trailing) {
