@@ -1,6 +1,15 @@
 import SuwopShell
 
 extension LibraryModel {
+    func refreshAlbums(preservingError: Bool = true) {
+        albumsRequested = true
+        if isBusy {
+            deferredRefreshes.albums = true
+        } else {
+            send(["type": .string("refreshAlbums")], preservingError: preservingError)
+        }
+    }
+
     func editCollection(provider: Provider, edit: CollectionEdit) {
         do { try send(["type": .string("editCollection"), "provider": .string(provider.rawValue), "edit": .from(edit)])
         } catch { errorMessage = error.userFacingMessage }

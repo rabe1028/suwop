@@ -269,8 +269,8 @@ targets:
     platform: macOS
     deploymentTarget: '27.0'
     sources:
-      - App/WindowedPhotoGrid.swift
       - NativeAcceptance/GalleryPerformanceHost/MacWindowHost.swift
+      - NativeAcceptance/GalleryPerformanceHost/PerformancePhotoGrid.swift
       - NativeAcceptance/GalleryPerformanceHost/SeededWindow.swift
     dependencies:
       - package: SuwopShell

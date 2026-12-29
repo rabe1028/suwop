@@ -67,7 +67,7 @@ import SwiftUI
     var pendingInitialization = false
     var deferredRefreshes = LibraryDeferredRefreshes()
     var pendingConnectionEvents: [[String: JSONValue]] = []
-    private(set) var albumsRequested = false
+    var albumsRequested = false
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
@@ -245,15 +245,6 @@ import SwiftUI
             redactErrorAfterAccessChange()
         }
         notifyPhotoChange()
-    }
-
-    func refreshAlbums(preservingError: Bool = true) {
-        albumsRequested = true
-        if isBusy {
-            deferredRefreshes.albums = true
-        } else {
-            send(["type": .string("refreshAlbums")], preservingError: preservingError)
-        }
     }
 
     func browse(_ options: BrowserOptions) {
